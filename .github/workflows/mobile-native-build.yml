@@ -489,10 +489,10 @@ jobs:
           mv "$RUNNER_TEMP/native-production-complete.json" "$RUNNER_TEMP/native-production.json"
 
       # renovate: datasource=github-actions depName=sigstore/cosign-installer
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         if: inputs.profile-source == '' && inputs.variant == 'staging'
         with:
-          cosign-release: v3.1.4
+          cosign-release: v3.1.5
       - name: Load release evidence helper from workflow revision
         if: inputs.profile-source == '' && inputs.variant == 'staging'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
