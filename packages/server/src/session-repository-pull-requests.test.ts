@@ -287,6 +287,8 @@ it('reads in the background only the branches the open pull request listing name
     return status.mock.calls.map(([, head]) => head);
   };
 
+  // The first background read has nothing to keep and reads every branch.
+  expect(await readHeads(true)).toEqual(['feat/open', 'feat/local']);
   expect(await readHeads(true)).toEqual(['feat/open']);
   expect(await readHeads(false)).toEqual(['feat/open', 'feat/local']);
   listed = null;
@@ -349,4 +351,53 @@ it('reads a branch once more after its pull request leaves the open listing', as
   status.mockClear();
   expect((await sweep())?.map((row) => row.status.phase)).toEqual(['merged']);
   expect(status).not.toHaveBeenCalled();
+});
+
+// After a restart the sweep has no earlier rows. Skipping branches then would
+// drop a pull request merged meanwhile, which only reading the branch shows.
+it('reads every branch on its first background read of a repository', async () => {
+  const session = { sessionId: 's', projectId: 'p', worktree: '/site' } as SessionRecord;
+  const project = { id: 'p', kind: 'github', owner: 'team', repo: 'site' } as ProjectRecord;
+  const store = {
+    getProject: async () => project,
+    listProjectRepositories: async () => [
+      {
+        id: 'default:p',
+        projectId: 'p',
+        kind: 'github',
+        name: 'site',
+        owner: 'team',
+        repo: 'site',
+        isDefault: true,
+        removedAt: null,
+      },
+    ],
+    listSessionRepositoryWorkspaces: async () => [],
+  } as unknown as EventStore;
+  const branches = { sessionBranches: async () => ['feat/a'] } as unknown as GitBranchService;
+  const status = vi.fn<ProjectPullRequestBackend['status']>(async () => ({
+    number: 5,
+    url: 'https://github.com/team/site/pull/5',
+    title: 'Update',
+    phase: 'merged',
+    pipeline: 'success',
+    mergeable: null,
+    checks: { completed: 1, total: 1, successful: 1, failed: 0, pending: 0 },
+  }));
+  const resolve = createSessionRepositoryPullRequests(
+    {
+      eventStore: store,
+      projectPullRequests: {
+        list: vi.fn(),
+        merge: vi.fn(),
+        status,
+        openBranches: async () => new Set<string>(),
+      },
+    },
+    async () => branches,
+  );
+  const rows = await resolve(session, undefined, undefined, undefined, undefined, {
+    background: true,
+  });
+  expect(rows?.map((row) => row.status.phase)).toEqual(['merged']);
 });

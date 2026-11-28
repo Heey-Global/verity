@@ -137,8 +137,14 @@ export function createSessionRepositoryPullRequests(
                 // Recorded pull requests were read by number above, and a
                 // branch whose pull request was open at the last read is read
                 // once more, so the sweep sees it merged or closed.
+                // The first background read of a repository reads every branch:
+                // without an earlier read there is no row to keep for a pull
+                // request merged since, nor a branch known to have had one.
                 const open =
-                  background && pullRequestNumber === undefined && projectPullRequests.openBranches
+                  background &&
+                  pullRequestNumber === undefined &&
+                  previous.has(key) &&
+                  projectPullRequests.openBranches
                     ? await projectPullRequests.openBranches(target).catch(() => null)
                     : null;
                 const wasOpen = new Set(

@@ -47,6 +47,10 @@ export interface GitHubForgeProviderOptions {
  * The GitHub App-backed {@link ForgeProvider}. It owns the per-checkout PR services
  * and identity resolvers, and the fleet-wide installation and release services.
  */
+/** Open pull requests per discovery page. Discovery returns every row of the
+ * page, so a shorter page is the last (`embedded-repositories` relies on it). */
+export const GITHUB_DISCOVERY_PAGE_SIZE = 30;
+
 export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): ForgeProvider {
   const baseFetch: HttpFetch = opts.fetch ?? ((url, init) => fetch(url, init));
   // Every reader reports to the shared budget under its own category, so a limit
@@ -167,7 +171,9 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
         errors.push(observationFailure(error, 'repository'));
         return { default_branch: null };
       })) as { default_branch: string | null };
-      const pulls = (await read(`pulls?state=open&per_page=30&page=${page}`).catch((error) => {
+      const pulls = (await read(
+        `pulls?state=open&per_page=${GITHUB_DISCOVERY_PAGE_SIZE}&page=${page}`,
+      ).catch((error) => {
         errors.push(observationFailure(error, 'pulls'));
         return [];
       })) as {
@@ -223,7 +229,10 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
             conclusion: r.conclusion,
             url: r.html_url,
           })),
-        nextPage: pulls.length === 30 || body.workflow_runs.length === 30 ? page + 1 : null,
+        nextPage:
+          pulls.length === GITHUB_DISCOVERY_PAGE_SIZE || body.workflow_runs.length === 30
+            ? page + 1
+            : null,
         workflowsSupported: true,
       };
     },
