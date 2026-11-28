@@ -18,3 +18,16 @@ it('mints a same-server document URL without putting the device credential in it
     await expect(client.createMcpAppDocumentUrl('s', 'a')).rejects.toThrow();
   }
 });
+
+it('sends app tool calls as JSON', async () => {
+  const request = vi.fn(async () => Response.json({ content: [] }));
+  const client = mcpAppsClient(request, () => 'https://verity.example');
+  const call = { name: 'get_document_preview', arguments: { id: 'd' } };
+  expect(await client.callMcpAppTool('s/a', 'app', call)).toEqual({ content: [] });
+  // An untyped body is refused with 415 before the call reaches approval.
+  expect(request).toHaveBeenCalledWith('/sessions/s%2Fa/mcp-apps/app/call', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(call),
+  });
+});
