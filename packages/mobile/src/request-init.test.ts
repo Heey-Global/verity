@@ -51,3 +51,12 @@ it('keeps an explicit content type and leaves non-string bodies alone', () => {
   const bare = { method: 'POST' };
   expect(withJsonContentType(bare)).toBe(bare);
 });
+
+it('keeps every header given as a Headers instance or as tuples', () => {
+  for (const headers of [new Headers({ 'x-a': '1' }), [['x-a', '1']] as [string, string][]]) {
+    expect(withJsonContentType({ method: 'POST', headers, body: '{}' }).headers).toEqual({
+      'x-a': '1',
+      'content-type': 'application/json',
+    });
+  }
+});

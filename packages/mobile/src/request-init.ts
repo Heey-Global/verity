@@ -19,15 +19,15 @@ export function readTransportLane(path: string): TransportLane {
  * transport sends it with no content type, which the server refuses with 415
  * before the route runs, while fetch labels it text/plain, which the route's
  * schema then rejects. A call that forgot the header would fail only on some
- * transports, so the type is declared here once. Callers pass plain-object
- * headers; an explicit content type always wins.
+ * transports, so the type is declared here once. An explicit content type
+ * always wins.
  */
 export function withJsonContentType<T extends RequestInit>(init: T): T {
-  const headers = (init.headers as Record<string, string> | undefined) ?? {};
-  if (
-    typeof init.body !== 'string' ||
-    Object.keys(headers).some((name) => name.toLowerCase() === 'content-type')
-  )
-    return init;
-  return { ...init, headers: { 'content-type': 'application/json', ...headers } };
+  if (typeof init.body !== 'string') return init;
+  const headers = new Headers(init.headers);
+  if (headers.has('content-type')) return init;
+  headers.set('content-type', 'application/json');
+  // The client spreads headers as a plain record later, so a `Headers` or tuple
+  // input must not reach it as such: its entries would be dropped.
+  return { ...init, headers: Object.fromEntries(headers.entries()) };
 }
