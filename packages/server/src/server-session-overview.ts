@@ -698,7 +698,9 @@ export function createServerSessionOverview({
         await reconcileSessionRepairs(projectId);
       // A failed activity read keeps the last one: sessions stay as dormant or
       // active as they were.
-      await dormancy.refresh(sessions).catch(() => undefined);
+      await dormancy.refresh(sessions).catch((err: unknown) => {
+        app.log.warn({ err }, 'session activity for PR dormancy not read');
+      });
       const live = new Set(allSessions.map((session) => session.worktree));
       backgroundPr.prune(live);
       for (const worktree of dormantRowsRead.keys())
@@ -737,7 +739,8 @@ export function createServerSessionOverview({
         else if (lastRows && !lastRows.running && sweptAt - lastRows.at < DORMANT_READ_MS) continue;
         try {
           const rows = await observePullRequests(session);
-          if (dormant)
+          // A read the forge did not answer is retried by the next sweep.
+          if (dormant && !(rows ?? []).some(({ status }) => status.observationFailed))
             dormantRowsRead.set(session.worktree, {
               at: sweptAt,
               running: (rows ?? []).some(

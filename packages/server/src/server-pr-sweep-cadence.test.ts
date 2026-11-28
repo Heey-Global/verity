@@ -138,3 +138,69 @@ it('reads the pull requests of a session quiet for days only once a half hour', 
     await server.close();
   }
 });
+
+// A dormant session's read that the forge did not answer must not count as
+// its half-hourly read: the sweep would leave its rows unknown for half an
+// hour instead of trying again with the next pass.
+it('reads a dormant session again at once after a failed read', async () => {
+  await createExistingSession('s1');
+  await ctx.store.upsertProject({
+    id: 'p1',
+    owner: 'team',
+    repo: 'app',
+    containerName: 'app',
+    state: 'active',
+  });
+  await ctx.store.setSessionProject('s1', 'p1');
+  const quietSince = new Date(Date.now() - 3 * 24 * 60 * 60_000).toISOString();
+  await ctx.db
+    .insertInto('session_event_stats')
+    .values({
+      session_id: 's1',
+      event_count: 1,
+      last_event_seq: 1,
+      last_activity_at: quietSince,
+      revision: 1,
+    })
+    .onConflict((oc) => oc.column('session_id').doUpdateSet({ last_activity_at: quietSince }))
+    .execute();
+  branchSvc.current.mockResolvedValue('main');
+  branchSvc.switchable.mockResolvedValue(['main']);
+  branchSvc.sessionBranches.mockResolvedValue(['quiet']);
+  let now = Date.now();
+  const open = {
+    number: 4,
+    url: 'https://github.com/team/app/pull/4',
+    title: 'Quiet',
+    phase: 'open' as const,
+    pipeline: 'success' as const,
+    mergeable: true,
+    checks: { completed: 1, total: 1, successful: 1, failed: 0, pending: 0 },
+  };
+  const status = vi.fn().mockResolvedValue(open);
+  const server = buildServer({
+    eventStore: ctx.store,
+    bus,
+    conductor,
+    branches: branchSvc as unknown as NonNullable<ServerDeps['branches']>,
+    branchPrStatus: vi.fn(async () => null),
+    pullRequestRepairPollMs: 20,
+    pullRequestCacheNow: () => now,
+    projectPullRequests: {
+      list: vi.fn().mockResolvedValue({ webUrl: '', pulls: [] }),
+      status,
+      merge: vi.fn().mockResolvedValue(false),
+    },
+  });
+  try {
+    await server.ready();
+    await vi.waitFor(() => expect(status).toHaveBeenCalledTimes(1));
+    status.mockRejectedValue(new Error('forge unavailable'));
+    now += 31 * 60_000;
+    await vi.waitFor(() => expect(status.mock.calls.length).toBeGreaterThanOrEqual(3), {
+      timeout: 5_000,
+    });
+  } finally {
+    await server.close();
+  }
+});
