@@ -172,14 +172,9 @@ import { ChangeSubmissionStore } from './change-submissions.js';
 import { GitHubRepositoryIdentityStore } from './github-repository-identity.js';
 import { ForgeConnectionStore } from './forge-connections.js';
 import { CalendarWatchStore } from './calendar-watch.js';
+import { GoogleWorkspaceCompatibility } from './google-workspace-compatibility.js';
 import { GoogleAccountStore } from './google-accounts.js';
-import {
-  GoogleWorkspaceStore,
-  type GoogleWorkspaceFileKind,
-  type SessionWorkspaceFileRecord,
-  type SessionSlideDeckRecord,
-  type GoogleSlideImageCleanupRecord,
-} from './google-workspace.js';
+import { GoogleWorkspaceStore } from './google-workspace.js';
 export type {
   GoogleWorkspaceFileKind,
   SessionWorkspaceFileRecord,
@@ -294,7 +289,7 @@ export {
  * is persisted and again when it is read back, so the log can never hold — or
  * hand out — an event that violates the schema.
  */
-export class EventStore implements EventSink {
+export class EventStore extends GoogleWorkspaceCompatibility implements EventSink {
   private readonly projectRepositories = new ProjectRepositoryStore(
     () => this.db,
     (id) => this.getProject(id),
@@ -441,6 +436,7 @@ export class EventStore implements EventSink {
     private readonly rootDb: Kysely<Database>,
     private readonly cipher: SecretCipher = createPassthroughCipher(),
   ) {
+    super();
     const db = rootDb;
     this.claudeEgressIdentity = new ClaudeEgressIdentityStore(() => this.db, cipher);
     this.veritySettings = new VeritySettingsStore(
@@ -675,44 +671,6 @@ export class EventStore implements EventSink {
     return this.sessionLifecycle.getSessionByWorktree(worktree);
   }
 
-  async getSessionWorkspaceFile(
-    sessionId: string,
-  ): Promise<SessionWorkspaceFileRecord | undefined> {
-    return this.googleWorkspace.getSessionWorkspaceFile(sessionId);
-  }
-
-  async getSessionSlideDeck(sessionId: string): Promise<SessionSlideDeckRecord | undefined> {
-    const file = await this.getSessionWorkspaceFile(sessionId);
-    return file?.kind === 'slides' ? file : undefined;
-  }
-
-  async setSessionWorkspaceFile(input: {
-    accountId?: string | null;
-    folderLinkId?: string | null;
-    sessionId: string;
-    kind: GoogleWorkspaceFileKind;
-    fileId: string;
-    name: string;
-    webViewLink: string;
-    revisionId?: string | null;
-  }): Promise<SessionWorkspaceFileRecord> {
-    return this.googleWorkspace.setSessionWorkspaceFile(input);
-  }
-
-  async setSessionSlideDeck(
-    input: Omit<Parameters<EventStore['setSessionWorkspaceFile']>[0], 'kind'>,
-  ): Promise<SessionSlideDeckRecord> {
-    return this.setSessionWorkspaceFile({ ...input, kind: 'slides' });
-  }
-
-  async clearSessionWorkspaceFile(sessionId: string): Promise<void> {
-    return this.googleWorkspace.clearSessionWorkspaceFile(sessionId);
-  }
-
-  async clearSessionSlideDeck(sessionId: string): Promise<void> {
-    return this.googleWorkspace.clearSessionSlideDeck(sessionId);
-  }
-
   get forgeConnections(): ForgeConnectionStore {
     return new ForgeConnectionStore(this.db, this.cipher, (action) =>
       this.egressDestinationMutation(action),
@@ -764,7 +722,7 @@ export class EventStore implements EventSink {
     (sessionId, userId) => this.getSessionContactsConnection(sessionId, userId),
   );
 
-  private readonly googleWorkspace = new GoogleWorkspaceStore(
+  protected readonly googleWorkspace = new GoogleWorkspaceStore(
     () => this.db,
     () => this.googleAccounts,
   );
@@ -904,95 +862,6 @@ export class EventStore implements EventSink {
 
   async clearSessionContactsConnections(): Promise<void> {
     return this.googleConnections.clearSessionContactsConnections();
-  }
-
-  /** Persist an observed revision only while the same deck is still assigned.
-   * A clear or replacement racing an API call must never be undone by its stale response. */
-  async updateSessionWorkspaceRevision(
-    sessionId: string,
-    assignmentId: string,
-    revisionId: string,
-  ): Promise<boolean> {
-    return this.googleWorkspace.updateSessionWorkspaceRevision(sessionId, assignmentId, revisionId);
-  }
-
-  async updateSessionSlideDeckRevision(
-    sessionId: string,
-    assignmentId: string,
-    revisionId: string,
-  ): Promise<boolean> {
-    return this.updateSessionWorkspaceRevision(sessionId, assignmentId, revisionId);
-  }
-
-  async listRecentGoogleWorkspaceFileIds(limit?: number, accountId?: string): Promise<string[]> {
-    return this.googleWorkspace.listRecentGoogleWorkspaceFileIds(limit, accountId);
-  }
-
-  async listRecentGoogleSlideDeckFileIds(limit?: number, accountId?: string): Promise<string[]> {
-    return this.googleWorkspace.listRecentGoogleSlideDeckFileIds(limit, accountId);
-  }
-
-  async createGoogleSlideImageCleanup(input: {
-    accountId?: string | null;
-    id: string;
-    sessionId: string;
-    fileId: string;
-  }): Promise<void> {
-    return this.googleWorkspace.createGoogleSlideImageCleanup(input);
-  }
-
-  async setGoogleSlideImageCleanupPermission(id: string, permissionId: string): Promise<void> {
-    return this.googleWorkspace.setGoogleSlideImageCleanupPermission(id, permissionId);
-  }
-
-  async markGoogleSlideImageCleanupReady(id: string): Promise<void> {
-    return this.googleWorkspace.markGoogleSlideImageCleanupReady(id);
-  }
-
-  async failGoogleSlideImageCleanup(id: string, error: string): Promise<void> {
-    return this.googleWorkspace.failGoogleSlideImageCleanup(id, error);
-  }
-
-  async completeGoogleSlideImageCleanup(id: string): Promise<void> {
-    return this.googleWorkspace.completeGoogleSlideImageCleanup(id);
-  }
-
-  async listGoogleSlideImageCleanups(limit?: number): Promise<GoogleSlideImageCleanupRecord[]> {
-    return this.googleWorkspace.listGoogleSlideImageCleanups(limit);
-  }
-
-  async claimGoogleSlideInvocation(input: {
-    invocationId: string;
-    sessionId: string;
-    turnId: string;
-  }): Promise<{ status: 'claimed' | 'pending' } | { status: 'completed'; result: unknown }> {
-    return this.googleWorkspace.claimGoogleSlideInvocation(input);
-  }
-
-  async completeGoogleSlideInvocation(invocationId: string, result: unknown): Promise<void> {
-    return this.googleWorkspace.completeGoogleSlideInvocation(invocationId, result);
-  }
-
-  async claimGoogleWorkspaceInvocation(
-    input: Parameters<EventStore['claimGoogleSlideInvocation']>[0],
-  ): ReturnType<EventStore['claimGoogleSlideInvocation']> {
-    return this.claimGoogleSlideInvocation(input);
-  }
-
-  async getCompletedGoogleWorkspaceInvocation(input: {
-    invocationId: string;
-    sessionId: string;
-    turnId: string;
-  }): Promise<{ result: unknown } | undefined> {
-    return this.googleWorkspace.getCompletedGoogleWorkspaceInvocation(input);
-  }
-
-  async completeGoogleWorkspaceInvocation(invocationId: string, result: unknown): Promise<void> {
-    await this.completeGoogleSlideInvocation(invocationId, result);
-  }
-
-  async pruneGoogleSlideInvocations(olderThan: Date): Promise<void> {
-    return this.googleWorkspace.pruneGoogleSlideInvocations(olderThan);
   }
 
   async listSessions(): Promise<SessionRecord[]> {

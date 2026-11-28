@@ -7,6 +7,7 @@ import { serverImportViolations } from './server-import-guard.mjs';
 
 const FACADE = 'packages/store/src/store.ts';
 const DEBT = 'scripts/store-architecture-debt.json';
+const WORKSPACE_COMPATIBILITY = 'packages/store/src/google-workspace-compatibility.ts';
 
 /** Only direct collaborator calls with forwarded parameters belong in facade methods.
  * Callback adapters and lifecycle infrastructure remain explicit migration debt.
@@ -19,9 +20,32 @@ export function facadeImplementations(text) {
   if (!facade || !ts.isClassDeclaration(facade)) throw new Error('EventStore class is missing');
   /** @type {Record<string, string>} */
   const debt = {};
+  const compatibilityImport = source.statements.some(
+    (statement) =>
+      ts.isImportDeclaration(statement) &&
+      ts.isStringLiteral(statement.moduleSpecifier) &&
+      statement.moduleSpecifier.text === './google-workspace-compatibility.js' &&
+      !statement.importClause?.isTypeOnly &&
+      statement.importClause?.namedBindings &&
+      ts.isNamedImports(statement.importClause.namedBindings) &&
+      statement.importClause.namedBindings.elements.some(
+        (element) =>
+          !element.isTypeOnly &&
+          !element.propertyName &&
+          element.name.text === 'GoogleWorkspaceCompatibility',
+      ),
+  );
+  const extendsClauses =
+    facade.heritageClauses?.filter((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword) ?? [];
+  const compatibilityBase =
+    compatibilityImport &&
+    extendsClauses.length === 1 &&
+    extendsClauses[0].types.length === 1 &&
+    ts.isIdentifier(extendsClauses[0].types[0].expression) &&
+    extendsClauses[0].types[0].expression.text === 'GoogleWorkspaceCompatibility' &&
+    !extendsClauses[0].types[0].typeArguments?.length;
   const executableHeader =
-    ts.getDecorators(facade)?.length ||
-    facade.heritageClauses?.some((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword);
+    ts.getDecorators(facade)?.length || (extendsClauses.length > 0 && !compatibilityBase);
   const members = [
     ...(executableHeader ? [facade] : []),
     ...facade.members,
@@ -102,9 +126,29 @@ export function facadeImplementations(text) {
     const key = member.parent === facade ? name : 'module: ' + name;
     if (Object.hasOwn(debt, key)) throw new Error('Duplicate facade exception: ' + key);
     // Print the parsed node so line breaks that change the syntax also change the hash.
+    // The approved compatibility base has no constructor work. Ignore only its
+    // required, argument-free super call when comparing the legacy constructor.
+    let fingerprintMember = member;
+    if (compatibilityBase && ts.isConstructorDeclaration(member) && member.body) {
+      const first = member.body.statements[0];
+      if (
+        first &&
+        ts.isExpressionStatement(first) &&
+        ts.isCallExpression(first.expression) &&
+        first.expression.expression.kind === ts.SyntaxKind.SuperKeyword &&
+        first.expression.arguments.length === 0
+      ) {
+        fingerprintMember = ts.factory.updateConstructorDeclaration(
+          member,
+          member.modifiers,
+          member.parameters,
+          ts.factory.updateBlock(member.body, member.body.statements.slice(1)),
+        );
+      }
+    }
     const syntax = ts
       .createPrinter({ removeComments: true })
-      .printNode(ts.EmitHint.Unspecified, member, source);
+      .printNode(ts.EmitHint.Unspecified, fingerprintMember, source);
     Object.defineProperty(debt, key, {
       enumerable: true,
       value: createHash('sha256').update(syntax).digest('hex').match(/.{8}/g)?.join(' ') ?? '',
@@ -231,6 +275,116 @@ export function compareBaseline(current, base) {
     .map((name) => 'Facade exception added or changed: ' + name);
 }
 
+// Approved executable members may be removed. Types and comments are erased before comparison.
+const WORKSPACE_COMPATIBILITY_SURFACE = {
+  class: '03f8104141733924fc350bfd504d2d7a666d512f3d3ef7dbb421a7198730bbe3',
+  getSessionWorkspaceFile: '9e4a069cb02e4eea19daf7b2cb0c43750bcd5261d888f54ffd227e9c042f9618',
+  getSessionSlideDeck: '5ae5aee7e9477ff3c24343bf2f5fcabcbf70ddcd0fd33fa3326a28d08a638a64',
+  setSessionWorkspaceFile: 'b82dacbe61d7489bb07c5e4fc216eac3eef07c19daea426b24a67ff45e235b4e',
+  setSessionSlideDeck: 'b14f63723c436237f3ebe4ec8a08536f42df4317db9011f2612215a368c3482b',
+  clearSessionWorkspaceFile: 'c73b5aae4315bf8020f14f2ffe6cc71b39f23df6d7cb615824f0cc7622660248',
+  clearSessionSlideDeck: 'fe8ff0d43b47c592d202fae90d6a8cfaea3ce9995f9fd48f09e73604aa93a0fc',
+  updateSessionWorkspaceRevision:
+    '94196feffd12c711e6620a2442f5cf5e297744c90924137323482668b91ee760',
+  updateSessionSlideDeckRevision:
+    'e3948a87cef5b6760ddf9766fb69103b18c1dd58dc3bfd64d908e9cf81f31271',
+  listRecentGoogleWorkspaceFileIds:
+    '0eb18b47eaeefd01125ccfeec13a11c794c07d3e564bbbcff16a27b6e3657044',
+  listRecentGoogleSlideDeckFileIds:
+    '48916a78c996a185638647cd65801cf89e9a9386c6e1df7a07c564422e4e69e7',
+  createGoogleSlideImageCleanup: 'd175bec0b3d3d00bac83b4254f41ab977150c5b85ef238d54613e4f77517e1d2',
+  setGoogleSlideImageCleanupPermission:
+    'f9087998ffb90e21aeeb0243be64228fb7228254f348bee0f7b4a3ac445acd54',
+  markGoogleSlideImageCleanupReady:
+    'fc37f49a2dcb7315c6a284486d9c2b27c3cc75814c97e464c2a9da8f812ccfad',
+  failGoogleSlideImageCleanup: '149fd35c98973c0f5bbd8fa4851e94f8b54242b2ae65bded23d98f6438559b27',
+  completeGoogleSlideImageCleanup:
+    'dc25f2b3f22acd02bce516d9738bbda1fbd9df1ea32a7a85851864aacc1098f6',
+  listGoogleSlideImageCleanups: '9ef61c545da988ab34fd0bffcfeeed3e7548c2056ba54d7f32b055e0c5ca3899',
+  claimGoogleSlideInvocation: '151a012f40154e3b29fc2b07af102336570e11c37671e0a4933af6493a605faf',
+  completeGoogleSlideInvocation: 'e6f4566ff5fa3dedb5c91f090e304a7870eb857077d739b685f767502c950a65',
+  claimGoogleWorkspaceInvocation:
+    'c77590eb2bfd1a166126a2830b7e293e3b5900bfa95f564ee4052443e4c9e65e',
+  getCompletedGoogleWorkspaceInvocation:
+    'b80bdf35e1cc82658fcf3f187144693ed82e814549736a6b90274d5dac1a8f60',
+  completeGoogleWorkspaceInvocation:
+    'cb817a305006a0463ae47eb27ccd4dbf19b8097995ecf6dc4694f702b2e53c8b',
+  pruneGoogleSlideInvocations: 'fd6316a91526caaead8d1f7562b95ecb67697596779550bf7701e74a309cabd7',
+};
+
+/** @param {string} text */
+function workspaceCompatibilitySurface(text) {
+  if (!text.trim()) return {};
+  const javascript = ts.transpileModule(text, {
+    compilerOptions: {
+      target: ts.ScriptTarget.ESNext,
+      module: ts.ModuleKind.ESNext,
+      removeComments: true,
+      verbatimModuleSyntax: true,
+    },
+  }).outputText;
+  const source = ts.createSourceFile(
+    WORKSPACE_COMPATIBILITY,
+    javascript,
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  const printer = ts.createPrinter({ removeComments: true });
+  /** @type {Record<string, string>} */
+  const surface = {};
+  /** @param {string} name @param {import('typescript').Node} node */
+  const record = (name, node) => {
+    if (Object.hasOwn(surface, name)) throw new Error('Duplicate compatibility member: ' + name);
+    Object.defineProperty(surface, name, {
+      enumerable: true,
+      value: createHash('sha256')
+        .update(printer.printNode(ts.EmitHint.Unspecified, node, source))
+        .digest('hex'),
+    });
+  };
+  for (const [index, statement] of source.statements.entries()) {
+    if (
+      ts.isExportDeclaration(statement) &&
+      !statement.moduleSpecifier &&
+      statement.exportClause &&
+      ts.isNamedExports(statement.exportClause) &&
+      statement.exportClause.elements.length === 0
+    )
+      continue;
+    if (
+      ts.isClassDeclaration(statement) &&
+      statement.name?.text === 'GoogleWorkspaceCompatibility'
+    ) {
+      record(
+        'class',
+        ts.factory.updateClassDeclaration(
+          statement,
+          statement.modifiers,
+          statement.name,
+          statement.typeParameters,
+          statement.heritageClauses,
+          [],
+        ),
+      );
+      for (const member of statement.members) {
+        record(member.name?.getText(source) ?? ts.SyntaxKind[member.kind], member);
+      }
+    } else {
+      record('module: ' + index, statement);
+    }
+  }
+  return surface;
+}
+
+/** @param {string} text @param {string | undefined} baseText */
+export function workspaceCompatibilityProblems(text, baseText = undefined) {
+  const surface = workspaceCompatibilitySurface(text);
+  const problems = compareBaseline(surface, WORKSPACE_COMPATIBILITY_SURFACE);
+  if (baseText !== undefined)
+    problems.push(...compareBaseline(surface, workspaceCompatibilitySurface(baseText)));
+  return problems.map((problem) => 'Workspace compatibility: ' + problem);
+}
+
 /** @param {string} root @param {string[]} files */
 export function storeImportViolations(root, files) {
   return serverImportViolations(root, files, {
@@ -257,12 +411,20 @@ export function checkStoreArchitecture(root) {
     facadeImplementations(readFileSync(join(root, FACADE), 'utf8')),
     record.methods,
   );
+  const base = baseRecord(root);
+  problems.push(
+    ...workspaceCompatibilityProblems(
+      existsSync(join(root, WORKSPACE_COMPATIBILITY))
+        ? readFileSync(join(root, WORKSPACE_COMPATIBILITY), 'utf8')
+        : '',
+      base?.workspaceCompatibility,
+    ),
+  );
   const imports = storeImportViolations(root, files);
   for (const path of imports)
     if (!record.imports.includes(path)) problems.push('Store back-import: ' + path);
   for (const path of record.imports)
     if (!imports.includes(path)) problems.push('Remove retired import exception: ' + path);
-  const base = baseRecord(root);
   if (base) {
     problems.push(...compareBaseline(record.methods, base.methods));
     for (const path of record.imports)
@@ -291,7 +453,29 @@ function baseRecord(root) {
   if (!execFileSync('git', ['ls-tree', '--name-only', ref, DEBT], options).trim()) {
     return undefined;
   }
-  return parseRecord(execFileSync('git', ['show', ref + ':' + DEBT], options));
+  const compatibilityExists = execFileSync(
+    'git',
+    ['ls-tree', '--name-only', ref, WORKSPACE_COMPATIBILITY],
+    options,
+  ).trim();
+  const record = parseRecord(execFileSync('git', ['show', ref + ':' + DEBT], options));
+  // Only the original extraction starts from facade debt. After retirement, an
+  // absent module is an empty surface, so its methods cannot be reintroduced.
+  const initialExtraction = [
+    'getSessionSlideDeck',
+    'setSessionSlideDeck',
+    'updateSessionSlideDeckRevision',
+    'claimGoogleWorkspaceInvocation',
+    'completeGoogleWorkspaceInvocation',
+  ].every((method) => Object.hasOwn(record.methods, method));
+  return {
+    ...record,
+    workspaceCompatibility: compatibilityExists
+      ? execFileSync('git', ['show', ref + ':' + WORKSPACE_COMPATIBILITY], options)
+      : initialExtraction
+        ? undefined
+        : '',
+  };
 }
 
 /** @param {string} text */

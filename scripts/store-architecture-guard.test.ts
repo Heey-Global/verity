@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
@@ -7,6 +7,7 @@ import {
   compareBaseline,
   compareImplementations,
   facadeImplementations,
+  workspaceCompatibilityProblems,
   storeImportViolations,
 } from './store-architecture-guard.mjs';
 
@@ -293,4 +294,108 @@ it('detects queries through the raw database handle', () => {
       ),
     ),
   ).toEqual(['query']);
+});
+
+it('allows only the explicitly imported workspace compatibility base', () => {
+  const declaration = 'class EventStore extends GoogleWorkspaceCompatibility {}';
+  const imported =
+    "import { GoogleWorkspaceCompatibility } from './google-workspace-compatibility.js';";
+  expect(facadeImplementations(imported + declaration)).toEqual({});
+  for (const prefix of [
+    '',
+    "import { GoogleWorkspaceCompatibility } from './other.js';",
+    "import type { GoogleWorkspaceCompatibility } from './google-workspace-compatibility.js';",
+    "import { Other as GoogleWorkspaceCompatibility } from './google-workspace-compatibility.js';",
+  ]) {
+    expect(Object.keys(facadeImplementations(prefix + declaration))).toHaveLength(1);
+  }
+  expect(
+    Object.keys(
+      facadeImplementations(
+        imported + 'class EventStore extends GoogleWorkspaceCompatibility { read() { return 1; } }',
+      ),
+    ),
+  ).toEqual(['read']);
+});
+
+it('preserves the constructor fingerprint only for an argument-free compatibility super call', () => {
+  const original = facadeImplementations('class EventStore { constructor(db) { this.db = db; } }');
+  const prefix =
+    "import { GoogleWorkspaceCompatibility } from './google-workspace-compatibility.js';";
+  const source = (call: string) =>
+    prefix +
+    'class EventStore extends GoogleWorkspaceCompatibility { constructor(db) { ' +
+    call +
+    '; this.db = db; } }';
+  expect(facadeImplementations(source('super()'))).toEqual(original);
+  expect(facadeImplementations(source('super(work())'))).not.toEqual(original);
+  expect(facadeImplementations(source('work()'))).not.toEqual(original);
+});
+
+it('rejects executable changes in the approved workspace compatibility surface', () => {
+  const source = readFileSync('packages/store/src/google-workspace-compatibility.ts', 'utf8');
+  expect(workspaceCompatibilityProblems(source)).toEqual([]);
+  for (const member of [
+    'constructor() { register(); }',
+    'state = register();',
+    'unrelated() { return this.googleWorkspace.listGoogleSlideImageCleanups(); }',
+    'static { register(); }',
+  ]) {
+    const changed = source.replace(
+      'export abstract class GoogleWorkspaceCompatibility {',
+      'export abstract class GoogleWorkspaceCompatibility { ' + member,
+    );
+    expect(workspaceCompatibilityProblems(changed)).toHaveLength(1);
+  }
+  expect(
+    workspaceCompatibilityProblems(
+      source.replace(
+        'return this.claimGoogleSlideInvocation(input);',
+        'return this.googleWorkspace.claimGoogleSlideInvocation(input);',
+      ),
+    ),
+  ).toHaveLength(1);
+});
+
+it('compares the compatibility source against the merge base independently of the approved hash', () => {
+  const current = `export abstract class GoogleWorkspaceCompatibility {
+    async claimGoogleWorkspaceInvocation(input: unknown) {
+      return this.claimGoogleSlideInvocation(input);
+    }
+  }`;
+  expect(workspaceCompatibilityProblems(current, current)).toEqual([]);
+  const previous = current.replace(
+    'return this.claimGoogleSlideInvocation(input);',
+    'return this.googleWorkspace.claimGoogleSlideInvocation(input);',
+  );
+  expect(workspaceCompatibilityProblems(current, previous)).toEqual([
+    'Workspace compatibility: Facade exception added or changed: claimGoogleWorkspaceInvocation',
+  ]);
+});
+
+it('allows compatibility retirement and erased type changes', () => {
+  const current = readFileSync('packages/store/src/google-workspace-compatibility.ts', 'utf8');
+  expect(workspaceCompatibilityProblems('', current)).toEqual([]);
+  expect(
+    workspaceCompatibilityProblems(
+      current.replace('sessionId: string', 'sessionId: SessionId'),
+      current,
+    ),
+  ).toEqual([]);
+  const retired = current.replace(/ {2}async getSessionSlideDeck[\s\S]*?\n {2}}\n/, '');
+  expect(retired).not.toBe(current);
+  expect(workspaceCompatibilityProblems(retired, current)).toEqual([]);
+});
+
+it('retains unused value imports in the guarded runtime surface', () => {
+  const current = readFileSync('packages/store/src/google-workspace-compatibility.ts', 'utf8');
+  expect(
+    workspaceCompatibilityProblems("import { register } from './side-effects.js';\n" + current),
+  ).toHaveLength(1);
+});
+
+it('rejects reintroducing compatibility methods after full retirement', () => {
+  const current = readFileSync('packages/store/src/google-workspace-compatibility.ts', 'utf8');
+  expect(workspaceCompatibilityProblems('', current)).toEqual([]);
+  expect(workspaceCompatibilityProblems(current, '').length).toBeGreaterThan(0);
 });
