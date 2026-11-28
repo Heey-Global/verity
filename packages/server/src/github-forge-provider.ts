@@ -63,7 +63,7 @@ function discoveryLimit(response: HttpResponse): { limited: boolean; until: numb
 
 /** Open pull requests per discovery page. Discovery returns every row of the
  * page, so a shorter page is the last (`openPullHeads` relies on it). */
-export const GITHUB_DISCOVERY_PAGE_SIZE = 30;
+const GITHUB_DISCOVERY_PAGE_SIZE = 30;
 /** Pages of open pull requests `openPullHeads` reads before calling the list
  * incomplete. */
 const GITHUB_OPEN_HEAD_PAGES = 3;
