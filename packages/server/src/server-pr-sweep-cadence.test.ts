@@ -67,6 +67,7 @@ it('reads unwatched sessions in the background and a viewed branch list as a vie
 it('reads the pull requests of a session quiet for days only once a half hour', async () => {
   const dormantTree = await createExistingSession('s1');
   await createExistingSession('s2');
+  const runningTree = await createExistingSession('s3');
   await ctx.store.upsertProject({
     id: 'p1',
     owner: 'team',
@@ -76,27 +77,43 @@ it('reads the pull requests of a session quiet for days only once a half hour', 
   });
   await ctx.store.setSessionProject('s1', 'p1');
   await ctx.store.setSessionProject('s2', 'p1');
-  await ctx.db
-    .insertInto('session_event_stats')
-    .values({
-      session_id: 's1',
-      event_count: 1,
-      last_event_seq: 1,
-      last_activity_at: new Date(Date.now() - 3 * 24 * 60 * 60_000).toISOString(),
-      revision: 1,
-    })
-    .onConflict((oc) =>
-      oc.column('session_id').doUpdateSet({
+  await ctx.store.setSessionProject('s3', 'p1');
+  for (const sessionId of ['s1', 's3'])
+    await ctx.db
+      .insertInto('session_event_stats')
+      .values({
+        session_id: sessionId,
+        event_count: 1,
+        last_event_seq: 1,
         last_activity_at: new Date(Date.now() - 3 * 24 * 60 * 60_000).toISOString(),
-      }),
-    )
-    .execute();
+        revision: 1,
+      })
+      .onConflict((oc) =>
+        oc.column('session_id').doUpdateSet({
+          last_activity_at: new Date(Date.now() - 3 * 24 * 60 * 60_000).toISOString(),
+        }),
+      )
+      .execute();
   branchSvc.current.mockResolvedValue('main');
   branchSvc.switchable.mockResolvedValue(['main']);
   branchSvc.sessionBranches.mockImplementation(async (worktree: string) =>
-    worktree === dormantTree ? ['quiet'] : ['busy'],
+    worktree === dormantTree ? ['quiet'] : worktree === runningTree ? ['ci'] : ['busy'],
   );
-  const status = vi.fn().mockResolvedValue(null);
+  // CI running on a dormant session's pull request keeps it followed: a
+  // repair or a ready notification waits for it to finish.
+  const status = vi.fn(async (_project: unknown, branch: string) =>
+    branch === 'ci'
+      ? {
+          number: 9,
+          url: 'https://github.com/team/app/pull/9',
+          title: 'CI',
+          phase: 'open' as const,
+          pipeline: 'running' as const,
+          mergeable: null,
+          checks: { completed: 0, total: 1, successful: 0, failed: 0, pending: 1 },
+        }
+      : null,
+  );
   const server = buildServer({
     eventStore: ctx.store,
     bus,
@@ -116,6 +133,7 @@ it('reads the pull requests of a session quiet for days only once a half hour', 
     await server.ready();
     await vi.waitFor(() => expect(readsOf('busy')).toBeGreaterThanOrEqual(4), { timeout: 5_000 });
     expect(readsOf('quiet')).toBe(1);
+    expect(readsOf('ci')).toBeGreaterThanOrEqual(3);
   } finally {
     await server.close();
   }

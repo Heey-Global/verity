@@ -665,9 +665,11 @@ export function createServerSessionOverview({
         ),
       ),
     isOpen: (sessionId) => isSessionOpen?.(sessionId) === true,
+    now: () => (deps.pullRequestCacheNow ?? Date.now)(),
   });
-  /** When the sweep last read a dormant session's repository rows. */
-  const dormantRowsReadAt = new Map<string, number>();
+  /** When the sweep last read a dormant session's repository rows, and whether
+   * CI was running on one of them then. */
+  const dormantRowsRead = new Map<string, { at: number; running: boolean }>();
   const backgroundPrStatus = (session: SessionRecord) =>
     sessionPrCache.get(session, {
       background: true,
@@ -699,8 +701,8 @@ export function createServerSessionOverview({
       await dormancy.refresh(sessions).catch(() => undefined);
       const live = new Set(allSessions.map((session) => session.worktree));
       backgroundPr.prune(live);
-      for (const worktree of dormantRowsReadAt.keys())
-        if (!live.has(worktree)) dormantRowsReadAt.delete(worktree);
+      for (const worktree of dormantRowsRead.keys())
+        if (!live.has(worktree)) dormantRowsRead.delete(worktree);
       for (const worktree of observedPullRequests.keys())
         if (!live.has(worktree)) observedPullRequests.delete(worktree);
       sessionPrCache.prune(live);
@@ -727,17 +729,21 @@ export function createServerSessionOverview({
           app.log.warn({ err, sessionId: session.sessionId }, 'background primary PR check failed');
         }
         // A dormant session's other repositories are read as seldom as its own
-        // pull request.
+        // pull request, unless CI was running on one of them at the last read.
         const dormant = dormancy.isDormant(session);
-        if (!dormant) dormantRowsReadAt.delete(session.worktree);
-        else if (
-          Date.now() - (dormantRowsReadAt.get(session.worktree) ?? -Infinity) <
-          DORMANT_READ_MS
-        )
-          continue;
-        else dormantRowsReadAt.set(session.worktree, Date.now());
+        const sweptAt = (deps.pullRequestCacheNow ?? Date.now)();
+        const lastRows = dormantRowsRead.get(session.worktree);
+        if (!dormant) dormantRowsRead.delete(session.worktree);
+        else if (lastRows && !lastRows.running && sweptAt - lastRows.at < DORMANT_READ_MS) continue;
         try {
           const rows = await observePullRequests(session);
+          if (dormant)
+            dormantRowsRead.set(session.worktree, {
+              at: sweptAt,
+              running: (rows ?? []).some(
+                ({ status }) => status.pipeline === 'running' || status.pipeline === 'pending',
+              ),
+            });
           for (const row of rows ?? []) {
             const pr = row.status;
             if (pr.observationFailed || (pr.repository.isDefault && pr.number === primary?.number))
