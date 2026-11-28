@@ -46,6 +46,10 @@ export function createSessionRepositoryPullRequests(
     status: { ...row.status, pipeline: 'unknown', mergeable: null, observationFailed: true },
   });
   const previous = new Map<string, ResolvedPullRequest[]>();
+  /** Repositories whose last read missed a branch or a recorded pull request:
+   * a failed branch leaves no row to keep, so the next background read reads
+   * every branch again. */
+  const incomplete = new Set<string>();
   const resolve = async (
     session: SessionRecord,
     legacy: PullRequestStatus | null | undefined,
@@ -130,10 +134,40 @@ export function createSessionRepositoryPullRequests(
                 const branches = await (branchService ??= branchesForSession(session));
                 const heads = await branches?.sessionBranches(worktree, true);
                 if (!heads) throw new Error('Repository branch metadata unavailable');
+                // The sweep asked the forge about every branch, and most have
+                // no pull request. One listing of the open ones, shared by the
+                // repository's sessions, leaves the others unread; `null`
+                // (unlisted or incomplete) reads every branch as before.
+                // Recorded pull requests were read by number above, and a
+                // branch whose pull request was open at the last read is read
+                // once more, so the sweep sees it merged or closed. One opened
+                // and closed between two listings without reported activity
+                // is seen only by a viewer's read.
+                // The first background read of a repository reads every branch:
+                // without an earlier read there is no row to keep for a pull
+                // request merged since, nor a branch known to have had one.
+                const open =
+                  background &&
+                  pullRequestNumber === undefined &&
+                  previous.has(key) &&
+                  !incomplete.has(key) &&
+                  projectPullRequests.openBranches
+                    ? await projectPullRequests.openBranches(target).catch(() => null)
+                    : null;
+                const wasOpen = new Set(
+                  (previous.get(key) ?? []).flatMap((row) =>
+                    row.status.phase === 'open' && row.head ? [row.head] : [],
+                  ),
+                );
                 let branchReadFailure: { error: unknown } | undefined;
+                const unread = new Set<string>();
                 for (const head of new Set(heads)) {
                   if (signal?.aborted) break;
                   if (!head || head === base) continue;
+                  if (open && !open.has(head) && !wasOpen.has(head)) {
+                    unread.add(head);
+                    continue;
+                  }
                   try {
                     const status = await readStatus(head, pullRequestNumber);
                     if (status && !statuses.has(status.number))
@@ -143,6 +177,13 @@ export function createSessionRepositoryPullRequests(
                     branchReadFailure ??= { error };
                     discoveryFailed = true;
                   }
+                }
+                // A merged or closed pull request on a branch left unread keeps
+                // the row the last read showed, as reading it would have.
+                for (const row of previous.get(key) ?? []) {
+                  if (row.head === undefined || !unread.has(row.head)) continue;
+                  if (row.status.phase === 'open' || statuses.has(row.status.number)) continue;
+                  statuses.set(row.status.number, { status: row.status, head: row.head });
                 }
                 if (
                   repositoryId !== undefined &&
@@ -193,6 +234,9 @@ export function createSessionRepositoryPullRequests(
               }
               previous.set(key, rows);
               if (previous.size > 512) previous.delete(previous.keys().next().value!);
+              if (discoveryFailed || failed.size > 0) incomplete.add(key);
+              else incomplete.delete(key);
+              for (const stale of incomplete) if (!previous.has(stale)) incomplete.delete(stale);
             }
             return rows;
           };
@@ -200,6 +244,7 @@ export function createSessionRepositoryPullRequests(
             return await untilAborted(readRepository(), signal);
           } catch (err) {
             if (repositoryId !== undefined) throw err;
+            incomplete.add(key);
             return (previous.get(key) ?? []).map(unavailable);
           }
         }),

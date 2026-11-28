@@ -118,6 +118,9 @@ export function createSessionPrCache(options: {
     priority: boolean;
     /** When the read was asked for, queued or running. */
     since: number;
+    /** Once it left the queue, which runs one read at a time: when the forge
+     * had last answered any read. Waiting until then was waiting on the queue. */
+    answerBeforeStart?: number;
     promise: Promise<PullRequestStatus | null>;
     run(): Promise<void>;
     resolve(status: PullRequestStatus | null): void;
@@ -125,6 +128,9 @@ export function createSessionPrCache(options: {
   const pending = new Map<string, PendingRead>();
   /** When the forge last answered a read of the worktree, kept or replaced. */
   const answered = new Map<string, number>();
+  /** When the forge last answered any read: a read still queued behind others
+   * waits on the queue, not on a forge that is not answering. */
+  let lastAnswer = -Infinity;
   const queued: PendingRead[] = [];
   let active = false;
   const startNext = (): void => {
@@ -173,6 +179,7 @@ export function createSessionPrCache(options: {
       run: async () => {},
     };
     token.run = async () => {
+      token.answerBeforeStart = lastAnswer;
       // Invalidation can happen while this read waits behind another session.
       if (token.disowned) {
         resolve(null);
@@ -190,6 +197,7 @@ export function createSessionPrCache(options: {
           // Only a status is an answer; an error says nothing about health.
           answered.delete(key);
           answered.set(key, now());
+          lastAnswer = now();
           while (answered.size > 4096) answered.delete(answered.keys().next().value!);
         }
       } catch {
@@ -219,7 +227,8 @@ export function createSessionPrCache(options: {
           status,
           visibleStatus,
           at,
-          observedAt: at,
+          // A failed read observed nothing; its masked status keeps the age.
+          observedAt: failures > 0 ? (previous?.observedAt ?? at) : at,
           quietReads: status === null ? Math.min(5, (previous?.quietReads ?? 0) + 1) : 0,
           failures,
           ...(since === undefined ? {} : { noChecksSince: since }),
@@ -273,7 +282,16 @@ export function createSessionPrCache(options: {
   const pendingFor = (worktree: string): number | undefined => {
     const running = pending.get(worktree);
     if (running === undefined) return undefined;
-    return now() - Math.max(running.since, answered.get(worktree) ?? -Infinity);
+    return (
+      now() -
+      Math.max(
+        running.since,
+        answered.get(worktree) ?? -Infinity,
+        // Queued: it waits on the queue while the forge answers others.
+        // Started: it waits on the forge since the answer that let it start.
+        running.answerBeforeStart ?? lastAnswer,
+      )
+    );
   };
   return { get, peek, age, pendingFor, isDue, invalidate, prune };
 }

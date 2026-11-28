@@ -299,3 +299,62 @@ it('preserves PR discovery when the installation cannot mint Actions credentials
   ]);
   expect(fetch).toHaveBeenCalledTimes(2);
 });
+
+// The sweep lists open pull requests to skip branches without one. A listing
+// that read more than the pull request list would cost more than the reads it
+// spares, and one that missed a pull request would hide it from the sweep.
+describe('open pull request heads', () => {
+  // The head repository's id against the base's: a renamed repository keeps
+  // its id but answers with its new name.
+  const row = (branch: string, headRepo = 1) => ({
+    head: { ref: branch, repo: { id: headRepo, full_name: 'acme/renamed' } },
+    base: { repo: { id: 1, full_name: 'acme/renamed' } },
+  });
+  const listing = (pages: (n: number) => unknown, ok = true) => {
+    const urls: string[] = [];
+    const fetch: HttpFetch = async (url) => {
+      urls.push(url);
+      const page = Number(new URL(url).searchParams.get('page'));
+      return ok ? json(pages(page)) : { ok: false, status: 502, json: async () => ({}) };
+    };
+    return { forge: provider(fetch), urls };
+  };
+
+  it('reads only the pull request list and leaves out forks', async () => {
+    const { forge, urls } = listing(() => [row('feat/a'), row('feat/fork', 2)]);
+    expect(await forge.openPullHeads!(project)).toEqual(new Set(['feat/a']));
+    expect(urls).toHaveLength(1);
+    expect(new URL(urls[0]!).pathname).toBe('/repos/acme/app/pulls');
+  });
+
+  it('calls a list longer than the pages read, or an unreadable one, unknown', async () => {
+    const full = Array.from({ length: 30 }, (_, index) => row(`feat/${index}`));
+    const long = listing(() => full);
+    expect(await long.forge.openPullHeads!(project)).toBeNull();
+    expect(long.urls).toHaveLength(3);
+    expect(await listing(() => [], false).forge.openPullHeads!(project)).toBeNull();
+    const short = listing((n) => (n === 1 ? full : [row('feat/last')]));
+    expect((await short.forge.openPullHeads!(project))?.size).toBe(31);
+    expect(short.urls).toHaveLength(2);
+    expect(await listing(() => ({ message: 'nope' })).forge.openPullHeads!(project)).toBeNull();
+  });
+
+  // A rate-limited listing pauses the repository's readers instead of asking
+  // again on every expiry, which would spend the quota the limit protects.
+  it('backs off after a rate limit', async () => {
+    const urls: string[] = [];
+    const fetch: HttpFetch = async (url) => {
+      urls.push(url);
+      return {
+        ok: false,
+        status: 429,
+        headers: { get: (name: string) => (name === 'retry-after' ? '120' : null) },
+        json: async () => ({}),
+      };
+    };
+    const forge = provider(fetch);
+    expect(await forge.openPullHeads!(project)).toBeNull();
+    expect(await forge.openPullHeads!(project)).toBeNull();
+    expect(urls).toHaveLength(1);
+  });
+});

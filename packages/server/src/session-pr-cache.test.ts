@@ -554,3 +554,31 @@ it('does not count a failed replaced read as an answer', async () => {
   now = 45_000;
   expect(cache.pendingFor(session.worktree)).toBe(35_000);
 });
+
+// Reads run one at a time. A read queued behind others' waits on the queue;
+// while the forge answers them, masking its status would bring back the lone
+// Refresh even though nothing is wrong.
+it('counts a queued refresh as out only since the forge last answered any read', async () => {
+  let now = 0;
+  const cache = createSessionPrCache({ load: async () => pr, now: () => now });
+  await cache.get(session);
+  const other = (id: string) => ({ ...session, sessionId: id, worktree: `/wt/${id}` });
+  const first = deferred<PullRequestStatus | null>();
+  const second = deferred<PullRequestStatus | null>();
+  void cache.get(other('o1'), { load: () => first.promise });
+  void cache.get(other('o2'), { load: () => second.promise });
+  now = 1_000;
+  cache.invalidate(session.worktree, true);
+  void cache.get(session, { load: () => new Promise(() => undefined) });
+  now = 25_000;
+  first.resolve(pr);
+  await vi.waitFor(() => expect(cache.pendingFor('/wt/o1')).toBeUndefined());
+  now = 40_000;
+  // Still queued behind o2: counted from o1's answer, not from its own ask.
+  expect(cache.pendingFor(session.worktree)).toBe(15_000);
+  // Leaving the queue starts its own wait on the forge, not the queue's.
+  second.resolve(pr);
+  await vi.waitFor(() => expect(cache.pendingFor('/wt/o2')).toBeUndefined());
+  now = 45_000;
+  expect(cache.pendingFor(session.worktree)).toBe(5_000);
+});
