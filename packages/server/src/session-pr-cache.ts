@@ -86,7 +86,10 @@ export const DORMANT_READ_MS = 30 * 60_000;
 function interval(entry: Entry, background: boolean, dormant = false): number {
   const base = activeInterval(entry, background);
   const running = entry.status?.pipeline === 'running' || entry.status?.pipeline === 'pending';
-  return background && dormant && !running ? Math.max(base, DORMANT_READ_MS) : base;
+  // A failing forge keeps its own, shorter backoff: the next read is a retry.
+  return background && dormant && !running && entry.failures === 0
+    ? Math.max(base, DORMANT_READ_MS)
+    : base;
 }
 
 function activeInterval(entry: Entry, background: boolean): number {

@@ -617,3 +617,22 @@ it('keeps a viewer read of a dormant session at the foreground cadence', async (
   await cache.get(session, { dormant: true });
   expect(load).toHaveBeenCalledTimes(2);
 });
+
+// A failed read of a dormant session's pull request is a retry like any other,
+// not its half-hourly read: the failure backoff decides when to ask again.
+it('retries a failed read of a dormant session on the failure backoff', async () => {
+  let now = 0;
+  const load = vi
+    .fn<() => Promise<PullRequestStatus | null>>()
+    .mockResolvedValueOnce({ ...pr, pipeline: 'success' })
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValue({ ...pr, pipeline: 'success' });
+  const cache = createSessionPrCache({ load, now: () => now });
+  await cache.get(session, { background: true, dormant: true });
+  now = 31 * 60_000;
+  await cache.get(session, { background: true, dormant: true });
+  expect(load).toHaveBeenCalledTimes(2);
+  now += 30_000;
+  await cache.get(session, { background: true, dormant: true });
+  expect(load).toHaveBeenCalledTimes(3);
+});
