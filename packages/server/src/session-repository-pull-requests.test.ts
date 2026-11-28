@@ -401,3 +401,50 @@ it('reads every branch on its first background read of a repository', async () =
   });
   expect(rows?.map((row) => row.status.phase)).toEqual(['merged']);
 });
+
+// A branch whose read failed leaves no row, and so no sign it ever had a pull
+// request; skipping it next time would hide a pull request merged since.
+it('reads every branch again after a background read missed one', async () => {
+  const session = { sessionId: 's', projectId: 'p', worktree: '/site' } as SessionRecord;
+  const project = { id: 'p', kind: 'github', owner: 'team', repo: 'site' } as ProjectRecord;
+  const store = {
+    getProject: async () => project,
+    listProjectRepositories: async () => [
+      {
+        id: 'default:p',
+        projectId: 'p',
+        kind: 'github',
+        name: 'site',
+        owner: 'team',
+        repo: 'site',
+        isDefault: true,
+        removedAt: null,
+      },
+    ],
+    listSessionRepositoryWorkspaces: async () => [],
+  } as unknown as EventStore;
+  const branches = { sessionBranches: async () => ['feat/a'] } as unknown as GitBranchService;
+  const status = vi
+    .fn<ProjectPullRequestBackend['status']>()
+    .mockRejectedValueOnce(new Error('forge unavailable'))
+    .mockResolvedValue(null);
+  const resolve = createSessionRepositoryPullRequests(
+    {
+      eventStore: store,
+      projectPullRequests: {
+        list: vi.fn(),
+        merge: vi.fn(),
+        status,
+        openBranches: async () => new Set<string>(),
+      },
+    },
+    async () => branches,
+  );
+  const sweep = () =>
+    resolve(session, undefined, undefined, undefined, undefined, { background: true });
+  await sweep();
+  await sweep();
+  expect(status).toHaveBeenCalledTimes(2);
+  await sweep();
+  expect(status).toHaveBeenCalledTimes(2);
+});

@@ -46,6 +46,10 @@ export function createSessionRepositoryPullRequests(
     status: { ...row.status, pipeline: 'unknown', mergeable: null, observationFailed: true },
   });
   const previous = new Map<string, ResolvedPullRequest[]>();
+  /** Repositories whose last read missed a branch or a recorded pull request:
+   * a failed branch leaves no row to keep, so the next background read reads
+   * every branch again. */
+  const incomplete = new Set<string>();
   const resolve = async (
     session: SessionRecord,
     legacy: PullRequestStatus | null | undefined,
@@ -136,7 +140,9 @@ export function createSessionRepositoryPullRequests(
                 // (unlisted or incomplete) reads every branch as before.
                 // Recorded pull requests were read by number above, and a
                 // branch whose pull request was open at the last read is read
-                // once more, so the sweep sees it merged or closed.
+                // once more, so the sweep sees it merged or closed. One opened
+                // and closed between two listings without reported activity
+                // is seen only by a viewer's read.
                 // The first background read of a repository reads every branch:
                 // without an earlier read there is no row to keep for a pull
                 // request merged since, nor a branch known to have had one.
@@ -144,6 +150,7 @@ export function createSessionRepositoryPullRequests(
                   background &&
                   pullRequestNumber === undefined &&
                   previous.has(key) &&
+                  !incomplete.has(key) &&
                   projectPullRequests.openBranches
                     ? await projectPullRequests.openBranches(target).catch(() => null)
                     : null;
@@ -227,6 +234,9 @@ export function createSessionRepositoryPullRequests(
               }
               previous.set(key, rows);
               if (previous.size > 512) previous.delete(previous.keys().next().value!);
+              if (discoveryFailed || failed.size > 0) incomplete.add(key);
+              else incomplete.delete(key);
+              for (const stale of incomplete) if (!previous.has(stale)) incomplete.delete(stale);
             }
             return rows;
           };
@@ -234,6 +244,7 @@ export function createSessionRepositoryPullRequests(
             return await untilAborted(readRepository(), signal);
           } catch (err) {
             if (repositoryId !== undefined) throw err;
+            incomplete.add(key);
             return (previous.get(key) ?? []).map(unavailable);
           }
         }),

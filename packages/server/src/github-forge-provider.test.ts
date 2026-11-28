@@ -330,6 +330,28 @@ describe('open pull request heads', () => {
     expect(await long.forge.openPullHeads!(project)).toBeNull();
     expect(long.urls).toHaveLength(3);
     expect(await listing(() => [], false).forge.openPullHeads!(project)).toBeNull();
+    const short = listing((n) => (n === 1 ? full : [row('feat/last')]));
+    expect((await short.forge.openPullHeads!(project))?.size).toBe(31);
+    expect(short.urls).toHaveLength(2);
     expect(await listing(() => ({ message: 'nope' })).forge.openPullHeads!(project)).toBeNull();
+  });
+
+  // A rate-limited listing pauses the repository's readers instead of asking
+  // again on every expiry, which would spend the quota the limit protects.
+  it('backs off after a rate limit', async () => {
+    const urls: string[] = [];
+    const fetch: HttpFetch = async (url) => {
+      urls.push(url);
+      return {
+        ok: false,
+        status: 429,
+        headers: { get: (name: string) => (name === 'retry-after' ? '120' : null) },
+        json: async () => ({}),
+      } as unknown as HttpResponse;
+    };
+    const forge = provider(fetch);
+    expect(await forge.openPullHeads!(project)).toBeNull();
+    expect(await forge.openPullHeads!(project)).toBeNull();
+    expect(urls).toHaveLength(1);
   });
 });
