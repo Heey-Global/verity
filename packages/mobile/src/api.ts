@@ -156,20 +156,13 @@ import {
   usageSchema,
 } from '@verity/events';
 import { z } from 'zod';
-/** Local transport scheduling metadata; fetch implementations may ignore it. */
-export type TransportLane = 'interactive' | 'background';
-export interface TransportRequestInit extends RequestInit {
-  transportLane?: TransportLane;
-}
-function readTransportLane(path: string): TransportLane {
-  const pathname = path.split('?')[0]!;
-  // Conversation, model picking and the project page must not queue behind slow reads.
-  return pathname === '/assistant/conversation' ||
-    /^\/(?:sessions|projects(?:\/[^/]+)?|models)$/u.test(pathname) ||
-    /^\/sessions\/[^/]+(?:\/(?:events|activity|history\/v1))?$/u.test(pathname)
-    ? 'interactive'
-    : 'background';
-}
+import {
+  readTransportLane,
+  withJsonContentType,
+  type TransportLane,
+  type TransportRequestInit,
+} from './request-init.js';
+export type { TransportLane, TransportRequestInit };
 const projectGitHubIssuesSchema = z.object({
   connected: z.boolean(),
   viewerLogin: z.string().nullable(),
@@ -6918,6 +6911,7 @@ export class VerityClient {
     fetchImpl: typeof fetch = this.fetchImpl,
     timingOverride?: { trace: SwitchTiming | undefined },
   ): Promise<Response> {
+    init = withJsonContentType(init);
     if ((init.method ?? 'GET') === 'GET')
       init = { ...init, transportLane: readTransportLane(path) };
     // Attach the per-device bearer token (audit C1) when we have one. Callers pass plain-object

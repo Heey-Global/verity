@@ -71,6 +71,24 @@ function setup(userId?: string) {
 }
 
 describe('MCP Apps scoped routes', () => {
+  it('runs a call sent the way the app sends it, and refuses one without a JSON type', async () => {
+    const f = setup();
+    // The app serializes the call itself; an object payload would make inject
+    // add the JSON type and hide a client that forgets it.
+    const send = (headers: Record<string, string>) =>
+      f.app.inject({
+        method: 'POST',
+        url: `${f.url}/call`,
+        headers,
+        payload: JSON.stringify({ name: 'refresh', arguments: {} }),
+      });
+    const untyped = await send({});
+    expect(untyped.statusCode).toBe(415);
+    expect(f.approve).not.toHaveBeenCalled();
+    const typed = await send({ 'content-type': 'application/json' });
+    expect(typed.statusCode).toBe(200);
+    expect(f.fixture.calls.filter((call) => call.method === 'tools/call')).toHaveLength(1);
+  });
   it('loads the resource, refreshes after the originating turn, and persists the new snapshot without replay', async () => {
     const f = setup();
     const page = await f.app.inject({ method: 'GET', url: f.url });

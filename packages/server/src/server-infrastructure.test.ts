@@ -1565,7 +1565,7 @@ describe('session worktree files', () => {
     });
 
     expect(res.statusCode).toBe(415);
-    expect(res.json()).toEqual({ error: 'invalid request' });
+    expect(res.json()).toEqual({ error: 'unsupported content type' });
   });
 
   it('still parses a JSON body on routes that are not uploads', async () => {
