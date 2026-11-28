@@ -134,16 +134,23 @@ export function createSessionRepositoryPullRequests(
                 // no pull request. One listing of the open ones, shared by the
                 // repository's sessions, leaves the others unread; `null`
                 // (unlisted or incomplete) reads every branch as before.
-                // Recorded pull requests were read by number above.
+                // Recorded pull requests were read by number above, and a
+                // branch whose pull request was open at the last read is read
+                // once more, so the sweep sees it merged or closed.
                 const open =
                   background && pullRequestNumber === undefined && projectPullRequests.openBranches
                     ? await projectPullRequests.openBranches(target).catch(() => null)
                     : null;
+                const wasOpen = new Set(
+                  (previous.get(key) ?? []).flatMap((row) =>
+                    row.status.phase === 'open' && row.head ? [row.head] : [],
+                  ),
+                );
                 let branchReadFailure: { error: unknown } | undefined;
                 for (const head of new Set(heads)) {
                   if (signal?.aborted) break;
                   if (!head || head === base) continue;
-                  if (open && !open.has(head)) continue;
+                  if (open && !open.has(head) && !wasOpen.has(head)) continue;
                   try {
                     const status = await readStatus(head, pullRequestNumber);
                     if (status && !statuses.has(status.number))

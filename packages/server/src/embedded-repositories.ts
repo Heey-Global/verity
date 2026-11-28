@@ -34,7 +34,10 @@ export function createEmbeddedRepositoryAccess(eventStore: EventStore) {
   return forgeRepositoryAccess;
 }
 
-/** Pages of open pull requests the sweep lists per repository (30 each). */
+/** Open pull requests per discovery page: GitHub and Forgejo both list 30,
+ *  unfiltered, so a shorter page is the last. */
+const DISCOVERY_PAGE_SIZE = 30;
+/** Pages of open pull requests the sweep lists per repository. */
 const OPEN_BRANCH_PAGES = 3;
 /** How long one listing of a repository's open pull requests serves the sweep. */
 const OPEN_BRANCHES_FRESH_MS = 60_000;
@@ -164,7 +167,7 @@ export function createEmbeddedRepositoryPullRequests(
           const result = await provider.discover(project, page);
           if (result.errors?.some((error) => error.step === 'pulls')) return null;
           for (const pull of result.pulls) if (!pull.fork) branches.add(pull.branch);
-          if (result.pulls.length < 30) return branches;
+          if (result.pulls.length < DISCOVERY_PAGE_SIZE) return branches;
         }
         // More open pull requests than the pages read: the set is incomplete.
         return null;
