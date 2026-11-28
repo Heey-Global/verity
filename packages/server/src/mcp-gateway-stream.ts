@@ -7,12 +7,12 @@ import { JSON_RPC_VERSION, type McpGatewayResponse } from './mcp-gateway-respons
  * (Claude Code aborts it with "The operation timed out."), and long enough that every call
  * which needs no card still gets an ordinary JSON response with its own status code.
  */
-export const MCP_GATEWAY_STREAM_AFTER_MS = 5_000;
+const MCP_GATEWAY_STREAM_AFTER_MS = 5_000;
 
 /** Interval between keepalives on a held stream. Each one is real traffic for every idle
  *  reaper between the agent and the Server, and a progress notification for a client that
  *  asked for them, which resets its own tool idle timer. */
-export const MCP_GATEWAY_STREAM_HEARTBEAT_MS = 15_000;
+const MCP_GATEWAY_STREAM_HEARTBEAT_MS = 15_000;
 
 export interface McpGatewayStreamTiming {
   streamAfterMs?: number;
