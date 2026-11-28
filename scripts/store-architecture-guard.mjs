@@ -7,12 +7,19 @@ import { serverImportViolations } from './server-import-guard.mjs';
 
 const FACADE = 'packages/store/src/store.ts';
 const DEBT = 'scripts/store-architecture-debt.json';
+const AUTOMATION_COMPATIBILITY = 'packages/store/src/session-automation-compatibility.ts';
 const WORKSPACE_COMPATIBILITY = 'packages/store/src/google-workspace-compatibility.ts';
 
 /** Only direct collaborator calls with forwarded parameters belong in facade methods.
  * Callback adapters and lifecycle infrastructure remain explicit migration debt.
- * @param {string} text */
-export function facadeImplementations(text) {
+ * @param {string} text
+ * @param {string | null} compatibilityName
+ * @param {boolean} requireCompatibility */
+export function facadeImplementations(
+  text,
+  compatibilityName = 'SessionAutomationCompatibility',
+  requireCompatibility = false,
+) {
   const source = ts.createSourceFile(FACADE, text, ts.ScriptTarget.Latest, true);
   const facade = source.statements.find(
     (node) => ts.isClassDeclaration(node) && node.name?.text === 'EventStore',
@@ -24,15 +31,16 @@ export function facadeImplementations(text) {
     (statement) =>
       ts.isImportDeclaration(statement) &&
       ts.isStringLiteral(statement.moduleSpecifier) &&
-      statement.moduleSpecifier.text === './google-workspace-compatibility.js' &&
+      statement.moduleSpecifier.text ===
+        (compatibilityName === 'GoogleWorkspaceCompatibility'
+          ? './google-workspace-compatibility.js'
+          : './session-automation-compatibility.js') &&
       !statement.importClause?.isTypeOnly &&
       statement.importClause?.namedBindings &&
       ts.isNamedImports(statement.importClause.namedBindings) &&
       statement.importClause.namedBindings.elements.some(
         (element) =>
-          !element.isTypeOnly &&
-          !element.propertyName &&
-          element.name.text === 'GoogleWorkspaceCompatibility',
+          !element.isTypeOnly && !element.propertyName && element.name.text === compatibilityName,
       ),
   );
   const extendsClauses =
@@ -42,10 +50,12 @@ export function facadeImplementations(text) {
     extendsClauses.length === 1 &&
     extendsClauses[0].types.length === 1 &&
     ts.isIdentifier(extendsClauses[0].types[0].expression) &&
-    extendsClauses[0].types[0].expression.text === 'GoogleWorkspaceCompatibility' &&
+    extendsClauses[0].types[0].expression.text === compatibilityName &&
     !extendsClauses[0].types[0].typeArguments?.length;
   const executableHeader =
-    ts.getDecorators(facade)?.length || (extendsClauses.length > 0 && !compatibilityBase);
+    ts.getDecorators(facade)?.length ||
+    (extendsClauses.length > 0 && !compatibilityBase) ||
+    (requireCompatibility && compatibilityName !== null && !compatibilityBase);
   const members = [
     ...(executableHeader ? [facade] : []),
     ...facade.members,
@@ -312,8 +322,12 @@ const WORKSPACE_COMPATIBILITY_SURFACE = {
   pruneGoogleSlideInvocations: 'fd6316a91526caaead8d1f7562b95ecb67697596779550bf7701e74a309cabd7',
 };
 
-/** @param {string} text */
-function workspaceCompatibilitySurface(text) {
+/** @param {string} text @param {string} className @param {boolean} workspaceRetired */
+function workspaceCompatibilitySurface(
+  text,
+  className = 'GoogleWorkspaceCompatibility',
+  workspaceRetired = false,
+) {
   if (!text.trim()) return {};
   const javascript = ts.transpileModule(text, {
     compilerOptions: {
@@ -351,10 +365,7 @@ function workspaceCompatibilitySurface(text) {
       statement.exportClause.elements.length === 0
     )
       continue;
-    if (
-      ts.isClassDeclaration(statement) &&
-      statement.name?.text === 'GoogleWorkspaceCompatibility'
-    ) {
+    if (ts.isClassDeclaration(statement) && statement.name?.text === className) {
       record(
         'class',
         ts.factory.updateClassDeclaration(
@@ -362,7 +373,16 @@ function workspaceCompatibilitySurface(text) {
           statement.modifiers,
           statement.name,
           statement.typeParameters,
-          statement.heritageClauses,
+          workspaceRetired && !statement.heritageClauses?.length
+            ? [
+                ts.factory.createHeritageClause(ts.SyntaxKind.ExtendsKeyword, [
+                  ts.factory.createExpressionWithTypeArguments(
+                    ts.factory.createIdentifier('GoogleWorkspaceCompatibility'),
+                    undefined,
+                  ),
+                ]),
+              ]
+            : statement.heritageClauses,
           [],
         ),
       );
@@ -383,6 +403,70 @@ export function workspaceCompatibilityProblems(text, baseText = undefined) {
   if (baseText !== undefined)
     problems.push(...compareBaseline(surface, workspaceCompatibilitySurface(baseText)));
   return problems.map((problem) => 'Workspace compatibility: ' + problem);
+}
+
+const AUTOMATION_COMPATIBILITY_SURFACE = {
+  'module: 0': 'c3096c67ba16f1f11765da12dd576cefa3bc77ba110d58b9d8fc438157da61e8',
+  class: 'd104692975af7e8a0ee2a79a4c3a5e44d2508c3613060861f1fb8307001f845b',
+  markSessionAutomation: 'ba28c555d16e5b9e20d475cb73328097a2b7b9cd59f723b71b029645816ca64a',
+  hasSessionAutomationMarker: '219a35759e0c41ba480cd2511048d33d7e46f6bfba8116bfc84bd50c4ec8658d',
+  deleteSessionAutomationMarker: 'f1b03e57b1f31da45563174d7948f4ddb7c9bf68bca2ba518cf9f3afa8067ae9',
+  setSessionAutomation: 'd9031e53dc2801f93118fad8af293b6f51e1f502e0be1f7d4ce96c3a11b19829',
+  getSessionAutomation: '7b8f2cff38dde69e84c44e967fd7451621531be87835bff272994c2e512f5e63',
+  setSessionAutomationStatus: '20f77a01e59014c6097da25218b85afc0b3cc4d2e0ec60ba0ae4773b8709ee73',
+  deleteSessionAutomation: 'ee757f7aaba1ad2f218792669aa26f83787b14c67e900999e4219ce349b0c996',
+  listSessionAutomationStatuses: '4f5c485402d0453afbfc01862f639cdd39495ab3d75cc21858c28595c35755e9',
+  listDueSessionAutomations: 'dfd24d4177bef4ec445a21196c33a4f20d3f99fac576c94cea1e00a11355a1f2',
+  nextSessionAutomationDueAt: 'f40599c3e097675d0e738f2431c2708b728efe786bbaab25507ec57d235c784a',
+  claimSessionAutomationRun: 'bd82b6f6b92d34b91f38d87967835f88f6509b5ce40a530fca068d8d7947b0b9',
+  recordSessionAutomationOutcome:
+    '40fd344c70e832955b6617d89a818dba3fae1d85260941ed578179d605e97b0b',
+};
+
+/** @param {string} text @param {string | undefined} baseText @param {boolean} workspaceRetired */
+export function automationCompatibilityProblems(
+  text,
+  baseText = undefined,
+  workspaceRetired = false,
+) {
+  const surface = workspaceCompatibilitySurface(
+    text,
+    'SessionAutomationCompatibility',
+    workspaceRetired,
+  );
+  const problems = compareBaseline(surface, AUTOMATION_COMPATIBILITY_SURFACE);
+  if (baseText !== undefined)
+    problems.push(
+      ...compareBaseline(
+        surface,
+        workspaceCompatibilitySurface(baseText, 'SessionAutomationCompatibility', workspaceRetired),
+      ),
+    );
+  if (
+    !workspaceRetired &&
+    surface.class &&
+    surface['module: 0'] !== AUTOMATION_COMPATIBILITY_SURFACE['module: 0']
+  ) {
+    problems.push('Active workspace compatibility requires its runtime base import');
+  }
+  if (workspaceRetired && text.trim()) {
+    const source = ts.createSourceFile(
+      AUTOMATION_COMPATIBILITY,
+      text,
+      ts.ScriptTarget.Latest,
+      true,
+    );
+    if (
+      source.statements.some(
+        (statement) =>
+          (ts.isImportDeclaration(statement) && !statement.importClause?.isTypeOnly) ||
+          (ts.isClassDeclaration(statement) && statement.heritageClauses?.length),
+      )
+    ) {
+      problems.push('Retired workspace compatibility must have no runtime import or base');
+    }
+  }
+  return problems.map((problem) => 'Automation compatibility: ' + problem);
 }
 
 /** @param {string} root @param {string[]} files */
@@ -407,18 +491,65 @@ export function checkStoreArchitecture(root) {
       (f) => /\.[cm]?[jt]sx?$/.test(f) && !f.startsWith('vendor/') && existsSync(join(root, f)),
     );
   const record = parseRecord(readFileSync(join(root, DEBT), 'utf8'));
+  const workspace = existsSync(join(root, WORKSPACE_COMPATIBILITY))
+    ? readFileSync(join(root, WORKSPACE_COMPATIBILITY), 'utf8')
+    : '';
+  const automation = existsSync(join(root, AUTOMATION_COMPATIBILITY))
+    ? readFileSync(join(root, AUTOMATION_COMPATIBILITY), 'utf8')
+    : '';
+  const workspaceActive = !!workspaceCompatibilitySurface(workspace).class;
+  const automationActive = !!workspaceCompatibilitySurface(
+    automation,
+    'SessionAutomationCompatibility',
+  ).class;
+  const compatibilityName = automationActive
+    ? 'SessionAutomationCompatibility'
+    : workspaceActive
+      ? 'GoogleWorkspaceCompatibility'
+      : null;
   const problems = compareImplementations(
-    facadeImplementations(readFileSync(join(root, FACADE), 'utf8')),
+    facadeImplementations(readFileSync(join(root, FACADE), 'utf8'), compatibilityName, true),
     record.methods,
   );
   const base = baseRecord(root);
+  // A forwarding override can silently change the target while hiding a guarded base method.
+  const owned = new Set(
+    [
+      ...Object.keys(WORKSPACE_COMPATIBILITY_SURFACE),
+      ...Object.keys(AUTOMATION_COMPATIBILITY_SURFACE),
+      ...Object.keys(workspaceCompatibilitySurface(workspace)),
+      ...Object.keys(workspaceCompatibilitySurface(automation, 'SessionAutomationCompatibility')),
+      ...Object.keys(workspaceCompatibilitySurface(base?.workspaceCompatibility ?? '')),
+      ...Object.keys(
+        workspaceCompatibilitySurface(
+          base?.automationCompatibility ?? '',
+          'SessionAutomationCompatibility',
+        ),
+      ),
+    ].filter((name) => name !== 'class' && !name.startsWith('module: ')),
+  );
+  const source = ts.createSourceFile(
+    FACADE,
+    readFileSync(join(root, FACADE), 'utf8'),
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  const facade = source.statements.find(
+    (node) => ts.isClassDeclaration(node) && node.name?.text === 'EventStore',
+  );
+  if (facade && ts.isClassDeclaration(facade)) {
+    for (const member of facade.members) {
+      if (!member.name) continue;
+      const name =
+        ts.isIdentifier(member.name) || ts.isStringLiteralLike(member.name)
+          ? member.name.text
+          : member.name.getText(source);
+      if (owned.has(name)) problems.push('Facade shadows compatibility member: ' + name);
+    }
+  }
+  problems.push(...workspaceCompatibilityProblems(workspace, base?.workspaceCompatibility));
   problems.push(
-    ...workspaceCompatibilityProblems(
-      existsSync(join(root, WORKSPACE_COMPATIBILITY))
-        ? readFileSync(join(root, WORKSPACE_COMPATIBILITY), 'utf8')
-        : '',
-      base?.workspaceCompatibility,
-    ),
+    ...automationCompatibilityProblems(automation, base?.automationCompatibility, !workspaceActive),
   );
   const imports = storeImportViolations(root, files);
   for (const path of imports)
@@ -431,6 +562,25 @@ export function checkStoreArchitecture(root) {
       if (!base.imports.includes(path)) problems.push('Import exception added: ' + path);
   }
   return problems;
+}
+
+/** Only an actual facade method establishes the original extraction baseline.
+ * @param {string} text */
+export function hasFacadeAutomation(text) {
+  const source = ts.createSourceFile(FACADE, text, ts.ScriptTarget.Latest, true);
+  const facade = source.statements.find(
+    (node) => ts.isClassDeclaration(node) && node.name?.text === 'EventStore',
+  );
+  return (
+    !!facade &&
+    ts.isClassDeclaration(facade) &&
+    facade.members.some(
+      (member) =>
+        ts.isMethodDeclaration(member) &&
+        member.name.getText(source) === 'setSessionAutomation' &&
+        !!member.body,
+    )
+  );
 }
 
 /** @param {string} root */
@@ -470,6 +620,15 @@ function baseRecord(root) {
   ].every((method) => Object.hasOwn(record.methods, method));
   return {
     ...record,
+    automationCompatibility: execFileSync(
+      'git',
+      ['ls-tree', '--name-only', ref, AUTOMATION_COMPATIBILITY],
+      options,
+    ).trim()
+      ? execFileSync('git', ['show', ref + ':' + AUTOMATION_COMPATIBILITY], options)
+      : hasFacadeAutomation(execFileSync('git', ['show', ref + ':' + FACADE], options))
+        ? undefined
+        : '',
     workspaceCompatibility: compatibilityExists
       ? execFileSync('git', ['show', ref + ':' + WORKSPACE_COMPATIBILITY], options)
       : initialExtraction
