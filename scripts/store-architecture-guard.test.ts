@@ -358,7 +358,11 @@ it('rejects executable changes in the approved workspace compatibility surface',
 });
 
 it('compares the compatibility source against the merge base independently of the approved hash', () => {
-  const current = readFileSync('packages/store/src/google-workspace-compatibility.ts', 'utf8');
+  const current = `export abstract class GoogleWorkspaceCompatibility {
+    async claimGoogleWorkspaceInvocation(input: unknown) {
+      return this.claimGoogleSlideInvocation(input);
+    }
+  }`;
   expect(workspaceCompatibilityProblems(current, current)).toEqual([]);
   const previous = current.replace(
     'return this.claimGoogleSlideInvocation(input);',

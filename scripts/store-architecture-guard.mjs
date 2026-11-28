@@ -313,7 +313,7 @@ const WORKSPACE_COMPATIBILITY_SURFACE = {
 };
 
 /** @param {string} text */
-export function workspaceCompatibilitySurface(text) {
+function workspaceCompatibilitySurface(text) {
   if (!text.trim()) return {};
   const javascript = ts.transpileModule(text, {
     compilerOptions: {
