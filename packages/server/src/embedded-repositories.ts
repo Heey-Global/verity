@@ -69,6 +69,8 @@ export function createEmbeddedRepositoryPullRequests(
   /** A mutation forgets the project's listings; activity, which arrives with
    * every tool call, only shortens them, so a busy agent lists at most every
    * {@link OPEN_BRANCHES_ACTIVITY_MS}. */
+  // Listings are keyed by the project id first: a module repository's record
+  // (`projectForRepository`) keeps its project's id.
   const forgetOpenBranches = (projectId: string, activity = false) => {
     const prefix = JSON.stringify([projectId]).slice(0, -1);
     for (const [key, entry] of openBranchReads) {
