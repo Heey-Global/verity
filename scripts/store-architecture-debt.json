@@ -29,9 +29,5 @@
     "sessionMoves": "a316dca3 9f0d3804 db75340d 017e95cf c72922fb 31359f37 21407131 66d46e10",
     "finishSessionDeletionCleanup": "f6e98a4d adb2142a ec69ba7f 85562774 0dbfc9bc 7a63cd2a 7922dce3 0adb0cba"
   },
-  "imports": [
-    "packages/store/src/db.ts -> packages/store/src/migrations.ts",
-    "packages/store/src/migrations.ts -> packages/store/src/store.ts",
-    "packages/store/src/pglite-template.ts -> packages/store/src/migrations.ts"
-  ]
+  "imports": []
 }
