@@ -44,7 +44,7 @@ export interface GitHubForgeProviderOptions {
 }
 
 /** Open pull requests per discovery page. Discovery returns every row of the
- * page, so a shorter page is the last (`embedded-repositories` relies on it). */
+ * page, so a shorter page is the last (`openPullHeads` relies on it). */
 export const GITHUB_DISCOVERY_PAGE_SIZE = 30;
 /** Pages of open pull requests `openPullHeads` reads before calling the list
  * incomplete. */

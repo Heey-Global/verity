@@ -118,8 +118,9 @@ export function createSessionPrCache(options: {
     priority: boolean;
     /** When the read was asked for, queued or running. */
     since: number;
-    /** Whether it left the queue, which runs one read at a time. */
-    started?: boolean;
+    /** Once it left the queue, which runs one read at a time: when the forge
+     * had last answered any read. Waiting until then was waiting on the queue. */
+    answerBeforeStart?: number;
     promise: Promise<PullRequestStatus | null>;
     run(): Promise<void>;
     resolve(status: PullRequestStatus | null): void;
@@ -178,7 +179,7 @@ export function createSessionPrCache(options: {
       run: async () => {},
     };
     token.run = async () => {
-      token.started = true;
+      token.answerBeforeStart = lastAnswer;
       // Invalidation can happen while this read waits behind another session.
       if (token.disowned) {
         resolve(null);
@@ -286,7 +287,9 @@ export function createSessionPrCache(options: {
       Math.max(
         running.since,
         answered.get(worktree) ?? -Infinity,
-        running.started === true ? -Infinity : lastAnswer,
+        // Queued: it waits on the queue while the forge answers others.
+        // Started: it waits on the forge since the answer that let it start.
+        running.answerBeforeStart ?? lastAnswer,
       )
     );
   };
