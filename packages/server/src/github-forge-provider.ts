@@ -46,6 +46,9 @@ export interface GitHubForgeProviderOptions {
 /** Open pull requests per discovery page. Discovery returns every row of the
  * page, so a shorter page is the last (`embedded-repositories` relies on it). */
 export const GITHUB_DISCOVERY_PAGE_SIZE = 30;
+/** Pages of open pull requests `openPullHeads` reads before calling the list
+ * incomplete. */
+const GITHUB_OPEN_HEAD_PAGES = 3;
 
 /**
  * The GitHub App-backed {@link ForgeProvider}. It owns the per-checkout PR services
@@ -110,6 +113,37 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
   >();
   let nextObservationScope = 0;
   return {
+    // The sweep's listing of open pull request branches: one request per page,
+    // where a discovery page also reads the repository and its workflow runs.
+    async openPullHeads(ref) {
+      const key = `${ref.owner.toLowerCase()}/${ref.repo.toLowerCase()}`;
+      const cooldown = prFailureCooldownFor(ref.owner, ref.repo);
+      if (Date.now() < Math.max(cooldown.until, discoveryFailureCooldowns.get(key) ?? 0))
+        return null;
+      const mint = opts.discoveryPrTokenMint ?? opts.discoveryTokenMint ?? opts.projectTokenMint;
+      const token = await mint(ref);
+      if (!token) return null;
+      const heads = new Set<string>();
+      for (let page = 1; page <= GITHUB_OPEN_HEAD_PAGES; page += 1) {
+        const response = await discoveryFetch(
+          `https://api.github.com/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}/pulls?state=open&per_page=${GITHUB_DISCOVERY_PAGE_SIZE}&page=${page}`,
+          {
+            headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
+            signal: AbortSignal.timeout(10_000),
+          },
+        );
+        if (!response.ok) return null;
+        const rows: unknown = await response.json();
+        if (!Array.isArray(rows)) return null;
+        for (const row of rows as { head?: { ref?: string; repo?: { full_name?: string } } }[]) {
+          const own =
+            row.head?.repo?.full_name?.toLowerCase() === `${ref.owner}/${ref.repo}`.toLowerCase();
+          if (own && typeof row.head?.ref === 'string') heads.add(row.head.ref);
+        }
+        if (rows.length < GITHUB_DISCOVERY_PAGE_SIZE) return heads;
+      }
+      return null;
+    },
     async discover(ref, page) {
       const cooldown = prFailureCooldownFor(ref.owner, ref.repo);
       const key = `${ref.owner.toLowerCase()}/${ref.repo.toLowerCase()}`;

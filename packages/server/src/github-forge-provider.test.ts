@@ -299,3 +299,37 @@ it('preserves PR discovery when the installation cannot mint Actions credentials
   ]);
   expect(fetch).toHaveBeenCalledTimes(2);
 });
+
+// The sweep lists open pull requests to skip branches without one. A listing
+// that read more than the pull request list would cost more than the reads it
+// spares, and one that missed a pull request would hide it from the sweep.
+describe('open pull request heads', () => {
+  const row = (branch: string, repo = 'acme/app') => ({
+    head: { ref: branch, repo: { full_name: repo } },
+  });
+  const listing = (pages: (n: number) => unknown, ok = true) => {
+    const urls: string[] = [];
+    const fetch: HttpFetch = async (url) => {
+      urls.push(url);
+      const page = Number(new URL(url).searchParams.get('page'));
+      return ok ? json(pages(page)) : { ok: false, status: 502, json: async () => ({}) };
+    };
+    return { forge: provider(fetch), urls };
+  };
+
+  it('reads only the pull request list and leaves out forks', async () => {
+    const { forge, urls } = listing(() => [row('feat/a'), row('feat/fork', 'someone/app')]);
+    expect(await forge.openPullHeads!(project)).toEqual(new Set(['feat/a']));
+    expect(urls).toHaveLength(1);
+    expect(new URL(urls[0]!).pathname).toBe('/repos/acme/app/pulls');
+  });
+
+  it('calls a list longer than the pages read, or an unreadable one, unknown', async () => {
+    const full = Array.from({ length: 30 }, (_, index) => row(`feat/${index}`));
+    const long = listing(() => full);
+    expect(await long.forge.openPullHeads!(project)).toBeNull();
+    expect(long.urls).toHaveLength(3);
+    expect(await listing(() => [], false).forge.openPullHeads!(project)).toBeNull();
+    expect(await listing(() => ({ message: 'nope' })).forge.openPullHeads!(project)).toBeNull();
+  });
+});

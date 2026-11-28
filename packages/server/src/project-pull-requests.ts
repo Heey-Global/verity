@@ -37,7 +37,10 @@ export interface ProjectPullRequestBackend {
   defaultBranch?(project: ProjectRecord): Promise<string>;
   /** Head branches of the repository's open pull requests from its own
    *  forks excluded, or `null` when the list is unavailable or incomplete.
-   *  One listing serves every session of the repository for a while. */
+   *  One listing serves every session of the repository for up to a minute,
+   *  ten seconds once activity in the project is reported, so a pull request
+   *  opened meanwhile reaches the sweep that much later; viewers read every
+   *  branch. */
   openBranches?(project: ProjectRecord): Promise<ReadonlySet<string> | null>;
   hasOpenPullRequest?(project: ProjectRecord, branch: string): Promise<boolean>;
   invalidate?(project: ProjectRecord): Promise<void>;

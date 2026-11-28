@@ -3,7 +3,6 @@ import type { EventStore, ProjectRecord } from '@verity/store';
 import type { createEmbeddedGitHub } from './embedded-github.js';
 import { ForgejoTransport } from './forgejo-transport.js';
 import type { ForgeDiscoveryPage, PullRequestStatus } from './forge-provider.js';
-import { GITHUB_DISCOVERY_PAGE_SIZE } from './github-forge-provider.js';
 import { projectForgeProvider } from './project-forge-provider.js';
 import { createProjectForgeStatusReader } from './project-forge-status.js';
 import type { ProjectPullRequestBackend } from './project-pull-requests.js';
@@ -35,8 +34,6 @@ export function createEmbeddedRepositoryAccess(eventStore: EventStore) {
   return forgeRepositoryAccess;
 }
 
-/** Pages of open pull requests the sweep lists per repository. */
-const OPEN_BRANCH_PAGES = 3;
 /** How long one listing of a repository's open pull requests serves the sweep. */
 const OPEN_BRANCHES_FRESH_MS = 60_000;
 /** The shortest a listing serves once activity in its project was reported. */
@@ -164,16 +161,7 @@ export function createEmbeddedRepositoryPullRequests(
         // below it, and a short page would then look like the whole list.
         if (project.kind !== 'github') return null;
         const provider = await projectForgeProvider(eventStore, githubForge, project);
-        if (!provider?.discover) return null;
-        const branches = new Set<string>();
-        for (let page = 1; page <= OPEN_BRANCH_PAGES; page += 1) {
-          const result = await provider.discover(project, page);
-          if (result.errors?.some((error) => error.step === 'pulls')) return null;
-          for (const pull of result.pulls) if (!pull.fork) branches.add(pull.branch);
-          if (result.pulls.length < GITHUB_DISCOVERY_PAGE_SIZE) return branches;
-        }
-        // More open pull requests than the pages read: the set is incomplete.
-        return null;
+        return (await provider?.openPullHeads?.(project)) ?? null;
       })().catch(() => null);
       // Re-inserted so the bound below evicts the least recently listed.
       openBranchReads.delete(key);
