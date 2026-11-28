@@ -1,18 +1,22 @@
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import {
   checkStoreArchitecture,
   compareBaseline,
   compareImplementations,
   facadeImplementations,
   workspaceCompatibilityProblems,
+  automationCompatibilityProblems,
+  hasFacadeAutomation,
   storeImportViolations,
 } from './store-architecture-guard.mjs';
 
 const roots: string[] = [];
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -297,22 +301,23 @@ it('detects queries through the raw database handle', () => {
 });
 
 it('allows only the explicitly imported workspace compatibility base', () => {
-  const declaration = 'class EventStore extends GoogleWorkspaceCompatibility {}';
+  const declaration = 'class EventStore extends SessionAutomationCompatibility {}';
   const imported =
-    "import { GoogleWorkspaceCompatibility } from './google-workspace-compatibility.js';";
+    "import { SessionAutomationCompatibility } from './session-automation-compatibility.js';";
   expect(facadeImplementations(imported + declaration)).toEqual({});
   for (const prefix of [
     '',
-    "import { GoogleWorkspaceCompatibility } from './other.js';",
-    "import type { GoogleWorkspaceCompatibility } from './google-workspace-compatibility.js';",
-    "import { Other as GoogleWorkspaceCompatibility } from './google-workspace-compatibility.js';",
+    "import { SessionAutomationCompatibility } from './other.js';",
+    "import type { SessionAutomationCompatibility } from './session-automation-compatibility.js';",
+    "import { Other as SessionAutomationCompatibility } from './session-automation-compatibility.js';",
   ]) {
     expect(Object.keys(facadeImplementations(prefix + declaration))).toHaveLength(1);
   }
   expect(
     Object.keys(
       facadeImplementations(
-        imported + 'class EventStore extends GoogleWorkspaceCompatibility { read() { return 1; } }',
+        imported +
+          'class EventStore extends SessionAutomationCompatibility { read() { return 1; } }',
       ),
     ),
   ).toEqual(['read']);
@@ -321,10 +326,10 @@ it('allows only the explicitly imported workspace compatibility base', () => {
 it('preserves the constructor fingerprint only for an argument-free compatibility super call', () => {
   const original = facadeImplementations('class EventStore { constructor(db) { this.db = db; } }');
   const prefix =
-    "import { GoogleWorkspaceCompatibility } from './google-workspace-compatibility.js';";
+    "import { SessionAutomationCompatibility } from './session-automation-compatibility.js';";
   const source = (call: string) =>
     prefix +
-    'class EventStore extends GoogleWorkspaceCompatibility { constructor(db) { ' +
+    'class EventStore extends SessionAutomationCompatibility { constructor(db) { ' +
     call +
     '; this.db = db; } }';
   expect(facadeImplementations(source('super()'))).toEqual(original);
@@ -398,4 +403,238 @@ it('rejects reintroducing compatibility methods after full retirement', () => {
   const current = readFileSync('packages/store/src/google-workspace-compatibility.ts', 'utf8');
   expect(workspaceCompatibilityProblems('', current)).toEqual([]);
   expect(workspaceCompatibilityProblems(current, '').length).toBeGreaterThan(0);
+});
+
+it('guards automation runtime members, imports and inheritance while allowing retirement', () => {
+  const current = readFileSync('packages/store/src/session-automation-compatibility.ts', 'utf8');
+  expect(automationCompatibilityProblems(current, current)).toEqual([]);
+  expect(automationCompatibilityProblems('', current)).toEqual([]);
+  expect(automationCompatibilityProblems(current, '').length).toBeGreaterThan(0);
+  expect(
+    automationCompatibilityProblems(
+      current.replace('sessionId: string', 'sessionId: SessionId'),
+      current,
+    ),
+  ).toEqual([]);
+  for (const member of [
+    'constructor() { super(); register(); }',
+    'state = register();',
+    'static { register(); }',
+    'extra() { return 1; }',
+  ]) {
+    const changed = current.replace(
+      'extends GoogleWorkspaceCompatibility {',
+      'extends GoogleWorkspaceCompatibility { ' + member,
+    );
+    expect(automationCompatibilityProblems(changed).length).toBeGreaterThan(0);
+  }
+  expect(
+    automationCompatibilityProblems(
+      current.replace('extends GoogleWorkspaceCompatibility', 'extends Other'),
+    ).length,
+  ).toBeGreaterThan(0);
+  expect(
+    automationCompatibilityProblems(
+      current.replace('./google-workspace-compatibility.js', './other.js'),
+    ).length,
+  ).toBeGreaterThan(0);
+  expect(
+    automationCompatibilityProblems("import { register } from './side-effects.js';\n" + current)
+      .length,
+  ).toBeGreaterThan(0);
+  expect(
+    automationCompatibilityProblems(
+      current.replace(
+        "import { GoogleWorkspaceCompatibility } from './google-workspace-compatibility.js';",
+        '',
+      ),
+    ).length,
+  ).toBeGreaterThan(0);
+  const retired = current.replace(/ {2}async getSessionAutomation\([\s\S]*?\n {2}}\n/, '');
+  expect(retired).not.toBe(current);
+  expect(automationCompatibilityProblems(retired, current)).toEqual([]);
+});
+
+it('requires a real EventStore method before allowing the initial automation extraction', () => {
+  expect(
+    hasFacadeAutomation(
+      'class EventStore { async setSessionAutomation(input) { return this.sessionAutomations.setSessionAutomation(input); } }',
+    ),
+  ).toBe(true);
+  for (const text of [
+    '// async setSessionAutomation(\nclass EventStore {}',
+    'class Other { async setSessionAutomation() {} } class EventStore {}',
+    'class EventStore { text = "async setSessionAutomation("; }',
+    'class EventStore { abstract setSessionAutomation(): void; }',
+  ])
+    expect(hasFacadeAutomation(text)).toBe(false);
+});
+
+it('allows either compatibility layer to retire through the production guard', () => {
+  // Keep the fixture and the guard's in-process Git calls outside hook overrides.
+  for (const name of Object.keys(process.env)) {
+    if (name.startsWith('GIT_')) vi.stubEnv(name, undefined);
+  }
+  vi.stubEnv('GIT_CONFIG_GLOBAL', '/dev/null');
+  vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+  const root = mkdtempSync(join(tmpdir(), 'store-retirement-'));
+  roots.push(root);
+  mkdirSync(join(root, 'packages/store/src'), { recursive: true });
+  mkdirSync(join(root, 'scripts'));
+  mkdirSync(join(root, 'packages/server/src'), { recursive: true });
+  writeFileSync(join(root, 'packages/server/src/index.ts'), 'export {};');
+  writeFileSync(
+    join(root, 'packages/server/tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: { module: 'NodeNext', moduleResolution: 'NodeNext' },
+      include: ['src/**/*.ts'],
+    }),
+  );
+  writeFileSync(
+    join(root, 'packages/store/tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: { module: 'NodeNext', moduleResolution: 'NodeNext' },
+      include: ['src/**/*.ts'],
+    }),
+  );
+  execFileSync('git', ['init', '-q', root]);
+  writeFileSync(
+    join(root, 'scripts/store-architecture-debt.json'),
+    JSON.stringify({ methods: {}, imports: [] }),
+  );
+  const workspacePath = 'packages/store/src/google-workspace-compatibility.ts';
+  const automationPath = 'packages/store/src/session-automation-compatibility.ts';
+  const workspace = readFileSync(workspacePath, 'utf8');
+  const automation = readFileSync(automationPath, 'utf8');
+  const facade = (name: string, module: string) =>
+    `import { ${name} } from './${module}.js'; class EventStore extends ${name} {}`;
+  writeFileSync(join(root, workspacePath), workspace);
+  writeFileSync(join(root, automationPath), automation);
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('SessionAutomationCompatibility', 'session-automation-compatibility'),
+  );
+  execFileSync('git', ['add', '.'], { cwd: root });
+  execFileSync(
+    'git',
+    [
+      '-c',
+      'user.name=Architecture guard fixture',
+      '-c',
+      'user.email=architecture-test@example.com',
+      'commit',
+      '-qm',
+      'test fixture baseline',
+    ],
+    { cwd: root },
+  );
+  vi.stubEnv(
+    'STORE_ARCHITECTURE_BASE',
+    execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
+  );
+  expect(checkStoreArchitecture(root)).toEqual([]);
+  writeFileSync(join(root, 'packages/store/src/store.ts'), 'class EventStore {}');
+  expect(checkStoreArchitecture(root).length).toBeGreaterThan(0);
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('SessionAutomationCompatibility', 'session-automation-compatibility'),
+  );
+  for (const method of ['markSessionAutomation', 'getSessionWorkspaceFile']) {
+    const shadow = facade(
+      'SessionAutomationCompatibility',
+      'session-automation-compatibility',
+    ).replace(
+      '{}',
+      `{ ${method}(sessionId, marker) { return this.sessionAutomations.hasSessionAutomationMarker(sessionId, marker); } }`,
+    );
+    writeFileSync(join(root, 'packages/store/src/store.ts'), shadow);
+    expect(checkStoreArchitecture(root)).toContain(
+      'Facade shadows compatibility member: ' + method,
+    );
+  }
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('SessionAutomationCompatibility', 'session-automation-compatibility'),
+  );
+  const retiredMethod = automation.replace(/ {2}async getSessionAutomation\([\s\S]*?\n {2}}\n/, '');
+  expect(retiredMethod).not.toBe(automation);
+  writeFileSync(join(root, automationPath), retiredMethod);
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('SessionAutomationCompatibility', 'session-automation-compatibility').replace(
+      '{}',
+      '{ getSessionAutomation(id) { return this.sessionAutomations.deleteSessionAutomation(id); } }',
+    ),
+  );
+  expect(checkStoreArchitecture(root)).toContain(
+    'Facade shadows compatibility member: getSessionAutomation',
+  );
+  writeFileSync(join(root, automationPath), automation);
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('SessionAutomationCompatibility', 'session-automation-compatibility'),
+  );
+  writeFileSync(
+    join(root, automationPath),
+    "import { GoogleWorkspaceCompatibility } from './google-workspace-compatibility.js';",
+  );
+  expect(checkStoreArchitecture(root).length).toBeGreaterThan(0);
+  writeFileSync(join(root, automationPath), automation);
+  // Automation retires first: only the workspace inheritance remains.
+  rmSync(join(root, automationPath));
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('GoogleWorkspaceCompatibility', 'google-workspace-compatibility'),
+  );
+  expect(checkStoreArchitecture(root)).toEqual([]);
+  // Workspace retires first: automation loses only its import and base.
+  rmSync(join(root, workspacePath));
+  const standalone = automation
+    .replace(
+      "import { GoogleWorkspaceCompatibility } from './google-workspace-compatibility.js';",
+      '',
+    )
+    .replace(' extends GoogleWorkspaceCompatibility', '');
+  writeFileSync(join(root, automationPath), standalone);
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('SessionAutomationCompatibility', 'session-automation-compatibility'),
+  );
+  expect(checkStoreArchitecture(root)).toEqual([]);
+  writeFileSync(
+    join(root, automationPath),
+    standalone.replace(
+      'export abstract class SessionAutomationCompatibility {',
+      'export abstract class SessionAutomationCompatibility { state = register();',
+    ),
+  );
+  expect(checkStoreArchitecture(root).length).toBeGreaterThan(0);
+  rmSync(join(root, automationPath));
+  writeFileSync(join(root, 'packages/store/src/store.ts'), 'class EventStore {}');
+  expect(checkStoreArchitecture(root)).toEqual([]);
+  execFileSync('git', ['add', '-A'], { cwd: root });
+  execFileSync(
+    'git',
+    [
+      '-c',
+      'user.name=Architecture guard fixture',
+      '-c',
+      'user.email=architecture-test@example.com',
+      'commit',
+      '-qm',
+      'retire compatibility layers',
+    ],
+    { cwd: root },
+  );
+  vi.stubEnv(
+    'STORE_ARCHITECTURE_BASE',
+    execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
+  );
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    'class EventStore { markSessionAutomation(id, marker) { return this.sessionAutomations.hasSessionAutomationMarker(id, marker); } }',
+  );
+  expect(checkStoreArchitecture(root)).toContain(
+    'Facade shadows compatibility member: markSessionAutomation',
+  );
 });

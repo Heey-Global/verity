@@ -172,7 +172,7 @@ import { ChangeSubmissionStore } from './change-submissions.js';
 import { GitHubRepositoryIdentityStore } from './github-repository-identity.js';
 import { ForgeConnectionStore } from './forge-connections.js';
 import { CalendarWatchStore } from './calendar-watch.js';
-import { GoogleWorkspaceCompatibility } from './google-workspace-compatibility.js';
+import { SessionAutomationCompatibility } from './session-automation-compatibility.js';
 import { GoogleAccountStore } from './google-accounts.js';
 import { GoogleWorkspaceStore } from './google-workspace.js';
 export type {
@@ -218,13 +218,7 @@ import { KnowledgeStore } from './knowledge.js';
 import { IntegrationStore } from './integrations.js';
 import { LiveMeetingStore } from './live-meetings.js';
 import { StarterProjectStore } from './starter-projects.js';
-import {
-  SessionAutomationStore,
-  type SessionAutomationInput,
-  type SessionAutomationOutcome,
-  type SessionAutomationRecord,
-  type SessionAutomationStatus,
-} from './session-automations.js';
+import { SessionAutomationStore } from './session-automations.js';
 import { SessionPullRequestStore } from './session-pull-requests.js';
 import type { Database } from './schema.js';
 import { ManagedDevServerStore } from './managed-dev-servers.js';
@@ -289,7 +283,7 @@ export {
  * is persisted and again when it is read back, so the log can never hold — or
  * hand out — an event that violates the schema.
  */
-export class EventStore extends GoogleWorkspaceCompatibility implements EventSink {
+export class EventStore extends SessionAutomationCompatibility implements EventSink {
   private readonly projectRepositories = new ProjectRepositoryStore(
     () => this.db,
     (id) => this.getProject(id),
@@ -484,7 +478,7 @@ export class EventStore extends GoogleWorkspaceCompatibility implements EventSin
   );
   private readonly sessionPlanning = new SessionPlanningStore(() => this.db);
   private readonly sessionPullRequests = new SessionPullRequestStore(() => this.db);
-  private readonly sessionAutomations: SessionAutomationStore;
+  protected readonly sessionAutomations: SessionAutomationStore;
   private readonly veritySettings: VeritySettingsStore;
   private readonly projectSettings: ProjectSettingsStore;
   private readonly sessionLinks: SessionLinkStore;
@@ -1165,15 +1159,6 @@ export class EventStore extends GoogleWorkspaceCompatibility implements EventSin
     return this.starterProjects.getStarterProjectId();
   }
 
-  /**
-   * Record that a server-authored automation already fired for this session. Returns
-   * `true` only for the first caller that inserts the marker; concurrent/repeated
-   * attempts for the same `(session, marker)` return `false`.
-   */
-  async markSessionAutomation(sessionId: string, marker: string): Promise<boolean> {
-    return this.sessionAutomations.markSessionAutomation(sessionId, marker);
-  }
-
   /** Keep a terminal PR hidden after the workspace first changes, across restarts. */
   async observeSessionPrVisibility(
     sessionId: string,
@@ -1228,14 +1213,6 @@ export class EventStore extends GoogleWorkspaceCompatibility implements EventSin
     now: number,
   ): Promise<void> {
     return this.sessionPullRequests.finishPrReadyDelivery(sessionId, marker, claim, outcome, now);
-  }
-
-  async hasSessionAutomationMarker(sessionId: string, marker: string): Promise<boolean> {
-    return this.sessionAutomations.hasSessionAutomationMarker(sessionId, marker);
-  }
-
-  async deleteSessionAutomationMarker(sessionId: string, marker: string): Promise<boolean> {
-    return this.sessionAutomations.deleteSessionAutomationMarker(sessionId, marker);
   }
 
   /** Constant-size log marker; a never-written session has no stats row. */
@@ -2043,55 +2020,6 @@ export class EventStore extends GoogleWorkspaceCompatibility implements EventSin
    */
   async updateProjectReleaseStatus(id: string, status: ProjectReleaseStatus): Promise<void> {
     return this.projectLifecycle.updateProjectReleaseStatus(id, status);
-  }
-
-  async setSessionAutomation(
-    input: SessionAutomationInput,
-    now?: Date,
-    checkedWorkspace?: Pick<SessionRecord, 'projectId' | 'worktree'>,
-  ): Promise<SessionAutomationRecord> {
-    return this.sessionAutomations.setSessionAutomation(input, now, checkedWorkspace);
-  }
-
-  async getSessionAutomation(sessionId: string): Promise<SessionAutomationRecord | undefined> {
-    return this.sessionAutomations.getSessionAutomation(sessionId);
-  }
-
-  async setSessionAutomationStatus(
-    sessionId: string,
-    status: SessionAutomationStatus,
-    now?: Date,
-  ): Promise<SessionAutomationRecord | undefined> {
-    return this.sessionAutomations.setSessionAutomationStatus(sessionId, status, now);
-  }
-
-  async deleteSessionAutomation(sessionId: string): Promise<boolean> {
-    return this.sessionAutomations.deleteSessionAutomation(sessionId);
-  }
-
-  async listSessionAutomationStatuses(
-    sessionIds: readonly string[],
-  ): Promise<Map<string, SessionAutomationStatus>> {
-    return this.sessionAutomations.listSessionAutomationStatuses(sessionIds);
-  }
-
-  async listDueSessionAutomations(now: Date): Promise<SessionAutomationRecord[]> {
-    return this.sessionAutomations.listDueSessionAutomations(now);
-  }
-
-  async nextSessionAutomationDueAt(): Promise<Date | null> {
-    return this.sessionAutomations.nextSessionAutomationDueAt();
-  }
-
-  async claimSessionAutomationRun(id: string, ranAt: Date, nextRunAt: Date): Promise<boolean> {
-    return this.sessionAutomations.claimSessionAutomationRun(id, ranAt, nextRunAt);
-  }
-
-  async recordSessionAutomationOutcome(
-    id: string,
-    result: { outcome: SessionAutomationOutcome; detail: string | null },
-  ): Promise<void> {
-    return this.sessionAutomations.recordSessionAutomationOutcome(id, result);
   }
 
   async getVeritySettings(): Promise<VeritySettingsRecord | undefined> {
