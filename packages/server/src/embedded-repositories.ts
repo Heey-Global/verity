@@ -34,8 +34,8 @@ export function createEmbeddedRepositoryAccess(eventStore: EventStore) {
   return forgeRepositoryAccess;
 }
 
-/** Open pull requests per discovery page: GitHub and Forgejo both list 30,
- *  unfiltered, so a shorter page is the last. */
+/** Open pull requests per GitHub discovery page (`per_page=30`, unfiltered),
+ *  so a shorter page is the last. */
 const DISCOVERY_PAGE_SIZE = 30;
 /** Pages of open pull requests the sweep lists per repository. */
 const OPEN_BRANCH_PAGES = 3;
@@ -160,6 +160,9 @@ export function createEmbeddedRepositoryPullRequests(
       const now = Date.now();
       if (cached && cached.expires > now) return cached.read;
       const read = (async (): Promise<ReadonlySet<string> | null> => {
+        // Only GitHub fixes its page size; a Forgejo instance can cap pages
+        // below it, and a short page would then look like the whole list.
+        if (project.kind !== 'github') return null;
         const provider = await projectForgeProvider(eventStore, githubForge, project);
         if (!provider?.discover) return null;
         const branches = new Set<string>();

@@ -347,6 +347,6 @@ it('reads a branch once more after its pull request leaves the open listing', as
   listed = new Set();
   expect((await sweep())?.map((row) => row.status.phase)).toEqual(['merged']);
   status.mockClear();
-  await sweep();
+  expect((await sweep())?.map((row) => row.status.phase)).toEqual(['merged']);
   expect(status).not.toHaveBeenCalled();
 });

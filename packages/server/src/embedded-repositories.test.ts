@@ -29,15 +29,16 @@ const pull = (number: number, branch: string, fork = false) => ({
 });
 
 function backend(discover: (pageNumber: number) => Promise<ForgeDiscoveryPage>) {
+  const connections = { get: vi.fn(async () => undefined) };
   const githubForge = {
     discover: vi.fn((_ref: unknown, n: number) => discover(n)),
     mintProjectToken: async () => 'token',
   };
   const created = createEmbeddedRepositoryPullRequests(
-    {} as EventStore,
+    { forgeConnections: connections } as unknown as EventStore,
     githubForge as unknown as Parameters<typeof createEmbeddedRepositoryPullRequests>[1],
   );
-  return { ...created, discover: githubForge.discover };
+  return { ...created, discover: githubForge.discover, connections };
 }
 
 // One listing of a repository's open pull requests replaces a status read of
@@ -60,6 +61,16 @@ it('lists open pull request branches, and refuses to name a partial list', async
     throw new Error('offline');
   });
   expect(await thrown.projectPullRequests.openBranches!(project)).toBeNull();
+
+  // A Forgejo instance can cap its pages below 30, so a short page proves nothing.
+  expect(
+    await listed.projectPullRequests.openBranches!({
+      ...project,
+      kind: 'forgejo',
+      forgeConnectionId: 'forge',
+    }),
+  ).toBeNull();
+  expect(listed.connections.get).not.toHaveBeenCalled();
 
   const full = Array.from({ length: 30 }, (_, index) => pull(index + 1, `feat/${index}`));
   const truncated = backend(async () => page(full));

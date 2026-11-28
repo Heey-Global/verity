@@ -147,10 +147,14 @@ export function createSessionRepositoryPullRequests(
                   ),
                 );
                 let branchReadFailure: { error: unknown } | undefined;
+                const unread = new Set<string>();
                 for (const head of new Set(heads)) {
                   if (signal?.aborted) break;
                   if (!head || head === base) continue;
-                  if (open && !open.has(head) && !wasOpen.has(head)) continue;
+                  if (open && !open.has(head) && !wasOpen.has(head)) {
+                    unread.add(head);
+                    continue;
+                  }
                   try {
                     const status = await readStatus(head, pullRequestNumber);
                     if (status && !statuses.has(status.number))
@@ -160,6 +164,13 @@ export function createSessionRepositoryPullRequests(
                     branchReadFailure ??= { error };
                     discoveryFailed = true;
                   }
+                }
+                // A merged or closed pull request on a branch left unread keeps
+                // the row the last read showed, as reading it would have.
+                for (const row of previous.get(key) ?? []) {
+                  if (row.head === undefined || !unread.has(row.head)) continue;
+                  if (row.status.phase === 'open' || statuses.has(row.status.number)) continue;
+                  statuses.set(row.status.number, { status: row.status, head: row.head });
                 }
                 if (
                   repositoryId !== undefined &&

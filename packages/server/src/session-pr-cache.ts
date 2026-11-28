@@ -219,7 +219,8 @@ export function createSessionPrCache(options: {
           status,
           visibleStatus,
           at,
-          observedAt: at,
+          // A failed read observed nothing; its masked status keeps the age.
+          observedAt: failures > 0 ? (previous?.observedAt ?? at) : at,
           quietReads: status === null ? Math.min(5, (previous?.quietReads ?? 0) + 1) : 0,
           failures,
           ...(since === undefined ? {} : { noChecksSince: since }),
