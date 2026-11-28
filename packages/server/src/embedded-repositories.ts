@@ -175,6 +175,8 @@ export function createEmbeddedRepositoryPullRequests(
         // More open pull requests than the pages read: the set is incomplete.
         return null;
       })().catch(() => null);
+      // Re-inserted so the bound below evicts the least recently listed.
+      openBranchReads.delete(key);
       openBranchReads.set(key, { read, at: now, expires: now + OPEN_BRANCHES_FRESH_MS });
       while (openBranchReads.size > 512)
         openBranchReads.delete(openBranchReads.keys().next().value!);

@@ -43,14 +43,14 @@ export interface GitHubForgeProviderOptions {
   rateBudget?: GitHubRateBudget;
 }
 
-/**
- * The GitHub App-backed {@link ForgeProvider}. It owns the per-checkout PR services
- * and identity resolvers, and the fleet-wide installation and release services.
- */
 /** Open pull requests per discovery page. Discovery returns every row of the
  * page, so a shorter page is the last (`embedded-repositories` relies on it). */
 export const GITHUB_DISCOVERY_PAGE_SIZE = 30;
 
+/**
+ * The GitHub App-backed {@link ForgeProvider}. It owns the per-checkout PR services
+ * and identity resolvers, and the fleet-wide installation and release services.
+ */
 export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): ForgeProvider {
   const baseFetch: HttpFetch = opts.fetch ?? ((url, init) => fetch(url, init));
   // Every reader reports to the shared budget under its own category, so a limit
