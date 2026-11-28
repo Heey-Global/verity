@@ -24,10 +24,14 @@ export function readTransportLane(path: string): TransportLane {
  */
 export function withJsonContentType<T extends RequestInit>(init: T): T {
   if (typeof init.body !== 'string') return init;
-  const headers = new Headers(init.headers);
-  if (headers.has('content-type')) return init;
-  headers.set('content-type', 'application/json');
+  const given = init.headers;
   // The client spreads headers as a plain record later, so a `Headers` or tuple
-  // input must not reach it as such: its entries would be dropped.
-  return { ...init, headers: Object.fromEntries(headers.entries()) };
+  // input is flattened here or its entries would be dropped; a plain record keeps
+  // its own header names.
+  const headers: Record<string, string> =
+    given instanceof Headers || Array.isArray(given)
+      ? Object.fromEntries(new Headers(given).entries())
+      : { ...(given as Record<string, string> | undefined) };
+  if (Object.keys(headers).some((name) => name.toLowerCase() === 'content-type')) return init;
+  return { ...init, headers: { 'content-type': 'application/json', ...headers } };
 }

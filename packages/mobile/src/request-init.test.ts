@@ -60,3 +60,9 @@ it('keeps every header given as a Headers instance or as tuples', () => {
     });
   }
 });
+
+it('adds the type to a plain record without renaming its headers', () => {
+  expect(
+    withJsonContentType({ method: 'PUT', headers: { 'If-Match': 'v1' }, body: '{}' }).headers,
+  ).toEqual({ 'If-Match': 'v1', 'content-type': 'application/json' });
+});
