@@ -24,7 +24,8 @@ import type { PrRepairTurns } from './server-pr-repair.js';
 import type { ServerDeps } from './server-deps.js';
 import type { ActivityProjection, SessionPrSummary, SessionSummary } from './server-types.js';
 import { createPrBackgroundPolicy } from './pr-background-policy.js';
-import { createSessionPrCache } from './session-pr-cache.js';
+import { createPrDormancy } from './pr-dormancy.js';
+import { createSessionPrCache, DORMANT_READ_MS } from './session-pr-cache.js';
 import { createPrActivityRefresh } from './pr-activity-refresh.js';
 import {
   deriveSessionStatusFromProjection,
@@ -656,9 +657,23 @@ export function createServerSessionOverview({
       invalidatePrSummaryAction(session);
     },
   });
+  const dormancy = createPrDormancy({
+    lastActivity: async (ids) =>
+      new Map(
+        [...(await deps.eventStore.sessionProjections.listSessionEventStats(ids))].map(
+          ([id, stats]) => [id, stats.lastActivityAt],
+        ),
+      ),
+    isOpen: (sessionId) => isSessionOpen?.(sessionId) === true,
+    now: () => (deps.pullRequestCacheNow ?? Date.now)(),
+  });
+  /** When the sweep last read a dormant session's repository rows, and whether
+   * CI was running on one of them then. */
+  const dormantRowsRead = new Map<string, { at: number; running: boolean }>();
   const backgroundPrStatus = (session: SessionRecord) =>
     sessionPrCache.get(session, {
       background: true,
+      dormant: dormancy.isDormant(session),
       load: async () => ((await backgroundPr.allows(session)) ? sessionPrStatus(session) : null),
     });
   // App-driven status refreshes cannot discover failures while every client is
@@ -681,8 +696,15 @@ export function createServerSessionOverview({
         if (await backgroundPr.allows(session)) sessions.push(session);
       for (const projectId of new Set(sessions.flatMap((s) => (s.projectId ? [s.projectId] : []))))
         await reconcileSessionRepairs(projectId);
+      // A failed activity read keeps the last one: sessions stay as dormant or
+      // active as they were.
+      await dormancy.refresh(sessions).catch((err: unknown) => {
+        app.log.warn({ err }, 'session activity for PR dormancy not read');
+      });
       const live = new Set(allSessions.map((session) => session.worktree));
       backgroundPr.prune(live);
+      for (const worktree of dormantRowsRead.keys())
+        if (!live.has(worktree)) dormantRowsRead.delete(worktree);
       for (const worktree of observedPullRequests.keys())
         if (!live.has(worktree)) observedPullRequests.delete(worktree);
       sessionPrCache.prune(live);
@@ -692,7 +714,8 @@ export function createServerSessionOverview({
         if (prRepairStopped) break;
         if (
           sessionsBeingReaped.has(session.sessionId) ||
-          (!deps.projectPullRequests && !sessionPrCache.isDue(session, true))
+          (!deps.projectPullRequests &&
+            !sessionPrCache.isDue(session, true, dormancy.isDormant(session)))
         )
           continue;
         // Near quota exhaustion background discovery yields to agents and open apps.
@@ -707,8 +730,23 @@ export function createServerSessionOverview({
         } catch (err) {
           app.log.warn({ err, sessionId: session.sessionId }, 'background primary PR check failed');
         }
+        // A dormant session's other repositories are read as seldom as its own
+        // pull request, unless CI was running on one of them at the last read.
+        const dormant = dormancy.isDormant(session);
+        const sweptAt = (deps.pullRequestCacheNow ?? Date.now)();
+        const lastRows = dormantRowsRead.get(session.worktree);
+        if (!dormant) dormantRowsRead.delete(session.worktree);
+        else if (lastRows && !lastRows.running && sweptAt - lastRows.at < DORMANT_READ_MS) continue;
         try {
           const rows = await observePullRequests(session);
+          // A read the forge did not answer is retried by the next sweep.
+          if (dormant && !(rows ?? []).some(({ status }) => status.observationFailed))
+            dormantRowsRead.set(session.worktree, {
+              at: sweptAt,
+              running: (rows ?? []).some(
+                ({ status }) => status.pipeline === 'running' || status.pipeline === 'pending',
+              ),
+            });
           for (const row of rows ?? []) {
             const pr = row.status;
             if (pr.observationFailed || (pr.repository.isDefault && pr.number === primary?.number))
