@@ -5,6 +5,7 @@ import {
 import { legacyDopplerApprovalSnapshot } from './brokered-doppler-binding.js';
 import { APPROVAL_REDEMPTION_TTL_MS } from './brokered-tool-approval-store.js';
 import { MCP_GATEWAY_APPROVAL_TIMEOUT_MS } from './mcp-gateway-timeout.js';
+import { noteGatewayFailure } from './mcp-gateway-failure.js';
 import type {
   BrokeredToolApprovalStore,
   BrokeredToolApprovalRecord,
@@ -71,7 +72,14 @@ import {
 import { z } from 'zod';
 
 import type { McpGatewayCaller } from './mcp-gateway-tokens.js';
-import { isRichMcpToolResult } from './mcp-tool-result.js';
+import {
+  JSON_RPC_VERSION,
+  jsonRpcError,
+  jsonRpcResult,
+  toolError,
+  toolSuccess,
+  type McpGatewayResponse,
+} from './mcp-gateway-response.js';
 import { DopplerSecretResolutionError } from './doppler-secret-resolver.js';
 import {
   ControlPlaneSessionAuthorityError,
@@ -149,7 +157,6 @@ export const MCP_GATEWAY_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-
 
 const MCP_GATEWAY_SERVER_NAME = 'verity-secret-gateway';
 
-const JSON_RPC_VERSION = '2.0';
 const PARSE_ERROR = -32_700;
 const INVALID_REQUEST = -32_600;
 const METHOD_NOT_FOUND = -32_601;
@@ -176,12 +183,6 @@ const toolCallParamsSchema = z
     arguments: z.record(z.string(), z.unknown()).optional(),
   })
   .loose();
-
-interface McpGatewayResponse {
-  status: number;
-  /** Absent for a notification, which is acknowledged with an empty 202. */
-  body?: unknown;
-}
 
 /** One `tools/call` the gateway is about to serve, in the form the audit record keys. */
 export interface McpGatewayAuditRecord {
@@ -720,29 +721,6 @@ function toolDeclarations(served: ReadonlySet<GatewayToolName>): readonly {
     }));
 }
 
-function jsonRpcResult(id: string | number | null, result: unknown): McpGatewayResponse {
-  return { status: 200, body: { jsonrpc: JSON_RPC_VERSION, id, result } };
-}
-
-function jsonRpcError(
-  id: string | number | null,
-  code: number,
-  message: string,
-): McpGatewayResponse {
-  return { status: 200, body: { jsonrpc: JSON_RPC_VERSION, id, error: { code, message } } };
-}
-
-/** A tool failure is an MCP *result*, not a protocol error: the model is meant to read it
- *  and decide what to do, the way it reads a 404 from `verity_http_request`. */
-function toolError(id: string | number | null, message: string): McpGatewayResponse {
-  return jsonRpcResult(id, { content: [{ type: 'text', text: message }], isError: true });
-}
-
-function toolSuccess(id: string | number | null, result: unknown): McpGatewayResponse {
-  if (isRichMcpToolResult(result)) return jsonRpcResult(id, { content: result.content });
-  return jsonRpcResult(id, { content: [{ type: 'text', text: JSON.stringify(result) }] });
-}
-
 export function mcpGatewayInvocationId(
   id: string | number | null,
   toolName: GatewayToolName,
@@ -807,7 +785,7 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
       // The refusal stands; only its record is missing, and the caller learns nothing
       // from the difference.
     }
-    return answer;
+    return noteGatewayFailure(answer, { rejection });
   };
 
   /** Key a call, or give up on it. The MAC is what makes a record reconcilable against the
@@ -1181,14 +1159,19 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
           input: request.data,
           signal: cancellation,
         });
-      } catch {
+      } catch (error) {
         return reject(
           projectId,
           callId,
           'unavailable',
           keyed,
           toolName,
-          toolError(id, 'Verity could not ask for approval. Try again in a moment.'),
+          noteGatewayFailure(
+            toolError(id, 'Verity could not ask for approval. Try again in a moment.'),
+            {
+              error,
+            },
+          ),
         );
       }
     }
@@ -1387,7 +1370,7 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
         'unavailable',
         keyed,
         toolName,
-        toolError(id, 'Verity could not serve this call.'),
+        noteGatewayFailure(toolError(id, 'Verity could not serve this call.'), { error }),
       );
     }
 

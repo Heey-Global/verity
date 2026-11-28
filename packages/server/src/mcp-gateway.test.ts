@@ -1,4 +1,5 @@
 import { matrixRequestSchema } from './matrix-tool.js';
+import { gatewayCallFailure } from './mcp-gateway-failure.js';
 import type { EventStore } from '@verity/store';
 import { connectorToolAvailable } from './agent-tool-availability.js';
 import { gatewayToolNameSchema, secretAuditEventInputSchema } from '@verity/secret-contracts';
@@ -839,6 +840,13 @@ describe('MCP gateway — refusals (ADR 0014 D2)', () => {
     });
     expect(resultOf(response.body).content[0]?.text).toBe('Verity could not serve this call.');
     expect(JSON.stringify(response.body)).not.toContain(leaked);
+    // The log learns which exception it was, still without its text.
+    const failure = gatewayCallFailure(response);
+    expect(failure).toEqual({
+      rejection: 'unavailable',
+      error: { name: 'DopplerSecretResolutionError' },
+    });
+    expect(JSON.stringify(failure)).not.toContain(leaked);
   });
 
   it.each([
