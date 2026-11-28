@@ -12,6 +12,7 @@ import {
   openPullRequest,
   parseGitHubRemote,
   type HttpFetch,
+  type HttpResponse,
 } from './github.js';
 import { listProjectGitHubIssues } from './project-github-issues.js';
 import { createGitHubRepositoryOperations } from './github-repository-operations.js';
@@ -41,6 +42,23 @@ export interface GitHubForgeProviderOptions {
   fetch?: HttpFetch;
   /** Installation-wide rate-limit observer shared with other GitHub readers. */
   rateBudget?: GitHubRateBudget;
+}
+
+/** Whether a failed discovery response is a rate limit, and until when to
+ * pause the repository's discovery and pull request readers. */
+function discoveryLimit(response: HttpResponse): { limited: boolean; until: number } {
+  const retry = Number(response.headers?.get('retry-after') ?? undefined);
+  const reset = Number(response.headers?.get('x-ratelimit-reset') ?? undefined) * 1000;
+  const limited =
+    response.status === 429 ||
+    (response.status === 403 &&
+      (response.headers?.get('x-ratelimit-remaining') === '0' || retry > 0));
+  const until = Math.max(
+    Date.now() + 60_000,
+    Number.isFinite(retry) ? Date.now() + Math.min(retry * 1000, 3_600_000) : 0,
+    limited && Number.isFinite(reset) ? Math.min(reset, Date.now() + 3_600_000) : 0,
+  );
+  return { limited, until };
 }
 
 /** Open pull requests per discovery page. Discovery returns every row of the
@@ -135,18 +153,8 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
         if (!response.ok) {
           // A limit pauses discovery and PR reads of the repository alike, as
           // a discovery page hitting it does; the listing must not keep asking.
-          const retry = Number(response.headers?.get('retry-after') ?? undefined);
-          const reset = Number(response.headers?.get('x-ratelimit-reset') ?? undefined) * 1000;
-          const rateLimited =
-            response.status === 429 ||
-            (response.status === 403 &&
-              (response.headers?.get('x-ratelimit-remaining') === '0' || retry > 0));
-          if (rateLimited) {
-            const until = Math.max(
-              Date.now() + 60_000,
-              Number.isFinite(retry) ? Date.now() + Math.min(retry * 1000, 3_600_000) : 0,
-              Number.isFinite(reset) ? Math.min(reset, Date.now() + 3_600_000) : 0,
-            );
+          const { limited, until } = discoveryLimit(response);
+          if (limited) {
             discoveryFailureCooldowns.set(key, until);
             cooldown.until = Math.max(cooldown.until, until);
           }
@@ -189,17 +197,7 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
           },
         );
         if (!response.ok) {
-          const retry = Number(response.headers?.get('retry-after') ?? undefined);
-          const reset = Number(response.headers?.get('x-ratelimit-reset') ?? undefined) * 1000;
-          const rateLimited =
-            response.status === 429 ||
-            (response.status === 403 &&
-              (response.headers?.get('x-ratelimit-remaining') === '0' || retry > 0));
-          const until = Math.max(
-            Date.now() + 60_000,
-            Number.isFinite(retry) ? Date.now() + Math.min(retry * 1000, 3_600_000) : 0,
-            rateLimited && Number.isFinite(reset) ? Math.min(reset, Date.now() + 3_600_000) : 0,
-          );
+          const { limited: rateLimited, until } = discoveryLimit(response);
           if (rateLimited) discoveryFailureCooldowns.set(key, until);
           // Discovery uses a different token and additional endpoints (Actions).
           // An endpoint/permission failure must not erase readable PR status;

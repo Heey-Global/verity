@@ -347,7 +347,7 @@ describe('open pull request heads', () => {
         status: 429,
         headers: { get: (name: string) => (name === 'retry-after' ? '120' : null) },
         json: async () => ({}),
-      } as unknown as HttpResponse;
+      };
     };
     const forge = provider(fetch);
     expect(await forge.openPullHeads!(project)).toBeNull();

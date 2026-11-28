@@ -35,8 +35,8 @@ export interface ProjectPullRequestBackend {
     options?: ForgeStatusReadOptions,
   ): Promise<PullRequestStatus | null>;
   defaultBranch?(project: ProjectRecord): Promise<string>;
-  /** Head branches of the repository's open pull requests from its own
-   *  forks excluded, or `null` when the list is unavailable or incomplete.
+  /** Head branches of the repository's open pull requests, excluding pull
+   *  requests from forks, or `null` when the list is unavailable or incomplete.
    *  One listing serves every session of the repository for up to a minute,
    *  ten seconds once activity in the project is reported, so a pull request
    *  opened meanwhile reaches the sweep that much later; viewers read every
