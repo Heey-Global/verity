@@ -8,7 +8,7 @@ import {
   backfillInlineAttachments,
   backfillToolResultImages,
   backfillToolResultText,
-} from './store.js';
+} from './attachment-backfills.js';
 
 /**
  * The legacy Wiki maintenance sessions: the ones a retired job row still names,
