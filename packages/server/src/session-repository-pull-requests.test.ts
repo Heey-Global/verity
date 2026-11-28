@@ -246,3 +246,49 @@ it('resolves historical and module PRs, and merges an equal-number PR only in th
     await app.close();
   }
 });
+
+// The sweep read every branch of every session, and most branches have no
+// pull request; one listing of the open ones now spares those reads. A
+// viewer still reads every branch, and an unknown listing must not hide one.
+it('reads in the background only the branches the open pull request listing names', async () => {
+  const session = { sessionId: 's', projectId: 'p', worktree: '/site' } as SessionRecord;
+  const project = { id: 'p', kind: 'github', owner: 'team', repo: 'site' } as ProjectRecord;
+  const site = {
+    id: 'default:p',
+    projectId: 'p',
+    kind: 'github',
+    name: 'site',
+    owner: 'team',
+    repo: 'site',
+    isDefault: true,
+    removedAt: null,
+  };
+  const store = {
+    getProject: async () => project,
+    listProjectRepositories: async () => [site],
+    listSessionRepositoryWorkspaces: async () => [],
+  } as unknown as EventStore;
+  const branches = {
+    sessionBranches: async () => ['feat/open', 'feat/local', 'main'],
+  } as unknown as GitBranchService;
+  const status = vi.fn<ProjectPullRequestBackend['status']>().mockResolvedValue(null);
+  let listed: ReadonlySet<string> | null = new Set(['feat/open']);
+  const openBranches = vi.fn(async () => listed);
+  const resolve = createSessionRepositoryPullRequests(
+    {
+      eventStore: store,
+      projectPullRequests: { list: vi.fn(), merge: vi.fn(), status, openBranches },
+    },
+    async () => branches,
+  );
+  const readHeads = async (background: boolean) => {
+    status.mockClear();
+    await resolve(session, undefined, undefined, undefined, undefined, { background });
+    return status.mock.calls.map(([, head]) => head);
+  };
+
+  expect(await readHeads(true)).toEqual(['feat/open']);
+  expect(await readHeads(false)).toEqual(['feat/open', 'feat/local']);
+  listed = null;
+  expect(await readHeads(true)).toEqual(['feat/open', 'feat/local']);
+});

@@ -130,10 +130,20 @@ export function createSessionRepositoryPullRequests(
                 const branches = await (branchService ??= branchesForSession(session));
                 const heads = await branches?.sessionBranches(worktree, true);
                 if (!heads) throw new Error('Repository branch metadata unavailable');
+                // The sweep asked the forge about every branch, and most have
+                // no pull request. One listing of the open ones, shared by the
+                // repository's sessions, leaves the others unread; `null`
+                // (unlisted or incomplete) reads every branch as before.
+                // Recorded pull requests were read by number above.
+                const open =
+                  background && pullRequestNumber === undefined && projectPullRequests.openBranches
+                    ? await projectPullRequests.openBranches(target).catch(() => null)
+                    : null;
                 let branchReadFailure: { error: unknown } | undefined;
                 for (const head of new Set(heads)) {
                   if (signal?.aborted) break;
                   if (!head || head === base) continue;
+                  if (open && !open.has(head)) continue;
                   try {
                     const status = await readStatus(head, pullRequestNumber);
                     if (status && !statuses.has(status.number))

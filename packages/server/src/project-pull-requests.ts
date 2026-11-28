@@ -35,6 +35,10 @@ export interface ProjectPullRequestBackend {
     options?: ForgeStatusReadOptions,
   ): Promise<PullRequestStatus | null>;
   defaultBranch?(project: ProjectRecord): Promise<string>;
+  /** Head branches of the repository's open pull requests from its own
+   *  forks excluded, or `null` when the list is unavailable or incomplete.
+   *  One listing serves every session of the repository for a while. */
+  openBranches?(project: ProjectRecord): Promise<ReadonlySet<string> | null>;
   hasOpenPullRequest?(project: ProjectRecord, branch: string): Promise<boolean>;
   invalidate?(project: ProjectRecord): Promise<void>;
   /** Merges at `expectedHeadSha`; permission refusals throw ForgeMergePermissionError. */

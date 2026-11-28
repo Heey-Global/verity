@@ -34,6 +34,13 @@ export function createEmbeddedRepositoryAccess(eventStore: EventStore) {
   return forgeRepositoryAccess;
 }
 
+/** Pages of open pull requests the sweep lists per repository (30 each). */
+const OPEN_BRANCH_PAGES = 3;
+/** How long one listing of a repository's open pull requests serves the sweep. */
+const OPEN_BRANCHES_FRESH_MS = 60_000;
+/** The shortest a listing serves once activity in its project was reported. */
+const OPEN_BRANCHES_ACTIVITY_MS = 10_000;
+
 export function createEmbeddedRepositoryPullRequests(
   eventStore: EventStore,
   githubForge: ReturnType<typeof createEmbeddedGitHub>['githubForge'],
@@ -52,6 +59,21 @@ export function createEmbeddedRepositoryPullRequests(
     );
   };
   const defaultBranches = new Map<string, { read: Promise<string>; expires: number }>();
+  const openBranchReads = new Map<
+    string,
+    { read: Promise<ReadonlySet<string> | null>; at: number; expires: number }
+  >();
+  /** A mutation forgets the project's listings; activity, which arrives with
+   * every tool call, only shortens them, so a busy agent lists at most every
+   * {@link OPEN_BRANCHES_ACTIVITY_MS}. */
+  const forgetOpenBranches = (projectId: string, activity = false) => {
+    const prefix = JSON.stringify([projectId]).slice(0, -1);
+    for (const [key, entry] of openBranchReads) {
+      if (!key.startsWith(prefix)) continue;
+      if (activity) entry.expires = Math.min(entry.expires, entry.at + OPEN_BRANCHES_ACTIVITY_MS);
+      else openBranchReads.delete(key);
+    }
+  };
   const projectPullRequests: ProjectPullRequestBackend = {
     list: async (project) => {
       const provider = await projectForgeProvider(eventStore, githubForge, project);
@@ -123,6 +145,35 @@ export function createEmbeddedRepositoryPullRequests(
       });
       return read;
     },
+    openBranches: async (project) => {
+      const key = JSON.stringify([
+        project.id,
+        project.kind,
+        project.forgeConnectionId,
+        project.owner,
+        project.repo,
+      ]);
+      const cached = openBranchReads.get(key);
+      const now = Date.now();
+      if (cached && cached.expires > now) return cached.read;
+      const read = (async (): Promise<ReadonlySet<string> | null> => {
+        const provider = await projectForgeProvider(eventStore, githubForge, project);
+        if (!provider?.discover) return null;
+        const branches = new Set<string>();
+        for (let page = 1; page <= OPEN_BRANCH_PAGES; page += 1) {
+          const result = await provider.discover(project, page);
+          if (result.errors?.some((error) => error.step === 'pulls')) return null;
+          for (const pull of result.pulls) if (!pull.fork) branches.add(pull.branch);
+          if (result.pulls.length < 30) return branches;
+        }
+        // More open pull requests than the pages read: the set is incomplete.
+        return null;
+      })().catch(() => null);
+      openBranchReads.set(key, { read, at: now, expires: now + OPEN_BRANCHES_FRESH_MS });
+      while (openBranchReads.size > 512)
+        openBranchReads.delete(openBranchReads.keys().next().value!);
+      return read;
+    },
     hasOpenPullRequest: async (project, branch) => {
       const provider = await projectForgeProvider(eventStore, githubForge, project);
       if (!provider) throw new Error('Pull request lookup unavailable');
@@ -130,6 +181,7 @@ export function createEmbeddedRepositoryPullRequests(
       return pull?.state === 'open';
     },
     invalidate: async (project) => {
+      forgetOpenBranches(project.id);
       const provider = await projectForgeProvider(eventStore, githubForge, project);
       if (provider) invalidateStatus(await statusIdentity(project, provider));
     },
@@ -148,7 +200,11 @@ export function createEmbeddedRepositoryPullRequests(
   };
   // Server dependencies that keep GitHub polling within the shared App quota.
   const forgeStatusDeps = {
-    invalidateProjectPrStatus: invalidateProjectStatus,
+    invalidateProjectPrStatus: (projectId: string, branches?: readonly string[]) => {
+      // Activity can open a pull request on any of these branches.
+      forgetOpenBranches(projectId, true);
+      invalidateProjectStatus(projectId, branches);
+    },
     deferBackgroundForgeReads: async (projectId: string): Promise<boolean> => {
       try {
         const project = await eventStore.getProject(projectId);
