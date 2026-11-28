@@ -41,6 +41,9 @@ function noChecksSince(
 interface ReadOptions {
   background?: boolean;
   priority?: boolean;
+  /** No activity for days and nobody has it open: background reads space
+   * out to {@link DORMANT_READ_MS}. */
+  dormant?: boolean;
   /** Someone opened the session: read the forge now unless a read finished
    * within {@link FRESH_MIN_MS}. Reads already on their way are shared, a
    * failing forge keeps its backoff, and a merged PR, which no longer changes,
@@ -76,7 +79,17 @@ function foregroundInterval(entry: Entry): number {
   return 300_000;
 }
 
-function interval(entry: Entry, background: boolean): number {
+/** How seldom the sweep reads a dormant session (see `pr-dormancy.ts`),
+ * unless CI is running there. */
+export const DORMANT_READ_MS = 30 * 60_000;
+
+function interval(entry: Entry, background: boolean, dormant = false): number {
+  const base = activeInterval(entry, background);
+  const running = entry.status?.pipeline === 'running' || entry.status?.pipeline === 'pending';
+  return background && dormant && !running ? Math.max(base, DORMANT_READ_MS) : base;
+}
+
+function activeInterval(entry: Entry, background: boolean): number {
   if (entry.failures > 0) return Math.min(300_000, 30_000 * 2 ** (entry.failures - 1));
   if (entry.status !== null && entry.status.phase !== 'open') return 300_000;
   if (!background) return foregroundInterval(entry);
@@ -147,9 +160,9 @@ export function createSessionPrCache(options: {
       });
   };
 
-  const isDue = (session: SessionRecord, background = false): boolean => {
+  const isDue = (session: SessionRecord, background = false, dormant = false): boolean => {
     const entry = entries.get(session.worktree);
-    return entry === undefined || now() - entry.at >= interval(entry, background);
+    return entry === undefined || now() - entry.at >= interval(entry, background, dormant);
   };
   const get = (session: SessionRecord, readOptions: ReadOptions = {}) => {
     const key = session.worktree;
@@ -163,7 +176,7 @@ export function createSessionPrCache(options: {
       readOptions.fresh === true &&
       (previous === undefined || (previous.failures === 0 && previous.status?.phase !== 'merged'))
         ? previous === undefined || now() - previous.at >= FRESH_MIN_MS
-        : isDue(session, readOptions.background);
+        : isDue(session, readOptions.background, readOptions.dormant);
     if (!due) return Promise.resolve(previous?.status ?? null);
     let resolve!: (status: PullRequestStatus | null) => void;
     const token: PendingRead = {

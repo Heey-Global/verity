@@ -60,3 +60,63 @@ it('reads unwatched sessions in the background and a viewed branch list as a vie
     await server.close();
   }
 });
+
+// Most sessions have been quiet for days. The sweep read their pull requests
+// as often as an active session's; without the dormancy reaching the sweep,
+// every cadence test still passes while it keeps doing so.
+it('reads the pull requests of a session quiet for days only once a half hour', async () => {
+  const dormantTree = await createExistingSession('s1');
+  await createExistingSession('s2');
+  await ctx.store.upsertProject({
+    id: 'p1',
+    owner: 'team',
+    repo: 'app',
+    containerName: 'app',
+    state: 'active',
+  });
+  await ctx.store.setSessionProject('s1', 'p1');
+  await ctx.store.setSessionProject('s2', 'p1');
+  await ctx.db
+    .insertInto('session_event_stats')
+    .values({
+      session_id: 's1',
+      event_count: 1,
+      last_event_seq: 1,
+      last_activity_at: new Date(Date.now() - 3 * 24 * 60 * 60_000).toISOString(),
+      revision: 1,
+    })
+    .onConflict((oc) =>
+      oc.column('session_id').doUpdateSet({
+        last_activity_at: new Date(Date.now() - 3 * 24 * 60 * 60_000).toISOString(),
+      }),
+    )
+    .execute();
+  branchSvc.current.mockResolvedValue('main');
+  branchSvc.switchable.mockResolvedValue(['main']);
+  branchSvc.sessionBranches.mockImplementation(async (worktree: string) =>
+    worktree === dormantTree ? ['quiet'] : ['busy'],
+  );
+  const status = vi.fn().mockResolvedValue(null);
+  const server = buildServer({
+    eventStore: ctx.store,
+    bus,
+    conductor,
+    branches: branchSvc as unknown as NonNullable<ServerDeps['branches']>,
+    branchPrStatus: vi.fn(async () => null),
+    pullRequestRepairPollMs: 20,
+    projectPullRequests: {
+      list: vi.fn().mockResolvedValue({ webUrl: '', pulls: [] }),
+      status,
+      merge: vi.fn().mockResolvedValue(false),
+    },
+  });
+  const readsOf = (head: string) =>
+    status.mock.calls.filter(([, branch]) => branch === head).length;
+  try {
+    await server.ready();
+    await vi.waitFor(() => expect(readsOf('busy')).toBeGreaterThanOrEqual(4), { timeout: 5_000 });
+    expect(readsOf('quiet')).toBe(1);
+  } finally {
+    await server.close();
+  }
+});

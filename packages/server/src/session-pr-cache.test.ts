@@ -582,3 +582,38 @@ it('counts a queued refresh as out only since the forge last answered any read',
   now = 45_000;
   expect(cache.pendingFor(session.worktree)).toBe(5_000);
 });
+
+// Most sessions the sweep reads have been quiet for days; reading their pull
+// requests every two minutes spent quota on state that does not move.
+it('reads a dormant session in the background every half hour unless CI runs', async () => {
+  const reads = async (status: PullRequestStatus, dormant: boolean) => {
+    let now = 0;
+    const load = vi.fn(async () => status);
+    const cache = createSessionPrCache({ load, now: () => now });
+    for (; now < 2 * 60 * 60_000; now += 30_000)
+      await cache.get(session, { background: true, dormant });
+    return load.mock.calls.length;
+  };
+  const quiet: PullRequestStatus = {
+    ...pr,
+    pipeline: 'success',
+    mergeable: true,
+    checks: { completed: 1, total: 1, successful: 1, failed: 0, pending: 0 },
+  };
+  expect(await reads(quiet, false)).toBe(60);
+  expect(await reads(quiet, true)).toBe(4);
+  expect(await reads({ ...quiet, phase: 'merged' }, true)).toBe(4);
+  // A repair or a ready notification waits for running CI.
+  expect(await reads(pr, true)).toBe(240);
+});
+
+// A viewer's read is never stretched.
+it('keeps a viewer read of a dormant session at the foreground cadence', async () => {
+  let now = 0;
+  const load = vi.fn(async () => pr);
+  const cache = createSessionPrCache({ load, now: () => now });
+  await cache.get(session, { background: true, dormant: true });
+  now = 20_000;
+  await cache.get(session, { dormant: true });
+  expect(load).toHaveBeenCalledTimes(2);
+});
