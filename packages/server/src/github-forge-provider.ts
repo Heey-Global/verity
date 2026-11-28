@@ -162,9 +162,14 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
         }
         const rows: unknown = await response.json();
         if (!Array.isArray(rows)) return null;
-        for (const row of rows as { head?: { ref?: string; repo?: { full_name?: string } } }[]) {
-          const own =
-            row.head?.repo?.full_name?.toLowerCase() === `${ref.owner}/${ref.repo}`.toLowerCase();
+        type Row = {
+          head?: { ref?: string; repo?: { id?: number } | null };
+          base?: { repo?: { id?: number } | null };
+        };
+        for (const row of rows as Row[]) {
+          // By repository id, which a rename or transfer leaves alone: its
+          // names would mark every pull request of a renamed one a fork.
+          const own = row.head?.repo?.id !== undefined && row.head.repo.id === row.base?.repo?.id;
           if (own && typeof row.head?.ref === 'string') heads.add(row.head.ref);
         }
         if (rows.length < GITHUB_DISCOVERY_PAGE_SIZE) return heads;

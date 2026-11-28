@@ -304,8 +304,11 @@ it('preserves PR discovery when the installation cannot mint Actions credentials
 // that read more than the pull request list would cost more than the reads it
 // spares, and one that missed a pull request would hide it from the sweep.
 describe('open pull request heads', () => {
-  const row = (branch: string, repo = 'acme/app') => ({
-    head: { ref: branch, repo: { full_name: repo } },
+  // The head repository's id against the base's: a renamed repository keeps
+  // its id but answers with its new name.
+  const row = (branch: string, headRepo = 1) => ({
+    head: { ref: branch, repo: { id: headRepo, full_name: 'acme/renamed' } },
+    base: { repo: { id: 1, full_name: 'acme/renamed' } },
   });
   const listing = (pages: (n: number) => unknown, ok = true) => {
     const urls: string[] = [];
@@ -318,7 +321,7 @@ describe('open pull request heads', () => {
   };
 
   it('reads only the pull request list and leaves out forks', async () => {
-    const { forge, urls } = listing(() => [row('feat/a'), row('feat/fork', 'someone/app')]);
+    const { forge, urls } = listing(() => [row('feat/a'), row('feat/fork', 2)]);
     expect(await forge.openPullHeads!(project)).toEqual(new Set(['feat/a']));
     expect(urls).toHaveLength(1);
     expect(new URL(urls[0]!).pathname).toBe('/repos/acme/app/pulls');
