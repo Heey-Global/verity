@@ -64,6 +64,8 @@ function discoveryLimit(response: HttpResponse): { limited: boolean; until: numb
 /** Open pull requests per discovery page. Discovery returns every row of the
  * page, so a shorter page is the last (`openPullHeads` relies on it). */
 const GITHUB_DISCOVERY_PAGE_SIZE = 30;
+/** Workflow runs per discovery page, paged alongside the pull requests. */
+const GITHUB_RUNS_PAGE_SIZE = 30;
 /** Pages of open pull requests `openPullHeads` reads before calling the list
  * incomplete. */
 const GITHUB_OPEN_HEAD_PAGES = 3;
@@ -240,7 +242,7 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
         head: { ref: string; sha: string; repo?: { full_name?: string } };
       }[];
       const body = (await read(
-        `actions/runs?created=${encodeURIComponent('>=' + new Date(Date.now() - 7 * 86400_000).toISOString())}&per_page=30&page=${page}`,
+        `actions/runs?created=${encodeURIComponent('>=' + new Date(Date.now() - 7 * 86400_000).toISOString())}&per_page=${GITHUB_RUNS_PAGE_SIZE}&page=${page}`,
       ).catch((error) => {
         errors.push(observationFailure(error, 'actions/runs'));
         return { workflow_runs: [] };
@@ -286,7 +288,8 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
             url: r.html_url,
           })),
         nextPage:
-          pulls.length === GITHUB_DISCOVERY_PAGE_SIZE || body.workflow_runs.length === 30
+          pulls.length === GITHUB_DISCOVERY_PAGE_SIZE ||
+          body.workflow_runs.length === GITHUB_RUNS_PAGE_SIZE
             ? page + 1
             : null,
         workflowsSupported: true,
