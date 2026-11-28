@@ -207,6 +207,9 @@ export function installHttpGuards(
             path: issue.path,
             message: issue.message,
           })),
+          // Without the declared type the log cannot tell a missing JSON
+          // content type (415, or a string body failing the schema) from bad input.
+          contentType: request.headers['content-type']?.slice(0, 128) ?? null,
           bodyType: typeof request.body,
           bodyConstructor:
             request.body !== null && request.body !== undefined
@@ -242,6 +245,9 @@ export function installHttpGuards(
           status,
           errorType: clientError.constructor?.name,
           message: clientError.message,
+          // Without the declared type the log cannot tell a missing JSON
+          // content type (415, or a string body failing the schema) from bad input.
+          contentType: request.headers['content-type']?.slice(0, 128) ?? null,
           bodyType: typeof request.body,
           bodyConstructor:
             request.body !== null && request.body !== undefined
@@ -251,6 +257,9 @@ export function installHttpGuards(
         'verity: invalid client request',
       );
       reply.code(status);
+      // A body sent without a JSON content type is a client bug, not bad input;
+      // naming it lets the caller's error say what to fix.
+      if (status === 415) return { error: 'unsupported content type' };
       return { error: 'invalid request' };
     }
     request.log.error(error);

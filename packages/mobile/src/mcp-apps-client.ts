@@ -43,6 +43,9 @@ export function mcpAppsClient(
     ): Promise<Record<string, unknown>> {
       const response = await request(`${path(sessionId, appId)}/call`, {
         method: 'POST',
+        // The native pinned transport adds no type of its own, and the server
+        // refuses an untyped body with 415 before the call reaches approval.
+        headers: { 'content-type': 'application/json' },
         body: JSON.stringify(call),
         ...(signal ? { signal } : {}),
       });
