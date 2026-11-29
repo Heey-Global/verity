@@ -928,17 +928,28 @@ function packageRoot(repository, requested) {
     if (candidates.length && !hasManifest(repository))
       return packageRoot(repository, relative(repository, candidates[0]));
     if (hasManifest(repository)) return repository;
-    candidates.push(
-      ...[
-        ...new Set(
-          inputFiles(repository)
-            .filter(
-              (path) => path.endsWith('/package.json') && !path.split('/').includes('node_modules'),
-            )
-            .map((path) => dirname(join(repository, path))),
-        ),
-      ].filter((path) => hasManifest(path) && hasNpmLock(path) && !workspaceRoot(path)),
+    const staged = new Set(inputFiles(repository));
+    const packageDirectories = new Set(
+      [...staged]
+        .filter(
+          (path) => path.endsWith('/package.json') && !path.split('/').includes('node_modules'),
+        )
+        .map((path) => dirname(path)),
     );
+    for (const path of packageDirectories) {
+      const candidate = join(repository, path);
+      if (!existsSync(candidate) || realpathSync(candidate) !== candidate) continue;
+      const isFile = (name) =>
+        staged.has(join(path, name)) &&
+        lstatSync(join(candidate, name), { throwIfNoEntry: false })?.isFile();
+      if (
+        isFile('package.json') &&
+        ['package-lock.json', 'npm-shrinkwrap.json'].some(isFile) &&
+        manager(candidate) === 'npm' &&
+        !workspaceRoot(candidate)
+      )
+        candidates.push(candidate);
+    }
     if (candidates.length > 1)
       throw new Error(
         'Multiple npm packages found. Use --package with one of: ' +
