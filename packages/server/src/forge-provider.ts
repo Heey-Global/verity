@@ -356,6 +356,7 @@ export interface PullRequestStatus {
    * open PRs across a multi-branch session's branches — ISO UTC strings sort
    * chronologically. Omitted when absent from the row. */
   updatedAt?: string;
+  completedAt?: string;
   /** Head commit SHA for the PR branch, used to dedupe per-commit automation. */
   headSha?: string;
   /** Merge commit whose workflow runs back the post-merge status. Kept separate from

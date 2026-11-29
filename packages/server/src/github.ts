@@ -617,6 +617,7 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
       const stateRaw = pr.state;
       const updatedAt = pr.updated_at;
       const mergedAt = pr.merged_at;
+      const completedAt = mergedAt ?? pr.closed_at;
       const mergeCommitSha = pr.merge_commit_sha;
       const headObj = pr.head;
       if (number !== undefined && (num !== number || !sourceMatches(raw, true)))
@@ -683,6 +684,7 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
               ? htmlUrl
               : `https://github.com/${id.owner}/${id.repo}/pull/${String(num)}`,
           phase,
+          ...(typeof completedAt === 'string' && completedAt.length > 0 ? { completedAt } : {}),
           ...(typeof updatedAt === 'string' && updatedAt.length > 0 ? { updatedAt } : {}),
           ...(typeof sha === 'string' && sha.length > 0 ? { headSha: sha } : {}),
           ...(phase === 'merged' && typeof mergeCommitSha === 'string' && mergeCommitSha.length > 0

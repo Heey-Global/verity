@@ -1,3 +1,4 @@
+import { sessionPullRequestBarStatuses } from './session-repository-pull-requests.js';
 import type { PullRequestStatus } from './forge-provider.js';
 import { mayAllowPermission } from './permission-decision-authority.js';
 import { NO_PERSONAL_MODEL, personModelRefusal } from './turn-sandbox.js';
@@ -533,7 +534,7 @@ export function installSessionRoutes(
           workspaceMissing: true,
           ...(pullRequests === undefined
             ? {}
-            : { pullRequests: pullRequests?.map((row) => row.status) ?? null }),
+            : { pullRequests: pullRequests ? sessionPullRequestBarStatuses(pullRequests) : null }),
           currentPr: null,
           pullRequest: null,
         };
@@ -660,8 +661,8 @@ export function installSessionRoutes(
       // Rows are reused for a few seconds: one read before the status above
       // was masked must not keep offering Merge on the same pull request.
       const pullRequests =
-        stale && pullRequest
-          ? repositoryRows?.map((row) =>
+        stale && pullRequest && repositoryRows
+          ? repositoryRows.map((row) =>
               row.status.repository.isDefault && row.status.number === pullRequest.number
                 ? {
                     ...row,
@@ -744,7 +745,9 @@ export function installSessionRoutes(
         ...(pullRequest !== undefined ? { pullRequest } : {}),
         ...(pullRequests === undefined
           ? {}
-          : { pullRequests: pullRequests?.map(({ status }) => status) ?? null }),
+          : {
+              pullRequests: pullRequests ? sessionPullRequestBarStatuses(pullRequests) : null,
+            }),
         ...(identity !== null ? { owner: identity.owner, repo: identity.repo } : {}),
         ...(forgeHost !== null && forgeHost !== 'unknown'
           ? { codeHost: { provider: 'forgejo' as const, baseUrl: forgeHost.baseUrl } }

@@ -96,6 +96,7 @@ type PullRequestStatus = Pick<
   | 'mergeState'
   | 'headSha'
   | 'updatedAt'
+  | 'completedAt'
 >;
 
 /** The row with `status` in place of its own: an optional field the status
@@ -106,6 +107,7 @@ function withStatus<Row extends PullRequestStatus>(row: Row, status: PullRequest
     mergeState: _mergeState,
     headSha: _headSha,
     updatedAt: _updatedAt,
+    completedAt: _completedAt,
     ...rest
   } = row;
   return { ...rest, ...status } as Row;
@@ -122,6 +124,7 @@ function pullRequestStatus(pr: NonNullable<BranchList['pullRequest']>): PullRequ
     ...(pr.viewerCanMerge === undefined ? {} : { viewerCanMerge: pr.viewerCanMerge }),
     ...(pr.mergeState === undefined ? {} : { mergeState: pr.mergeState }),
     ...(pr.headSha === undefined ? {} : { headSha: pr.headSha }),
+    ...(pr.completedAt === undefined ? {} : { completedAt: pr.completedAt }),
     ...(pr.updatedAt === undefined ? {} : { updatedAt: pr.updatedAt }),
   };
 }
@@ -309,7 +312,10 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
               setRepositoryPullRequests(
                 res.pullRequests === null
                   ? (pullRequests?.map((row) =>
-                      primary && row.repository.isDefault && row.number === primary.number
+                      primary &&
+                      row.repository.isDefault &&
+                      row.number === primary.number &&
+                      (row.phase !== 'open' || primary.phase === 'open')
                         ? withStatus(row, pullRequestStatus(primary))
                         : row.phase === 'open'
                           ? { ...row, mergeable: null, pipeline: 'unknown' as const }
@@ -490,7 +496,12 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
           snapshot?.pullRequests?.some(
             (pr) => pr.repository.id === repositoryId && pr.repository.isDefault,
           );
-        const merged = { phase: 'merged', mergeable: false, mergeState: undefined } as const;
+        const merged = {
+          phase: 'merged',
+          mergeable: false,
+          mergeState: undefined,
+          completedAt: new Date().toISOString(),
+        } as const;
         const updateList = (list: SessionPullRequestStatus[] | null | undefined) =>
           list?.map((pr) =>
             pr.number === number &&
@@ -602,13 +613,14 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
   const shownPr = heldPr !== undefined && !otherPr ? heldPr : pullRequest;
   const shownRows = useMemo(
     () =>
-      shownPr === pullRequest || shownPr === null || repositoryPullRequests == null
+      shownPr === null || repositoryPullRequests == null
         ? repositoryPullRequests
-        : repositoryPullRequests.map((row) =>
-            row.repository.isDefault && row.number === shownPr.number
-              ? withStatus(row, pullRequestStatus(shownPr))
-              : row,
-          ),
+        : repositoryPullRequests.map((row) => {
+            if (!row.repository.isDefault || row.number !== shownPr.number) return row;
+            if (row.phase === 'open' && shownPr.phase !== 'open')
+              return { ...row, mergeable: null, pipeline: 'unknown' as const };
+            return shownPr === pullRequest ? row : withStatus(row, pullRequestStatus(shownPr));
+          }),
     [shownPr, pullRequest, repositoryPullRequests],
   );
 
@@ -618,9 +630,11 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
     previewable,
     currentPr,
     pullRequest: shownPr,
-    // Rows not read yet: the pull request the status names stands in for its
-    // row, with the status Home shows, until the list read brings the rows.
-    pullRequests: shownRows ?? (shownPr === null ? [] : [shownPr]),
+    // Keep an open PR actionable while repository rows load. A terminal PR
+    // needs the filtered rows, except on servers without a repository list.
+    pullRequests:
+      shownRows ??
+      (shownPr !== null && (shownRows === undefined || shownPr.phase === 'open') ? [shownPr] : []),
     owner,
     repo,
     codeHost,

@@ -20,6 +20,8 @@ interface ForgejoPull {
   merged: boolean;
   mergeable?: boolean;
   updated_at?: string;
+  merged_at?: string | null;
+  closed_at?: string | null;
   user?: { login?: string } | null;
   head: { ref: string; sha: string; repo?: { full_name?: string } };
   base: { ref: string; sha: string };
@@ -141,7 +143,9 @@ export function createForgejoForgeProvider(options: {
     } catch {
       /* Permission discovery is best effort, never a denial by itself. */
     }
+    const completedAt = pull.merged_at ?? pull.closed_at;
     return {
+      ...(completedAt ? { completedAt } : {}),
       ...(typeof viewerCanMerge === 'boolean' ? { viewerCanMerge } : {}),
       number: pull.number,
       title: pull.title,

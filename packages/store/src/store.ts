@@ -421,7 +421,7 @@ export class EventStore extends ProjectCompatibility implements EventSink {
     () => this.messageProjection,
   );
   private readonly sessionPlanning = new SessionPlanningStore(() => this.db);
-  private readonly sessionPullRequests = new SessionPullRequestStore(() => this.db);
+  readonly sessionPullRequests = new SessionPullRequestStore(() => this.db);
   protected readonly sessionAutomations: SessionAutomationStore;
   protected readonly veritySettings: VeritySettingsStore;
   protected readonly projectSettings: ProjectSettingsStore;
