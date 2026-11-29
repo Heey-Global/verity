@@ -1,44 +1,43 @@
 import { qaRowView, type ProjectQASummary } from '@verity/mobile';
-import { View } from 'react-native';
-import { StyleSheet } from 'react-native-unistyles';
 
-import { Button, Group, Row, SectionHeader, StatusDot, StatusTag, Text, TileMark } from '../ui';
+import { Button, Group, Row, SectionHeader, StatusTag, TileMark } from '../ui';
 
 /**
  * The project's pinned Roles group with its QA row (docs/ci-supervision.md):
- * state instead of a last message, a marker when QA needs you, and which
- * sources it read and when. Green only after a fresh, complete check.
+ * whether QA needs you, watches failing work or sees all clear, and in a few
+ * words what it does. Green only after a fresh, complete check.
  */
 export function ProjectQARole({
   summary,
   canManage,
   onOpen,
   onTurnOn,
+  selected = false,
 }: {
   summary: ProjectQASummary;
   canManage: boolean;
   onOpen: () => void;
   onTurnOn: () => void;
+  /** QA is open beside the project (the wide layout's right column). */
+  selected?: boolean;
 }) {
   const view = qaRowView(summary);
   const off = view.state === 'off';
   const quiet = off || view.state === 'paused';
   const attention = view.state === 'needsYou' || view.state === 'access';
-  const marker =
+  const tag =
     view.state === 'needsYou' ? (
       <StatusTag intent="needsSetup" label="Needs you" />
     ) : view.state === 'access' ? (
       <StatusTag intent="needsSetup" label="Check access" />
-    ) : view.state === 'working' ? (
-      <StatusTag intent="transient" label={summary.repairing ? 'Repairing' : 'Working'} />
+    ) : view.state === 'watching' ? (
+      <StatusTag intent={summary.qaRepair ? 'action' : 'unknown'} label="Watching" />
     ) : view.state === 'clear' ? (
       <StatusTag intent="ready" label="All clear" />
-    ) : view.state === 'paused' ? (
-      <StatusTag intent="unknown" label="Paused" />
     ) : undefined;
   return (
     <>
-      <SectionHeader title="Roles" variant="eyebrow" />
+      <SectionHeader title="Roles" />
       <Group>
         {off ? (
           <Row
@@ -55,45 +54,26 @@ export function ProjectQARole({
           <Row
             title="QA"
             subtitle={view.subtitle}
+            tag={tag}
             leading={{
               icon: 'shield',
-              ...(attention ? { intent: 'needsSetup' as const } : {}),
+              ...(attention
+                ? { intent: 'needsSetup' as const }
+                : view.state === 'clear'
+                  ? { intent: 'ready' as const }
+                  : {}),
               ...(quiet ? { quiet: true } : {}),
-              ...(summary.repairing > 0
+              ...(summary.qaRepair
                 ? { marks: { bottom: <TileMark tone="action" glyph="loader" /> } }
                 : {}),
             }}
-            trailing={marker}
+            active={selected}
             navigates
             onPress={onOpen}
             accessibilityHint="Opens the project's QA"
-            answers={
-              view.sources.length ? (
-                <View style={styles.sources} testID="qa-sources">
-                  {view.sources.map((source) => (
-                    <StatusDot key={source.label} intent={source.intent} label={source.label} />
-                  ))}
-                  {view.checked ? (
-                    <Text variant="footnote" tone="faint">
-                      {view.checked}
-                    </Text>
-                  ) : null}
-                </View>
-              ) : undefined
-            }
           />
         )}
       </Group>
     </>
   );
 }
-
-const styles = StyleSheet.create((theme) => ({
-  sources: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    columnGap: theme.spacing.md,
-    rowGap: theme.spacing.xs,
-  },
-}));
