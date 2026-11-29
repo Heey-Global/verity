@@ -6,6 +6,7 @@ import ts from 'typescript';
 import { serverImportViolations } from './server-import-guard.mjs';
 
 const FACADE = 'packages/store/src/store.ts';
+const SESSION_TURN_COMPATIBILITY = 'packages/store/src/session-turn-compatibility.ts';
 const EVENT_DATA_COMPATIBILITY = 'packages/store/src/event-data-compatibility.ts';
 const PROJECT_COMPATIBILITY = 'packages/store/src/project-compatibility.ts';
 const GOOGLE_CONNECTION_COMPATIBILITY = 'packages/store/src/google-connection-compatibility.ts';
@@ -36,17 +37,19 @@ export function facadeImplementations(
       ts.isImportDeclaration(statement) &&
       ts.isStringLiteral(statement.moduleSpecifier) &&
       statement.moduleSpecifier.text ===
-        (compatibilityName === 'EventDataCompatibility'
-          ? './event-data-compatibility.js'
-          : compatibilityName === 'ProjectCompatibility'
-            ? './project-compatibility.js'
-            : compatibilityName === 'GoogleConnectionCompatibility'
-              ? './google-connection-compatibility.js'
-              : compatibilityName === 'SettingsCompatibility'
-                ? './settings-compatibility.js'
-                : compatibilityName === 'GoogleWorkspaceCompatibility'
-                  ? './google-workspace-compatibility.js'
-                  : './session-automation-compatibility.js') &&
+        (compatibilityName === 'SessionTurnCompatibility'
+          ? './session-turn-compatibility.js'
+          : compatibilityName === 'EventDataCompatibility'
+            ? './event-data-compatibility.js'
+            : compatibilityName === 'ProjectCompatibility'
+              ? './project-compatibility.js'
+              : compatibilityName === 'GoogleConnectionCompatibility'
+                ? './google-connection-compatibility.js'
+                : compatibilityName === 'SettingsCompatibility'
+                  ? './settings-compatibility.js'
+                  : compatibilityName === 'GoogleWorkspaceCompatibility'
+                    ? './google-workspace-compatibility.js'
+                    : './session-automation-compatibility.js') &&
       !statement.importClause?.isTypeOnly &&
       statement.importClause?.namedBindings &&
       ts.isNamedImports(statement.importClause.namedBindings) &&
@@ -481,6 +484,28 @@ export function automationCompatibilityProblems(
   return problems.map((problem) => 'Automation compatibility: ' + problem);
 }
 
+const SESSION_TURN_COMPATIBILITY_SURFACE = {
+  class: '9ef5adfa14b4bba857d9a52f7cd7feb9181c3b032ef09f5484085ea8ae228d60',
+  runningTurnInitiator: '46db5dd8c077cfd40f4350b3eab5d0ef3feba3b6ad978cf8708bd462edd18140',
+  listSessionProjectionFacts: '9bd9194efab85eacde6ec14429af5beb3639ea049fc3bf8612283b266f2da9de',
+  listSessionProjectionEvents: '46a3c08e8057d2b461dbf432875198a56909285aa25c92bdd168d66d6f95bff2',
+  visitSessionProjectionEvents: '54de152cdb4da50a6ac5b28e5f8ea28acfcb01cd812ee60d0fcae80e7fcc731d',
+  listRecentSessionProjectionEvents:
+    'd47ef2d613686c5294b3c2f4d992428119d75f3bad2dd22a1dd399fb1b746141',
+  latestSessionTurnControlEvent: '8d81a1714205516ff531a5748c7d5fd986e744f06d4cc0a05b87a251c57bd849',
+  sessionHasTaskLifecycleEvent: '12d73979e78f457f3b5202153e09ae29c9db3006389e33ed94be43c617729430',
+  enqueueTurn: '0274e921af8d05a5dcf20577ec0e975f710087224c0dafb87f6ebdbcebb704a5',
+  deleteQueuedTurn: '48cd749498cd439039accac0b320a98e4650267bf3fed78eb3f798ca6d6d9cd1',
+  deleteQueuedTurns: 'ec482b1a65793ac1d0a044acf6bee34bf578a5f0f7c2724215e30803d7e6bf78',
+  listQueuedTurns: 'a5593307d888136465a107982346a3df7b6e961668043a3969d8ee4985da6f45',
+  markTurnRunning: 'bd7ab5bc749161e5451819c731893325d84155eb0ce7790ea0654817dd0f8240',
+  confirmTurnSettled: '14fb56384dc911bec631e0ffceca8cf14b0e6d57920326e3afe314630215858f',
+  bindTurnIdentity: 'e05cd641740eb626649c62506e665b1daf3e1efa21bb8649c473895ff2c5ec68',
+  clearRunningTurn: '4345f004e15907b62d9d309ddc2fd8f443ffc244eb90af84a614d18f36f9042c',
+  resolveRunnerTurnOwnership: 'd1cabb83c42fd970ca314e793cfb1f6d849bf08afe160ef309773ff2e2a3d1d5',
+  listRunningTurns: '0817ad863a06333b4071dc1b0493922e1154348502a3504ec0e2620260981f23',
+};
+
 const EVENT_DATA_COMPATIBILITY_SURFACE = {
   class: '61a49361711cccf2145e8d19bc6eb04b382a1a68c8a638071a2813d40996a6b6',
   getSessionEventStats: '3a08515048707875e8ffdc88bb04828db27db96ccc2509ebbd19705c1cea6675',
@@ -572,6 +597,30 @@ const GOOGLE_CONNECTION_COMPATIBILITY_SURFACE = {
   clearSessionContactsConnections:
     'bdf2e03bd67133f9e3ec13c9539fc4290fd58d5863d966a65982b2e0ac97b809',
 };
+
+/** @param {string} text @param {string | undefined} baseText @param {string | null} parent */
+export function sessionTurnCompatibilityProblems(
+  text,
+  baseText = undefined,
+  parent = 'EventDataCompatibility',
+) {
+  return compatibilityLayerProblems(
+    text,
+    baseText,
+    parent,
+    SESSION_TURN_COMPATIBILITY,
+    'SessionTurnCompatibility',
+    SESSION_TURN_COMPATIBILITY_SURFACE,
+    {
+      EventDataCompatibility: './event-data-compatibility.js',
+      ProjectCompatibility: './project-compatibility.js',
+      GoogleConnectionCompatibility: './google-connection-compatibility.js',
+      SettingsCompatibility: './settings-compatibility.js',
+      SessionAutomationCompatibility: './session-automation-compatibility.js',
+      GoogleWorkspaceCompatibility: './google-workspace-compatibility.js',
+    },
+  ).map((problem) => 'Session turn compatibility: ' + problem);
+}
 
 /** @param {string} text @param {string | undefined} baseText @param {string | null} parent */
 export function eventDataCompatibilityProblems(
@@ -799,6 +848,11 @@ export function checkStoreArchitecture(root) {
   const eventData = existsSync(join(root, EVENT_DATA_COMPATIBILITY))
     ? readFileSync(join(root, EVENT_DATA_COMPATIBILITY), 'utf8')
     : '';
+  const sessionTurn = existsSync(join(root, SESSION_TURN_COMPATIBILITY))
+    ? readFileSync(join(root, SESSION_TURN_COMPATIBILITY), 'utf8')
+    : '';
+  const sessionTurnActive = !!workspaceCompatibilitySurface(sessionTurn, 'SessionTurnCompatibility')
+    .class;
   const eventDataActive = !!workspaceCompatibilitySurface(eventData, 'EventDataCompatibility')
     .class;
   const projectActive = !!workspaceCompatibilitySurface(project, 'ProjectCompatibility').class;
@@ -812,19 +866,21 @@ export function checkStoreArchitecture(root) {
     automation,
     'SessionAutomationCompatibility',
   ).class;
-  const compatibilityName = eventDataActive
-    ? 'EventDataCompatibility'
-    : projectActive
-      ? 'ProjectCompatibility'
-      : connectionsActive
-        ? 'GoogleConnectionCompatibility'
-        : settingsActive
-          ? 'SettingsCompatibility'
-          : automationActive
-            ? 'SessionAutomationCompatibility'
-            : workspaceActive
-              ? 'GoogleWorkspaceCompatibility'
-              : null;
+  const compatibilityName = sessionTurnActive
+    ? 'SessionTurnCompatibility'
+    : eventDataActive
+      ? 'EventDataCompatibility'
+      : projectActive
+        ? 'ProjectCompatibility'
+        : connectionsActive
+          ? 'GoogleConnectionCompatibility'
+          : settingsActive
+            ? 'SettingsCompatibility'
+            : automationActive
+              ? 'SessionAutomationCompatibility'
+              : workspaceActive
+                ? 'GoogleWorkspaceCompatibility'
+                : null;
   const problems = compareImplementations(
     facadeImplementations(readFileSync(join(root, FACADE), 'utf8'), compatibilityName, true),
     record.methods,
@@ -833,6 +889,8 @@ export function checkStoreArchitecture(root) {
   // A forwarding override can silently change the target while hiding a guarded base method.
   const owned = new Set(
     [
+      ...Object.keys(SESSION_TURN_COMPATIBILITY_SURFACE),
+      ...Object.keys(workspaceCompatibilitySurface(sessionTurn, 'SessionTurnCompatibility')),
       ...Object.keys(EVENT_DATA_COMPATIBILITY_SURFACE),
       ...Object.keys(workspaceCompatibilitySurface(eventData, 'EventDataCompatibility')),
       ...Object.keys(PROJECT_COMPATIBILITY_SURFACE),
@@ -932,6 +990,25 @@ export function checkStoreArchitecture(root) {
                 : null,
     ),
   );
+  problems.push(
+    ...sessionTurnCompatibilityProblems(
+      sessionTurn,
+      base?.sessionTurnCompatibility,
+      eventDataActive
+        ? 'EventDataCompatibility'
+        : projectActive
+          ? 'ProjectCompatibility'
+          : connectionsActive
+            ? 'GoogleConnectionCompatibility'
+            : settingsActive
+              ? 'SettingsCompatibility'
+              : automationActive
+                ? 'SessionAutomationCompatibility'
+                : workspaceActive
+                  ? 'GoogleWorkspaceCompatibility'
+                  : null,
+    ),
+  );
   const imports = storeImportViolations(root, files);
   for (const path of imports)
     if (!record.imports.includes(path)) problems.push('Store back-import: ' + path);
@@ -994,6 +1071,21 @@ function hasFacadeGoogleConnections(text) {
         ts.isMethodDeclaration(n) &&
         n.name.getText(source) === 'getGoogleServiceCredentials' &&
         !!n.body,
+    )
+  );
+}
+
+/** @param {string} text */
+function hasFacadeSessionTurn(text) {
+  const source = ts.createSourceFile(FACADE, text, ts.ScriptTarget.Latest, true);
+  const cls = source.statements.find(
+    (n) => ts.isClassDeclaration(n) && n.name?.text === 'EventStore',
+  );
+  return (
+    !!cls &&
+    ts.isClassDeclaration(cls) &&
+    cls.members.some(
+      (n) => ts.isMethodDeclaration(n) && n.name.getText(source) === 'listRunningTurns' && !!n.body,
     )
   );
 }
@@ -1066,6 +1158,15 @@ function baseRecord(root) {
   ].every((method) => Object.hasOwn(record.methods, method));
   return {
     ...record,
+    sessionTurnCompatibility: execFileSync(
+      'git',
+      ['ls-tree', '--name-only', ref, SESSION_TURN_COMPATIBILITY],
+      options,
+    ).trim()
+      ? execFileSync('git', ['show', ref + ':' + SESSION_TURN_COMPATIBILITY], options)
+      : hasFacadeSessionTurn(execFileSync('git', ['show', ref + ':' + FACADE], options))
+        ? undefined
+        : '',
     eventDataCompatibility: execFileSync(
       'git',
       ['ls-tree', '--name-only', ref, EVENT_DATA_COMPATIBILITY],
