@@ -202,6 +202,7 @@ function configLocation(manager, cwd, env, version) {
     return { ...policy, path: resolve(cwd, env.PIP_CONFIG_FILE) };
   if (manager === 'uv' && env?.VERITY_UV_CONFIG_FILE)
     return { ...policy, path: env.VERITY_UV_CONFIG_FILE };
+  if (manager === 'npm') return { ...policy, path: join(resolve(cwd), policy.file) };
   if (manager === 'bun')
     return { ...policy, path: env?.VERITY_BUN_CONFIG_FILE ?? join(resolve(cwd), policy.file) };
   // Match package managers' ancestor discovery instead of silently creating a
