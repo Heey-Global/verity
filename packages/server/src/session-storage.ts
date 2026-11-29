@@ -687,10 +687,13 @@ export class SessionStorage {
     clearTimeout(this.continuation);
     this.continuation = undefined;
     const startedAt = Date.now();
+    const previous = this.lastReport;
     this.flight = this.sweep().finally(() => {
       this.flight = undefined;
       const report = this.lastReport;
-      if (report) this.foldCycle(report);
+      // Only a report this pass produced: one that failed before starting its
+      // own would otherwise count the previous pass twice.
+      if (report && report !== previous) this.foldCycle(report);
       if (report && this.deps.log) this.deps.log(summarizePass(report, Date.now() - startedAt));
       // The daily maintenance pass alone reached only the sessions one budget
       // covers, so a project with many sessions was collected over weeks. A
@@ -771,7 +774,9 @@ export class SessionStorage {
         // `safeRoot` refuses them anyway. Claiming the session, waking Git and
         // then reporting a blocker for each spent the pass budget on worktrees
         // this collector may never touch.
-        if (dirname(session.worktree) !== managedRoot) {
+        // Resolved first: a path that merely is not normalized still belongs
+        // here and reaches `safeRoot`, which reports it rather than hiding it.
+        if (dirname(resolve(session.worktree)) !== managedRoot) {
           report.sessions.unmanaged = (report.sessions.unmanaged ?? 0) + 1;
           continue;
         }

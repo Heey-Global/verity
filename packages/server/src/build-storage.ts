@@ -681,9 +681,11 @@ export class BuildStorage {
           stdio: ['ignore', 'ignore', 'pipe', admissionFd],
           timeout: 5000,
         });
-        if (locked.status === FLOCK_HELD || admissionDrainRequested(this.admissionDirectory))
+        if (locked.status === FLOCK_HELD)
           throw new BuilderMaintenanceError(BUILDER_MAINTENANCE_REASON);
         if (locked.status !== 0) throw new Error('the builder admission lock could not be checked');
+        if (admissionDrainRequested(this.admissionDirectory))
+          throw new BuilderMaintenanceError(BUILDER_MAINTENANCE_REASON);
         if (existsSync(join(this.admissionDirectory, 'migration-pending')))
           throw new Error('builder migration recovery is pending');
         // The shared descriptor fences the check/create race with the host's exclusive lock.
