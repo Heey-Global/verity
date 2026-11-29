@@ -533,7 +533,13 @@ function forwardBrokerRequest(
         timeout: upstreamTimeoutMs,
       },
       (upstreamResponse) => {
-        if (streamResponse) {
+        // A gateway call held on a permission card answers as an event stream once it has
+        // waited a few seconds, so the agent's MCP client sees headers before its own
+        // first-byte deadline. Buffering it to the end would withhold exactly those headers.
+        const eventStream = /^\s*text\/event-stream\b/i.test(
+          upstreamResponse.headers['content-type'] ?? '',
+        );
+        if (streamResponse || eventStream) {
           let bytes = 0;
           response.writeHead(upstreamResponse.statusCode ?? 502, {
             ...responseHeaders(upstreamResponse.headers),
