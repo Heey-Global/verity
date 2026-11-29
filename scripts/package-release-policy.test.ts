@@ -269,6 +269,24 @@ describe('release delay configuration', () => {
     }
   });
 
+  it('uses the selected npm package configuration beside its lockfile', () => {
+    const root = project();
+    const packageRoot = join(root, 'app');
+    mkdirSync(packageRoot);
+    const ancestor = join(root, '.npmrc');
+    const path = join(packageRoot, '.npmrc');
+    writeFileSync(ancestor, 'min-release-age=7d\n');
+    expect(detectReleaseDelay('npm', packageRoot, {}, '11.19.0')).toMatchObject({
+      protected: false,
+      path,
+    });
+    expect(configureReleaseDelay('npm', packageRoot, '11.19.0', {})).toMatchObject({
+      protected: true,
+      path,
+    });
+    expect(readFileSync(ancestor, 'utf8')).toBe('min-release-age=7d\n');
+  });
+
   it('does not inherit Bun configuration from an ancestor directory', () => {
     const root = project();
     const child = join(root, 'child');

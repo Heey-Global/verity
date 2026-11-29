@@ -30,7 +30,10 @@ export function createEmbeddedUplink({
   eventStore: UplinkControlClientOptions['store'];
   projectDocker: DockerClient | undefined;
   getPreviewShareManager: () =>
-    Pick<PreviewShareManager, 'disableAll' | 'finishExpiredByUplink'> | undefined;
+    | (Pick<PreviewShareManager, 'disableAll' | 'finishExpiredByUplink'> & {
+        changes: Pick<PreviewShareManager['changes'], 'lockPin'>;
+      })
+    | undefined;
 }) {
   // Every line the Uplink client writes is conditional on this option being
   // present. Without it the handshake record, the close code and the refusal
@@ -104,7 +107,9 @@ export function createEmbeddedUplink({
           log: uplinkLog,
           onFeaturesDisabled: (reason) =>
             getPreviewShareManager()?.disableAll(reason) ?? Promise.resolve(),
-          onSharePinLocked: (shareId) => eventStore.lockPublicPreviewSharePin(shareId),
+          onSharePinLocked: (shareId) =>
+            getPreviewShareManager()?.changes.lockPin(shareId) ??
+            eventStore.lockPublicPreviewSharePin(shareId),
           onShareExpired: (shareId) =>
             getPreviewShareManager()?.finishExpiredByUplink(shareId) ?? Promise.resolve(),
         })
