@@ -56,6 +56,11 @@ export function fixture() {
     `#!${process.execPath}
 const fs = require('node:fs');
 const path = require('node:path');
+if (process.argv[2] === 'prefix' && process.env.TEST_REAL_NPM_PREFIX) {
+  const env = { ...process.env, PATH: process.env.TEST_REAL_NPM_PREFIX };
+  const result = require('node:child_process').spawnSync('npm', process.argv.slice(2), { env, stdio: 'inherit' });
+  process.exit(result.status ?? 1);
+}
 if (process.argv[2] === 'prefix') { console.log(fs.existsSync(${JSON.stringify(join(bin, '.npm-prefix-redirect'))}) ? ${JSON.stringify(root)} : process.cwd()); process.exit(0); }
 if (process.argv[2] === 'config' && process.argv[4] === 'cafile') { const config = fs.existsSync('.npmrc') ? fs.readFileSync('.npmrc','utf8') : ''; const value = /^cafile=(.+)$/m.exec(config)?.[1]; console.log(value ? path.resolve(value) : 'null'); process.exit(0); }
 if (process.argv[2] === '--version') { console.log('12.2.2'); process.exit(0); }

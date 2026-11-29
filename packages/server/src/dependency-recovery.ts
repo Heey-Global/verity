@@ -30,8 +30,20 @@ export async function readDependencyCopyObservation(
   gitDir: string,
   worktree: string,
 ): Promise<DependencyCopyObservation | undefined> {
+  const [latest, legacy] = await Promise.all([
+    readCopyObservation(join(gitDir, 'verity-dependencies-copy-observation.json'), worktree),
+    readCopyObservation(join(gitDir, 'verity-dependencies-activation.json'), worktree),
+  ]);
+  if (!latest || (legacy && legacy.observedAt > latest.observedAt)) return legacy;
+  return latest;
+}
+
+async function readCopyObservation(
+  path: string,
+  worktree: string,
+): Promise<DependencyCopyObservation | undefined> {
   try {
-    const value = await readBoundedJson(join(gitDir, 'verity-dependencies-activation.json'));
+    const value = await readBoundedJson(path);
     if (!value || typeof value !== 'object' || !('copyAdmission' in value)) return;
     const admission = value.copyAdmission;
     if (!admission || typeof admission !== 'object') return;

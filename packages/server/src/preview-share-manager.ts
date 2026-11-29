@@ -1,5 +1,7 @@
 import type { CreatePreviewShareInput, PublicPreviewShare } from './preview-share-types.js';
 export type { CreatePreviewShareInput, PublicPreviewShare } from './preview-share-types.js';
+import { createPreviewShareChanges } from './preview-share-changes.js';
+import { publicShare } from './preview-share-types.js';
 import { phaseTimer, type PhaseTimer } from './preview-share-diagnostics.js';
 import {
   authorizedPreviewPort,
@@ -189,8 +191,12 @@ export class PreviewShareManager {
   private readonly now: () => Date;
   private connectorImage: string | undefined;
 
+  /** Announces every write that can change a project's share list. */
+  readonly changes: ReturnType<typeof createPreviewShareChanges>;
+
   constructor(private readonly options: PreviewShareManagerOptions) {
     this.now = options.now ?? (() => new Date());
+    this.changes = createPreviewShareChanges(options.store);
   }
 
   async previewSandbox(
@@ -641,7 +647,7 @@ export class PreviewShareManager {
     let record: PublicPreviewShareRecord;
     try {
       this.assertEdgeAvailable();
-      record = await this.options.store.createPublicPreviewShare(recordInput);
+      record = await this.changes.create(recordInput);
       timer.mark('persist');
     } catch (error) {
       const removal = await Promise.allSettled([this.options.edge.remove(shareId)]);
@@ -658,7 +664,7 @@ export class PreviewShareManager {
             .catch(() => undefined);
         }
         if (recovery) {
-          await this.options.store.transitionPublicPreviewShare(shareId, ['creating'], 'revoking', {
+          await this.changes.transition(shareId, ['creating'], 'revoking', {
             failure: safeFailure(error),
             revokedAt: this.now(),
           });
@@ -754,12 +760,9 @@ export class PreviewShareManager {
         throw new Error('the session port stopped listening while the share was being created');
       }
       this.assertEdgeAvailable();
-      const active = await this.options.store.transitionPublicPreviewShare(
-        shareId,
-        ['creating'],
-        'active',
-        { connectorContainerId: connectorId },
-      );
+      const active = await this.changes.transition(shareId, ['creating'], 'active', {
+        connectorContainerId: connectorId,
+      });
       if (!active) throw new Error('share was revoked while it was being created');
       timer.mark('activate');
       becameActive = true;
@@ -777,7 +780,7 @@ export class PreviewShareManager {
         if (result.status === 'rejected') cleanupFailures.push(result.reason);
       }
       if (cleanupFailures.length > 0) {
-        await this.options.store.transitionPublicPreviewShare(
+        await this.changes.transition(
           shareId,
           becameActive ? ['active'] : ['creating'],
           'revoking',
@@ -789,12 +792,9 @@ export class PreviewShareManager {
           { cause: error },
         );
       }
-      await this.options.store.transitionPublicPreviewShare(
-        shareId,
-        becameActive ? ['active'] : ['creating'],
-        'failed',
-        { failure: safeFailure(error) },
-      );
+      await this.changes.transition(shareId, becameActive ? ['active'] : ['creating'], 'failed', {
+        failure: safeFailure(error),
+      });
       throw error;
     } finally {
       this.creations.delete(shareId);
@@ -961,7 +961,7 @@ export class PreviewShareManager {
       shares
         .filter((share) => ACTIVE_STATES.includes(share.state))
         .map(async (share) => {
-          const claimed = await this.options.store.transitionPublicPreviewShare(
+          const claimed = await this.changes.transition(
             share.id,
             ['creating', 'active'],
             'revoking',
@@ -974,16 +974,11 @@ export class PreviewShareManager {
             current.connectorContainerId ?? current.connectorContainerName,
           );
           await this.options.edge.remove(current.id);
-          await this.options.store.transitionPublicPreviewShare(
-            current.id,
-            ['revoking'],
-            'revoked',
-            {
-              connectorContainerId: null,
-              revokedAt: current.revokedAt ?? current.updatedAt,
-              failure: current.failure,
-            },
-          );
+          await this.changes.transition(current.id, ['revoking'], 'revoked', {
+            connectorContainerId: null,
+            revokedAt: current.revokedAt ?? current.updatedAt,
+            failure: current.failure,
+          });
           this.notifyEnded(current);
         }),
     );
@@ -999,12 +994,9 @@ export class PreviewShareManager {
   async stop(id: string, terminal: 'revoked' | 'expired' = 'revoked'): Promise<boolean> {
     const record = await this.options.store.getPublicPreviewShare(id);
     if (!record) return false;
-    const claimed = await this.options.store.transitionPublicPreviewShare(
-      id,
-      ['creating', 'active'],
-      'revoking',
-      { revokedAt: this.now() },
-    );
+    const claimed = await this.changes.transition(id, ['creating', 'active'], 'revoking', {
+      revokedAt: this.now(),
+    });
     const current = claimed ?? (await this.options.store.getPublicPreviewShare(id));
     if (!current || current.state === 'revoked' || current.state === 'expired') return true;
     if (current.state !== 'revoking') return false;
@@ -1053,7 +1045,7 @@ export class PreviewShareManager {
     }
     const resolvedTerminal =
       current.expiresAt.getTime() <= this.now().getTime() ? 'expired' : terminal;
-    await this.options.store.transitionPublicPreviewShare(id, ['revoking'], resolvedTerminal, {
+    await this.changes.transition(id, ['revoking'], resolvedTerminal, {
       connectorContainerId: null,
       revokedAt: current.revokedAt ?? current.updatedAt,
     });
@@ -1077,12 +1069,9 @@ export class PreviewShareManager {
   async finishExpiredByUplink(id: string): Promise<void> {
     const record = await this.options.store.getPublicPreviewShare(id);
     if (!record || !ACTIVE_STATES.includes(record.state)) return;
-    const claimed = await this.options.store.transitionPublicPreviewShare(
-      id,
-      ['creating', 'active'],
-      'revoking',
-      { revokedAt: this.now() },
-    );
+    const claimed = await this.changes.transition(id, ['creating', 'active'], 'revoking', {
+      revokedAt: this.now(),
+    });
     const current = claimed ?? (await this.options.store.getPublicPreviewShare(id));
     if (!current || current.state !== 'revoking') return;
     await this.creations.get(id);
@@ -1090,7 +1079,7 @@ export class PreviewShareManager {
       this.options.docker,
       current.connectorContainerId ?? current.connectorContainerName,
     );
-    await this.options.store.transitionPublicPreviewShare(id, ['revoking'], 'expired', {
+    await this.changes.transition(id, ['revoking'], 'expired', {
       connectorContainerId: null,
       revokedAt: current.revokedAt ?? current.updatedAt,
     });
@@ -1328,16 +1317,11 @@ export class PreviewShareManager {
       offline,
     );
     try {
-      const updated = await this.options.store.transitionPublicPreviewShare(
-        share.id,
-        ['active'],
-        'active',
-        {
-          connectorContainerId: id,
-          ...(share.targetPort === null ? {} : { targetPort: share.targetPort }),
-          containerGeneration: share.containerGeneration,
-        },
-      );
+      const updated = await this.changes.transition(share.id, ['active'], 'active', {
+        connectorContainerId: id,
+        ...(share.targetPort === null ? {} : { targetPort: share.targetPort }),
+        containerGeneration: share.containerGeneration,
+      });
       if (!updated) await removeContainer(this.options.docker, id);
     } catch (error) {
       await removeContainer(this.options.docker, id);
@@ -1628,28 +1612,6 @@ export class PreviewShareNotFoundError extends Error {}
 export class PreviewShareUpstreamError extends Error {}
 /** Revocation is durable locally, but Uplink has not acknowledged it yet. */
 export class PreviewShareRemovalQueuedError extends Error {}
-
-function publicShare(record: PublicPreviewShareRecord): PublicPreviewShare {
-  return {
-    id: record.id,
-    projectId: record.projectId,
-    devServerId: record.devServerId,
-    managedInstanceId: record.managedInstanceId ?? null,
-    targetKind: record.targetKind ?? 'dev-server',
-    targetPort: record.targetPort,
-    staticPath: record.staticPath ?? null,
-    sessionId: record.sessionId ?? null,
-    state: record.state,
-    publicOrigin: record.publicOrigin,
-    pin: record.pin!,
-    pinLocked: record.pinLocked ?? false,
-    expiresAt: record.expiresAt,
-    revokedAt: record.revokedAt,
-    failure: record.failure,
-    createdAt: record.createdAt,
-    updatedAt: record.updatedAt,
-  };
-}
 
 /** A live share of `port` in `sessionId`, as opposed to that session's folder share. */
 function sessionPortShare(
