@@ -24,6 +24,8 @@ export function HtmlMockupPreview({
       srcDoc={html}
       sandbox=""
       referrerPolicy="no-referrer"
+      // A still picture: no scrollbars over the scaled screen.
+      scrolling={interactive ? undefined : 'no'}
       style={{
         width: '100%',
         height: '100%',

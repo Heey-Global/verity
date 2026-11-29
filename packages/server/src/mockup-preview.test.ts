@@ -118,4 +118,11 @@ it('checks what a removed wrapper keeps, since the sanitizer keeps its contents'
       '<form><img src="https://example.test/a.png"><input type="Search"><input type="Checkbox"></form>',
     ),
   ).toEqual(['<form>', '<img> with a src that is not a data: URL', '<input type="search">']);
+  // Each nested loss is named at once, so one refusal lists every fix.
+  expect(mockupPreviewLosses('<form><canvas></canvas></form><embed><picture></picture>')).toEqual([
+    '<form>',
+    '<canvas>',
+    '<embed>',
+    '<picture>',
+  ]);
 });

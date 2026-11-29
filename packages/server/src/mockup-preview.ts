@@ -77,10 +77,6 @@ const EXTERNAL_CSS = /url\((?!\s*['"]?\s*data:)|@import\b/iu;
  */
 function renderMockupPreview(html: string): { preview: string; losses: string[] } {
   const losses = new Set<string>();
-  // The sanitizer drops a disallowed tag but keeps what it contains, so the
-  // checks below still apply inside it; only the outermost disallowed tag is
-  // named, so an inline <svg> reads as one loss rather than one per shape.
-  let removedDepth = 0;
   let tags = 0;
   const openTags: string[] = [];
   const headStyles: string[] = [];
@@ -93,11 +89,12 @@ function renderMockupPreview(html: string): { preview: string; losses: string[] 
       openTags.push(tag);
       if (openTags.length > 64)
         throw new MockupPreviewLimitError('HTML mockup exceeds 64 levels of nesting');
-      if (removedDepth > 0) removedDepth++;
-      else if (!allowedTags.has(tag) && !DOCUMENT_TAGS.has(tag)) {
+      // The sanitizer drops a disallowed tag but keeps what it contains, so every
+      // check applies inside one too. Only the shapes inside an <svg> or <math>
+      // go unnamed: they are lost with it and would each read as a loss.
+      const foreign = openTags.slice(0, -1).some((open) => open === 'svg' || open === 'math');
+      if (!foreign && !allowedTags.has(tag) && !DOCUMENT_TAGS.has(tag))
         losses.add(`<${tag.slice(0, 40)}>`);
-        removedDepth = 1;
-      }
       if (tag === 'img' && attribs.src !== undefined && !DATA_URL.test(attribs.src))
         losses.add('<img> with a src that is not a data: URL');
       // The sanitizer turns every other input into an empty span; a hidden one
@@ -110,7 +107,6 @@ function renderMockupPreview(html: string): { preview: string; losses: string[] 
     },
     onCloseTag: () => {
       openTags.pop();
-      if (removedDepth > 0) removedDepth--;
     },
     exclusiveFilter: (frame) => {
       if (frame.tag === 'style' && EXTERNAL_CSS.test(frame.text))
