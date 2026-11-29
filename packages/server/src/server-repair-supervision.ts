@@ -1,5 +1,5 @@
 import { registerQASettingsRoutes, registerRepairRoutes } from './repair-routes.js';
-import { registerProjectQARoutes } from './project-qa-routes.js';
+import { registerProjectQAChatRoute, registerProjectQARoutes } from './project-qa-routes.js';
 import { worktreeExists } from '@verity/session';
 import { type FastifyInstance } from 'fastify';
 import { createQACoordinator } from './qa-coordinator.js';
@@ -150,18 +150,20 @@ export function installRepairSupervision(
         return result.accepted;
       },
     });
+    // Each coding project's QA works in a session of that project.
+    const ensureQASession = async (projectId: string, id: string) => {
+      if (await deps.eventStore.getSession(id)) return;
+      const result = await wiring.spawn({ projectId, sessionId: id, name: 'QA' }, app.log);
+      if (result.statusCode >= 300) throw new Error('QA session could not be created');
+    };
+    registerProjectQAChatRoute(app, deps.eventStore, ensureQASession);
     const qa = createQACoordinator({
       preparingDispatches,
       store: deps.eventStore,
       authorized: canExecuteAs,
       administrator: (userId) => deps.eventStore.isActiveAdministrator(userId),
       busy: (id) => conductor.isBusy(id),
-      // Each coding project's QA works in a session of that project.
-      ensureSession: async (projectId, id) => {
-        if (await deps.eventStore.getSession(id)) return;
-        const result = await wiring.spawn({ projectId, sessionId: id, name: 'QA' }, app.log);
-        if (result.statusCode >= 300) throw new Error('QA session could not be created');
-      },
+      ensureSession: ensureQASession,
       dispatch: async (id, prompt, validate, sponsor, dispatchId) => {
         const result = await conductor.dispatchTurnWhenIdle(
           id,

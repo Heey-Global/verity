@@ -9,6 +9,7 @@ import { githubRepositoryIdentityMigration } from './github-repository-identity-
 import { dopplerConnectionsMigration } from './doppler-connections-migration.js';
 import { networkSharesMigration } from './network-shares-migration.js';
 import { serverMonitoringMigration } from './server-monitoring-migration.js';
+import { qaActivityMigration } from './qa-activity-migration.js';
 import { sql, type Kysely } from 'kysely';
 import type { Migration } from 'kysely/migration';
 
@@ -732,3 +733,4 @@ migrations['0243_managed_dev_server_run_authority'] = {
 
 migrations['0244_server_monitoring_settings'] = serverMonitoringMigration;
 migrations['0245_network_shares'] = networkSharesMigration;
+migrations['0246_qa_activity'] = qaActivityMigration;

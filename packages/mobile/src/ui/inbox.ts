@@ -4,7 +4,7 @@ import { sessionAttention } from './attention.js';
 import { mockupProgress } from './mockups.js';
 import { projectNeedsRepair } from './projectBadge.js';
 import { projectDisplayName } from './projectName.js';
-import { qaIssueLabel, qaStopReason } from './qaRole.js';
+import { QA_DECISION_LABELS, qaIssueTitle, qaStopReason } from './qaRole.js';
 import type { QAIssueDecision } from '../project-qa-api.js';
 import { pullRequestMergeButton } from './pullRequest.js';
 import {
@@ -579,16 +579,16 @@ function qaStopItems(project: ProjectRecord): InboxItem[] {
       kind: 'qa_stop' as const,
       tag: 'Needs you',
       tone: 'attention' as const,
-      title: `Repair stopped: ${qaIssueLabel(issue.key)}`,
+      title: `${qaIssueTitle(issue.key, issue.title)} needs you`,
       context: `QA · ${name}`,
       message: issue.detail
         ? `${qaStopReason(issue.reason)} ${issue.detail}`
         : qaStopReason(issue.reason),
       projectId: project.id,
       actions: [
-        answer('Another round', 'another_round'),
-        answer('Take over', 'take_over'),
-        answer('Defer', 'defer'),
+        answer(QA_DECISION_LABELS.another_round, 'another_round'),
+        answer(QA_DECISION_LABELS.take_over, 'take_over'),
+        answer(QA_DECISION_LABELS.defer, 'defer'),
       ],
       at: Date.parse(issue.updatedAt) || 0,
     };

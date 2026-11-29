@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { sql, type Kysely } from 'kysely';
 import type { Database } from './schema.js';
+import { pruneQAActivity, qaEvidenceTitle, recordQAActivity } from './qa-activity.js';
 
 /** A coding project's QA role: its session and its own review dispatch. */
 export interface ProjectQARole {
@@ -44,10 +45,16 @@ export interface ProjectQASummary {
   needsYou: number;
   failingPullRequests: number;
   failingWorkflows: number;
+  /** Failing pull requests whose own session repairs them; QA only watches these. */
+  withSessions: number;
+  /** The repair QA itself runs right now, if any. */
+  qaRepair: { key: string; title: string | null; tries: number; allowed: number } | null;
   /** Issues where QA stopped and waits for the user, newest first (at most five). */
   stopped: {
     id: string;
     key: string;
+    /** The pull request's title or the workflow's name; untrusted forge text. */
+    title: string | null;
     reason: QAIssueReason | null;
     detail: string | null;
     updatedAt: string;
@@ -278,13 +285,22 @@ export class ProjectQAStore {
     reason: QAIssueReason,
     detail: string,
   ): Promise<boolean> {
-    return (
-      (
-        await sql`update qa_issues set state = 'needs_you', reason = ${reason}, detail = ${detail.slice(0, 2000)}, notified_at = null, updated_at = now() where project_id = ${projectId} and id = ${issueId} and state = 'open' returning id`.execute(
-          this.db,
-        )
-      ).rows.length > 0
-    );
+    const stopped = (
+      await sql<{
+        key: string;
+      }>`update qa_issues set state = 'needs_you', reason = ${reason}, detail = ${detail.slice(0, 2000)}, notified_at = null, updated_at = now() where project_id = ${projectId} and id = ${issueId} and state = 'open' returning key`.execute(
+        this.db,
+      )
+    ).rows[0];
+    if (stopped)
+      await recordQAActivity(this.db, {
+        projectId,
+        kind: 'needs_you',
+        resource: stopped.key,
+        issueId,
+        detail: reason,
+      });
+    return stopped !== undefined;
   }
 
   /** The user's answer to a stopped issue. */
@@ -296,6 +312,13 @@ export class ProjectQAStore {
         )
       ).rows[0];
       if (!issue) return false;
+      await recordQAActivity(trx, {
+        projectId,
+        kind: 'decided',
+        resource: issue.key,
+        issueId,
+        detail: decision,
+      });
       if (decision === 'another_round') {
         await sql`update qa_issues set state = 'open', reason = null, detail = null, notified_at = null, extra_rounds = least(extra_rounds + 1, 20), updated_at = now() where id = ${issueId}`.execute(
           trx,
@@ -329,9 +352,23 @@ export class ProjectQAStore {
     await sql`update qa_issues q set state = 'resolved', reason = null, updated_at = now() where q.project_id = ${projectId} and q.state in ('open', 'needs_you', 'deferred', 'taken_over') and exists (select 1 from repair_incidents i where i.issue_id = q.id) and not exists (select 1 from repair_incidents i where i.issue_id = q.id and i.state not in ('resolved', 'superseded'))`.execute(
       this.db,
     );
-    await sql`update qa_issues q set state = 'needs_you', reason = 'rounds-exhausted', notified_at = null, updated_at = now() where q.project_id = ${projectId} and q.state = 'open' and exists (select 1 from repair_incidents i where i.issue_id = q.id and i.state = 'blocked' and i.owner_session_id is null and coalesce((select used from repair_resource_budgets b where b.project_id = i.project_id and b.resource = i.resource), 0) >= ${QA_REPAIR_ROUNDS} + q.extra_rounds)`.execute(
-      this.db,
-    );
+    const stopped = (
+      await sql<{
+        id: string;
+        key: string;
+      }>`update qa_issues q set state = 'needs_you', reason = 'rounds-exhausted', notified_at = null, updated_at = now() where q.project_id = ${projectId} and q.state = 'open' and exists (select 1 from repair_incidents i where i.issue_id = q.id and i.state = 'blocked' and i.owner_session_id is null and coalesce((select used from repair_resource_budgets b where b.project_id = i.project_id and b.resource = i.resource), 0) >= ${QA_REPAIR_ROUNDS} + q.extra_rounds) returning q.id, q.key`.execute(
+        this.db,
+      )
+    ).rows;
+    for (const issue of stopped)
+      await recordQAActivity(this.db, {
+        projectId,
+        kind: 'needs_you',
+        resource: issue.key,
+        issueId: issue.id,
+        detail: 'rounds-exhausted',
+      });
+    await pruneQAActivity(this.db, projectId);
   }
 
   /** Stopped issues nobody was told about yet; marks them told. */
@@ -372,7 +409,9 @@ export class ProjectQAStore {
         needs_you: number;
         failing_prs: number;
         failing_workflows: number;
+        with_sessions: number;
       }>`select m.project_id, m.mode, m.health, m.checked_at,
+          (select count(distinct i.resource)::int from repair_incidents i where i.project_id = m.project_id and i.state not in ('resolved','superseded') and exists (select 1 from repair_session_origins o where o.project_id = i.project_id and o.resource = i.resource)) as with_sessions,
           (select count(*)::int from qa_issues q where q.project_id = m.project_id and q.state in ('open','needs_you')) as open,
           (select count(*)::int from repair_incidents i where i.project_id = m.project_id and i.owner_session_id is not null) as repairing,
           (select count(*)::int from qa_issues q where q.project_id = m.project_id and q.state = 'needs_you') as needs_you,
@@ -390,8 +429,31 @@ export class ProjectQAStore {
         needsYou: row.needs_you,
         failingPullRequests: row.failing_prs,
         failingWorkflows: row.failing_workflows,
+        withSessions: row.with_sessions,
+        qaRepair: null,
         stopped: [],
       });
+    const repairs = (
+      await sql<{
+        project_id: string;
+        resource: string;
+        evidence: string;
+        used: number;
+        extra_rounds: number | null;
+      }>`select distinct on (i.project_id) i.project_id, i.resource, i.evidence, coalesce((select used from repair_resource_budgets b where b.project_id = i.project_id and b.resource = i.resource), 0)::int as used, q.extra_rounds from repair_incidents i left join qa_issues q on q.id = i.issue_id where i.project_id in (${sql.join(projectIds)}) and i.owner_session_id is not null and not exists (select 1 from repair_session_origins o where o.project_id = i.project_id and o.resource = i.resource) order by i.project_id, i.updated_at desc`.execute(
+        this.db,
+      )
+    ).rows;
+    for (const row of repairs) {
+      const summary = result.get(row.project_id);
+      if (summary)
+        summary.qaRepair = {
+          key: row.resource,
+          title: qaEvidenceTitle(row.evidence),
+          tries: row.used,
+          allowed: QA_REPAIR_ROUNDS + (row.extra_rounds ?? 0),
+        };
+    }
     const stopped = (
       await sql<{
         id: string;
@@ -400,7 +462,8 @@ export class ProjectQAStore {
         reason: QAIssueReason | null;
         detail: string | null;
         updated_at: Date | string;
-      }>`select id, project_id, key, reason, detail, updated_at from qa_issues where state = 'needs_you' and project_id in (${sql.join(projectIds)}) order by updated_at desc`.execute(
+        evidence: string | null;
+      }>`select q.id, q.project_id, q.key, q.reason, q.detail, q.updated_at, (select i.evidence from repair_incidents i where i.issue_id = q.id order by i.updated_at desc limit 1) as evidence from qa_issues q where q.state = 'needs_you' and q.project_id in (${sql.join(projectIds)}) order by q.updated_at desc`.execute(
         this.db,
       )
     ).rows;
@@ -410,6 +473,7 @@ export class ProjectQAStore {
         list.push({
           id: row.id,
           key: row.key,
+          title: qaEvidenceTitle(row.evidence),
           reason: row.reason,
           detail: row.detail,
           updatedAt: new Date(row.updated_at).toISOString(),

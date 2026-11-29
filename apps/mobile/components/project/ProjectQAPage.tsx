@@ -1,19 +1,26 @@
 import {
+  QA_DECISION_LABELS,
+  qaActivityView,
   qaIssueLabel,
+  qaIssueTitle,
   qaStopReason,
+  qaWhen,
   type ProjectQAState,
+  type QAActivity,
+  type QAActivityView,
   type QAIssue,
   type QAIssueDecision,
+  type QARowView,
 } from '@verity/mobile';
 import { useState } from 'react';
 import { Alert, View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
+import type { IconName } from '../Icon';
 import {
   Button,
   Card,
   CardHead,
-  FilterChips,
   Group,
   Row,
   SectionHeader,
@@ -22,180 +29,221 @@ import {
   Text,
 } from '../ui';
 
-const MODE: Record<string, string> = {
-  automatic: 'Repairs within mandate',
-  monitor: 'Observes and proposes',
+const HEADLINE: Record<QARowView['state'], string> = {
+  needsYou: 'Needs you',
+  watching: 'Watching',
+  clear: 'All clear',
+  access: 'Check access',
   paused: 'Paused',
-  off: 'Switched off',
+  off: 'Off',
 };
 
-function clock(iso: string | null): string {
-  if (!iso) return 'never';
-  const date = new Date(iso);
-  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
-}
-
-/** The head of the QA page: what QA reads, whether it could, and when. */
-export function QAStatusCard({ state, name }: { state: ProjectQAState; name: string }) {
-  const needs = state.issues.filter((issue) => issue.state === 'needs_you').length;
-  const source = (readable: boolean, failing: number, ok: string) =>
+/**
+ * The head of the QA page: what QA does now in one line, what it reads and
+ * whether it could, and the way to its chat.
+ */
+export function QAStatusCard({
+  state,
+  view,
+  onChat,
+  chatPending = false,
+}: {
+  state: ProjectQAState;
+  /** The project's QA row, so the page says what the row says. */
+  view: QARowView | null;
+  onChat?: (() => void) | undefined;
+  chatPending?: boolean;
+}) {
+  const source = (readable: boolean, failing: number) =>
     !readable ? (
       <StatusDot intent="unknown" label="Unreadable" />
     ) : failing > 0 ? (
       <StatusDot intent="needsSetup" label={`${String(failing)} failing`} />
     ) : (
-      <StatusDot intent="ready" label={ok} />
+      <StatusDot intent="ready" label="Passing" />
     );
+  const subtitle =
+    view && view.checked && view.state !== 'clear'
+      ? `${view.subtitle} · ${view.checked.toLowerCase()}`
+      : view?.subtitle;
   return (
     <Card stacked divided>
       <CardHead
-        title={`Watching ${name}`}
-        subtitle={`${MODE[state.mode ?? 'off'] ?? 'QA'} · checked ${clock(state.checkedAt)}`}
-        leading={{ icon: 'shield' }}
+        title={view ? HEADLINE[view.state] : 'QA'}
+        subtitle={subtitle}
+        leading={{
+          icon: 'shield',
+          ...(view?.state === 'needsYou' || view?.state === 'access'
+            ? { intent: 'needsSetup' as const }
+            : view?.state === 'clear'
+              ? { intent: 'ready' as const }
+              : {}),
+        }}
         trailing={
-          state.brakeAt ? (
-            <StatusTag intent="needsSetup" label="Brake" />
-          ) : needs > 0 ? (
-            <StatusTag intent="needsSetup" label="Needs you" />
+          onChat ? (
+            <Button
+              label="Chat"
+              icon="message-square"
+              variant="secondary"
+              size="compact"
+              loading={chatPending}
+              onPress={onChat}
+              accessibilityHint="Opens the chat with this project's QA"
+            />
           ) : undefined
         }
       />
       <View style={styles.columns}>
         <View style={styles.column}>
           <Text variant="label">Pull requests</Text>
-          {source(
-            state.sources.pullRequests.readable,
-            state.sources.pullRequests.failing,
-            'Passing',
-          )}
+          {source(state.sources.pullRequests.readable, state.sources.pullRequests.failing)}
         </View>
         <View style={styles.column}>
           <Text variant="label">CI on main</Text>
-          {source(state.sources.ci.readable, state.sources.ci.failing, 'Passing')}
+          {source(state.sources.ci.readable, state.sources.ci.failing)}
         </View>
       </View>
       {state.brakeAt ? (
         <Text variant="bodySmall" tone="muted">
-          Repairs started unusually fast, so QA stopped starting new ones. An administrator releases
-          the brake in Settings › QA.
+          Repairs started unusually fast, so QA paused all repairs. An administrator releases the
+          brake in Settings › QA.
         </Text>
       ) : null}
     </Card>
   );
 }
 
-export function QATabs({
-  value,
-  count,
-  onChange,
-}: {
-  value: 'issues' | 'chat';
-  count: number;
-  onChange: (value: 'issues' | 'chat') => void;
-}) {
-  return (
-    <FilterChips
-      accessibilityLabel="QA sections"
-      options={[
-        { value: 'issues', label: count ? `Issues · ${String(count)}` : 'Issues' },
-        { value: 'chat', label: 'Chat' },
-      ]}
-      value={value}
-      onChange={onChange}
-    />
-  );
+/** Why QA stopped on an issue, with its reason in plain words. */
+function stopLine(issue: QAIssue): string {
+  const reason = qaStopReason(issue.reason);
+  return issue.detail ? `${reason} ${issue.detail}` : reason;
 }
 
-function issueLine(issue: QAIssue): {
-  subtitle: string;
-  tag?: { label: string; intent: 'needsSetup' | 'transient' | 'optional' | 'ready' | 'unknown' };
-} {
-  const failing = issue.failing ?? 'Failing';
-  if (issue.state === 'needs_you')
-    return {
-      subtitle: qaStopReason(issue.reason),
-      tag: { label: 'Needs you', intent: 'needsSetup' },
-    };
-  if (issue.state === 'resolved') return { subtitle: `Resolved · ${failing}` };
-  if (issue.state === 'deferred')
-    return {
-      subtitle: 'Deferred until a new revision',
-      tag: { label: 'Deferred', intent: 'unknown' },
-    };
-  if (issue.state === 'taken_over')
-    return { subtitle: 'Taken over by you', tag: { label: 'Yours', intent: 'unknown' } };
-  if (issue.repairing)
-    return {
-      subtitle: `${issue.sessionName ? `“${issue.sessionName}” · ` : ''}round ${String(issue.roundsUsed)} of ${String(issue.roundsAllowed)}`,
-      tag: { label: 'Repairing', intent: 'transient' },
-    };
-  if (issue.originSessionId)
-    return {
-      subtitle: `${failing} · with its session`,
-      tag: { label: 'Session', intent: 'optional' },
-    };
-  return { subtitle: failing, tag: { label: 'Open', intent: 'optional' } };
-}
-
-/** The issues QA tracks, by what they need: you, work, or nothing any more. */
-export function QAIssueList({
+/**
+ * The issues where QA stopped and waits for the user, each answered in place.
+ * Nothing when QA needs nothing.
+ */
+export function QANeedsYou({
   issues,
+  canDecide,
+  onDecide,
   onOpen,
 }: {
   issues: readonly QAIssue[];
+  canDecide: boolean;
+  onDecide: (issue: QAIssue, decision: QAIssueDecision) => Promise<void>;
   onOpen: (issue: QAIssue) => void;
 }) {
-  const groups: [string, QAIssue[]][] = [
-    ['Needs you', issues.filter((i) => i.state === 'needs_you')],
-    ['In progress', issues.filter((i) => i.state === 'open')],
-    ['Set aside', issues.filter((i) => i.state === 'deferred' || i.state === 'taken_over')],
-    ['Resolved this week', issues.filter((i) => i.state === 'resolved')],
-  ];
-  if (!issues.length)
-    return (
-      <Text variant="bodySmall" tone="muted" style={styles.empty}>
-        Nothing open. QA reports here when a pull request or CI run fails.
-      </Text>
-    );
+  const [pending, setPending] = useState<{ id: string; decision: QAIssueDecision }>();
+  const stopped = issues.filter((issue) => issue.state === 'needs_you');
+  if (!stopped.length) return null;
+  const decide = (issue: QAIssue, decision: QAIssueDecision) => {
+    setPending({ id: issue.id, decision });
+    void onDecide(issue, decision)
+      .catch((caught: unknown) =>
+        Alert.alert('Not sent', caught instanceof Error ? caught.message : 'Please try again.'),
+      )
+      .finally(() => setPending(undefined));
+  };
   return (
-    <>
-      {groups
-        .filter(([, list]) => list.length > 0)
-        .map(([title, list]) => (
-          <View key={title}>
-            <SectionHeader title={`${title} · ${String(list.length)}`} variant="eyebrow" />
-            <Group>
-              {list.map((issue) => {
-                const line = issueLine(issue);
-                return (
-                  <Row
-                    key={issue.id}
-                    title={`${qaIssueLabel(issue.key)}${issue.incidents > 1 ? ` · ${String(issue.incidents)} failures` : ''}`}
-                    subtitle={line.subtitle}
-                    leading={
-                      issue.state === 'resolved'
-                        ? { icon: 'check-circle', intent: 'ready' }
-                        : {
-                            icon: issue.key.startsWith('pr:') ? 'git-pull-request' : 'activity',
-                            ...(issue.state === 'needs_you'
-                              ? { intent: 'needsSetup' as const }
-                              : { quiet: true }),
-                          }
-                    }
-                    tag={
-                      line.tag ? (
-                        <StatusTag intent={line.tag.intent} label={line.tag.label} />
-                      ) : undefined
-                    }
-                    navigates
-                    onPress={() => onOpen(issue)}
-                  />
-                );
-              })}
-            </Group>
-          </View>
+    <View>
+      <SectionHeader title={`Needs you · ${String(stopped.length)}`} />
+      <Group>
+        {stopped.map((issue) => (
+          <Row
+            key={issue.id}
+            title={qaIssueTitle(issue.key, issue.title)}
+            subtitle={stopLine(issue)}
+            tag={<StatusTag intent="needsSetup" label="Needs you" />}
+            leading={{ icon: issueIcon(issue.key), intent: 'needsSetup' }}
+            navigates
+            onPress={() => onOpen(issue)}
+            answers={
+              canDecide ? (
+                <View style={styles.actions}>
+                  {(Object.keys(QA_DECISION_LABELS) as QAIssueDecision[]).map((decision) => (
+                    <Button
+                      key={decision}
+                      label={QA_DECISION_LABELS[decision]}
+                      variant="answer"
+                      size="small"
+                      loading={pending?.id === issue.id && pending.decision === decision}
+                      disabled={pending?.id === issue.id}
+                      onPress={() => decide(issue, decision)}
+                    />
+                  ))}
+                </View>
+              ) : undefined
+            }
+          />
         ))}
-    </>
+      </Group>
+    </View>
+  );
+}
+
+function issueIcon(key: string): IconName {
+  return key.startsWith('pr:') ? 'git-pull-request' : 'activity';
+}
+
+const ACTIVITY_ICON: Record<QAActivityView['icon'], IconName> = {
+  'pull-request': 'git-pull-request',
+  workflow: 'activity',
+  fixed: 'check-circle',
+  'needs-you': 'alert-circle',
+  decided: 'corner-down-right',
+};
+
+/** The steps shown before "Show more". */
+const ACTIVITY_SHOWN = 8;
+
+/** What QA did, newest first, in plain words; a step opens its issue. */
+export function QAActivityList({
+  activity,
+  onOpenIssue,
+  now = Date.now(),
+}: {
+  activity: readonly QAActivity[];
+  onOpenIssue: (issueId: string) => void;
+  now?: number;
+}) {
+  const [all, setAll] = useState(false);
+  const shown = all ? activity : activity.slice(0, ACTIVITY_SHOWN);
+  return (
+    <View>
+      <SectionHeader title="What QA did" />
+      {activity.length === 0 ? (
+        <Text variant="bodySmall" tone="muted" style={styles.empty}>
+          Nothing yet. QA lists here what it sees and does when a pull request or CI run fails.
+        </Text>
+      ) : (
+        <Group>
+          {shown.map((entry) => {
+            const view = qaActivityView(entry, now);
+            const issueId = entry.issueId;
+            return (
+              <Row
+                key={entry.id}
+                title={view.title}
+                subtitle={view.subtitle}
+                leading={{
+                  icon: ACTIVITY_ICON[view.icon],
+                  ...(view.intent === 'unknown' ? { quiet: true } : { intent: view.intent }),
+                }}
+                {...(issueId ? { navigates: true, onPress: () => onOpenIssue(issueId) } : {})}
+              />
+            );
+          })}
+          {!all && activity.length > ACTIVITY_SHOWN ? (
+            <Row
+              title={`Show ${String(activity.length - ACTIVITY_SHOWN)} more`}
+              leading={{ icon: 'chevron-down', quiet: true }}
+              onPress={() => setAll(true)}
+            />
+          ) : null}
+        </Group>
+      )}
+    </View>
   );
 }
 
@@ -223,94 +271,81 @@ export function QAIssueDetail({
       .finally(() => setPending(undefined));
   };
   const stopped = issue.state === 'needs_you';
+  const resolved = issue.state === 'resolved';
+  const tries = `${String(issue.roundsUsed)} of ${String(issue.roundsAllowed)} tries`;
   const steps: {
     title: string;
     subtitle: string;
     intent: 'ready' | 'needsSetup' | 'unknown' | 'transient';
   }[] = [
     {
-      title: 'Detected',
-      subtitle: `${clock(issue.detectedAt)} · ${issue.failing ?? 'failure'}`,
+      title: 'Failed',
+      subtitle: `${qaWhen(issue.detectedAt)}${issue.failing ? ` · ${issue.failing}` : ''}`,
       intent: 'ready',
     },
     {
-      title: 'Assigned',
+      title: 'Who fixes it',
       subtitle: issue.originSessionId
-        ? 'To the session that opened the pull request'
+        ? 'The session that opened the pull request'
         : issue.sessionId
-          ? 'New session, no origin session'
-          : 'Not yet',
+          ? 'A repair session QA started'
+          : 'Nobody yet',
       intent: issue.sessionId || issue.originSessionId ? 'ready' : 'unknown',
     },
     {
       title: 'Repair',
-      subtitle: `${String(issue.roundsUsed)} of ${String(issue.roundsAllowed)} rounds`,
+      subtitle: issue.originSessionId && !issue.roundsUsed ? 'By its session' : tries,
       intent: issue.repairing ? 'transient' : issue.roundsUsed > 0 ? 'ready' : 'unknown',
     },
     {
-      title: 'Review',
+      title: 'Result',
       subtitle: stopped
-        ? 'Still failing'
-        : issue.state === 'resolved'
+        ? 'Still failing · waiting for your decision'
+        : resolved
           ? 'Checks pass on the current revision'
-          : 'Waiting for the next check',
-      intent: stopped ? 'needsSetup' : issue.state === 'resolved' ? 'ready' : 'unknown',
-    },
-    {
-      title: 'Done',
-      subtitle: stopped
-        ? 'Waiting for your decision'
-        : issue.state === 'resolved'
-          ? 'Resolved'
-          : '—',
-      intent: issue.state === 'resolved' ? 'ready' : 'unknown',
+          : issue.state === 'deferred'
+            ? 'Put off until the pull request changes'
+            : issue.state === 'taken_over'
+              ? 'Taken over by you'
+              : 'Waiting for the next check',
+      intent: stopped ? 'needsSetup' : resolved ? 'ready' : 'unknown',
     },
   ];
+  const title = qaIssueTitle(issue.key, issue.title);
   return (
     <>
       <Card stacked divided attention={stopped}>
         <CardHead
-          title={`${qaIssueLabel(issue.key)} failed`}
-          subtitle={`${projectName} · ${issue.failing ?? 'CI'}`}
+          title={title}
+          subtitle={[projectName, issue.author].filter(Boolean).join(' · ')}
           leading={{
-            icon: 'git-pull-request',
+            icon: issueIcon(issue.key),
             ...(stopped ? { intent: 'needsSetup' as const } : {}),
           }}
-          trailing={stopped ? <StatusTag intent="needsSetup" label="Needs you" /> : undefined}
+          trailing={
+            stopped ? (
+              <StatusTag intent="needsSetup" label="Needs you" />
+            ) : resolved ? (
+              <StatusTag intent="ready" label="Fixed" />
+            ) : undefined
+          }
         />
         {stopped ? (
           <View style={styles.stack}>
-            <Text variant="row">{qaStopReason(issue.reason)}</Text>
-            {issue.detail ? (
-              <Text variant="bodySmall" tone="muted">
-                {issue.detail}
-              </Text>
-            ) : null}
+            <Text variant="body">{stopLine(issue)}</Text>
             {canDecide ? (
               <View style={styles.actions}>
-                <Button
-                  label="Another round"
-                  size="small"
-                  loading={pending === 'another_round'}
-                  disabled={pending !== undefined}
-                  onPress={() => decide('another_round')}
-                />
-                <Button
-                  label="Take over"
-                  size="small"
-                  variant="secondary"
-                  loading={pending === 'take_over'}
-                  disabled={pending !== undefined}
-                  onPress={() => decide('take_over')}
-                />
-                <Button
-                  label="Defer"
-                  size="small"
-                  variant="secondary"
-                  loading={pending === 'defer'}
-                  disabled={pending !== undefined}
-                  onPress={() => decide('defer')}
-                />
+                {(Object.keys(QA_DECISION_LABELS) as QAIssueDecision[]).map((decision, index) => (
+                  <Button
+                    key={decision}
+                    label={QA_DECISION_LABELS[decision]}
+                    size="compact"
+                    variant={index === 0 ? 'primary' : 'secondary'}
+                    loading={pending === decision}
+                    disabled={pending !== undefined}
+                    onPress={() => decide(decision)}
+                  />
+                ))}
               </View>
             ) : null}
           </View>
@@ -346,15 +381,21 @@ export function QAIssueDetail({
             onPress={() => onOpenSession(issue.sessionId!)}
           />
         ) : null}
-        <Row
-          title="Rounds"
-          trailing={
-            <Text variant="bodySmall">{`${String(issue.roundsUsed)} of ${String(issue.roundsAllowed)} used`}</Text>
-          }
-        />
+        <Row title="Tries" trailing={<Text variant="bodySmall">{tries}</Text>} />
+        {issue.incidents > 1 ? (
+          <Row
+            title="Failed revisions"
+            trailing={<Text variant="bodySmall">{String(issue.incidents)}</Text>}
+          />
+        ) : null}
       </Group>
     </>
   );
+}
+
+/** "PR #88": the issue's label for a screen title. */
+export function qaIssueScreenTitle(issue: QAIssue | undefined): string {
+  return issue ? qaIssueLabel(issue.key) : 'QA';
 }
 
 const styles = StyleSheet.create((theme) => ({

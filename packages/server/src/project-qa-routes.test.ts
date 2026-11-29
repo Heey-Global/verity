@@ -2,7 +2,7 @@ import Fastify from 'fastify';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import type { ProjectPermission } from '@verity/store';
-import { registerProjectQARoutes } from './project-qa-routes.js';
+import { registerProjectQAChatRoute, registerProjectQARoutes } from './project-qa-routes.js';
 import { registerRepairRoutes } from './repair-routes.js';
 
 let ctx: TestDb;
@@ -189,5 +189,66 @@ it('lets only administrators release the emergency brake', async () => {
     expect(await ctx.store.repairs.projectQA.brake()).toBeNull();
   } finally {
     await admin.server.close();
+  }
+});
+
+it('lists what QA did with the pull request title people recognize', async () => {
+  await ctx.store.repairs.observe(
+    'a',
+    'pr:88',
+    'sha',
+    '{"author":"renovate[bot]","status":{"title":"Pin Node 24","checks":{"failed":1,"total":3}}}',
+  );
+  const reader = app(['read']);
+  try {
+    const state = (await reader.server.inject({ method: 'GET', url: '/projects/a/qa' })).json();
+    expect(state.issues[0]).toMatchObject({ title: 'Pin Node 24', author: 'renovate[bot]' });
+    expect(state.activity).toEqual([
+      expect.objectContaining({ kind: 'failed', key: 'pr:88', title: 'Pin Node 24' }),
+    ]);
+  } finally {
+    await reader.server.close();
+  }
+});
+
+it('opens the QA chat before QA ever reviewed the project, once, for members who may work with the agent', async () => {
+  const server = Fastify();
+  server.addHook('preHandler', async (request) => {
+    request.localUserId = 'user';
+  });
+  let permitted = false;
+  vi.spyOn(ctx.store, 'isActiveAdministrator').mockResolvedValue(false);
+  vi.spyOn(ctx.store, 'hasProjectPermission').mockImplementation(
+    async (_user, _project, p) => permitted && p === 'execute',
+  );
+  const ensure = vi.fn(async (projectId: string, sessionId: string) => {
+    await ctx.store.createSession({
+      sessionId,
+      projectId,
+      worktree: `/tmp/${sessionId}`,
+      model: 'm',
+    });
+  });
+  registerProjectQAChatRoute(server, ctx.store, ensure);
+  try {
+    expect((await server.inject({ method: 'POST', url: '/projects/a/qa/chat' })).statusCode).toBe(
+      403,
+    );
+    permitted = true;
+    const first = await server.inject({ method: 'POST', url: '/projects/a/qa/chat' });
+    expect(first.statusCode).toBe(200);
+    const { sessionId } = first.json<{ sessionId: string }>();
+    expect((await ctx.store.repairs.projectQA.role('a'))?.session_id).toBe(sessionId);
+    // The same session every time; no second one is created.
+    expect((await server.inject({ method: 'POST', url: '/projects/a/qa/chat' })).json()).toEqual({
+      sessionId,
+    });
+    expect(ensure).toHaveBeenCalledTimes(1);
+    await ctx.store.repairs.configure('a', 'admin', 'off');
+    expect((await server.inject({ method: 'POST', url: '/projects/a/qa/chat' })).statusCode).toBe(
+      409,
+    );
+  } finally {
+    await server.close();
   }
 });

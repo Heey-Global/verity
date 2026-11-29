@@ -23,11 +23,23 @@ export const projectQASummarySchema = z.object({
   needsYou: z.number().int().nonnegative(),
   failingPullRequests: z.number().int().nonnegative(),
   failingWorkflows: z.number().int().nonnegative(),
+  /** Failing pull requests their own sessions repair; absent from older servers. */
+  withSessions: z.number().int().nonnegative().default(0),
+  qaRepair: z
+    .object({
+      key: z.string(),
+      title: z.string().nullable(),
+      tries: z.number().int().nonnegative(),
+      allowed: z.number().int().nonnegative(),
+    })
+    .nullable()
+    .default(null),
   stopped: z
     .array(
       z.object({
         id: z.string(),
         key: z.string(),
+        title: z.string().nullable().default(null),
         reason: qaIssueReasonSchema.nullable(),
         detail: z.string().nullable(),
         updatedAt: z.string(),
@@ -40,6 +52,9 @@ export type ProjectQASummary = z.infer<typeof projectQASummarySchema>;
 const qaIssueSchema = z.object({
   id: z.string(),
   key: z.string(),
+  /** The pull request's title or the workflow's name; untrusted forge text. */
+  title: z.string().nullable().default(null),
+  author: z.string().nullable().default(null),
   state: z.enum(['open', 'needs_you', 'deferred', 'taken_over', 'resolved']),
   reason: qaIssueReasonSchema.nullable(),
   detail: z.string().nullable(),
@@ -57,6 +72,20 @@ const qaIssueSchema = z.object({
 });
 export type QAIssue = z.infer<typeof qaIssueSchema>;
 
+/** One step QA took: a failure it saw, a repair, a fix, a stop or the user's answer. */
+const qaActivitySchema = z.object({
+  id: z.string(),
+  at: z.string(),
+  kind: z.enum(['failed', 'repair_started', 'fixed', 'needs_you', 'decided']),
+  key: z.string(),
+  title: z.string().nullable(),
+  issueId: z.string().nullable(),
+  sessionId: z.string().nullable(),
+  sessionName: z.string().nullable(),
+  detail: z.string().nullable(),
+});
+export type QAActivity = z.infer<typeof qaActivitySchema>;
+
 const projectQAStateSchema = z.object({
   enabled: z.boolean(),
   coding: z.boolean(),
@@ -69,6 +98,7 @@ const projectQAStateSchema = z.object({
     ci: z.object({ readable: z.boolean(), failing: z.number() }),
   }),
   issues: z.array(qaIssueSchema),
+  activity: z.array(qaActivitySchema).default([]),
   repairSessions: z.array(z.object({ session_id: z.string(), issue_id: z.string().nullable() })),
 });
 export type ProjectQAState = z.infer<typeof projectQAStateSchema>;
@@ -106,6 +136,11 @@ export function projectQAClient(request: Request) {
         { ...json({ decision }), method: 'POST' },
       );
       return z.object({ state: projectQAStateSchema }).parse(await res.json()).state;
+    },
+    /** QA's chat session, created when QA has not reviewed the project yet. */
+    chat: async (projectId: string): Promise<string> => {
+      const res = await request(`${project(projectId)}/qa/chat`, { method: 'POST' });
+      return z.object({ sessionId: z.string() }).parse(await res.json()).sessionId;
     },
     /** Switches this project's QA off or changes its mode (project management). */
     setMode: async (projectId: string, mode: QAMode): Promise<void> => {

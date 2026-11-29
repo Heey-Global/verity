@@ -18,6 +18,7 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { useInboxFeed } from '../home/HomeInbox';
 import { KnowledgeColumn } from '../knowledge/KnowledgeBrowser';
+import { useKnowledgePane } from '../knowledge/KnowledgePane';
 import {
   folderIcon,
   folderSubtitle,
@@ -124,6 +125,8 @@ export function ProjectPage({
   );
   // The project's QA role; its sessions are marked and filterable in the work list.
   const qaSummary = detail?.project.qaSummary;
+  // A wide screen opens QA in the column beside the project, not over it.
+  const pane = useKnowledgePane();
   const qa = useProjectQA(client, projectId, qaSummary !== undefined, qaSummary);
   const qaSessions = useMemo(
     () => new Set(qa.state?.repairSessions.map((row) => row.session_id) ?? []),
@@ -253,7 +256,12 @@ export function ProjectPage({
           <ProjectQARole
             summary={qaSummary}
             canManage={detail.viewer?.canManage === true}
-            onOpen={() => router.push({ pathname: '/project/[id]/qa', params: { id: projectId } })}
+            selected={pane?.qaProjectId === projectId}
+            onOpen={() =>
+              pane?.openQA
+                ? pane.openQA(projectId)
+                : router.push({ pathname: '/project/[id]/qa', params: { id: projectId } })
+            }
             onTurnOn={() => {
               void client.projectQA.setMode(projectId, 'automatic').then(
                 () => load(true),
