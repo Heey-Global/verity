@@ -824,10 +824,11 @@ async function packagePolicy(root, rootLockFd, prepare = false) {
     {
       cwd: root,
       stdio: rootLockFd === undefined ? 'inherit' : ['inherit', 'inherit', 'inherit', rootLockFd],
-      env:
-        rootLockFd === undefined
-          ? npmEnvironment()
-          : { ...npmEnvironment(), VERITY_NPM_LOCK_FD: '3' },
+      env: {
+        ...npmEnvironment(),
+        VERITY_EXPECTED_NPM_PROJECT_ROOT: root,
+        ...(rootLockFd === undefined ? {} : { VERITY_NPM_LOCK_FD: '3' }),
+      },
     },
   );
   const handlers = ['SIGINT', 'SIGTERM'].map((signal) => {
@@ -885,8 +886,10 @@ function packageRoot(repository, requested) {
       if (
         patterns.reduce((matched, pattern) => {
           if (typeof pattern !== 'string') return matched;
-          const excluded = pattern.startsWith('!');
-          const glob = (excluded ? pattern.slice(1) : pattern)
+          const modifiers = pattern.match(/^!*/u)[0];
+          const excluded = modifiers.length % 2 === 1;
+          const glob = pattern
+            .slice(modifiers.length)
             .replace(/^(?:\.\/|\/+)/u, '')
             .replace(/\/+$/u, '');
           return matchesGlob(member, glob) ? !excluded : matched;
@@ -925,7 +928,9 @@ function packageRoot(repository, requested) {
       ...[
         ...new Set(
           inputFiles(repository)
-            .filter((path) => path.endsWith('/package.json'))
+            .filter(
+              (path) => path.endsWith('/package.json') && !path.split('/').includes('node_modules'),
+            )
             .map((path) => dirname(join(repository, path))),
         ),
       ].filter((path) => hasManifest(path) && hasNpmLock(path) && !workspaceRoot(path)),
@@ -942,6 +947,7 @@ function packageRoot(repository, requested) {
   }
   const [path] = candidates;
   if (
+    relative(repository, path).split('/').includes('node_modules') ||
     realpathSync(path) !== path ||
     !hasManifest(path) ||
     git('-C', path, 'rev-parse', '--show-toplevel') !== repository

@@ -112,6 +112,10 @@ describe('shared dependency reuse', () => {
     mkdirSync(join(f.worktree, 'another'));
     cpSync(join(app, 'package.json'), join(f.worktree, 'another', 'package.json'));
     cpSync(join(app, 'package-lock.json'), join(f.worktree, 'another', 'package-lock.json'));
+    const installedPackage = join(f.worktree, 'node_modules', 'external');
+    mkdirSync(installedPackage, { recursive: true });
+    cpSync(join(app, 'package.json'), join(installedPackage, 'package.json'));
+    cpSync(join(app, 'package-lock.json'), join(installedPackage, 'npm-shrinkwrap.json'));
     const ambiguous = f.run('install');
     expect(ambiguous.status).toBe(1);
     expect(ambiguous.stderr).toContain('Use --package with one of: "another", "app"');
@@ -122,7 +126,7 @@ describe('shared dependency reuse', () => {
 
     writeFileSync(
       join(app, 'package.json'),
-      JSON.stringify({ name: 'app', workspaces: ['/example'] }),
+      JSON.stringify({ name: 'app', workspaces: ['!!/example'] }),
     );
     cpSync(join(app, 'package-lock.json'), join(example, 'package-lock.json'));
     expect(f.run('status').stderr).toContain('Use --package with one of: "another", "app"');

@@ -228,6 +228,12 @@ async function main() {
       npmPlan = npmInstallPlan(args, directory, environment);
       npmDirectory = directory;
       npmPlan.root = npmProjectRoot(executable, directory, environment, args);
+      const expectedRoot = environment.VERITY_EXPECTED_NPM_PROJECT_ROOT;
+      if ((prepareOnly || verifyOnly) && expectedRoot && expectedRoot !== npmPlan.root)
+        throw new Error(
+          'npm resolved a different workspace root. Select the directory that owns the npm lockfile.',
+        );
+
       installationLock = await lockNpmProject(npmPlan.root, environment);
       delete environment.VERITY_NPM_LOCK_FD;
     }
