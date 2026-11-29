@@ -73,7 +73,7 @@ export function ProjectQAView({
             state={state}
             view={summary ? qaRowView(summary) : null}
             onChat={
-              canChat && state.enabled && state.coding && state.mode !== 'off'
+              state.sessionId || (canChat && state.enabled && state.coding && state.mode !== 'off')
                 ? openChat
                 : undefined
             }
