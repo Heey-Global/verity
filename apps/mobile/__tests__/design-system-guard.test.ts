@@ -35,11 +35,10 @@ type Counts = Partial<Record<Rule, number>>;
 const EXEMPT: Partial<Record<string, Counts>> = {
   // The switch knob is white with dark ink in both themes, not a theme role.
   'components/ui/Toggle.tsx': { rawColor: 2 },
-  // Not colours: doc comments show issue references as `#123`. The frosted
-  // message-navigation stack keeps 82 % of the surface so the transcript stays
-  // readable beneath it, and the header badge's white figure sits on signature,
-  // which has no on-colour role.
-  'app/session/[id].tsx': { rawColor: 4 },
+  // The frosted message-navigation stack keeps 82 % of the surface so the
+  // transcript stays readable beneath it, and the header badge's white figure
+  // sits on signature, which has no on-colour role.
+  'app/session/[id].tsx': { rawColor: 2 },
   // A photo viewer: the image sits on near-black with white controls in
   // either theme, so the picture's own colours are not tinted by the theme.
   'components/ImageLightbox.tsx': { rawColor: 5 },

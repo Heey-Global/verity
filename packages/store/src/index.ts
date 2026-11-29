@@ -130,6 +130,7 @@ export {
   ProjectMemoryTooLargeError,
   type ProjectUpsertInput,
   type ProjectReleaseStatus,
+  type ProjectSetupState,
   type ProjectState,
   type ProjectKind,
   LOCAL_PROJECT_OWNER,

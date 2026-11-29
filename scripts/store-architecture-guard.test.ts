@@ -7,6 +7,8 @@ import {
   checkStoreArchitecture,
   settingsCompatibilityProblems,
   googleConnectionCompatibilityProblems,
+  projectCompatibilityProblems,
+  eventDataCompatibilityProblems,
   compareBaseline,
   compareImplementations,
   facadeImplementations,
@@ -520,7 +522,7 @@ it('allows either compatibility layer to retire through the production guard', (
     join(root, 'packages/store/src/store.ts'),
     facade('SessionAutomationCompatibility', 'session-automation-compatibility').replace(
       '{}',
-      '{ getVeritySettings() { return this.veritySettings.getVeritySettings(); } getGoogleServiceCredentials(...args) { return this.googleConnections.getGoogleServiceCredentials(...args); } }',
+      '{ getProject(id) { return this.projectLifecycle.getProject(id); } getVeritySettings() { return this.veritySettings.getVeritySettings(); } getGoogleServiceCredentials(...args) { return this.googleConnections.getGoogleServiceCredentials(...args); } getBoundedHistory(...args) { return this.eventHistory.getBoundedHistory(...args); } }',
     ),
   );
   execFileSync('git', ['add', '.'], { cwd: root });
@@ -619,6 +621,52 @@ it('allows either compatibility layer to retire through the production guard', (
   expect(checkStoreArchitecture(root)).toContain(
     'Facade shadows compatibility member: getSessionGmailConnection',
   );
+  const projectPath = 'packages/store/src/project-compatibility.ts';
+  const project = readFileSync(projectPath, 'utf8');
+  writeFileSync(join(root, projectPath), project);
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('ProjectCompatibility', 'project-compatibility'),
+  );
+  expect(checkStoreArchitecture(root)).toEqual([]);
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('ProjectCompatibility', 'project-compatibility').replace(
+      '{}',
+      '{ getProject(id) { return this.projectLifecycle.deleteProject(id); } }',
+    ),
+  );
+  expect(checkStoreArchitecture(root)).toContain('Facade shadows compatibility member: getProject');
+  const eventDataPath = 'packages/store/src/event-data-compatibility.ts';
+  writeFileSync(join(root, eventDataPath), readFileSync(eventDataPath, 'utf8'));
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('EventDataCompatibility', 'event-data-compatibility'),
+  );
+  expect(checkStoreArchitecture(root)).toEqual([]);
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('EventDataCompatibility', 'event-data-compatibility').replace(
+      '{}',
+      '{ getEvents(id) { return this.eventHistory.getEventsAfter(id, 0); } }',
+    ),
+  );
+  expect(checkStoreArchitecture(root)).toContain('Facade shadows compatibility member: getEvents');
+  rmSync(join(root, eventDataPath));
+  rmSync(join(root, connectionsPath));
+  writeFileSync(
+    join(root, projectPath),
+    project
+      .replaceAll('GoogleConnectionCompatibility', 'SettingsCompatibility')
+      .replace('./google-connection-compatibility.js', './settings-compatibility.js'),
+  );
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('ProjectCompatibility', 'project-compatibility'),
+  );
+  expect(checkStoreArchitecture(root)).toEqual([]);
+  rmSync(join(root, projectPath));
+  writeFileSync(join(root, connectionsPath), connections);
   rmSync(join(root, settingsPath));
   writeFileSync(
     join(root, connectionsPath),
@@ -838,4 +886,77 @@ it('guards Google connection bodies, imports and independent retirement edges', 
   expect(googleConnectionCompatibilityProblems(standalone, current, null)).toEqual([]);
   expect(googleConnectionCompatibilityProblems('')).toEqual([]);
   expect(googleConnectionCompatibilityProblems(current, '').length).toBeGreaterThan(0);
+});
+
+it('guards project bodies, imports and each parent retirement edge', () => {
+  const current = readFileSync('packages/store/src/project-compatibility.ts', 'utf8');
+  expect(projectCompatibilityProblems(current)).toEqual([]);
+  for (const mutated of [
+    current.replace(
+      'return this.projectLifecycle.getProject(id);',
+      'return this.projectLifecycle.deleteProject(id);',
+    ),
+    current.replace(
+      'return this.projectRepositories.list(projectId, options);',
+      'return this.projectRepositories.get(projectId, options);',
+    ),
+    current.replace('extends GoogleConnectionCompatibility', 'extends ForeignBase'),
+    current.replace(
+      "from './google-connection-compatibility.js';",
+      "from './google-connection-compatibility.js' with { type: 'json' };",
+    ),
+    current.replace(
+      'import { GoogleConnectionCompatibility }',
+      'import unrelated, { GoogleConnectionCompatibility }',
+    ),
+    current + '\nregister();',
+  ]) {
+    expect(mutated).not.toBe(current);
+    expect(projectCompatibilityProblems(mutated).length).toBeGreaterThan(0);
+  }
+  for (const [parent, module] of [
+    ['SettingsCompatibility', 'settings-compatibility'],
+    ['SessionAutomationCompatibility', 'session-automation-compatibility'],
+    ['GoogleWorkspaceCompatibility', 'google-workspace-compatibility'],
+  ] as const) {
+    const retired = current
+      .replaceAll('GoogleConnectionCompatibility', parent)
+      .replace('./google-connection-compatibility.js', './' + module + '.js');
+    expect(projectCompatibilityProblems(retired, current, parent)).toEqual([]);
+  }
+  const standalone = current
+    .replace(
+      "import { GoogleConnectionCompatibility } from './google-connection-compatibility.js';",
+      '',
+    )
+    .replace(' extends GoogleConnectionCompatibility', '');
+  expect(projectCompatibilityProblems(standalone, current, null)).toEqual([]);
+  expect(projectCompatibilityProblems('')).toEqual([]);
+  expect(projectCompatibilityProblems(current, '').length).toBeGreaterThan(0);
+});
+
+it('guards event data delegates and allows the project layer to retire', () => {
+  const current = readFileSync('packages/store/src/event-data-compatibility.ts', 'utf8');
+  expect(eventDataCompatibilityProblems(current)).toEqual([]);
+  for (const mutated of [
+    current.replace(
+      'this.eventHistory.getEvents(sessionId)',
+      'this.eventHistory.getEventsAfter(sessionId, 0)',
+    ),
+    current.replace('extends ProjectCompatibility', 'extends ForeignBase'),
+    current.replace(
+      'import { ProjectCompatibility }',
+      'import unrelated, { ProjectCompatibility }',
+    ),
+  ]) {
+    expect(mutated).not.toBe(current);
+    expect(eventDataCompatibilityProblems(mutated)).not.toEqual([]);
+  }
+  const retired = current
+    .replaceAll('ProjectCompatibility', 'GoogleConnectionCompatibility')
+    .replace('./project-compatibility.js', './google-connection-compatibility.js');
+  expect(eventDataCompatibilityProblems(retired, current, 'GoogleConnectionCompatibility')).toEqual(
+    [],
+  );
+  expect(eventDataCompatibilityProblems(current, '')).not.toEqual([]);
 });

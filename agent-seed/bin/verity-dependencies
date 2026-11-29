@@ -39,6 +39,7 @@ import {
   recoveryBudget,
   beginCapacityLease,
   capacityChildOptions,
+  DependencyStorageReserveError,
 } from './verity-dependency-storage.mjs';
 
 function git(...args) {
@@ -549,11 +550,13 @@ function contained(root, path) {
   const rel = relative(root, path);
   return rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel);
 }
-function stageInputs(root, stage) {
+function stageInputs(root, stage, nested) {
   mkdirSync(stage, { recursive: true, mode: 0o700 });
   for (const path of inputFiles(root)) {
     const source = join(root, path);
     if (!existsSync(source)) continue;
+    if (nested && /(^|\/)\.npmrc$/u.test(path) && ignoredProjectConfig(root, path))
+      throw new Error(JSON.stringify(path) + ' is ignored by Git and cannot be staged.');
     if (!contained(root, realpathSync(source)) || !lstatSync(source).isFile())
       throw new Error('Dependency input must be a regular file inside the project.');
     mkdirSync(dirname(join(stage, path)), { recursive: true });
@@ -571,7 +574,11 @@ function stageInputs(root, stage) {
       recursive: true,
       filter: (entry) => {
         const name = relative(directory, entry).split('/');
-        return !name.includes('.git') && (bundled || !name.includes('node_modules'));
+        if (name.includes('.git') || (!bundled && name.includes('node_modules'))) return false;
+        const path = relative(root, entry);
+        if (nested && name.at(-1) === '.npmrc' && ignoredProjectConfig(root, path))
+          throw new Error(JSON.stringify(path) + ' is ignored by Git and cannot be staged.');
+        return true;
       },
     });
   }
@@ -728,28 +735,39 @@ function sharedReady(root, base, ignorePrivate = false) {
   }
   return false;
 }
-async function lock(path, wait = true) {
+async function lock(path, operation, wait = true) {
   mkdirSync(dirname(path), { recursive: true });
   // flock locks the shared open-file description. Children inherit descriptor 3,
   // retaining the lock even if the supervising helper is killed before they exit.
   const fd = openSync(path, 'a');
   try {
-    const status = await new Promise((done, reject) => {
-      const child = spawn('flock', wait ? ['-w', '90', '3'] : ['-n', '3'], {
-        stdio: ['ignore', 'ignore', 'ignore', fd],
+    const acquire = (args) =>
+      new Promise((done, reject) => {
+        const child = spawn('flock', ['-E', '75', ...args, '3'], {
+          stdio: ['ignore', 'ignore', 'ignore', fd],
+        });
+        child.on('error', reject);
+        child.on('close', (status, signal) => done(status ?? signal));
       });
-      child.on('error', reject);
-      child.on('close', done);
-    });
-    if (!wait && status === 1) {
+    const started = Date.now();
+    let waitingSince;
+    let status = await acquire(['-n']);
+    if (status === 75 && wait) {
+      waitingSince = started;
+      console.log(`Waiting up to 90 seconds for ${operation}…`);
+      status = await acquire(['-w', '90']);
+      if (status === 75)
+        throw new Error(
+          `Timed out after 90 seconds waiting for ${operation}. Retry after the active operation finishes.`,
+        );
+    }
+    if (status === 75) {
       closeSync(fd);
       return undefined;
     }
     if (status !== 0)
-      throw new Error(
-        'Dependency preparation lock unavailable or still busy after 90 seconds; retry after the active preparation finishes.',
-      );
-    return { fd, release: () => closeSync(fd) };
+      throw new Error(`Could not acquire the lock for ${operation} (flock: ${status}).`);
+    return { fd, waitingSince, release: () => closeSync(fd) };
   } catch (error) {
     closeSync(fd);
     throw error;
@@ -785,7 +803,7 @@ async function snapshotSlot(cacheRoot, currentIdentity) {
     if (name === currentIdentity) continue;
     // Publication is serialized, but another preparation may own its identity
     // while waiting to publish. Never wait here: that would invert lock order.
-    const guard = await lock(join(cacheRoot, name + '.lock'), false);
+    const guard = await lock(join(cacheRoot, name + '.lock'), 'dependency maintenance', false);
     if (!guard) continue;
     try {
       const directory = join(cacheRoot, name);
@@ -824,10 +842,11 @@ async function packagePolicy(root, rootLockFd, prepare = false) {
     {
       cwd: root,
       stdio: rootLockFd === undefined ? 'inherit' : ['inherit', 'inherit', 'inherit', rootLockFd],
-      env:
-        rootLockFd === undefined
-          ? npmEnvironment()
-          : { ...npmEnvironment(), VERITY_NPM_LOCK_FD: '3' },
+      env: {
+        ...npmEnvironment(),
+        VERITY_EXPECTED_NPM_PROJECT_ROOT: root,
+        ...(rootLockFd === undefined ? {} : { VERITY_NPM_LOCK_FD: '3' }),
+      },
     },
   );
   const handlers = ['SIGINT', 'SIGTERM'].map((signal) => {
@@ -867,7 +886,173 @@ function moduleCheckoutProject(root) {
   }
   return match[1];
 }
-async function main() {
+const usage =
+  'Usage: verity dependencies [status|install] [--package <repo-relative-path>] [--private (install only)]';
+
+function ignoredProjectConfig(root, path = '.npmrc') {
+  const result = spawnSync('git', ['-C', root, 'check-ignore', '--quiet', '--', path]);
+  if (result.status === 0) return true;
+  if (result.status === 1) return false;
+  throw new Error('Could not check whether the package .npmrc is ignored by Git.');
+}
+
+function packageRoot(repository, requested) {
+  const hasManifest = (path) => existsSync(join(path, 'package.json'));
+  const hasNpmLock = (path) =>
+    ['package-lock.json', 'npm-shrinkwrap.json'].some((name) => existsSync(join(path, name)));
+  const workspaceRoot = (path) => {
+    const ancestors = [];
+    for (let parent = path; parent !== repository;) {
+      parent = dirname(parent);
+      if (JSON.parse(read(join(parent, 'package.json')) ?? '{}').workspaces) ancestors.push(parent);
+    }
+    if (!ancestors.length || manager(path) !== 'npm') return undefined;
+    const result = spawnSync('npm', ['prefix', '--global=false'], {
+      cwd: path,
+      env: npmEnvironment(),
+      encoding: 'utf8',
+      timeout: 15_000,
+      maxBuffer: 65_536,
+    });
+    if (result.status !== 0) throw new Error('Could not resolve the npm workspace root.');
+    const reported = result.stdout.trim();
+    const pattern = new RegExp(
+      '^' +
+        reported
+          .split('***')
+          .map((part) => RegExp.escape(part))
+          .join('[^/]+') +
+        '$',
+      'u',
+    );
+    const matches = [path, ...ancestors].filter((candidate) => pattern.test(candidate));
+    if (matches.length !== 1)
+      throw new Error('npm did not identify a single package directory within this repository.');
+    return matches[0] === path ? undefined : matches[0];
+  };
+
+  const lockfileOwner = (path) => {
+    const workspace = workspaceRoot(path);
+    if (workspace) return workspace;
+    for (let parent = path; parent !== repository;) {
+      parent = dirname(parent);
+      const shrinkwrap = join(parent, 'npm-shrinkwrap.json');
+      const lockfile = existsSync(shrinkwrap) ? shrinkwrap : join(parent, 'package-lock.json');
+      const source = read(lockfile);
+      let lock;
+      try {
+        lock = JSON.parse(source ?? 'null');
+      } catch {
+        throw new Error(
+          'Cannot establish npm package ownership. Repair the invalid lockfile ' +
+            JSON.stringify(relative(repository, lockfile)) +
+            '.',
+        );
+      }
+      const packages = lock?.packages ?? {};
+      if (
+        Object.hasOwn(packages, relative(parent, path)) ||
+        Object.values(packages).some(
+          (entry) =>
+            entry?.link &&
+            typeof entry.resolved === 'string' &&
+            resolve(parent, entry.resolved) === path,
+        )
+      )
+        return parent;
+    }
+  };
+
+  const candidates = [];
+  if (requested !== undefined) {
+    const path = resolve(repository, requested);
+    if (isAbsolute(requested) || !contained(repository, path) || !existsSync(path))
+      throw new Error('--package must name an existing directory inside this repository.');
+    candidates.push(path);
+  } else {
+    for (
+      let path = process.cwd();
+      contained(repository, path) && path !== repository;
+      path = dirname(path)
+    ) {
+      if (hasManifest(path) && !relative(repository, path).split('/').includes('node_modules'))
+        candidates.unshift(path);
+    }
+    for (const candidate of candidates.reverse()) {
+      const owner = lockfileOwner(candidate);
+      if (owner || hasNpmLock(candidate))
+        return packageRoot(repository, relative(repository, owner ?? candidate));
+    }
+    // In a root-packaged repository, lockless nested manifests can be fixtures.
+    // An explicit --package still validates the requested nested lockfile.
+    if (candidates.length && !hasManifest(repository))
+      return packageRoot(repository, relative(repository, candidates[0]));
+    if (hasManifest(repository)) return repository;
+    const staged = new Set(inputFiles(repository));
+    const packageDirectories = new Set(
+      [...staged]
+        .filter(
+          (path) => path.endsWith('/package.json') && !path.split('/').includes('node_modules'),
+        )
+        .map((path) => dirname(path)),
+    );
+    for (const path of packageDirectories) {
+      const candidate = join(repository, path);
+      if (!existsSync(candidate) || realpathSync(candidate) !== candidate) continue;
+      const isFile = (name) =>
+        staged.has(join(path, name)) &&
+        lstatSync(join(candidate, name), { throwIfNoEntry: false })?.isFile();
+      if (
+        isFile('package.json') &&
+        ['package-lock.json', 'npm-shrinkwrap.json'].some(isFile) &&
+        manager(candidate) === 'npm' &&
+        !lockfileOwner(candidate)
+      )
+        candidates.push(candidate);
+    }
+    if (candidates.length > 1)
+      throw new Error(
+        'Multiple npm packages found. Use --package with one of: ' +
+          candidates.map((path) => JSON.stringify(relative(repository, path))).join(', '),
+      );
+    if (!candidates.length)
+      throw new Error(
+        'No npm package with a lockfile found. Use --package to select a package directory.',
+      );
+  }
+  const [path] = candidates;
+  if (
+    relative(repository, path).split('/').includes('node_modules') ||
+    realpathSync(path) !== path ||
+    !hasManifest(path) ||
+    git('-C', path, 'rev-parse', '--show-toplevel') !== repository
+  )
+    throw new Error('--package must name a package directory in this worktree.');
+  const owner = lockfileOwner(path);
+  if (owner)
+    throw new Error(
+      (workspaceRoot(path)
+        ? 'Use the enclosing npm workspace with --package '
+        : 'Use the npm package that owns this lockfile entry with --package ') +
+        JSON.stringify(relative(repository, owner) || '.') +
+        '.',
+    );
+  if (path !== repository && manager(path) === 'npm') {
+    const label = JSON.stringify(relative(repository, path));
+    if (!hasNpmLock(path)) throw new Error('Missing npm lockfile in ' + label + '.');
+    const staged = new Set(inputFiles(path));
+    for (const name of ['package.json', 'package-lock.json', 'npm-shrinkwrap.json', '.npmrc']) {
+      const stat = lstatSync(join(path, name), { throwIfNoEntry: false });
+      if (stat && !stat.isFile())
+        throw new Error(name + ' must be a regular file in ' + label + '.');
+      if ((stat && !staged.has(name)) || (name === '.npmrc' && ignoredProjectConfig(path)))
+        throw new Error(name + ' in ' + label + ' is ignored by Git and cannot be staged.');
+    }
+  }
+  return path;
+}
+
+function clearGitLocation() {
   // Git hooks export repository-location variables such as GIT_DIR. Inherited by
   // `git -C <staging directory>`, they make the npm runtime place central
   // staging inside the session's gitdir, so preparation from pre-push always
@@ -884,21 +1069,23 @@ async function main() {
     'GIT_ALTERNATE_OBJECT_DIRECTORIES',
   ])
     delete process.env[name];
-  const root = git('rev-parse', '--show-toplevel');
-  const common = resolve(root, git('rev-parse', '--git-common-dir'));
-  const base = dirname(common);
-  const moduleProject = moduleCheckoutProject(root);
+}
+
+async function main(action, repository, root) {
+  const packagePath = relative(repository, root);
+  const common = resolve(repository, git('-C', repository, 'rev-parse', '--git-common-dir'));
+  const base = join(dirname(common), packagePath);
+  const moduleProject = moduleCheckoutProject(repository);
+  const canUseParentModules = !packagePath;
+  if (packagePath) console.log('Using package directory ' + JSON.stringify(packagePath) + '.');
   // Inventories are keyed by content identity, so a module checkout shares the
   // project's central inventory with the session worktrees instead of keeping one.
   const inventoryCommon = moduleProject
     ? resolve(moduleProject, git('-C', moduleProject, 'rev-parse', '--git-common-dir'))
     : common;
-  const action = process.argv[2] ?? 'status';
-  if (!['status', 'install'].includes(action))
-    throw new Error('Usage: verity-dependencies status|install');
   const selected = manager(root);
   if (selected !== 'npm') {
-    if (installed(root) || sharedReady(root, base)) return;
+    if (installed(root) || (canUseParentModules && sharedReady(root, base))) return;
     throw new Error(
       `Use this project's ${selected} install command, then retry; this helper never replaces its package manager with npm.`,
     );
@@ -925,6 +1112,7 @@ async function main() {
     return;
   }
   if (
+    canUseParentModules &&
     sharedReady(root, base) &&
     receiptMatches(base, currentIdentity) &&
     workspaceLinksReady(root)
@@ -938,7 +1126,7 @@ async function main() {
   if (action === 'status') {
     console.error(`Dependencies are not ready: ${readinessReason(root, currentIdentity)}.`);
     // A module checkout is its own repository; the project's installation is not its.
-    if (moduleProject === undefined)
+    if (canUseParentModules && moduleProject === undefined)
       console.error(`Shared project: ${readinessReason(base, currentIdentity)}.`);
     console.error(
       cachedReady(root, join(cacheRoot, currentIdentity), currentIdentity)
@@ -952,7 +1140,10 @@ async function main() {
     throw new Error(
       'Dependency preparation requires a session worktree; the shared project installation is preserved.',
     );
-  const unlockRoot = await lock(join(git('rev-parse', '--absolute-git-dir'), 'verity-npm.lock'));
+  const unlockRoot = await lock(
+    join(git('rev-parse', '--absolute-git-dir'), 'verity-npm.lock'),
+    'dependency work in this session',
+  );
   rootLockFd = unlockRoot.fd;
   let unlockIdentity;
   let capacity;
@@ -981,16 +1172,15 @@ async function main() {
   };
   try {
     await packagePolicy(root, rootLockFd, true);
-    currentIdentity = identity(root);
-    const waitingSince = Date.now();
-    unlockIdentity = await lock(join(cacheRoot, currentIdentity + '.lock'), false);
-    const waited = !unlockIdentity;
-    if (waited) {
-      console.log(
-        'Waiting for central dependency preparation for this identity (up to 90 seconds)…',
+    if (packagePath && ignoredProjectConfig(root))
+      throw new Error(
+        '.npmrc in ' + JSON.stringify(packagePath) + ' is ignored by Git and cannot be staged.',
       );
-      unlockIdentity = await lock(join(cacheRoot, currentIdentity + '.lock'));
-    }
+    currentIdentity = identity(root);
+    unlockIdentity = await lock(
+      join(cacheRoot, currentIdentity + '.lock'),
+      'central preparation of these dependencies',
+    );
     checkInputs();
     if (ready(true)) {
       await verify();
@@ -999,28 +1189,37 @@ async function main() {
     const modules = join(root, 'node_modules');
     const cache = join(cacheRoot, currentIdentity);
     const failure = join(cacheRoot, currentIdentity + '.failed.json');
-    if (waited) {
+    const { waitingSince } = unlockIdentity;
+    if (waitingSince !== undefined) {
       const failed = JSON.parse(read(failure) ?? 'null');
+      if (failed?.at >= waitingSince && failed.reason === 'storage-reserve')
+        throw new Error(
+          'The central dependency preparation this session waited for was refused because available storage or free inodes could not cover the required capacity and reserve. Retry after storage capacity is restored.',
+        );
       if (failed?.at >= waitingSince)
         throw new Error(
           'The central dependency preparation this session waited for failed; retry explicitly after correcting the preparation error.',
         );
     }
     const gitDir = git('rev-parse', '--absolute-git-dir');
-    capacity = await lock(join(cacheRoot, 'preparation.lock'));
+    const activationScope = relative(repository, root);
+    capacity = await lock(
+      join(cacheRoot, 'preparation.lock'),
+      'the active project-wide dependency operation',
+    );
     const checkRecovery = (replacements, footprint) =>
       recoveryBudget(
         gitDir,
         replacements,
         ownTrees(root).filter((tree) => {
-          const record = activationRecord(gitDir, root, tree);
+          const record = activationRecord(gitDir, root, tree, activationScope);
           return record === undefined || !unchangedSince(tree, record, true);
         }),
         footprint,
       );
     const preserve = (directory = modules) => {
       if (!readlinkExists(directory)) return;
-      const record = activationRecord(gitDir, root, directory);
+      const record = activationRecord(gitDir, root, directory, activationScope);
       const unmodified = record !== undefined && unchangedSince(directory, record, true);
       const recovery = join(gitDir, 'verity-dependencies-preserved', randomUUID());
       mkdirSync(dirname(recovery), { recursive: true });
@@ -1047,7 +1246,11 @@ async function main() {
     };
     // A skeleton can use an already verified ancestor without mutating packages.
     // Shadowing private files are preserved only when a replacement is available.
-    if (sharedReady(root, base, true) && receiptMatches(base, currentIdentity)) {
+    if (
+      canUseParentModules &&
+      sharedReady(root, base, true) &&
+      receiptMatches(base, currentIdentity)
+    ) {
       await verify();
       checkInputs();
       checkRecovery(ownTrees(base));
@@ -1126,14 +1329,21 @@ async function main() {
         for (const { copy, destination } of workspaceCopies) renameSync(copy, destination);
         renameSync(candidate, modules);
         if (!ready()) throw new Error('Activated dependencies failed completeness validation.');
-        await recordActivation(gitDir, root, placed, recorded, {
-          ...admission,
-          requiredBytes: footprint.bytes,
-          requiredInodes: footprint.inodes,
-          copiedFiles: copied.files,
-          copiedBytes: copied.bytes,
-          sharingEnabled: share,
-        }).catch((error) => {
+        await recordActivation(
+          gitDir,
+          root,
+          placed,
+          recorded,
+          {
+            ...admission,
+            requiredBytes: footprint.bytes,
+            requiredInodes: footprint.inodes,
+            copiedFiles: copied.files,
+            copiedBytes: copied.bytes,
+            sharingEnabled: share,
+          },
+          activationScope,
+        ).catch((error) => {
           // The record only lets a later change discard this copy; without it the
           // copy is preserved as before, so its failure never fails activation.
           console.warn(`Could not record the activated dependencies: ${error.message}`);
@@ -1174,7 +1384,7 @@ async function main() {
       rmSync(stage, { recursive: true, force: true });
       admitCopy(cacheRoot, { bytes: 0, inodes: 0 });
       storageLease = await beginCapacityLease('dependency-prepare', { bytes: 0, inodes: 0 });
-      stageInputs(root, stage);
+      stageInputs(root, stage, Boolean(packagePath));
       if (identity(root, stage) !== currentIdentity)
         throw new Error(
           'Staged dependency inputs differ from the requested identity; installation remains blocked.',
@@ -1262,7 +1472,10 @@ async function main() {
         JSON.stringify({ identity: currentIdentity }),
       );
       sealInventory(stage);
-      const publication = await lock(join(cacheRoot, 'publication.lock'));
+      const publication = await lock(
+        join(cacheRoot, 'publication.lock'),
+        'central dependency publication',
+      );
       try {
         if (!(await snapshotSlot(cacheRoot, currentIdentity)))
           throw new Error(
@@ -1297,11 +1510,28 @@ async function main() {
     storageLease = undefined;
     await activate();
   } catch (error) {
-    if (unlockIdentity && centralAttempt)
-      writeFileSync(
-        join(cacheRoot, currentIdentity + '.failed.json'),
-        JSON.stringify({ at: Date.now() }),
-      );
+    if (unlockIdentity && centralAttempt) {
+      const failure = join(cacheRoot, currentIdentity + '.failed.json');
+      const temporary = failure + '.' + randomUUID();
+      try {
+        try {
+          writeFileSync(
+            temporary,
+            JSON.stringify({
+              at: Date.now(),
+              ...(error instanceof DependencyStorageReserveError && { reason: 'storage-reserve' }),
+            }),
+          );
+          renameSync(temporary, failure);
+        } finally {
+          rmSync(temporary, { force: true });
+        }
+      } catch {
+        console.error(
+          'Could not record the central dependency preparation failure for waiting sessions.',
+        );
+      }
+    }
     throw error;
   } finally {
     handlers.forEach(([signal, handler]) => process.removeListener(signal, handler));
@@ -1511,19 +1741,21 @@ function privatize(root) {
   console.log(`Made ${files} shared dependency files private to this session.`);
 }
 
-async function privateCopy() {
-  const root = git('rev-parse', '--show-toplevel');
+async function privateCopy(repository, root) {
   const gitDir = git('rev-parse', '--absolute-git-dir');
-  const common = resolve(root, git('rev-parse', '--git-common-dir'));
-  const project = moduleCheckoutProject(root);
+  const common = resolve(repository, git('-C', repository, 'rev-parse', '--git-common-dir'));
+  const project = moduleCheckoutProject(repository);
   const inventory = project
     ? resolve(project, git('-C', project, 'rev-parse', '--git-common-dir'))
     : common;
-  const rootLock = await lock(join(gitDir, 'verity-npm.lock'));
+  const rootLock = await lock(join(gitDir, 'verity-npm.lock'), 'dependency work in this session');
   let capacity;
   let storageLease;
   try {
-    capacity = await lock(join(inventory, 'verity-dependencies', 'preparation.lock'));
+    capacity = await lock(
+      join(inventory, 'verity-dependencies', 'preparation.lock'),
+      'the active project-wide dependency operation',
+    );
     const trees = ownTrees(root);
     const footprint = measureTrees(trees, { phase: 'private activation' });
     admitCopyDestinations(trees.length ? trees : [root], footprint);
@@ -1544,12 +1776,30 @@ function readlinkExists(path) {
     return false;
   }
 }
-main()
-  .then(() => {
-    if (process.argv[2] === 'install' && process.argv.includes('--private') && !process.exitCode)
-      return privateCopy();
-  })
-  .catch((error) => {
-    console.error(error.message);
-    process.exitCode ??= 1;
-  });
+async function run(args) {
+  if (args.includes('--help') || args.includes('-h')) {
+    console.log(usage);
+    return;
+  }
+  const action = args.shift() ?? 'status';
+  if (!['status', 'install'].includes(action)) throw new Error(usage);
+  let requested;
+  let makePrivate = false;
+  while (args.length) {
+    const flag = args.shift();
+    if (flag === '--package' && requested === undefined && args[0] && !args[0].startsWith('-'))
+      requested = args.shift();
+    else if (flag === '--private' && action === 'install' && !makePrivate) makePrivate = true;
+    else throw new Error(usage);
+  }
+  clearGitLocation();
+  const repository = git('rev-parse', '--show-toplevel');
+  const root = packageRoot(repository, requested);
+  await main(action, repository, root);
+  if (makePrivate && !process.exitCode) await privateCopy(repository, root);
+}
+
+run(process.argv.slice(2)).catch((error) => {
+  console.error(error.message);
+  process.exitCode ??= 1;
+});

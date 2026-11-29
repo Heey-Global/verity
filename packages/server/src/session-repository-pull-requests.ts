@@ -17,6 +17,7 @@ type ResolvedPullRequest = {
   };
   head: string | undefined;
   recorded: boolean;
+  observedOpen: boolean;
   defaultBranch: string | null;
   worktree: string;
   project: ProjectRecord;
@@ -215,10 +216,67 @@ export function createSessionRepositoryPullRequests(
                   statuses.delete(number);
               }
             }
+            const observedOpen = new Set(
+              (previous.get(key) ?? [])
+                .filter((row) => row.observedOpen)
+                .map((row) => row.status.url),
+            );
+            if (repositoryId === undefined && statuses.size > 0 && !signal.aborted)
+              try {
+                for (const url of await eventStore.sessionPullRequests.listOpenObservations(
+                  session.sessionId,
+                  repository.id,
+                ))
+                  observedOpen.add(url);
+                const candidates = [...statuses.values()].filter(
+                  ({ status }) =>
+                    !status.observationFailed &&
+                    !recorded.has(status.number) &&
+                    !observedOpen.has(status.url),
+                );
+                if (candidates.length > 0) {
+                  const branches = await (branchService ??= branchesForSession(session));
+                  const revisions = candidates.some(({ head }) => head !== undefined)
+                    ? await branches?.branchRevisions?.(worktree)
+                    : undefined;
+                  const revision = candidates.some(
+                    ({ head, status }) => head === undefined && status.phase === 'open',
+                  )
+                    ? await branches?.headRevision?.(worktree)
+                    : undefined;
+                  const associated = candidates.filter(({ head, status }) => {
+                    if (status.headSha === undefined) return false;
+                    if (head === undefined)
+                      return status.phase === 'open' && status.headSha === revision;
+                    const observedAt = revisions?.get(head)?.get(status.headSha);
+                    return (
+                      observedAt !== undefined &&
+                      (status.phase === 'open' || observedAt < Date.parse(status.completedAt ?? ''))
+                    );
+                  });
+                  const newlyOpened = associated
+                    .filter(({ status }) => status.phase === 'open')
+                    .map(({ status }) => status.url);
+                  for (const { status } of associated) {
+                    if (status.phase !== 'open') observedOpen.add(status.url);
+                  }
+                  if (newlyOpened.length > 0) {
+                    await eventStore.sessionPullRequests.recordOpenObservations(
+                      session.sessionId,
+                      repository.id,
+                      newlyOpened,
+                    );
+                    for (const url of newlyOpened) observedOpen.add(url);
+                  }
+                }
+              } catch {
+                // Attribution can be retried without losing the freshly fetched PR status.
+              }
             const rows: ResolvedPullRequest[] = [...statuses.values()].map(({ status, head }) => ({
               status: { ...status, repository: identity },
               head,
               recorded: recorded.has(status.number),
+              observedOpen: observedOpen.has(status.url),
               defaultBranch: base,
               worktree,
               project: target,
@@ -280,4 +338,16 @@ export function createSessionRepositoryPullRequests(
       clearTimeout(timer);
     }
   };
+}
+
+// A branch name can be reused. A completed PR discovered only by branch
+// name is not enough to display it in the session's PR bar.
+export function sessionPullRequestBarStatuses(
+  rows: ResolvedPullRequest[],
+): ResolvedPullRequest['status'][] {
+  return rows
+    .filter(
+      ({ status, recorded, observedOpen }) => status.phase === 'open' || recorded || observedOpen,
+    )
+    .map(({ status }) => status);
 }

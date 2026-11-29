@@ -832,3 +832,55 @@ it('hides explicitly left rooms while preserving bindings, history and worker ou
     await app.close();
   }
 });
+
+// The connector reads its bindings every ten seconds; an unchanged list must
+// not cross the network in full each time, and a change must still arrive.
+it('answers an unchanged bindings read with 304 and a changed one in full', async () => {
+  const app = Fastify();
+  registerIntegrationRoutes(app, {
+    store: ctx.store.integrations,
+    dataRoot: root,
+    connectorToken: 'a-secret-long-enough-for-the-worker-route',
+  });
+  await app.ready();
+  const authorization = { authorization: 'Bearer a-secret-long-enough-for-the-worker-route' };
+  const accountId = '@etag:example.test';
+  const account = await app.inject({
+    method: 'POST',
+    url: '/internal/integrations/matrix/account',
+    headers: authorization,
+    payload: {
+      id: accountId,
+      endpoint: 'https://matrix.example.test',
+      displayName: 'Matrix',
+      status: 'online',
+    },
+  });
+  expect(account.statusCode).toBe(200);
+  const discover = (sourceId: string) =>
+    app.inject({
+      method: 'POST',
+      url: '/internal/integrations/matrix/source',
+      headers: authorization,
+      payload: { accountId, sourceId, displayName: 'Room' },
+    });
+  expect((await discover('!first:example.test')).statusCode).toBe(200);
+  const url = `/internal/integrations/matrix/bindings?accountId=${encodeURIComponent(accountId)}`;
+  const first = await app.inject({ method: 'GET', url, headers: authorization });
+  const etag = first.headers.etag;
+  expect(first.statusCode).toBe(200);
+  expect(typeof etag).toBe('string');
+  const read = (tag: string) =>
+    app.inject({ method: 'GET', url, headers: { ...authorization, 'if-none-match': tag } });
+  const unchanged = await read(String(etag));
+  expect(unchanged.statusCode).toBe(304);
+  expect(unchanged.body).toBe('');
+  // A known tag must not stand in for the worker credential.
+  const anonymous = await app.inject({ method: 'GET', url, headers: { 'if-none-match': etag } });
+  expect(anonymous.statusCode).toBe(401);
+  expect((await discover('!second:example.test')).statusCode).toBe(200);
+  const changed = await read(String(etag));
+  expect(changed.statusCode).toBe(200);
+  expect(changed.json<{ sources: unknown[] }>().sources).toHaveLength(2);
+  await app.close();
+});
