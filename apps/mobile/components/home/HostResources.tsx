@@ -5,7 +5,7 @@
 // anyone else the server refuses and nothing is shown.
 import { usedPercent, VerityApiError, type HostResources as Resources } from '@verity/mobile';
 import { useEffect, useState } from 'react';
-import { View } from 'react-native';
+import { View, type ViewProps } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { createVerityClient } from '../../lib/client';
@@ -42,10 +42,16 @@ function loadFromActiveServer(): Promise<Resources> | null {
 export function HostResources({
   load = loadFromActiveServer,
   intervalMs = 10_000,
+  onVisibilityChange,
+  onToggle,
+  onLayout,
 }: {
   /** Null when there is no server to ask. */
   load?: () => Promise<Resources> | null;
   intervalMs?: number;
+  onVisibilityChange?: (visible: boolean) => void;
+  onToggle?: () => void;
+  onLayout?: ViewProps['onLayout'];
 }) {
   const [resources, setResources] = useState<Resources | null>(null);
   const [history, setHistory] = useState<History>(NO_HISTORY);
@@ -98,15 +104,23 @@ export function HostResources({
     };
   }, [load, intervalMs]);
 
+  const visible = resources !== null;
+  useEffect(() => {
+    onVisibilityChange?.(visible);
+  }, [onVisibilityChange, visible]);
+
   if (resources === null) return null;
   return (
     // The room above belongs to the widget, so Home has no gap when it is hidden.
-    <View style={styles.spaced} testID="host-resources">
+    <View style={styles.spaced} onLayout={onLayout} testID="host-resources">
       <HostResourcesCard
         resources={resources}
         history={history}
         expanded={expanded}
-        onToggle={() => setExpanded((open) => !open)}
+        onToggle={() => {
+          onToggle?.();
+          setExpanded((open) => !open);
+        }}
       />
     </View>
   );
@@ -200,7 +214,7 @@ export function HostResourcesCard({
 }
 
 const styles = StyleSheet.create((theme) => ({
-  spaced: { paddingTop: theme.spacing.lg },
+  spaced: { marginTop: 'auto', paddingTop: theme.spacing.lg },
   figures: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.lg },
   meters: {
     paddingHorizontal: theme.spacing.lg,
