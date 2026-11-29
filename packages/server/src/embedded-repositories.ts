@@ -333,15 +333,15 @@ export function createEmbeddedRepositoryAnalysisBindings(ctx: {
             await eventStore.repairs.retireResource(project.id, incident.resource);
             continue;
           }
+          const discovered = page.pulls.find((p) => `pr:${p.number}` === incident.resource);
           const status = await readProjectStatus(
             project,
             evidence.branch,
             true,
             Number(incident.resource.slice(3)),
             false,
-            { background: true },
+            { background: true, ...(discovered ? { headSha: discovered.sha } : {}) },
           );
-          const discovered = page.pulls.find((p) => `pr:${p.number}` === incident.resource);
           if (
             status &&
             `pr:${status.number}` === incident.resource &&

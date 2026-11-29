@@ -41,7 +41,8 @@ type GitHubReader = 'qa-monitoring' | 'qa-analysis' | 'project-pulls' | 'session
 const readers = new AsyncLocalStorage<GitHubReader>();
 
 /** Runs `fn` with `reader` named on every GitHub call it causes. An enclosing
- * reader keeps the name: QA analysis asking for a status is still QA analysis. */
+ * reader keeps the name: QA analysis asking for a status is still QA analysis.
+ * A read shared by several callers counts for the one that started it. */
 export function withGitHubReader<T>(reader: GitHubReader, fn: () => T): T {
   return readers.run(readers.getStore() ?? reader, fn);
 }
