@@ -34,6 +34,10 @@ export async function recordQAActivity(
   await sql`insert into qa_activity (project_id, kind, resource, issue_id, session_id, detail) values (${entry.projectId}, ${entry.kind}, ${entry.resource}, ${entry.issueId ?? null}, ${entry.sessionId ?? null}, ${entry.detail?.slice(0, 200) ?? null})`.execute(
     db,
   );
+  // Every project that records a step keeps only what the QA page can show.
+  await sql`delete from qa_activity where project_id = ${entry.projectId} and at < now() - make_interval(days => ${KEEP_DAYS})`.execute(
+    db,
+  );
 }
 
 /** The newest steps of a project, newest first. */

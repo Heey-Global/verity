@@ -41,7 +41,7 @@ export function ProjectQAView({
   const summary = detail?.project.qaSummary;
   const state = qa.state;
   // The server checks every answer; the app only hides what the viewer surely may not do.
-  const canCode = detail?.viewer?.canCode ?? detail?.viewer?.canManage ?? true;
+  const canCode = detail?.viewer?.canCode ?? true;
   const canChat = detail?.viewer?.canExecute ?? canCode;
   const openChat = () => {
     if (state?.sessionId) {
@@ -111,7 +111,7 @@ export function ProjectQAIssueView({
   const { detail } = useProjectDetail(client, projectId);
   const qa = useProjectQA(client, projectId, true);
   const issue = qa.state?.issues.find((row) => row.id === issueId);
-  const canCode = detail?.viewer?.canCode ?? detail?.viewer?.canManage ?? true;
+  const canCode = detail?.viewer?.canCode ?? true;
   return (
     <View style={styles.root} testID="project-qa-issue">
       {header?.(qaIssueScreenTitle(issue))}
