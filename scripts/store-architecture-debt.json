@@ -1,10 +1,6 @@
 {
   "methods": {
-    "egressDestinationMutation": "d2f37b18 94e5937b f718b025 48bbfa8a 762047c5 68353aa9 125057aa a5bbb3a5",
-    "setEgressDestinationMutation": "2a15970c 0f9ee657 763d9cd1 ad6c081f 0d11e491 405b1e48 e72dfa68 dd05ef13",
-    "readEgressDestinationUrls": "8f4c1623 a4a82f1c 0ef8a805 8366c99e 333e28a4 221c3f78 3d8bed31 1f6c1c49",
     "db": "8a8f0754 089fc4d8 76c841ec edca4508 d6ca2860 fd4ae85c 6105ea8b 5a97a00f",
-    "withEgressDestinationTransaction": "a0ebe517 31b5d7bf 5b88b44f 8759019c 08ff961f 70fe58e2 b673e17e 2bd4b629",
     "projectChanges": "f37aa7d7 2663793c b6fe3740 badf7a4c f10613f7 1c9a7b64 06e44ada 06199e81",
     "httpMcpConnections": "33fc7ea2 ca31801a 8948a4b1 f7b898a0 38423e51 f5d23176 dd1c7002 a1fa39eb",
     "messageProjection": "1928225a 7584ec3a eccd1acb cfab89cd 44bb92d4 566d80a6 534a4fcd 459a209b",

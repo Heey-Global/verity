@@ -117,9 +117,8 @@ import { SandboxRepairIntentStore } from './sandbox-repair-intents.js';
 import { WikiMaintenanceStore, WikiOccasionStore } from './wiki-occasions.js';
 import {
   egressDestinationDb,
-  withEgressDestinationTransaction,
+  EgressDestinationStore,
   type EgressDestinationMutation,
-  unguardedEgressDestinationMutation,
 } from './egress-destination-mutation.js';
 import { UserContextStore } from './user-context.js';
 import { UserProfileStore } from './user-profile.js';
@@ -247,44 +246,33 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
     (id) => this.getProject(id),
   );
 
-  private egressDestinationMutation: EgressDestinationMutation = unguardedEgressDestinationMutation;
+  private readonly egressDestinations = new EgressDestinationStore(
+    () => this.rootDb,
+    () => this.db,
+    () => this.veritySettings.readEgressDestinations(),
+  );
+
+  private egressDestinationMutation<T>(
+    ...args: [action: () => Promise<T>, changesDestinations?: () => Promise<boolean>]
+  ): Promise<T> {
+    return this.egressDestinations.mutate(...args);
+  }
 
   /** Installed before request handlers; every destination store shares this barrier. */
   setEgressDestinationMutation(barrier: EgressDestinationMutation): void {
-    this.egressDestinationMutation = barrier;
+    return this.egressDestinations.setMutation(barrier);
   }
 
   /** Plain endpoint metadata only; usable while credentials are sealed. */
   async readEgressDestinationUrls(): Promise<string[]> {
-    const [settings, mcp, forge, matrix, accounts] = await Promise.all([
-      this.veritySettings.readEgressDestinations(),
-      this.db
-        .selectFrom('http_mcp_connections')
-        .select(['url', 'oauth_authorization_endpoint', 'oauth_token_endpoint'])
-        .execute(),
-      this.db.selectFrom('forge_connections').select('base_url').execute(),
-      this.db.selectFrom('matrix_connector_config').select('endpoint').execute(),
-      this.db.selectFrom('integration_accounts').select('endpoint').execute(),
-    ]);
-    return [
-      settings?.opencode_base_url,
-      settings?.transcribe_base_url,
-      ...mcp.flatMap((row) => [
-        row.url,
-        row.oauth_authorization_endpoint,
-        row.oauth_token_endpoint,
-      ]),
-      ...forge.map((row) => row.base_url),
-      ...matrix.map((row) => row.endpoint),
-      ...accounts.map((row) => row.endpoint),
-    ].filter((url): url is string => typeof url === 'string' && url.trim().length > 0);
+    return this.egressDestinations.readEgressDestinationUrls();
   }
 
   private get db(): Kysely<Database> {
     return egressDestinationDb(this.rootDb);
   }
   withEgressDestinationTransaction<T>(action: () => Promise<T>): Promise<T> {
-    return withEgressDestinationTransaction(this.rootDb, action);
+    return this.egressDestinations.transaction(action);
   }
   /** Project writes, announced after they commit for live views (ADR 0033). */
   readonly projectChanges = new ProjectChangeFeed();
