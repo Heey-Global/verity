@@ -10,9 +10,9 @@ import {
   type VerityClient,
 } from '@verity/mobile';
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react';
-import { RefreshControl, ScrollView, View } from 'react-native';
-import { StyleSheet } from 'react-native-unistyles';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { RefreshControl, ScrollView, View, type LayoutChangeEvent } from 'react-native';
+import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { FeedCard, useInboxFeed } from '../inbox/InboxFeed';
 import { HostResources } from './HostResources';
@@ -52,10 +52,10 @@ export function HomeInbox({
   onRepairProject,
   onCountChange,
   onOpenSharedKnowledge,
-  scrollRef,
+  scrollRef: providedScrollRef,
 }: {
   client: VerityClient;
-  scrollRef?: Ref<ScrollView>;
+  scrollRef?: RefObject<ScrollView | null>;
   sessions: readonly SessionSummary[];
   projects: readonly ProjectRecord[];
   /** The session shown in the wide layout's right pane, drawn as selected. */
@@ -76,6 +76,51 @@ export function HomeInbox({
   /** Opens Shared knowledge, the reference pages every project reads. */
   onOpenSharedKnowledge: () => void;
 }) {
+  const { theme } = useUnistyles();
+  const [resourcesVisible, setResourcesVisible] = useState(false);
+  const [viewportHeight, setViewportHeight] = useState(0);
+  // Leave room to scroll a card clear of the floating Verity button.
+  const scrollClearance = theme.spacing.xxxl * 2 - theme.spacing.lg;
+  const localScrollRef = useRef<ScrollView>(null);
+  const scrollRef = providedScrollRef ?? localScrollRef;
+  const pendingClearance = useRef<number | null>(null);
+  const scrollOffset = useRef(0);
+  const collapsedClearance = useRef<number | null>(null);
+  const resourcesScroll = useRef<{ target: number; clearance: number } | null>(null);
+  const resourcesLayout = useRef({ bottom: 0, height: 0 });
+  const onResourcesVisibilityChange = useCallback((visible: boolean) => {
+    if (!visible) {
+      pendingClearance.current = null;
+      collapsedClearance.current = null;
+      resourcesScroll.current = null;
+      resourcesLayout.current = { bottom: 0, height: 0 };
+    }
+    setResourcesVisible(visible);
+  }, []);
+  const onResourcesToggle = () => {
+    // Capture the clearance before native scrolling can clamp the offset during collapse.
+    const target = Math.max(0, resourcesLayout.current.bottom - viewportHeight);
+    pendingClearance.current =
+      pendingClearance.current === null
+        ? (collapsedClearance.current ??
+          resourcesScroll.current?.clearance ??
+          Math.min(scrollClearance, Math.max(0, scrollOffset.current - target)))
+        : null;
+  };
+  const onResourcesLayout = ({ nativeEvent: { layout } }: LayoutChangeEvent) => {
+    const previous = resourcesLayout.current;
+    const bottom = layout.y + layout.height + theme.spacing.lg;
+    resourcesLayout.current = { bottom, height: layout.height };
+    const clearance = pendingClearance.current;
+    if (clearance === null || layout.height === previous.height) return;
+    pendingClearance.current = null;
+    const expanding = layout.height > previous.height;
+    collapsedClearance.current = expanding ? clearance : null;
+    // Show the expanded details above a low-docked Verity button.
+    const target = Math.max(0, bottom - viewportHeight) + (expanding ? scrollClearance : clearance);
+    resourcesScroll.current = { target, clearance };
+    scrollRef.current?.scrollTo({ y: target, animated: true });
+  };
   const meetings = useUpcomingMeetings(client);
   // Stable per client: a new loader per render would restart the widget's polling.
   const loadHostResources = useCallback(() => client.getHostResources(), [client]);
@@ -147,7 +192,30 @@ export function HomeInbox({
   return (
     <ScrollView
       ref={scrollRef}
-      contentContainerStyle={styles.content}
+      onLayout={({ nativeEvent }) => setViewportHeight(nativeEvent.layout.height)}
+      onScroll={({ nativeEvent }) => {
+        scrollOffset.current = nativeEvent.contentOffset.y;
+        if (scrollOffset.current <= 0) collapsedClearance.current = null;
+        const scrolling = resourcesScroll.current;
+        if (
+          scrolling &&
+          (scrollOffset.current <= 0 || Math.abs(scrolling.target - scrollOffset.current) < 1)
+        ) {
+          resourcesScroll.current = null;
+        }
+      }}
+      onScrollBeginDrag={() => {
+        collapsedClearance.current = null;
+        resourcesScroll.current = null;
+      }}
+      scrollEventThrottle={16}
+      contentContainerStyle={[
+        styles.content,
+        {
+          minHeight: viewportHeight + (resourcesVisible ? scrollClearance : 0),
+          paddingBottom: theme.spacing.lg + scrollClearance,
+        },
+      ]}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
       testID="home-inbox"
     >
@@ -194,7 +262,12 @@ export function HomeInbox({
         </Group>
       </View>
       {/* Below everything: the server's machine, for administrators only. */}
-      <HostResources load={loadHostResources} />
+      <HostResources
+        load={loadHostResources}
+        onVisibilityChange={onResourcesVisibilityChange}
+        onToggle={onResourcesToggle}
+        onLayout={onResourcesLayout}
+      />
     </ScrollView>
   );
 }
@@ -253,10 +326,9 @@ function useClock(intervalMs: number): number {
 }
 
 const styles = StyleSheet.create((theme) => ({
-  // The room below lets the last row scroll clear of the floating V.
   content: {
     padding: theme.spacing.lg,
-    paddingBottom: theme.spacing.xxxl * 2,
+    flexGrow: 1,
     gap: theme.spacing.sm,
   },
   sharedKnowledge: { paddingTop: theme.spacing.xl },
