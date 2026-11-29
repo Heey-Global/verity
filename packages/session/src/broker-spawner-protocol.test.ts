@@ -351,7 +351,7 @@ describe('broker spawner protocol handling', () => {
       );
       broker.send({ ok: true, kind: 'spawned', pid: 7 });
       if (mode === 'live') {
-      await vi.waitFor(() => expect(handle.pid).toBe(7));
+        await vi.waitFor(() => expect(handle.pid).toBe(7));
         expect(handle.writeStdin?.(input)).toBe(true);
         handle.closeStdin?.();
       }
