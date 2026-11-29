@@ -1318,14 +1318,28 @@ async function main() {
     storageLease = undefined;
     await activate();
   } catch (error) {
-    if (unlockIdentity && centralAttempt)
-      writeFileSync(
-        join(cacheRoot, currentIdentity + '.failed.json'),
-        JSON.stringify({
-          at: Date.now(),
-          ...(error instanceof DependencyStorageReserveError && { reason: 'storage-reserve' }),
-        }),
-      );
+    if (unlockIdentity && centralAttempt) {
+      const failure = join(cacheRoot, currentIdentity + '.failed.json');
+      const temporary = failure + '.' + randomUUID();
+      try {
+        try {
+          writeFileSync(
+            temporary,
+            JSON.stringify({
+              at: Date.now(),
+              ...(error instanceof DependencyStorageReserveError && { reason: 'storage-reserve' }),
+            }),
+          );
+          renameSync(temporary, failure);
+        } finally {
+          rmSync(temporary, { force: true });
+        }
+      } catch {
+        console.error(
+          'Could not record the central dependency preparation failure for waiting sessions.',
+        );
+      }
+    }
     throw error;
   } finally {
     handlers.forEach(([signal, handler]) => process.removeListener(signal, handler));

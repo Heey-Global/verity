@@ -814,6 +814,15 @@ exec "${flock}" "$@"
       reason: 'storage-reserve',
     });
     expect(existsSync(f.called)).toBe(false);
+
+    const marker = join(cache, failure!);
+    rmSync(marker);
+    mkdirSync(marker); // Force the next publication to fail at rename.
+    const retry = f.run('install', { VERITY_BUILD_FREE_GIB: '999999' });
+    expect(retry.status).toBe(1);
+    expect(retry.stderr).toContain('Could not record the central dependency preparation failure');
+    expect(retry.stderr).toContain('Dependency capacity admission rejected');
+    expect(readdirSync(cache).filter((name) => name.startsWith(failure!))).toEqual([failure]);
   });
 
   it('reports a shared preparation failure to waiting sessions without repeated installation', async () => {
