@@ -277,3 +277,49 @@ describe('background cadence', () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('settled heads', () => {
+  const finished: PullRequestStatus = {
+    ...status,
+    headSha: 'aaa',
+    pipeline: 'success',
+    mergeable: true,
+    checks: { completed: 1, total: 1, failed: 0, pending: 0, successful: 1 },
+  };
+  /** Forge reads over twenty minutes of QA monitoring passes, two minutes apart,
+   * each naming the head the pull request listing showed at that time. */
+  const monitoringReads = async (
+    value: PullRequestStatus,
+    headAt: (now: number) => string = () => 'aaa',
+    { background = true, hint = true } = {},
+  ) => {
+    let now = 0;
+    const cache = createForgeStatusCache(() => now);
+    const load = vi.fn(async () => ({ ...value, headSha: headAt(now) }));
+    for (; now < 1_200_000; now += 120_000)
+      await cache.read(id, 'feature', load, false, {
+        background,
+        ...(hint ? { headSha: headAt(now) } : {}),
+      });
+    return load.mock.calls.length;
+  };
+
+  // QA monitoring lists every open pull request with its head every two
+  // minutes; re-reading each status at about four calls apiece made it the
+  // largest consumer of the GitHub quota.
+  it('keeps finished CI on a head that has not moved for ten minutes', async () => {
+    expect(await monitoringReads(finished)).toBe(2);
+    expect(await monitoringReads({ ...finished, pipeline: 'failure' })).toBe(2);
+    expect(await monitoringReads(finished, undefined, { hint: false })).toBe(10);
+  });
+
+  // A push must be seen at the next pass, running CI must be followed, and a
+  // viewer never gets the monitoring's older answer.
+  it('reads again for a new head, unfinished CI or a viewer', async () => {
+    expect(await monitoringReads(finished, (now) => (now < 240_000 ? 'aaa' : 'bbb'))).toBe(3);
+    expect(await monitoringReads({ ...finished, pipeline: 'running' })).toBe(10);
+    const unchecked = { ...finished.checks, completed: 0, total: 0, successful: 0 };
+    expect(await monitoringReads({ ...finished, checks: unchecked })).toBe(10);
+    expect(await monitoringReads(finished, undefined, { background: false })).toBe(10);
+  });
+});

@@ -17,6 +17,7 @@
  * in that mode the per-owner lock protects less than the whole quota.
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { withExternalCause } from './metrics/external-calls.js';
 
 export const GITHUB_CALLER_CATEGORIES = [
@@ -28,6 +29,28 @@ export const GITHUB_CALLER_CATEGORIES = [
   'other',
 ] as const;
 export type GitHubCallerCategory = (typeof GITHUB_CALLER_CATEGORIES)[number];
+
+/**
+ * Who asked a shared reader to go to GitHub. A category names the code that
+ * makes the call; one category such as `repository-status` serves QA
+ * monitoring, the project's pull request list, the session sweep and viewers
+ * alike, so without the reader a report cannot say which of them spends it.
+ */
+export const GITHUB_READERS = [
+  'qa-monitoring',
+  'qa-analysis',
+  'project-pulls',
+  'session-sweep',
+  'viewer',
+] as const;
+export type GitHubReader = (typeof GITHUB_READERS)[number];
+
+const readers = new AsyncLocalStorage<GitHubReader>();
+
+/** Runs `fn` with `reader` named on every GitHub call it causes. */
+export function withGitHubReader<T>(reader: GitHubReader, fn: () => T): T {
+  return readers.run(reader, fn);
+}
 
 /** Background readers pause below this share of the remaining primary quota. */
 const BACKGROUND_QUOTA_FLOOR = 0.2;
@@ -413,7 +436,9 @@ export function trackGitHubFetch<
     }
     // Server monitoring attributes the call to this reader rather than to
     // `background` or to whichever request happened to wake it.
-    const response = await withExternalCause(`github:${category}`, () =>
+    const reader = readers.getStore();
+    const cause = reader === undefined ? `github:${category}` : `github:${category}:${reader}`;
+    const response = await withExternalCause(cause, () =>
       (base as unknown as (u: string | URL, i?: unknown) => Promise<TrackableResponse>)(url, init),
     );
     let bodyText: string | undefined;
