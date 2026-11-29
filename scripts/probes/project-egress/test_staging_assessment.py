@@ -122,7 +122,7 @@ class StagingAssessmentTests(unittest.TestCase):
         self.assertIs(descriptor['productionAccepted'], False)
         with self.assertRaisesRegex(ValueError, 'accepted native'):
             installer.accepted_native_profile(self.root, self.execute, str(self.release / 'node'))
-        self.docker_version = '29.10.2'
+        self.docker_version = '29.10.0'
         with self.assertRaises(installer.PreflightError):
             self.validate(descriptor)
 
