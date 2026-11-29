@@ -76,6 +76,7 @@ export function sessionStorageDiagnostics(report: SessionStorageReport) {
     observedAt: report.observedAt,
     completed: report.completed === true,
     sessions: { ...report.sessions },
+    ...(report.cycle ? { cycle: { ...report.cycle } } : {}),
     dependenciesRemoved: report.dependenciesRemoved.length,
     worktreesRetired: report.worktreesRetired.length,
     comparedDependencyBytes: report.comparedDependencyBytes,
@@ -103,9 +104,26 @@ interface SessionCoverage {
   noActivity: number;
   /** Running a turn, moving or in a meeting job: the claim was refused. */
   busy: number;
+  /** Worktrees outside the project's `.verity-sessions` (Documents sessions and
+   *  other layouts this collector never manages). Skipped, not blocked. */
+  unmanaged?: number;
+}
+
+/** Totals since the pass that last reached every project. One pass stops at
+ *  its budget and the next continues where it stopped, so a single pass shows
+ *  only a share of the work; these show whether the cycle makes progress. */
+export interface SessionStorageCycle {
+  startedAt: string;
+  passes: number;
+  sessionsVisited: number;
+  dependenciesRemoved: number;
+  worktreesRetired: number;
+  /** Allocation of the dependency trees removed: verified before removal. */
+  dependencyBytesRemoved: number;
 }
 
 export interface SessionStorageReport {
+  cycle?: SessionStorageCycle;
   recoveryHolds?: RecoveryHolds;
   dependencyCopies?: DependencyCopyObservation[];
   observedAt: string;
@@ -182,10 +200,14 @@ async function exists(path: string): Promise<boolean> {
 /** A file is disposable only if another compatible installation still holds the same bytes. */
 /**
  * What keeps storage collection away from a worktree. A session's pass is held
- * only by what serves from that session, plus any project-level public share,
- * whose path belongs to no session. Holding the whole project kept every idle
- * worktree of a project in place while any one session ran a dev server. The
- * orphan pass (`sessionId` undefined) keeps the project-wide check.
+ * only by what serves from that session's worktree. Holding the whole project
+ * kept every idle worktree of a project in place while any one session ran a dev
+ * server or shared a preview. A public share serves a session when it names it,
+ * or when its dev server previews that session; one that names neither serves
+ * the main checkout. A share whose dev server is unknown holds every session.
+ * The orphan pass (`sessionId` undefined) keeps the project-wide dev server and
+ * local preview checks; its public shares are decided by the storage fence,
+ * which counts only links that serve content now.
  */
 export function storageHold(input: {
   projectId: string;
@@ -203,7 +225,13 @@ export function storageHold(input: {
         listProject(projectId: string): readonly unknown[];
       }
     | undefined;
-  publicShares: readonly { state: string; sessionId?: string | null }[];
+  publicShares: readonly {
+    state: string;
+    sessionId?: string | null;
+    devServerId?: string | null;
+  }[];
+  /** `previewSessionId` of the project's dev servers, keyed by id. */
+  devServerSessions?: ReadonlyMap<string, string | null>;
 }): string | undefined {
   const { projectId, sessionId } = input;
   if (
@@ -216,11 +244,15 @@ export function storageHold(input: {
   const local = sessionId
     ? (input.localPreviews?.list(sessionId).length ?? 0)
     : (input.localPreviews?.listProject(projectId).length ?? 0);
-  const publicShare = input.publicShares.some(
-    (share) =>
-      ['creating', 'active', 'revoking'].includes(share.state) &&
-      (!sessionId || !share.sessionId || share.sessionId === sessionId),
-  );
+  const publicShare =
+    sessionId !== undefined &&
+    input.publicShares.some((share) => {
+      if (!['creating', 'active', 'revoking'].includes(share.state)) return false;
+      if (share.sessionId) return share.sessionId === sessionId;
+      if (!share.devServerId) return false;
+      const served = input.devServerSessions?.get(share.devServerId);
+      return served === undefined || served === sessionId;
+    });
   return local > 0 || publicShare ? 'Public preview is active' : undefined;
 }
 
@@ -386,6 +418,7 @@ export class SessionStorage {
   private passStartedAt = 0;
   private continuation: ReturnType<typeof setTimeout> | undefined;
   private readonly sessionCursors = new Map<string, string>();
+  private cycle: SessionStorageCycle | undefined;
   lastReport?: SessionStorageReport;
   constructor(
     private readonly deps: {
@@ -464,7 +497,16 @@ export class SessionStorage {
       '\0',
     )) {
       if (field.startsWith('worktree ')) {
-        current = this.hostGitPath(root, field.slice(9));
+        // A worktree registered outside the sandbox's checkout (created by hand
+        // on the host, or by another tool) is never one this collector made or
+        // may touch. Skipping it keeps the rest of the list usable: throwing
+        // here held every worktree and the orphan pass of the whole project.
+        try {
+          current = this.hostGitPath(root, field.slice(9));
+        } catch {
+          current = undefined;
+          continue;
+        }
         entries.set(current, undefined);
       } else if (current && (field === 'locked' || field.startsWith('locked ')))
         entries.set(current, field.slice(7));
@@ -645,9 +687,13 @@ export class SessionStorage {
     clearTimeout(this.continuation);
     this.continuation = undefined;
     const startedAt = Date.now();
+    const previous = this.lastReport;
     this.flight = this.sweep().finally(() => {
       this.flight = undefined;
       const report = this.lastReport;
+      // Only a report this pass produced: one that failed before starting its
+      // own would otherwise count the previous pass twice.
+      if (report && report !== previous) this.foldCycle(report);
       if (report && this.deps.log) this.deps.log(summarizePass(report, Date.now() - startedAt));
       // The daily maintenance pass alone reached only the sessions one budget
       // covers, so a project with many sessions was collected over weeks. A
@@ -656,6 +702,24 @@ export class SessionStorage {
       if (report && !report.completed && !this.shutdown.signal.aborted) this.scheduleContinuation();
     });
     return this.flight;
+  }
+  private foldCycle(report: SessionStorageReport): void {
+    const cycle = this.cycle ?? {
+      startedAt: report.observedAt,
+      passes: 0,
+      sessionsVisited: 0,
+      dependenciesRemoved: 0,
+      worktreesRetired: 0,
+      dependencyBytesRemoved: 0,
+    };
+    cycle.passes++;
+    // Skipped layouts are visited on every pass and say nothing about progress.
+    cycle.sessionsVisited += report.sessions.visited - (report.sessions.unmanaged ?? 0);
+    cycle.dependenciesRemoved += report.dependenciesRemoved.length;
+    cycle.worktreesRetired += report.worktreesRetired.length;
+    cycle.dependencyBytesRemoved += report.comparedDependencyBytes;
+    report.cycle = { ...cycle };
+    this.cycle = report.completed ? undefined : cycle;
   }
   private scheduleContinuation(): void {
     const delay = this.deps.continueAfterMs ?? CONTINUE_AFTER;
@@ -675,7 +739,7 @@ export class SessionStorage {
       dependenciesRemoved: [],
       worktreesRetired: [],
       blockers: [],
-      sessions: { total: 0, visited: 0, held: 0, noActivity: 0, busy: 0 },
+      sessions: { total: 0, visited: 0, held: 0, noActivity: 0, busy: 0, unmanaged: 0 },
       comparedDependencyBytes: 0,
       sharedDependencyBytes: 0,
       worktreeSampledBytes: null,
@@ -702,10 +766,31 @@ export class SessionStorage {
         (s) => s.sessionId,
         this.sessionCursors.get(project.id),
       );
+      // Canonical where the paths exist: a symlinked data root spells the same
+      // directory differently from the stored worktree path.
+      const canonical = (path: string) => realpath(path).catch(() => resolve(path));
+      const managedRoot = await canonical(join(this.deps.root(project), '.verity-sessions'));
       for (const session of owned) {
         if (signal.aborted) return;
         this.sessionCursors.set(project.id, session.sessionId);
         report.sessions.visited++;
+        // Documents sessions and other layouts live outside `.verity-sessions`;
+        // `safeRoot` refuses them anyway. Claiming the session, waking Git and
+        // then reporting a blocker for each spent the pass budget on worktrees
+        // this collector may never touch.
+        // Resolved first: a path that merely is not normalized still belongs
+        // here and reaches `safeRoot`, which reports it rather than hiding it.
+        if ((await canonical(dirname(session.worktree))) !== managedRoot) {
+          report.sessions.unmanaged = (report.sessions.unmanaged ?? 0) + 1;
+          // Documents sessions are expected there; any other layout (or a root
+          // spelled differently from the session's path) stays visible.
+          if (basename(dirname(resolve(session.worktree))) !== '.verity-document-sessions')
+            report.blockers.push({
+              path: session.worktree,
+              reason: 'Unknown or symlinked worktree root',
+            });
+          continue;
+        }
         if (this.blocked(project.id, session.sessionId)) {
           report.sessions.held++;
           continue;
@@ -760,8 +845,14 @@ export class SessionStorage {
         if (!claimed.ran) report.sessions.busy++;
       }
       if (!signal.aborted) this.sessionCursors.delete(project.id);
-      // Orphans are registered Git worktrees, never directory-name guesses.
-      if (!signal.aborted && !this.blocked(project.id, null))
+      // Orphans are registered Git worktrees, never directory-name guesses. A
+      // project whose checkout has no Git directory (a Documents-only local
+      // project) has no registrations: asking Git only produced a failure.
+      if (
+        !signal.aborted &&
+        !this.blocked(project.id, null) &&
+        (await exists(join(resolve(this.deps.root(project)), '.git')).catch(() => true))
+      )
         try {
           await this.deps.mutate(
             project.id,

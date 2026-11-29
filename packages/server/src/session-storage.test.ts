@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectRecord, SessionRecord } from '@verity/store';
 import { WORKTREE_SIDECAR } from './worktree.js';
@@ -754,6 +754,17 @@ describe('safe session storage reclamation', () => {
       sessionId: id,
       worktree: id === 's' ? f.path : join(f.root, '.verity-sessions', id),
     }));
+    // A Documents session lives outside `.verity-sessions`: it is skipped
+    // before any claim, never reported as a blocker on every pass.
+    sessions.push(
+      {
+        ...f.session,
+        sessionId: 'documents',
+        worktree: join(f.root, '..', '.verity-document-sessions', 'documents'),
+      },
+      // Any other layout is skipped as well, but stays visible as a blocker.
+      { ...f.session, sessionId: 'elsewhere', worktree: join(f.root, '..', 'elsewhere') },
+    );
     const log = vi.fn();
     const service = new SessionStorage({
       ...f.deps,
@@ -767,9 +778,32 @@ describe('safe session storage reclamation', () => {
       (_, sessionId) => sessionId === 'held',
     );
     await service.runOnce();
-    const coverage = { total: 4, visited: 4, held: 1, noActivity: 1, busy: 1 };
+    const coverage = { total: 6, visited: 6, held: 1, noActivity: 1, busy: 1, unmanaged: 2 };
     expect(service.lastReport?.sessions).toEqual(coverage);
+    const blocked = service.lastReport?.blockers.map((b) => b.path);
+    expect(blocked).not.toContain(sessions[4]!.worktree);
+    expect(blocked).toContain(sessions[5]!.worktree);
     expect(log.mock.calls[0]![0]).toMatchObject({ completed: true, sessions: coverage });
+  });
+  // Compared lexically, a session path spelled through a symlinked data root
+  // looked foreign: every session of such a project was skipped for good.
+  it('treats a worktree under a symlinked spelling of the root as managed', async () => {
+    const f = fixture();
+    const alias = `${f.root}-alias`;
+    symlinkSync(f.root, alias);
+    const service = new SessionStorage({
+      ...f.deps,
+      listSessions: async () => [
+        { ...f.session, worktree: join(alias, '.verity-sessions', basename(f.path)) },
+      ],
+    });
+    service.bind(
+      async () => ({ ran: false }),
+      () => false,
+    );
+    await service.runOnce();
+    expect(service.lastReport?.sessions).toMatchObject({ visited: 1, busy: 1 });
+    expect(service.lastReport?.sessions.unmanaged ?? 0).toBe(0);
   });
   // The daily pass alone reached only what one 60-second budget covers.
   it('continues a pass cut short on its own until one completes', async () => {
@@ -794,6 +828,10 @@ describe('safe session storage reclamation', () => {
     await vi.waitFor(() => expect(passes).toEqual([false, true]));
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(passes).toEqual([false, true]);
+    // A single pass shows only its share; the cycle shows both passes' work
+    // and closes with the pass that reached every project.
+    expect(service.lastReport?.cycle).toMatchObject({ passes: 2 });
+    expect(service.lastReport!.cycle!.sessionsVisited).toBeGreaterThanOrEqual(1);
     await service.stop();
   });
   it('schedules no continuation after shutdown', async () => {
@@ -993,7 +1031,7 @@ describe('storage shutdown', () => {
     const service = new SessionStorage({
       listProjects: async () => [{ id: 'p', kind: 'github' } as ProjectRecord],
       listSessions: async () => [
-        { sessionId: 's', projectId: 'p', worktree: '/unused' } as SessionRecord,
+        { sessionId: 's', projectId: 'p', worktree: '/unused/.verity-sessions/s' } as SessionRecord,
       ],
       activity: async () => Date.now(),
       root: () => '/unused',
@@ -1055,14 +1093,47 @@ describe('storage hold', () => {
       }),
     ).toBe('Managed dev server is active');
   });
-  it('holds only the serving session, any project-level share, and the orphan pass', () => {
+  // A public share holds only the worktree it serves. Holding every session of
+  // the project kept 26 idle worktrees of one project in place for one link.
+  it('holds only the session a share or dev server serves', () => {
     expect(hold('idle')).toBeUndefined();
     expect(hold('serving')).toBe('Managed dev server is active');
     expect(hold('previewing')).toBe('Public preview is active');
     expect(hold('idle', [{ state: 'active', sessionId: 'other' }])).toBeUndefined();
-    expect(hold('idle', [{ state: 'revoked', sessionId: null }])).toBeUndefined();
-    expect(hold('idle', [{ state: 'active', sessionId: null }])).toBe('Public preview is active');
+    expect(hold('idle', [{ state: 'revoked', sessionId: 'idle' }])).toBeUndefined();
+    expect(hold('idle', [{ state: 'active', sessionId: 'idle' }])).toBe('Public preview is active');
+    expect(hold('idle', [{ state: 'creating', sessionId: 'idle' }])).toBe(
+      'Public preview is active',
+    );
+    // Neither a session nor a dev server: the main checkout is served.
+    expect(hold('idle', [{ state: 'active', sessionId: null }])).toBeUndefined();
+    const viaServer = (served: Map<string, string | null> | undefined) =>
+      storageHold({
+        projectId: 'p',
+        sessionId: 'idle',
+        devServers,
+        localPreviews,
+        publicShares: [{ state: 'active', sessionId: null, devServerId: 'web' }],
+        ...(served ? { devServerSessions: served } : {}),
+      });
+    expect(viaServer(new Map([['web', 'idle']]))).toBe('Public preview is active');
+    expect(viaServer(new Map([['web', 'other']]))).toBeUndefined();
+    expect(viaServer(new Map([['web', null]]))).toBeUndefined();
+    // A dev server that cannot be resolved may serve any session.
+    expect(viaServer(new Map())).toBe('Public preview is active');
+    expect(viaServer(undefined)).toBe('Public preview is active');
+  });
+  it('leaves public shares of the orphan pass to the storage fence', () => {
     expect(hold(undefined)).toBe('Managed dev server is active');
+    expect(
+      storageHold({
+        projectId: 'q',
+        sessionId: undefined,
+        devServers,
+        localPreviews: { list: () => [], listProject: () => [] },
+        publicShares: [{ state: 'active', sessionId: null }],
+      }),
+    ).toBeUndefined();
   });
 });
 

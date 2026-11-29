@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { sql, type Kysely } from 'kysely';
 import type { Database } from './schema.js';
 import { ProjectQAStore, QA_PARALLEL_REPAIRS, QA_REPAIR_ROUNDS } from './project-qa.js';
+import { listQAActivity, recordQAActivity, type QAActivity } from './qa-activity.js';
 
 /** `automatic` is "repair within mandate"; `paused` keeps issues but stops watching. */
 export type RepairMode = 'off' | 'monitor' | 'automatic' | 'paused';
@@ -242,6 +243,10 @@ export class RepairSupervisionStore {
       this.db,
     );
   }
+  /** What QA did in this project, newest first. */
+  async activity(projectId: string, limit?: number): Promise<QAActivity[]> {
+    return listQAActivity(this.db, projectId, limit);
+  }
   async incidents(projectId: string): Promise<RepairIncident[]> {
     return (
       await sql<RepairIncident>`select *, (select o.session_id from repair_session_origins o where o.project_id=repair_incidents.project_id and o.resource=repair_incidents.resource) as originating_session_id from repair_incidents where project_id = ${projectId} and (state not in ('resolved','superseded') or owner_session_id is not null or id in (select id from repair_incidents where project_id = ${projectId} order by updated_at desc limit 200)) order by updated_at desc`.execute(
@@ -268,12 +273,47 @@ export class RepairSupervisionStore {
     revision: string,
     evidence: string,
   ): Promise<RepairIncident> {
-    const result =
-      await sql<RepairIncident>`insert into repair_incidents (id, project_id, resource, revision, evidence) values (${randomUUID()}, ${projectId}, ${resource}, ${revision}, ${evidence}) on conflict (project_id, resource, revision) do update set evidence = excluded.evidence, state = case when repair_incidents.state in ('resolved', 'superseded') then 'open' else repair_incidents.state end returning *`.execute(
-        this.db,
-      );
-    const incident = result.rows[0]!;
+    // New, or back on the same revision after it was resolved or superseded; the row
+    // lock and the upsert run together, so concurrent observations record it once.
+    const { incident, fresh } = await this.db.transaction().execute(async (trx) => {
+      const before = (
+        await sql<{
+          state: RepairIncident['state'];
+        }>`select state from repair_incidents where project_id = ${projectId} and resource = ${resource} and revision = ${revision} for update`.execute(
+          trx,
+        )
+      ).rows[0];
+      const row = (
+        await sql<
+          RepairIncident & { inserted: boolean }
+        >`insert into repair_incidents (id, project_id, resource, revision, evidence) values (${randomUUID()}, ${projectId}, ${resource}, ${revision}, ${evidence}) on conflict (project_id, resource, revision) do update set evidence = excluded.evidence, state = case when repair_incidents.state in ('resolved', 'superseded') then 'open' else repair_incidents.state end returning *, (xmax = 0) as inserted`.execute(
+          trx,
+        )
+      ).rows[0]!;
+      const { inserted, ...incident } = row;
+      return {
+        incident,
+        fresh: inserted || before?.state === 'resolved' || before?.state === 'superseded',
+      };
+    });
     await this.projectQA.file(projectId, incident.id, resource, revision);
+    // Informational: the step follows filing so it links its issue. Recording it never
+    // fails an observation that is already stored.
+    if (fresh)
+      await (async () => {
+        const filed = (
+          await sql<{
+            issue_id: string | null;
+          }>`select issue_id from repair_incidents where id = ${incident.id}`.execute(this.db)
+        ).rows[0];
+        await recordQAActivity(this.db, {
+          projectId,
+          kind: 'failed',
+          resource,
+          issueId: filed?.issue_id ?? null,
+          sessionId: (await this.sessionOrigin(projectId, resource)) ?? null,
+        });
+      })().catch(() => undefined);
     return incident;
   }
   async dispatchReceipt(id: string): Promise<
@@ -551,9 +591,29 @@ export class RepairSupervisionStore {
         await sql`insert into qa_dispatches(id,session_id,state) values (${claim.dispatch_id},${sessionId},'reserved')`.execute(
           trx,
         );
-        await sql`insert into repair_resource_budgets(project_id,resource,used) values (${claim.project_id},${claim.resource},1) on conflict(project_id,resource) do update set used=repair_resource_budgets.used+1`.execute(
-          trx,
-        );
+        const used = (
+          await sql<{
+            used: number;
+          }>`insert into repair_resource_budgets(project_id,resource,used) values (${claim.project_id},${claim.resource},1) on conflict(project_id,resource) do update set used=repair_resource_budgets.used+1 returning used::int as used`.execute(
+            trx,
+          )
+        ).rows[0]?.used;
+        // A session repairing its own pull request is its work, not a QA step.
+        if (!sessionOrigin) {
+          const extra = (
+            await sql<{
+              extra_rounds: number;
+            }>`select extra_rounds from qa_issues where id = ${claim.issue_id ?? null}`.execute(trx)
+          ).rows[0]?.extra_rounds;
+          await recordQAActivity(trx, {
+            projectId: claim.project_id,
+            kind: 'repair_started',
+            resource: claim.resource,
+            issueId: claim.issue_id ?? null,
+            sessionId,
+            detail: `${String(used ?? 1)}/${String(QA_REPAIR_ROUNDS + (extra ?? 0))}`,
+          });
+        }
       }
       return claim;
     });
@@ -601,6 +661,17 @@ export class RepairSupervisionStore {
     // even if an older green revision is rediscovered after newer successes.
     await this.db.transaction().execute(async (trx) => {
       await sql`select pg_advisory_xact_lock(712843, 1)`.execute(trx);
+      const before = (
+        await sql<{
+          project_id: string;
+          resource: string;
+          issue_id: string | null;
+          state: RepairIncident['state'];
+          origin: string | null;
+        }>`select i.project_id, i.resource, i.issue_id, i.state, (select o.session_id from repair_session_origins o where o.project_id = i.project_id and o.resource = i.resource) as origin from repair_incidents i where i.id=${id} and i.revision=${revision} and i.owner_session_id is null`.execute(
+          trx,
+        )
+      ).rows[0];
       const row = (
         await sql<{
           project_id: string;
@@ -609,14 +680,27 @@ export class RepairSupervisionStore {
           trx,
         )
       ).rows[0];
+      let changed = row !== undefined;
       if (row)
         await sql`update repair_resource_budgets set used=0,cycle=cycle+1 where project_id=${row.project_id} and resource=${row.resource}`.execute(
           trx,
         );
       else
-        await sql`update repair_incidents set state='resolved',updated_at=now() where id=${id} and revision=${revision} and owner_session_id is null`.execute(
-          trx,
-        );
+        changed =
+          (
+            await sql`update repair_incidents set state='resolved',updated_at=now() where id=${id} and revision=${revision} and owner_session_id is null returning id`.execute(
+              trx,
+            )
+          ).rows.length > 0;
+      // Only a failure that was still open turned green; a superseded revision did not.
+      if (changed && before && !['resolved', 'superseded'].includes(before.state))
+        await recordQAActivity(trx, {
+          projectId: before.project_id,
+          kind: 'fixed',
+          resource: before.resource,
+          issueId: before.issue_id,
+          sessionId: before.origin,
+        });
     });
   }
   /** A verified failure with no rounds left stops here instead of waiting forever. */

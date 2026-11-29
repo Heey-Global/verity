@@ -51,3 +51,51 @@ it('reads a project QA, sends a decision and its mode, bound to the project and 
   expect(JSON.parse(calls[1]!.init?.body as string)).toEqual({ decision: 'another_round' });
   expect(JSON.parse(calls[2]!.init?.body as string)).toEqual({ mode: 'paused' });
 });
+
+it('opens QA chat, reads and sets the system switch, releases the brake and skips unknown steps', async () => {
+  const step = {
+    id: 's1',
+    at: '2026-11-29T10:00:00.000Z',
+    kind: 'fixed',
+    key: 'pr:85',
+    title: 'Pin Node 24',
+    issueId: null,
+    sessionId: null,
+    sessionName: null,
+    detail: null,
+  };
+  const state = {
+    enabled: true,
+    coding: true,
+    mode: 'monitor',
+    sessionId: null,
+    brakeAt: null,
+    checkedAt: null,
+    sources: { pullRequests: { readable: true, failing: 0 }, ci: { readable: true, failing: 0 } },
+    issues: [],
+    activity: [step, { ...step, id: 's2', kind: 'from_a_newer_server' }],
+    repairSessions: [],
+  };
+  const { fetch, calls } = fakeFetchSequence(
+    json(state),
+    json({ sessionId: 'qa-session' }),
+    json({ enabled: true, health: 'ok' }),
+    json({ enabled: false, health: 'ok', brakeAt: null }),
+    new Response(null, { status: 204 }),
+  );
+  const client = new VerityClient({ baseUrl: 'http://host', fetch });
+  const read = await client.projectQA.state('p');
+  expect(read.activity).toEqual([{ ...step, owned: false }]);
+  expect(await client.projectQA.chat('p')).toBe('qa-session');
+  expect(await client.projectQA.settings()).toEqual({ enabled: true, health: 'ok' });
+  expect((await client.projectQA.settings(false)).enabled).toBe(false);
+  await client.projectQA.releaseBrake();
+  expect(calls.map((call) => [call.init?.method, call.url])).toEqual([
+    ['GET', 'http://host/projects/p/qa'],
+    ['POST', 'http://host/projects/p/qa/chat'],
+    ['GET', 'http://host/settings/qa'],
+    ['PUT', 'http://host/settings/qa'],
+    ['POST', 'http://host/settings/qa/brake/release'],
+  ]);
+  expect(JSON.parse(calls[3]!.init?.body as string)).toEqual({ enabled: false });
+});

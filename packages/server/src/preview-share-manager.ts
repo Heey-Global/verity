@@ -50,6 +50,11 @@ import {
 import { containerPathFor } from './project-backend.js';
 import { containerGenerationOf } from './project-relay-migration.js';
 import {
+  livePublicShares,
+  removeContainer,
+  sweepEndedConnectors,
+} from './preview-share-liveness.js';
+import {
   codexGatewayConfig,
   projectClonePath,
   projectNetworkName,
@@ -818,23 +823,25 @@ export class PreviewShareManager {
     }
   }
 
-  /** Fence preview lifecycle changes while retaining every active share during GC. */
+  /** Fence preview lifecycle changes while retaining every active share during GC. A
+   *  project-wide mutation refuses only while a share serves content now; with
+   *  `sessionId` the caller decides under this fence which shares serve that session. */
   async withProjectStorageMutation<T>(
     projectId: string,
     mutation: () => Promise<T>,
-    options: { waitForIdle?: boolean } = {},
+    options: { waitForIdle?: boolean; sessionId?: string | undefined } = {},
   ): Promise<T> {
     if (options.waitForIdle === false && this.lifecycleTails.has(`project:${projectId}`))
       throw new PreviewShareConflictError('Project preview lifecycle is in progress');
     return this.withLifecycleLocks([`project:${projectId}`], async () => {
-      if (
-        (await this.options.store.listPublicPreviewShares(projectId)).some((share) =>
-          ACTIVE_STATES.includes(share.state),
-        )
-      )
+      if (options.sessionId === undefined && (await this.liveShares(projectId)).length > 0)
         throw new Error('Project has an active public preview');
       return mutation();
     });
+  }
+
+  liveShares(projectId: string): Promise<PublicPreviewShareRecord[]> {
+    return livePublicShares(this.options, projectId);
   }
 
   async withProjectMutation<T>(projectId: string, mutation: () => Promise<T>): Promise<T> {
@@ -1122,6 +1129,7 @@ export class PreviewShareManager {
         failures.push(error);
       }
     }
+    await sweepEndedConnectors(this.options);
     if (failures.length > 0) {
       throw new AggregateError(failures, 'one or more public previews did not reconcile');
     }
@@ -2093,14 +2101,6 @@ async function hashPin(pin: string): Promise<string> {
     scrypt(pin, salt, 32, (error, key) => (error ? reject(error) : resolve(key))),
   );
   return `scrypt:${salt}:${derived.toString('hex')}`;
-}
-
-async function removeContainer(docker: DockerClient, id: string): Promise<void> {
-  try {
-    await docker.removeContainer(id);
-  } catch (error) {
-    if (!(error instanceof DockerError && error.kind === 'container_not_found')) throw error;
-  }
 }
 
 function safeFailure(error: unknown): string {

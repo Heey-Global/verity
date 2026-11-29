@@ -21,6 +21,8 @@ const summary = (patch: Partial<ProjectQASummary> = {}): ProjectQASummary => ({
   needsYou: 1,
   failingPullRequests: 1,
   failingWorkflows: 0,
+  withSessions: 0,
+  qaRepair: null,
   stopped: [],
   ...patch,
 });
@@ -33,6 +35,7 @@ const state = (patch: Partial<ProjectQAState> = {}): ProjectQAState => ({
   checkedAt: null,
   sources: { pullRequests: { readable: true, failing: 0 }, ci: { readable: true, failing: 0 } },
   issues: [],
+  activity: [],
   repairSessions: [],
   ...patch,
 });

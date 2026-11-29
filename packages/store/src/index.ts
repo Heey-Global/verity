@@ -307,6 +307,7 @@ export {
   type QAIssueReason,
   type QAIssueState,
 } from './project-qa.js';
+export { qaEvidenceTitle, type QAActivity, type QAActivityKind } from './qa-activity.js';
 
 export {
   UserContextStore,

@@ -1,6 +1,7 @@
 import { sql } from 'kysely';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { QA_EMERGENCY_BRAKE_STARTS } from './project-qa.js';
+import { listQAActivity, qaEvidenceTitle, recordQAActivity } from './qa-activity.js';
 import { createTestDb, truncateAll, type TestDb } from './testing.js';
 
 let ctx: TestDb;
@@ -201,6 +202,90 @@ describe('QA issues', () => {
     await repairs().resolve(incident.id, 'sha');
     await qa().reconcile('a');
     expect((await qa().issues('a'))[0]?.state).toBe('resolved');
+  });
+});
+
+describe('QA activity and summary', () => {
+  it('records what QA saw and did, and names it in the summary', async () => {
+    await repairs().configure('a', 'admin', 'automatic');
+    const revision = (await repairs().mandate('a'))!.revision;
+    const evidence = (title: string) => JSON.stringify({ status: { title } });
+    // A failure nobody owns: QA repairs it.
+    const own = await repairs().observe('a', 'pr:7', 'r1', evidence('Pin Node 24'));
+    // Observing the same failure again is not a new step.
+    await repairs().observe('a', 'pr:7', 'r1', evidence('Pin Node 24'));
+    const claim = await repairs().claim(own.id, 'repair-1', revision);
+    expect(claim).toBeDefined();
+    let summary = (await qa().summaries(['a'])).get('a')!;
+    expect(summary.qaRepair).toEqual({ key: 'pr:7', title: 'Pin Node 24', tries: 1, allowed: 2 });
+    await repairs().finishAttempt(
+      own.id,
+      claim!.dispatch_id!,
+      'verifying',
+      evidence('Pin Node 24'),
+    );
+    await repairs().resolve(own.id, 'r1');
+    await repairs().resolve(own.id, 'r1');
+    // A failure its own session repairs: QA only watches.
+    await ctx.store.createSession({
+      sessionId: 'login',
+      projectId: 'a',
+      worktree: '/tmp/l',
+      model: 'm',
+    });
+    await repairs().registerSessionOrigin('a', 'pr:8', 'login');
+    await repairs().observe('a', 'pr:8', 'r2', evidence('Login flow'));
+    // A failure QA stops on and the user's answer.
+    const stuck = await repairs().observe('a', 'workflow:ci', 'r3', '{"name":"CI"}');
+    const issueId = (await repairs().incidents('a')).find((i) => i.id === stuck.id)!.issue_id!;
+    expect(await qa().stop('a', issueId, 'beyond-mandate', 'Needs a new key format')).toBe(true);
+    summary = (await qa().summaries(['a'])).get('a')!;
+    expect(summary.withSessions).toBe(1);
+    expect(summary.qaRepair).toBeNull();
+    expect(summary.stopped[0]).toMatchObject({ key: 'workflow:ci', title: 'CI' });
+    expect(await qa().decide('a', issueId, 'defer')).toBe(true);
+    const steps = (await repairs().activity('a')).reverse();
+    expect(steps.map((step) => [step.kind, step.resource, step.sessionId, step.detail])).toEqual([
+      ['failed', 'pr:7', null, null],
+      ['repair_started', 'pr:7', 'repair-1', '1/2'],
+      ['fixed', 'pr:7', null, null],
+      ['failed', 'pr:8', 'login', null],
+      ['failed', 'workflow:ci', null, null],
+      ['needs_you', 'workflow:ci', null, 'beyond-mandate'],
+      ['decided', 'workflow:ci', null, 'defer'],
+    ]);
+    expect(steps.every((step) => step.kind === 'repair_started' || step.issueId)).toBe(true);
+  });
+});
+
+describe('QA activity edge cases', () => {
+  it('never reports a superseded revision as fixed', async () => {
+    const old = await repairs().observe('a', 'pr:9', 'r1', '{}');
+    await repairs().supersede('a', 'pr:9', 'r2');
+    await repairs().resolve(old.id, 'r1');
+    expect((await repairs().activity('a')).map((step) => step.kind)).toEqual(['failed']);
+  });
+
+  it('keeps steps recorded at the same moment newest first', async () => {
+    await ctx.db.transaction().execute(async (trx) => {
+      for (let n = 0; n < 12; n++)
+        await recordQAActivity(trx, {
+          projectId: 'a',
+          kind: 'failed',
+          resource: `pr:${String(n)}`,
+        });
+    });
+    expect((await listQAActivity(ctx.db, 'a')).map((step) => step.resource)).toEqual(
+      Array.from({ length: 12 }, (_, n) => `pr:${String(11 - n)}`),
+    );
+  });
+
+  it('reads titles from pull request and workflow evidence, untrusted and bounded', () => {
+    expect(qaEvidenceTitle('{"status":{"title":"  Pin\\n Node 24 "}}')).toBe('Pin Node 24');
+    expect(qaEvidenceTitle('{"name":"CI"}')).toBe('CI');
+    expect(qaEvidenceTitle(JSON.stringify({ name: 'x'.repeat(500) }))?.length).toBe(200);
+    expect(qaEvidenceTitle('not json')).toBeNull();
+    expect(qaEvidenceTitle(null)).toBeNull();
   });
 });
 

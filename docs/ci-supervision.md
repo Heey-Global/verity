@@ -3,8 +3,14 @@
 QA is a role of each coding project. Every project with a code repository has its
 own QA once an administrator turns QA on under Settings → QA; there is no
 central QA agent. A project's QA lives in that project: a pinned row in the
-project's Roles group (state, sources read and when) and its own page with the
-issues it tracks and a chat with its session. QA is off by default for new and
+project's Roles group and its own page. The row shows one of three states —
+"Needs you" (naming the pull request or the number of decisions), "Watching"
+(what fails and who fixes it, e.g. "3 PRs with their sessions" or "Repairing PR
+#85 · try 1 of 2") or "All clear" after a fresh, complete check — or "Check
+access", "Paused" and "Off". The page is one page without tabs: a status card
+with the sources read and a Chat button, the issues that need the user with
+their answers in place, and "What QA did". On wide screens it opens in the
+column beside the project. QA is off by default for new and
 upgraded installations. When switched on, coding projects without a saved choice
 start in "Repair within mandate"; a project switches QA off, to "Observe and
 propose" or to "Pause" under Project settings → Agents → QA, which needs project
@@ -72,7 +78,7 @@ An accepted dispatch remains owned until the worker's terminal status is known;
 an expired timer alone does not authorize takeover. Work older than 30 minutes
 is flagged for attention without releasing its owner. Attempts are bounded to
 two rounds across unresolved revisions of a resource, plus any the user grants
-with "Another round". QA-managed same-revision failures can retry after confirmed termination; session
+with "Try again". QA-managed same-revision failures can retry after confirmed termination; session
 repairs retain their once-per-head (or head/base pair for conflicts) markers; ambiguous failures need inspection.
 
 A worker saying it is finished is not CI proof. Fresh successful checks identify
@@ -100,7 +106,7 @@ forge state before reviewing, and invalidates decisions prepared under an older
 switch revision.
 
 Each coding project's QA has one durable session in that project, created at its
-first review. Its reviews see only that project's incidents and issues, and its
+first review or when someone first opens its chat. Its reviews see only that project's incidents and issues, and its
 decisions are applied only to that project: an assignment, grouping or
 escalation naming another project's incident is ignored. The chat can request
 current and historical evidence of its own project through the bounded
@@ -125,9 +131,20 @@ consumed before dispatch to prevent replay.
 QA stops and asks the user when an issue's two rounds are used up, when its
 review escalates it, or when the emergency brake engages. A stopped issue shows
 "Needs you" in the project's QA row, as a Home item from "QA · project" and as a
-push to everyone who may act in the project. The answers are "Another round"
-(one more round), "Take over" (QA stops repairing this issue) and "Defer" (QA
+push to everyone who may act in the project. The answers are "Try again"
+(one more try), "Take over" (QA stops repairing this issue) and "Later" (QA
 waits for a new revision). Routine progress sends no push.
+
+"What QA did" lists QA's steps for the last 30 days, newest first: a failure it
+saw (and whether its own session or QA handles it), a repair QA started with its
+try, a check that turned green again, a stop that waits for the user and the
+user's answer. Entries name pull requests by their title as the forge reported
+it; titles and authors are untrusted forge text. Sessions repairing their own
+pull requests are their work and do not appear as QA repairs.
+
+The Chat button always opens QA's chat. When QA has not reviewed the project
+yet, opening the chat creates QA's session (members who may work with the agent
+only); it is the same session QA's reviews use afterwards.
 
 The emergency brake replaces a daily cap. It engages when 20 repairs started
 within an hour across the installation, stops every QA from starting reviews and
