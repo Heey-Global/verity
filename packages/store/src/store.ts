@@ -83,14 +83,7 @@ export { DeletedProjectError } from './deleted-project-error.js';
 import { ProjectAccessStore } from './project-access.js';
 import { ProjectLifecycleStore } from './project-lifecycle.js';
 import { ProjectChangeFeed } from './project-changes.js';
-import {
-  type ProjectState,
-  type ProjectSetupState,
-  type ProjectKind,
-  type ProjectRecord,
-  type ProjectReleaseStatus,
-  type ProjectUpsertInput,
-} from './project-record.js';
+import type { ProjectRecord, ProjectUpsertInput } from './project-record.js';
 export {
   type ProjectState,
   type ProjectSetupState,
@@ -155,11 +148,7 @@ import { ProjectDopplerBindingStore } from './project-doppler-bindings.js';
 import { ProjectSandboxStore } from './project-sandboxes.js';
 import { SessionMoveStore } from './session-moves.js';
 import { UserProviderConnectionStore } from './user-provider-connections.js';
-import {
-  ProjectRepositoryStore,
-  type AddProjectRepositoryInput,
-  type SessionRepositoryWorkspaceRecord,
-} from './project-repositories.js';
+import { ProjectRepositoryStore } from './project-repositories.js';
 import { ViewStateStore } from './view-state.js';
 import { AssistantStore } from './assistant.js';
 import { SchedulingStore } from './scheduling.js';
@@ -172,26 +161,16 @@ import { ChangeSubmissionStore } from './change-submissions.js';
 import { GitHubRepositoryIdentityStore } from './github-repository-identity.js';
 import { ForgeConnectionStore } from './forge-connections.js';
 import { CalendarWatchStore } from './calendar-watch.js';
+import { ProjectCompatibility } from './project-compatibility.js';
 import { GoogleAccountStore } from './google-accounts.js';
-import {
-  GoogleWorkspaceStore,
-  type GoogleWorkspaceFileKind,
-  type SessionWorkspaceFileRecord,
-  type SessionSlideDeckRecord,
-  type GoogleSlideImageCleanupRecord,
-} from './google-workspace.js';
+import { GoogleWorkspaceStore } from './google-workspace.js';
 export type {
   GoogleWorkspaceFileKind,
   SessionWorkspaceFileRecord,
   SessionSlideDeckRecord,
   GoogleSlideImageCleanupRecord,
 } from './google-workspace.js';
-import {
-  GoogleConnectionStore,
-  type SessionGmailConnection,
-  type SessionCalendarConnection,
-  type SessionContactsConnection,
-} from './google-connections.js';
+import { GoogleConnectionStore } from './google-connections.js';
 export type {
   SessionGmailConnection,
   SessionCalendarConnection,
@@ -223,26 +202,12 @@ import { KnowledgeStore } from './knowledge.js';
 import { IntegrationStore } from './integrations.js';
 import { LiveMeetingStore } from './live-meetings.js';
 import { StarterProjectStore } from './starter-projects.js';
-import {
-  SessionAutomationStore,
-  type SessionAutomationInput,
-  type SessionAutomationOutcome,
-  type SessionAutomationRecord,
-  type SessionAutomationStatus,
-} from './session-automations.js';
+import { SessionAutomationStore } from './session-automations.js';
 import { SessionPullRequestStore } from './session-pull-requests.js';
 import type { Database } from './schema.js';
 import { ManagedDevServerStore } from './managed-dev-servers.js';
-import {
-  ProjectSettingsStore,
-  type ProjectSettingsRecord,
-  type ProjectSettingsPatch,
-} from './project-settings.js';
-import {
-  VeritySettingsStore,
-  type VeritySettingsPatch,
-  type VeritySettingsRecord,
-} from './verity-settings.js';
+import { ProjectSettingsStore } from './project-settings.js';
+import { VeritySettingsStore } from './verity-settings.js';
 export type { VeritySettingsPatch, VeritySettingsRecord } from './verity-settings.js';
 export {
   PROJECT_AGENTS,
@@ -294,43 +259,11 @@ export {
  * is persisted and again when it is read back, so the log can never hold — or
  * hand out — an event that violates the schema.
  */
-export class EventStore implements EventSink {
-  private readonly projectRepositories = new ProjectRepositoryStore(
+export class EventStore extends ProjectCompatibility implements EventSink {
+  protected readonly projectRepositories = new ProjectRepositoryStore(
     () => this.db,
     (id) => this.getProject(id),
   );
-
-  listProjectRepositories(projectId: string, options?: { includeRemoved?: boolean }) {
-    return this.projectRepositories.list(projectId, options);
-  }
-
-  getProjectRepository(projectId: string, repositoryId?: string) {
-    return this.projectRepositories.get(projectId, repositoryId);
-  }
-
-  addProjectRepository(input: AddProjectRepositoryInput) {
-    return this.projectRepositories.add(input);
-  }
-
-  removeProjectRepository(projectId: string, repositoryId: string) {
-    return this.projectRepositories.remove(projectId, repositoryId);
-  }
-
-  recordRepositoryPullRequest(...args: Parameters<ProjectRepositoryStore['recordPullRequest']>) {
-    return this.projectRepositories.recordPullRequest(...args);
-  }
-
-  sessionRepositoryWorkspaceSessionId(worktree: string) {
-    return this.projectRepositories.workspaceSessionId(worktree);
-  }
-
-  listSessionRepositoryWorkspaces(sessionId: string) {
-    return this.projectRepositories.listWorkspaces(sessionId);
-  }
-
-  upsertSessionRepositoryWorkspace(input: Omit<SessionRepositoryWorkspaceRecord, 'createdAt'>) {
-    return this.projectRepositories.upsertWorkspace(input);
-  }
 
   private egressDestinationMutation: EgressDestinationMutation = unguardedEgressDestinationMutation;
 
@@ -441,6 +374,7 @@ export class EventStore implements EventSink {
     private readonly rootDb: Kysely<Database>,
     private readonly cipher: SecretCipher = createPassthroughCipher(),
   ) {
+    super();
     const db = rootDb;
     this.claudeEgressIdentity = new ClaudeEgressIdentityStore(() => this.db, cipher);
     this.veritySettings = new VeritySettingsStore(
@@ -487,10 +421,10 @@ export class EventStore implements EventSink {
     () => this.messageProjection,
   );
   private readonly sessionPlanning = new SessionPlanningStore(() => this.db);
-  private readonly sessionPullRequests = new SessionPullRequestStore(() => this.db);
-  private readonly sessionAutomations: SessionAutomationStore;
-  private readonly veritySettings: VeritySettingsStore;
-  private readonly projectSettings: ProjectSettingsStore;
+  readonly sessionPullRequests = new SessionPullRequestStore(() => this.db);
+  protected readonly sessionAutomations: SessionAutomationStore;
+  protected readonly veritySettings: VeritySettingsStore;
+  protected readonly projectSettings: ProjectSettingsStore;
   private readonly sessionLinks: SessionLinkStore;
   readonly capacityLeases: CapacityLeaseStore;
   readonly userContext: UserContextStore;
@@ -675,44 +609,6 @@ export class EventStore implements EventSink {
     return this.sessionLifecycle.getSessionByWorktree(worktree);
   }
 
-  async getSessionWorkspaceFile(
-    sessionId: string,
-  ): Promise<SessionWorkspaceFileRecord | undefined> {
-    return this.googleWorkspace.getSessionWorkspaceFile(sessionId);
-  }
-
-  async getSessionSlideDeck(sessionId: string): Promise<SessionSlideDeckRecord | undefined> {
-    const file = await this.getSessionWorkspaceFile(sessionId);
-    return file?.kind === 'slides' ? file : undefined;
-  }
-
-  async setSessionWorkspaceFile(input: {
-    accountId?: string | null;
-    folderLinkId?: string | null;
-    sessionId: string;
-    kind: GoogleWorkspaceFileKind;
-    fileId: string;
-    name: string;
-    webViewLink: string;
-    revisionId?: string | null;
-  }): Promise<SessionWorkspaceFileRecord> {
-    return this.googleWorkspace.setSessionWorkspaceFile(input);
-  }
-
-  async setSessionSlideDeck(
-    input: Omit<Parameters<EventStore['setSessionWorkspaceFile']>[0], 'kind'>,
-  ): Promise<SessionSlideDeckRecord> {
-    return this.setSessionWorkspaceFile({ ...input, kind: 'slides' });
-  }
-
-  async clearSessionWorkspaceFile(sessionId: string): Promise<void> {
-    return this.googleWorkspace.clearSessionWorkspaceFile(sessionId);
-  }
-
-  async clearSessionSlideDeck(sessionId: string): Promise<void> {
-    return this.googleWorkspace.clearSessionSlideDeck(sessionId);
-  }
-
   get forgeConnections(): ForgeConnectionStore {
     return new ForgeConnectionStore(this.db, this.cipher, (action) =>
       this.egressDestinationMutation(action),
@@ -754,7 +650,7 @@ export class EventStore implements EventSink {
     return new GoogleAccountStore(this.db, this.cipher);
   }
 
-  private readonly googleConnections: GoogleConnectionStore = new GoogleConnectionStore(
+  protected readonly googleConnections: GoogleConnectionStore = new GoogleConnectionStore(
     () => this.db,
     () => this.googleAccounts,
     (sessionId) => this.getSession(sessionId),
@@ -764,7 +660,7 @@ export class EventStore implements EventSink {
     (sessionId, userId) => this.getSessionContactsConnection(sessionId, userId),
   );
 
-  private readonly googleWorkspace = new GoogleWorkspaceStore(
+  protected readonly googleWorkspace = new GoogleWorkspaceStore(
     () => this.db,
     () => this.googleAccounts,
   );
@@ -781,7 +677,7 @@ export class EventStore implements EventSink {
     () => this.cipher,
     () => this.projectChanges,
   );
-  private readonly projectLifecycle: ProjectLifecycleStore = new ProjectLifecycleStore(
+  protected readonly projectLifecycle: ProjectLifecycleStore = new ProjectLifecycleStore(
     () => this.db,
     (id) => this.getProject(id),
     this.projectChanges,
@@ -792,207 +688,6 @@ export class EventStore implements EventSink {
 
   get calendarWatch(): CalendarWatchStore {
     return new CalendarWatchStore(this.db, this.cipher);
-  }
-
-  /** Credentials for the Google account `userId` uses in this session; none for
-   *  anyone else's account and none without a person (ADR 0023 §3). */
-  async getGoogleServiceCredentials(
-    sessionId: string,
-    service: 'gmail' | 'calendar' | 'contacts',
-    userId: string | undefined,
-  ) {
-    return this.googleConnections.getGoogleServiceCredentials(sessionId, service, userId);
-  }
-
-  async countLegacyProjectGoogleSessions(
-    projectId: string,
-    service: 'gmail' | 'calendar' | 'contacts',
-  ): Promise<number> {
-    return this.googleConnections.countLegacyProjectGoogleSessions(projectId, service);
-  }
-
-  async getProjectGoogleConnection(projectId: string, service: 'gmail' | 'calendar' | 'contacts') {
-    return this.googleConnections.getProjectGoogleConnection(projectId, service);
-  }
-
-  async enableProjectGoogleConnection(
-    projectId: string,
-    service: 'gmail' | 'calendar' | 'contacts',
-    accountEmail: string,
-    userId: string,
-  ): Promise<void> {
-    return this.googleConnections.enableProjectGoogleConnection(
-      projectId,
-      service,
-      accountEmail,
-      userId,
-    );
-  }
-
-  async disableProjectGoogleConnection(
-    projectId: string,
-    service: 'gmail' | 'calendar' | 'contacts',
-    userId: string,
-  ): Promise<void> {
-    return this.googleConnections.disableProjectGoogleConnection(projectId, service, userId);
-  }
-
-  async getSessionGmailConnection(
-    sessionId: string,
-    userId: string | undefined,
-  ): Promise<SessionGmailConnection | undefined> {
-    return this.googleConnections.getSessionGmailConnection(sessionId, userId);
-  }
-
-  async enableSessionGmail(
-    sessionId: string,
-    accountEmail: string,
-    userId: string,
-  ): Promise<SessionGmailConnection> {
-    return this.googleConnections.enableSessionGmail(sessionId, accountEmail, userId);
-  }
-
-  async disableSessionGmail(sessionId: string): Promise<void> {
-    return this.googleConnections.disableSessionGmail(sessionId);
-  }
-
-  async clearSessionGmailConnections(): Promise<void> {
-    return this.googleConnections.clearSessionGmailConnections();
-  }
-
-  async getSessionCalendarConnection(
-    sessionId: string,
-    userId: string | undefined,
-  ): Promise<SessionCalendarConnection | undefined> {
-    return this.googleConnections.getSessionCalendarConnection(sessionId, userId);
-  }
-
-  async enableSessionCalendar(
-    sessionId: string,
-    accountEmail: string,
-    userId: string,
-  ): Promise<SessionCalendarConnection> {
-    return this.googleConnections.enableSessionCalendar(sessionId, accountEmail, userId);
-  }
-
-  async disableSessionCalendar(sessionId: string): Promise<void> {
-    return this.googleConnections.disableSessionCalendar(sessionId);
-  }
-
-  async clearSessionCalendarConnections(): Promise<void> {
-    return this.googleConnections.clearSessionCalendarConnections();
-  }
-
-  async getSessionContactsConnection(
-    sessionId: string,
-    userId: string | undefined,
-  ): Promise<SessionContactsConnection | undefined> {
-    return this.googleConnections.getSessionContactsConnection(sessionId, userId);
-  }
-
-  async enableSessionContacts(
-    sessionId: string,
-    accountEmail: string,
-    userId: string,
-  ): Promise<SessionContactsConnection> {
-    return this.googleConnections.enableSessionContacts(sessionId, accountEmail, userId);
-  }
-
-  async disableSessionContacts(sessionId: string): Promise<void> {
-    return this.googleConnections.disableSessionContacts(sessionId);
-  }
-
-  async clearSessionContactsConnections(): Promise<void> {
-    return this.googleConnections.clearSessionContactsConnections();
-  }
-
-  /** Persist an observed revision only while the same deck is still assigned.
-   * A clear or replacement racing an API call must never be undone by its stale response. */
-  async updateSessionWorkspaceRevision(
-    sessionId: string,
-    assignmentId: string,
-    revisionId: string,
-  ): Promise<boolean> {
-    return this.googleWorkspace.updateSessionWorkspaceRevision(sessionId, assignmentId, revisionId);
-  }
-
-  async updateSessionSlideDeckRevision(
-    sessionId: string,
-    assignmentId: string,
-    revisionId: string,
-  ): Promise<boolean> {
-    return this.updateSessionWorkspaceRevision(sessionId, assignmentId, revisionId);
-  }
-
-  async listRecentGoogleWorkspaceFileIds(limit?: number, accountId?: string): Promise<string[]> {
-    return this.googleWorkspace.listRecentGoogleWorkspaceFileIds(limit, accountId);
-  }
-
-  async listRecentGoogleSlideDeckFileIds(limit?: number, accountId?: string): Promise<string[]> {
-    return this.googleWorkspace.listRecentGoogleSlideDeckFileIds(limit, accountId);
-  }
-
-  async createGoogleSlideImageCleanup(input: {
-    accountId?: string | null;
-    id: string;
-    sessionId: string;
-    fileId: string;
-  }): Promise<void> {
-    return this.googleWorkspace.createGoogleSlideImageCleanup(input);
-  }
-
-  async setGoogleSlideImageCleanupPermission(id: string, permissionId: string): Promise<void> {
-    return this.googleWorkspace.setGoogleSlideImageCleanupPermission(id, permissionId);
-  }
-
-  async markGoogleSlideImageCleanupReady(id: string): Promise<void> {
-    return this.googleWorkspace.markGoogleSlideImageCleanupReady(id);
-  }
-
-  async failGoogleSlideImageCleanup(id: string, error: string): Promise<void> {
-    return this.googleWorkspace.failGoogleSlideImageCleanup(id, error);
-  }
-
-  async completeGoogleSlideImageCleanup(id: string): Promise<void> {
-    return this.googleWorkspace.completeGoogleSlideImageCleanup(id);
-  }
-
-  async listGoogleSlideImageCleanups(limit?: number): Promise<GoogleSlideImageCleanupRecord[]> {
-    return this.googleWorkspace.listGoogleSlideImageCleanups(limit);
-  }
-
-  async claimGoogleSlideInvocation(input: {
-    invocationId: string;
-    sessionId: string;
-    turnId: string;
-  }): Promise<{ status: 'claimed' | 'pending' } | { status: 'completed'; result: unknown }> {
-    return this.googleWorkspace.claimGoogleSlideInvocation(input);
-  }
-
-  async completeGoogleSlideInvocation(invocationId: string, result: unknown): Promise<void> {
-    return this.googleWorkspace.completeGoogleSlideInvocation(invocationId, result);
-  }
-
-  async claimGoogleWorkspaceInvocation(
-    input: Parameters<EventStore['claimGoogleSlideInvocation']>[0],
-  ): ReturnType<EventStore['claimGoogleSlideInvocation']> {
-    return this.claimGoogleSlideInvocation(input);
-  }
-
-  async getCompletedGoogleWorkspaceInvocation(input: {
-    invocationId: string;
-    sessionId: string;
-    turnId: string;
-  }): Promise<{ result: unknown } | undefined> {
-    return this.googleWorkspace.getCompletedGoogleWorkspaceInvocation(input);
-  }
-
-  async completeGoogleWorkspaceInvocation(invocationId: string, result: unknown): Promise<void> {
-    await this.completeGoogleSlideInvocation(invocationId, result);
-  }
-
-  async pruneGoogleSlideInvocations(olderThan: Date): Promise<void> {
-    return this.googleWorkspace.pruneGoogleSlideInvocations(olderThan);
   }
 
   async listSessions(): Promise<SessionRecord[]> {
@@ -1296,15 +991,6 @@ export class EventStore implements EventSink {
     return this.starterProjects.getStarterProjectId();
   }
 
-  /**
-   * Record that a server-authored automation already fired for this session. Returns
-   * `true` only for the first caller that inserts the marker; concurrent/repeated
-   * attempts for the same `(session, marker)` return `false`.
-   */
-  async markSessionAutomation(sessionId: string, marker: string): Promise<boolean> {
-    return this.sessionAutomations.markSessionAutomation(sessionId, marker);
-  }
-
   /** Keep a terminal PR hidden after the workspace first changes, across restarts. */
   async observeSessionPrVisibility(
     sessionId: string,
@@ -1359,14 +1045,6 @@ export class EventStore implements EventSink {
     now: number,
   ): Promise<void> {
     return this.sessionPullRequests.finishPrReadyDelivery(sessionId, marker, claim, outcome, now);
-  }
-
-  async hasSessionAutomationMarker(sessionId: string, marker: string): Promise<boolean> {
-    return this.sessionAutomations.hasSessionAutomationMarker(sessionId, marker);
-  }
-
-  async deleteSessionAutomationMarker(sessionId: string, marker: string): Promise<boolean> {
-    return this.sessionAutomations.deleteSessionAutomationMarker(sessionId, marker);
   }
 
   /** Constant-size log marker; a never-written session has no stats row. */
@@ -1883,70 +1561,6 @@ export class EventStore implements EventSink {
     return this.eventWrites.drainQueuedTurn(id, sessionId, event);
   }
 
-  /**
-   * Idempotent upsert on `(owner, repo)`. Re-running the GitHub-installation sync
-   * (slice 2) calls this with the same `(owner, repo)` and an `absent` state; the
-   * ON CONFLICT branch keeps the existing `state`/`provision_error`-state (the
-   * provisioning worker owns those fields, GitHub-sync must not clobber them).
-   * `container_name` and an explicitly supplied image override are refreshed
-   * from the input. Provisioning separately records its effective image.
-   *
-   * This method is the single lowercase-canonicalization site for the
-   * `projects` table: `owner`, `repo`, `container_name` are passed through
-   * `.toLowerCase()` BEFORE the write. The schema's `CHECK (owner = lower(owner)
-   * AND repo = lower(repo))` constraint (§19.2 lowercase-persist guarantee) is
-   * the DB-side backstop against direct writers; calling code that bypasses
-   * `upsertProject` and hits the table via raw SQL must lowercase itself or
-   * the CHECK throws.
-   *
-   * @returns the post-upsert row (CREATE form for a brand-new repo, UPDATE form
-   *          for an existing one with the merged fields). Returned via
-   *          `INSERT … ON CONFLICT DO UPDATE … RETURNING *` — atomic with the
-   *          write, no separate SELECT that could race a concurrent
-   *          `deleteProject` (slice 3) between insert and lookup.
-   */
-  async upsertProject(input: ProjectUpsertInput): Promise<ProjectRecord> {
-    return this.projectLifecycle.upsertProject(input);
-  }
-
-  /**
-   * Add a repository-backed project the operator chose. While the repository's
-   * first project (instance 1) is only an installation placeholder, it is
-   * adopted; when the operator had removed it, it is restored — both exactly as
-   * {@link upsertProject} does. Once that repository already backs a visible
-   * project (or a link is reserving it), a separate project is created as the
-   * next instance, with its own ID, clone directory and container. An existing
-   * project is never returned or reset for another project's request.
-   */
-  async createRepositoryProject(input: ProjectUpsertInput): Promise<ProjectRecord> {
-    return this.projectLifecycle.createRepositoryProject(input);
-  }
-
-  /** Insert a project without adopting an existing `(owner, repo)` row. Used for
-   * operator-named local projects, where returning another concurrent request's
-   * clone would cross an ownership boundary. A conflict is surfaced atomically
-   * as the database's unique violation. */
-  async createProject(input: ProjectUpsertInput): Promise<ProjectRecord> {
-    return this.projectLifecycle.createProject(input);
-  }
-
-  /**
-   * Gives a project a new name. Only the name changes: owner, repo, container,
-   * clone directory and every repository link stay as they are. Duplicate names
-   * across projects are allowed — the ID identifies a project, not its name.
-   *
-   * @throws {InvalidProjectNameError} when the trimmed name is empty or longer
-   *         than {@link PROJECT_NAME_MAX_CHARS}.
-   * @returns the renamed project, or `undefined` when it does not exist.
-   */
-  async renameProject(id: string, name: string): Promise<ProjectRecord | undefined> {
-    return this.projectLifecycle.renameProject(id, name);
-  }
-
-  async getProject(id: string): Promise<ProjectRecord | undefined> {
-    return this.projectLifecycle.getProject(id);
-  }
-
   /** Whether `userId` created the project (ADR 0023). */
   async isProjectCreator(userId: string, projectId: string): Promise<boolean> {
     return this.projectAccess.isProjectCreator(userId, projectId);
@@ -1997,255 +1611,6 @@ export class EventStore implements EventSink {
 
   async listActiveAdministratorIds(): Promise<string[]> {
     return this.projectAccess.listActiveAdministratorIds();
-  }
-
-  async getProjectByOwnerRepo(
-    owner: string,
-    repo: string,
-    forgeConnectionId?: string | null,
-  ): Promise<ProjectRecord | undefined> {
-    return this.projectLifecycle.getProjectByOwnerRepo(owner, repo, forgeConnectionId);
-  }
-
-  /** Every project of one repository, hidden ones included, first instance first. */
-  async listProjectsByOwnerRepo(
-    owner: string,
-    repo: string,
-    forgeConnectionId?: string | null,
-  ): Promise<ProjectRecord[]> {
-    return this.projectLifecycle.listProjectsByOwnerRepo(owner, repo, forgeConnectionId);
-  }
-
-  /**
-   * Move a `local` project onto a GitHub repository: rewrite `(owner, repo)` and
-   * flip `kind` to `github`, by ID rather than through the `(owner, repo)` upsert
-   * (whose ON CONFLICT branch would target the WRONG row — the GitHub-side
-   * identity we are moving TO).
-   *
-   * `container_name` stays (renaming would recreate the container); `clone_dir` is
-   * pinned to the clone's current directory, as sessions persist absolute worktree
-   * paths under it. Any GitHub repository ID is cleared; the new one is learned.
-   *
-   * Returns `undefined` when the project no longer exists. Throws the driver's
-   * unique-violation when `(owner, repo)` is already registered — the caller maps
-   * that to a conflict rather than silently merging two projects.
-   */
-  async linkProjectToGitHub(
-    id: string,
-    target: { owner: string; repo: string; forgeConnectionId?: string | null; kind?: ProjectKind },
-  ): Promise<ProjectRecord | undefined> {
-    return this.projectLifecycle.linkProjectToGitHub(id, target);
-  }
-
-  /** Disconnect by stable ID; pin the existing clone and preserve all dependent records. */
-  async disconnectProjectFromGitHub(id: string): Promise<ProjectRecord | undefined> {
-    return this.projectLifecycle.disconnectProjectFromGitHub(id);
-  }
-
-  async reserveProjectIdentity(
-    id: string,
-    target: { owner: string; repo: string; forgeConnectionId?: string | null; kind?: ProjectKind },
-  ): Promise<boolean> {
-    return this.projectLifecycle.reserveProjectIdentity(id, target);
-  }
-
-  async releaseProjectIdentity(
-    id: string,
-    target: { owner: string; repo: string; forgeConnectionId?: string | null; kind?: ProjectKind },
-  ): Promise<void> {
-    return this.projectLifecycle.releaseProjectIdentity(id, target);
-  }
-
-  /**
-   * All registered projects, ordered by operator-defined `sort_order` first and
-   * then `(created_at, id)` so listing is stable across paginated runs. Rows with
-   * no manual order sort after manually ordered rows.
-   *
-   * Soft-deleted (hidden) projects are excluded by default so the mobile picker
-   * and the installation-sync return value never show a repo the operator
-   * removed. Pass `{ includeHidden: true }` for the first-run-bootstrap check
-   * (embedded startup) that must know whether ANY project row exists, hidden or
-   * not, before it seeds the config file.
-   */
-  async listProjects(opts?: { includeHidden?: boolean }): Promise<ProjectRecord[]> {
-    return this.projectLifecycle.listProjects(opts);
-  }
-
-  async reorderProjects(ids: string[]): Promise<ProjectRecord[]> {
-    return this.projectLifecycle.reorderProjects(ids);
-  }
-
-  /**
-   * Soft-delete: mark a project hidden (`hidden_at = now()`) instead of dropping
-   * the row. Keeps the row — and its stable id/settings — so the
-   * GitHub-installation sync's re-upsert can't resurrect it (the sync leaves
-   * `hidden_at` untouched; only an explicit restore clears it). Idempotent: a
-   * second hide just refreshes the timestamp. Returns whether a row matched.
-   */
-  async hideProject(id: string): Promise<boolean> {
-    return this.projectLifecycle.hideProject(id);
-  }
-
-  async deleteProject(id: string): Promise<boolean> {
-    return this.projectLifecycle.deleteProject(id);
-  }
-
-  /**
-   * Atomic state transition for a project (concept §19.3, used by the
-   * provisioning worker). The body of this method runs a single UPDATE through
-   * the store's outer connection — it does NOT hold the `SELECT … FOR UPDATE`
-   * lock the worker needs around the `state != 'active' → clone → run → active`
-   * transition. Slice 3 will refactor this (likely to accept a caller-supplied
-   * `Kysely<Database>` so the lock + the UPDATE go through the same tx); until
-   * then, slice-1 callers are testing-only and the concurrency invariant is
-   * documented but not enforced here.
-   *
-   * @param provisionError NULL-binding: pass `null` to clear. A non-null value
-   *                       is ONLY written alongside `state='failed'`.
-   * @param provisionWarning NULL-binding: pass `null` to clear. A non-null value
-   *                         is only used for active projects that provisioned
-   *                         with non-fatal operator-visible caveats.
-   * @returns the resulting row; `undefined` if the project id is unknown.
-   *
-   * Together with the provisioner's in-transaction twin (`updateProjectStateInTx`)
-   * this is the only writer of `state_changed_at`, and it moves it on every call
-   * — including a repeat write of the same state, which is a fresh provisioning
-   * attempt entering that phase, not a no-op. That makes the column mean "when
-   * the worker last claimed this state", which is exactly the age the
-   * stale-provisioning sweep needs.
-   */
-  async updateProjectState(
-    id: string,
-    state: ProjectState,
-    provisionError?: string | null,
-    provisionWarning?: string | null,
-  ): Promise<ProjectRecord | undefined> {
-    return this.projectLifecycle.updateProjectState(id, state, provisionError, provisionWarning);
-  }
-
-  /** Persist a sleep/wake lifecycle transition and its recovery metadata in one
-   * statement. Callers explicitly supply every nullable field so a new state
-   * cannot silently inherit timestamps or a compatibility verdict from an old
-   * transition. */
-  async updateProjectSleepState(
-    id: string,
-    state: Extract<ProjectState, 'sleeping_starting' | 'sleeping' | 'waking' | 'active'>,
-    metadata: {
-      sleepCompatibilityFingerprint: string | null;
-      sleepingSince: Date | null;
-      wakeStartedAt: Date | null;
-    },
-  ): Promise<ProjectRecord | undefined> {
-    return this.projectLifecycle.updateProjectSleepState(id, state, metadata);
-  }
-
-  /** Record the effective image selected by provisioning without changing the
-   * operator-configured override in `image_override_ref`.
-   *
-   * `toolkitIdentity` is the content identity of the runner-boundary trust root
-   * that this provisioning verified the image against, and it is written in the
-   * SAME statement as the image on purpose: the two are one verdict about one
-   * image. It is required, and `null` — "nothing verified this" — is a real
-   * answer a caller must give rather than omit. An optional argument would let
-   * a new image silently inherit the previous image's verdict, which is the
-   * exact false all-clear the drift report exists to remove. */
-  async recordProjectImageRef(
-    id: string,
-    imageRef: string,
-    toolkitIdentity: string | null,
-  ): Promise<void> {
-    return this.projectLifecycle.recordProjectImageRef(id, imageRef, toolkitIdentity);
-  }
-
-  async setProjectSetupStatus(
-    id: string,
-    status: ProjectSetupState,
-  ): Promise<ProjectRecord | undefined> {
-    return this.projectLifecycle.setProjectSetupStatus(id, status);
-  }
-
-  /**
-   * Refresh a project's latest-release display cache (overview version badge).
-   * Independent of {@link updateProjectState}/{@link upsertProject}: touches ONLY
-   * the `latest_release_*` columns (and `updated_at`), so a release refresh never
-   * disturbs the provisioning-worker-owned `state` or the installation-sync fields.
-   * A no-op (0 rows) for an unknown id. `published_at` is stored verbatim as
-   * GitHub's ISO string (display-only, never queried).
-   */
-  async updateProjectReleaseStatus(id: string, status: ProjectReleaseStatus): Promise<void> {
-    return this.projectLifecycle.updateProjectReleaseStatus(id, status);
-  }
-
-  async setSessionAutomation(
-    input: SessionAutomationInput,
-    now?: Date,
-    checkedWorkspace?: Pick<SessionRecord, 'projectId' | 'worktree'>,
-  ): Promise<SessionAutomationRecord> {
-    return this.sessionAutomations.setSessionAutomation(input, now, checkedWorkspace);
-  }
-
-  async getSessionAutomation(sessionId: string): Promise<SessionAutomationRecord | undefined> {
-    return this.sessionAutomations.getSessionAutomation(sessionId);
-  }
-
-  async setSessionAutomationStatus(
-    sessionId: string,
-    status: SessionAutomationStatus,
-    now?: Date,
-  ): Promise<SessionAutomationRecord | undefined> {
-    return this.sessionAutomations.setSessionAutomationStatus(sessionId, status, now);
-  }
-
-  async deleteSessionAutomation(sessionId: string): Promise<boolean> {
-    return this.sessionAutomations.deleteSessionAutomation(sessionId);
-  }
-
-  async listSessionAutomationStatuses(
-    sessionIds: readonly string[],
-  ): Promise<Map<string, SessionAutomationStatus>> {
-    return this.sessionAutomations.listSessionAutomationStatuses(sessionIds);
-  }
-
-  async listDueSessionAutomations(now: Date): Promise<SessionAutomationRecord[]> {
-    return this.sessionAutomations.listDueSessionAutomations(now);
-  }
-
-  async nextSessionAutomationDueAt(): Promise<Date | null> {
-    return this.sessionAutomations.nextSessionAutomationDueAt();
-  }
-
-  async claimSessionAutomationRun(id: string, ranAt: Date, nextRunAt: Date): Promise<boolean> {
-    return this.sessionAutomations.claimSessionAutomationRun(id, ranAt, nextRunAt);
-  }
-
-  async recordSessionAutomationOutcome(
-    id: string,
-    result: { outcome: SessionAutomationOutcome; detail: string | null },
-  ): Promise<void> {
-    return this.sessionAutomations.recordSessionAutomationOutcome(id, result);
-  }
-
-  async getVeritySettings(): Promise<VeritySettingsRecord | undefined> {
-    return this.veritySettings.getVeritySettings();
-  }
-
-  /**
-   * Read settings WITHOUT decrypting the secret columns — for public read paths
-   * (GET /settings, first-run seeding) that only strip or `configured`-check
-   * secrets. Works while the store is sealed; the returned record's secret
-   * fields hold the STORED (possibly encrypted) form, so they must NOT be used
-   * as plaintext.
-   */
-  async getVeritySettingsRaw(): Promise<VeritySettingsRecord | undefined> {
-    return this.veritySettings.getVeritySettingsRaw();
-  }
-
-  async updateVeritySettings(patch: VeritySettingsPatch): Promise<VeritySettingsRecord> {
-    return this.veritySettings.updateVeritySettings(patch);
-  }
-
-  async updateTranscribeBackendMode(mode: 'local' | 'external'): Promise<void> {
-    return this.veritySettings.updateTranscribeBackendMode(mode);
   }
 
   /** Dev servers for one project, in their configured display order. */
@@ -2421,10 +1786,6 @@ export class EventStore implements EventSink {
     return this.devServerConfigs.releaseProjectDevServerHostPorts(projectId);
   }
 
-  async getProjectSettings(projectId: string): Promise<ProjectSettingsRecord | undefined> {
-    return this.projectSettings.getProjectSettings(projectId);
-  }
-
   private readonly packageProtection = new PackageProtectionStore(() => this.db);
 
   /** Missing rows keep existing projects undecided until their first installation. */
@@ -2439,24 +1800,6 @@ export class EventStore implements EventSink {
     decision: 'protected' | 'skipped',
   ): Promise<void> {
     return this.packageProtection.setPackageProtectionDecision(projectId, decision);
-  }
-
-  async getProjectSettingsRaw(projectId: string): Promise<ProjectSettingsRecord | undefined> {
-    return this.projectSettings.getProjectSettingsRaw(projectId);
-  }
-
-  async updateProjectSettings(
-    projectId: string,
-    patch: ProjectSettingsPatch,
-  ): Promise<ProjectSettingsRecord | undefined> {
-    return this.projectSettings.updateProjectSettings(projectId, patch);
-  }
-
-  async appendProjectMemory(
-    projectId: string,
-    text: string,
-  ): Promise<ProjectSettingsRecord | undefined> {
-    return this.projectSettings.appendProjectMemory(projectId, text);
   }
 
   /** Read the master-password key-derivation metadata. */

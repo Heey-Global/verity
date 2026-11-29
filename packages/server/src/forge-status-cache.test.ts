@@ -231,3 +231,126 @@ describe('branch-scoped invalidation', () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('background cadence', () => {
+  const quiet: PullRequestStatus = {
+    ...status,
+    pipeline: 'success',
+    mergeable: true,
+    checks: { completed: 1, total: 1, failed: 0, pending: 0, successful: 1 },
+  };
+  /** Forge reads of one branch over ten minutes of 30-second sweeps. */
+  const sweepReads = async (value: PullRequestStatus | null, background: boolean) => {
+    let now = 0;
+    const cache = createForgeStatusCache(() => now);
+    const load = vi.fn(async () => value);
+    for (; now < 600_000; now += 30_000)
+      await cache.read(id, 'feature', load, true, { background });
+    return load.mock.calls.length;
+  };
+
+  // The sweep reads every branch of every session, watched or not. At a
+  // viewer's cadence each pass re-read a branch without a pull request (5 s)
+  // and a quiet open one (30 s), so the sweep alone spent most of the quota.
+  it('reads quiet branches a quarter as often as a viewer would', async () => {
+    expect(await sweepReads(null, false)).toBe(20);
+    expect(await sweepReads(null, true)).toBe(5);
+    expect(await sweepReads(quiet, false)).toBe(20);
+    expect(await sweepReads(quiet, true)).toBe(5);
+  });
+
+  // A repair or a ready notification waits for CI to finish.
+  it('keeps following running CI at every sweep', async () => {
+    expect(await sweepReads({ ...quiet, pipeline: 'running' }, true)).toBe(20);
+  });
+
+  // Opening a session must not show the sweep's older answer.
+  it('lets a viewer read past an observation the sweep would still accept', async () => {
+    let now = 0;
+    const cache = createForgeStatusCache(() => now);
+    const load = vi.fn(async () => quiet);
+    await cache.read(id, 'feature', load, true, { background: true });
+    now = 60_000;
+    await cache.read(id, 'feature', load, true, { background: true });
+    expect(load).toHaveBeenCalledTimes(1);
+    await cache.read(id, 'feature', load, true);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('settled heads', () => {
+  const finished: PullRequestStatus = {
+    ...status,
+    headSha: 'aaa',
+    pipeline: 'success',
+    mergeable: true,
+    checks: { completed: 1, total: 1, failed: 0, pending: 0, successful: 1 },
+  };
+  /** Forge reads over twenty minutes of QA monitoring passes, two minutes apart,
+   * each naming the head the pull request listing showed at that time. */
+  const monitoringReads = async (
+    value: PullRequestStatus,
+    headAt: (now: number) => string = () => 'aaa',
+    { background = true, hint = true } = {},
+  ) => {
+    let now = 0;
+    const cache = createForgeStatusCache(() => now);
+    const load = vi.fn(async () => ({ ...value, headSha: headAt(now) }));
+    for (; now < 1_200_000; now += 120_000)
+      await cache.read(id, 'feature', load, false, {
+        background,
+        ...(hint ? { headSha: headAt(now) } : {}),
+      });
+    return load.mock.calls.length;
+  };
+
+  // QA monitoring lists every open pull request with its head every two
+  // minutes; re-reading each status at about four calls apiece made it the
+  // largest consumer of the GitHub quota.
+  it('keeps finished CI on a head that has not moved for ten minutes', async () => {
+    expect(await monitoringReads(finished)).toBe(2);
+    expect(await monitoringReads(finished, undefined, { hint: false })).toBe(10);
+  });
+
+  // A push must be seen at the next pass, running CI must be followed, and a
+  // viewer never gets the monitoring's older answer.
+  it('reads again for a new head, unfinished CI or a viewer', async () => {
+    expect(await monitoringReads(finished, (now) => (now < 240_000 ? 'aaa' : 'bbb'))).toBe(3);
+    expect(await monitoringReads({ ...finished, pipeline: 'running' })).toBe(10);
+    const unchecked = { ...finished.checks, completed: 0, total: 0, successful: 0 };
+    expect(await monitoringReads({ ...finished, checks: unchecked })).toBe(10);
+    expect(await monitoringReads(finished, undefined, { background: false })).toBe(10);
+  });
+
+  // A re-run on the same head is the usual next step after a failure, and
+  // GitHub answers `mergeable: null` while it still computes it after a push.
+  it('keeps the usual cadence for a failure or unknown mergeability', async () => {
+    expect(await monitoringReads({ ...finished, pipeline: 'failure' })).toBe(10);
+    expect(await monitoringReads({ ...finished, mergeable: null })).toBe(10);
+    let unnamed = 0;
+    const cache = createForgeStatusCache(() => unnamed);
+    const load = vi.fn(async (): Promise<PullRequestStatus> => {
+      const withoutHead = { ...finished };
+      delete withoutHead.headSha;
+      return withoutHead;
+    });
+    for (; unnamed < 1_200_000; unnamed += 120_000)
+      await cache.read(id, 'feature', load, false, { background: true, headSha: 'aaa' });
+    expect(load).toHaveBeenCalledTimes(10);
+  });
+
+  // A viewer may have refreshed the old head moments before the push.
+  it('reads at once when the listed head differs from a fresh observation', async () => {
+    let now = 0;
+    const cache = createForgeStatusCache(() => now);
+    let head = 'aaa';
+    const load = vi.fn(async () => ({ ...finished, headSha: head }));
+    await cache.read(id, 'feature', load);
+    head = 'bbb';
+    now = 10_000;
+    expect(
+      (await cache.read(id, 'feature', load, false, { background: true, headSha: 'bbb' }))?.headSha,
+    ).toBe('bbb');
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+});

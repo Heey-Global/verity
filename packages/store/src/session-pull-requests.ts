@@ -9,6 +9,31 @@ export class SessionPullRequestStore {
     return this.getDb();
   }
 
+  async listOpenObservations(sessionId: string, repositoryId: string): Promise<string[]> {
+    const rows = await this.db
+      .selectFrom('session_pr_open_observations')
+      .select('pr_url')
+      .where('session_id', '=', sessionId)
+      .where('repository_id', '=', repositoryId)
+      .execute();
+    return rows.map((row) => row.pr_url);
+  }
+
+  async recordOpenObservations(
+    sessionId: string,
+    repositoryId: string,
+    urls: string[],
+  ): Promise<void> {
+    if (urls.length === 0) return;
+    await this.db
+      .insertInto('session_pr_open_observations')
+      .values(
+        urls.map((url) => ({ session_id: sessionId, repository_id: repositoryId, pr_url: url })),
+      )
+      .onConflict((conflict) => conflict.doNothing())
+      .execute();
+  }
+
   /** Keep a terminal PR hidden after the workspace first changes, across restarts. */
   async observeSessionPrVisibility(
     sessionId: string,

@@ -75,3 +75,11 @@ it('seeds the settled housekeeping baseline before subsequent user work', async 
     true,
   );
 });
+
+it('retains open PR observations across store instances and scopes them to the repository', async () => {
+  await ctx.store.sessionPullRequests.recordOpenObservations('s', 'repo', [url]);
+  await ctx.store.sessionPullRequests.recordOpenObservations('s', 'repo', [url]);
+  const reopened = new EventStore(ctx.db);
+  expect(await reopened.sessionPullRequests.listOpenObservations('s', 'repo')).toEqual([url]);
+  expect(await reopened.sessionPullRequests.listOpenObservations('s', 'other')).toEqual([]);
+});

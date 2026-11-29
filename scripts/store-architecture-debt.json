@@ -12,8 +12,6 @@
     "constructor": "83a90758 775a1855 03e0656c 3b9ae587 cffcb084 08faf722 6257e2e5 9a87168e",
     "encryptSecret": "7b3ec667 ba32420a a57b56a3 c8389f63 37a53e6f 90aff935 068e3fcb 26d2a9cb",
     "decryptSecret": "dea1214b 11d404f4 ae8aa4d7 8c632e98 99b39cbe 98aa0f46 8f3683f7 4f77d633",
-    "getSessionSlideDeck": "ef0a53ac 1730e0b8 1d894a09 234ba918 c10781be 5f3bbcd7 a3dff03c c70285ed",
-    "setSessionSlideDeck": "9d679fa8 8f7e3d96 943e5a48 7d08d178 c09a5278 e944f65b 4d970e17 24bf7417",
     "forgeConnections": "c8c7328f 35ad260a b50d3722 b6ee89b9 0b23b56d e662ae3b f9c27922 fa82bc50",
     "userProviderConnections": "6a0540c2 3979717a 87c67625 0ac56796 c398919c 6271c19f 109bcce3 935556cd",
     "projectAccess": "f66394a4 84bc6480 9f592c8c 6ac29b8c 5a89bfba c6c87281 69dc4f9f 1bbfad52",
@@ -25,18 +23,11 @@
     "userGitIdentities": "da3cf334 5dbc85c8 75ebfdfc 8f9efd2c cf11f067 536cfa65 eb94d563 6313efef",
     "googleAccounts": "c989aed3 9f424d1d 63625815 22e16076 e96c292f 676fd8e3 3e808ec4 8e866295",
     "calendarWatch": "eeb08d3f a44e5b64 397f50f0 2478a1de 8fd88ad3 b112f65a 63713c41 335103d6",
-    "updateSessionSlideDeckRevision": "2c3a9e66 17235e63 584e2650 42818f33 7f302bcf f135bad8 3d57a6fa 2191f238",
-    "claimGoogleWorkspaceInvocation": "2b68e2e8 e5d8d21d 811c714e 1f4e2c34 aa12d729 c517ef1d 613fd724 db985f48",
-    "completeGoogleWorkspaceInvocation": "7379571d b35cda8f d5b699dc 48439672 d120c24a 969e32e2 5d34746b efa2d118",
     "prepareSessionMove": "a1bf1a3f a5af37e4 5eeaed29 dc04b856 4502eec9 7da1c8a0 8a3adb68 ce8d6c3a",
     "commitSessionMove": "7bb04c0c 3ce86880 66fa3b17 c5793864 b6332d62 b7bb9143 66a31b7e 56f163f4",
     "sessionLifecycle": "f523b7d6 267756fb 2c043270 4deed3f4 c0d70ecd d8581455 dd5e3a28 62471bc9",
     "sessionMoves": "a316dca3 9f0d3804 db75340d 017e95cf c72922fb 31359f37 21407131 66d46e10",
     "finishSessionDeletionCleanup": "f6e98a4d adb2142a ec69ba7f 85562774 0dbfc9bc 7a63cd2a 7922dce3 0adb0cba"
   },
-  "imports": [
-    "packages/store/src/db.ts -> packages/store/src/migrations.ts",
-    "packages/store/src/migrations.ts -> packages/store/src/store.ts",
-    "packages/store/src/pglite-template.ts -> packages/store/src/migrations.ts"
-  ]
+  "imports": []
 }

@@ -9,8 +9,60 @@ export interface ForgeStatusIdentity {
 interface Entry {
   value: PullRequestStatus | null;
   checkedAt: number;
-  nextReadAt: number;
   failures: number;
+}
+
+/** Whether a read serves someone looking (a session, a project page) or only
+ * the server's own sweep for repairs and notifications. */
+export interface ForgeStatusReadOptions {
+  background?: boolean;
+  /** The head commit the caller has just seen listed for this pull request. A
+   * background read whose observation has another head reads again; one whose
+   * observation has this head, passing CI and known mergeability keeps it for
+   * {@link SETTLED_HEAD_MS}. A failure is left at the usual cadence, since a
+   * re-run on the same head is the common next step there. A conflict caused
+   * by a moving base branch is therefore seen up to that long later. */
+  headSha?: string;
+}
+
+/** How long a background read keeps finished CI on a head that has not moved. */
+const SETTLED_HEAD_MS = 600_000;
+
+/**
+ * How long an observation answers reads before the forge is asked again.
+ *
+ * The sweep re-reads every branch of every session every 30 s, whether or not
+ * anyone looks; with the cadence a viewer gets, a branch without a pull request
+ * (5 s) and a quiet open one (30 s) were re-read on every pass, which made the
+ * sweep the largest consumer of the forge's API quota. Background reads accept
+ * an older answer, except where a repair or notification waits on CI. A viewer's
+ * read still decides by the short cadence, so opening a session sees fresh state.
+ * Nothing acts on a background answer alone: a repair re-reads its pull request
+ * without the mark right before it dispatches, ready notifications follow the
+ * session status cache, and a merge names the head commit it was shown.
+ */
+function freshFor(entry: Entry, background: boolean, headSha?: string): number {
+  const { value, failures } = entry;
+  if (failures) return Math.min(300_000, 30_000 * 2 ** Math.min(failures - 1, 4));
+  if (!value) return background ? 120_000 : 5_000;
+  if (value.phase !== 'open') return 300_000;
+  // QA monitoring lists every open pull request with its head every two minutes
+  // and used to re-read the status of each one, which at about four GitHub
+  // calls per read made it the largest consumer of the quota.
+  if (background && headSha !== undefined) {
+    if (value.headSha !== undefined && value.headSha !== headSha) return 0;
+    if (
+      value.headSha === headSha &&
+      value.pipeline === 'success' &&
+      value.checks.total > 0 &&
+      value.checks.pending === 0 &&
+      typeof value.mergeable === 'boolean'
+    )
+      return SETTLED_HEAD_MS;
+  }
+  if (value.pipeline === 'running' || value.pipeline === 'pending' || value.checks.total === 0)
+    return background ? 30_000 : 15_000;
+  return background ? 120_000 : 30_000;
 }
 
 /** One repository read serves UI and supervision; stale failures cannot authorize repairs. */
@@ -69,6 +121,7 @@ export function createForgeStatusCache(now: () => number = Date.now) {
       branch: string,
       load: (observationScope: object) => Promise<PullRequestStatus | null>,
       reportUnavailable = false,
+      { background = false, headSha }: ForgeStatusReadOptions = {},
     ): Promise<PullRequestStatus | null> {
       const scopeKey = scope(id);
       let observation = scopes.get(scopeKey);
@@ -89,7 +142,7 @@ export function createForgeStatusCache(now: () => number = Date.now) {
           throw new Error('Forge pull request status unavailable');
         return value;
       };
-      if (previous && now() < previous.nextReadAt)
+      if (previous && now() < previous.checkedAt + freshFor(previous, background, headSha))
         return structuredClone(check(previous.value, previous.failures));
       generation.readers++;
       pruneScopes();
@@ -113,18 +166,7 @@ export function createForgeStatusCache(now: () => number = Date.now) {
           value = unknown(previous?.value ?? null);
           failures = (previous?.failures ?? 0) + 1;
         }
-        const ttl = failures
-          ? Math.min(300_000, 30_000 * 2 ** Math.min(failures - 1, 4))
-          : !value
-            ? 5_000
-            : value.phase !== 'open'
-              ? 300_000
-              : value.pipeline === 'running' ||
-                  value.pipeline === 'pending' ||
-                  value.checks.total === 0
-                ? 15_000
-                : 30_000;
-        const entry = { value, failures, checkedAt: now(), nextReadAt: now() + ttl };
+        const entry = { value, failures, checkedAt: now() };
         if (!generation.valid) return unknown(value);
         if ((branchEpochs.get(headKey) ?? 0) !== epoch) return value;
         entries.set(key, entry);

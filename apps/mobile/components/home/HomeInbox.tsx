@@ -10,11 +10,12 @@ import {
   type VerityClient,
 } from '@verity/mobile';
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react';
-import { RefreshControl, ScrollView, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { RefreshControl, ScrollView, View, type LayoutChangeEvent } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
 import { FeedCard, useInboxFeed } from '../inbox/InboxFeed';
+import { HostResources } from './HostResources';
 import { Group, Row, Text } from '../ui';
 import { taskAccountScope } from '../../lib/tasksStore';
 import { syncWatchInbox } from '../../lib/watchCapture';
@@ -30,7 +31,8 @@ const MEETING_REFRESH_MS = 5 * 60_000;
 const CLOCK_TICK_MS = 30_000;
 /**
  * Home: the same live work sections as the project view, across all projects
- * and with their context, then a quiet way to Shared knowledge. Verity herself
+ * and with their context, then a quiet way to Shared knowledge and, for
+ * administrators, the server's machine at a glance. Verity herself
  * is reached through the floating V (docs/design-system.md § 5.8 "Home presence").
  *
  * {@link ProjectWork} owns session placement and rows in both views;
@@ -50,10 +52,10 @@ export function HomeInbox({
   onRepairProject,
   onCountChange,
   onOpenSharedKnowledge,
-  scrollRef,
+  scrollRef: providedScrollRef,
 }: {
   client: VerityClient;
-  scrollRef?: Ref<ScrollView>;
+  scrollRef?: RefObject<ScrollView | null>;
   sessions: readonly SessionSummary[];
   projects: readonly ProjectRecord[];
   /** The session shown in the wide layout's right pane, drawn as selected. */
@@ -74,7 +76,29 @@ export function HomeInbox({
   /** Opens Shared knowledge, the reference pages every project reads. */
   onOpenSharedKnowledge: () => void;
 }) {
+  const localScrollRef = useRef<ScrollView>(null);
+  const scrollRef = providedScrollRef ?? localScrollRef;
+  const pendingResourcesScroll = useRef(false);
+  const resourcesHeight = useRef(0);
+  const onResourcesVisibilityChange = useCallback((visible: boolean) => {
+    if (!visible) {
+      pendingResourcesScroll.current = false;
+      resourcesHeight.current = 0;
+    }
+  }, []);
+  const onResourcesToggle = () => {
+    pendingResourcesScroll.current = !pendingResourcesScroll.current;
+  };
+  const onResourcesLayout = ({ nativeEvent: { layout } }: LayoutChangeEvent) => {
+    const heightChanged = layout.height !== resourcesHeight.current;
+    resourcesHeight.current = layout.height;
+    if (!pendingResourcesScroll.current || !heightChanged) return;
+    pendingResourcesScroll.current = false;
+    scrollRef.current?.scrollToEnd({ animated: true });
+  };
   const meetings = useUpcomingMeetings(client);
+  // Stable per client: a new loader per render would restart the widget's polling.
+  const loadHostResources = useCallback(() => client.getHostResources(), [client]);
   const now = useClock(CLOCK_TICK_MS);
   const workSessions = useMemo(() => {
     const archived = new Set(
@@ -189,6 +213,13 @@ export function HomeInbox({
           />
         </Group>
       </View>
+      {/* Below everything: the server's machine, for administrators only. */}
+      <HostResources
+        load={loadHostResources}
+        onVisibilityChange={onResourcesVisibilityChange}
+        onToggle={onResourcesToggle}
+        onLayout={onResourcesLayout}
+      />
     </ScrollView>
   );
 }
@@ -247,10 +278,9 @@ function useClock(intervalMs: number): number {
 }
 
 const styles = StyleSheet.create((theme) => ({
-  // The room below lets the last row scroll clear of the floating V.
   content: {
     padding: theme.spacing.lg,
-    paddingBottom: theme.spacing.xxxl * 2,
+    flexGrow: 1,
     gap: theme.spacing.sm,
   },
   sharedKnowledge: { paddingTop: theme.spacing.xl },

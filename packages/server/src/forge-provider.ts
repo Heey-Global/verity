@@ -242,6 +242,12 @@ export interface ForgeDiscoveryPage {
 
 export interface ForgeProvider {
   discover?(ref: ForgeRepoRef, page: number): Promise<ForgeDiscoveryPage>;
+  /** Head branches of the repository's own open pull requests, reading only
+   *  the pull request list, or `null` when it is unreadable or longer than
+   *  the pages read. Pages are read one after another: a pull request closed
+   *  between them can shift another past a page boundary, leaving it out
+   *  until the next listing. */
+  openPullHeads?(ref: ForgeRepoRef): Promise<ReadonlySet<string> | null>;
   /** Opaque scope changes with credentials and explicit status invalidation. */
   repositoryPrService?(ref: ForgeRepoRef, observationScope?: object): ForgePrService;
   /** True while background polling of this account should yield its API quota. */
@@ -350,6 +356,7 @@ export interface PullRequestStatus {
    * open PRs across a multi-branch session's branches — ISO UTC strings sort
    * chronologically. Omitted when absent from the row. */
   updatedAt?: string;
+  completedAt?: string;
   /** Head commit SHA for the PR branch, used to dedupe per-commit automation. */
   headSha?: string;
   /** Merge commit whose workflow runs back the post-merge status. Kept separate from

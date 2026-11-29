@@ -2,6 +2,7 @@ import { performance } from 'node:perf_hooks';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { createRequestLatencyTrace, withRequestLatencyTrace } from '@verity/store';
 import type { McpGateway } from './mcp-gateway.js';
+import { gatewayCallFailure, type McpGatewayCallFailure } from './mcp-gateway-failure.js';
 
 type McpGatewayResponse = Awaited<ReturnType<McpGateway['handle']>>;
 
@@ -51,9 +52,11 @@ export async function serveLoggedGatewayCall(
   const started = performance.now();
   request.log.info({ toolName }, 'mcp gateway tool call started');
   let outcome: 'result' | 'error' | 'thrown' = 'thrown';
+  let failure: McpGatewayCallFailure | undefined;
   try {
     const response = await withRequestLatencyTrace(trace, serve);
     outcome = responseFailed(response) ? 'error' : 'result';
+    if (outcome === 'error') failure = gatewayCallFailure(response);
     return response;
   } finally {
     const elapsedMs = performance.now() - started;
@@ -65,6 +68,9 @@ export async function serveLoggedGatewayCall(
       outcome,
       elapsedMs,
       callerDisconnected,
+      // Which refusal or exception an `error` was. The caller's text is deliberately
+      // generic, so without this a failed call names no cause anywhere in the request log.
+      ...(failure === undefined ? {} : { failure }),
       poolAcquire: trace.poolAcquire,
       queries: trace.queries,
     };

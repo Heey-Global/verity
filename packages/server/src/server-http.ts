@@ -120,13 +120,32 @@ export function createServerApp(deps: ServerDeps): {
   // Install the limiter's manual API. The auth hook below invokes it only after
   // a protected request has failed bearer-token verification.
   app.register(rateLimitPlugin, { global: false });
-  // Opt in only large history reads: global compression would also transform
-  // credential responses and opaque brokered HTTP payloads.
-  app.register(compressPlugin, {
-    global: false,
-    globalDecompression: false,
-    encodings: ['gzip', 'deflate'],
-  });
+  // Opt in per route (history, overview reads, the web app): global compression
+  // would also transform credential responses and opaque brokered HTTP payloads.
+  //
+  // Applied synchronously rather than through `app.register`. A registered
+  // plugin only runs at the next boot step, after `buildServer` has declared
+  // every route in this tick, so its `onRoute` hook never saw them and each
+  // route's `compress` option was silently ignored: the routes answered in
+  // full, uncompressed, while everything still worked. The plugin body is
+  // synchronous and only adds a reply decorator and hooks to this instance.
+  // Bypassing `register` also skips its version check and leaves the plugin
+  // unrecorded for `hasPlugin`; no plugin here declares a dependency on it.
+  let compressApplied = false;
+  let compressFailure: Error | undefined;
+  const compressResult: unknown = compressPlugin(
+    app,
+    { global: false, globalDecompression: false, encodings: ['gzip', 'deflate'] },
+    (error) => {
+      compressApplied = true;
+      compressFailure = error ?? undefined;
+    },
+  );
+  if (compressFailure !== undefined) throw compressFailure;
+  // A release with an asynchronous body would add its hook after the routes
+  // again; refuse to boot rather than lose compression without a sign.
+  if (!compressApplied || compressResult !== undefined || !app.hasReplyDecorator('compress'))
+    throw new Error('verity: @fastify/compress did not apply synchronously');
 
   // Session file uploads are streamed directly to disk. Returning the raw request
   // stream from this parser intentionally avoids Fastify's buffered body limit.
@@ -188,6 +207,9 @@ export function installHttpGuards(
             path: issue.path,
             message: issue.message,
           })),
+          // Without the declared type the log cannot tell a missing JSON
+          // content type (415, or a string body failing the schema) from bad input.
+          contentType: request.headers['content-type']?.slice(0, 128) ?? null,
           bodyType: typeof request.body,
           bodyConstructor:
             request.body !== null && request.body !== undefined
@@ -223,6 +245,9 @@ export function installHttpGuards(
           status,
           errorType: clientError.constructor?.name,
           message: clientError.message,
+          // Without the declared type the log cannot tell a missing JSON
+          // content type (415, or a string body failing the schema) from bad input.
+          contentType: request.headers['content-type']?.slice(0, 128) ?? null,
           bodyType: typeof request.body,
           bodyConstructor:
             request.body !== null && request.body !== undefined
@@ -232,6 +257,9 @@ export function installHttpGuards(
         'verity: invalid client request',
       );
       reply.code(status);
+      // A body sent without a JSON content type is a client bug, not bad input;
+      // naming it lets the caller's error say what to fix.
+      if (status === 415) return { error: 'unsupported content type' };
       return { error: 'invalid request' };
     }
     request.log.error(error);

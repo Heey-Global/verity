@@ -12,6 +12,7 @@ import {
   openPullRequest,
   parseGitHubRemote,
   type HttpFetch,
+  type HttpResponse,
 } from './github.js';
 import { listProjectGitHubIssues } from './project-github-issues.js';
 import { createGitHubRepositoryOperations } from './github-repository-operations.js';
@@ -42,6 +43,32 @@ export interface GitHubForgeProviderOptions {
   /** Installation-wide rate-limit observer shared with other GitHub readers. */
   rateBudget?: GitHubRateBudget;
 }
+
+/** Whether a failed discovery response is a rate limit, and until when to
+ * pause the repository's discovery and pull request readers. */
+function discoveryLimit(response: HttpResponse): { limited: boolean; until: number } {
+  const retry = Number(response.headers?.get('retry-after') ?? undefined);
+  const reset = Number(response.headers?.get('x-ratelimit-reset') ?? undefined) * 1000;
+  const limited =
+    response.status === 429 ||
+    (response.status === 403 &&
+      (response.headers?.get('x-ratelimit-remaining') === '0' || retry > 0));
+  const until = Math.max(
+    Date.now() + 60_000,
+    Number.isFinite(retry) ? Date.now() + Math.min(retry * 1000, 3_600_000) : 0,
+    limited && Number.isFinite(reset) ? Math.min(reset, Date.now() + 3_600_000) : 0,
+  );
+  return { limited, until };
+}
+
+/** Open pull requests per discovery page. Discovery returns every row of the
+ * page, so a shorter page is the last (`openPullHeads` relies on it). */
+const GITHUB_DISCOVERY_PAGE_SIZE = 30;
+/** Workflow runs per discovery page, paged alongside the pull requests. */
+const GITHUB_RUNS_PAGE_SIZE = 30;
+/** Pages of open pull requests `openPullHeads` reads before calling the list
+ * incomplete. */
+const GITHUB_OPEN_HEAD_PAGES = 3;
 
 /**
  * The GitHub App-backed {@link ForgeProvider}. It owns the per-checkout PR services
@@ -106,6 +133,51 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
   >();
   let nextObservationScope = 0;
   return {
+    // The sweep's listing of open pull request branches: one request per page,
+    // where a discovery page also reads the repository and its workflow runs.
+    async openPullHeads(ref) {
+      const key = `${ref.owner.toLowerCase()}/${ref.repo.toLowerCase()}`;
+      const cooldown = prFailureCooldownFor(ref.owner, ref.repo);
+      if (Date.now() < Math.max(cooldown.until, discoveryFailureCooldowns.get(key) ?? 0))
+        return null;
+      const mint = opts.discoveryPrTokenMint ?? opts.discoveryTokenMint ?? opts.projectTokenMint;
+      const token = await mint(ref);
+      if (!token) return null;
+      const heads = new Set<string>();
+      for (let page = 1; page <= GITHUB_OPEN_HEAD_PAGES; page += 1) {
+        const response = await discoveryFetch(
+          `https://api.github.com/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}/pulls?state=open&per_page=${GITHUB_DISCOVERY_PAGE_SIZE}&page=${page}`,
+          {
+            headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
+            signal: AbortSignal.timeout(10_000),
+          },
+        );
+        if (!response.ok) {
+          // A limit pauses discovery and PR reads of the repository alike, as
+          // a discovery page hitting it does; the listing must not keep asking.
+          const { limited, until } = discoveryLimit(response);
+          if (limited) {
+            discoveryFailureCooldowns.set(key, until);
+            cooldown.until = Math.max(cooldown.until, until);
+          }
+          return null;
+        }
+        const rows: unknown = await response.json();
+        if (!Array.isArray(rows)) return null;
+        type Row = {
+          head?: { ref?: string; repo?: { id?: number } | null };
+          base?: { repo?: { id?: number } | null };
+        };
+        for (const row of rows as Row[]) {
+          // By repository id, which a rename or transfer leaves alone: its
+          // names would mark every pull request of a renamed one a fork.
+          const own = row.head?.repo?.id !== undefined && row.head.repo.id === row.base?.repo?.id;
+          if (own && typeof row.head?.ref === 'string') heads.add(row.head.ref);
+        }
+        if (rows.length < GITHUB_DISCOVERY_PAGE_SIZE) return heads;
+      }
+      return null;
+    },
     async discover(ref, page) {
       const cooldown = prFailureCooldownFor(ref.owner, ref.repo);
       const key = `${ref.owner.toLowerCase()}/${ref.repo.toLowerCase()}`;
@@ -132,17 +204,7 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
           },
         );
         if (!response.ok) {
-          const retry = Number(response.headers?.get('retry-after') ?? undefined);
-          const reset = Number(response.headers?.get('x-ratelimit-reset') ?? undefined) * 1000;
-          const rateLimited =
-            response.status === 429 ||
-            (response.status === 403 &&
-              (response.headers?.get('x-ratelimit-remaining') === '0' || retry > 0));
-          const until = Math.max(
-            Date.now() + 60_000,
-            Number.isFinite(retry) ? Date.now() + Math.min(retry * 1000, 3_600_000) : 0,
-            rateLimited && Number.isFinite(reset) ? Math.min(reset, Date.now() + 3_600_000) : 0,
-          );
+          const { limited: rateLimited, until } = discoveryLimit(response);
           if (rateLimited) discoveryFailureCooldowns.set(key, until);
           // Discovery uses a different token and additional endpoints (Actions).
           // An endpoint/permission failure must not erase readable PR status;
@@ -167,7 +229,9 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
         errors.push(observationFailure(error, 'repository'));
         return { default_branch: null };
       })) as { default_branch: string | null };
-      const pulls = (await read(`pulls?state=open&per_page=30&page=${page}`).catch((error) => {
+      const pulls = (await read(
+        `pulls?state=open&per_page=${GITHUB_DISCOVERY_PAGE_SIZE}&page=${page}`,
+      ).catch((error) => {
         errors.push(observationFailure(error, 'pulls'));
         return [];
       })) as {
@@ -178,7 +242,7 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
         head: { ref: string; sha: string; repo?: { full_name?: string } };
       }[];
       const body = (await read(
-        `actions/runs?created=${encodeURIComponent('>=' + new Date(Date.now() - 7 * 86400_000).toISOString())}&per_page=30&page=${page}`,
+        `actions/runs?created=${encodeURIComponent('>=' + new Date(Date.now() - 7 * 86400_000).toISOString())}&per_page=${GITHUB_RUNS_PAGE_SIZE}&page=${page}`,
       ).catch((error) => {
         errors.push(observationFailure(error, 'actions/runs'));
         return { workflow_runs: [] };
@@ -223,7 +287,11 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
             conclusion: r.conclusion,
             url: r.html_url,
           })),
-        nextPage: pulls.length === 30 || body.workflow_runs.length === 30 ? page + 1 : null,
+        nextPage:
+          pulls.length === GITHUB_DISCOVERY_PAGE_SIZE ||
+          body.workflow_runs.length === GITHUB_RUNS_PAGE_SIZE
+            ? page + 1
+            : null,
         workflowsSupported: true,
       };
     },

@@ -12,6 +12,7 @@ export const pullRequestSchema = z
     url: z.string(),
     phase: z.enum(['open', 'merged', 'closed']),
     updatedAt: z.string().optional(),
+    completedAt: z.string().optional(),
     headSha: z.string().optional(),
     pipeline: z.enum(['pending', 'running', 'success', 'failure', 'unknown']),
     checks: z.object({

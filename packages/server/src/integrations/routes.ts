@@ -8,6 +8,7 @@ import {
   type IntegrationStore,
 } from '@verity/store';
 import { z } from 'zod';
+import { conditionalJsonRoute } from '../conditional-json.js';
 import { affectedChatDay, orphanMessage, projectChatHistory } from './knowledge-projection.js';
 import {
   currentMatrixBody,
@@ -276,9 +277,11 @@ export function registerIntegrationRoutes(
     instance.get('/internal/integrations/matrix/config', { preHandler: workerOnly }, async () => ({
       config: await store.matrixConfigForWorker(),
     }));
+    // The connector reads its bindings on every pass of its ten-second loop;
+    // an unchanged list answers 304 without a body.
     instance.get(
       '/internal/integrations/matrix/bindings',
-      { preHandler: workerOnly },
+      { ...conditionalJsonRoute, preHandler: workerOnly },
       async (request) => {
         const { accountId } = z.object({ accountId: identifier }).strict().parse(request.query);
         return {

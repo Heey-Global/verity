@@ -181,6 +181,15 @@ describe('Renovate compiler compatibility', () => {
   });
 });
 
+describe('Renovate matrix-rust-sdk group', () => {
+  it('bumps matrix-sdk and its sibling crates in one PR', () => {
+    const config = JSON.parse(readFileSync('renovate.json', 'utf8')) as RenovateConfig;
+    const rule = config.packageRules.find((candidate) => candidate.groupName === 'matrix-rust-sdk');
+
+    expect(rule).toMatchObject({ matchPackageNames: ['matrix-sdk', '/^matrix-sdk-/'] });
+  });
+});
+
 describe('Renovate checksummed release assets', () => {
   it('does not separate the GitHub CLI version from its architecture checksums', () => {
     const config = JSON.parse(readFileSync('renovate.json', 'utf8')) as RenovateConfig;

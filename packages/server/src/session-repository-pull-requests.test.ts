@@ -1,11 +1,14 @@
 import type { EventStore, ProjectRecord, SessionRecord } from '@verity/store';
 import Fastify from 'fastify';
 import { expect, it, vi } from 'vitest';
-import type { GitBranchService } from './branches.js';
+import { createGitBranchService, type GitBranchService } from './branches.js';
 import type { PullRequestStatus } from './forge-provider.js';
 import type { ProjectPullRequestBackend } from './project-pull-requests.js';
 import { registerSessionMergeRoutes } from './session-merge-routes.js';
-import { createSessionRepositoryPullRequests } from './session-repository-pull-requests.js';
+import {
+  createSessionRepositoryPullRequests,
+  sessionPullRequestBarStatuses,
+} from './session-repository-pull-requests.js';
 
 it('resolves historical and module PRs, and merges an equal-number PR only in the selected repository', async () => {
   const sha = 'a'.repeat(40);
@@ -23,6 +26,10 @@ it('resolves historical and module PRs, and merges an equal-number PR only in th
   };
   const api = { ...site, id: 'api', name: 'api', repo: 'api', isDefault: false };
   const store = {
+    sessionPullRequests: {
+      listOpenObservations: async () => [],
+      recordOpenObservations: async () => {},
+    },
     getSession: async () => session,
     getProject: async () => project,
     listProjectRepositories: async () => [site, api],
@@ -245,4 +252,291 @@ it('resolves historical and module PRs, and merges an equal-number PR only in th
   } finally {
     await app.close();
   }
+});
+
+// The sweep read every branch of every session, and most branches have no
+// pull request; one listing of the open ones now spares those reads. A
+// viewer still reads every branch, and an unknown listing must not hide one.
+it('reads in the background only the branches the open pull request listing names', async () => {
+  const session = { sessionId: 's', projectId: 'p', worktree: '/site' } as SessionRecord;
+  const project = { id: 'p', kind: 'github', owner: 'team', repo: 'site' } as ProjectRecord;
+  const site = {
+    id: 'default:p',
+    projectId: 'p',
+    kind: 'github',
+    name: 'site',
+    owner: 'team',
+    repo: 'site',
+    isDefault: true,
+    removedAt: null,
+  };
+  const store = {
+    sessionPullRequests: {
+      listOpenObservations: async () => [],
+      recordOpenObservations: async () => {},
+    },
+    getProject: async () => project,
+    listProjectRepositories: async () => [site],
+    listSessionRepositoryWorkspaces: async () => [],
+  } as unknown as EventStore;
+  const branches = {
+    sessionBranches: async () => ['feat/open', 'feat/local', 'main'],
+  } as unknown as GitBranchService;
+  const status = vi.fn<ProjectPullRequestBackend['status']>().mockResolvedValue(null);
+  let listed: ReadonlySet<string> | null = new Set(['feat/open']);
+  const openBranches = vi.fn(async () => listed);
+  const resolve = createSessionRepositoryPullRequests(
+    {
+      eventStore: store,
+      projectPullRequests: { list: vi.fn(), merge: vi.fn(), status, openBranches },
+    },
+    async () => branches,
+  );
+  const readHeads = async (background: boolean) => {
+    status.mockClear();
+    await resolve(session, undefined, undefined, undefined, undefined, { background });
+    return status.mock.calls.map(([, head]) => head);
+  };
+
+  // The first background read has nothing to keep and reads every branch.
+  expect(await readHeads(true)).toEqual(['feat/open', 'feat/local']);
+  expect(await readHeads(true)).toEqual(['feat/open']);
+  expect(await readHeads(false)).toEqual(['feat/open', 'feat/local']);
+  listed = null;
+  expect(await readHeads(true)).toEqual(['feat/open', 'feat/local']);
+});
+
+// A pull request found on a branch is not recorded by number. Once it leaves
+// the open listing, its branch must be read once more, or the sweep never sees
+// it merged and its row keeps the last open state.
+it('reads a branch once more after its pull request leaves the open listing', async () => {
+  const session = { sessionId: 's', projectId: 'p', worktree: '/site' } as SessionRecord;
+  const project = { id: 'p', kind: 'github', owner: 'team', repo: 'site' } as ProjectRecord;
+  const observations = new Set<string>();
+  const store = {
+    sessionPullRequests: {
+      listOpenObservations: async () => [...observations],
+      recordOpenObservations: async (_session: string, _repo: string, urls: string[]) => {
+        for (const url of urls) observations.add(url);
+      },
+    },
+    getProject: async () => project,
+    listProjectRepositories: async () => [
+      {
+        id: 'default:p',
+        projectId: 'p',
+        kind: 'github',
+        name: 'site',
+        owner: 'team',
+        repo: 'site',
+        isDefault: true,
+        removedAt: null,
+      },
+    ],
+    listSessionRepositoryWorkspaces: async () => [],
+  } as unknown as EventStore;
+  const branches = {
+    sessionBranches: async () => ['feat/a'],
+    branchRevisions: async () =>
+      new Map([
+        ['feat/a', new Map([[revision, 1000]])],
+        ['feat/b', new Map([[headSha, 1000]])],
+      ]),
+  } as unknown as GitBranchService;
+  let revision = 'different-commit';
+  const headSha = 'remote-commit';
+  let phase: PullRequestStatus['phase'] = 'open';
+  const status = vi.fn<ProjectPullRequestBackend['status']>(async () => ({
+    number: 5,
+    url: 'https://github.com/team/site/pull/5',
+    title: 'Update',
+    phase,
+    headSha,
+    pipeline: 'success',
+    mergeable: phase === 'open' ? true : null,
+    checks: { completed: 1, total: 1, successful: 1, failed: 0, pending: 0 },
+  }));
+  let listed = new Set(['feat/a']);
+  const createResolver = () =>
+    createSessionRepositoryPullRequests(
+      {
+        eventStore: store,
+        projectPullRequests: {
+          list: vi.fn(),
+          merge: vi.fn(),
+          status,
+          openBranches: async () => listed,
+        },
+      },
+      async () => branches,
+    );
+  const resolve = createResolver();
+  const sweep = () =>
+    resolve(session, undefined, undefined, undefined, undefined, { background: true });
+
+  expect(sessionPullRequestBarStatuses((await sweep()) ?? []).map((row) => row.phase)).toEqual([
+    'open',
+  ]);
+  expect(observations.size).toBe(0);
+  phase = 'merged';
+  expect(sessionPullRequestBarStatuses((await sweep()) ?? [])).toEqual([]);
+  phase = 'open';
+  revision = headSha;
+  expect(sessionPullRequestBarStatuses((await sweep()) ?? []).map((row) => row.phase)).toEqual([
+    'open',
+  ]);
+  phase = 'merged';
+  listed = new Set();
+  expect((await sweep())?.map((row) => row.status.phase)).toEqual(['merged']);
+  status.mockClear();
+  expect(sessionPullRequestBarStatuses((await sweep()) ?? []).map((row) => row.phase)).toEqual([
+    'merged',
+  ]);
+  expect(status).not.toHaveBeenCalled();
+  const afterRestart = await createResolver()(session);
+  expect(sessionPullRequestBarStatuses(afterRestart ?? []).map((row) => row.phase)).toEqual([
+    'merged',
+  ]);
+});
+
+// After a restart the sweep has no earlier rows. Skipping branches then would
+// drop a pull request merged meanwhile, which only reading the branch shows.
+it('reads every branch on its first background read of a repository', async () => {
+  const session = { sessionId: 's', projectId: 'p', worktree: '/site' } as SessionRecord;
+  const project = { id: 'p', kind: 'github', owner: 'team', repo: 'site' } as ProjectRecord;
+  const store = {
+    sessionPullRequests: {
+      listOpenObservations: async () => [],
+      recordOpenObservations: async () => {},
+    },
+    getProject: async () => project,
+    listProjectRepositories: async () => [
+      {
+        id: 'default:p',
+        projectId: 'p',
+        kind: 'github',
+        name: 'site',
+        owner: 'team',
+        repo: 'site',
+        isDefault: true,
+        removedAt: null,
+      },
+    ],
+    listSessionRepositoryWorkspaces: async () => [],
+  } as unknown as EventStore;
+  const branches = { sessionBranches: async () => ['feat/a'] } as unknown as GitBranchService;
+  const status = vi.fn<ProjectPullRequestBackend['status']>(async () => ({
+    number: 5,
+    url: 'https://github.com/team/site/pull/5',
+    title: 'Update',
+    phase: 'merged',
+    pipeline: 'success',
+    mergeable: null,
+    checks: { completed: 1, total: 1, successful: 1, failed: 0, pending: 0 },
+  }));
+  const resolve = createSessionRepositoryPullRequests(
+    {
+      eventStore: store,
+      projectPullRequests: {
+        list: vi.fn(),
+        merge: vi.fn(),
+        status,
+        openBranches: async () => new Set<string>(),
+      },
+    },
+    async () => branches,
+  );
+  const legacy = await status(project, 'feat/a');
+  const rows = await resolve(session, legacy, undefined, undefined, undefined, {
+    background: true,
+  });
+  expect(legacy?.phase).toBe('merged');
+  expect(rows?.map((row) => row.status.phase)).toEqual(['merged']);
+  expect(sessionPullRequestBarStatuses(rows ?? [])).toEqual([]);
+});
+
+// A branch whose read failed leaves no row, and so no sign it ever had a pull
+// request; skipping it next time would hide a pull request merged since.
+it('reads every branch again after a background read missed one', async () => {
+  const session = { sessionId: 's', projectId: 'p', worktree: '/site' } as SessionRecord;
+  const project = { id: 'p', kind: 'github', owner: 'team', repo: 'site' } as ProjectRecord;
+  const store = {
+    sessionPullRequests: {
+      listOpenObservations: async () => [],
+      recordOpenObservations: async () => {},
+    },
+    getProject: async () => project,
+    listProjectRepositories: async () => [
+      {
+        id: 'default:p',
+        projectId: 'p',
+        kind: 'github',
+        name: 'site',
+        owner: 'team',
+        repo: 'site',
+        isDefault: true,
+        removedAt: null,
+      },
+    ],
+    listSessionRepositoryWorkspaces: async () => [],
+  } as unknown as EventStore;
+  const branches = { sessionBranches: async () => ['feat/a'] } as unknown as GitBranchService;
+  const status = vi
+    .fn<ProjectPullRequestBackend['status']>()
+    .mockRejectedValueOnce(new Error('forge unavailable'))
+    .mockResolvedValue(null);
+  const resolve = createSessionRepositoryPullRequests(
+    {
+      eventStore: store,
+      projectPullRequests: {
+        list: vi.fn(),
+        merge: vi.fn(),
+        status,
+        openBranches: async () => new Set<string>(),
+      },
+    },
+    async () => branches,
+  );
+  const sweep = () =>
+    resolve(session, undefined, undefined, undefined, undefined, { background: true });
+  await sweep();
+  await sweep();
+  expect(status).toHaveBeenCalledTimes(2);
+  await sweep();
+  expect(status).toHaveBeenCalledTimes(2);
+});
+
+it('associates reflog commits with the branch checked out at each entry', async () => {
+  const branches = createGitBranchService({
+    git: async (args) => {
+      if (args.includes('symbolic-ref')) return 'feature-b\n';
+      expect(args).toContain('reflog');
+      return [
+        'new-b\tHEAD@{5}\tcommit: update feature-b',
+        'start-b\tHEAD@{4}\tcheckout: moving from feature-a to feature-b',
+        'tip-a\tHEAD@{3}\tcommit: update feature-a',
+        'start-a\tHEAD@{2}\tcheckout: moving from main to feature-a',
+        'tip-main\tHEAD@{1}\tcommit: update main',
+      ].join('\n');
+    },
+  });
+  expect(await branches.branchRevisions?.('/worktree')).toEqual(
+    new Map([
+      [
+        'feature-b',
+        new Map([
+          ['new-b', 5000],
+          ['start-b', 4000],
+        ]),
+      ],
+      [
+        'feature-a',
+        new Map([
+          ['tip-a', 3000],
+          ['start-a', 2000],
+        ]),
+      ],
+      ['main', new Map([['tip-main', 1000]])],
+    ]),
+  );
 });

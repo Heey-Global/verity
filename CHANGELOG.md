@@ -6,6 +6,28 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.112.0](https://github.com/Heey-Global/verity/compare/v4.111.0...v4.112.0) (2026-11-28)
+
+
+### Features
+
+* **network-shares:** let agents create folders and rename, move and delete items ([#3032](https://github.com/Heey-Global/verity/issues/3032)) ([955aaaf](https://github.com/Heey-Global/verity/commit/955aaafae88e1e8d9872c8d30bcd2a4c9adccbfe))
+
+
+### Bug Fixes
+
+* **deps:** update agent clis ([#3043](https://github.com/Heey-Global/verity/issues/3043)) ([0afd851](https://github.com/Heey-Global/verity/commit/0afd8519510436806fb80c72635d3c45436dbe12))
+* **deps:** update gvisor runtime to v20261123 ([#3045](https://github.com/Heey-Global/verity/issues/3045)) ([8f833d9](https://github.com/Heey-Global/verity/commit/8f833d9bfd2e08534c4b881cdcbc9811feeeae63))
+* **live:** keep the last pull request status while a refresh is out ([#3049](https://github.com/Heey-Global/verity/issues/3049)) ([1ee8695](https://github.com/Heey-Global/verity/commit/1ee8695d0f5501ce89d320e835f2ed5ff67821d3))
+* **mobile:** send MCP app tool calls as JSON so the server stops refusing them with 415 ([#3053](https://github.com/Heey-Global/verity/issues/3053)) ([2f96bf8](https://github.com/Heey-Global/verity/commit/2f96bf8636a7f0fa66f38e4ea10da2783eb49d02))
+* **server:** compress opted-in responses and read unwatched pull requests at a background cadence ([#3046](https://github.com/Heey-Global/verity/issues/3046)) ([e764900](https://github.com/Heey-Global/verity/commit/e764900774e287f2b00b1a7d24b942f1763bff8e))
+
+
+### Performance Improvements
+
+* **server:** list open pull requests once per repository for the sweep ([#3050](https://github.com/Heey-Global/verity/issues/3050)) ([6f10cbd](https://github.com/Heey-Global/verity/commit/6f10cbd12ed0c8d234728704d814a40b258554bc))
+* **server:** read pull requests of sessions quiet for days every half hour ([#3051](https://github.com/Heey-Global/verity/issues/3051)) ([50511df](https://github.com/Heey-Global/verity/commit/50511dface1ce52b9f20fee319cead6758ec9808))
+
 ## [4.111.0](https://github.com/Heey-Global/verity/compare/v4.110.0...v4.111.0) (2026-11-27)
 
 

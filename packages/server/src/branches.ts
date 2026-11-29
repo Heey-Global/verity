@@ -242,6 +242,8 @@ export interface GitBranchService {
    * than the worktree HEAD.
    */
   sessionBranches(worktreePath: string, includeConfiguredBase?: boolean): Promise<string[]>;
+  /** Earliest observation time in milliseconds for each branch and commit. */
+  branchRevisions?(worktreePath: string): Promise<Map<string, Map<string, number>>>;
   /** Whether the worktree has uncommitted (or untracked) changes. */
   isDirty(worktreePath: string): Promise<boolean>;
   /** Uncommitted files or committed file changes since branching from the project base. */
@@ -1276,6 +1278,35 @@ export function createGitBranchService(opts: GitBranchServiceOptions): GitBranch
       } catch {
         return undefined;
       }
+    },
+    branchRevisions(worktreePath) {
+      const read = async (run: GitOutput) => {
+        const revisions = new Map<string, Map<string, number>>();
+        let branch = await attachedBranch(worktreePath, run);
+        const log = await run([
+          '-C',
+          worktreePath,
+          'reflog',
+          'show',
+          '--date=unix',
+          '--format=%H%x09%gD%x09%gs',
+          'HEAD',
+        ]);
+        for (const line of log.trim().split('\n')) {
+          const [revision, selector, subject] = line.split('\t', 3);
+          const checkout = /^checkout: moving from (.+) to (.+)$/.exec(subject ?? '');
+          if (checkout) branch ??= checkout[2];
+          const timestamp = /@\{(\d+)\}$/.exec(selector ?? '')?.[1];
+          if (branch && revision && timestamp !== undefined) {
+            const commits = revisions.get(branch) ?? new Map<string, number>();
+            commits.set(revision, Number(timestamp) * 1000);
+            revisions.set(branch, commits);
+          }
+          if (checkout) branch = checkout[1];
+        }
+        return revisions;
+      };
+      return opts.withGit ? opts.withGit(worktreePath, read) : read(git);
     },
     async headRevision(worktreePath) {
       if (opts.withGit) {

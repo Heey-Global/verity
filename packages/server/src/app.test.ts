@@ -216,6 +216,7 @@ describe('buildControlPlane', () => {
   it('reports public previews when the forwarded Uplink manager is available', async () => {
     const previewShareManager = {
       isAvailable: vi.fn(() => true),
+      changes: { onChange: () => () => undefined },
     } as unknown as NonNullable<Parameters<typeof buildControlPlane>[0]['previewShareManager']>;
     const app = buildControlPlane({
       eventStore: ctx.store,
