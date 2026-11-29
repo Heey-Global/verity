@@ -1,7 +1,7 @@
 import type { EventStore, ProjectRecord, SessionRecord } from '@verity/store';
 import Fastify from 'fastify';
 import { expect, it, vi } from 'vitest';
-import type { GitBranchService } from './branches.js';
+import { createGitBranchService, type GitBranchService } from './branches.js';
 import type { PullRequestStatus } from './forge-provider.js';
 import type { ProjectPullRequestBackend } from './project-pull-requests.js';
 import { registerSessionMergeRoutes } from './session-merge-routes.js';
@@ -337,10 +337,12 @@ it('reads a branch once more after its pull request leaves the open listing', as
   } as unknown as EventStore;
   const branches = {
     sessionBranches: async () => ['feat/a'],
-    checkedOutBranch: async () => current,
-    headRevision: async () => revision,
+    branchRevisions: async () =>
+      new Map([
+        ['feat/a', new Set([revision])],
+        ['feat/b', new Set([headSha])],
+      ]),
   } as unknown as GitBranchService;
-  const current = 'feat/a';
   let revision = 'different-commit';
   const headSha = 'remote-commit';
   let phase: PullRequestStatus['phase'] = 'open';
@@ -502,4 +504,27 @@ it('reads every branch again after a background read missed one', async () => {
   expect(status).toHaveBeenCalledTimes(2);
   await sweep();
   expect(status).toHaveBeenCalledTimes(2);
+});
+
+it('associates reflog commits with the branch checked out at each entry', async () => {
+  const branches = createGitBranchService({
+    git: async (args) => {
+      if (args.includes('symbolic-ref')) return 'feature-b\n';
+      expect(args).toContain('reflog');
+      return [
+        'new-b\tcommit: update feature-b',
+        'start-b\tcheckout: moving from feature-a to feature-b',
+        'tip-a\tcommit: update feature-a',
+        'start-a\tcheckout: moving from main to feature-a',
+        'tip-main\tcommit: update main',
+      ].join('\n');
+    },
+  });
+  expect(await branches.branchRevisions?.('/worktree')).toEqual(
+    new Map([
+      ['feature-b', new Set(['new-b', 'start-b'])],
+      ['feature-a', new Set(['tip-a', 'start-a'])],
+      ['main', new Set(['tip-main'])],
+    ]),
+  );
 });

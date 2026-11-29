@@ -242,8 +242,8 @@ export interface GitBranchService {
    * than the worktree HEAD.
    */
   sessionBranches(worktreePath: string, includeConfiguredBase?: boolean): Promise<string[]>;
-  /** The attached branch, with no inferred name when HEAD is detached. */
-  checkedOutBranch?(worktreePath: string): Promise<string | undefined>;
+  /** Commit IDs observed on each branch in this worktree's HEAD reflog. */
+  branchRevisions?(worktreePath: string): Promise<Map<string, Set<string>>>;
   /** Whether the worktree has uncommitted (or untracked) changes. */
   isDirty(worktreePath: string): Promise<boolean>;
   /** Uncommitted files or committed file changes since branching from the project base. */
@@ -1279,8 +1279,24 @@ export function createGitBranchService(opts: GitBranchServiceOptions): GitBranch
         return undefined;
       }
     },
-    checkedOutBranch(worktreePath) {
-      const read = (run: GitOutput) => attachedBranch(worktreePath, run);
+    branchRevisions(worktreePath) {
+      const read = async (run: GitOutput) => {
+        const revisions = new Map<string, Set<string>>();
+        let branch = await attachedBranch(worktreePath, run);
+        const log = await run(['-C', worktreePath, 'reflog', 'show', '--format=%H%x09%gs', 'HEAD']);
+        for (const line of log.trim().split('\n')) {
+          const [revision, subject] = line.split('\t', 2);
+          const checkout = /^checkout: moving from (.+) to (.+)$/.exec(subject ?? '');
+          if (checkout) branch ??= checkout[2];
+          if (branch && revision) {
+            const commits = revisions.get(branch) ?? new Set<string>();
+            commits.add(revision);
+            revisions.set(branch, commits);
+          }
+          if (checkout) branch = checkout[1];
+        }
+        return revisions;
+      };
       return opts.withGit ? opts.withGit(worktreePath, read) : read(git);
     },
     async headRevision(worktreePath) {

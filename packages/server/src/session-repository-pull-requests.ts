@@ -237,14 +237,19 @@ export function createSessionRepositoryPullRequests(
                 );
                 if (candidates.length > 0) {
                   const branches = await (branchService ??= branchesForSession(session));
-                  const current = await branches?.checkedOutBranch?.(worktree);
-                  const revision = await branches?.headRevision?.(worktree);
+                  const revisions = candidates.some(({ head }) => head !== undefined)
+                    ? await branches?.branchRevisions?.(worktree)
+                    : undefined;
+                  const revision = candidates.some(({ head }) => head === undefined)
+                    ? await branches?.headRevision?.(worktree)
+                    : undefined;
                   const newlyOpened = candidates
                     .filter(
                       ({ head, status }) =>
-                        revision !== undefined &&
-                        status.headSha === revision &&
-                        (head === undefined || head === current),
+                        status.headSha !== undefined &&
+                        (head === undefined
+                          ? status.headSha === revision
+                          : revisions?.get(head)?.has(status.headSha)),
                     )
                     .map(({ status }) => status.url);
                   if (newlyOpened.length > 0) {
