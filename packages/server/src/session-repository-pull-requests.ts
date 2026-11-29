@@ -228,15 +228,19 @@ export function createSessionRepositoryPullRequests(
               const candidates = [...statuses.values()].filter(
                 ({ status }) =>
                   status.phase === 'open' &&
-                  status.headSha &&
                   !recorded.has(status.number) &&
                   !observedOpen.has(status.url),
               );
               if (candidates.length > 0) {
                 const branches = await (branchService ??= branchesForSession(session));
-                const revisions = await branches?.worktreeRevisions?.(worktree);
+                const current = await branches?.checkedOutBranch?.(worktree);
+                const revision = candidates.some(({ head }) => head === undefined)
+                  ? await branches?.headRevision?.(worktree)
+                  : undefined;
                 const newlyOpened = candidates
-                  .filter(({ status }) => revisions?.has(status.headSha!))
+                  .filter(({ head, status }) =>
+                    head === undefined ? revision && status.headSha === revision : head === current,
+                  )
                   .map(({ status }) => status.url);
                 if (newlyOpened.length > 0) {
                   await eventStore.sessionPullRequests.recordOpenObservations(

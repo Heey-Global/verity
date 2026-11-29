@@ -27,7 +27,7 @@ const serverDeps = () => ({
   conductor,
   branches: {
     ...branchSvc,
-    worktreeRevisions: async () => new Set([failingPr().headSha]),
+    headRevision: async () => failingPr().headSha,
   } as unknown as NonNullable<ServerDeps['branches']>,
   branchPrStatus: vi.fn(async () => failingPr()),
 });

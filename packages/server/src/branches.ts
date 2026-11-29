@@ -242,8 +242,8 @@ export interface GitBranchService {
    * than the worktree HEAD.
    */
   sessionBranches(worktreePath: string, includeConfiguredBase?: boolean): Promise<string[]>;
-  /** Commit IDs recorded in this worktree’s own HEAD reflog. */
-  worktreeRevisions?(worktreePath: string): Promise<Set<string>>;
+  /** The attached branch, with no inferred name when HEAD is detached. */
+  checkedOutBranch?(worktreePath: string): Promise<string | undefined>;
   /** Whether the worktree has uncommitted (or untracked) changes. */
   isDirty(worktreePath: string): Promise<boolean>;
   /** Uncommitted files or committed file changes since branching from the project base. */
@@ -1279,18 +1279,9 @@ export function createGitBranchService(opts: GitBranchServiceOptions): GitBranch
         return undefined;
       }
     },
-    async worktreeRevisions(worktreePath) {
-      const read = async (run: GitOutput) =>
-        new Set(
-          (await run(['-C', worktreePath, 'reflog', 'show', '--format=%H', 'HEAD']))
-            .trim()
-            .split('\n'),
-        );
-      try {
-        return await (opts.withGit ? opts.withGit(worktreePath, read) : read(git));
-      } catch {
-        return new Set();
-      }
+    checkedOutBranch(worktreePath) {
+      const read = (run: GitOutput) => attachedBranch(worktreePath, run);
+      return opts.withGit ? opts.withGit(worktreePath, read) : read(git);
     },
     async headRevision(worktreePath) {
       if (opts.withGit) {
