@@ -34,9 +34,11 @@ native_retire() (
         # running builds can drain. One request per hour bounds the cost to builds.
         if [[ -e $target || -e $record || -e $quarantine ]]; then
             local drain=$run_dir/admission-drain-requested
-            if [[ ! -f $drain || -L $drain || -z $(find "$drain" -maxdepth 0 -mmin -60 2>/dev/null) ]]; then
+            # A directory in its place is never written into or replaced.
+            if [[ ! -d $drain || -L $drain ]] &&
+               [[ ! -f $drain || -L $drain || -z $(find "$drain" -maxdepth 0 -mmin -60 2>/dev/null) ]]; then
                 temp=$(mktemp "$run_dir/.admission-drain.XXXXXX")
-                chmod 0644 "$temp"; mv -f "$temp" "$drain"
+                chmod 0644 "$temp"; mv -fT -- "$temp" "$drain"
             fi
         fi
         blocker builder-admission-busy; report deferred; exit 0

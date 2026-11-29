@@ -71,6 +71,7 @@ import type { DerivedImageReferences, DerivedImageSnapshot } from './derived-ima
  * `automation-scheduler.ts`) — a single self-rescheduling unref'd timer, an
  * overlap guard, and a disposer.
  */
+import { redactCheckoutOutput } from './session-repositories.js';
 import { statfs } from 'node:fs/promises';
 import { DockerError } from './docker.js';
 import { DEVCONTAINER_IMAGE_PREFIX } from './provisioner.js';
@@ -1028,11 +1029,11 @@ export function dockerGcDiagnostics(report: DockerGcReport) {
     imagesRemoved: report.imagesRemoved.length,
     lowDisk: report.lowDisk,
     errors: report.errors.length,
-    // The count alone left a failing step undiagnosable from outside. Docker
-    // and storage errors name resources and states, not secrets.
+    // The count alone left a failing step undiagnosable from outside. Pull and
+    // registry failures can quote URLs, so credentials and tokens are removed.
     errorDetails: report.errors.slice(0, 20).map((error) => ({
-      resource: error.resource.slice(0, 200),
-      message: error.message.slice(0, 500),
+      resource: redactCheckoutOutput(error.resource).slice(0, 200),
+      message: redactCheckoutOutput(error.message).slice(0, 500),
     })),
     freed: {
       estimatedImageBytes: report.estimatedImageBytes,

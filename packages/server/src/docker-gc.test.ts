@@ -1234,14 +1234,14 @@ describe('low-disk release retention and diagnostics', () => {
       containers: [],
       removeImage: (ref) =>
         ref === 'sha256:v1'
-          ? Promise.reject(new Error('conflict: image in use'))
+          ? Promise.reject(new Error('conflict: see https://u:ghp_secret@ghcr.io/x'))
           : Promise.resolve(),
       pruneBuildCache: () => Promise.resolve(1234),
     });
     const diagnostics = dockerGcDiagnostics(await runDockerGc(deps(docker)));
     expect(diagnostics.errors).toBe(1);
     expect(diagnostics.errorDetails).toEqual([
-      { resource: 'image sha256:v1', message: 'conflict: image in use' },
+      { resource: 'image sha256:v1', message: 'conflict: see https://[redacted]@ghcr.io/x' },
     ]);
     expect(diagnostics.freed).toMatchObject({ buildCacheBytes: 1234, volumesRemoved: 0 });
   });
