@@ -329,6 +329,45 @@ describe('durable session event statistics', () => {
     await expectCanonicalStats('a');
   });
 
+  // Per-row maintenance rewrote the same counter row once per deleted event, and
+  // each rewrite walked the versions before it: a 40,000-event session took
+  // about 28 s to delete while holding a pool connection. The counter must stay
+  // exact while the work per deletion stays constant.
+  it('maintains counters for a whole-session delete with a constant number of updates', async () => {
+    for (let id = 1; id <= 60; id += 1) await insertRaw(id, id % 3 === 0 ? 'b' : 'a');
+    await sql`insert into events (id, session_id, type, payload)
+      values (61, 'a', 'dev_servers_changed', '{"t":"dev_servers_changed"}'::jsonb)`.execute(
+      ctx.db,
+    );
+    const updates = await ctx.db.transaction().execute(async (tx) => {
+      const counted = async () =>
+        Number(
+          (
+            await sql<{ n: string }>`select n_tup_upd::text as n from pg_stat_xact_user_tables
+              where relname = 'session_event_stats'`.execute(tx)
+          ).rows[0]?.n ?? 0,
+        );
+      const before = await counted();
+      await tx.deleteFrom('events').where('session_id', '=', 'a').execute();
+      return (await counted()) - before;
+    });
+    expect(updates).toBeLessThanOrEqual(2);
+    await expectCanonicalStats('a');
+    await expectCanonicalStats('b');
+  });
+
+  it('keeps every counter exact when one statement deletes from several sessions', async () => {
+    for (let id = 1; id <= 12; id += 1) await insertRaw(id, id % 2 === 0 ? 'b' : 'a');
+    const before = await ctx.store.getSessionEventStats('b');
+    // Removes a's head (11) and an interior event of b, leaving b's head (12).
+    await ctx.db.deleteFrom('events').where('id', 'in', [4, 7, 9, 11]).execute();
+    await expectCanonicalStats('a');
+    await expectCanonicalStats('b');
+    const after = await ctx.store.getSessionEventStats('b');
+    expect(after?.lastEventSeq).toBe(before?.lastEventSeq);
+    expect(Number(after?.revision)).toBe(Number(before?.revision) + 1);
+  });
+
   it('tracks direct payload edits, session moves, and changed head identity/time', async () => {
     await insertRaw(10);
     const before = await ctx.store.getSessionEventStats('a');

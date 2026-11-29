@@ -2050,6 +2050,7 @@ const inboxDismissedSchema = z.object({
 const sessionDeletedSchema = z.object({
   sessionId: z.string().min(1),
   cleanup: z.enum(['pending', 'complete']).optional(),
+  deletion: z.enum(['pending', 'complete']).optional(),
 });
 export type SessionDeleted = z.infer<typeof sessionDeletedSchema>;
 
@@ -6179,12 +6180,11 @@ export class VerityClient {
     return sessionSeenSchema.parse(await res.json());
   }
 
-  /** Permanently delete a session: drops its history and removes its worktree on
-   * the server. Non-2xx (404 unknown, 409 busy) throws a {@link VerityApiError}
-   * carrying the server's status + message. `force` bypasses the busy guard after
-   * an explicit destructive confirmation. `wiki` keeps the conversation for the
-   * project's Wiki maintenance until it was read (the session was done, not
-   * worthless). Returns the deleted session id. */
+  /** Permanently delete a session: drops its history and removes its worktree.
+   * 202 (`deletion: 'pending'`) is success: the server finishes it itself. Non-2xx
+   * (404 unknown, 409 busy, 503 not yet accepted; retry-safe) throws a {@link
+   * VerityApiError}. `force` bypasses the busy guard after a destructive confirm;
+   * `wiki` keeps the conversation for the project's Wiki until read. Returns the id. */
   async deleteSession(
     id: string,
     opts: { force?: boolean; wiki?: boolean } = {},
