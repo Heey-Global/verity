@@ -39,6 +39,9 @@ try {
       docker: cancellableDocker,
       requiredBytes: 1024n,
       signal: controller.signal,
+      // The timeout starts before the worker container does, and this case only aborts
+      // once startContainer returns. A slow CI daemon start must not win that race.
+      timeoutMs: 120000,
     }),
     /abort/i,
   );
