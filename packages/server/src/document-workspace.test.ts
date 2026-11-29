@@ -381,8 +381,23 @@ it('distinguishes generated caches from unsafe entries while publishing regular 
       { path: 'unsafe-link', reason: 'unsupported' },
     ]),
   );
-  expect(a.warning).toContain('__pycache__');
+  expect(a.warning).toContain('unsafe-link');
+  expect(a.warning).not.toContain('__pycache__');
   expect((await a.publish()).changed).toEqual(['note.md']);
   expect(await readdir(documents)).toEqual(['note.md']);
   expect(await readFile(join(a.view, '__pycache__', 'module.pyc'), 'utf8')).toBe('generated');
+});
+
+it('raises no notice when a script run only left Python caches beside it', async () => {
+  const { documents, a } = await fixture();
+  await a.prepare();
+  await mkdir(join(a.view, 'mockups', '_src', '__pycache__'), { recursive: true });
+  await writeFile(join(a.view, 'mockups', '_src', '__pycache__', 'viz.cpython-313.pyc'), 'x');
+  await writeFile(join(a.view, 'note.md'), 'publish');
+  await a.prepare();
+  // Still excluded and reported to the file routes, just not as a session notice.
+  expect(a.excludedEntries).toEqual([{ path: 'mockups/_src/__pycache__', reason: 'generated' }]);
+  expect(a.warning).toBeUndefined();
+  expect((await a.publish()).changed).toEqual(['note.md']);
+  expect(await readdir(documents)).toEqual(['note.md']);
 });
