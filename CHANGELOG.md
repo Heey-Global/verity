@@ -6,6 +6,24 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.114.0](https://github.com/Heey-Global/verity/compare/v4.113.0...v4.114.0) (2026-11-29)
+
+
+### Features
+
+* **qa:** show what QA does in plain words, open its chat anytime, and keep QA beside the project on wide screens ([#3084](https://github.com/Heey-Global/verity/issues/3084)) ([59badf8](https://github.com/Heey-Global/verity/commit/59badf897afafa3b9ef971ec16c1b98c380ba487))
+
+
+### Bug Fixes
+
+* **server:** stop flagging Python caches in the Documents sync notice ([#3086](https://github.com/Heey-Global/verity/issues/3086)) ([f97b77f](https://github.com/Heey-Global/verity/commit/f97b77fc3899e6267c1edd2b111a3f848dec9904))
+* **storage:** let automatic reclamation free regenerable data under low disk ([#3095](https://github.com/Heey-Global/verity/issues/3095)) ([09b2165](https://github.com/Heey-Global/verity/commit/09b2165bec93eeac4f8d3f7ceff4c02e63827f28))
+
+
+### Performance Improvements
+
+* make session deletion fast and report admitted deletions as accepted ([#3099](https://github.com/Heey-Global/verity/issues/3099)) ([ebde5da](https://github.com/Heey-Global/verity/commit/ebde5da3842c644cc79a4f338219d2a1b83a8a42))
+
 ## [4.113.0](https://github.com/Heey-Global/verity/compare/v4.112.0...v4.113.0) (2026-11-29)
 
 
