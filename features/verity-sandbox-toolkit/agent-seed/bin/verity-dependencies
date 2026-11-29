@@ -23,7 +23,7 @@ import {
   copyFileSync,
   linkSync,
 } from 'node:fs';
-import { dirname, join, resolve, isAbsolute, relative } from 'node:path';
+import { dirname, join, resolve, isAbsolute, relative, matchesGlob } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
@@ -874,7 +874,31 @@ function packageRoot(repository, requested) {
   const hasManifest = (path) => existsSync(join(path, 'package.json'));
   const hasNpmLock = (path) =>
     ['package-lock.json', 'npm-shrinkwrap.json'].some((name) => existsSync(join(path, name)));
-  if (requested === undefined && hasManifest(repository)) return repository;
+  const workspaceRoot = (path) => {
+    let workspace;
+    for (let parent = path; parent !== repository;) {
+      parent = dirname(parent);
+      const workspaces = JSON.parse(read(join(parent, 'package.json')) ?? '{}').workspaces;
+      const patterns = Array.isArray(workspaces) ? workspaces : workspaces?.packages;
+      if (!Array.isArray(patterns)) continue;
+      const member = relative(parent, path);
+      if (
+        patterns.reduce((matched, pattern) => {
+          if (typeof pattern !== 'string') return matched;
+          const excluded = pattern.startsWith('!');
+          const glob = (excluded ? pattern.slice(1) : pattern)
+            .replace(/^\.\//u, '')
+            .replace(/\/+$/u, '');
+          return matchesGlob(member, glob) ? !excluded : matched;
+        }, false)
+      ) {
+        workspace = parent;
+        path = parent;
+      }
+    }
+    return workspace;
+  };
+
   const candidates = [];
   if (requested !== undefined) {
     const path = resolve(repository, requested);
@@ -890,11 +914,13 @@ function packageRoot(repository, requested) {
       if (hasManifest(path)) candidates.unshift(path);
     }
     if (candidates.length) {
-      const workspace = candidates.find(
-        (path) => JSON.parse(read(join(path, 'package.json'))).workspaces,
-      );
-      return packageRoot(repository, relative(repository, workspace ?? candidates.at(-1)));
+      const closest = candidates.at(-1);
+      const owner = workspaceRoot(closest);
+      if (owner || hasNpmLock(closest) || !hasManifest(repository)) {
+        return packageRoot(repository, relative(repository, owner ?? closest));
+      }
     }
+    if (hasManifest(repository)) return repository;
     candidates.push(
       ...[
         ...new Set(
@@ -921,22 +947,23 @@ function packageRoot(repository, requested) {
     git('-C', path, 'rev-parse', '--show-toplevel') !== repository
   )
     throw new Error('--package must name a package directory in this worktree.');
-  for (let parent = path; parent !== repository;) {
-    parent = dirname(parent);
-    if (JSON.parse(read(join(parent, 'package.json')) ?? '{}').workspaces)
-      throw new Error(
-        'Use the enclosing npm workspace with --package ' +
-          JSON.stringify(relative(repository, parent) || '.') +
-          '.',
-      );
-  }
+  const owner = workspaceRoot(path);
+  if (owner)
+    throw new Error(
+      'Use the enclosing npm workspace with --package ' +
+        JSON.stringify(relative(repository, owner) || '.') +
+        '.',
+    );
   if (path !== repository && manager(path) === 'npm') {
     const label = JSON.stringify(relative(repository, path));
     if (!hasNpmLock(path)) throw new Error('Missing npm lockfile in ' + label + '.');
+    const staged = new Set(inputFiles(path));
     for (const name of ['package.json', 'package-lock.json', 'npm-shrinkwrap.json', '.npmrc']) {
       const stat = lstatSync(join(path, name), { throwIfNoEntry: false });
       if (stat && !stat.isFile())
         throw new Error(name + ' must be a regular file in ' + label + '.');
+      if (stat && !staged.has(name))
+        throw new Error(name + ' in ' + label + ' is ignored by Git and cannot be staged.');
     }
   }
   return path;
@@ -1085,20 +1112,21 @@ async function main(action, repository, root) {
         );
     }
     const gitDir = git('rev-parse', '--absolute-git-dir');
+    const activationScope = relative(repository, root);
     capacity = await lock(join(cacheRoot, 'preparation.lock'));
     const checkRecovery = (replacements, footprint) =>
       recoveryBudget(
         gitDir,
         replacements,
         ownTrees(root).filter((tree) => {
-          const record = activationRecord(gitDir, root, tree);
+          const record = activationRecord(gitDir, root, tree, activationScope);
           return record === undefined || !unchangedSince(tree, record, true);
         }),
         footprint,
       );
     const preserve = (directory = modules) => {
       if (!readlinkExists(directory)) return;
-      const record = activationRecord(gitDir, root, directory);
+      const record = activationRecord(gitDir, root, directory, activationScope);
       const unmodified = record !== undefined && unchangedSince(directory, record, true);
       const recovery = join(gitDir, 'verity-dependencies-preserved', randomUUID());
       mkdirSync(dirname(recovery), { recursive: true });
@@ -1208,14 +1236,21 @@ async function main(action, repository, root) {
         for (const { copy, destination } of workspaceCopies) renameSync(copy, destination);
         renameSync(candidate, modules);
         if (!ready()) throw new Error('Activated dependencies failed completeness validation.');
-        await recordActivation(gitDir, root, placed, recorded, {
-          ...admission,
-          requiredBytes: footprint.bytes,
-          requiredInodes: footprint.inodes,
-          copiedFiles: copied.files,
-          copiedBytes: copied.bytes,
-          sharingEnabled: share,
-        }).catch((error) => {
+        await recordActivation(
+          gitDir,
+          root,
+          placed,
+          recorded,
+          {
+            ...admission,
+            requiredBytes: footprint.bytes,
+            requiredInodes: footprint.inodes,
+            copiedFiles: copied.files,
+            copiedBytes: copied.bytes,
+            sharingEnabled: share,
+          },
+          activationScope,
+        ).catch((error) => {
           // The record only lets a later change discard this copy; without it the
           // copy is preserved as before, so its failure never fails activation.
           console.warn(`Could not record the activated dependencies: ${error.message}`);

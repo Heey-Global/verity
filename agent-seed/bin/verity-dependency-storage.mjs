@@ -29,6 +29,10 @@ const INVENTORY_MILLISECONDS = 60_000;
 // local edits once its central identity was retired, so each change kept another
 // full copy of the dependencies in the worktree's Git directory.
 const ACTIVATION_RECORD = 'verity-dependencies-activation.json';
+function activationPath(gitDir, scope) {
+  const suffix = scope ? '.' + createHash('sha256').update(scope).digest('hex') : '';
+  return join(gitDir, ACTIVATION_RECORD + suffix);
+}
 function treeKey(stat) {
   return `${stat.dev}:${stat.ino}`;
 }
@@ -42,12 +46,12 @@ export function statusTime(gitDir) {
     rmSync(probe, { force: true });
   }
 }
-export async function recordActivation(gitDir, root, placed, trees, copyAdmission) {
+export async function recordActivation(gitDir, root, placed, trees, copyAdmission, scope) {
   if (placed === undefined) throw new Error('activation time is unknown');
   // Activation's own writes must have status change times strictly before the
   // record's; a timestamp granularity coarser than this only keeps copies.
   await delay(25);
-  const record = join(gitDir, ACTIVATION_RECORD);
+  const record = activationPath(gitDir, scope);
   const temporary = `${record}.${randomUUID()}`;
   try {
     // Stored as well: a later chmod or chown of the record moves its own status
@@ -76,9 +80,9 @@ export async function recordActivation(gitDir, root, placed, trees, copyAdmissio
 }
 /** The recorded identity and time of `directory`'s activation, if it is the very
  *  tree that was activated; undefined for unknown, unreadable or replaced trees. */
-export function activationRecord(gitDir, root, directory) {
+export function activationRecord(gitDir, root, directory, scope) {
   try {
-    const path = join(gitDir, ACTIVATION_RECORD);
+    const path = activationPath(gitDir, scope);
     const marker = lstatSync(path, { bigint: true });
     const content = JSON.parse(readFileSync(path, 'utf8'));
     const entry = content?.version === 2 ? content.trees?.[relative(root, directory)] : undefined;

@@ -117,6 +117,18 @@ describe('shared dependency reuse', () => {
     symlinkSync(f.root, join(f.worktree, 'outside'));
     expect(f.run('status', {}, '--package', 'outside').status).toBe(1);
 
+    writeFileSync(
+      join(f.worktree, 'package.json'),
+      JSON.stringify({ name: 'root', workspaces: ['a*', '!app'] }),
+    );
+    expect(f.run('status', {}, '--package', 'app').status).toBe(0);
+    expect(f.run('status', {}, '--package', 'another').stderr).toContain(
+      'Use the enclosing npm workspace with --package "."',
+    );
+    writeFileSync(join(f.worktree, '.gitignore'), '/app/package-lock.json\n');
+    expect(f.run('install', {}, '--package', 'app').stderr).toContain('ignored by Git');
+    rmSync(join(f.worktree, '.gitignore'));
+
     rmSync(join(app, 'package-lock.json'));
     expect(f.run('install', {}, '--package', 'app').stderr).toContain(
       'Missing npm lockfile in "app"',
