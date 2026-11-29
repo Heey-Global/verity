@@ -314,9 +314,14 @@ it('names the reader that caused a GitHub call', async () => {
     );
     await withGitHubReader('qa-monitoring', async () => (await tracked(url)).text());
     await (await tracked(url)).text();
+    // QA analysis reading a status through the viewer's path stays QA analysis.
+    await withGitHubReader('qa-analysis', () =>
+      withGitHubReader('viewer', async () => (await tracked(url)).text()),
+    );
     expect(observed.map((call) => call.cause)).toEqual([
       'github:repository-status:qa-monitoring',
       'github:repository-status',
+      'github:repository-status:qa-analysis',
     ]);
   } finally {
     observer.setActive(false);

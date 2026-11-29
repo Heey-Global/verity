@@ -36,20 +36,14 @@ export type GitHubCallerCategory = (typeof GITHUB_CALLER_CATEGORIES)[number];
  * monitoring, the project's pull request list, the session sweep and viewers
  * alike, so without the reader a report cannot say which of them spends it.
  */
-export const GITHUB_READERS = [
-  'qa-monitoring',
-  'qa-analysis',
-  'project-pulls',
-  'session-sweep',
-  'viewer',
-] as const;
-export type GitHubReader = (typeof GITHUB_READERS)[number];
+type GitHubReader = 'qa-monitoring' | 'qa-analysis' | 'project-pulls' | 'session-sweep' | 'viewer';
 
 const readers = new AsyncLocalStorage<GitHubReader>();
 
-/** Runs `fn` with `reader` named on every GitHub call it causes. */
+/** Runs `fn` with `reader` named on every GitHub call it causes. An enclosing
+ * reader keeps the name: QA analysis asking for a status is still QA analysis. */
 export function withGitHubReader<T>(reader: GitHubReader, fn: () => T): T {
-  return readers.run(reader, fn);
+  return readers.run(readers.getStore() ?? reader, fn);
 }
 
 /** Background readers pause below this share of the remaining primary quota. */

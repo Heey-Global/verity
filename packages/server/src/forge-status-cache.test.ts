@@ -309,7 +309,6 @@ describe('settled heads', () => {
   // largest consumer of the GitHub quota.
   it('keeps finished CI on a head that has not moved for ten minutes', async () => {
     expect(await monitoringReads(finished)).toBe(2);
-    expect(await monitoringReads({ ...finished, pipeline: 'failure' })).toBe(2);
     expect(await monitoringReads(finished, undefined, { hint: false })).toBe(10);
   });
 
@@ -321,5 +320,27 @@ describe('settled heads', () => {
     const unchecked = { ...finished.checks, completed: 0, total: 0, successful: 0 };
     expect(await monitoringReads({ ...finished, checks: unchecked })).toBe(10);
     expect(await monitoringReads(finished, undefined, { background: false })).toBe(10);
+  });
+
+  // A re-run on the same head is the usual next step after a failure, and
+  // GitHub answers `mergeable: null` while it still computes it after a push.
+  it('keeps the usual cadence for a failure or unknown mergeability', async () => {
+    expect(await monitoringReads({ ...finished, pipeline: 'failure' })).toBe(10);
+    expect(await monitoringReads({ ...finished, mergeable: null })).toBe(10);
+  });
+
+  // A viewer may have refreshed the old head moments before the push.
+  it('reads at once when the listed head differs from a fresh observation', async () => {
+    let now = 0;
+    const cache = createForgeStatusCache(() => now);
+    let head = 'aaa';
+    const load = vi.fn(async () => ({ ...finished, headSha: head }));
+    await cache.read(id, 'feature', load);
+    head = 'bbb';
+    now = 10_000;
+    expect(
+      (await cache.read(id, 'feature', load, false, { background: true, headSha: 'bbb' }))?.headSha,
+    ).toBe('bbb');
+    expect(load).toHaveBeenCalledTimes(2);
   });
 });

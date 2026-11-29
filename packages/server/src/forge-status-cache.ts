@@ -17,14 +17,15 @@ interface Entry {
 export interface ForgeStatusReadOptions {
   background?: boolean;
   /** The head commit the caller has just seen listed for this pull request. A
-   * background read whose observation has this head and finished CI keeps it
-   * for {@link SETTLED_HEAD_MS}: a push changes the head, and finished CI on an
-   * unchanged head rarely changes again. */
+   * background read whose observation has another head reads again; one whose
+   * observation has this head, passing CI and known mergeability keeps it for
+   * {@link SETTLED_HEAD_MS}. A failure is left at the usual cadence, since a
+   * re-run on the same head is the common next step there. */
   headSha?: string;
 }
 
 /** How long a background read keeps finished CI on a head that has not moved. */
-export const SETTLED_HEAD_MS = 600_000;
+const SETTLED_HEAD_MS = 600_000;
 
 /**
  * How long an observation answers reads before the forge is asked again.
@@ -47,15 +48,16 @@ function freshFor(entry: Entry, background: boolean, headSha?: string): number {
   // QA monitoring lists every open pull request with its head every two minutes
   // and used to re-read the status of each one, which at about four GitHub
   // calls per read made it the largest consumer of the quota.
-  if (
-    background &&
-    headSha !== undefined &&
-    value.headSha === headSha &&
-    (value.pipeline === 'success' || value.pipeline === 'failure') &&
-    value.checks.total > 0 &&
-    value.checks.pending === 0
-  )
-    return SETTLED_HEAD_MS;
+  if (background && headSha !== undefined) {
+    if (value.headSha !== undefined && value.headSha !== headSha) return 0;
+    if (
+      value.pipeline === 'success' &&
+      value.checks.total > 0 &&
+      value.checks.pending === 0 &&
+      typeof value.mergeable === 'boolean'
+    )
+      return SETTLED_HEAD_MS;
+  }
   if (value.pipeline === 'running' || value.pipeline === 'pending' || value.checks.total === 0)
     return background ? 30_000 : 15_000;
   return background ? 120_000 : 30_000;
