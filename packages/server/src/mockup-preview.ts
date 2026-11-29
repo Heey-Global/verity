@@ -66,7 +66,9 @@ const DOCUMENT_TAGS = new Set(['html', 'head', 'body', 'meta', 'title']);
 const allowedTags = new Set(options.allowedTags || []);
 const DATA_URL = /^\s*data:/iu;
 /** A CSS resource the preview's policy refuses: `url()` that is not data, or `@import`. */
-const EXTERNAL_CSS = /url\(\s*(?!['"]?\s*data:)|@import\b/iu;
+// The lookahead sits right after `url(`, so no backtracking of the leading
+// space can make a quoted data URL look external.
+const EXTERNAL_CSS = /url\((?!\s*['"]?\s*data:)|@import\b/iu;
 
 /**
  * Renders the sanitized preview and lists what the sanitizer or the resource
@@ -98,9 +100,10 @@ function renderMockupPreview(html: string): { preview: string; losses: string[] 
       }
       if (tag === 'img' && attribs.src !== undefined && !DATA_URL.test(attribs.src))
         losses.add('<img> with a src that is not a data: URL');
-      // The sanitizer turns every other input into an empty span.
+      // The sanitizer turns every other input into an empty span; a hidden one
+      // showed nothing anyway.
       const type = (attribs.type ?? 'text').trim().toLowerCase();
-      if (tag === 'input' && type !== 'checkbox' && type !== 'radio')
+      if (tag === 'input' && type !== 'checkbox' && type !== 'radio' && type !== 'hidden')
         losses.add(`<input type="${type.slice(0, 40)}">`);
       if (attribs.style !== undefined && EXTERNAL_CSS.test(attribs.style))
         losses.add('CSS url() or @import that is not a data: URL');

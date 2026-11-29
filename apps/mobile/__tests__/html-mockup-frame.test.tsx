@@ -37,6 +37,8 @@ const sheet = {
   onClose: jest.fn(),
 };
 
+beforeEach(() => jest.clearAllMocks());
+
 /** Lay out every measured view at the given size, as the native side would. */
 function layOut(view: ReturnType<typeof render>, width: number, height: number) {
   for (const node of view.UNSAFE_getAllByType(View)) {

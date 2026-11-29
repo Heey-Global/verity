@@ -105,6 +105,8 @@ it('accepts embedded graphics, inline styles and local controls', () => {
       <style>.hero { background: url("data:image/png;base64,AA==") }</style></head><body>
       <img src="data:image/svg+xml;base64,PHN2Zy8+" alt="Icon">
       <div style="background: url(data:image/png;base64,AA==)"></div>
+      <div style="background: url( 'data:image/png;base64,AA==' )"></div>
+      <input type="hidden" name="plan" value="pro">
       <details><summary>More</summary><label><input type="checkbox" checked>On</label></details>
       </body></html>`),
   ).toEqual([]);
