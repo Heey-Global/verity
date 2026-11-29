@@ -49,7 +49,8 @@ export function createPreviewShareChanges(store: ShareStore) {
     /** PIN lockout reported by the Uplink. */
     async lockPin(shareId: string): Promise<void> {
       await store.lockPublicPreviewSharePin(shareId);
-      const share = await store.getPublicPreviewShare(shareId);
+      // The lockout is recorded; a failed lookup only costs the announcement.
+      const share = await store.getPublicPreviewShare(shareId).catch(() => undefined);
       if (share) announce(share.projectId);
     },
   };

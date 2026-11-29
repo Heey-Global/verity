@@ -281,7 +281,7 @@ export function registerIntegrationRoutes(
     // an unchanged list answers 304 without a body.
     instance.get(
       '/internal/integrations/matrix/bindings',
-      { preHandler: workerOnly, ...conditionalJsonRoute },
+      { ...conditionalJsonRoute, preHandler: workerOnly },
       async (request) => {
         const { accountId } = z.object({ accountId: identifier }).strict().parse(request.query);
         return {

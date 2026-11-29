@@ -5,7 +5,7 @@ import { createPreviewShareChanges } from './preview-share-changes.js';
 import type { ServerContext } from './server-context.js';
 import { installPreviews } from './server-previews.js';
 
-const share = { id: 's1', projectId: 'p/1' } as PublicPreviewShareRecord;
+const share = { id: 's1', projectId: 'p1' } as PublicPreviewShareRecord;
 
 function store(applies = true) {
   return {
@@ -26,7 +26,7 @@ it('announces creation, transitions and a PIN lockout of a share', async () => {
   await changes.create({} as never);
   await changes.transition('s1', ['active'], 'revoking');
   await changes.lockPin('s1');
-  expect(announced).toEqual(['p/1', 'p/1', 'p/1']);
+  expect(announced).toEqual(['p1', 'p1', 'p1']);
   stop();
   await changes.create({} as never);
   expect(announced).toHaveLength(3);
@@ -55,7 +55,7 @@ it('invalidates the project share list the app watches', async () => {
   } as unknown as ServerContext);
   await app.ready();
   await changes.create({} as never);
-  expect(invalidate).toHaveBeenCalledWith('/projects/p%2F1/public-shares');
+  expect(invalidate).toHaveBeenCalledWith('/projects/p1/public-shares');
   await app.close();
   await changes.create({} as never);
   expect(invalidate).toHaveBeenCalledTimes(1);

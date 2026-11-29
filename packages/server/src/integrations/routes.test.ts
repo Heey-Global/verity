@@ -875,6 +875,9 @@ it('answers an unchanged bindings read with 304 and a changed one in full', asyn
   const unchanged = await read(String(etag));
   expect(unchanged.statusCode).toBe(304);
   expect(unchanged.body).toBe('');
+  // A known tag must not stand in for the worker credential.
+  const anonymous = await app.inject({ method: 'GET', url, headers: { 'if-none-match': etag } });
+  expect(anonymous.statusCode).toBe(401);
   expect((await discover('!second:example.test')).statusCode).toBe(200);
   const changed = await read(String(etag));
   expect(changed.statusCode).toBe(200);
