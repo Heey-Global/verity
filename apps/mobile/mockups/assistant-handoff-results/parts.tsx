@@ -2,15 +2,8 @@ import type { ReactNode } from 'react';
 import { View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
-import {
-  CaptureField,
-  Card,
-  CardHead,
-  Sheet,
-  SheetHeaderButton,
-  StatusTag,
-  Text,
-} from '../../components/ui';
+import { Composer } from '../../components/composer/Composer';
+import { Card, CardHead, Sheet, SheetHeaderButton, StatusTag, Text } from '../../components/ui';
 import { VerityMark } from '../../components/VerityMark';
 
 const ignore = () => undefined;
@@ -46,15 +39,17 @@ export function VeritySheet({ children }: { children: ReactNode }) {
         onClose={ignore}
         anchorEnd
         footer={
-          <CaptureField
+          <Composer
+            flush
             value=""
             onChangeText={ignore}
             placeholder="Ask or tell Verity anything"
-            listening={false}
+            voiceState="idle"
             onMic={ignore}
             onSend={ignore}
-            sendDisabled
+            canSend={false}
             accessibilityLabel="Message to Verity"
+            sendAccessibilityLabel="Send to Verity"
           />
         }
       >

@@ -42,15 +42,17 @@ function reactNativeBindings(source: string): string {
 }
 
 describe('keyboard handling', () => {
-  it('opens the attachment menu through the post-dismissal anchor measurement', () => {
-    const session = readFileSync(join(MOBILE_ROOT, 'app', 'session', '[id].tsx'), 'utf8');
-    const bindings = [...session.matchAll(/const\s+(\w+)\s*=\s*useAttachmentMenuAnchor\(/g)];
-    expect(bindings.map((binding) => binding[1])).toContain('openAttachMenu');
+  it.each([
+    ['the composer', ['components', 'composer', 'Composer.tsx'], 'openAttachMenu'],
+    ['the session screen', ['app', 'session', '[id].tsx'], 'measureActions'],
+  ] as const)('opens every anchored menu in %s after keyboard dismissal', (_label, path, known) => {
+    const source = readFileSync(join(MOBILE_ROOT, ...path), 'utf8');
+    const bindings = [...source.matchAll(/const\s+(\w+)\s*=\s*useAttachmentMenuAnchor\(/g)];
+    expect(bindings.map((binding) => binding[1])).toContain(known);
     // Measuring inline on press silently restores the pre-dismissal menu anchor —
-    // for every anchored menu (composer attachments, the message "…" menu), not
-    // just the first one declared.
-    for (const binding of bindings) expect(session).toContain(`onPress={${binding[1]}}`);
-    expect(session).not.toContain('.measureInWindow(');
+    // for every anchored menu in the file, not just the first one declared.
+    for (const binding of bindings) expect(source).toContain(`onPress={${binding[1]}}`);
+    expect(source).not.toContain('.measureInWindow(');
   });
 
   it('gates session keyboard padding on reconciled native visibility', () => {
