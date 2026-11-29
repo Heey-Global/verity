@@ -12,8 +12,13 @@ const mockGetDocument = jest.fn(
     '<details><summary>Plans</summary></details>',
 );
 
+const mockEndpointListeners: (() => void)[] = [];
 jest.mock('../lib/client', () => ({
   createVerityClient: () => ({ getMockupPreviewDocument: mockGetDocument }),
+  subscribeVerityBaseUrl: (listener: () => void) => {
+    mockEndpointListeners.push(listener);
+    return () => undefined;
+  },
 }));
 jest.mock('react-native-webview', () => ({
   __esModule: true,
@@ -80,6 +85,19 @@ describe('kept previews', () => {
     expect(screen.getByLabelText('Kept mockup')).toBeOnTheScreen();
     expect(screen.queryByText('Loading mockup…')).toBeNull();
     expect(mockGetDocument).toHaveBeenCalledTimes(1);
+  });
+
+  it('loads a kept preview again after the server endpoint changes', async () => {
+    const first = render(<HtmlMockupPreview sessionId="s1" attachment="moved" name="Moved" />);
+    await screen.findByLabelText('Moved mockup');
+    first.unmount();
+    // Unpairing or switching servers: what was authorized there is not here.
+    for (const listener of mockEndpointListeners) listener();
+
+    render(<HtmlMockupPreview sessionId="s1" attachment="moved" name="Moved" />);
+    expect(screen.getByText('Loading mockup…')).toBeOnTheScreen();
+    await screen.findByLabelText('Moved mockup');
+    expect(mockGetDocument).toHaveBeenCalledTimes(2);
   });
 
   it('keeps previews per session, as each session authorizes its own', async () => {

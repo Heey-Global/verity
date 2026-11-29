@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
-import { createVerityClient } from '../../lib/client';
+import { createVerityClient, subscribeVerityBaseUrl } from '../../lib/client';
 import { Text } from '../ui';
 
 type PreviewDocument = { attachment: string; sessionId: string; html: string | null };
@@ -24,7 +24,17 @@ function cachedPreview(key: string): string | undefined {
   return html;
 }
 
+// A kept preview skips the server's per-session check, so it must not outlive the
+// endpoint and pairing it was loaded through: switching servers or unpairing
+// changes the endpoint and empties the cache. Subscribed on first use, so merely
+// importing the review costs nothing.
+let watchingEndpoint = false;
+
 function rememberPreview(key: string, html: string): void {
+  if (!watchingEndpoint) {
+    watchingEndpoint = true;
+    subscribeVerityBaseUrl(clearMockupPreviewCache);
+  }
   if (html.length > PREVIEW_CACHE_LIMIT) return;
   const before = previews.get(key);
   if (before !== undefined) previewLength -= before.length;
@@ -38,7 +48,7 @@ function rememberPreview(key: string, html: string): void {
   }
 }
 
-/** Test seam: forget every kept preview. */
+/** Forget every kept preview. */
 export function clearMockupPreviewCache(): void {
   previews.clear();
   previewLength = 0;
