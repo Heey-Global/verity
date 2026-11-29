@@ -16,6 +16,8 @@ export interface KnowledgePane {
   openQA?: (projectId: string) => void;
   /** The project whose QA is open there, if any. */
   qaProjectId?: string | null;
+  /** Closes that QA, leaving a file open there alone. */
+  closeQA?: () => void;
 }
 
 export const KnowledgePaneContext = createContext<KnowledgePane | null>(null);

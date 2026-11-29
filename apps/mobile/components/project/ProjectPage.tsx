@@ -125,8 +125,13 @@ export function ProjectPage({
   );
   // The project's QA role; its sessions are marked and filterable in the work list.
   const qaSummary = detail?.project.qaSummary;
-  // A wide screen opens QA in the column beside the project, not over it.
+  // A wide screen opens QA in the column beside the project, not over it; another
+  // project's page leaves that project's QA.
   const pane = useKnowledgePane();
+  const otherQA = !!pane?.qaProjectId && pane.qaProjectId !== projectId;
+  useEffect(() => {
+    if (otherQA) pane?.closeQA?.();
+  }, [otherQA, pane]);
   const qa = useProjectQA(client, projectId, qaSummary !== undefined, qaSummary);
   const qaSessions = useMemo(
     () => new Set(qa.state?.repairSessions.map((row) => row.session_id) ?? []),

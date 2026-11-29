@@ -98,7 +98,16 @@ const projectQAStateSchema = z.object({
     ci: z.object({ readable: z.boolean(), failing: z.number() }),
   }),
   issues: z.array(qaIssueSchema),
-  activity: z.array(qaActivitySchema).default([]),
+  // A step of a kind this app does not know yet is left out, not the whole page.
+  activity: z
+    .array(z.unknown())
+    .default([])
+    .transform((steps) =>
+      steps.flatMap((step) => {
+        const parsed = qaActivitySchema.safeParse(step);
+        return parsed.success ? [parsed.data] : [];
+      }),
+    ),
   repairSessions: z.array(z.object({ session_id: z.string(), issue_id: z.string().nullable() })),
 });
 export type ProjectQAState = z.infer<typeof projectQAStateSchema>;

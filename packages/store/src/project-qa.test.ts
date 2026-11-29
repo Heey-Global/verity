@@ -1,6 +1,7 @@
 import { sql } from 'kysely';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { QA_EMERGENCY_BRAKE_STARTS } from './project-qa.js';
+import { listQAActivity, qaEvidenceTitle, recordQAActivity } from './qa-activity.js';
 import { createTestDb, truncateAll, type TestDb } from './testing.js';
 
 let ctx: TestDb;
@@ -254,6 +255,37 @@ describe('QA activity and summary', () => {
       ['decided', 'workflow:ci', null, 'defer'],
     ]);
     expect(steps.every((step) => step.kind === 'repair_started' || step.issueId)).toBe(true);
+  });
+});
+
+describe('QA activity edge cases', () => {
+  it('never reports a superseded revision as fixed', async () => {
+    const old = await repairs().observe('a', 'pr:9', 'r1', '{}');
+    await repairs().supersede('a', 'pr:9', 'r2');
+    await repairs().resolve(old.id, 'r1');
+    expect((await repairs().activity('a')).map((step) => step.kind)).toEqual(['failed']);
+  });
+
+  it('keeps steps recorded at the same moment newest first', async () => {
+    await ctx.db.transaction().execute(async (trx) => {
+      for (let n = 0; n < 12; n++)
+        await recordQAActivity(trx, {
+          projectId: 'a',
+          kind: 'failed',
+          resource: `pr:${String(n)}`,
+        });
+    });
+    expect((await listQAActivity(ctx.db, 'a')).map((step) => step.resource)).toEqual(
+      Array.from({ length: 12 }, (_, n) => `pr:${String(11 - n)}`),
+    );
+  });
+
+  it('reads titles from pull request and workflow evidence, untrusted and bounded', () => {
+    expect(qaEvidenceTitle('{"status":{"title":"  Pin\\n Node 24 "}}')).toBe('Pin Node 24');
+    expect(qaEvidenceTitle('{"name":"CI"}')).toBe('CI');
+    expect(qaEvidenceTitle(JSON.stringify({ name: 'x'.repeat(500) }))?.length).toBe(200);
+    expect(qaEvidenceTitle('not json')).toBeNull();
+    expect(qaEvidenceTitle(null)).toBeNull();
   });
 });
 

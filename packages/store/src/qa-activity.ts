@@ -51,7 +51,7 @@ export async function listQAActivity(
       issue_id: string | null;
       session_id: string | null;
       detail: string | null;
-    }>`select id::text as id, at, kind, resource, issue_id, session_id, detail from qa_activity where project_id = ${projectId} order by at desc, id desc limit ${Math.max(1, Math.min(200, limit))}`.execute(
+    }>`select id::text as id, at, kind, resource, issue_id, session_id, detail from qa_activity where project_id = ${projectId} order by qa_activity.at desc, qa_activity.id desc limit ${Math.max(1, Math.min(200, limit))}`.execute(
       db,
     )
   ).rows;

@@ -235,9 +235,14 @@ it('opens the QA chat before QA ever reviewed the project, once, for members who
       403,
     );
     permitted = true;
-    const first = await server.inject({ method: 'POST', url: '/projects/a/qa/chat' });
+    // Two opens at once share one new session.
+    const [first, second] = await Promise.all([
+      server.inject({ method: 'POST', url: '/projects/a/qa/chat' }),
+      server.inject({ method: 'POST', url: '/projects/a/qa/chat' }),
+    ]);
     expect(first.statusCode).toBe(200);
     const { sessionId } = first.json<{ sessionId: string }>();
+    expect(second.json()).toEqual({ sessionId });
     expect((await ctx.store.repairs.projectQA.role('a'))?.session_id).toBe(sessionId);
     // The same session every time; no second one is created.
     expect((await server.inject({ method: 'POST', url: '/projects/a/qa/chat' })).json()).toEqual({

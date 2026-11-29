@@ -164,14 +164,17 @@ async function publicActivity(
   projectId: string,
   incidents: RepairIncident[],
 ): Promise<PublicQAActivity[]> {
-  const names = new Map<string, string | null>();
+  // A session that no longer exists is left out; one without a name stays its session.
+  const sessions = new Map<string, { name: string | null } | null>();
   const result: PublicQAActivity[] = [];
   for (const entry of await store.repairs.activity(projectId, 40)) {
-    let sessionName: string | null = null;
+    let session: { name: string | null } | null = null;
     if (entry.sessionId) {
-      if (!names.has(entry.sessionId))
-        names.set(entry.sessionId, (await store.getSession(entry.sessionId))?.name ?? null);
-      sessionName = names.get(entry.sessionId) ?? null;
+      if (!sessions.has(entry.sessionId)) {
+        const found = await store.getSession(entry.sessionId);
+        sessions.set(entry.sessionId, found ? { name: found.name ?? null } : null);
+      }
+      session = sessions.get(entry.sessionId) ?? null;
     }
     result.push({
       id: entry.id,
@@ -180,8 +183,8 @@ async function publicActivity(
       key: entry.resource,
       title: qaEvidenceTitle(incidents.find((i) => i.resource === entry.resource)?.evidence),
       issueId: entry.issueId,
-      sessionId: sessionName === null ? null : entry.sessionId,
-      sessionName,
+      sessionId: session ? entry.sessionId : null,
+      sessionName: session?.name ?? null,
       detail: entry.detail,
     });
   }
@@ -197,6 +200,22 @@ export function registerProjectQAChatRoute(
   store: EventStore,
   ensureSession: (projectId: string, sessionId: string) => Promise<void>,
 ): void {
+  // One creation per project at a time, so concurrent opens share one session.
+  const opening = new Map<string, Promise<string | null>>();
+  const open = (projectId: string) => {
+    let pending = opening.get(projectId);
+    if (!pending) {
+      pending = (async () => {
+        const role = await store.repairs.projectQA.ensureRole(projectId);
+        if (role.session_id) return role.session_id;
+        const candidate = randomUUID();
+        await ensureSession(projectId, candidate);
+        return store.repairs.projectQA.attachSession(projectId, candidate);
+      })().finally(() => opening.delete(projectId));
+      opening.set(projectId, pending);
+    }
+    return pending;
+  };
   app.post('/projects/:id/qa/chat', async (request, reply) => {
     const { id } = z.object({ id: z.string().min(1) }).parse(request.params);
     const userId = request.localUserId;
@@ -213,11 +232,7 @@ export function registerProjectQAChatRoute(
     const mandate = await store.repairs.mandate(id);
     if (!mandate || mandate.mode === 'off')
       return reply.code(409).send({ error: 'QA is switched off for this project' });
-    const role = await store.repairs.projectQA.ensureRole(id);
-    if (role.session_id) return { sessionId: role.session_id };
-    const candidate = randomUUID();
-    await ensureSession(id, candidate);
-    const sessionId = await store.repairs.projectQA.attachSession(id, candidate);
+    const sessionId = await open(id);
     if (!sessionId) return reply.code(409).send({ error: 'QA chat is not available yet' });
     return { sessionId };
   });

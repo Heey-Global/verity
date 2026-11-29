@@ -273,21 +273,31 @@ export class RepairSupervisionStore {
     revision: string,
     evidence: string,
   ): Promise<RepairIncident> {
-    const before = (
-      await sql<{
-        state: RepairIncident['state'];
-      }>`select state from repair_incidents where project_id = ${projectId} and resource = ${resource} and revision = ${revision}`.execute(
-        this.db,
-      )
-    ).rows[0];
-    const result =
-      await sql<RepairIncident>`insert into repair_incidents (id, project_id, resource, revision, evidence) values (${randomUUID()}, ${projectId}, ${resource}, ${revision}, ${evidence}) on conflict (project_id, resource, revision) do update set evidence = excluded.evidence, state = case when repair_incidents.state in ('resolved', 'superseded') then 'open' else repair_incidents.state end returning *`.execute(
-        this.db,
-      );
-    const incident = result.rows[0]!;
+    // New, or back on the same revision after it was resolved or superseded; the row
+    // lock and the upsert run together, so concurrent observations record it once.
+    const { incident, fresh } = await this.db.transaction().execute(async (trx) => {
+      const before = (
+        await sql<{
+          state: RepairIncident['state'];
+        }>`select state from repair_incidents where project_id = ${projectId} and resource = ${resource} and revision = ${revision} for update`.execute(
+          trx,
+        )
+      ).rows[0];
+      const row = (
+        await sql<
+          RepairIncident & { inserted: boolean }
+        >`insert into repair_incidents (id, project_id, resource, revision, evidence) values (${randomUUID()}, ${projectId}, ${resource}, ${revision}, ${evidence}) on conflict (project_id, resource, revision) do update set evidence = excluded.evidence, state = case when repair_incidents.state in ('resolved', 'superseded') then 'open' else repair_incidents.state end returning *, (xmax = 0) as inserted`.execute(
+          trx,
+        )
+      ).rows[0]!;
+      const { inserted, ...incident } = row;
+      return {
+        incident,
+        fresh: inserted || before?.state === 'resolved' || before?.state === 'superseded',
+      };
+    });
     await this.projectQA.file(projectId, incident.id, resource, revision);
-    // A new failure, or one that came back on the same revision.
-    if (!before || before.state === 'resolved' || before.state === 'superseded') {
+    if (fresh) {
       const filed = (
         await sql<{
           issue_id: string | null;
@@ -659,14 +669,6 @@ export class RepairSupervisionStore {
           trx,
         )
       ).rows[0];
-      if (before && before.state !== 'resolved')
-        await recordQAActivity(trx, {
-          projectId: before.project_id,
-          kind: 'fixed',
-          resource: before.resource,
-          issueId: before.issue_id,
-          sessionId: before.origin,
-        });
       const row = (
         await sql<{
           project_id: string;
@@ -675,14 +677,27 @@ export class RepairSupervisionStore {
           trx,
         )
       ).rows[0];
+      let changed = row !== undefined;
       if (row)
         await sql`update repair_resource_budgets set used=0,cycle=cycle+1 where project_id=${row.project_id} and resource=${row.resource}`.execute(
           trx,
         );
       else
-        await sql`update repair_incidents set state='resolved',updated_at=now() where id=${id} and revision=${revision} and owner_session_id is null`.execute(
-          trx,
-        );
+        changed =
+          (
+            await sql`update repair_incidents set state='resolved',updated_at=now() where id=${id} and revision=${revision} and owner_session_id is null returning id`.execute(
+              trx,
+            )
+          ).rows.length > 0;
+      // Only a failure that was still open turned green; a superseded revision did not.
+      if (changed && before && !['resolved', 'superseded'].includes(before.state))
+        await recordQAActivity(trx, {
+          projectId: before.project_id,
+          kind: 'fixed',
+          resource: before.resource,
+          issueId: before.issue_id,
+          sessionId: before.origin,
+        });
     });
   }
   /** A verified failure with no rounds left stops here instead of waiting forever. */

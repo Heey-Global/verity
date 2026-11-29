@@ -285,22 +285,24 @@ export class ProjectQAStore {
     reason: QAIssueReason,
     detail: string,
   ): Promise<boolean> {
-    const stopped = (
-      await sql<{
-        key: string;
-      }>`update qa_issues set state = 'needs_you', reason = ${reason}, detail = ${detail.slice(0, 2000)}, notified_at = null, updated_at = now() where project_id = ${projectId} and id = ${issueId} and state = 'open' returning key`.execute(
-        this.db,
-      )
-    ).rows[0];
-    if (stopped)
-      await recordQAActivity(this.db, {
-        projectId,
-        kind: 'needs_you',
-        resource: stopped.key,
-        issueId,
-        detail: reason,
-      });
-    return stopped !== undefined;
+    return this.db.transaction().execute(async (trx) => {
+      const stopped = (
+        await sql<{
+          key: string;
+        }>`update qa_issues set state = 'needs_you', reason = ${reason}, detail = ${detail.slice(0, 2000)}, notified_at = null, updated_at = now() where project_id = ${projectId} and id = ${issueId} and state = 'open' returning key`.execute(
+          trx,
+        )
+      ).rows[0];
+      if (stopped)
+        await recordQAActivity(trx, {
+          projectId,
+          kind: 'needs_you',
+          resource: stopped.key,
+          issueId,
+          detail: reason,
+        });
+      return stopped !== undefined;
+    });
   }
 
   /** The user's answer to a stopped issue. */

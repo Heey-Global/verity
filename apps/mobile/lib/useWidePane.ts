@@ -53,6 +53,7 @@ export function useWidePane(selectedId: string | null, setSelectedId: (id: strin
           setQAProjectId(projectId);
         }),
       qaProjectId,
+      closeQA: () => setQAProjectId(null),
     }),
     [afterDiscard, qaProjectId],
   );
@@ -71,16 +72,20 @@ export function useWidePane(selectedId: string | null, setSelectedId: (id: strin
       }),
     [afterDiscard, close, setSelectedId],
   );
-  return {
-    pane,
-    knowledgeFile,
-    qaProjectId,
-    covered: knowledgeFile !== null || qaProjectId !== null,
-    close,
-    afterDiscard,
-    selectSession,
-    setDirty: (value: boolean) => {
-      dirty.current = value;
-    },
-  };
+  const setDirty = useCallback((value: boolean) => {
+    dirty.current = value;
+  }, []);
+  return useMemo(
+    () => ({
+      pane,
+      knowledgeFile,
+      qaProjectId,
+      covered: knowledgeFile !== null || qaProjectId !== null,
+      close,
+      afterDiscard,
+      selectSession,
+      setDirty,
+    }),
+    [pane, knowledgeFile, qaProjectId, close, afterDiscard, selectSession, setDirty],
+  );
 }

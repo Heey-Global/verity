@@ -72,7 +72,7 @@ export function ProjectQAView({
           <QAStatusCard
             state={state}
             view={summary ? qaRowView(summary) : null}
-            onChat={canChat && state.mode !== 'off' ? openChat : undefined}
+            onChat={canChat && state.enabled && state.mode !== 'off' ? openChat : undefined}
             chatPending={chatPending}
           />
           <QANeedsYou
