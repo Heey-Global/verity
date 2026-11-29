@@ -295,6 +295,8 @@ async function scanTrees(trees, limits, started) {
   return { bytes, inodes: entries, allocatedBytes };
 }
 
+export class DependencyStorageReserveError extends Error {}
+
 /** A conservative full-copy bound; sharing may use less, never more by design. */
 export function admitCopy(
   destination,
@@ -324,7 +326,7 @@ export function admitCopy(
   )
     throw new Error('Dependency capacity is unknown; no additional copy admitted.');
   if (availableBytes < growth.bytes + reserveBytes || freeInodes < growth.inodes + reserveInodes)
-    throw new Error(
+    throw new DependencyStorageReserveError(
       `Dependency capacity admission rejected: ${availableBytes} available bytes and ${freeInodes} free inodes; requires ${growth.bytes} additional bytes and ${growth.inodes} inodes plus ${reserveBytes} bytes and ${reserveInodes} inodes reserve. Existing installations and recovery copies are preserved.`,
     );
   return {
@@ -432,9 +434,9 @@ export async function dependencyStorageRequest(body, environment = process.env) 
   const payload = JSON.stringify({ ...body, version: 1, sessionId: environment.VERITY_SESSION_ID });
   return new Promise((resolve, reject) => {
     let timer;
-    const fail = (message) => {
+    const fail = (message, Failure = Error) => {
       clearTimeout(timer);
-      reject(new Error(message));
+      reject(new Failure(message));
     };
     const request = (url.protocol === 'https:' ? httpsRequest : httpRequest)(
       url,
@@ -461,6 +463,11 @@ export async function dependencyStorageRequest(body, environment = process.env) 
             const reason = serverReason(data);
             return fail(
               `Dependency capacity broker refused admission (HTTP ${response.statusCode ?? 500})${reason ? `: ${reason}` : '.'}`,
+              /^Build storage admission rejected: available \d+ GiB and \d+ free inodes; requires \d+ GiB estimated growth plus \d+ GiB reserve and \d+ free inodes\./u.test(
+                reason ?? '',
+              )
+                ? DependencyStorageReserveError
+                : Error,
             );
           }
           try {
@@ -658,8 +665,10 @@ export async function beginCapacityLease(kind, growth, options = {}) {
     const reason = admissionFailureReason(error);
     // No cause: Node prints it for uncaught errors, and an unrecognized failure
     // may carry broker text or credentials that the reason deliberately omits.
+    const Failure =
+      error instanceof DependencyStorageReserveError ? DependencyStorageReserveError : Error;
     // eslint-disable-next-line preserve-caught-error
-    throw new Error(
+    throw new Failure(
       `Dependency capacity admission failed${reason ? ` (${reason})` : ''}; no additional dependency work started.`,
     );
   }

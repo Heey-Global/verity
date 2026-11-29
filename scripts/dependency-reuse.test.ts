@@ -103,6 +103,8 @@ describe('shared dependency reuse', () => {
     mkdirSync(join(cache, 'publication.lock'), { recursive: true });
     const result = f.run('install');
     expect(result.status).toBe(1);
+    expect(result.stderr).toContain('EISDIR');
+    expect(result.stderr).not.toContain('Timed out');
     expect(existsSync(join(f.worktree, 'node_modules', '.verity-install.json'))).toBe(false);
     expect(readdirSync(cache).filter((name) => /^[a-f0-9]{64}$/.test(name))).toEqual([]);
   });
@@ -738,6 +740,91 @@ describe('shared dependency reuse', () => {
     expect(statuses).toEqual([0, 0]);
     expect(readFileSync(f.called, 'utf8').match(/\nci\n/g)).toHaveLength(1);
   });
+  it.each([
+    ['verity-npm.lock', 'dependency work in this session'],
+    ['[0-9a-f]*.lock', 'central preparation of these dependencies'],
+    ['preparation.lock', 'the active project-wide dependency operation'],
+  ])('names the operation when waiting on %s times out', (lock, operation) => {
+    const f = fixture();
+    writeFileSync(
+      join(f.worktree, 'package-lock.json'),
+      '{"lockfileVersion":3,"packages":{"node_modules/private":{"version":"2.0.0"}}}',
+    );
+    const flock = execFileSync('which', ['flock'], { encoding: 'utf8' }).trim();
+    writeFileSync(
+      join(f.root, 'bin', 'flock'),
+      `#!/bin/sh
+path=$(readlink /proc/$$/fd/3)
+case "\${path##*/}" in
+  ${lock}) exit 75 ;;
+esac
+exec "${flock}" "$@"
+`,
+      { mode: 0o755 },
+    );
+    const result = f.run('install');
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain(`Waiting up to 90 seconds for ${operation}`);
+    expect(result.stderr).toContain(`Timed out after 90 seconds waiting for ${operation}`);
+    expect(existsSync(f.called)).toBe(false);
+  });
+
+  it('passes the storage reserve reason to a waiter without starting npm', () => {
+    const f = fixture();
+    writeFileSync(
+      join(f.worktree, 'package-lock.json'),
+      '{"lockfileVersion":3,"packages":{"node_modules/private":{"version":"2.0.0"}}}',
+    );
+    const flock = execFileSync('which', ['flock'], { encoding: 'utf8' }).trim();
+    writeFileSync(
+      join(f.root, 'bin', 'flock'),
+      `#!/bin/sh
+path=$(readlink /proc/$$/fd/3)
+case "\${path##*/}" in
+  [0-9a-f]*.lock)
+    if [ "$3" = -n ]; then exit 75; fi
+    flock_failure_file="\${path%.lock}.failed.json"
+    printf '{"at":%s,"reason":"storage-reserve"}' "$(date +%s%3N)" > "$flock_failure_file"
+    ;;
+esac
+exec "${flock}" "$@"
+`,
+      { mode: 0o755 },
+    );
+    const result = f.run('install');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('could not cover the required capacity and reserve');
+    expect(existsSync(f.called)).toBe(false);
+  });
+
+  it('records a bounded failure reason when local storage admission is refused', () => {
+    const f = fixture();
+    writeFileSync(
+      join(f.worktree, 'package-lock.json'),
+      '{"lockfileVersion":3,"packages":{"node_modules/private":{"version":"2.0.0"}}}',
+    );
+    const result = f.run('install', { VERITY_BUILD_FREE_GIB: '999999' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Dependency capacity admission rejected');
+    const cache = join(f.root, '.git', 'verity-dependencies');
+    const failure = readdirSync(cache).find((name) => name.endsWith('.failed.json'));
+    expect(failure).toBeDefined();
+    expect(JSON.parse(readFileSync(join(cache, failure!), 'utf8'))).toEqual({
+      at: expect.any(Number),
+      reason: 'storage-reserve',
+    });
+    expect(existsSync(f.called)).toBe(false);
+
+    const marker = join(cache, failure!);
+    rmSync(marker);
+    mkdirSync(marker); // Force the next publication to fail at rename.
+    const retry = f.run('install', { VERITY_BUILD_FREE_GIB: '999999' });
+    expect(retry.status).toBe(1);
+    expect(retry.stderr).toContain('Could not record the central dependency preparation failure');
+    expect(retry.stderr).toContain('Dependency capacity admission rejected');
+    expect(readdirSync(cache).filter((name) => name.startsWith(failure!))).toEqual([failure]);
+  });
+
   it('reports a shared preparation failure to waiting sessions without repeated installation', async () => {
     const f = fixture();
     const sibling = f.sibling();

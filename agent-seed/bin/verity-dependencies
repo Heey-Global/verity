@@ -39,6 +39,7 @@ import {
   recoveryBudget,
   beginCapacityLease,
   capacityChildOptions,
+  DependencyStorageReserveError,
 } from './verity-dependency-storage.mjs';
 
 function git(...args) {
@@ -728,28 +729,39 @@ function sharedReady(root, base, ignorePrivate = false) {
   }
   return false;
 }
-async function lock(path, wait = true) {
+async function lock(path, operation, wait = true) {
   mkdirSync(dirname(path), { recursive: true });
   // flock locks the shared open-file description. Children inherit descriptor 3,
   // retaining the lock even if the supervising helper is killed before they exit.
   const fd = openSync(path, 'a');
   try {
-    const status = await new Promise((done, reject) => {
-      const child = spawn('flock', wait ? ['-w', '90', '3'] : ['-n', '3'], {
-        stdio: ['ignore', 'ignore', 'ignore', fd],
+    const acquire = (args) =>
+      new Promise((done, reject) => {
+        const child = spawn('flock', ['-E', '75', ...args, '3'], {
+          stdio: ['ignore', 'ignore', 'ignore', fd],
+        });
+        child.on('error', reject);
+        child.on('close', (status, signal) => done(status ?? signal));
       });
-      child.on('error', reject);
-      child.on('close', done);
-    });
-    if (!wait && status === 1) {
+    const started = Date.now();
+    let waitingSince;
+    let status = await acquire(['-n']);
+    if (status === 75 && wait) {
+      waitingSince = started;
+      console.log(`Waiting up to 90 seconds for ${operation}…`);
+      status = await acquire(['-w', '90']);
+      if (status === 75)
+        throw new Error(
+          `Timed out after 90 seconds waiting for ${operation}. Retry after the active operation finishes.`,
+        );
+    }
+    if (status === 75) {
       closeSync(fd);
       return undefined;
     }
     if (status !== 0)
-      throw new Error(
-        'Dependency preparation lock unavailable or still busy after 90 seconds; retry after the active preparation finishes.',
-      );
-    return { fd, release: () => closeSync(fd) };
+      throw new Error(`Could not acquire the lock for ${operation} (flock: ${status}).`);
+    return { fd, waitingSince, release: () => closeSync(fd) };
   } catch (error) {
     closeSync(fd);
     throw error;
@@ -785,7 +797,7 @@ async function snapshotSlot(cacheRoot, currentIdentity) {
     if (name === currentIdentity) continue;
     // Publication is serialized, but another preparation may own its identity
     // while waiting to publish. Never wait here: that would invert lock order.
-    const guard = await lock(join(cacheRoot, name + '.lock'), false);
+    const guard = await lock(join(cacheRoot, name + '.lock'), 'dependency maintenance', false);
     if (!guard) continue;
     try {
       const directory = join(cacheRoot, name);
@@ -952,7 +964,10 @@ async function main() {
     throw new Error(
       'Dependency preparation requires a session worktree; the shared project installation is preserved.',
     );
-  const unlockRoot = await lock(join(git('rev-parse', '--absolute-git-dir'), 'verity-npm.lock'));
+  const unlockRoot = await lock(
+    join(git('rev-parse', '--absolute-git-dir'), 'verity-npm.lock'),
+    'dependency work in this session',
+  );
   rootLockFd = unlockRoot.fd;
   let unlockIdentity;
   let capacity;
@@ -982,15 +997,10 @@ async function main() {
   try {
     await packagePolicy(root, rootLockFd, true);
     currentIdentity = identity(root);
-    const waitingSince = Date.now();
-    unlockIdentity = await lock(join(cacheRoot, currentIdentity + '.lock'), false);
-    const waited = !unlockIdentity;
-    if (waited) {
-      console.log(
-        'Waiting for central dependency preparation for this identity (up to 90 seconds)…',
-      );
-      unlockIdentity = await lock(join(cacheRoot, currentIdentity + '.lock'));
-    }
+    unlockIdentity = await lock(
+      join(cacheRoot, currentIdentity + '.lock'),
+      'central preparation of these dependencies',
+    );
     checkInputs();
     if (ready(true)) {
       await verify();
@@ -999,15 +1009,23 @@ async function main() {
     const modules = join(root, 'node_modules');
     const cache = join(cacheRoot, currentIdentity);
     const failure = join(cacheRoot, currentIdentity + '.failed.json');
-    if (waited) {
+    const { waitingSince } = unlockIdentity;
+    if (waitingSince !== undefined) {
       const failed = JSON.parse(read(failure) ?? 'null');
+      if (failed?.at >= waitingSince && failed.reason === 'storage-reserve')
+        throw new Error(
+          'The central dependency preparation this session waited for was refused because available storage or free inodes could not cover the required capacity and reserve. Retry after storage capacity is restored.',
+        );
       if (failed?.at >= waitingSince)
         throw new Error(
           'The central dependency preparation this session waited for failed; retry explicitly after correcting the preparation error.',
         );
     }
     const gitDir = git('rev-parse', '--absolute-git-dir');
-    capacity = await lock(join(cacheRoot, 'preparation.lock'));
+    capacity = await lock(
+      join(cacheRoot, 'preparation.lock'),
+      'the active project-wide dependency operation',
+    );
     const checkRecovery = (replacements, footprint) =>
       recoveryBudget(
         gitDir,
@@ -1262,7 +1280,10 @@ async function main() {
         JSON.stringify({ identity: currentIdentity }),
       );
       sealInventory(stage);
-      const publication = await lock(join(cacheRoot, 'publication.lock'));
+      const publication = await lock(
+        join(cacheRoot, 'publication.lock'),
+        'central dependency publication',
+      );
       try {
         if (!(await snapshotSlot(cacheRoot, currentIdentity)))
           throw new Error(
@@ -1297,11 +1318,28 @@ async function main() {
     storageLease = undefined;
     await activate();
   } catch (error) {
-    if (unlockIdentity && centralAttempt)
-      writeFileSync(
-        join(cacheRoot, currentIdentity + '.failed.json'),
-        JSON.stringify({ at: Date.now() }),
-      );
+    if (unlockIdentity && centralAttempt) {
+      const failure = join(cacheRoot, currentIdentity + '.failed.json');
+      const temporary = failure + '.' + randomUUID();
+      try {
+        try {
+          writeFileSync(
+            temporary,
+            JSON.stringify({
+              at: Date.now(),
+              ...(error instanceof DependencyStorageReserveError && { reason: 'storage-reserve' }),
+            }),
+          );
+          renameSync(temporary, failure);
+        } finally {
+          rmSync(temporary, { force: true });
+        }
+      } catch {
+        console.error(
+          'Could not record the central dependency preparation failure for waiting sessions.',
+        );
+      }
+    }
     throw error;
   } finally {
     handlers.forEach(([signal, handler]) => process.removeListener(signal, handler));
@@ -1519,11 +1557,14 @@ async function privateCopy() {
   const inventory = project
     ? resolve(project, git('-C', project, 'rev-parse', '--git-common-dir'))
     : common;
-  const rootLock = await lock(join(gitDir, 'verity-npm.lock'));
+  const rootLock = await lock(join(gitDir, 'verity-npm.lock'), 'dependency work in this session');
   let capacity;
   let storageLease;
   try {
-    capacity = await lock(join(inventory, 'verity-dependencies', 'preparation.lock'));
+    capacity = await lock(
+      join(inventory, 'verity-dependencies', 'preparation.lock'),
+      'the active project-wide dependency operation',
+    );
     const trees = ownTrees(root);
     const footprint = measureTrees(trees, { phase: 'private activation' });
     admitCopyDestinations(trees.length ? trees : [root], footprint);
