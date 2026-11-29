@@ -109,3 +109,11 @@ it('accepts embedded graphics, inline styles and local controls', () => {
       </body></html>`),
   ).toEqual([]);
 });
+
+it('checks what a removed wrapper keeps, since the sanitizer keeps its contents', () => {
+  expect(
+    mockupPreviewLosses(
+      '<form><img src="https://example.test/a.png"><input type="Search"><input type="Checkbox"></form>',
+    ),
+  ).toEqual(['<form>', '<img> with a src that is not a data: URL', '<input type="search">']);
+});

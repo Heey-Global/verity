@@ -75,7 +75,9 @@ const EXTERNAL_CSS = /url\(\s*(?!['"]?\s*data:)|@import\b/iu;
  */
 function renderMockupPreview(html: string): { preview: string; losses: string[] } {
   const losses = new Set<string>();
-  // Children of a removed element vanish with it; report only the outermost one.
+  // The sanitizer drops a disallowed tag but keeps what it contains, so the
+  // checks below still apply inside it; only the outermost disallowed tag is
+  // named, so an inline <svg> reads as one loss rather than one per shape.
   let removedDepth = 0;
   let tags = 0;
   const openTags: string[] = [];
@@ -89,19 +91,17 @@ function renderMockupPreview(html: string): { preview: string; losses: string[] 
       openTags.push(tag);
       if (openTags.length > 64)
         throw new MockupPreviewLimitError('HTML mockup exceeds 64 levels of nesting');
-      if (removedDepth > 0) {
-        removedDepth++;
-        return;
-      }
-      if (!allowedTags.has(tag) && !DOCUMENT_TAGS.has(tag)) {
-        losses.add(`<${tag}>`);
+      if (removedDepth > 0) removedDepth++;
+      else if (!allowedTags.has(tag) && !DOCUMENT_TAGS.has(tag)) {
+        losses.add(`<${tag.slice(0, 40)}>`);
         removedDepth = 1;
-        return;
       }
       if (tag === 'img' && attribs.src !== undefined && !DATA_URL.test(attribs.src))
         losses.add('<img> with a src that is not a data: URL');
-      if (tag === 'input' && attribs.type !== 'checkbox' && attribs.type !== 'radio')
-        losses.add(`<input type="${attribs.type ?? 'text'}">`);
+      // The sanitizer turns every other input into an empty span.
+      const type = (attribs.type ?? 'text').trim().toLowerCase();
+      if (tag === 'input' && type !== 'checkbox' && type !== 'radio')
+        losses.add(`<input type="${type.slice(0, 40)}">`);
       if (attribs.style !== undefined && EXTERNAL_CSS.test(attribs.style))
         losses.add('CSS url() or @import that is not a data: URL');
     },

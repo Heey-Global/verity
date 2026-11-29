@@ -15,7 +15,7 @@ Lay each file out as exactly one screen of its `viewport`: `phone` (393×852,
 the default) or `desktop` (1280×800); the app shows it whole, scaled like a
 picture, and the user opens it to try it out. Embed every image, icon and font
 as a data: URL, an SVG as `<img src="data:image/svg+xml;base64,…">`; inline
-`<svg>`, `<canvas>`, external resources and text inputs are refused.
+`<svg>`, `<canvas>`, external resources and inputs other than checkboxes and radios are refused.
 Use native HTML controls and CSS for local interactions. The preview disables
 JavaScript. Use a worktree-relative `path` to submit a PNG or JPEG for native
 screenshots, image drafts, or explicitly requested image files. Provide one

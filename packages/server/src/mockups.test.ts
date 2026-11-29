@@ -265,6 +265,19 @@ describe('presenting mockups', () => {
     ).rejects.toThrow(
       /mockup "Icons" uses content the preview removes: <svg>.*data:image\/svg\+xml/,
     );
+    // The refusal names a bounded list, however many distinct tags the file has.
+    writeFileSync(
+      join(worktree, 'many.html'),
+      `<!doctype html><html><body>${Array.from({ length: 30 }, (_, i) => `<x-tag${String(i)}></x-tag${String(i)}>`).join('')}</body></html>`,
+    );
+    const refusal = await mockups
+      .present(
+        's1',
+        presentMockupsRequestSchema.parse({ screens: [{ name: 'Many', htmlPath: 'many.html' }] }),
+      )
+      .catch((error: unknown) => String(error));
+    expect(String(refusal).match(/<x-tag/g)).toHaveLength(10);
+    expect(refusal).toContain(', …. ');
     // Nothing half-presented: the refused file opens no round.
     expect((await store.getSession('s1'))?.mockupReview).toBeUndefined();
   });

@@ -47,6 +47,9 @@ export const presentMockupsRequestSchema = z
 
 export type PresentMockupsRequest = z.infer<typeof presentMockupsRequestSchema>;
 
+/** Enough to act on without echoing a whole document into the error. */
+const MAX_LISTED_LOSSES = 10;
+
 /** The fixed screen an HTML mockup is laid out in; the app scales it like a picture. */
 export const HTML_MOCKUP_VIEWPORTS = {
   phone: { width: 393, height: 852 },
@@ -69,7 +72,8 @@ function mockupHtml(
   const losses = mockupPreviewLosses(html);
   if (losses.length > 0) {
     throw new Error(
-      `mockup "${name}" uses content the preview removes: ${losses.join(', ')}. ` +
+      `mockup "${name}" uses content the preview removes: ${losses.slice(0, MAX_LISTED_LOSSES).join(', ')}` +
+        `${losses.length > MAX_LISTED_LOSSES ? ', …' : ''}. ` +
         'Embed every image, icon and font as a data: URL (an SVG as ' +
         '<img src="data:image/svg+xml;base64,…">), put stylesheets in a <style> element, ' +
         'and draw text fields and menus with styled elements or checkboxes, radios and <details>.',

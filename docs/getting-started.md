@@ -225,7 +225,7 @@ For SVG illustrations and icons, encode the SVG file as a base64
 `data:image/svg+xml;base64,…` URL and use it in an `<img>` element. A draft
 that relies on anything the preview would remove — inline `<svg>`, `<canvas>`,
 `<iframe>`, external images or stylesheets, CSS `url()` that is not a data URL,
-or text inputs and menus — is refused when it is submitted, with a message that
+or inputs and menus other than checkboxes and radio buttons — is refused when it is submitted, with a message that
 names what to change, so a review never shows a screen with missing parts.
 Use sample data and native controls such as `<details>`, checkboxes and radio
 buttons. CSS selectors like `:checked` can show different states based on
