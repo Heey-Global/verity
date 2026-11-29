@@ -194,7 +194,10 @@ else echo '{"mounts":[{"Source":"${run}"}],"identity":"server","running":${!opti
     try {
       await new Promise((resolve) => setTimeout(resolve, 300));
       expect(f.invoke().status).toBe(0);
-      expect(f.report()).toMatchObject({ state: 'deferred', blockers: ['builder-admission-busy'] });
+      expect(f.report()).toMatchObject({
+        state: 'deferred',
+        blockers: ['admission-drain-requested', 'builder-admission-busy'],
+      });
       const drain = join(f.run, 'admission-drain-requested');
       expect(existsSync(drain)).toBe(true);
       expect(existsSync(join(f.root, 'runc-native', 'old'))).toBe(true);

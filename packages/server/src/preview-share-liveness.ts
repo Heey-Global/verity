@@ -85,11 +85,18 @@ export async function sweepOrphanedConnectors(deps: Deps): Promise<string[]> {
     (await deps.store.listPublicPreviewShares()).map((share) => [share.id, share]),
   );
   const removed: string[] = [];
+  const failures: unknown[] = [];
   for (const connector of connectors) {
     const share = shares.get(connector.labels![SHARE_LABEL]!);
     if (!share || ACTIVE_STATES.includes(share.state)) continue;
-    await removeContainer(deps.docker, connector.id);
-    removed.push(connector.id);
+    try {
+      await removeContainer(deps.docker, connector.id);
+      removed.push(connector.id);
+    } catch (error) {
+      failures.push(error);
+    }
   }
+  if (failures.length > 0)
+    throw new AggregateError(failures, 'one or more ended preview connectors remain');
   return removed;
 }

@@ -540,10 +540,12 @@ a newer matching Compose server is running. Release images of the server,
 sandbox, project relay, preview connector and Matrix connector repositories keep
 two generations; under low disk one. Images any container references, running
 or stopped, are always kept. Diagnostics list up to 20 failed GC steps with
-their resource and message (`lastGc.errorDetails`) and what each category freed
-(`lastGc.freed`, and `result.freed` of a manual reclamation): apparent and
-exclusive image bytes, build cache bytes, removed volumes and relays,
-verified dependency bytes and runner cache bytes. Null means unmeasured.
+their resource and a redacted message (`lastGc.errorDetails`) and what the
+Docker steps freed (`lastGc.freed`): apparent and exclusive image bytes, build
+cache bytes, removed anonymous and builder volumes, removed relays and the
+measured free-space change. A manual reclamation's `result.freed` adds verified
+dependency bytes, shared dependency bytes and runner cache bytes, and counts
+both volume kinds together. Null means unmeasured.
 
 ## BuildKit and diagnostics
 
@@ -578,7 +580,9 @@ reconciler writes `admission-drain-requested` in the run directory, at most once
 an hour. For four minutes from that request the Server admits no new build and
 treats the wait as builder maintenance (builds already wait up to ten minutes for
 it), so running builds can finish. A stale, future-dated or non-file request is
-ignored. The reconciler removes the request once it holds the lock.
+ignored. A pass that requested a drain reports `admission-drain-requested`
+beside `builder-admission-busy`. The reconciler removes the request once it
+holds the lock.
 
 The matching signed host-builder bundle must be installed as well as the Server
 release. The existing root-owned snapshotter timer services native requests on its next

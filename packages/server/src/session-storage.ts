@@ -713,7 +713,8 @@ export class SessionStorage {
       dependencyBytesRemoved: 0,
     };
     cycle.passes++;
-    cycle.sessionsVisited += report.sessions.visited;
+    // Skipped layouts are visited on every pass and say nothing about progress.
+    cycle.sessionsVisited += report.sessions.visited - (report.sessions.unmanaged ?? 0);
     cycle.dependenciesRemoved += report.dependenciesRemoved.length;
     cycle.worktreesRetired += report.worktreesRetired.length;
     cycle.dependencyBytesRemoved += report.comparedDependencyBytes;
