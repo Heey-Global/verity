@@ -50,6 +50,18 @@ describe('listTaskView', () => {
     ]);
   });
 
+  it('keeps the query of repeated reads within an hour, so they can be revalidated', async () => {
+    const listTasks = vi.fn(async () => [mine]);
+    const hour = Date.parse('2026-11-26T12:00:00.000Z');
+    // A millisecond window start made every read a new URL that no 304 could answer.
+    for (const now of [hour + 1, hour + 30 * 60_000, hour + 60 * 60_000 - 1])
+      await listTaskView({ listTasks }, [], () => now);
+    const queries = new Set(listTasks.mock.calls.map(([query]) => query));
+    expect(queries.size).toBe(1);
+    const since = new URLSearchParams([...queries][0]).get('doneSince')!;
+    expect(Date.parse(since)).toBeLessThanOrEqual(hour + 1 - DONE_TASK_VIEW_WINDOW_MS);
+  });
+
   it('filters the full list itself when the server refuses the filter', async () => {
     const listTasks = vi.fn(async (query?: string) => {
       if (query) throw new VerityApiError(400, 'unrecognized key');
