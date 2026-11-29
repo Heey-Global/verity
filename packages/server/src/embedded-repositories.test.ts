@@ -1,6 +1,14 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import type { EventStore, ProjectRecord } from '@verity/store';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createEmbeddedRepositoryPullRequests } from './embedded-repositories.js';
+import {
+  createEmbeddedRepositoryAnalysisBindings,
+  createEmbeddedRepositoryPullRequests,
+} from './embedded-repositories.js';
+import type { PullRequestStatus } from './forge-provider.js';
+import { createGitHubRateBudget, trackGitHubFetch } from './github-rate-budget.js';
+import { ExternalCallObserver, type ExternalObservation } from './metrics/external-calls.js';
 
 afterEach(() => vi.useRealTimers());
 
@@ -68,4 +76,81 @@ it('shares a listing, shortens it on activity and forgets it on a mutation', asy
   await listed.projectPullRequests.invalidate!(project);
   await openBranches();
   expect(listed.openPullHeads).toHaveBeenCalledTimes(3);
+});
+
+// QA monitoring lists every open pull request every two minutes. It used to
+// read each one's status at a viewer's cadence, so every pass went back to
+// GitHub for every pull request, and its calls were indistinguishable from the
+// sweep's and the viewers' in the report.
+it('reads a monitored pull request again only when its head moves, and says who asked', async () => {
+  vi.useFakeTimers({ now: 0, toFake: ['Date'] });
+  const server = createServer((_request, response) => response.end('{}'));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const observed: ExternalObservation[] = [];
+  const observer = new ExternalCallObserver((call) => observed.push(call));
+  observer.setActive(true);
+  try {
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/repos/team/site/pulls`;
+    const tracked = trackGitHubFetch(
+      createGitHubRateBudget({ now: () => 0 }),
+      'repository-status',
+      fetch,
+    );
+    let head = 'aaa';
+    const prStatusForBranch = vi.fn(async (): Promise<PullRequestStatus> => {
+      await (await tracked(url)).text();
+      return {
+        number: 7,
+        title: 'Feature',
+        url: 'https://github.com/team/site/pull/7',
+        phase: 'open',
+        headSha: head,
+        pipeline: 'success',
+        mergeable: true,
+        checks: { completed: 1, total: 1, failed: 0, pending: 0, successful: 1 },
+      };
+    });
+    const githubForge = {
+      mintProjectToken: async () => 'token',
+      discover: async () => ({
+        pulls: [{ number: 7, branch: 'feat/a', sha: head, fork: false }],
+        runs: [],
+        nextPage: null,
+      }),
+      repositoryPrService: () => ({ prStatusForBranch }),
+    };
+    const eventStore = {
+      forgeConnections: { get: vi.fn(async () => undefined) },
+      repairs: { invalidateObservation: vi.fn(async () => undefined), incidents: async () => [] },
+    } as unknown as EventStore;
+    const forge = githubForge as unknown as Parameters<
+      typeof createEmbeddedRepositoryPullRequests
+    >[1];
+    const { readProjectStatus, projectPullRequests } = createEmbeddedRepositoryPullRequests(
+      eventStore,
+      forge,
+    );
+    const { repairDiscovery } = createEmbeddedRepositoryAnalysisBindings({
+      eventStore,
+      githubForge: forge,
+      githubQAAnalysis: vi.fn() as never,
+      readProjectStatus,
+      projectPullRequests,
+    });
+    for (let pass = 0; pass < 4; pass += 1) {
+      vi.setSystemTime(pass * 120_000);
+      expect((await repairDiscovery!(project, 1)).statuses).toHaveLength(1);
+    }
+    expect(prStatusForBranch).toHaveBeenCalledTimes(1);
+    head = 'bbb';
+    vi.setSystemTime(480_000);
+    expect((await repairDiscovery!(project, 1)).statuses[0]?.status.headSha).toBe('bbb');
+    expect(prStatusForBranch).toHaveBeenCalledTimes(2);
+    expect(new Set(observed.map((call) => call.cause))).toEqual(
+      new Set(['github:repository-status:qa-monitoring']),
+    );
+  } finally {
+    observer.setActive(false);
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });
