@@ -80,6 +80,8 @@ describe('conditionalJsonRoute', () => {
       ['project-detail-routes.ts', "'/projects/:id'"],
       // Read again on every `branches.changed` while a session is open.
       ['session-branch-read-route.ts', "'/sessions/:id/branches'"],
+      // Read again on every task change while a task view is open.
+      ['tasks-routes.ts', "'/tasks'"],
     ] as const) {
       const source = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8');
       const registration = new RegExp(`app\\.get\\(\\s*${route},\\s*conditionalJsonRoute,`, 'u');
