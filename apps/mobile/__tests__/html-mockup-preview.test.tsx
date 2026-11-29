@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react-native';
+import { act, render, screen } from '@testing-library/react-native';
 import { Platform } from 'react-native';
 
 import { HtmlMockupPreview } from '../components/session/HtmlMockupPreview';
@@ -98,6 +98,28 @@ describe('kept previews', () => {
     expect(screen.getByText('Loading mockup…')).toBeOnTheScreen();
     await screen.findByLabelText('Moved mockup');
     expect(mockGetDocument).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not keep a preview whose load began before the endpoint changed', async () => {
+    let finish: (html: string) => void = () => undefined;
+    mockGetDocument.mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const first = render(<HtmlMockupPreview sessionId="s1" attachment="late" name="Late" />);
+    // Subscribe the cache to endpoint changes, as any earlier load would have.
+    const warm = render(<HtmlMockupPreview sessionId="s1" attachment="warm" name="Warm" />);
+    await screen.findByLabelText('Warm mockup');
+    warm.unmount();
+    for (const listener of mockEndpointListeners) listener();
+    await act(async () => finish('<p>from the old server</p>'));
+    first.unmount();
+
+    render(<HtmlMockupPreview sessionId="s1" attachment="late" name="Late" />);
+    expect(screen.getByText('Loading mockup…')).toBeOnTheScreen();
+    await screen.findByLabelText('Late mockup');
   });
 
   it('keeps previews per session, as each session authorizes its own', async () => {

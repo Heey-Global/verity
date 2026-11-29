@@ -14,6 +14,8 @@ export const PREVIEW_CACHE_LIMIT = 4 * 1024 * 1024;
 // Insertion order is the recency order: a hit moves its entry to the end.
 const previews = new Map<string, string>();
 let previewLength = 0;
+// Bumped on every clear, so a fetch begun before it cannot refill the cache.
+let previewGeneration = 0;
 
 function cachedPreview(key: string): string | undefined {
   const html = previews.get(key);
@@ -52,6 +54,7 @@ function rememberPreview(key: string, html: string): void {
 export function clearMockupPreviewCache(): void {
   previews.clear();
   previewLength = 0;
+  previewGeneration++;
 }
 
 export function useMockupPreviewDocument(sessionId: string, attachment: string) {
@@ -68,13 +71,15 @@ export function useMockupPreviewDocument(sessionId: string, attachment: string) 
       return;
     }
     const controller = new AbortController();
+    const generation = previewGeneration;
     const client = createVerityClient();
     void (
       client?.getMockupPreviewDocument(sessionId, attachment, controller.signal) ??
       Promise.resolve(null)
     ).then(
       (html) => {
-        if (typeof html === 'string') rememberPreview(key, html);
+        if (typeof html === 'string' && generation === previewGeneration)
+          rememberPreview(key, html);
         if (!controller.signal.aborted) setDocument({ sessionId, attachment, html });
       },
       () => {
