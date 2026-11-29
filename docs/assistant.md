@@ -204,6 +204,10 @@ Both devices show it the same way:
   its newest entry, with earlier ones above it and day headings between them;
   replies render their Markdown as an agent's reply does in a session. Work the
   assistant hands to a project appears in the chat as a card with its state.
+- **The composer** on the phone is the session chat's composer: text above the
+  plus button, the microphone and send. It has no engine chip, since the
+  assistant's engine is a setting. The plus button stays disabled until the
+  conversation accepts images.
 - **Needs you** holds the open cases. On the phone the assistant's question and
   approvals wait in the panel, counted on the V; Home's "For you" holds the
   projects' items. The Watch lists Home's items under its title and V button, as
