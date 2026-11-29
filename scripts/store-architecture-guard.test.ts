@@ -10,6 +10,7 @@ import {
   projectCompatibilityProblems,
   eventDataCompatibilityProblems,
   sessionTurnCompatibilityProblems,
+  eventWriteCompatibilityProblems,
   compareBaseline,
   compareImplementations,
   facadeImplementations,
@@ -984,4 +985,28 @@ it('guards session turn delegates and the event data retirement edge', () => {
     .replace('./event-data-compatibility.js', './project-compatibility.js');
   expect(sessionTurnCompatibilityProblems(retired, current, 'ProjectCompatibility')).toEqual([]);
   expect(sessionTurnCompatibilityProblems(current, '')).not.toEqual([]);
+});
+
+it('guards event write delegates and the session turn retirement edge', () => {
+  const current = readFileSync('packages/store/src/event-write-compatibility.ts', 'utf8');
+  expect(eventWriteCompatibilityProblems(current)).toEqual([]);
+  for (const mutated of [
+    current.replace(
+      'this.eventWrites.appendEvent(sessionId, event)',
+      'this.eventWrites.drainQueuedTurn(sessionId, sessionId, event)',
+    ),
+    current.replace('extends SessionTurnCompatibility', 'extends ForeignBase'),
+    current.replace(
+      'import { SessionTurnCompatibility }',
+      'import unrelated, { SessionTurnCompatibility }',
+    ),
+  ]) {
+    expect(mutated).not.toBe(current);
+    expect(eventWriteCompatibilityProblems(mutated)).not.toEqual([]);
+  }
+  const retired = current
+    .replaceAll('SessionTurnCompatibility', 'EventDataCompatibility')
+    .replace('./session-turn-compatibility.js', './event-data-compatibility.js');
+  expect(eventWriteCompatibilityProblems(retired, current, 'EventDataCompatibility')).toEqual([]);
+  expect(eventWriteCompatibilityProblems(current, '')).not.toEqual([]);
 });
