@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   checkStoreArchitecture,
+  settingsCompatibilityProblems,
   compareBaseline,
   compareImplementations,
   facadeImplementations,
@@ -514,6 +515,13 @@ it('allows either compatibility layer to retire through the production guard', (
     join(root, 'packages/store/src/store.ts'),
     facade('SessionAutomationCompatibility', 'session-automation-compatibility'),
   );
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('SessionAutomationCompatibility', 'session-automation-compatibility').replace(
+      '{}',
+      '{ getVeritySettings() { return this.veritySettings.getVeritySettings(); } }',
+    ),
+  );
   execFileSync('git', ['add', '.'], { cwd: root });
   execFileSync(
     'git',
@@ -531,6 +539,10 @@ it('allows either compatibility layer to retire through the production guard', (
   vi.stubEnv(
     'STORE_ARCHITECTURE_BASE',
     execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
+  );
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('SessionAutomationCompatibility', 'session-automation-compatibility'),
   );
   expect(checkStoreArchitecture(root)).toEqual([]);
   writeFileSync(join(root, 'packages/store/src/store.ts'), 'class EventStore {}');
@@ -580,6 +592,59 @@ it('allows either compatibility layer to retire through the production guard', (
   );
   expect(checkStoreArchitecture(root).length).toBeGreaterThan(0);
   writeFileSync(join(root, automationPath), automation);
+  const settingsPath = 'packages/store/src/settings-compatibility.ts';
+  const settings = readFileSync(settingsPath, 'utf8');
+  writeFileSync(join(root, settingsPath), settings);
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('SettingsCompatibility', 'settings-compatibility'),
+  );
+  expect(checkStoreArchitecture(root)).toEqual([]);
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('SettingsCompatibility', 'settings-compatibility').replace(
+      '{}',
+      '{ getVeritySettings() { return this.veritySettings.getVeritySettingsRaw(); } }',
+    ),
+  );
+  expect(checkStoreArchitecture(root)).toContain(
+    'Facade shadows compatibility member: getVeritySettings',
+  );
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('SessionAutomationCompatibility', 'session-automation-compatibility'),
+  );
+  expect(checkStoreArchitecture(root).length).toBeGreaterThan(0);
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('SettingsCompatibility', 'settings-compatibility'),
+  );
+  rmSync(join(root, automationPath));
+  writeFileSync(
+    join(root, settingsPath),
+    settings
+      .replaceAll('SessionAutomationCompatibility', 'GoogleWorkspaceCompatibility')
+      .replace('./session-automation-compatibility.js', './google-workspace-compatibility.js'),
+  );
+  expect(checkStoreArchitecture(root)).toEqual([]);
+  rmSync(join(root, workspacePath));
+  writeFileSync(
+    join(root, settingsPath),
+    settings
+      .replace(
+        "import { SessionAutomationCompatibility } from './session-automation-compatibility.js';",
+        '',
+      )
+      .replace(' extends SessionAutomationCompatibility', ''),
+  );
+  expect(checkStoreArchitecture(root)).toEqual([]);
+  rmSync(join(root, settingsPath));
+  writeFileSync(join(root, workspacePath), workspace);
+  writeFileSync(join(root, automationPath), automation);
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('SessionAutomationCompatibility', 'session-automation-compatibility'),
+  );
   // Automation retires first: only the workspace inheritance remains.
   rmSync(join(root, automationPath));
   writeFileSync(
@@ -637,4 +702,62 @@ it('allows either compatibility layer to retire through the production guard', (
   expect(checkStoreArchitecture(root)).toContain(
     'Facade shadows compatibility member: markSessionAutomation',
   );
+});
+
+it('guards settings runtime members and permits type edits and retirement', () => {
+  const current = readFileSync('packages/store/src/settings-compatibility.ts', 'utf8');
+  expect(settingsCompatibilityProblems(current)).toEqual([]);
+  expect(
+    settingsCompatibilityProblems(
+      "// import { SessionAutomationCompatibility } from './session-automation-compatibility.js';\n// extends SessionAutomationCompatibility\n" +
+        current,
+    ),
+  ).toEqual([]);
+
+  expect(
+    settingsCompatibilityProblems(current.replace('projectId: string', 'projectId: string & {}')),
+  ).toEqual([]);
+  expect(settingsCompatibilityProblems('')).toEqual([]);
+  for (const mutated of [
+    current.replace(
+      'return this.veritySettings.getVeritySettings();',
+      'return this.veritySettings.getVeritySettingsRaw();',
+    ),
+    current.replace('extends SessionAutomationCompatibility', 'extends ForeignBase'),
+    current.replace(
+      "from './session-automation-compatibility.js';",
+      "from './session-automation-compatibility.js' with { type: 'json' };",
+    ),
+    current.replace(
+      'import { SessionAutomationCompatibility }',
+      'import unrelated, { SessionAutomationCompatibility }',
+    ),
+
+    current.replace(
+      "import { SessionAutomationCompatibility } from './session-automation-compatibility.js';",
+      '',
+    ),
+    current.replace(
+      'export abstract class SettingsCompatibility extends SessionAutomationCompatibility {',
+      'export abstract class SettingsCompatibility extends SessionAutomationCompatibility { state = register();',
+    ),
+    current + '\nregister();',
+  ])
+    expect(settingsCompatibilityProblems(mutated).length).toBeGreaterThan(0);
+  const standalone = current
+    .replace(
+      "import { SessionAutomationCompatibility } from './session-automation-compatibility.js';",
+      '',
+    )
+    .replace(' extends SessionAutomationCompatibility', '');
+  expect(settingsCompatibilityProblems(standalone, current, null)).toEqual([]);
+  const workspace = current
+    .replaceAll('SessionAutomationCompatibility', 'GoogleWorkspaceCompatibility')
+    .replace('./session-automation-compatibility.js', './google-workspace-compatibility.js');
+  expect(settingsCompatibilityProblems(workspace, current, 'GoogleWorkspaceCompatibility')).toEqual(
+    [],
+  );
+  expect(
+    settingsCompatibilityProblems(current, '', 'SessionAutomationCompatibility').length,
+  ).toBeGreaterThan(0);
 });

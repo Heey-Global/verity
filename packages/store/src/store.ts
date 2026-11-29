@@ -172,7 +172,7 @@ import { ChangeSubmissionStore } from './change-submissions.js';
 import { GitHubRepositoryIdentityStore } from './github-repository-identity.js';
 import { ForgeConnectionStore } from './forge-connections.js';
 import { CalendarWatchStore } from './calendar-watch.js';
-import { SessionAutomationCompatibility } from './session-automation-compatibility.js';
+import { SettingsCompatibility } from './settings-compatibility.js';
 import { GoogleAccountStore } from './google-accounts.js';
 import { GoogleWorkspaceStore } from './google-workspace.js';
 export type {
@@ -222,16 +222,8 @@ import { SessionAutomationStore } from './session-automations.js';
 import { SessionPullRequestStore } from './session-pull-requests.js';
 import type { Database } from './schema.js';
 import { ManagedDevServerStore } from './managed-dev-servers.js';
-import {
-  ProjectSettingsStore,
-  type ProjectSettingsRecord,
-  type ProjectSettingsPatch,
-} from './project-settings.js';
-import {
-  VeritySettingsStore,
-  type VeritySettingsPatch,
-  type VeritySettingsRecord,
-} from './verity-settings.js';
+import { ProjectSettingsStore } from './project-settings.js';
+import { VeritySettingsStore } from './verity-settings.js';
 export type { VeritySettingsPatch, VeritySettingsRecord } from './verity-settings.js';
 export {
   PROJECT_AGENTS,
@@ -283,7 +275,7 @@ export {
  * is persisted and again when it is read back, so the log can never hold — or
  * hand out — an event that violates the schema.
  */
-export class EventStore extends SessionAutomationCompatibility implements EventSink {
+export class EventStore extends SettingsCompatibility implements EventSink {
   private readonly projectRepositories = new ProjectRepositoryStore(
     () => this.db,
     (id) => this.getProject(id),
@@ -479,8 +471,8 @@ export class EventStore extends SessionAutomationCompatibility implements EventS
   private readonly sessionPlanning = new SessionPlanningStore(() => this.db);
   private readonly sessionPullRequests = new SessionPullRequestStore(() => this.db);
   protected readonly sessionAutomations: SessionAutomationStore;
-  private readonly veritySettings: VeritySettingsStore;
-  private readonly projectSettings: ProjectSettingsStore;
+  protected readonly veritySettings: VeritySettingsStore;
+  protected readonly projectSettings: ProjectSettingsStore;
   private readonly sessionLinks: SessionLinkStore;
   readonly capacityLeases: CapacityLeaseStore;
   readonly userContext: UserContextStore;
@@ -2022,29 +2014,6 @@ export class EventStore extends SessionAutomationCompatibility implements EventS
     return this.projectLifecycle.updateProjectReleaseStatus(id, status);
   }
 
-  async getVeritySettings(): Promise<VeritySettingsRecord | undefined> {
-    return this.veritySettings.getVeritySettings();
-  }
-
-  /**
-   * Read settings WITHOUT decrypting the secret columns — for public read paths
-   * (GET /settings, first-run seeding) that only strip or `configured`-check
-   * secrets. Works while the store is sealed; the returned record's secret
-   * fields hold the STORED (possibly encrypted) form, so they must NOT be used
-   * as plaintext.
-   */
-  async getVeritySettingsRaw(): Promise<VeritySettingsRecord | undefined> {
-    return this.veritySettings.getVeritySettingsRaw();
-  }
-
-  async updateVeritySettings(patch: VeritySettingsPatch): Promise<VeritySettingsRecord> {
-    return this.veritySettings.updateVeritySettings(patch);
-  }
-
-  async updateTranscribeBackendMode(mode: 'local' | 'external'): Promise<void> {
-    return this.veritySettings.updateTranscribeBackendMode(mode);
-  }
-
   /** Dev servers for one project, in their configured display order. */
   async listDevServers(projectId: string): Promise<DevServerRecord[]> {
     return this.devServerConfigs.listDevServers(projectId);
@@ -2218,10 +2187,6 @@ export class EventStore extends SessionAutomationCompatibility implements EventS
     return this.devServerConfigs.releaseProjectDevServerHostPorts(projectId);
   }
 
-  async getProjectSettings(projectId: string): Promise<ProjectSettingsRecord | undefined> {
-    return this.projectSettings.getProjectSettings(projectId);
-  }
-
   private readonly packageProtection = new PackageProtectionStore(() => this.db);
 
   /** Missing rows keep existing projects undecided until their first installation. */
@@ -2236,24 +2201,6 @@ export class EventStore extends SessionAutomationCompatibility implements EventS
     decision: 'protected' | 'skipped',
   ): Promise<void> {
     return this.packageProtection.setPackageProtectionDecision(projectId, decision);
-  }
-
-  async getProjectSettingsRaw(projectId: string): Promise<ProjectSettingsRecord | undefined> {
-    return this.projectSettings.getProjectSettingsRaw(projectId);
-  }
-
-  async updateProjectSettings(
-    projectId: string,
-    patch: ProjectSettingsPatch,
-  ): Promise<ProjectSettingsRecord | undefined> {
-    return this.projectSettings.updateProjectSettings(projectId, patch);
-  }
-
-  async appendProjectMemory(
-    projectId: string,
-    text: string,
-  ): Promise<ProjectSettingsRecord | undefined> {
-    return this.projectSettings.appendProjectMemory(projectId, text);
   }
 
   /** Read the master-password key-derivation metadata. */
