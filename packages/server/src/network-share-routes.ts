@@ -1,15 +1,19 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import {
   InvalidNetworkSharePathError,
+  NetworkShareMemberError,
   NetworkShareTargetChangedError,
   SealedError,
   normalizeNetworkSharePath,
   type EventStore,
   type NetworkShareConnectionRecord,
+  type NetworkShareMemberLevel,
+  type NetworkShareTeamMember,
   type ProjectNetworkShareFolderRecord,
 } from '@verity/store';
 import { z } from 'zod';
 
+import { networkShareLevels, type NetworkShareLevelOf } from './network-share-access.js';
 import { NetworkShareError, type NetworkShareClient, type SmbTarget } from './network-share-smb.js';
 
 const id = z.string().min(1).max(200);
@@ -28,7 +32,16 @@ const password = z
   .min(1)
   .max(1024)
   .refine((value) => !value.includes('\0'), 'Passwords cannot contain a NUL character.');
-const accessMode = z.enum(['read-only', 'read-write']);
+// The folder's own level is the one owners and administrators hold; it may close the folder to them.
+const accessMode = z.enum(['none', 'read-only', 'read-write']);
+// Team members' own levels; members not named keep theirs.
+const memberLevels = z
+  .array(z.object({ userId: id, accessMode }).strict())
+  .max(500)
+  .refine(
+    (levels) => new Set(levels.map((level) => level.userId)).size === levels.length,
+    'Name each member once.',
+  );
 const address = z.string().trim().min(3).max(600);
 
 const createBody = z.object({ label, address, username, password }).strict();
@@ -42,9 +55,17 @@ const updateBody = z
   .strict();
 const browseQuery = z.object({ path: z.string().max(1024).optional() }).strict();
 const grantBody = z
-  .object({ connectionId: id, path: z.string().max(1024), accessMode: accessMode.optional() })
+  .object({
+    connectionId: id,
+    path: z.string().max(1024),
+    accessMode: accessMode.optional(),
+    members: memberLevels.optional(),
+  })
   .strict();
-const accessBody = z.object({ accessMode }).strict();
+const accessBody = z
+  .object({ accessMode: accessMode.optional(), members: memberLevels.optional() })
+  .strict()
+  .refine((body) => body.accessMode !== undefined || body.members !== undefined);
 
 const HOST =
   /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?)(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?)*$|^\d{1,3}(?:\.\d{1,3}){3}$/;
@@ -121,7 +142,19 @@ function connectionView(connection: NetworkShareConnectionRecord) {
   };
 }
 
-function networkShareFolderView(folder: ProjectNetworkShareFolderRecord) {
+/**
+ * A folder as the settings show it: the level of owners and administrators,
+ * and each team member's own one. Members listed are the ones the viewer may
+ * see: everyone for those who manage the project, otherwise only themselves.
+ */
+function networkShareFolderView(
+  folder: ProjectNetworkShareFolderRecord,
+  team: {
+    members: readonly NetworkShareTeamMember[];
+    levels: readonly NetworkShareMemberLevel[];
+    levelOf: NetworkShareLevelOf;
+  },
+) {
   return {
     id: folder.id,
     connectionId: folder.connectionId,
@@ -130,6 +163,15 @@ function networkShareFolderView(folder: ProjectNetworkShareFolderRecord) {
     name: folder.name,
     accessMode: folder.accessMode,
     stale: folder.stale,
+    /** What the viewer's own agents may do here. */
+    viewerAccess: team.levelOf(folder),
+    members: team.members.map((member) => ({
+      userId: member.userId,
+      displayName: member.displayName,
+      accessMode:
+        team.levels.find((level) => level.folderId === folder.id && level.userId === member.userId)
+          ?.accessMode ?? ('none' as const),
+    })),
   };
 }
 
@@ -164,6 +206,8 @@ function sendNetworkShareError(reply: FastifyReply, error: unknown) {
   }
   if (error instanceof NetworkShareTargetChangedError)
     return reply.code(409).send({ error: error.message, code: 'target_changed' });
+  if (error instanceof NetworkShareMemberError)
+    return reply.code(400).send({ error: error.message });
   if (
     error instanceof InvalidNetworkSharePathError ||
     error instanceof InvalidNetworkShareAddressError
@@ -400,14 +444,38 @@ export function installNetworkShares(app: FastifyInstance, ctx: NetworkShareRout
 
   const projectParams = z.object({ id }).strict();
   const folderParams = z.object({ id, folderId: id }).strict();
+  /** The team the viewer may see in folder settings; without accounts, everyone. */
+  const teamFor = async (projectId: string, viewer: string | undefined) => {
+    const [members, levels, levelOf] = await Promise.all([
+      shares.members.teamMembers(projectId),
+      shares.members.levels(projectId),
+      networkShareLevels(
+        ctx.store,
+        projectId,
+        viewer === undefined ? { kind: 'operator' } : { kind: 'user', userId: viewer },
+      ),
+    ]);
+    if (viewer === undefined || (await shares.members.role(projectId, viewer)) === 'owner')
+      return { members, levels, levelOf };
+    return {
+      members: members.filter((member) => member.userId === viewer),
+      levels: levels.filter((level) => level.userId === viewer),
+      levelOf,
+    };
+  };
 
   app.get('/projects/:id/network-shares/folders', async (request, reply) => {
     const params = projectParams.safeParse(request.params);
     if (!params.success) return reply.code(400).send({ error: 'invalid project id' });
     if (!(await ctx.store.getProject(params.data.id)))
       return reply.code(404).send({ error: 'project not found' });
+    const team = await teamFor(params.data.id, request.localUserId ?? undefined);
     return {
-      folders: (await shares.projectFolders(params.data.id)).map(networkShareFolderView),
+      folders: (await shares.projectFolders(params.data.id)).map((folder) =>
+        networkShareFolderView(folder, team),
+      ),
+      // Who can be given a level, also for a folder not added yet.
+      members: team.members,
     };
   });
 
@@ -440,6 +508,8 @@ export function installNetworkShares(app: FastifyInstance, ctx: NetworkShareRout
         // Read only unless the administrator chose otherwise; granting a folder
         // again without a choice keeps its current access.
         accessMode: body.data.accessMode,
+        // Team members not named start without access.
+        memberAccess: body.data.members,
         // Bind the grant to the server and shared folder that were just checked.
         targetRevision: verified,
       });
@@ -448,7 +518,10 @@ export function installNetworkShares(app: FastifyInstance, ctx: NetworkShareRout
       const granted = await shares.projectFolder(params.data.id, folderId);
       if (!granted) return reply.code(404).send({ error: 'folder not found' });
       reply.code(201);
-      return networkShareFolderView(granted);
+      return networkShareFolderView(
+        granted,
+        await teamFor(params.data.id, request.localUserId ?? undefined),
+      );
     } catch (error) {
       return sendNetworkShareError(reply, error);
     }
@@ -459,11 +532,29 @@ export function installNetworkShares(app: FastifyInstance, ctx: NetworkShareRout
     const body = accessBody.safeParse(request.body);
     if (!params.success || !body.success)
       return reply.code(400).send({ error: 'invalid folder access' });
-    if (!(await shares.setFolderAccess(params.data.id, params.data.folderId, body.data.accessMode)))
-      return reply.code(404).send({ error: 'folder not found' });
-    const changed = await shares.projectFolder(params.data.id, params.data.folderId);
+    const { id: projectId, folderId } = params.data;
+    try {
+      // Members first: they are the part that can be refused, and a refused
+      // change must leave the owners' level as it was.
+      if (
+        body.data.members !== undefined &&
+        !(await shares.members.setLevels(projectId, folderId, body.data.members))
+      )
+        return reply.code(404).send({ error: 'folder not found' });
+      if (
+        body.data.accessMode !== undefined &&
+        !(await shares.setFolderAccess(projectId, folderId, body.data.accessMode))
+      )
+        return reply.code(404).send({ error: 'folder not found' });
+    } catch (error) {
+      return sendNetworkShareError(reply, error);
+    }
+    const changed = await shares.projectFolder(projectId, folderId);
     if (!changed) return reply.code(404).send({ error: 'folder not found' });
-    return networkShareFolderView(changed);
+    return networkShareFolderView(
+      changed,
+      await teamFor(projectId, request.localUserId ?? undefined),
+    );
   });
 
   app.delete('/projects/:id/network-shares/folders/:folderId', async (request, reply) => {

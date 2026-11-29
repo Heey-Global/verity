@@ -22,28 +22,40 @@ const briefs = {
   name: 'Briefs',
   accessMode: 'read-write' as const,
   stale: false,
+  viewerAccess: 'read-write' as const,
+  members: [
+    { userId: 'anna', displayName: 'Anna Keller', accessMode: 'read-write' as const },
+    { userId: 'ben', displayName: 'Ben Ortiz', accessMode: 'none' as const },
+  ],
 };
+const team = briefs.members.map(({ userId, displayName }) => ({ userId, displayName }));
 
 function shareClient(overrides: Record<string, unknown> = {}) {
-  return {
-    networkShares: {
-      listConnections: jest.fn().mockResolvedValue([studio]),
-      testConnection: jest.fn().mockResolvedValue({ ok: true }),
-      addConnection: jest.fn(),
-      updateConnection: jest.fn(),
-      removeConnection: jest.fn(),
-      listProjectFolders: jest.fn().mockResolvedValue([briefs]),
-      browseFolders: jest.fn(async (_id: string, path: string) =>
-        path === ''
-          ? { path: '', folders: [{ name: 'Projects', path: 'Projects' }] }
-          : { path, folders: [] },
-      ),
-      grantProjectFolder: jest.fn().mockResolvedValue(briefs),
-      setProjectFolderAccess: jest.fn().mockResolvedValue({ ...briefs, accessMode: 'read-only' }),
-      removeProjectFolder: jest.fn(),
-      ...overrides,
-    },
-  } as unknown as VerityClient;
+  const networkShares: Record<string, unknown> = {
+    listConnections: jest.fn().mockResolvedValue([studio]),
+    testConnection: jest.fn().mockResolvedValue({ ok: true }),
+    addConnection: jest.fn(),
+    updateConnection: jest.fn(),
+    removeConnection: jest.fn(),
+    listProjectFolders: jest.fn().mockResolvedValue([briefs]),
+    browseFolders: jest.fn(async (_id: string, path: string) =>
+      path === ''
+        ? { path: '', folders: [{ name: 'Projects', path: 'Projects' }] }
+        : { path, folders: [] },
+    ),
+    grantProjectFolder: jest.fn().mockResolvedValue(briefs),
+    setProjectFolderAccess: jest.fn().mockResolvedValue({ ...briefs, accessMode: 'read-only' }),
+    removeProjectFolder: jest.fn(),
+    ...overrides,
+  };
+  // The screen reads folders and team together; derived from the folder list a test sets.
+  networkShares.projectFolderAccess ??= jest.fn(async (projectId: string) => ({
+    folders: await (networkShares.listProjectFolders as (id: string) => Promise<unknown>)(
+      projectId,
+    ),
+    members: team,
+  }));
+  return { networkShares } as unknown as VerityClient;
 }
 
 describe('network share settings', () => {
@@ -166,7 +178,7 @@ describe('disconnecting a share', () => {
 });
 
 describe('project network share folders', () => {
-  it('adds a folder read only unless write access is chosen', async () => {
+  it('adds a folder read only for owners and without access for team members', async () => {
     const client = shareClient({ listProjectFolders: jest.fn().mockResolvedValue([]) });
     render(<ProjectNetworkShares client={client} projectId="p" />);
     fireEvent.press(await screen.findByText('Add folder'));
@@ -176,7 +188,9 @@ describe('project network share folders', () => {
     );
     fireEvent.press(await screen.findByText('Use this folder'));
     expect(await screen.findByText('Access to “Projects”')).toBeTruthy();
-    // The sheet's button, not the list row behind the sheet.
+    expect(screen.getByText('Owners & admins')).toBeTruthy();
+    expect(screen.getByText('Anna Keller')).toBeTruthy();
+    // Nothing chosen: a server without member levels must not get the field.
     fireEvent.press(screen.getAllByText('Add folder').at(-1)!);
     await waitFor(() =>
       expect(client.networkShares.grantProjectFolder).toHaveBeenCalledWith('p', {
@@ -187,18 +201,44 @@ describe('project network share folders', () => {
     );
   });
 
+  it('adds a folder with a team member’s own level, above the owners’', async () => {
+    const client = shareClient({ listProjectFolders: jest.fn().mockResolvedValue([]) });
+    render(<ProjectNetworkShares client={client} projectId="p" />);
+    fireEvent.press(await screen.findByText('Add folder'));
+    fireEvent.press(await screen.findByText('Use this folder'));
+    await screen.findByText('Owners & admins');
+    // Rows in order: owners, Anna, Ben.
+    fireEvent.press(screen.getAllByText('No access')[0]!);
+    fireEvent.press(screen.getAllByText('Read & write')[1]!);
+    fireEvent.press(screen.getAllByText('Add folder').at(-1)!);
+    await waitFor(() =>
+      expect(client.networkShares.grantProjectFolder).toHaveBeenCalledWith('p', {
+        connectionId: 'studio',
+        path: '',
+        accessMode: 'none',
+        members: [{ userId: 'anna', accessMode: 'read-write' }],
+      }),
+    );
+  });
+
   it('changes and removes a folder’s access', async () => {
     const client = shareClient();
     render(<ProjectNetworkShares client={client} projectId="p" />);
-    expect(await screen.findByText('Read and write')).toBeTruthy();
+    expect(await screen.findByText('Read & write')).toBeTruthy();
     fireEvent.press(screen.getByText('Briefs'));
-    fireEvent.press(await screen.findByText('Read only'));
+    await screen.findByText('Owners & admins');
+    // Rows in order: owners, Anna, Ben; each with No access, Read only, Read & write.
+    fireEvent.press(screen.getAllByText('Read only')[0]!);
     await waitFor(() =>
-      expect(client.networkShares.setProjectFolderAccess).toHaveBeenCalledWith(
-        'p',
-        'f1',
-        'read-only',
-      ),
+      expect(client.networkShares.setProjectFolderAccess).toHaveBeenCalledWith('p', 'f1', {
+        accessMode: 'read-only',
+      }),
+    );
+    fireEvent.press(screen.getAllByText('Read only')[2]!);
+    await waitFor(() =>
+      expect(client.networkShares.setProjectFolderAccess).toHaveBeenCalledWith('p', 'f1', {
+        members: [{ userId: 'ben', accessMode: 'read-only' }],
+      }),
     );
     fireEvent.press(screen.getByText('Remove from project'));
     await waitFor(() =>
@@ -279,7 +319,7 @@ describe('project network share folders', () => {
     });
     render(<ProjectNetworkShares client={client} projectId="p" />);
     fireEvent.press(await screen.findByText('Briefs'));
-    fireEvent.press(await screen.findByText('Read only'));
+    fireEvent.press((await screen.findAllByText('Read only'))[0]!);
     fireEvent.press(screen.getAllByLabelText('Close').at(-1)!);
     await act(async () => finish({ ...briefs, accessMode: 'read-only' }));
     expect(screen.queryByText('Remove from project')).toBeNull();

@@ -161,12 +161,26 @@ export class ProjectTeamStore {
     inviteeName: string;
     canExecute: boolean;
     canCode?: boolean;
+    /** Levels in the project's network share folders, given on joining; others are no access. */
+    networkShareAccess?: readonly {
+      folderId: string;
+      accessMode: 'none' | 'read-only' | 'read-write';
+    }[];
     ttlMs?: number;
     now?: Date;
   }): Promise<{ invitation: ProjectInvitation; secret: string }> {
     const canCode = input.canCode ?? false;
     if (canCode && !input.canExecute)
       throw new ProjectTeamError('invalid_rights', 'Working with code needs the right to edit.');
+    const folderAccess = (input.networkShareAccess ?? []).filter(
+      (entry): entry is { folderId: string; accessMode: 'read-only' | 'read-write' } =>
+        entry.accessMode !== 'none',
+    );
+    if (folderAccess.length > 0 && !input.canExecute)
+      throw new ProjectTeamError(
+        'invalid_rights',
+        'Network folders are used through agents, which needs the right to edit.',
+      );
     const now = input.now ?? new Date();
     const ttl = Math.min(input.ttlMs ?? INVITATION_MAX_TTL_MS, INVITATION_MAX_TTL_MS);
     const expiresAt = new Date(now.getTime() + ttl);
@@ -190,6 +204,33 @@ export class ProjectTeamStore {
         })
         .returningAll()
         .executeTakeFirstOrThrow();
+      if (folderAccess.length > 0) {
+        const folders = new Set(
+          (
+            await tx
+              .selectFrom('project_network_share_folders')
+              .select('id')
+              .where('project_id', '=', input.projectId)
+              .execute()
+          ).map((folder) => folder.id),
+        );
+        if (folderAccess.some((entry) => !folders.has(entry.folderId)))
+          throw new ProjectTeamError(
+            'invalid_rights',
+            'A network folder is no longer shared with this project.',
+          );
+        await tx
+          .insertInto('project_invitation_network_share_access')
+          .values(
+            folderAccess.map((entry) => ({
+              invitation_id: id,
+              folder_id: entry.folderId,
+              access_mode: entry.accessMode,
+            })),
+          )
+          .onConflict((conflict) => conflict.columns(['invitation_id', 'folder_id']).doNothing())
+          .execute();
+      }
       await this.enqueue(
         tx,
         'team.invite.create',
@@ -608,6 +649,27 @@ export class ProjectTeamStore {
           can_manage: false,
         })
         .execute();
+      // The network folder levels chosen with the invitation, for folders the
+      // project still has; only someone who may work with agents uses them.
+      if (row.can_execute)
+        await tx
+          .insertInto('project_network_share_member_access')
+          .columns(['folder_id', 'project_id', 'user_id', 'access_mode'])
+          .expression((eb) =>
+            eb
+              .selectFrom('project_invitation_network_share_access as a')
+              .innerJoin('project_network_share_folders as f', 'f.id', 'a.folder_id')
+              .select([
+                'a.folder_id',
+                'f.project_id',
+                eb.val(userId).as('user_id'),
+                'a.access_mode',
+              ])
+              .where('a.invitation_id', '=', row.id)
+              .where('f.project_id', '=', row.project_id),
+          )
+          .onConflict((conflict) => conflict.columns(['folder_id', 'user_id']).doNothing())
+          .execute();
       await tx
         .updateTable('project_invitations')
         .set({

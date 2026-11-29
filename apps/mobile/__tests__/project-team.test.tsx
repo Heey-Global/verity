@@ -180,6 +180,7 @@ it('creates an invitation with the chosen right and opens it', async () => {
   const client = {
     getProject: jest.fn().mockResolvedValue({ project: { id: 'p1', name: 'verity' } }),
     createProjectInvitation: create,
+    networkShares: { listProjectFolders: jest.fn().mockResolvedValue([]) },
   } as unknown as VerityClient;
   render(<InviteView client={client} projectId="p1" />);
   fireEvent.changeText(screen.getByLabelText('Your name, as invited people see it'), ' Holger ');
@@ -205,11 +206,57 @@ it('creates an invitation with the chosen right and opens it', async () => {
   );
 });
 
+it('gives the invitee the chosen network folder levels, and none without Edit', async () => {
+  const create = jest.fn().mockResolvedValue({ invitation, linkFields: null });
+  const folder = (id: string, name: string) => ({
+    id,
+    connectionId: 'nas',
+    connectionLabel: 'Studio NAS',
+    path: `Projects/${name}`,
+    name,
+    accessMode: 'read-only' as const,
+    stale: false,
+    members: [],
+  });
+  const client = {
+    getProject: jest.fn().mockResolvedValue({ project: { id: 'p1', name: 'verity' } }),
+    createProjectInvitation: create,
+    networkShares: {
+      listProjectFolders: jest
+        .fn()
+        .mockResolvedValue([folder('f1', 'Briefs'), folder('f2', 'Archive')]),
+    },
+  } as unknown as VerityClient;
+  render(<InviteView client={client} projectId="p1" />);
+  fireEvent.changeText(screen.getByLabelText('Who are you inviting?'), 'Jordan');
+  expect(await screen.findByText('Briefs')).toBeOnTheScreen();
+  expect(screen.getByText('Studio NAS › Projects › Archive')).toBeOnTheScreen();
+  // Rows in order: Briefs, Archive; both start without access.
+  fireEvent.press(screen.getAllByText('Read & write')[0]!);
+  fireEvent.press(screen.getByText('Create invitation'));
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith('p1', {
+      inviteeName: 'Jordan',
+      canExecute: true,
+      networkShareAccess: [{ folderId: 'f1', accessMode: 'read-write' }],
+    }),
+  );
+  // Folders are used through agents: without Edit the choice is gone and nothing is sent.
+  fireEvent.press(screen.getByText('Can edit'));
+  expect(screen.queryByText('Read & write')).not.toBeOnTheScreen();
+  expect(screen.getByText(/Needs Edit/)).toBeOnTheScreen();
+  fireEvent.press(screen.getByText('Create invitation'));
+  await waitFor(() =>
+    expect(create).toHaveBeenLastCalledWith('p1', { inviteeName: 'Jordan', canExecute: false }),
+  );
+});
+
 it('invites with Code only when it is chosen, and checks Edit along with it', async () => {
   const create = jest.fn().mockResolvedValue({ invitation, linkFields: null });
   const client = {
     getProject: jest.fn().mockResolvedValue({ project: { id: 'p1', name: 'verity' } }),
     createProjectInvitation: create,
+    networkShares: { listProjectFolders: jest.fn().mockResolvedValue([]) },
   } as unknown as VerityClient;
   render(<InviteView client={client} projectId="p1" code />);
   fireEvent.changeText(screen.getByLabelText('Who are you inviting?'), 'Kim');

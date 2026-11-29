@@ -122,6 +122,19 @@ leave the changes in the session for a member with Code. Allowing a secret or
 network permission prompt likewise requires Code; denying one stays with
 execute.
 
+**Network share folders are set per person.** A network share folder granted
+to a project has one level for its owners (creator, managers and instance
+administrators) and one for each other member with execute: no access, read
+only, or read and write. No level caps another. A turn uses the level of the
+person it runs for, read again on every call, so a lowered level, lost execute
+or a disabled account ends access in running sessions; a turn without a person
+has none. Losing execute clears a member's folder levels. Invitations carry the
+levels the invitee receives on joining, locally like Code, without changing the
+Uplink contract. Allowing a card that changes what exists on a share requires
+read and write in each folder it touches, rather than Code, because whoever
+allows the change answers for it. The details are in
+[network shares](../network-shares.md).
+
 **Project creation is build authority.** Creating a project provisions a
 sandbox and may build a repository-supplied `devcontainer.json` on the host's
 Docker through the policy gateway of ADR 0017. Team members cannot create
