@@ -297,22 +297,23 @@ export class RepairSupervisionStore {
       };
     });
     await this.projectQA.file(projectId, incident.id, resource, revision);
-    // Informational: the step follows filing so it links its issue; a failed filing
-    // leaves the incident to the next sweep without a step.
-    if (fresh) {
-      const filed = (
-        await sql<{
-          issue_id: string | null;
-        }>`select issue_id from repair_incidents where id = ${incident.id}`.execute(this.db)
-      ).rows[0];
-      await recordQAActivity(this.db, {
-        projectId,
-        kind: 'failed',
-        resource,
-        issueId: filed?.issue_id ?? null,
-        sessionId: (await this.sessionOrigin(projectId, resource)) ?? null,
-      });
-    }
+    // Informational: the step follows filing so it links its issue. Recording it never
+    // fails an observation that is already stored.
+    if (fresh)
+      await (async () => {
+        const filed = (
+          await sql<{
+            issue_id: string | null;
+          }>`select issue_id from repair_incidents where id = ${incident.id}`.execute(this.db)
+        ).rows[0];
+        await recordQAActivity(this.db, {
+          projectId,
+          kind: 'failed',
+          resource,
+          issueId: filed?.issue_id ?? null,
+          sessionId: (await this.sessionOrigin(projectId, resource)) ?? null,
+        });
+      })().catch(() => undefined);
     return incident;
   }
   async dispatchReceipt(id: string): Promise<

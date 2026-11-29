@@ -232,6 +232,9 @@ export function registerProjectQAChatRoute(
       return reply.code(403).send({ error: 'Permission to work with the agent required' });
     if (!(await store.repairs.qa()).enabled)
       return reply.code(409).send({ error: 'QA is switched off in system settings' });
+    const project = await store.getProject(id);
+    if (!project || !['github', 'forgejo'].includes(project.kind ?? 'github'))
+      return reply.code(404).send({ error: 'QA exists only in coding projects' });
     const mandate = await store.repairs.mandate(id);
     if (!mandate || mandate.mode === 'off')
       return reply.code(409).send({ error: 'QA is switched off for this project' });

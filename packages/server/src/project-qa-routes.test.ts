@@ -249,6 +249,20 @@ it('opens the QA chat before QA ever reviewed the project, once, for members who
       sessionId,
     });
     expect(ensure).toHaveBeenCalledTimes(1);
+    // A project without a code repository has no QA to chat with.
+    await ctx.store.upsertProject({
+      id: 'notes',
+      owner: 'team',
+      repo: 'notes',
+      containerName: 'notes',
+      state: 'active',
+      kind: 'local',
+    });
+    await ctx.store.repairs.configure('notes', 'admin', 'automatic');
+    expect(
+      (await server.inject({ method: 'POST', url: '/projects/notes/qa/chat' })).statusCode,
+    ).toBe(404);
+    expect(ensure).toHaveBeenCalledTimes(1);
     await ctx.store.repairs.configure('a', 'admin', 'off');
     expect((await server.inject({ method: 'POST', url: '/projects/a/qa/chat' })).statusCode).toBe(
       409,
