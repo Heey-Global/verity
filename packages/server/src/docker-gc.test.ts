@@ -7,6 +7,7 @@ import {
   planRelaySweep,
   runDockerGc,
   describeBuildCapacityReclamation,
+  dockerGcDiagnostics,
   startDockerGcScheduler,
   type DockerGcDeps,
 } from './docker-gc.js';
@@ -1174,5 +1175,74 @@ it('keeps removal notifications when post-removal measurement is unavailable', a
   expect(onProjectImageRemoved).toHaveBeenCalledWith({
     ref: 'verity-devc-example:old',
     imageId: 'old',
+  });
+});
+
+// Under disk pressure two server and three sandbox generations no container
+// used stayed on disk (~9 GB each), and the pass reported one error with no
+// detail, so nothing about why it freed nothing was visible from outside.
+describe('low-disk release retention and diagnostics', () => {
+  const repository = 'ghcr.io/heey-global/verity/verity-server';
+  const releases = () => [
+    image({
+      id: 'sha256:v3',
+      repoDigests: [`${repository}@sha256:${'a'.repeat(64)}`],
+      created: 300,
+    }),
+    image({
+      id: 'sha256:v2',
+      repoDigests: [`${repository}@sha256:${'b'.repeat(64)}`],
+      created: 200,
+    }),
+    image({
+      id: 'sha256:v1',
+      repoDigests: [`${repository}@sha256:${'c'.repeat(64)}`],
+      created: 100,
+    }),
+    image({
+      id: 'sha256:c1',
+      repoDigests: [`ghcr.io/heey-global/verity/verity-preview-connector@sha256:${'d'.repeat(64)}`],
+      created: 100,
+    }),
+    image({
+      id: 'sha256:c2',
+      repoDigests: [`ghcr.io/heey-global/verity/verity-preview-connector@sha256:${'e'.repeat(64)}`],
+      created: 200,
+    }),
+    image({
+      id: 'sha256:c3',
+      repoDigests: [`ghcr.io/heey-global/verity/verity-preview-connector@sha256:${'f'.repeat(64)}`],
+      created: 300,
+    }),
+  ];
+  it('keeps one unused release generation under disk pressure, never an in-use one', async () => {
+    const docker = fakeDocker({
+      images: releases(),
+      containers: [{ id: 'server', imageId: 'sha256:v2', state: 'running' }],
+    });
+    await runDockerGc(deps(docker, { freeBytes: () => Promise.resolve(1024 ** 3) }));
+    expect(docker.removedImages.sort()).toEqual(['sha256:c1', 'sha256:c2', 'sha256:v1']);
+  });
+  it('keeps the rollback generation with free space', async () => {
+    const docker = fakeDocker({ images: releases(), containers: [] });
+    await runDockerGc(deps(docker));
+    expect(docker.removedImages.sort()).toEqual(['sha256:c1', 'sha256:v1']);
+  });
+  it('exposes bounded error details and what each category freed', async () => {
+    const docker = fakeDocker({
+      images: releases(),
+      containers: [],
+      removeImage: (ref) =>
+        ref === 'sha256:v1'
+          ? Promise.reject(new Error('conflict: image in use'))
+          : Promise.resolve(),
+      pruneBuildCache: () => Promise.resolve(1234),
+    });
+    const diagnostics = dockerGcDiagnostics(await runDockerGc(deps(docker)));
+    expect(diagnostics.errors).toBe(1);
+    expect(diagnostics.errorDetails).toEqual([
+      { resource: 'image sha256:v1', message: 'conflict: image in use' },
+    ]);
+    expect(diagnostics.freed).toMatchObject({ buildCacheBytes: 1234, volumesRemoved: 0 });
   });
 });

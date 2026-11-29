@@ -1,6 +1,6 @@
 // Scripts must resolve current sources even when workspace dist has not been built.
 import { nativeRetirementSchema } from '../packages/events/src/storage-reclamation.js';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -182,4 +182,44 @@ else echo '{"mounts":[{"Source":"${run}"}],"identity":"server","running":${!opti
       expect(existsSync(join(f.state, 'native-retired'))).toBe(true);
     },
   );
+  // Builds hold the admission lock shared for their whole run; with one
+  // overlapping the next, the five-second exclusive wait never succeeded and
+  // retirement stayed deferred. The helper now asks the Server to drain.
+  it('requests a bounded admission drain while builds hold the lock', async () => {
+    const f = fixture();
+    const lock = join(f.run, 'build-admission.lock');
+    const holder = spawn('flock', ['--shared', lock, 'cat'], {
+      stdio: ['pipe', 'ignore', 'ignore'],
+    });
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(f.invoke().status).toBe(0);
+      expect(f.report()).toMatchObject({ state: 'deferred', blockers: ['builder-admission-busy'] });
+      const drain = join(f.run, 'admission-drain-requested');
+      expect(existsSync(drain)).toBe(true);
+      expect(existsSync(join(f.root, 'runc-native', 'old'))).toBe(true);
+    } finally {
+      holder.stdin.end();
+      await new Promise((resolve) => holder.once('exit', resolve));
+    }
+    // With the lock free the request has done its work and is withdrawn.
+    expect(f.invoke().status).toBe(0);
+    expect(existsSync(join(f.run, 'admission-drain-requested'))).toBe(false);
+    expect(f.report().state).toBe('completed');
+  }, 20_000);
+  it('requests no drain once native state is gone', async () => {
+    const f = fixture();
+    rmSync(join(f.root, 'runc-native'), { recursive: true });
+    const holder = spawn('flock', ['--shared', join(f.run, 'build-admission.lock'), 'cat'], {
+      stdio: ['pipe', 'ignore', 'ignore'],
+    });
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(f.invoke().status).toBe(0);
+      expect(existsSync(join(f.run, 'admission-drain-requested'))).toBe(false);
+    } finally {
+      holder.stdin.end();
+      await new Promise((resolve) => holder.once('exit', resolve));
+    }
+  }, 20_000);
 });

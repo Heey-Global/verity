@@ -139,8 +139,15 @@ after the session it was working on, and starts again on its own 15 minutes
 later, until one pass reaches every project; it no longer waits for the next
 daily or low-disk maintenance pass. A failure on one preserved copy no longer
 keeps the other copies or an idle session's private installation in place. A dev
-server or preview holds back only its own session's pass; a project-level
-public share and the orphan pass still hold the project. In a running project a
+server or preview holds back only its own session's pass. A public share holds
+the session it names, or the session its dev server previews; a share naming
+neither serves the main checkout and holds no session worktree, and a share
+whose dev server cannot be resolved holds every session. Sessions whose
+worktree lies outside the project's `.verity-sessions` (Documents sessions and
+other layouts) are skipped before any claim and counted as `unmanaged`, not
+reported as blockers. Because one pass covers only what its budget reaches,
+`worktrees.cycle` sums passes, sessions visited, removals and removed dependency
+bytes since the last pass that reached every project. In a running project a
 session is collected under its own hold only: turns in other sessions of the
 project do not defer it. Sleeping projects and the orphan pass still use the
 project-wide mutation, since only they need a maintenance sandbox for Git.
@@ -446,8 +453,22 @@ meeting jobs, moves, and sessions running a managed dev server or preview, and
 rechecks activity. A server or preview holds only its own session's worktree;
 other idle sessions of the same project are still collected. A project
 deletion or a session being created holds the whole project, and the pass over
-orphaned worktree registrations waits while any server or preview runs in the
-project.
+orphaned worktree registrations waits while any server or live public preview
+runs in the project.
+
+A public share counts as live while it is being created or revoked, or while
+its connector runs without the offline page. An active share whose sandbox
+stopped or was replaced keeps its link with an offline connector until it
+expires or the sandbox returns; it reads no worktree, container or cache and no
+longer holds project-wide storage work. A connector whose state cannot be read
+counts as live. Preview reconciliation also removes connector containers whose
+share has ended or whose record is gone.
+
+Worktree registrations outside the sandbox checkout are never collector-made;
+they are ignored instead of failing the project's whole registration list. A
+project without a Git directory has no orphan pass. A failed or absent project
+whose sandbox container is gone reaches Git through a maintenance image, as a
+sleeping one does.
 Source and Git metadata stay intact while regenerable dependencies are slimmed.
 Storage collection waits for an existing project mutation within its one-minute
 pass budget, then rechecks active work. Timeout retains the existing owner and
@@ -513,8 +534,14 @@ container still present continues to pin its image.
 After successful managed deployment and companion reconciliation, completed
 Compose seed/init jobs are removed without their volumes. Failed jobs remain
 available for diagnosis. GC also reconciles old successful bootstrap jobs once
-a newer matching Compose server is running. The two-generation release-image
-retention policy remains unchanged, including under low disk.
+a newer matching Compose server is running. Release images of the server,
+sandbox, project relay, preview connector and Matrix connector repositories keep
+two generations; under low disk one. Images any container references, running
+or stopped, are always kept. Diagnostics list up to 20 failed GC steps with
+their resource and message (`lastGc.errorDetails`) and what each category freed
+(`lastGc.freed`, and `result.freed` of a manual reclamation): apparent and
+exclusive image bytes, build cache bytes, removed volumes and relays,
+verified dependency bytes and runner cache bytes. Null means unmeasured.
 
 ## BuildKit and diagnostics
 
@@ -541,6 +568,15 @@ subsequent pass can verify and finish recovery; an unsupported state requires
 maintenance. File allocation and filesystem free-space change are reported
 separately. Other host activity can affect the latter; no exact future saving is
 guaranteed by an inventory estimate.
+
+Builds hold the admission lock shared for their whole run, so overlapping
+builds could keep the reconciler's five-second exclusive wait from ever
+succeeding. While native state still awaits retirement and the lock is busy, the
+reconciler writes `admission-drain-requested` in the run directory, at most once
+an hour. For four minutes from that request the Server admits no new build and
+treats the wait as builder maintenance (builds already wait up to ten minutes for
+it), so running builds can finish. A stale, future-dated or non-file request is
+ignored. The reconciler removes the request once it holds the lock.
 
 The matching signed host-builder bundle must be installed as well as the Server
 release. The existing root-owned snapshotter timer services native requests on its next
