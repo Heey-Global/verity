@@ -16,8 +16,17 @@ export interface SessionDeletionPayload {
 
 export class SessionDeletionDeadlineError extends Error {
   constructor() {
-    super('Session deletion is still pending; retry shortly');
+    super('Verity is busy and could not confirm the deletion yet; try again in a moment');
   }
+}
+
+/**
+ * The answer once the durable tombstone exists but the logical delete has not
+ * finished: the deletion is owned by the server and completes (or is resumed)
+ * without the client, so reporting it as a failure would be false.
+ */
+export function acceptedSessionDeletion(sessionId: string) {
+  return { sessionId, cleanup: 'pending' as const, deletion: 'pending' as const };
 }
 
 /** A deadline bounds the caller, never releases ownership of the unfinished operation. */
@@ -63,6 +72,8 @@ export function createSessionDeletionManager(options: {
   stopDeadlineMs?: number;
 }) {
   const logical = new Map<string, Promise<void>>();
+  // Whether the running logical work for an id has a durable tombstone behind it.
+  const admissions = new Map<string, { admitted: boolean }>();
   const cleaning = new Map<string, Promise<void>>();
   const confirmed = new Set<string>();
   const artifactPurges = new Map<string, Promise<void>>();
@@ -258,7 +269,9 @@ export function createSessionDeletionManager(options: {
       const work = finishLogical(record.sessionId, payload).then(() => {
         void clean(record.sessionId, payload);
       });
+      const admission = { admitted: true };
       logical.set(record.sessionId, work);
+      admissions.set(record.sessionId, admission);
       void work
         .catch((error: unknown) => {
           void defer(record.sessionId, payload).catch((error: unknown) =>
@@ -266,7 +279,10 @@ export function createSessionDeletionManager(options: {
           );
           options.report(record.sessionId, 'db', 'deferred', 0, error);
         })
-        .finally(() => logical.delete(record.sessionId));
+        .finally(() => {
+          logical.delete(record.sessionId);
+          if (admissions.get(record.sessionId) === admission) admissions.delete(record.sessionId);
+        });
       // Do not stack up synchronous DB work; a wedged operation retains its slot.
       await deletionDeadline(work, options.deadlineMs ?? 15_000).catch(() => undefined);
     }
@@ -275,6 +291,7 @@ export function createSessionDeletionManager(options: {
     async remove(session: SessionRecord, onAdmitted?: () => void) {
       let work = logical.get(session.sessionId);
       if (!work) {
+        const admission = { admitted: false };
         work = (async () => {
           const tombstone = await options.store.getSessionDeletion(session.sessionId);
           if (tombstone && !tombstone.cleanupPending) return;
@@ -291,18 +308,30 @@ export function createSessionDeletionManager(options: {
           await phase(session.sessionId, 'admission', () =>
             options.store.queueSessionDeletion(session.sessionId, JSON.stringify(payload)),
           );
+          admission.admitted = true;
           options.fence(session.sessionId);
           onAdmitted?.();
           await finishLogical(session.sessionId, payload);
           void clean(session.sessionId, payload);
         })();
         logical.set(session.sessionId, work);
-        void work.catch(() => undefined).finally(() => logical.delete(session.sessionId));
+        admissions.set(session.sessionId, admission);
+        void work
+          .catch(() => undefined)
+          .finally(() => {
+            logical.delete(session.sessionId);
+            if (admissions.get(session.sessionId) === admission)
+              admissions.delete(session.sessionId);
+          });
       }
       try {
         await deletionDeadline(work, options.deadlineMs ?? 15_000);
         options.report(session.sessionId, 'request', 'completed', 0);
-        return { sessionId: session.sessionId, cleanup: 'pending' as const };
+        return {
+          sessionId: session.sessionId,
+          cleanup: 'pending' as const,
+          deletion: 'complete' as const,
+        };
       } catch (error) {
         options.report(
           session.sessionId,
@@ -313,6 +342,10 @@ export function createSessionDeletionManager(options: {
         );
         throw error;
       }
+    },
+    /** A durable tombstone exists and this process still owns the unfinished logical delete. */
+    isAdmitted(id: string): boolean {
+      return admissions.get(id)?.admitted === true;
     },
     waitForLogical(id: string) {
       return logical.get(id) ?? Promise.resolve();
