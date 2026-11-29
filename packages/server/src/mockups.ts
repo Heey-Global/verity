@@ -56,7 +56,7 @@ export const HTML_MOCKUP_VIEWPORTS = {
   desktop: { width: 1280, height: 800 },
 } as const;
 
-export type HtmlMockupViewport = keyof typeof HTML_MOCKUP_VIEWPORTS;
+type HtmlMockupViewport = keyof typeof HTML_MOCKUP_VIEWPORTS;
 
 function mockupHtml(
   name: string,
