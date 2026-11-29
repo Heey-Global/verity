@@ -9,6 +9,7 @@ import {
   googleConnectionCompatibilityProblems,
   projectCompatibilityProblems,
   eventDataCompatibilityProblems,
+  sessionTurnCompatibilityProblems,
   compareBaseline,
   compareImplementations,
   facadeImplementations,
@@ -959,4 +960,28 @@ it('guards event data delegates and allows the project layer to retire', () => {
     [],
   );
   expect(eventDataCompatibilityProblems(current, '')).not.toEqual([]);
+});
+
+it('guards session turn delegates and the event data retirement edge', () => {
+  const current = readFileSync('packages/store/src/session-turn-compatibility.ts', 'utf8');
+  expect(sessionTurnCompatibilityProblems(current)).toEqual([]);
+  for (const mutated of [
+    current.replace(
+      'this.turnRecords.deleteQueuedTurn(id)',
+      'this.turnRecords.clearRunningTurn(id)',
+    ),
+    current.replace('extends EventDataCompatibility', 'extends ForeignBase'),
+    current.replace(
+      'import { EventDataCompatibility }',
+      'import unrelated, { EventDataCompatibility }',
+    ),
+  ]) {
+    expect(mutated).not.toBe(current);
+    expect(sessionTurnCompatibilityProblems(mutated)).not.toEqual([]);
+  }
+  const retired = current
+    .replaceAll('EventDataCompatibility', 'ProjectCompatibility')
+    .replace('./event-data-compatibility.js', './project-compatibility.js');
+  expect(sessionTurnCompatibilityProblems(retired, current, 'ProjectCompatibility')).toEqual([]);
+  expect(sessionTurnCompatibilityProblems(current, '')).not.toEqual([]);
 });
