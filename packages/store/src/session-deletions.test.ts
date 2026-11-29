@@ -13,17 +13,15 @@ beforeEach(async () => {
 });
 afterEach(() => vi.restoreAllMocks());
 it('finishes cleanup through the instance override', async () => {
-  let receiver: EventStore | undefined;
   const cleanup = vi
     .spyOn(ctx.store, 'withSessionDeletionCleanup')
     .mockImplementation(async function (this: EventStore, _sessionId, work) {
-      receiver = this;
+      expect(this).toBe(ctx.store);
       return work('{}');
     });
 
   await expect(ctx.store.finishSessionDeletionCleanup('session')).resolves.toBeUndefined();
   expect(cleanup).toHaveBeenCalledExactlyOnceWith('session', expect.any(Function));
-  expect(receiver).toBe(ctx.store);
   await expect(cleanup.mock.results[0]?.value).resolves.toBe(true);
 });
 
