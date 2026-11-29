@@ -143,6 +143,13 @@ describe('dependency activation evidence', () => {
     const latest = join(f.gitDir, 'verity-dependencies-copy-observation.json');
     writeFileSync(latest, JSON.stringify({ copyAdmission: { ...copyAdmission, copiedBytes: 7 } }));
     expect((await readDependencyCopyObservation(f.gitDir, f.root))?.copiedBytes).toBe(7);
+    const newer = { ...copyAdmission, observedAt: '2026-11-22T00:00:00.000Z' };
+    writeFileSync(path, JSON.stringify({ copyAdmission: newer }));
+    expect(await readDependencyCopyObservation(f.gitDir, f.root)).toEqual({
+      path: f.root,
+      ...newer,
+    });
+
     rmSync(latest);
     for (const change of [
       { copiedBytes: -1 },

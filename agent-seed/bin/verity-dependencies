@@ -549,11 +549,13 @@ function contained(root, path) {
   const rel = relative(root, path);
   return rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel);
 }
-function stageInputs(root, stage) {
+function stageInputs(root, stage, nested) {
   mkdirSync(stage, { recursive: true, mode: 0o700 });
   for (const path of inputFiles(root)) {
     const source = join(root, path);
     if (!existsSync(source)) continue;
+    if (nested && /(^|\/)\.npmrc$/u.test(path) && ignoredProjectConfig(root, path))
+      throw new Error(JSON.stringify(path) + ' is ignored by Git and cannot be staged.');
     if (!contained(root, realpathSync(source)) || !lstatSync(source).isFile())
       throw new Error('Dependency input must be a regular file inside the project.');
     mkdirSync(dirname(join(stage, path)), { recursive: true });
@@ -871,9 +873,9 @@ function moduleCheckoutProject(root) {
 const usage =
   'Usage: verity dependencies [status|install] [--package <repo-relative-path>] [--private (install only)]';
 
-function ignoredProjectConfig(root) {
-  if (!existsSync(join(root, '.npmrc'))) return false;
-  const result = spawnSync('git', ['-C', root, 'check-ignore', '--quiet', '--', '.npmrc']);
+function ignoredProjectConfig(root, path = '.npmrc') {
+  if (!existsSync(join(root, path))) return false;
+  const result = spawnSync('git', ['-C', root, 'check-ignore', '--quiet', '--', path]);
   if (result.status === 0) return true;
   if (result.status === 1) return false;
   throw new Error('Could not check whether the package .npmrc is ignored by Git.');
@@ -1325,7 +1327,7 @@ async function main(action, repository, root) {
       rmSync(stage, { recursive: true, force: true });
       admitCopy(cacheRoot, { bytes: 0, inodes: 0 });
       storageLease = await beginCapacityLease('dependency-prepare', { bytes: 0, inodes: 0 });
-      stageInputs(root, stage);
+      stageInputs(root, stage, Boolean(packagePath));
       if (identity(root, stage) !== currentIdentity)
         throw new Error(
           'Staged dependency inputs differ from the requested identity; installation remains blocked.',
