@@ -11,6 +11,7 @@ import {
   eventDataCompatibilityProblems,
   sessionTurnCompatibilityProblems,
   eventWriteCompatibilityProblems,
+  sessionMoveCompatibilityProblems,
   compareBaseline,
   compareImplementations,
   facadeImplementations,
@@ -524,7 +525,7 @@ it('allows either compatibility layer to retire through the production guard', (
     join(root, 'packages/store/src/store.ts'),
     facade('SessionAutomationCompatibility', 'session-automation-compatibility').replace(
       '{}',
-      '{ getProject(id) { return this.projectLifecycle.getProject(id); } getVeritySettings() { return this.veritySettings.getVeritySettings(); } getGoogleServiceCredentials(...args) { return this.googleConnections.getGoogleServiceCredentials(...args); } getBoundedHistory(...args) { return this.eventHistory.getBoundedHistory(...args); } }',
+      '{ prepareSessionMove(input) { return this.sessionMoves.prepareSessionMove(input); } appendEvent(id, event) { return this.eventWrites.appendEvent(id, event); } listRunningTurns(id) { return this.turnRecords.listRunningTurns(id); } getProject(id) { return this.projectLifecycle.getProject(id); } getVeritySettings() { return this.veritySettings.getVeritySettings(); } getGoogleServiceCredentials(...args) { return this.googleConnections.getGoogleServiceCredentials(...args); } getBoundedHistory(...args) { return this.eventHistory.getBoundedHistory(...args); } }',
     ),
   );
   execFileSync('git', ['add', '.'], { cwd: root });
@@ -654,6 +655,26 @@ it('allows either compatibility layer to retire through the production guard', (
     ),
   );
   expect(checkStoreArchitecture(root)).toContain('Facade shadows compatibility member: getEvents');
+  const moveLayerPaths = ['session-turn', 'event-write', 'session-move'].map(
+    (name) => `packages/store/src/${name}-compatibility.ts`,
+  );
+  for (const path of moveLayerPaths) writeFileSync(join(root, path), readFileSync(path, 'utf8'));
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('SessionMoveCompatibility', 'session-move-compatibility'),
+  );
+  expect(checkStoreArchitecture(root)).toEqual([]);
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('SessionMoveCompatibility', 'session-move-compatibility').replace(
+      '{}',
+      '{ getSessionMove(id, operation) { return this.sessionMoves.getSessionMove(operation, id); } }',
+    ),
+  );
+  expect(checkStoreArchitecture(root)).toContain(
+    'Facade shadows compatibility member: getSessionMove',
+  );
+  for (const path of moveLayerPaths) rmSync(join(root, path));
   rmSync(join(root, eventDataPath));
   rmSync(join(root, connectionsPath));
   writeFileSync(
@@ -1009,4 +1030,34 @@ it('guards event write delegates and the session turn retirement edge', () => {
     .replace('./session-turn-compatibility.js', './event-data-compatibility.js');
   expect(eventWriteCompatibilityProblems(retired, current, 'EventDataCompatibility')).toEqual([]);
   expect(eventWriteCompatibilityProblems(current, '')).not.toEqual([]);
+});
+
+it('guards session move delegates, callback dispatch and the event write retirement edge', () => {
+  const current = readFileSync('packages/store/src/session-move-compatibility.ts', 'utf8');
+  expect(sessionMoveCompatibilityProblems(current)).toEqual([]);
+  for (const mutated of [
+    current.replace(
+      'this.sessionMoves.getSessionMove(sessionId, operationId)',
+      'this.sessionMoves.getSessionMove(operationId, sessionId)',
+    ),
+    current.replace(
+      'this.getSessionBackendStates(sessionId)',
+      'super.getSessionBackendStates(sessionId)',
+    ),
+    current.replace('extends EventWriteCompatibility', 'extends ForeignBase'),
+    current.replace(
+      'import { EventWriteCompatibility }',
+      'import unrelated, { EventWriteCompatibility }',
+    ),
+  ]) {
+    expect(mutated).not.toBe(current);
+    expect(sessionMoveCompatibilityProblems(mutated)).not.toEqual([]);
+  }
+  const retired = current
+    .replaceAll('EventWriteCompatibility', 'SessionTurnCompatibility')
+    .replace('./event-write-compatibility.js', './session-turn-compatibility.js');
+  expect(sessionMoveCompatibilityProblems(retired, current, 'SessionTurnCompatibility')).toEqual(
+    [],
+  );
+  expect(sessionMoveCompatibilityProblems(current, '')).not.toEqual([]);
 });
