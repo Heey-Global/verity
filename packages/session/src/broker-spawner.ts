@@ -8,6 +8,7 @@ import type { SpawnedProcess, Spawner } from './backend-contract.js';
 const PROTOCOL_VERSION = 1;
 const STDOUT_HIGH_WATER_BYTES = 1024 * 1024;
 const MAX_BROKER_FRAME_BYTES = 8 * 1024 * 1024;
+const STDIN_CHUNK_BYTES = 64 * 1024;
 
 /**
  * The only part of {@link SpawnOptions.env} that crosses to the broker. The
@@ -97,14 +98,27 @@ class AsyncTextQueue implements AsyncIterable<string> {
   }
 }
 
-function encode(data: string): string {
-  return Buffer.from(data, 'utf8').toString('base64');
-}
-
 function send(socket: Socket, frame: object): boolean {
   if (socket.destroyed || !socket.writable) return false;
   socket.write(`${JSON.stringify(frame)}\n`);
   return true;
+}
+
+function sendStdin(socket: Socket, data: string): boolean {
+  // ACP writes can contain a full image. Slice the UTF-8 bytes before base64
+  // encoding so the broker cap applies to each envelope and Unicode survives.
+  const bytes = Buffer.from(data, 'utf8');
+  for (let offset = 0; offset < bytes.length; offset += STDIN_CHUNK_BYTES) {
+    if (
+      !send(socket, {
+        protocolVersion: PROTOCOL_VERSION,
+        kind: 'stdin',
+        data: bytes.subarray(offset, offset + STDIN_CHUNK_BYTES).toString('base64'),
+      })
+    )
+      return false;
+  }
+  return !socket.destroyed && socket.writable;
 }
 
 async function requireBrokerIsolation(
@@ -195,7 +209,7 @@ export function createBrokerSpawner(
     const flushInput = (): void => {
       if (!spawned || settled) return;
       for (const data of pendingInput.splice(0)) {
-        send(socket, { protocolVersion: PROTOCOL_VERSION, kind: 'stdin', data: encode(data) });
+        if (!sendStdin(socket, data)) return;
       }
       if (stdinClosed) send(socket, { protocolVersion: PROTOCOL_VERSION, kind: 'close-stdin' });
       if (pendingSignal !== undefined) {
@@ -340,12 +354,7 @@ export function createBrokerSpawner(
       writeStdin: (data) => {
         if (stdinClosed || settled) return false;
         if (!spawned) pendingInput.push(data);
-        else
-          return send(socket, {
-            protocolVersion: PROTOCOL_VERSION,
-            kind: 'stdin',
-            data: encode(data),
-          });
+        else return sendStdin(socket, data);
         return true;
       },
       closeStdin: () => {

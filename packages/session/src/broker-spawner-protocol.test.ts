@@ -340,6 +340,35 @@ describe('broker spawner protocol handling', () => {
     ]);
   });
 
+  it.each(['initial', 'live'])(
+    'splits %s stdin that exceeds the broker frame cap',
+    async (mode) => {
+      const broker = await startScriptedBroker();
+      const input = 'x' + '🙂'.repeat(2 * 1024 * 1024);
+      const handle = await connect(
+        broker,
+        mode === 'initial' ? { stdin: input } : { keepStdinOpen: true },
+      );
+      broker.send({ ok: true, kind: 'spawned', pid: 7 });
+      if (mode === 'live') {
+        expect(handle.writeStdin?.(input)).toBe(true);
+        handle.closeStdin?.();
+      }
+      await vi.waitFor(() => expect(broker.requests.at(-1)?.kind).toBe('close-stdin'), {
+        timeout: 5_000,
+      });
+      const frames = broker.requests.slice(1, -1);
+      const decoded = frames.map((frame) => {
+        expect(frame.kind).toBe('stdin');
+        expect(Buffer.byteLength(JSON.stringify(frame)) + 1).toBeLessThan(8 * 1024 * 1024);
+        return Buffer.from(String(frame.data), 'base64');
+      });
+      expect(Buffer.concat(decoded).toString('utf8') === input).toBe(true);
+      broker.send({ ok: true, kind: 'exit', code: 0 });
+      await expect(handle.exited).resolves.toBe(0);
+    },
+  );
+
   // An agent that outruns its reader would otherwise queue its whole stdout in
   // this process's heap. Past the high-water mark the socket stops being read, so
   // the backlog is held in the kernel — which also means nothing behind it (here,
