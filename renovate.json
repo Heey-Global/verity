@@ -49,6 +49,11 @@
       "enabled": false
     },
     {
+      "description": "Group the matrix-rust-sdk crates (matrix-sdk, matrix-sdk-crypto, ...) into one PR. The connector pins them exactly and each release pins its ruma line exactly, so bumping one crate without the others cannot resolve: #3066 and #3067 each bumped one to 0.20.0, and both failed on mutually exclusive `ruma-macros` versions without Renovate being able to regenerate Cargo.lock.",
+      "matchPackageNames": ["matrix-sdk", "/^matrix-sdk-/"],
+      "groupName": "matrix-rust-sdk"
+    },
+    {
       "description": "Group Vitest packages together",
       "matchPackageNames": ["vitest", "@vitest/coverage-v8"],
       "groupName": "vitest"
