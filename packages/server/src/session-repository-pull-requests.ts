@@ -115,11 +115,6 @@ export function createSessionRepositoryPullRequests(
               : (repository.defaultBranch ?? 'main');
             const readStatus = (head: string, number?: number) =>
               projectPullRequests.status(target, head, number, { background });
-            const observedOpen = new Set(
-              (previous.get(key) ?? [])
-                .filter((row) => row.observedOpen)
-                .map((row) => row.status.number),
-            );
             const statuses = new Map<number, { status: PullRequestStatus; head?: string }>();
             const failed = new Set<number>();
             let discoveryFailed = false;
@@ -221,11 +216,36 @@ export function createSessionRepositoryPullRequests(
                   statuses.delete(number);
               }
             }
+            const observedOpen = new Set(
+              repositoryId === undefined && statuses.size > 0
+                ? await eventStore.sessionPullRequests.listOpenObservations(
+                    session.sessionId,
+                    repository.id,
+                  )
+                : [],
+            );
+            if (repositoryId === undefined && !signal.aborted) {
+              const newlyOpened = [...statuses.values()]
+                .filter(
+                  ({ status, head }) =>
+                    head !== undefined &&
+                    status.phase === 'open' &&
+                    !recorded.has(status.number) &&
+                    !observedOpen.has(status.url),
+                )
+                .map(({ status }) => status.url);
+              if (newlyOpened.length > 0)
+                await eventStore.sessionPullRequests.recordOpenObservations(
+                  session.sessionId,
+                  repository.id,
+                  newlyOpened,
+                );
+            }
             const rows: ResolvedPullRequest[] = [...statuses.values()].map(({ status, head }) => ({
               status: { ...status, repository: identity },
               head,
               recorded: recorded.has(status.number),
-              observedOpen: status.phase === 'open' || observedOpen.has(status.number),
+              observedOpen: observedOpen.has(status.url),
               defaultBranch: base,
               worktree,
               project: target,

@@ -3,17 +3,18 @@ import type { BranchList } from '@verity/mobile';
 const COMPLETED_PULL_REQUEST_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function shouldShowPullRequest(
-  pullRequest: Pick<NonNullable<BranchList['pullRequest']>, 'phase' | 'updatedAt'> | undefined,
+  pullRequest:
+    Pick<NonNullable<BranchList['pullRequest']>, 'phase' | 'updatedAt' | 'completedAt'> | undefined,
   dismissalsLoaded: boolean,
   dismissed: boolean,
   now = Date.now(),
 ): boolean {
   if (pullRequest === undefined || dismissed) return false;
-  const { phase, updatedAt } = pullRequest;
+  const { phase, updatedAt, completedAt } = pullRequest;
   if (phase === 'open') return true;
-  const updated = updatedAt === undefined ? NaN : Date.parse(updatedAt);
+  const completed = Date.parse(completedAt ?? updatedAt ?? '');
   return (
     dismissalsLoaded &&
-    (!Number.isFinite(updated) || now - updated < COMPLETED_PULL_REQUEST_MAX_AGE_MS)
+    (!Number.isFinite(completed) || now - completed < COMPLETED_PULL_REQUEST_MAX_AGE_MS)
   );
 }

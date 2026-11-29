@@ -27,3 +27,12 @@ it('expires completed PRs after seven days while keeping older open PRs visible'
   }
   expect(shouldShowPullRequest({ phase: 'open', updatedAt: old }, true, false, now)).toBe(true);
 });
+
+it('uses completion time even if the forge reports a more recent edit', () => {
+  const completedAt = '2026-11-21T12:00:00Z';
+  const updatedAt = '2026-11-29T11:00:00Z';
+  const now = Date.parse('2026-11-29T12:00:00Z');
+  expect(shouldShowPullRequest({ phase: 'merged', completedAt, updatedAt }, true, false, now)).toBe(
+    false,
+  );
+});

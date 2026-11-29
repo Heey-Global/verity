@@ -26,6 +26,10 @@ it('resolves historical and module PRs, and merges an equal-number PR only in th
   };
   const api = { ...site, id: 'api', name: 'api', repo: 'api', isDefault: false };
   const store = {
+    sessionPullRequests: {
+      listOpenObservations: async () => [],
+      recordOpenObservations: async () => {},
+    },
     getSession: async () => session,
     getProject: async () => project,
     listProjectRepositories: async () => [site, api],
@@ -267,6 +271,10 @@ it('reads in the background only the branches the open pull request listing name
     removedAt: null,
   };
   const store = {
+    sessionPullRequests: {
+      listOpenObservations: async () => [],
+      recordOpenObservations: async () => {},
+    },
     getProject: async () => project,
     listProjectRepositories: async () => [site],
     listSessionRepositoryWorkspaces: async () => [],
@@ -304,7 +312,14 @@ it('reads in the background only the branches the open pull request listing name
 it('reads a branch once more after its pull request leaves the open listing', async () => {
   const session = { sessionId: 's', projectId: 'p', worktree: '/site' } as SessionRecord;
   const project = { id: 'p', kind: 'github', owner: 'team', repo: 'site' } as ProjectRecord;
+  const observations = new Set<string>();
   const store = {
+    sessionPullRequests: {
+      listOpenObservations: async () => [...observations],
+      recordOpenObservations: async (_session: string, _repo: string, urls: string[]) => {
+        for (const url of urls) observations.add(url);
+      },
+    },
     getProject: async () => project,
     listProjectRepositories: async () => [
       {
@@ -332,18 +347,20 @@ it('reads a branch once more after its pull request leaves the open listing', as
     checks: { completed: 1, total: 1, successful: 1, failed: 0, pending: 0 },
   }));
   let listed = new Set(['feat/a']);
-  const resolve = createSessionRepositoryPullRequests(
-    {
-      eventStore: store,
-      projectPullRequests: {
-        list: vi.fn(),
-        merge: vi.fn(),
-        status,
-        openBranches: async () => listed,
+  const createResolver = () =>
+    createSessionRepositoryPullRequests(
+      {
+        eventStore: store,
+        projectPullRequests: {
+          list: vi.fn(),
+          merge: vi.fn(),
+          status,
+          openBranches: async () => listed,
+        },
       },
-    },
-    async () => branches,
-  );
+      async () => branches,
+    );
+  const resolve = createResolver();
   const sweep = () =>
     resolve(session, undefined, undefined, undefined, undefined, { background: true });
 
@@ -356,6 +373,10 @@ it('reads a branch once more after its pull request leaves the open listing', as
     'merged',
   ]);
   expect(status).not.toHaveBeenCalled();
+  const afterRestart = await createResolver()(session);
+  expect(sessionPullRequestBarStatuses(afterRestart ?? []).map((row) => row.phase)).toEqual([
+    'merged',
+  ]);
 });
 
 // After a restart the sweep has no earlier rows. Skipping branches then would
@@ -364,6 +385,10 @@ it('reads every branch on its first background read of a repository', async () =
   const session = { sessionId: 's', projectId: 'p', worktree: '/site' } as SessionRecord;
   const project = { id: 'p', kind: 'github', owner: 'team', repo: 'site' } as ProjectRecord;
   const store = {
+    sessionPullRequests: {
+      listOpenObservations: async () => [],
+      recordOpenObservations: async () => {},
+    },
     getProject: async () => project,
     listProjectRepositories: async () => [
       {
@@ -416,6 +441,10 @@ it('reads every branch again after a background read missed one', async () => {
   const session = { sessionId: 's', projectId: 'p', worktree: '/site' } as SessionRecord;
   const project = { id: 'p', kind: 'github', owner: 'team', repo: 'site' } as ProjectRecord;
   const store = {
+    sessionPullRequests: {
+      listOpenObservations: async () => [],
+      recordOpenObservations: async () => {},
+    },
     getProject: async () => project,
     listProjectRepositories: async () => [
       {

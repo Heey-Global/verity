@@ -96,6 +96,7 @@ type PullRequestStatus = Pick<
   | 'mergeState'
   | 'headSha'
   | 'updatedAt'
+  | 'completedAt'
 >;
 
 /** The row with `status` in place of its own: an optional field the status
@@ -106,6 +107,7 @@ function withStatus<Row extends PullRequestStatus>(row: Row, status: PullRequest
     mergeState: _mergeState,
     headSha: _headSha,
     updatedAt: _updatedAt,
+    completedAt: _completedAt,
     ...rest
   } = row;
   return { ...rest, ...status } as Row;
@@ -122,6 +124,7 @@ function pullRequestStatus(pr: NonNullable<BranchList['pullRequest']>): PullRequ
     ...(pr.viewerCanMerge === undefined ? {} : { viewerCanMerge: pr.viewerCanMerge }),
     ...(pr.mergeState === undefined ? {} : { mergeState: pr.mergeState }),
     ...(pr.headSha === undefined ? {} : { headSha: pr.headSha }),
+    ...(pr.completedAt === undefined ? {} : { completedAt: pr.completedAt }),
     ...(pr.updatedAt === undefined ? {} : { updatedAt: pr.updatedAt }),
   };
 }
