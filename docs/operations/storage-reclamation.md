@@ -579,8 +579,8 @@ succeeding. While native state still awaits retirement and the lock is busy, the
 reconciler writes `admission-drain-requested` in the run directory, at most once
 an hour. For four minutes from that request the Server admits no new build and
 treats the wait as builder maintenance (builds already wait up to ten minutes for
-it), so running builds can finish. A stale, future-dated or non-file request is
-ignored. A pass that requested a drain reports `admission-drain-requested`
+it), so running builds can finish. A stale request, a non-file entry, or one
+dated more than a minute in the future (allowing for clock skew) is ignored. A pass that requested a drain reports `admission-drain-requested`
 beside `builder-admission-busy`. The reconciler removes the request once it
 holds the lock.
 
