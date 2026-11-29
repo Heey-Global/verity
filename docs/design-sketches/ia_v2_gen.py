@@ -5,7 +5,7 @@ Reuses the drawing helpers and design-system roles of agents_gen.py (dark theme,
 tonal buttons, tags, dot-and-word status, Feather icons). App UI copy is English
 like the app; the sheet captions are German.
 
-Run: see README.md in this directory.
+Run from the repository root: python3 -B docs/design-sketches/ia_v2_gen.py
 """
 import agents_gen as g
 from agents_gen import (Svg, P, M, CW, tint, tile, button, tag, dot_word, spinner_word,
@@ -292,7 +292,7 @@ def work(s, x, y):
     s.t(L + P(60), py2 + P(34), "org/verity", "row")
     s.t(L + CW - P(16), py2 + P(34), "↗ :3000 · v4.74.0", "subtitle", None, "end")
     rows = [("Egress DNS answers", "fix/2184 · PR #2184 · 20 min", "success", "Done"),
-            ("IA v2 concept", "agent/2988854f · now", "spin", "Working")]
+            ("IA v2 concept", "sketch/inbox-layout · now", "spin", "Working")]
     for j, (title, ctx, st, word) in enumerate(rows):
         ry = py2 + P(56) + j * P(58)
         s.line(L + P(16), ry, L + CW - P(16), ry)

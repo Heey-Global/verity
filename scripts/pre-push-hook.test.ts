@@ -124,7 +124,11 @@ function runHook(
       `#!/bin/sh
 if [ "$1" = install ]; then
   echo install >> .install-log
-  [ "$VERITY_TEST_INSTALL_FAIL" != 1 ] || exit 1
+  if [ "$VERITY_TEST_INSTALL_FAIL" = 1 ]; then
+    echo "Retry after storage capacity is restored." >&2
+    exit 1
+  fi
+  [ "$VERITY_TEST_INSTALL_NOT_READY" != 1 ] || exit 0
   mkdir -p node_modules
   touch node_modules/.fixture-ready
 fi
@@ -302,9 +306,18 @@ describe('pre-push lint gate', () => {
     const repo = repoWithPendingReview('{"scripts":{"lint":"echo SHOULD_NOT_RUN >&2"}}');
     const result = runHook(repo, { env: { ...reviewEnv(), VERITY_TEST_INSTALL_FAIL: '1' } });
     expect(result.status).toBe(2);
-    expect(result.stderr).toContain('dependency preparation failed');
+    expect(result.stderr).toContain('Retry after storage capacity is restored.');
+    expect(result.stderr).toContain('follow the dependency helper message above');
     expect(result.stderr).not.toContain('SHOULD_NOT_RUN');
     expect(result.stderr).not.toContain('pre-push code review required');
+  });
+
+  it('blocks lint and format when installation succeeds but readiness still fails', () => {
+    const repo = repoWithPendingReview('{"scripts":{"lint":"echo SHOULD_NOT_RUN >&2"}}');
+    const result = runHook(repo, { env: { ...reviewEnv(), VERITY_TEST_INSTALL_NOT_READY: '1' } });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('this checkout is not ready for lint and format');
+    expect(result.stderr).not.toContain('SHOULD_NOT_RUN');
   });
 
   it('stays inert in a repository that declares neither check', () => {

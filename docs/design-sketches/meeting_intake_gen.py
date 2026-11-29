@@ -5,7 +5,7 @@ assignment of unassigned meetings, notifications and calendar settings.
 Reuses the components of agents_gen.py (design-system roles, type ramp, buttons, rows).
 App UI copy is English like the app; the captions are German.
 
-Run: see README.md in this directory.
+Run from the repository root: python3 -B docs/design-sketches/meeting_intake_gen.py
 """
 import sys
 from pathlib import Path

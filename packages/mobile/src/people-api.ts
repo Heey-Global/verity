@@ -153,7 +153,17 @@ export function peopleClient(request: Request) {
      *  optionally working with code. */
     createProjectInvitation: async (
       projectId: string,
-      input: { inviteeName: string; canExecute: boolean; canCode?: boolean; inviterName?: string },
+      input: {
+        inviteeName: string;
+        canExecute: boolean;
+        canCode?: boolean;
+        /** Levels in the project's network folders, given on joining; others are no access. */
+        networkShareAccess?: {
+          folderId: string;
+          accessMode: 'none' | 'read-only' | 'read-write';
+        }[];
+        inviterName?: string;
+      },
     ): Promise<InvitationResponse> => {
       const res = await request(`/projects/${encodeURIComponent(projectId)}/invitations`, {
         method: 'POST',

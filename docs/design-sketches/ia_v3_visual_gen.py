@@ -9,8 +9,8 @@ glow on success/attention status dots and on the selected card (§4 elevation), 
 success brand moment (pink check tile with glow and short confetti). Buttons never glow,
 pink never marks something tappable.
 
-Rendered with sharp (node render.js), so gradients, blur and opacity are real.
-Run: see README.md in this directory.
+Rendered with sharp (node render.cjs), so gradients, blur and opacity are real.
+Run from the repository root: python3 -B docs/design-sketches/ia_v3_visual_gen.py
 """
 import random
 import agents_gen as g

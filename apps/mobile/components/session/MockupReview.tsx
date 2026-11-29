@@ -25,6 +25,13 @@ import { ImageLightbox } from '../ImageLightbox';
 import { Button, IconButton, StatusTag, Text } from '../ui';
 import { Image } from '../ui/Image';
 import { SessionBar, SessionBarContent, SessionBarTarget } from '../ui/SessionBar';
+import {
+  HtmlMockupFrame,
+  HtmlMockupViewer,
+  fixedHtmlViewport,
+  useRoom,
+  type Size,
+} from './HtmlMockupFrame';
 import { HtmlMockupPreview } from './HtmlMockupPreview';
 
 type Verdict = MockupReviewScreen['verdict'];
@@ -122,6 +129,56 @@ function MockupStage({
   );
 }
 
+/** An HTML screen on the review stage, whole and scaled like a picture; a tap
+ *  opens it to try out. */
+function HtmlMockupStage({
+  sessionId,
+  screen,
+  viewport,
+  onTry,
+}: {
+  sessionId: string;
+  screen: MockupScreenView;
+  viewport: Size;
+  onTry: (screen: MockupScreenView) => void;
+}) {
+  const [room, onLayout] = useRoom();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Try ${screen.name}`}
+      accessibilityHint="Opens the interactive mockup"
+      onPress={() => onTry(screen)}
+      style={[styles.flex, screen.verdict === 'discarded' ? styles.dimmed : null]}
+    >
+      <View style={styles.room} onLayout={onLayout}>
+        <HtmlMockupFrame sessionId={sessionId} screen={screen} viewport={viewport} room={room} />
+      </View>
+      <Text variant="footnote" tone="muted" style={styles.hint}>
+        Tap to try it
+      </Text>
+    </Pressable>
+  );
+}
+
+/** An HTML screen in the chat, scaled into the pager's fixed height. */
+function HtmlMockupChatPage({
+  sessionId,
+  screen,
+  viewport,
+}: {
+  sessionId: string;
+  screen: MockupScreenView;
+  viewport: Size;
+}) {
+  const [room, onLayout] = useRoom();
+  return (
+    <View style={[styles.page, styles.room]} onLayout={onLayout}>
+      <HtmlMockupFrame sessionId={sessionId} screen={screen} viewport={viewport} room={room} />
+    </View>
+  );
+}
+
 /** Which page a horizontal pager settled on. */
 function pageOf(event: NativeSyntheticEvent<NativeScrollEvent>, width: number): number {
   return width > 0 ? Math.round(event.nativeEvent.contentOffset.x / width) : 0;
@@ -151,6 +208,8 @@ export function MockupPager({
   const screen = screens[Math.min(index, screens.length - 1)]!;
   const [archivedScreen, setArchivedScreen] = useState<string>();
   const tone = verdictTone(screen.verdict, theme.colors);
+  // A legacy HTML screen shows its name in its label instead of the caption.
+  const named = screen.mediaType !== 'text/html' || fixedHtmlViewport(screen) !== undefined;
   return (
     <View
       style={styles.pager}
@@ -163,6 +222,29 @@ export function MockupPager({
         onMomentumScrollEnd={(event) => setIndex(pageOf(event, width))}
       >
         {screens.map((entry) => {
+          const viewport = fixedHtmlViewport(entry);
+          if (viewport !== undefined && current) {
+            // One live preview in the chat: the page in view; the others load
+            // when swiped to, from the preview cache once seen.
+            return (
+              <Pressable
+                key={entry.name}
+                accessibilityRole="button"
+                accessibilityLabel={`Review ${entry.name}`}
+                accessibilityHint="Opens the full-screen review"
+                onPress={() => onOpen(entry.name)}
+                style={{ width }}
+              >
+                {entry === screen ? (
+                  <HtmlMockupChatPage sessionId={sessionId} screen={entry} viewport={viewport} />
+                ) : (
+                  <View style={[styles.page, styles.room]}>
+                    <HtmlMockupLabel name={entry.name} />
+                  </View>
+                )}
+              </Pressable>
+            );
+          }
           if (entry.mediaType === 'text/html') {
             return (
               <View key={entry.name} style={{ width }}>
@@ -196,13 +278,13 @@ export function MockupPager({
           );
         })}
       </ScrollView>
-      {screen.mediaType !== 'text/html' || screens.length > 1 || !current ? (
+      {named || screens.length > 1 || !current ? (
         <View style={styles.caption}>
           {screen.verdict !== undefined ? (
             <Icon name={STATE_ICON[screen.verdict]} size={12} color={tone} />
           ) : null}
           <Text variant="caption" numberOfLines={1} style={styles.flex}>
-            {screen.mediaType === 'text/html' ? '' : `${screen.name} · `}
+            {named ? `${screen.name} · ` : ''}
             {String(index + 1)} of {String(screens.length)}
             {current ? '' : ' · earlier round'}
           </Text>
@@ -357,11 +439,13 @@ export function MockupReviewSheet({
   const [scroller, setScroller] = useState<ScrollView | null>(null);
   const [desktop, setDesktop] = useState(true);
   const [enlarged, setEnlarged] = useState<Enlarged | undefined>(undefined);
+  const [trying, setTrying] = useState<MockupScreenView | undefined>(undefined);
 
   useEffect(() => {
     if (!visible) {
       // A viewer left open must not reappear over the next review.
       setEnlarged(undefined);
+      setTrying(undefined);
       setDesktop(true);
       return;
     }
@@ -378,10 +462,14 @@ export function MockupReviewSheet({
   }, [scroller, width, index, visible]);
 
   const current = screens[Math.min(index, screens.length - 1)];
-  // An interactive frame owns its touch and wheel gestures, so rounds with
-  // HTML use explicit paging controls that stay outside the frame.
-  const hasHtml = screens.some((screen) => screen.mediaType === 'text/html');
-  const isHtml = current?.mediaType === 'text/html';
+  // HTML from servers before fixed viewports scrolls inside its frame, which owns
+  // the touch and wheel gestures, so such rounds keep explicit paging controls
+  // outside the frame. Fixed-viewport screens are drawn like pictures and swipe.
+  const hasHtml = screens.some(
+    (screen) => screen.mediaType === 'text/html' && fixedHtmlViewport(screen) === undefined,
+  );
+  const isHtml = hasHtml && current?.mediaType === 'text/html';
+  const tryingViewport = trying === undefined ? undefined : fixedHtmlViewport(trying);
   const canPreviewDesktop = width >= 900;
   const mark = (verdict: Exclude<Verdict, 'open'>) => {
     if (current === undefined) return;
@@ -463,11 +551,25 @@ export function MockupReviewSheet({
               showsHorizontalScrollIndicator={false}
               onMomentumScrollEnd={(event) => setIndex(pageOf(event, width))}
             >
-              {screens.map((screen) => (
-                <View key={screen.name} style={[styles.stage, { width }]}>
-                  <MockupStage screen={screen} onEnlarge={setEnlarged} />
-                </View>
-              ))}
+              {screens.map((screen, at) => {
+                const viewport = fixedHtmlViewport(screen);
+                return (
+                  <View key={screen.name} style={[styles.stage, { width }]}>
+                    {viewport === undefined ? (
+                      <MockupStage screen={screen} onEnlarge={setEnlarged} />
+                    ) : // Live previews only around the screen in view keep the
+                    // swipe smooth; a neighbour is ready before it slides in.
+                    Math.abs(at - index) <= 1 ? (
+                      <HtmlMockupStage
+                        sessionId={sessionId}
+                        screen={screen}
+                        viewport={viewport}
+                        onTry={setTrying}
+                      />
+                    ) : null}
+                  </View>
+                );
+              })}
             </ScrollView>
           )}
         </View>
@@ -555,6 +657,14 @@ export function MockupReviewSheet({
           onClose={() => setEnlarged(undefined)}
         />
       ) : null}
+      {trying !== undefined && tryingViewport !== undefined ? (
+        <HtmlMockupViewer
+          sessionId={sessionId}
+          screen={trying}
+          viewport={tryingViewport}
+          onClose={() => setTrying(undefined)}
+        />
+      ) : null}
     </Modal>
   );
 }
@@ -610,6 +720,8 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing.sm,
     padding: theme.spacing.sm,
   },
+  room: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  hint: { textAlign: 'center', paddingTop: theme.spacing.xs },
   navigation: {
     flexDirection: 'row',
     justifyContent: 'center',

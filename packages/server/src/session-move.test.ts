@@ -92,6 +92,7 @@ it('moves real Git work and history, retries once, and cold-starts a Claude-orig
       beginSessionMove: async () => () => undefined,
       revokeSessionShares: revokeShares,
       isAvailable: () => false,
+      changes: { onChange: () => () => undefined },
     } as unknown as PreviewShareManager,
     provisioner: {
       syncProjectCheckout: async () => undefined,

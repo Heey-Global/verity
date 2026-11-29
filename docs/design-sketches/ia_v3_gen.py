@@ -5,7 +5,7 @@ Home is an inbox of items across projects (questions from roles, results to appr
 proposals, permissions); projects are the second level and the project page is a hub
 (Overview, Work, Knowledge, Settings). Reuses the helpers of agents_gen.py / ia_v2_gen.py.
 
-Run: see README.md in this directory.
+Run from the repository root: python3 -B docs/design-sketches/ia_v3_gen.py
 """
 import agents_gen as g
 from agents_gen import (Svg, P, M, CW, tint, tile, button, tag, dot_word, spinner_word,
@@ -215,11 +215,11 @@ def work(s, x, y):
     tab_bar2(s, x, y, 1)
 
 
-def sheet_project():
+def sheet_project(name="ia-v3-project.svg"):
     s = Svg(int(2 * PW + 3 * 60), int(PH + 200))
     overview(s, 60, 130)
     work(s, 60 + PW + 60, 130)
-    s.save("ia-v3-project.svg")
+    s.save(name)
 
 
 # ---------- sheet 3: project Knowledge + result approval ----------
@@ -290,11 +290,11 @@ def result(s, x, y):
     tab_bar2(s, x, y, 0, badge=(0, 4))
 
 
-def sheet_knowledge():
+def sheet_knowledge(name="ia-v3-knowledge-result.svg"):
     s = Svg(int(2 * PW + 3 * 60), int(PH + 200))
     knowledge(s, 60, 130)
     result(s, 60 + PW + 60, 130)
-    s.save("ia-v3-knowledge-result.svg")
+    s.save(name)
 
 
 # ---------- sheet 4: watch ----------
@@ -311,7 +311,7 @@ def watch_item(s, x, y, title, sub, kind, label, msg, actions):
         by += P(44)
 
 
-def sheet_watch():
+def sheet_watch(name="ia-v3-watch.svg"):
     s = Svg(int(3 * P(200) + 4 * 60), int(P(244) + 200))
     watch_item(s, 60, 130, "Watch · Frage", "Antwort per Tap oder Stimme",
                "QUESTION", "Contact form", "Zod or Valibot?", [("Zod", "primary"), ("Valibot", "secondary"), ("Voice", "text")])
@@ -323,7 +323,7 @@ def sheet_watch():
     g.level_bars(s, x + P(28), 130 + P(100), 24)
     s.t(x + P(100), 130 + P(150), "0:07", "title", "text", "middle")
     button(s, x + P(14), 130 + P(176), P(172), "Send", "primary", "small")
-    s.save("ia-v3-watch.svg")
+    s.save(name)
 
 
 if __name__ == "__main__":

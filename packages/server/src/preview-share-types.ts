@@ -1,4 +1,4 @@
-import type { PublicPreviewShareState } from '@verity/store';
+import type { PublicPreviewShareRecord, PublicPreviewShareState } from '@verity/store';
 
 export interface CreatePreviewShareInput {
   managedInstanceId?: string | undefined;
@@ -30,4 +30,27 @@ export interface PublicPreviewShare {
   failure: string | null;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/** The API shape of a stored share; only shares with a PIN are listed. */
+export function publicShare(record: PublicPreviewShareRecord): PublicPreviewShare {
+  return {
+    id: record.id,
+    projectId: record.projectId,
+    devServerId: record.devServerId,
+    managedInstanceId: record.managedInstanceId ?? null,
+    targetKind: record.targetKind ?? 'dev-server',
+    targetPort: record.targetPort,
+    staticPath: record.staticPath ?? null,
+    sessionId: record.sessionId ?? null,
+    state: record.state,
+    publicOrigin: record.publicOrigin,
+    pin: record.pin!,
+    pinLocked: record.pinLocked ?? false,
+    expiresAt: record.expiresAt,
+    revokedAt: record.revokedAt,
+    failure: record.failure,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+  };
 }

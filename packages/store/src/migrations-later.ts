@@ -7,6 +7,7 @@ import { sessionCreatorMigration } from './session-creator-migration.js';
 import { changeSubmissionsMigration } from './change-submissions-migration.js';
 import { githubRepositoryIdentityMigration } from './github-repository-identity-migration.js';
 import { dopplerConnectionsMigration } from './doppler-connections-migration.js';
+import { networkShareMemberAccessMigration } from './network-share-member-access-migration.js';
 import { networkSharesMigration } from './network-shares-migration.js';
 import { serverMonitoringMigration } from './server-monitoring-migration.js';
 import { sql, type Kysely } from 'kysely';
@@ -732,3 +733,19 @@ migrations['0243_managed_dev_server_run_authority'] = {
 
 migrations['0244_server_monitoring_settings'] = serverMonitoringMigration;
 migrations['0245_network_shares'] = networkSharesMigration;
+
+migrations['0246_session_pr_open_observations'] = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`create table session_pr_open_observations (
+      session_id text not null references sessions(session_id) on delete cascade,
+      repository_id text not null,
+      pr_url text not null,
+      primary key (session_id, repository_id, pr_url)
+    )`.execute(db);
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`drop table session_pr_open_observations`.execute(db);
+  },
+};
+
+migrations['0247_network_share_member_access'] = networkShareMemberAccessMigration;

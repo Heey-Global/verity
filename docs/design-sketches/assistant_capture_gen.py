@@ -9,7 +9,7 @@ Two sheets:
 Reuses the components and design-system roles of agents_gen.py. App copy is
 English like the app; the spoken notes are German, as the user speaks them.
 
-Run: see README.md in this directory.
+Run from the repository root: python3 -B docs/design-sketches/assistant_capture_gen.py
 """
 import sys
 from pathlib import Path

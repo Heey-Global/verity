@@ -4,8 +4,10 @@ ia_v3_visual_gen.py. Patches the flat generators (section labels become signatur
 eyebrows, status dots get their allowed glow, every sheet carries the gradient/filter
 defs) and adds the scrolled Home inbox with Verity's suggested answer per item.
 
-Run: see README.md in this directory.
+Run from the repository root: python3 -B docs/design-sketches/ia_v3_visual_all_gen.py
 """
+from contextlib import contextmanager
+
 import agents_gen as g
 import ia_v3_gen as v3
 import ia_v3_visual_gen as vis
@@ -15,6 +17,7 @@ from ia_v2_gen import PW, PH, chip, monogram
 # ---- patches -------------------------------------------------------------
 
 _orig_t = Svg.t
+_orig_save = Svg.save
 
 
 def _t(self, x, y, s, style="body", color=None, anchor="start", size=None):
@@ -24,17 +27,16 @@ def _t(self, x, y, s, style="body", color=None, anchor="start", size=None):
     return _orig_t(self, x, y, s, style, color, anchor, size)
 
 
-Svg.t = _t
-
-_orig_save = Svg.save
-
 
 def _save(self, name):
-    self.parts.insert(0, vis.DEFS)
-    return _orig_save(self, name)
-
-
-Svg.save = _save
+    added_defs = vis.DEFS not in self.parts
+    if added_defs:
+        self.parts.insert(0, vis.DEFS)
+    try:
+        return _orig_save(self, name)
+    finally:
+        if added_defs:
+            self.parts.pop(0)
 
 
 def _dot_word(s, x, y, word, tone, anchor="start"):
@@ -48,7 +50,14 @@ def _dot_word(s, x, y, word, tone, anchor="start"):
     s.t(x + P(14), y, word, "subtitle", "textMuted")
 
 
-v3.dot_word = _dot_word
+@contextmanager
+def visual_style():
+    previous = Svg.t, Svg.save, v3.dot_word
+    Svg.t, Svg.save, v3.dot_word = _t, _save, _dot_word
+    try:
+        yield
+    finally:
+        Svg.t, Svg.save, v3.dot_word = previous
 
 
 # ---- Home, scrolled: compact presence + items with Verity's suggestion ----
@@ -120,8 +129,9 @@ def sheet_inbox():
 
 
 if __name__ == "__main__":
-    sheet_inbox()
-    v3.sheet_project()        # ia-v3-project.svg (Overview + Work), patched
-    v3.sheet_knowledge()      # ia-v3-knowledge-result.svg (Knowledge + approval), patched
-    v3.sheet_watch()          # ia-v3-watch.svg, patched
-    vis.sheet()               # ia-v3-visual-home.svg
+    with visual_style():
+        sheet_inbox()
+        v3.sheet_project("ia-v3-visual-project.svg")
+        v3.sheet_knowledge("ia-v3-visual-knowledge-result.svg")
+        v3.sheet_watch("ia-v3-visual-watch.svg")
+        vis.sheet()

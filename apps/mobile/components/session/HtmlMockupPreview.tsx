@@ -7,10 +7,13 @@ export function HtmlMockupPreview({
   sessionId,
   attachment,
   name,
+  interactive = true,
 }: {
   sessionId: string;
   attachment: string;
   name: string;
+  /** False draws the screen like a picture: nothing scrolls or reacts to touch. */
+  interactive?: boolean;
 }) {
   const { html, onError } = useMockupPreviewDocument(sessionId, attachment);
   if (typeof html !== 'string') return <MockupPreviewStatus loading={html === undefined} />;
@@ -25,6 +28,10 @@ export function HtmlMockupPreview({
       onContentProcessDidTerminate={onError}
       onRenderProcessGone={onError}
       javaScriptEnabled={false}
+      scrollEnabled={interactive}
+      showsVerticalScrollIndicator={interactive}
+      showsHorizontalScrollIndicator={interactive}
+      pointerEvents={interactive ? 'auto' : 'none'}
       domStorageEnabled={false}
       // Android's incognito mode clears the process-wide WebView cookie jar.
       incognito={Platform.OS === 'ios'}

@@ -130,6 +130,7 @@ export {
   ProjectMemoryTooLargeError,
   type ProjectUpsertInput,
   type ProjectReleaseStatus,
+  type ProjectSetupState,
   type ProjectState,
   type ProjectKind,
   LOCAL_PROJECT_OWNER,
@@ -454,9 +455,17 @@ export {
   networkSharePathWithin,
   normalizeNetworkSharePath,
   type NetworkShareAccessMode,
+  type NetworkShareFolderAccess,
   type NetworkShareConnectionRecord,
   type NetworkShareCredentials,
   type ProjectNetworkShareFolderRecord,
 } from './network-shares.js';
+export {
+  NetworkShareMemberAccessStore,
+  NetworkShareMemberError,
+  type NetworkShareMemberLevel,
+  type NetworkShareRole,
+  type NetworkShareTeamMember,
+} from './network-share-member-access.js';
 
 export type { PublicPreviewShareTransitionPatch } from './preview-shares.js';

@@ -328,9 +328,12 @@ EOF
         LOCAL_CHECKS="skip"
       else
         echo "pre-push: preparing dependencies automatically for lint and format…" >&2
-        if ! (cd "$REPO_ROOT" && "$DEPENDENCIES_BIN" install) ||
-           ! (cd "$REPO_ROOT" && "$DEPENDENCIES_BIN" status); then
-          echo "PUSH BLOCKED - dependency preparation failed; fix the installation error above and retry." >&2
+        if ! (cd "$REPO_ROOT" && "$DEPENDENCIES_BIN" install); then
+          echo "PUSH BLOCKED - dependency preparation failed; follow the dependency helper message above before retrying." >&2
+          exit 2
+        fi
+        if ! (cd "$REPO_ROOT" && "$DEPENDENCIES_BIN" status); then
+          echo "PUSH BLOCKED - dependency preparation completed but this checkout is not ready for lint and format." >&2
           exit 2
         fi
       fi

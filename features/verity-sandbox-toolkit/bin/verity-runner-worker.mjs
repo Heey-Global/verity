@@ -27479,6 +27479,43 @@ function wideInt() {
     error: "Invalid input: expected int, received number"
   });
 }
+function untaggedFallback(schema, key, rule) {
+  return z22.unknown().transform((value, context) => {
+    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+      const tag = value[key];
+      const rejected = "reserved" in rule ? typeof tag === "string" && rule.reserved.includes(tag) : tag !== void 0 && !(typeof tag === "string" && rule.allowed.includes(tag));
+      if (rejected) {
+        context.addIssue({
+          code: "custom",
+          path: [key],
+          message: "reserved" in rule ? `${key} ${JSON.stringify(tag)} is reserved by another variant, but the value does not match that variant's schema` : `${key} ${JSON.stringify(tag)} does not select this variant: omit it or use one of ${JSON.stringify(rule.allowed)}`
+        });
+        return z22.NEVER;
+      }
+    }
+    const result3 = schema.safeParse(value);
+    if (!result3.success) {
+      for (const issue of result3.error.issues) {
+        context.addIssue({ ...issue, input: value });
+      }
+      return z22.NEVER;
+    }
+    return result3.data;
+  });
+}
+function requireCompanionKey(schema, key, companion) {
+  return schema.superRefine((value, context) => {
+    if (stringTag(value, key) === void 0)
+      return;
+    if (stringTag(value, companion) !== void 0)
+      return;
+    context.addIssue({
+      code: "custom",
+      path: [companion],
+      message: `\`${companion}\` is required when \`${key}\` is present`
+    });
+  });
+}
 
 // node_modules/@agentclientprotocol/sdk/dist/v1/unstable/schema/zod.gen.js
 var z23 = __toESM(require_v4(), 1);
@@ -27834,13 +27871,15 @@ var zCreateElicitationRequest = preserveCustomPayload(z23.intersection(z23.union
 })), "mode", ["form", "url"]);
 var zMcpServerAcpId = z23.string();
 var zMcpRequestId = z23.string();
-var zMessageMcpRequest = z23.object({
+var zMessageMcpRequest = requireCompanionKey(z23.object({
   serverId: zMcpServerAcpId,
   requestId: zMcpRequestId,
   method: z23.string(),
   params: z23.record(z23.string(), z23.unknown()).nullish(),
+  sessionId: zSessionId.nullish(),
+  toolCallId: defaultOnError(zToolCallId.nullish(), () => void 0),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
-});
+}), "toolCallId", "sessionId");
 var zExtRequest = z23.unknown();
 var zAgentRequest = z23.object({
   id: zRequestId,
@@ -28850,7 +28889,7 @@ var zMcpServer = z23.union([
   zMcpServerAcp.and(z23.object({
     type: z23.literal("acp")
   })),
-  zMcpServerStdio
+  untaggedFallback(zMcpServerStdio, "type", { allowed: ["stdio"] })
 ]);
 var zSystemPromptMode = z23.union([
   z23.literal("append"),
@@ -28867,9 +28906,9 @@ var zInitialSessionConfigOption = z23.intersection(z23.union([
     type: z23.literal("boolean"),
     value: z23.boolean()
   }),
-  z23.object({
+  untaggedFallback(z23.object({
     value: zSessionConfigValueId
-  })
+  }), "type", { reserved: ["boolean"] })
 ]), z23.object({
   configId: zSessionConfigId,
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
@@ -28963,9 +29002,9 @@ var zSetSessionConfigOptionRequest = z23.intersection(z23.union([
     type: z23.literal("boolean"),
     value: z23.boolean()
   }),
-  z23.object({
+  untaggedFallback(z23.object({
     value: zSessionConfigValueId
-  })
+  }), "type", { reserved: ["boolean"] })
 ]), z23.object({
   sessionId: zSessionId,
   configId: zSessionConfigId,
@@ -32710,6 +32749,7 @@ import { StringDecoder } from "node:string_decoder";
 var PROTOCOL_VERSION2 = 1;
 var STDOUT_HIGH_WATER_BYTES = 1024 * 1024;
 var MAX_BROKER_FRAME_BYTES = 8 * 1024 * 1024;
+var STDIN_CHUNK_BYTES = 64 * 1024;
 var TURN_CAPABILITY_ENV = "VERITY_TURN_CAPABILITY";
 var TURN_CAPABILITY_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
 var SESSION_RUNTIME_ENV_KEYS = [
@@ -32775,15 +32815,24 @@ var AsyncTextQueue = class {
     };
   }
 };
-function encode(data) {
-  return Buffer.from(data, "utf8").toString("base64");
-}
 function send(socket, frame) {
   if (socket.destroyed || !socket.writable)
     return false;
   socket.write(`${JSON.stringify(frame)}
 `);
   return true;
+}
+function sendStdin(socket, data) {
+  const bytes2 = Buffer.from(data, "utf8");
+  for (let offset = 0; offset < bytes2.length; offset += STDIN_CHUNK_BYTES) {
+    if (!send(socket, {
+      protocolVersion: PROTOCOL_VERSION2,
+      kind: "stdin",
+      data: bytes2.subarray(offset, offset + STDIN_CHUNK_BYTES).toString("base64")
+    }))
+      return false;
+  }
+  return !socket.destroyed && socket.writable;
 }
 async function requireBrokerIsolation(socketPath, planning, gatewayToolsOnly) {
   await new Promise((resolve4, reject) => {
@@ -32854,7 +32903,8 @@ function createBrokerSpawner(socketPath, requireManagedConfiguration = false) {
       if (!spawned || settled2)
         return;
       for (const data of pendingInput.splice(0)) {
-        send(socket, { protocolVersion: PROTOCOL_VERSION2, kind: "stdin", data: encode(data) });
+        if (!sendStdin(socket, data))
+          return;
       }
       if (stdinClosed)
         send(socket, { protocolVersion: PROTOCOL_VERSION2, kind: "close-stdin" });
@@ -32992,11 +33042,7 @@ function createBrokerSpawner(socketPath, requireManagedConfiguration = false) {
         if (!spawned)
           pendingInput.push(data);
         else
-          return send(socket, {
-            protocolVersion: PROTOCOL_VERSION2,
-            kind: "stdin",
-            data: encode(data)
-          });
+          return sendStdin(socket, data);
         return true;
       },
       closeStdin: () => {

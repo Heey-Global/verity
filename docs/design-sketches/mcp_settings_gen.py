@@ -7,7 +7,7 @@ tag and compact actions), the Add MCP connection form (one pinned primary
 action, sections instead of nested cards) and the project Tools section
 (grouped toggle rows). App copy is English like the app; captions are German.
 
-Run: see README.md in this directory.
+Run from the repository root: python3 -B docs/design-sketches/mcp_settings_gen.py
 """
 from agents_gen import C, ICONS, P, M, Svg, tile, button, tag, phone, nav_back, tint
 

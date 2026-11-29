@@ -1,8 +1,5 @@
 """QA role mockups: project session list, QA issues, QA flow, Home inbox and Home quality.
 Reuses the agents_gen component set (design-system tokens). UI copy English, captions German."""
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agents_gen import (P, C, M, CW, Svg, tint, tile, button, text_button, tag, dot_word,
                         spinner_word, card, filter_chips, composer, phone, nav_back, agent_header)
 from viz import sparkline

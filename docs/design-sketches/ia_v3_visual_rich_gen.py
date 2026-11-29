@@ -7,12 +7,12 @@ on role tiles, a single-series 24 h activity sparkline per project, a budget met
 image tiles. New components (ring, sparkline, meter, flow) need a design-system entry (§1 "One
 of each") before implementation.
 
-Run: see README.md in this directory.
+Run from the repository root: python3 -B docs/design-sketches/ia_v3_visual_rich_gen.py
 """
 import agents_gen as g
 import ia_v3_gen as v3
 import ia_v3_visual_gen as vis
-import ia_v3_visual_all_gen  # noqa: F401  eyebrow/glow/defs patches
+from ia_v3_visual_all_gen import visual_style
 import viz
 from agents_gen import Svg, P, M, CW, C, tint, tile, button, tag, card, phone
 from ia_v2_gen import PW, PH, chip, monogram, screen_title
@@ -233,6 +233,7 @@ def result(s, x, y):
     v3.tab_bar2(s, x, y, 0, badge=(0, 4))
 
 
+@visual_style()
 def sheet_rich():
     s = Svg(int(3 * PW + 4 * 60), int(PH + 200))
     s.add(f"<defs>{viz.DEFS}</defs>")
@@ -242,6 +243,7 @@ def sheet_rich():
     s.save("ia-v3-visual-rich.svg")
 
 
+@visual_style()
 def sheet_rich2():
     s = Svg(int(3 * PW + 4 * 60), int(PH + 200))
     s.add(f"<defs>{viz.DEFS}</defs>")

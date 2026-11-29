@@ -1,10 +1,8 @@
 """Where the per-project QA role lives: three placement variants, two screens each.
 A pinned role in the session list, B project tab, C health strip with sheet.
 Reuses the agents_gen component set (design-system tokens). UI copy English, captions German.
-Run: see README.md in this directory."""
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+Run from the repository root: python3 -B docs/design-sketches/qa_placement_gen.py
+"""
 from agents_gen import (P, M, CW, Svg, tint, tile, button, text_button, tag, dot_word,
                         spinner_word, card, filter_chips, composer, phone, nav_back)
 

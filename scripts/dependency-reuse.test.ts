@@ -103,6 +103,8 @@ describe('shared dependency reuse', () => {
     mkdirSync(join(cache, 'publication.lock'), { recursive: true });
     const result = f.run('install');
     expect(result.status).toBe(1);
+    expect(result.stderr).toContain('EISDIR');
+    expect(result.stderr).not.toContain('Timed out');
     expect(existsSync(join(f.worktree, 'node_modules', '.verity-install.json'))).toBe(false);
     expect(readdirSync(cache).filter((name) => /^[a-f0-9]{64}$/.test(name))).toEqual([]);
   });
@@ -738,6 +740,91 @@ describe('shared dependency reuse', () => {
     expect(statuses).toEqual([0, 0]);
     expect(readFileSync(f.called, 'utf8').match(/\nci\n/g)).toHaveLength(1);
   });
+  it.each([
+    ['verity-npm.lock', 'dependency work in this session'],
+    ['[0-9a-f]*.lock', 'central preparation of these dependencies'],
+    ['preparation.lock', 'the active project-wide dependency operation'],
+  ])('names the operation when waiting on %s times out', (lock, operation) => {
+    const f = fixture();
+    writeFileSync(
+      join(f.worktree, 'package-lock.json'),
+      '{"lockfileVersion":3,"packages":{"node_modules/private":{"version":"2.0.0"}}}',
+    );
+    const flock = execFileSync('which', ['flock'], { encoding: 'utf8' }).trim();
+    writeFileSync(
+      join(f.root, 'bin', 'flock'),
+      `#!/bin/sh
+path=$(readlink /proc/$$/fd/3)
+case "\${path##*/}" in
+  ${lock}) exit 75 ;;
+esac
+exec "${flock}" "$@"
+`,
+      { mode: 0o755 },
+    );
+    const result = f.run('install');
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain(`Waiting up to 90 seconds for ${operation}`);
+    expect(result.stderr).toContain(`Timed out after 90 seconds waiting for ${operation}`);
+    expect(existsSync(f.called)).toBe(false);
+  });
+
+  it('passes the storage reserve reason to a waiter without starting npm', () => {
+    const f = fixture();
+    writeFileSync(
+      join(f.worktree, 'package-lock.json'),
+      '{"lockfileVersion":3,"packages":{"node_modules/private":{"version":"2.0.0"}}}',
+    );
+    const flock = execFileSync('which', ['flock'], { encoding: 'utf8' }).trim();
+    writeFileSync(
+      join(f.root, 'bin', 'flock'),
+      `#!/bin/sh
+path=$(readlink /proc/$$/fd/3)
+case "\${path##*/}" in
+  [0-9a-f]*.lock)
+    if [ "$3" = -n ]; then exit 75; fi
+    flock_failure_file="\${path%.lock}.failed.json"
+    printf '{"at":%s,"reason":"storage-reserve"}' "$(date +%s%3N)" > "$flock_failure_file"
+    ;;
+esac
+exec "${flock}" "$@"
+`,
+      { mode: 0o755 },
+    );
+    const result = f.run('install');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('could not cover the required capacity and reserve');
+    expect(existsSync(f.called)).toBe(false);
+  });
+
+  it('records a bounded failure reason when local storage admission is refused', () => {
+    const f = fixture();
+    writeFileSync(
+      join(f.worktree, 'package-lock.json'),
+      '{"lockfileVersion":3,"packages":{"node_modules/private":{"version":"2.0.0"}}}',
+    );
+    const result = f.run('install', { VERITY_BUILD_FREE_GIB: '999999' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Dependency capacity admission rejected');
+    const cache = join(f.root, '.git', 'verity-dependencies');
+    const failure = readdirSync(cache).find((name) => name.endsWith('.failed.json'));
+    expect(failure).toBeDefined();
+    expect(JSON.parse(readFileSync(join(cache, failure!), 'utf8'))).toEqual({
+      at: expect.any(Number),
+      reason: 'storage-reserve',
+    });
+    expect(existsSync(f.called)).toBe(false);
+
+    const marker = join(cache, failure!);
+    rmSync(marker);
+    mkdirSync(marker); // Force the next publication to fail at rename.
+    const retry = f.run('install', { VERITY_BUILD_FREE_GIB: '999999' });
+    expect(retry.status).toBe(1);
+    expect(retry.stderr).toContain('Could not record the central dependency preparation failure');
+    expect(retry.stderr).toContain('Dependency capacity admission rejected');
+    expect(readdirSync(cache).filter((name) => name.startsWith(failure!))).toEqual([failure]);
+  });
+
   it('reports a shared preparation failure to waiting sessions without repeated installation', async () => {
     const f = fixture();
     const sibling = f.sibling();
@@ -1075,51 +1162,61 @@ describe('shared dependency reuse', () => {
     expect(f.run('install').status).toBe(0);
     expect(readFileSync(f.called, 'utf8').match(/\nci\n/g)).toHaveLength(2);
   });
-  it('freezes identity after managed policy setup and reuses the completed installation', () => {
-    const f = fixture();
-    const trusted = join(f.root, 'bin', 'trusted-policy');
-    mkdirSync(trusted);
-    cpSync(
-      'agent-seed/bin/verity-dependency-storage-preload.mjs',
-      join(trusted, 'verity-dependency-storage-preload.mjs'),
-    );
-    writeFileSync(
-      join(trusted, 'verity-npm-preflight.mjs'),
-      "export const npmStateDirectory = (root) => root + '/.cache';\n",
-    );
-    writeFileSync(
-      join(trusted, 'verity-package-install.mjs'),
-      `import fs from 'node:fs';
+  it.each(['.', 'app'])(
+    'freezes identity after managed policy setup and reuses the installation in %s',
+    (packagePath) => {
+      const f = fixture();
+      const selected = join(f.worktree, packagePath);
+      if (selected !== f.worktree) {
+        mkdirSync(selected);
+        cpSync(join(f.worktree, 'package.json'), join(selected, 'package.json'));
+        rmSync(join(f.worktree, 'package.json'));
+        rmSync(join(f.worktree, 'package-lock.json'));
+      }
+      const trusted = join(f.root, 'bin', 'trusted-policy');
+      mkdirSync(trusted);
+      cpSync(
+        'agent-seed/bin/verity-dependency-storage-preload.mjs',
+        join(trusted, 'verity-dependency-storage-preload.mjs'),
+      );
+      writeFileSync(
+        join(trusted, 'verity-npm-preflight.mjs'),
+        "export const npmStateDirectory = (root) => root + '/.cache';\n",
+      );
+      writeFileSync(
+        join(trusted, 'verity-package-install.mjs'),
+        `import fs from 'node:fs';
 if (process.argv.slice(2).join(' ') === 'npm --verity-prepare-only') { fs.appendFileSync('policy-prepared','prepare\\n'); fs.writeFileSync('.npmrc','min-release-age=3\\n'); }
 else if (process.argv.slice(2).join(' ') !== 'npm ci --verity-verify-only') process.exit(2);
 `,
-    );
-    const instrumented = join(f.root, 'bin', 'helper.mjs');
-    writeFileSync(instrumented, policyHelperSource(trusted));
-    writeFileSync(
-      join(f.worktree, 'package-lock.json'),
-      JSON.stringify({
-        lockfileVersion: 3,
-        packages: { 'node_modules/private': { version: '1.0.0' } },
-      }),
-    );
-    const run = (action: string) =>
-      spawnSync(process.execPath, [instrumented, action], {
-        cwd: f.worktree,
-        env: {
-          ...env,
-          PATH: `${join(f.root, 'bin')}:${process.env.PATH}`,
-          VERITY_SESSION_ID: 'fixture-session',
-        },
-        encoding: 'utf8',
-      });
-    const installed = run('install');
-    expect(installed.status, installed.stderr).toBe(0);
-    expect(run('status').status).toBe(0);
-    expect(run('install').status).toBe(0);
-    expect(readFileSync(join(f.worktree, 'policy-prepared'), 'utf8')).toBe('prepare\n');
-    expect(readFileSync(f.called, 'utf8').match(/\nci\n/g)).toHaveLength(1);
-  });
+      );
+      const instrumented = join(f.root, 'bin', 'helper.mjs');
+      writeFileSync(instrumented, policyHelperSource(trusted));
+      writeFileSync(
+        join(selected, 'package-lock.json'),
+        JSON.stringify({
+          lockfileVersion: 3,
+          packages: { 'node_modules/private': { version: '1.0.0' } },
+        }),
+      );
+      const run = (action: string) =>
+        spawnSync(process.execPath, [instrumented, action], {
+          cwd: f.worktree,
+          env: {
+            ...env,
+            PATH: `${join(f.root, 'bin')}:${process.env.PATH}`,
+            VERITY_SESSION_ID: 'fixture-session',
+          },
+          encoding: 'utf8',
+        });
+      const installed = run('install');
+      expect(installed.status, installed.stderr).toBe(0);
+      expect(run('status').status).toBe(0);
+      expect(run('install').status).toBe(0);
+      expect(readFileSync(join(selected, 'policy-prepared'), 'utf8')).toBe('prepare\n');
+      expect(readFileSync(f.called, 'utf8').match(/\nci\n/g)).toHaveLength(1);
+    },
+  );
   it('prepares centrally when invoked from a git hook that exports GIT_DIR', () => {
     // pre-push runs the helper with GIT_DIR set. The shipped runtime resolves the
     // staging state through `git -C <stage>`; an inherited GIT_DIR made that answer

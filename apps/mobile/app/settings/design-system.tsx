@@ -2,11 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
+import { Composer } from '../../components/composer/Composer';
 import { InboxCard } from '../../components/home/HomeInbox';
 import { SettingsScaffold } from '../../components/settings/SettingsChrome';
 import {
   Button,
-  CaptureField,
   Card,
   ConfirmSheet,
   FilterChips,
@@ -195,13 +195,15 @@ export default function DesignSystemCatalog() {
 
       <View style={styles.section}>
         <SectionHeader title="Fields" />
-        <CaptureField
+        <Composer
+          flush
           value={capture}
           onChangeText={setCapture}
           placeholder="Ask or tell Verity anything"
+          voiceState="idle"
           onMic={() => undefined}
           onSend={() => undefined}
-          sendDisabled={!capture.trim()}
+          canSend={capture.trim().length > 0}
           accessibilityLabel="Message to Verity"
         />
         <TextField

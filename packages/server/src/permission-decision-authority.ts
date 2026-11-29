@@ -1,6 +1,7 @@
 import type { EventStore } from '@verity/store';
 import type { FastifyRequest } from 'fastify';
 
+import { networkShareLevelAllows, networkShareLevels } from './network-share-access.js';
 import { viewerId } from './view-state-routes.js';
 
 /** What answering a permission prompt hands out (ADR 0023 §1). */
@@ -48,6 +49,15 @@ export async function pendingPermissionTool(
     .find((request) => request.toolUseId === toolUseId);
   if (detached !== undefined) return detached.tool;
   if (!source.conductor.pendingPermissions(sessionId).includes(toolUseId)) return undefined;
+  return (await permissionEvent(source, sessionId, toolUseId))?.tool ?? null;
+}
+
+/** The durable `permission` event of a prompt, or `null` when it cannot be found. */
+async function permissionEvent(
+  source: Pick<PendingPermissionSource, 'store'>,
+  sessionId: string,
+  toolUseId: string,
+): Promise<{ tool: string; input: unknown } | null> {
   let before: number | undefined;
   for (let page = 0; page < PERMISSION_SCAN_PAGES; page += 1) {
     const { events, hasMore } = await source.store.getEventsBeforeSeq(
@@ -57,7 +67,8 @@ export async function pendingPermissionTool(
     );
     for (let i = events.length - 1; i >= 0; i -= 1) {
       const event = events[i]!.event;
-      if (event.t === 'permission' && event.id === toolUseId) return event.tool;
+      if (event.t === 'permission' && event.id === toolUseId)
+        return { tool: event.tool, input: event.input };
     }
     if (!hasMore || events.length === 0) return null;
     before = events[0]!.seq;
@@ -86,12 +97,50 @@ export async function requesterMayCode(
   );
 }
 
-/** Allowing a secret or network prompt is Code; every other answer stays with execute. */
+// The network share tool's cards: changing, moving or deleting what exists on a share.
+const NETWORK_SHARE_TOOL = /(?:^|[_./:])verity_(?:network_shares|share_[a-z_]+)$/u;
+
+/**
+ * Whether the requester holds Read & write in every folder a network share
+ * card changes: the item's folder and, for a move, the destination. Whoever
+ * allows the change answers for it, so a member who may only read a folder
+ * cannot allow another person's agent to delete in it.
+ */
+async function mayApproveNetworkShareChange(
+  store: Pick<EventStore, 'getSession' | 'networkShares'>,
+  viewer: string,
+  sessionId: string,
+  input: unknown,
+): Promise<boolean> {
+  const session = await store.getSession(sessionId);
+  if (session?.projectId == null) return false;
+  const { folderId, toFolderId } = (input ?? {}) as { folderId?: unknown; toFolderId?: unknown };
+  if (typeof folderId !== 'string') return false;
+  const ids = new Set([folderId, ...(typeof toFolderId === 'string' ? [toFolderId] : [])]);
+  const levelOf = await networkShareLevels(store, session.projectId, {
+    kind: 'user',
+    userId: viewer,
+  });
+  for (const id of ids) {
+    const folder = await store.networkShares.projectFolder(session.projectId, id);
+    if (!folder || folder.stale || !networkShareLevelAllows(levelOf(folder), 'write')) return false;
+  }
+  return true;
+}
+
+/**
+ * Allowing a secret or network prompt is Code; allowing a network share change
+ * is Read & write in its folders; every other answer stays with execute.
+ */
 export async function mayAllowPermission(
   deps: PendingPermissionSource & {
     store: Pick<
       EventStore,
-      'getEventsBeforeSeq' | 'isActiveAdministrator' | 'getSession' | 'hasProjectPermission'
+      | 'getEventsBeforeSeq'
+      | 'isActiveAdministrator'
+      | 'getSession'
+      | 'hasProjectPermission'
+      | 'networkShares'
     >;
   },
   request: FastifyRequest,
@@ -101,6 +150,14 @@ export async function mayAllowPermission(
   if (request.localUserId == null) return true;
   const tool = await pendingPermissionTool(deps, sessionId, toolUseId);
   if (tool === undefined) return true;
+  if (tool !== null && NETWORK_SHARE_TOOL.test(tool)) {
+    // The card's folders are in its durable event; one that cannot be read is refused.
+    const event = await permissionEvent(deps, sessionId, toolUseId);
+    return (
+      event !== null &&
+      (await mayApproveNetworkShareChange(deps.store, viewerId(request), sessionId, event.input))
+    );
+  }
   if (tool !== null && classifyPermissionTool(tool) === 'general') return true;
   return requesterMayCode(deps.store, request, sessionId);
 }

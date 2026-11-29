@@ -7,9 +7,9 @@ tonal primary button (one per screen), Feather line icons, tags and
 dot-and-word status. App UI copy is English like the app; the captions are German.
 Inter is not available in the render sandbox, so DejaVu Sans stands in.
 
-Run: see README.md in this directory.
+Run from the repository root: python3 -B docs/design-sketches/agents_gen.py
 """
-import base64
+from base64 import b64encode
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -34,13 +34,9 @@ TYPE = {
     "eyebrow": (11, True, "signature"),
 }
 
-# Sheets land in the directory the generator runs from, so they can go straight to the
-# design pages that show them. See README.md.
-OUT = Path.cwd()
-# Embedded, so a sheet carries no local path and renders wherever it is opened.
-VMARK = "data:image/png;base64," + base64.b64encode(
-    (Path(__file__).resolve().parent.parent / "website" / "site" / "assets" / "verity-mark.png").read_bytes()
-).decode("ascii")
+OUT = Path(__file__).resolve().parents[2] / ".cache" / "design-sketches"
+# Copy of docs/website/site/assets/verity-mark.png
+VMARK = "data:image/png;base64," + b64encode(Path(__file__).with_name("verity-mark.png").read_bytes()).decode("ascii")
 
 
 def tint(role, strength, over="surface"):
@@ -135,6 +131,7 @@ class Svg:
 
     def save(self, name):
         body = "\n".join(self.parts)
+        OUT.mkdir(parents=True, exist_ok=True)
         (OUT / name).write_text(
             f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{self.w}" height="{self.h}">'
             f'<rect width="100%" height="100%" fill="{CANVAS}"/>{body}</svg>', encoding="utf-8")
@@ -487,7 +484,7 @@ def sheet2():
     s.rect(x, y, w, 860, 36, fill="background", stroke="#2a2e44", sw=2)
     L, CWd = x + P(24), w - P(48)
     s.t(L, y + P(40), "Fix login", "title")
-    s.t(L, y + P(58), "website · agent/ed206cc2", "subtitle")
+    s.t(L, y + P(58), "website · fix/login-validation", "subtitle")
     cy = y + P(80)
     card(s, L, cy, CWd, P(190))
     tile(s, L + P(16), cy + P(14), "shield")
