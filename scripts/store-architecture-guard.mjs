@@ -117,6 +117,13 @@ export function facadeImplementations(
         ? statements[0].expression
         : undefined;
     const parameterNodes = ts.isFunctionLike(member) ? member.parameters : [];
+    const cleanupReceiver =
+      name === 'finishSessionDeletionCleanup' &&
+      expression &&
+      ts.isCallExpression(expression) &&
+      ts.isPropertyAccessExpression(expression.expression) &&
+      expression.expression.getText(source) ===
+        'this.sessionLifecycle.finishSessionDeletionCleanup';
     const forwarded =
       ts.isMethodDeclaration(member) &&
       !member.asteriskToken &&
@@ -136,9 +143,10 @@ export function facadeImplementations(
       expression.expression.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
       expression.expression.expression.name.text !== 'db' &&
       expression.expression.expression.name.text !== 'rootDb' &&
-      expression.arguments.length === parameterNodes.length &&
+      expression.arguments.length === parameterNodes.length + Number(cleanupReceiver) &&
       expression.arguments.every((argument, index) => {
         const parameter = parameterNodes[index];
+        if (!parameter && cleanupReceiver) return argument.kind === ts.SyntaxKind.ThisKeyword;
         if (!parameter || Boolean(parameter.dotDotDotToken) !== ts.isSpreadElement(argument)) {
           return false;
         }
