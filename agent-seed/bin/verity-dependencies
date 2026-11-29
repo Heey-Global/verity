@@ -938,7 +938,10 @@ function packageRoot(repository, requested) {
       if (owner || hasNpmLock(candidate))
         return packageRoot(repository, relative(repository, owner ?? candidate));
     }
-    if (candidates.length) return packageRoot(repository, relative(repository, candidates[0]));
+    // In a root-packaged repository, lockless nested manifests can be fixtures.
+    // An explicit --package still validates the requested nested lockfile.
+    if (candidates.length && !hasManifest(repository))
+      return packageRoot(repository, relative(repository, candidates[0]));
     if (hasManifest(repository)) return repository;
     const staged = new Set(inputFiles(repository));
     const packageDirectories = new Set(
