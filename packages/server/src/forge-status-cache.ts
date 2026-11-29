@@ -52,6 +52,7 @@ function freshFor(entry: Entry, background: boolean, headSha?: string): number {
   if (background && headSha !== undefined) {
     if (value.headSha !== undefined && value.headSha !== headSha) return 0;
     if (
+      value.headSha === headSha &&
       value.pipeline === 'success' &&
       value.checks.total > 0 &&
       value.checks.pending === 0 &&

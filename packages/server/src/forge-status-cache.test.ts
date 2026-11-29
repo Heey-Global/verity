@@ -327,6 +327,16 @@ describe('settled heads', () => {
   it('keeps the usual cadence for a failure or unknown mergeability', async () => {
     expect(await monitoringReads({ ...finished, pipeline: 'failure' })).toBe(10);
     expect(await monitoringReads({ ...finished, mergeable: null })).toBe(10);
+    let unnamed = 0;
+    const cache = createForgeStatusCache(() => unnamed);
+    const load = vi.fn(async (): Promise<PullRequestStatus> => {
+      const withoutHead = { ...finished };
+      delete withoutHead.headSha;
+      return withoutHead;
+    });
+    for (; unnamed < 1_200_000; unnamed += 120_000)
+      await cache.read(id, 'feature', load, false, { background: true, headSha: 'aaa' });
+    expect(load).toHaveBeenCalledTimes(10);
   });
 
   // A viewer may have refreshed the old head moments before the push.
