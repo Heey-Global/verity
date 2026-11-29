@@ -2,6 +2,10 @@ import { render, screen } from '@testing-library/react-native';
 import { Platform } from 'react-native';
 
 import { HtmlMockupPreview } from '../components/session/HtmlMockupPreview';
+import {
+  PREVIEW_CACHE_LIMIT,
+  clearMockupPreviewCache,
+} from '../components/session/mockupPreviewDocument';
 
 const mockGetDocument = jest.fn(
   async (_sessionId: string, _attachment: string, _signal: AbortSignal) =>
@@ -58,4 +62,46 @@ it('shows an unavailable state when the preview cannot be fetched', async () => 
   );
   expect(await screen.findByText('The mockup could not be loaded.')).toBeOnTheScreen();
   expect(screen.queryByLabelText('Missing mockup')).toBeNull();
+});
+
+describe('kept previews', () => {
+  beforeEach(() => {
+    clearMockupPreviewCache();
+    mockGetDocument.mockClear();
+  });
+
+  it('shows a screen swiped back to at once, without loading it again', async () => {
+    const first = render(<HtmlMockupPreview sessionId="s1" attachment="kept" name="Kept" />);
+    await screen.findByLabelText('Kept mockup');
+    first.unmount();
+
+    render(<HtmlMockupPreview sessionId="s1" attachment="kept" name="Kept" />);
+    // Present on the first render: no "Loading mockup…" in between.
+    expect(screen.getByLabelText('Kept mockup')).toBeOnTheScreen();
+    expect(screen.queryByText('Loading mockup…')).toBeNull();
+    expect(mockGetDocument).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps previews per session, as each session authorizes its own', async () => {
+    const first = render(<HtmlMockupPreview sessionId="s1" attachment="shared" name="A" />);
+    await screen.findByLabelText('A mockup');
+    first.unmount();
+    render(<HtmlMockupPreview sessionId="s2" attachment="shared" name="B" />);
+    await screen.findByLabelText('B mockup');
+    expect(mockGetDocument).toHaveBeenCalledTimes(2);
+  });
+
+  it('forgets the oldest previews beyond its bound', async () => {
+    const big = 'x'.repeat(PREVIEW_CACHE_LIMIT / 2 + 1);
+    mockGetDocument.mockImplementation(async () => big);
+    for (const attachment of ['one', 'two']) {
+      const view = render(<HtmlMockupPreview sessionId="s1" attachment={attachment} name="P" />);
+      await screen.findByLabelText('P mockup');
+      view.unmount();
+    }
+    render(<HtmlMockupPreview sessionId="s1" attachment="one" name="P" />);
+    expect(screen.getByText('Loading mockup…')).toBeOnTheScreen();
+    await screen.findByLabelText('P mockup');
+    expect(mockGetDocument).toHaveBeenCalledTimes(3);
+  });
 });

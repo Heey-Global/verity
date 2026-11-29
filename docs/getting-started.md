@@ -215,11 +215,18 @@ mark each screen. Tell the session what to change or when to implement it.
 
 For a web UI draft, save one self-contained UTF-8 HTML document per screen in
 the session worktree. Use an explicit `<!doctype html>` and
-`<html>`, `<head>` and `<body>` elements. For an existing web export, inline
+`<html>`, `<head>` and `<body>` elements. Lay each document out as one screen of
+its viewport: a phone screen of 393×852 by default, or a desktop screen of
+1280×800 when the screen sets `"viewport": "desktop"`. The review shows every
+screen whole, scaled like a picture, so you can swipe between them; tap a
+screen to try it out at full size. For an existing web export, inline
 the compiled CSS in a `<style>` element and embed images and fonts as data URLs.
 For SVG illustrations and icons, encode the SVG file as a base64
-`data:image/svg+xml;base64,…` URL and use it in an `<img>` element. The
-preview removes inline `<svg>` markup.
+`data:image/svg+xml;base64,…` URL and use it in an `<img>` element. A draft
+that relies on anything the preview would remove — inline `<svg>`, `<canvas>`,
+`<iframe>`, external images or stylesheets, CSS `url()` that is not a data URL,
+or text inputs and menus — is refused when it is submitted, with a message that
+names what to change, so a review never shows a screen with missing parts.
 Use sample data and native controls such as `<details>`, checkboxes and radio
 buttons. CSS selectors like `:checked` can show different states based on
 your choices. The preview disables JavaScript and blocks external resources,
@@ -236,6 +243,7 @@ screen takes one path field. You can mix the formats in the same round.
 {
   "screens": [
     { "name": "Settings", "htmlPath": "mockups/settings.html" },
+    { "name": "Dashboard", "htmlPath": "mockups/dashboard.html", "viewport": "desktop" },
     { "name": "Native notification", "path": "mockups/notification.png" }
   ]
 }

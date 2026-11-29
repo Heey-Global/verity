@@ -13,7 +13,7 @@ import {
 } from '@verity/store';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { MAX_HTML_MOCKUP_BYTES, mockupPreviewDocument } from './mockup-preview.js';
+import { MAX_HTML_MOCKUP_BYTES, mockupPreviewLosses } from './mockup-preview.js';
 import { readWorktreeFile } from './worktree-file.js';
 
 const MAX_MOCKUP_SCREENS = 12;
@@ -27,7 +27,13 @@ export const presentMockupsRequestSchema = z
       .array(
         z.union([
           z.object({ name: screenName, path: screenPath }).strict(),
-          z.object({ name: screenName, htmlPath: screenPath }).strict(),
+          z
+            .object({
+              name: screenName,
+              htmlPath: screenPath,
+              viewport: z.enum(['phone', 'desktop']).optional(),
+            })
+            .strict(),
         ]),
       )
       .min(1)
@@ -41,14 +47,35 @@ export const presentMockupsRequestSchema = z
 
 export type PresentMockupsRequest = z.infer<typeof presentMockupsRequestSchema>;
 
-function mockupHtml(bytes: Buffer): Pick<MockupScreenRecord, 'mediaType' | 'width' | 'height'> {
+/** The fixed screen an HTML mockup is laid out in; the app scales it like a picture. */
+export const HTML_MOCKUP_VIEWPORTS = {
+  phone: { width: 393, height: 852 },
+  desktop: { width: 1280, height: 800 },
+} as const;
+
+export type HtmlMockupViewport = keyof typeof HTML_MOCKUP_VIEWPORTS;
+
+function mockupHtml(
+  name: string,
+  bytes: Buffer,
+  viewport: HtmlMockupViewport = 'phone',
+): Pick<MockupScreenRecord, 'mediaType' | 'width' | 'height'> {
   const html = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   if (!/^\s*<!doctype html\s*>/iu.test(html)) {
     throw new Error('an HTML mockup must start with <!doctype html>');
   }
-  mockupPreviewDocument(html);
-  // Viewport hints for clients that use a screen's intrinsic dimensions.
-  return { mediaType: 'text/html', width: 840, height: 768 };
+  // The preview drops these without a trace, so the user would review a screen
+  // with holes in it. Refuse it while the agent can still fix the file.
+  const losses = mockupPreviewLosses(html);
+  if (losses.length > 0) {
+    throw new Error(
+      `mockup "${name}" uses content the preview removes: ${losses.join(', ')}. ` +
+        'Embed every image, icon and font as a data: URL (an SVG as ' +
+        '<img src="data:image/svg+xml;base64,…">), put stylesheets in a <style> element, ' +
+        'and draw text fields and menus with styled elements or checkboxes, radios and <details>.',
+    );
+  }
+  return { mediaType: 'text/html', ...HTML_MOCKUP_VIEWPORTS[viewport] };
 }
 
 /** Pixel size from the image header: PNG's IHDR, or the first JPEG frame header. */
@@ -131,7 +158,7 @@ export function createSessionMockups(deps: MockupDeps) {
             tooLarge: `mockup "${screen.name}" exceeds ${html ? '2 MiB' : '15 MB'}`,
           },
         );
-        const format = html ? mockupHtml(bytes) : mockupImage(bytes);
+        const format = html ? mockupHtml(screen.name, bytes, screen.viewport) : mockupImage(bytes);
         const attachment = await store.putAttachment(
           html ? MOCKUP_HTML_ATTACHMENT : format.mediaType,
           bytes.toString('base64'),

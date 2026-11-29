@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { registerAttachmentRoute } from './attachment-route.js';
 import {
+  HTML_MOCKUP_VIEWPORTS,
   createSessionMockups,
   mockupImage,
   nextMockupRound,
@@ -225,6 +226,47 @@ describe('presenting mockups', () => {
       bytes: Buffer.from(html),
     });
     expect((await store.getSession('s1'))?.mockupReview).toEqual(round);
+  });
+
+  it('lays an HTML screen out in its viewport, a phone screen unless asked otherwise', async () => {
+    const html = '<!doctype html><html><body>Screen</body></html>';
+    writeFileSync(join(worktree, 'phone.html'), html);
+    writeFileSync(join(worktree, 'wide.html'), html.replace('Screen', 'Wide'));
+    const round = await mockups.present(
+      's1',
+      presentMockupsRequestSchema.parse({
+        screens: [
+          { name: 'Phone', htmlPath: 'phone.html' },
+          { name: 'Wide', htmlPath: 'wide.html', viewport: 'desktop' },
+        ],
+      }),
+    );
+    expect(round.screens.map(({ width, height }) => ({ width, height }))).toEqual([
+      HTML_MOCKUP_VIEWPORTS.phone,
+      HTML_MOCKUP_VIEWPORTS.desktop,
+    ]);
+    expect(
+      presentMockupsRequestSchema.safeParse({
+        screens: [{ name: 'Tablet', htmlPath: 'phone.html', viewport: 'tablet' }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it('refuses an HTML screen the preview would show with holes, naming the fix', async () => {
+    writeFileSync(
+      join(worktree, 'icons.html'),
+      '<!doctype html><html><body><svg viewBox="0 0 1 1"><rect/></svg>Icons</body></html>',
+    );
+    await expect(
+      mockups.present(
+        's1',
+        presentMockupsRequestSchema.parse({ screens: [{ name: 'Icons', htmlPath: 'icons.html' }] }),
+      ),
+    ).rejects.toThrow(
+      /mockup "Icons" uses content the preview removes: <svg>.*data:image\/svg\+xml/,
+    );
+    // Nothing half-presented: the refused file opens no round.
+    expect((await store.getSession('s1'))?.mockupReview).toBeUndefined();
   });
 
   it('preserves a generic upload of the same bytes after HTML publication', async () => {
