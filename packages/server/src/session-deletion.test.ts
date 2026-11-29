@@ -244,6 +244,39 @@ describe('durable session deletion', () => {
     expect(options.store.queueSessionDeletion).not.toHaveBeenCalled();
     expect(options.report).toHaveBeenCalledWith('s', 'request', 'deadline', 0, expect.any(Error));
   });
+  // Callers answer 202 only for an admitted deletion; before the tombstone exists
+  // nothing guarantees the delete completes, so the request must stay retryable.
+  it('reports admission only while a durably queued logical delete is unfinished', async () => {
+    const { options } = setup();
+    const manager = createSessionDeletionManager({ ...options, deadlineMs: 500 });
+    let release!: () => void;
+    options.store.deleteSession.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          release = () => resolve(true);
+        }),
+    );
+    let admit!: () => void;
+    options.store.queueSessionDeletion.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          admit = resolve;
+        }),
+    );
+    const removal = manager.remove(session).catch((error: unknown) => error);
+    const fast = { interval: 1 };
+    await vi.waitFor(() => expect(options.store.queueSessionDeletion).toHaveBeenCalled(), fast);
+    expect(manager.isAdmitted('s')).toBe(false);
+    admit();
+    await vi.waitFor(() => expect(options.store.deleteSession).toHaveBeenCalled(), fast);
+    expect(manager.isAdmitted('s')).toBe(true);
+    expect(await removal).toBeInstanceOf(SessionDeletionDeadlineError);
+    // The deadline released the caller, not the owned operation.
+    expect(manager.isAdmitted('s')).toBe(true);
+    release();
+    await manager.waitForLogical('s');
+    await vi.waitFor(() => expect(manager.isAdmitted('s')).toBe(false));
+  });
   it('never cascades state when durable cleanup ownership cannot be recorded', async () => {
     const { options, manager } = setup();
     options.store.queueSessionDeletion.mockRejectedValue(new Error('disk failure'));

@@ -11,6 +11,7 @@ import { networkShareMemberAccessMigration } from './network-share-member-access
 import { networkSharesMigration } from './network-shares-migration.js';
 import { serverMonitoringMigration } from './server-monitoring-migration.js';
 import { qaActivityMigration } from './qa-activity-migration.js';
+import { sessionEventStatsDeleteMigration } from './session-event-stats-delete-migration.js';
 import { sql, type Kysely } from 'kysely';
 import type { Migration } from 'kysely/migration';
 
@@ -752,3 +753,4 @@ migrations['0246_session_pr_open_observations'] = {
 migrations['0247_network_share_member_access'] = networkShareMemberAccessMigration;
 
 migrations['0248_qa_activity'] = qaActivityMigration;
+migrations['0249_session_event_stats_statement_delete'] = sessionEventStatsDeleteMigration;
