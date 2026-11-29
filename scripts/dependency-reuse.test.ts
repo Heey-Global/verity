@@ -146,6 +146,12 @@ describe('shared dependency reuse', () => {
     );
     writeFileSync(join(f.worktree, '.gitignore'), '/app/package-lock.json\n');
     expect(f.run('install', {}, '--package', 'app').stderr).toContain('ignored by Git');
+    writeFileSync(join(f.worktree, '.gitignore'), '/app/.npmrc\n');
+    writeFileSync(join(app, '.npmrc'), 'min-release-age=3d\n');
+    expect(f.run('install', {}, '--package', 'app').stderr).toContain(
+      '.npmrc in "app" is ignored by Git',
+    );
+    rmSync(join(app, '.npmrc'));
     rmSync(join(f.worktree, '.gitignore'));
 
     rmSync(join(app, 'package-lock.json'));

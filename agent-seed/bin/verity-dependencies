@@ -871,6 +871,14 @@ function moduleCheckoutProject(root) {
 const usage =
   'Usage: verity dependencies [status|install] [--package <repo-relative-path>] [--private (install only)]';
 
+function ignoredProjectConfig(root) {
+  if (!existsSync(join(root, '.npmrc'))) return false;
+  const result = spawnSync('git', ['-C', root, 'check-ignore', '--quiet', '--', '.npmrc']);
+  if (result.status === 0) return true;
+  if (result.status === 1) return false;
+  throw new Error('Could not check whether the package .npmrc is ignored by Git.');
+}
+
 function packageRoot(repository, requested) {
   const hasManifest = (path) => existsSync(join(path, 'package.json'));
   const hasNpmLock = (path) =>
@@ -946,6 +954,7 @@ function packageRoot(repository, requested) {
         isFile('package.json') &&
         ['package-lock.json', 'npm-shrinkwrap.json'].some(isFile) &&
         manager(candidate) === 'npm' &&
+        !ignoredProjectConfig(candidate) &&
         !workspaceRoot(candidate)
       )
         candidates.push(candidate);
@@ -983,7 +992,7 @@ function packageRoot(repository, requested) {
       const stat = lstatSync(join(path, name), { throwIfNoEntry: false });
       if (stat && !stat.isFile())
         throw new Error(name + ' must be a regular file in ' + label + '.');
-      if (stat && !staged.has(name))
+      if (stat && (!staged.has(name) || (name === '.npmrc' && ignoredProjectConfig(path))))
         throw new Error(name + ' in ' + label + ' is ignored by Git and cannot be staged.');
     }
   }
@@ -1107,6 +1116,10 @@ async function main(action, repository, root) {
   };
   try {
     await packagePolicy(root, rootLockFd, true);
+    if (packagePath && ignoredProjectConfig(root))
+      throw new Error(
+        '.npmrc in ' + JSON.stringify(packagePath) + ' is ignored by Git and cannot be staged.',
+      );
     currentIdentity = identity(root);
     const waitingSince = Date.now();
     unlockIdentity = await lock(join(cacheRoot, currentIdentity + '.lock'), false);
