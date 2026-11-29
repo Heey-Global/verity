@@ -296,7 +296,7 @@ def sheet_flow():
 
 HANSEN_UPD_RUN = [
     ("folder", "action", "Bäckerei Hansen · new", "Project set up", "Knowledge only · Verity may delegate", None),
-    ("globe", "textMuted", "Bäckerei Hansen · Research", "Reading the website", "hansen-backstube.de, reviews",
+    ("globe", "textMuted", "Bäckerei Hansen · Research", "Reading the website", "hansen-backstube.example, reviews",
      "spin"),
 ]
 
@@ -313,7 +313,7 @@ def n_speak(s, x, y):
     s.t(L + CW - P(16), py + P(35), "0:14", "subtitle", "attention", "end")
     level_bars(s, L, py + P(68))
     s.lines(L, py + P(108), ["Richte ein neues Projekt für die", "Bäckerei Hansen ein. Schau dir",
-                              "hansen-backstube.de an und sammel", "schon mal Infos über den Kunden."], "body")
+                              "hansen-backstube.example an und sammel", "schon mal Infos über den Kunden."], "body")
     button(s, L, py + P(248), P(140), "Type instead", "secondary", "large")
     button(s, L + P(152), py + P(248), CW - P(168), "Done", "primary", "large")
 
@@ -340,7 +340,7 @@ def n_approve(s, x, y):
     L = px + P(16)
     mini_header(s, L, py + P(16), "Create project?")
     s.t(L, py + P(70), "Bäckerei Hansen", "title")
-    rows = [("globe", "Website", "hansen-backstube.de"), ("folder", "Kind", "Client · knowledge only"),
+    rows = [("globe", "Website", "hansen-backstube.example"), ("folder", "Kind", "Client · knowledge only"),
             ("user", "Verity", "May delegate in this project"),
             ("check-square", "First job", "Research the client, build a profile")]
     for k, (ic, a, b) in enumerate(rows):

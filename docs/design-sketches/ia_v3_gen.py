@@ -169,7 +169,7 @@ def overview(s, x, y):
     cy += P(10)
     cy = list_rows(s, L, cy, [("git-pr", "Repositories", "website-app · website-api · 2 open PRs"),
                                ("globe", "Website", "↗ preview · published 2 d ago"),
-                               ("mail", "Mail and calendar", "hello@site.io · 3 unread handled by Verity")])
+                               ("mail", "Mail and calendar", "hello@site.example · 3 unread handled by Verity")])
     tab_bar2(s, x, y, 1)
 
 
