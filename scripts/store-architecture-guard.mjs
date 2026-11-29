@@ -6,6 +6,7 @@ import ts from 'typescript';
 import { serverImportViolations } from './server-import-guard.mjs';
 
 const FACADE = 'packages/store/src/store.ts';
+const SESSION_MOVE_COMPATIBILITY = 'packages/store/src/session-move-compatibility.ts';
 const EVENT_WRITE_COMPATIBILITY = 'packages/store/src/event-write-compatibility.ts';
 const SESSION_TURN_COMPATIBILITY = 'packages/store/src/session-turn-compatibility.ts';
 const EVENT_DATA_COMPATIBILITY = 'packages/store/src/event-data-compatibility.ts';
@@ -38,21 +39,23 @@ export function facadeImplementations(
       ts.isImportDeclaration(statement) &&
       ts.isStringLiteral(statement.moduleSpecifier) &&
       statement.moduleSpecifier.text ===
-        (compatibilityName === 'EventWriteCompatibility'
-          ? './event-write-compatibility.js'
-          : compatibilityName === 'SessionTurnCompatibility'
-            ? './session-turn-compatibility.js'
-            : compatibilityName === 'EventDataCompatibility'
-              ? './event-data-compatibility.js'
-              : compatibilityName === 'ProjectCompatibility'
-                ? './project-compatibility.js'
-                : compatibilityName === 'GoogleConnectionCompatibility'
-                  ? './google-connection-compatibility.js'
-                  : compatibilityName === 'SettingsCompatibility'
-                    ? './settings-compatibility.js'
-                    : compatibilityName === 'GoogleWorkspaceCompatibility'
-                      ? './google-workspace-compatibility.js'
-                      : './session-automation-compatibility.js') &&
+        (compatibilityName === 'SessionMoveCompatibility'
+          ? './session-move-compatibility.js'
+          : compatibilityName === 'EventWriteCompatibility'
+            ? './event-write-compatibility.js'
+            : compatibilityName === 'SessionTurnCompatibility'
+              ? './session-turn-compatibility.js'
+              : compatibilityName === 'EventDataCompatibility'
+                ? './event-data-compatibility.js'
+                : compatibilityName === 'ProjectCompatibility'
+                  ? './project-compatibility.js'
+                  : compatibilityName === 'GoogleConnectionCompatibility'
+                    ? './google-connection-compatibility.js'
+                    : compatibilityName === 'SettingsCompatibility'
+                      ? './settings-compatibility.js'
+                      : compatibilityName === 'GoogleWorkspaceCompatibility'
+                        ? './google-workspace-compatibility.js'
+                        : './session-automation-compatibility.js') &&
       !statement.importClause?.isTypeOnly &&
       statement.importClause?.namedBindings &&
       ts.isNamedImports(statement.importClause.namedBindings) &&
@@ -519,6 +522,19 @@ export function automationCompatibilityProblems(
   return problems.map((problem) => 'Automation compatibility: ' + problem);
 }
 
+const SESSION_MOVE_COMPATIBILITY_SURFACE = {
+  class: '4b83638ebfd865ef4361be68a8faeaf0bcda11ef12a0a8cad7f62b0150f8e7d7',
+  listPreparedSessionMoves: '0d6881db8fb0d99d0c9abdffb16c2be6cdc42f26da925998f110d6e91b4e214b',
+  listMovePreviewRestarts: '117d94b2007d48895a779f94ba97be315a9554c677358632e34e423f3f6983da',
+  setMovePreviewRestart: '7cc507fd2e56468255714ae2f4f179c03e4d0359d62ba8275019d59049e6a0c2',
+  getSessionMove: 'af93611af6c3f895ffff91baa466b24ae7f083a023acd8d52acc568bf3ae55c0',
+  getSessionMoveNotice: 'd3da29e53e13032670e28602be487ac352ea57f2fc07ec35028cd12c75409ca4',
+  prepareSessionMove: '5d46eccef97858ea0aee637c131e48003aed43cc002bf0dca64aa3353639ae0c',
+  commitSessionMove: '7d32bf8824fe1c64a7968e5d4aa19eaa1c597ec6aca881e6e142c947f3f06f16',
+  replaceLocalSessionWorkspace: '35a4b92ecda839fb165781496d0f57ddf01bc1946b48ecce3878c9639ec9983e',
+  setSessionProject: '6f37d6fd69fb800585f314e7d2963d4ad6062de8677db20eeb7d49a700b620cc',
+};
+
 const EVENT_WRITE_COMPATIBILITY_SURFACE = {
   class: '5951cf40e8043b9e0bfcbf48e7641db06633a7a215cdd45be6c217e1b9859738',
   scheduleMessageProjection: 'bf79ec0ddcb05134ac7af8baddb3ec8f015d28a6399c0afa674834bbf83a00ae',
@@ -649,6 +665,32 @@ const GOOGLE_CONNECTION_COMPATIBILITY_SURFACE = {
   clearSessionContactsConnections:
     'bdf2e03bd67133f9e3ec13c9539fc4290fd58d5863d966a65982b2e0ac97b809',
 };
+
+/** @param {string} text @param {string | undefined} baseText @param {string | null} parent */
+export function sessionMoveCompatibilityProblems(
+  text,
+  baseText = undefined,
+  parent = 'EventWriteCompatibility',
+) {
+  return compatibilityLayerProblems(
+    text,
+    baseText,
+    parent,
+    SESSION_MOVE_COMPATIBILITY,
+    'SessionMoveCompatibility',
+    SESSION_MOVE_COMPATIBILITY_SURFACE,
+    {
+      EventWriteCompatibility: './event-write-compatibility.js',
+      SessionTurnCompatibility: './session-turn-compatibility.js',
+      EventDataCompatibility: './event-data-compatibility.js',
+      ProjectCompatibility: './project-compatibility.js',
+      GoogleConnectionCompatibility: './google-connection-compatibility.js',
+      SettingsCompatibility: './settings-compatibility.js',
+      SessionAutomationCompatibility: './session-automation-compatibility.js',
+      GoogleWorkspaceCompatibility: './google-workspace-compatibility.js',
+    },
+  ).map((problem) => 'Session move compatibility: ' + problem);
+}
 
 /** @param {string} text @param {string | undefined} baseText @param {string | null} parent */
 export function eventWriteCompatibilityProblems(
@@ -931,6 +973,11 @@ export function checkStoreArchitecture(root) {
   const eventWrite = existsSync(join(root, EVENT_WRITE_COMPATIBILITY))
     ? readFileSync(join(root, EVENT_WRITE_COMPATIBILITY), 'utf8')
     : '';
+  const sessionMove = existsSync(join(root, SESSION_MOVE_COMPATIBILITY))
+    ? readFileSync(join(root, SESSION_MOVE_COMPATIBILITY), 'utf8')
+    : '';
+  const sessionMoveActive = !!workspaceCompatibilitySurface(sessionMove, 'SessionMoveCompatibility')
+    .class;
   const eventWriteActive = !!workspaceCompatibilitySurface(eventWrite, 'EventWriteCompatibility')
     .class;
   const sessionTurnActive = !!workspaceCompatibilitySurface(sessionTurn, 'SessionTurnCompatibility')
@@ -948,23 +995,25 @@ export function checkStoreArchitecture(root) {
     automation,
     'SessionAutomationCompatibility',
   ).class;
-  const compatibilityName = eventWriteActive
-    ? 'EventWriteCompatibility'
-    : sessionTurnActive
-      ? 'SessionTurnCompatibility'
-      : eventDataActive
-        ? 'EventDataCompatibility'
-        : projectActive
-          ? 'ProjectCompatibility'
-          : connectionsActive
-            ? 'GoogleConnectionCompatibility'
-            : settingsActive
-              ? 'SettingsCompatibility'
-              : automationActive
-                ? 'SessionAutomationCompatibility'
-                : workspaceActive
-                  ? 'GoogleWorkspaceCompatibility'
-                  : null;
+  const compatibilityName = sessionMoveActive
+    ? 'SessionMoveCompatibility'
+    : eventWriteActive
+      ? 'EventWriteCompatibility'
+      : sessionTurnActive
+        ? 'SessionTurnCompatibility'
+        : eventDataActive
+          ? 'EventDataCompatibility'
+          : projectActive
+            ? 'ProjectCompatibility'
+            : connectionsActive
+              ? 'GoogleConnectionCompatibility'
+              : settingsActive
+                ? 'SettingsCompatibility'
+                : automationActive
+                  ? 'SessionAutomationCompatibility'
+                  : workspaceActive
+                    ? 'GoogleWorkspaceCompatibility'
+                    : null;
   const problems = compareImplementations(
     facadeImplementations(readFileSync(join(root, FACADE), 'utf8'), compatibilityName, true),
     record.methods,
@@ -973,6 +1022,8 @@ export function checkStoreArchitecture(root) {
   // A forwarding override can silently change the target while hiding a guarded base method.
   const owned = new Set(
     [
+      ...Object.keys(SESSION_MOVE_COMPATIBILITY_SURFACE),
+      ...Object.keys(workspaceCompatibilitySurface(sessionMove, 'SessionMoveCompatibility')),
       ...Object.keys(EVENT_WRITE_COMPATIBILITY_SURFACE),
       ...Object.keys(workspaceCompatibilitySurface(eventWrite, 'EventWriteCompatibility')),
       ...Object.keys(SESSION_TURN_COMPATIBILITY_SURFACE),
@@ -1116,6 +1167,29 @@ export function checkStoreArchitecture(root) {
                     : null,
     ),
   );
+  problems.push(
+    ...sessionMoveCompatibilityProblems(
+      sessionMove,
+      base?.sessionMoveCompatibility,
+      eventWriteActive
+        ? 'EventWriteCompatibility'
+        : sessionTurnActive
+          ? 'SessionTurnCompatibility'
+          : eventDataActive
+            ? 'EventDataCompatibility'
+            : projectActive
+              ? 'ProjectCompatibility'
+              : connectionsActive
+                ? 'GoogleConnectionCompatibility'
+                : settingsActive
+                  ? 'SettingsCompatibility'
+                  : automationActive
+                    ? 'SessionAutomationCompatibility'
+                    : workspaceActive
+                      ? 'GoogleWorkspaceCompatibility'
+                      : null,
+    ),
+  );
   const imports = storeImportViolations(root, files);
   for (const path of imports)
     if (!record.imports.includes(path)) problems.push('Store back-import: ' + path);
@@ -1178,6 +1252,22 @@ function hasFacadeGoogleConnections(text) {
         ts.isMethodDeclaration(n) &&
         n.name.getText(source) === 'getGoogleServiceCredentials' &&
         !!n.body,
+    )
+  );
+}
+
+/** @param {string} text */
+function hasFacadeSessionMove(text) {
+  const source = ts.createSourceFile(FACADE, text, ts.ScriptTarget.Latest, true);
+  const cls = source.statements.find(
+    (n) => ts.isClassDeclaration(n) && n.name?.text === 'EventStore',
+  );
+  return (
+    !!cls &&
+    ts.isClassDeclaration(cls) &&
+    cls.members.some(
+      (n) =>
+        ts.isMethodDeclaration(n) && n.name.getText(source) === 'prepareSessionMove' && !!n.body,
     )
   );
 }
@@ -1280,6 +1370,15 @@ function baseRecord(root) {
   ].every((method) => Object.hasOwn(record.methods, method));
   return {
     ...record,
+    sessionMoveCompatibility: execFileSync(
+      'git',
+      ['ls-tree', '--name-only', ref, SESSION_MOVE_COMPATIBILITY],
+      options,
+    ).trim()
+      ? execFileSync('git', ['show', ref + ':' + SESSION_MOVE_COMPATIBILITY], options)
+      : hasFacadeSessionMove(execFileSync('git', ['show', ref + ':' + FACADE], options))
+        ? undefined
+        : '',
     eventWriteCompatibility: execFileSync(
       'git',
       ['ls-tree', '--name-only', ref, EVENT_WRITE_COMPATIBILITY],
