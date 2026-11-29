@@ -1162,51 +1162,61 @@ exec "${flock}" "$@"
     expect(f.run('install').status).toBe(0);
     expect(readFileSync(f.called, 'utf8').match(/\nci\n/g)).toHaveLength(2);
   });
-  it('freezes identity after managed policy setup and reuses the completed installation', () => {
-    const f = fixture();
-    const trusted = join(f.root, 'bin', 'trusted-policy');
-    mkdirSync(trusted);
-    cpSync(
-      'agent-seed/bin/verity-dependency-storage-preload.mjs',
-      join(trusted, 'verity-dependency-storage-preload.mjs'),
-    );
-    writeFileSync(
-      join(trusted, 'verity-npm-preflight.mjs'),
-      "export const npmStateDirectory = (root) => root + '/.cache';\n",
-    );
-    writeFileSync(
-      join(trusted, 'verity-package-install.mjs'),
-      `import fs from 'node:fs';
+  it.each(['.', 'app'])(
+    'freezes identity after managed policy setup and reuses the installation in %s',
+    (packagePath) => {
+      const f = fixture();
+      const selected = join(f.worktree, packagePath);
+      if (selected !== f.worktree) {
+        mkdirSync(selected);
+        cpSync(join(f.worktree, 'package.json'), join(selected, 'package.json'));
+        rmSync(join(f.worktree, 'package.json'));
+        rmSync(join(f.worktree, 'package-lock.json'));
+      }
+      const trusted = join(f.root, 'bin', 'trusted-policy');
+      mkdirSync(trusted);
+      cpSync(
+        'agent-seed/bin/verity-dependency-storage-preload.mjs',
+        join(trusted, 'verity-dependency-storage-preload.mjs'),
+      );
+      writeFileSync(
+        join(trusted, 'verity-npm-preflight.mjs'),
+        "export const npmStateDirectory = (root) => root + '/.cache';\n",
+      );
+      writeFileSync(
+        join(trusted, 'verity-package-install.mjs'),
+        `import fs from 'node:fs';
 if (process.argv.slice(2).join(' ') === 'npm --verity-prepare-only') { fs.appendFileSync('policy-prepared','prepare\\n'); fs.writeFileSync('.npmrc','min-release-age=3\\n'); }
 else if (process.argv.slice(2).join(' ') !== 'npm ci --verity-verify-only') process.exit(2);
 `,
-    );
-    const instrumented = join(f.root, 'bin', 'helper.mjs');
-    writeFileSync(instrumented, policyHelperSource(trusted));
-    writeFileSync(
-      join(f.worktree, 'package-lock.json'),
-      JSON.stringify({
-        lockfileVersion: 3,
-        packages: { 'node_modules/private': { version: '1.0.0' } },
-      }),
-    );
-    const run = (action: string) =>
-      spawnSync(process.execPath, [instrumented, action], {
-        cwd: f.worktree,
-        env: {
-          ...env,
-          PATH: `${join(f.root, 'bin')}:${process.env.PATH}`,
-          VERITY_SESSION_ID: 'fixture-session',
-        },
-        encoding: 'utf8',
-      });
-    const installed = run('install');
-    expect(installed.status, installed.stderr).toBe(0);
-    expect(run('status').status).toBe(0);
-    expect(run('install').status).toBe(0);
-    expect(readFileSync(join(f.worktree, 'policy-prepared'), 'utf8')).toBe('prepare\n');
-    expect(readFileSync(f.called, 'utf8').match(/\nci\n/g)).toHaveLength(1);
-  });
+      );
+      const instrumented = join(f.root, 'bin', 'helper.mjs');
+      writeFileSync(instrumented, policyHelperSource(trusted));
+      writeFileSync(
+        join(selected, 'package-lock.json'),
+        JSON.stringify({
+          lockfileVersion: 3,
+          packages: { 'node_modules/private': { version: '1.0.0' } },
+        }),
+      );
+      const run = (action: string) =>
+        spawnSync(process.execPath, [instrumented, action], {
+          cwd: f.worktree,
+          env: {
+            ...env,
+            PATH: `${join(f.root, 'bin')}:${process.env.PATH}`,
+            VERITY_SESSION_ID: 'fixture-session',
+          },
+          encoding: 'utf8',
+        });
+      const installed = run('install');
+      expect(installed.status, installed.stderr).toBe(0);
+      expect(run('status').status).toBe(0);
+      expect(run('install').status).toBe(0);
+      expect(readFileSync(join(selected, 'policy-prepared'), 'utf8')).toBe('prepare\n');
+      expect(readFileSync(f.called, 'utf8').match(/\nci\n/g)).toHaveLength(1);
+    },
+  );
   it('prepares centrally when invoked from a git hook that exports GIT_DIR', () => {
     // pre-push runs the helper with GIT_DIR set. The shipped runtime resolves the
     // staging state through `git -C <stage>`; an inherited GIT_DIR made that answer
