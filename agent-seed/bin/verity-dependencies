@@ -1014,7 +1014,7 @@ async function main() {
       const failed = JSON.parse(read(failure) ?? 'null');
       if (failed?.at >= waitingSince && failed.reason === 'storage-reserve')
         throw new Error(
-          'The central dependency preparation this session waited for was refused because available storage or free inodes were below the required reserve. Retry after storage capacity is restored.',
+          'The central dependency preparation this session waited for was refused because available storage or free inodes could not cover the required capacity and reserve. Retry after storage capacity is restored.',
         );
       if (failed?.at >= waitingSince)
         throw new Error(

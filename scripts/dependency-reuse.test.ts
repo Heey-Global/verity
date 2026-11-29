@@ -793,7 +793,7 @@ exec "${flock}" "$@"
     );
     const result = f.run('install');
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('below the required reserve');
+    expect(result.stderr).toContain('could not cover the required capacity and reserve');
     expect(existsSync(f.called)).toBe(false);
   });
 
