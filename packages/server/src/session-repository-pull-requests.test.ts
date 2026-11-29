@@ -338,8 +338,10 @@ it('reads a branch once more after its pull request leaves the open listing', as
   const branches = {
     sessionBranches: async () => ['feat/a'],
     checkedOutBranch: async () => current,
+    headRevision: async () => revision,
   } as unknown as GitBranchService;
-  let current = 'another-branch';
+  const current = 'feat/a';
+  let revision = 'different-commit';
   const headSha = 'remote-commit';
   let phase: PullRequestStatus['phase'] = 'open';
   const status = vi.fn<ProjectPullRequestBackend['status']>(async () => ({
@@ -377,7 +379,7 @@ it('reads a branch once more after its pull request leaves the open listing', as
   phase = 'merged';
   expect(sessionPullRequestBarStatuses((await sweep()) ?? [])).toEqual([]);
   phase = 'open';
-  current = 'feat/a';
+  revision = headSha;
   expect(sessionPullRequestBarStatuses((await sweep()) ?? []).map((row) => row.phase)).toEqual([
     'open',
   ]);

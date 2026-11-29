@@ -235,12 +235,13 @@ export function createSessionRepositoryPullRequests(
               if (candidates.length > 0) {
                 const branches = await (branchService ??= branchesForSession(session));
                 const current = await branches?.checkedOutBranch?.(worktree);
-                const revision = candidates.some(({ head }) => head === undefined)
-                  ? await branches?.headRevision?.(worktree)
-                  : undefined;
+                const revision = await branches?.headRevision?.(worktree);
                 const newlyOpened = candidates
-                  .filter(({ head, status }) =>
-                    head === undefined ? revision && status.headSha === revision : head === current,
+                  .filter(
+                    ({ head, status }) =>
+                      revision !== undefined &&
+                      status.headSha === revision &&
+                      (head === undefined || head === current),
                   )
                   .map(({ status }) => status.url);
                 if (newlyOpened.length > 0) {

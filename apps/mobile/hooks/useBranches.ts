@@ -621,9 +621,11 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
     previewable,
     currentPr,
     pullRequest: shownPr,
-    // Rows not read yet: the pull request the status names stands in for its
-    // row, with the status Home shows, until the list read brings the rows.
-    pullRequests: shownRows ?? (shownPr === null ? [] : [shownPr]),
+    // Keep an open PR actionable while repository rows load. A terminal PR
+    // needs the filtered rows, except on servers without a repository list.
+    pullRequests:
+      shownRows ??
+      (shownPr !== null && (shownRows === undefined || shownPr.phase === 'open') ? [shownPr] : []),
     owner,
     repo,
     codeHost,

@@ -118,6 +118,18 @@ describe('useBranches live updates', () => {
     expect(result.current.pullRequests).toEqual([row]);
   });
 
+  it('waits for filtered repository rows before displaying a completed PR', async () => {
+    const pullRequest = { ...branches().pullRequest!, phase: 'merged' as const };
+    const getBranches = jest
+      .fn()
+      .mockResolvedValue({ ...branches(), pullRequest, pullRequests: null });
+    const client = { getBranches } as unknown as VerityClient;
+    const { result } = renderHook(() => useBranches(client, 'pending-terminal'));
+    await act(async () => {});
+    expect(result.current.pullRequest).toEqual(pullRequest);
+    expect(result.current.pullRequests).toEqual([]);
+  });
+
   // A list read that returns before its repository rows answers them as
   // `null`. The default repository's row of the pull request the read names
   // follows that status; masking it left a lone Refresh in place of Merge.
