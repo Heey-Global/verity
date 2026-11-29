@@ -230,7 +230,6 @@ export function createSessionRepositoryPullRequests(
                   observedOpen.add(url);
                 const candidates = [...statuses.values()].filter(
                   ({ status }) =>
-                    status.phase === 'open' &&
                     !status.observationFailed &&
                     !recorded.has(status.number) &&
                     !observedOpen.has(status.url),
@@ -240,17 +239,21 @@ export function createSessionRepositoryPullRequests(
                   const revisions = candidates.some(({ head }) => head !== undefined)
                     ? await branches?.branchRevisions?.(worktree)
                     : undefined;
-                  const revision = candidates.some(({ head }) => head === undefined)
+                  const revision = candidates.some(
+                    ({ head, status }) => head === undefined && status.phase === 'open',
+                  )
                     ? await branches?.headRevision?.(worktree)
                     : undefined;
-                  const newlyOpened = candidates
-                    .filter(
-                      ({ head, status }) =>
-                        status.headSha !== undefined &&
-                        (head === undefined
-                          ? status.headSha === revision
-                          : revisions?.get(head)?.has(status.headSha)),
-                    )
+                  const associated = candidates.filter(
+                    ({ head, status }) =>
+                      status.headSha !== undefined &&
+                      (head === undefined
+                        ? status.phase === 'open' && status.headSha === revision
+                        : revisions?.get(head)?.has(status.headSha)),
+                  );
+                  for (const { status } of associated) observedOpen.add(status.url);
+                  const newlyOpened = associated
+                    .filter(({ status }) => status.phase === 'open')
                     .map(({ status }) => status.url);
                   if (newlyOpened.length > 0) {
                     await eventStore.sessionPullRequests.recordOpenObservations(
@@ -258,7 +261,6 @@ export function createSessionRepositoryPullRequests(
                       repository.id,
                       newlyOpened,
                     );
-                    for (const url of newlyOpened) observedOpen.add(url);
                   }
                 }
               } catch {

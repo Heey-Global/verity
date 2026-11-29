@@ -312,7 +312,10 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
               setRepositoryPullRequests(
                 res.pullRequests === null
                   ? (pullRequests?.map((row) =>
-                      primary && row.repository.isDefault && row.number === primary.number
+                      primary &&
+                      row.repository.isDefault &&
+                      row.number === primary.number &&
+                      (row.phase !== 'open' || primary.phase === 'open')
                         ? withStatus(row, pullRequestStatus(primary))
                         : row.phase === 'open'
                           ? { ...row, mergeable: null, pipeline: 'unknown' as const }
@@ -613,7 +616,9 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
       shownPr === pullRequest || shownPr === null || repositoryPullRequests == null
         ? repositoryPullRequests
         : repositoryPullRequests.map((row) =>
-            row.repository.isDefault && row.number === shownPr.number
+            row.repository.isDefault &&
+            row.number === shownPr.number &&
+            (row.phase !== 'open' || shownPr.phase === 'open')
               ? withStatus(row, pullRequestStatus(shownPr))
               : row,
           ),
