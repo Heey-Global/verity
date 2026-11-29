@@ -51,7 +51,7 @@ describe('listTaskView', () => {
   });
 
   it('keeps the query of repeated reads within an hour, so they can be revalidated', async () => {
-    const listTasks = vi.fn(async () => [mine]);
+    const listTasks = vi.fn(async (_query?: string) => [mine]);
     const hour = Date.parse('2026-11-26T12:00:00.000Z');
     // A millisecond window start made every read a new URL that no 304 could answer.
     for (const now of [hour + 1, hour + 30 * 60_000, hour + 60 * 60_000 - 1])
