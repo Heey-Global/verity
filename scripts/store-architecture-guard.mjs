@@ -179,6 +179,7 @@ export function facadeImplementations(
     if (
       member.parent === facade &&
       (name === 'messageProjection' || name === 'eventWrites') &&
+      (ts.isPropertyDeclaration(member) || ts.isGetAccessorDeclaration(member)) &&
       member.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ProtectedKeyword)
     ) {
       const modifiers = member.modifiers.map((modifier) =>
