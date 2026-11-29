@@ -913,13 +913,13 @@ function packageRoot(repository, requested) {
     ) {
       if (hasManifest(path)) candidates.unshift(path);
     }
-    if (candidates.length) {
-      const closest = candidates.at(-1);
-      const owner = workspaceRoot(closest);
-      if (owner || hasNpmLock(closest) || !hasManifest(repository)) {
-        return packageRoot(repository, relative(repository, owner ?? closest));
-      }
+    for (const candidate of candidates.reverse()) {
+      const owner = workspaceRoot(candidate);
+      if (owner || hasNpmLock(candidate))
+        return packageRoot(repository, relative(repository, owner ?? candidate));
     }
+    if (candidates.length && !hasManifest(repository))
+      return packageRoot(repository, relative(repository, candidates[0]));
     if (hasManifest(repository)) return repository;
     candidates.push(
       ...[

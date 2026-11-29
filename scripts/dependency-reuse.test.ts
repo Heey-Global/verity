@@ -94,13 +94,16 @@ describe('shared dependency reuse', () => {
       '{"lockfileVersion":3,"packages":{"node_modules/private":{"version":"1.0.0"}}}',
     );
 
+    const example = join(app, 'example');
+    mkdirSync(example);
+    cpSync(join(app, 'package.json'), join(example, 'package.json'));
     const installed = f.run('install');
     expect(installed.status, installed.stderr).toBe(0);
     expect(installed.stdout).toContain('Using package directory "app".');
     expect(existsSync(join(app, 'node_modules', 'private', 'package.json'))).toBe(true);
     expect(existsSync(join(f.worktree, 'node_modules'))).toBe(false);
     const status = spawnSync(process.execPath, [helper, 'status'], {
-      cwd: app,
+      cwd: example,
       env: { ...env, PATH: `${join(f.root, 'bin')}:${process.env.PATH}` },
       encoding: 'utf8',
     });

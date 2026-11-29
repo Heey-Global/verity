@@ -140,6 +140,10 @@ describe('dependency activation evidence', () => {
       path: f.root,
       ...copyAdmission,
     });
+    const latest = join(f.gitDir, 'verity-dependencies-copy-observation.json');
+    writeFileSync(latest, JSON.stringify({ copyAdmission: { ...copyAdmission, copiedBytes: 7 } }));
+    expect((await readDependencyCopyObservation(f.gitDir, f.root))?.copiedBytes).toBe(7);
+    rmSync(latest);
     for (const change of [
       { copiedBytes: -1 },
       { copiedFiles: '1' },

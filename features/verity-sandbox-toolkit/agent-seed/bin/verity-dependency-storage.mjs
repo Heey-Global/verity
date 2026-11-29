@@ -74,6 +74,8 @@ export async function recordActivation(gitDir, root, placed, trees, copyAdmissio
       }),
     );
     renameSync(temporary, record);
+    writeFileSync(temporary, JSON.stringify({ copyAdmission }), { flag: 'wx' });
+    renameSync(temporary, join(gitDir, 'verity-dependencies-copy-observation.json'));
   } finally {
     rmSync(temporary, { force: true });
   }

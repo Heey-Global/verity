@@ -31,7 +31,12 @@ export async function readDependencyCopyObservation(
   worktree: string,
 ): Promise<DependencyCopyObservation | undefined> {
   try {
-    const value = await readBoundedJson(join(gitDir, 'verity-dependencies-activation.json'));
+    const value = await readBoundedJson(
+      join(gitDir, 'verity-dependencies-copy-observation.json'),
+    ).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      return readBoundedJson(join(gitDir, 'verity-dependencies-activation.json'));
+    });
     if (!value || typeof value !== 'object' || !('copyAdmission' in value)) return;
     const admission = value.copyAdmission;
     if (!admission || typeof admission !== 'object') return;
