@@ -105,6 +105,7 @@ it('shares the logger and resolves preview callbacks after the manager is instal
   const manager = {
     disableAll: vi.fn(async () => {}),
     finishExpiredByUplink: vi.fn(async () => {}),
+    changes: { lockPin: vi.fn(async () => {}) },
   };
   const managers: { public?: typeof manager } = {};
   const runtime = createEmbeddedUplink({
@@ -132,11 +133,16 @@ it('shares the logger and resolves preview callbacks after the manager is instal
   expect(runtime.coordinatedRecording).toBeDefined();
   await client.onFeaturesDisabled?.('before');
   await client.onShareExpired?.('before');
+  // Without a manager the lockout is still recorded, only not announced.
+  await client.onSharePinLocked?.('early');
+  expect(eventStore.lockPublicPreviewSharePin).toHaveBeenCalledExactlyOnceWith('early');
   managers.public = manager;
   await client.onFeaturesDisabled?.('revoked');
   await client.onShareExpired?.('expired');
   await client.onSharePinLocked?.('locked');
   expect(manager.disableAll).toHaveBeenCalledExactlyOnceWith('revoked');
   expect(manager.finishExpiredByUplink).toHaveBeenCalledExactlyOnceWith('expired');
-  expect(eventStore.lockPublicPreviewSharePin).toHaveBeenCalledExactlyOnceWith('locked');
+  // Through the manager, so devices showing the project's shares learn of it.
+  expect(manager.changes.lockPin).toHaveBeenCalledExactlyOnceWith('locked');
+  expect(eventStore.lockPublicPreviewSharePin).toHaveBeenCalledOnce();
 });
