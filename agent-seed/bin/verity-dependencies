@@ -936,11 +936,19 @@ function packageRoot(repository, requested) {
     if (workspace) return workspace;
     for (let parent = path; parent !== repository;) {
       parent = dirname(parent);
-      const lock = JSON.parse(
-        read(join(parent, 'npm-shrinkwrap.json')) ??
-          read(join(parent, 'package-lock.json')) ??
-          'null',
-      );
+      const shrinkwrap = join(parent, 'npm-shrinkwrap.json');
+      const lockfile = existsSync(shrinkwrap) ? shrinkwrap : join(parent, 'package-lock.json');
+      const source = read(lockfile);
+      let lock;
+      try {
+        lock = JSON.parse(source ?? 'null');
+      } catch {
+        throw new Error(
+          'Cannot establish npm package ownership. Repair the invalid lockfile ' +
+            JSON.stringify(relative(repository, lockfile)) +
+            '.',
+        );
+      }
       const packages = lock?.packages ?? {};
       if (
         Object.hasOwn(packages, relative(parent, path)) ||
@@ -967,7 +975,8 @@ function packageRoot(repository, requested) {
       contained(repository, path) && path !== repository;
       path = dirname(path)
     ) {
-      if (hasManifest(path)) candidates.unshift(path);
+      if (hasManifest(path) && !relative(repository, path).split('/').includes('node_modules'))
+        candidates.unshift(path);
     }
     for (const candidate of candidates.reverse()) {
       const owner = lockfileOwner(candidate);
