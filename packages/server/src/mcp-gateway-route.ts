@@ -7,10 +7,13 @@ import {
 } from './internal-listener.js';
 import type { McpGateway } from './mcp-gateway.js';
 import { serveLoggedGatewayCall } from './mcp-gateway-call-log.js';
+import { replyWithGatewayResponse, type McpGatewayStreamTiming } from './mcp-gateway-stream.js';
 
 export interface McpGatewayRouteDeps {
   gateway: McpGateway;
   controlProjectId: string;
+  /** Overrides for tests; production uses the stream module's defaults. */
+  streamTiming?: McpGatewayStreamTiming;
 }
 
 /** A closed app stream is unrelated to this connection: only the tool caller's
@@ -51,7 +54,7 @@ export function registerMcpGatewayRoutes(app: FastifyInstance, deps: McpGatewayR
       }
       const signal = internalConnectionGenerationSignal(request);
       const presented = bearerToken(request.headers.authorization);
-      const response = await serveLoggedGatewayCall(request, reply, () =>
+      const pending = serveLoggedGatewayCall(request, reply, () =>
         withCallerCancellation(request, reply, (callerSignal) =>
           deps.gateway.handle({
             projectId: socketIdentity.projectId,
@@ -62,11 +65,7 @@ export function registerMcpGatewayRoutes(app: FastifyInstance, deps: McpGatewayR
           }),
         ),
       );
-      reply.code(response.status);
-      // MCP acknowledges a notification with an empty 202. Returning undefined from an
-      // async handler leaves the reply unsent and returning null writes the four bytes
-      // `null`, so send the empty payload explicitly and hand Fastify the reply itself.
-      return response.body === undefined ? reply.send() : response.body;
+      return replyWithGatewayResponse(request, reply, pending, deps.streamTiming);
     },
   );
 
@@ -94,7 +93,7 @@ export function registerMcpGatewayRoutes(app: FastifyInstance, deps: McpGatewayR
         return { error: 'unauthorized' };
       }
       const presented = bearerToken(request.headers.authorization);
-      const response = await serveLoggedGatewayCall(request, reply, () =>
+      const pending = serveLoggedGatewayCall(request, reply, () =>
         withCallerCancellation(request, reply, (signal) =>
           deps.gateway.handle({
             projectId: deps.controlProjectId,
@@ -104,8 +103,7 @@ export function registerMcpGatewayRoutes(app: FastifyInstance, deps: McpGatewayR
           }),
         ),
       );
-      reply.code(response.status);
-      return response.body === undefined ? reply.send() : response.body;
+      return replyWithGatewayResponse(request, reply, pending, deps.streamTiming);
     },
   );
 

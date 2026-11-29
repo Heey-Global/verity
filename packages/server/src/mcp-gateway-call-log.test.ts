@@ -5,6 +5,7 @@ import { performance } from 'node:perf_hooks';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { recordRequestQuery } from '@verity/store';
 import { serveLoggedGatewayCall, SLOW_GATEWAY_CALL_MS } from './mcp-gateway-call-log.js';
+import { noteGatewayFailure } from './mcp-gateway-failure.js';
 
 interface LogLine {
   level: number;
@@ -13,6 +14,7 @@ interface LogLine {
   toolName?: string;
   outcome?: string;
   callerDisconnected?: boolean;
+  failure?: unknown;
   queries?: { calls: number };
 }
 
@@ -85,6 +87,29 @@ describe('serveLoggedGatewayCall', () => {
     expect(lines.find((line) => line.msg === 'mcp gateway tool call finished')?.outcome).toBe(
       'error',
     );
+  });
+
+  // Publish calls failed 22 s and 50 s in, after a person had waited on their cards, and
+  // the log said only `error`: a denial, a retired turn and a tool exception looked alike.
+  it('names the refusal and exception class behind an error outcome', async () => {
+    const { app, lines } = buildApp(() =>
+      Promise.resolve(
+        noteGatewayFailure(
+          { status: 200, body: { jsonrpc: '2.0', id: 7, result: { isError: true, content: [] } } },
+          {
+            rejection: 'unavailable',
+            error: Object.assign(new TypeError('secret'), { code: 'X' }),
+          },
+        ),
+      ),
+    );
+    await app.inject({ method: 'POST', url: '/internal/mcp', payload: toolCall('verity_tasks') });
+    const finished = lines.find((line) => line.msg === 'mcp gateway tool call finished');
+    expect(finished?.failure).toEqual({
+      rejection: 'unavailable',
+      error: { name: 'TypeError', code: 'X' },
+    });
+    expect(JSON.stringify(finished)).not.toContain('secret');
   });
 
   it('leaves lifecycle requests such as initialize unlogged', async () => {
