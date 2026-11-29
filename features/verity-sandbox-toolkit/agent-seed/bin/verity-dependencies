@@ -867,7 +867,82 @@ function moduleCheckoutProject(root) {
   }
   return match[1];
 }
-async function main() {
+const usage =
+  'Usage: verity dependencies [status|install] [--package <repo-relative-path>] [--private (install only)]';
+
+function packageRoot(repository, requested) {
+  const hasManifest = (path) => existsSync(join(path, 'package.json'));
+  const hasNpmLock = (path) =>
+    ['package-lock.json', 'npm-shrinkwrap.json'].some((name) => existsSync(join(path, name)));
+  if (requested === undefined && hasManifest(repository)) return repository;
+  const candidates = [];
+  if (requested !== undefined) {
+    const path = resolve(repository, requested);
+    if (isAbsolute(requested) || !contained(repository, path) || !existsSync(path))
+      throw new Error('--package must name an existing directory inside this repository.');
+    candidates.push(path);
+  } else {
+    for (
+      let path = process.cwd();
+      contained(repository, path) && path !== repository;
+      path = dirname(path)
+    ) {
+      if (hasManifest(path)) candidates.unshift(path);
+    }
+    if (candidates.length) {
+      const workspace = candidates.find(
+        (path) => JSON.parse(read(join(path, 'package.json'))).workspaces,
+      );
+      return packageRoot(repository, relative(repository, workspace ?? candidates.at(-1)));
+    }
+    candidates.push(
+      ...[
+        ...new Set(
+          inputFiles(repository)
+            .filter((path) => path.endsWith('/package.json'))
+            .map((path) => dirname(join(repository, path))),
+        ),
+      ].filter((path) => hasManifest(path) && hasNpmLock(path)),
+    );
+    if (candidates.length > 1)
+      throw new Error(
+        'Multiple npm packages found. Use --package with one of: ' +
+          candidates.map((path) => JSON.stringify(relative(repository, path))).join(', '),
+      );
+    if (!candidates.length)
+      throw new Error(
+        'No npm package with a lockfile found. Use --package to select a package directory.',
+      );
+  }
+  const [path] = candidates;
+  if (
+    realpathSync(path) !== path ||
+    !hasManifest(path) ||
+    git('-C', path, 'rev-parse', '--show-toplevel') !== repository
+  )
+    throw new Error('--package must name a package directory in this worktree.');
+  for (let parent = path; parent !== repository;) {
+    parent = dirname(parent);
+    if (JSON.parse(read(join(parent, 'package.json')) ?? '{}').workspaces)
+      throw new Error(
+        'Use the enclosing npm workspace with --package ' +
+          JSON.stringify(relative(repository, parent) || '.') +
+          '.',
+      );
+  }
+  if (path !== repository && manager(path) === 'npm') {
+    const label = JSON.stringify(relative(repository, path));
+    if (!hasNpmLock(path)) throw new Error('Missing npm lockfile in ' + label + '.');
+    for (const name of ['package.json', 'package-lock.json', 'npm-shrinkwrap.json', '.npmrc']) {
+      const stat = lstatSync(join(path, name), { throwIfNoEntry: false });
+      if (stat && !stat.isFile())
+        throw new Error(name + ' must be a regular file in ' + label + '.');
+    }
+  }
+  return path;
+}
+
+function clearGitLocation() {
   // Git hooks export repository-location variables such as GIT_DIR. Inherited by
   // `git -C <staging directory>`, they make the npm runtime place central
   // staging inside the session's gitdir, so preparation from pre-push always
@@ -884,21 +959,23 @@ async function main() {
     'GIT_ALTERNATE_OBJECT_DIRECTORIES',
   ])
     delete process.env[name];
-  const root = git('rev-parse', '--show-toplevel');
-  const common = resolve(root, git('rev-parse', '--git-common-dir'));
-  const base = dirname(common);
-  const moduleProject = moduleCheckoutProject(root);
+}
+
+async function main(action, repository, root) {
+  const packagePath = relative(repository, root);
+  const common = resolve(repository, git('-C', repository, 'rev-parse', '--git-common-dir'));
+  const base = join(dirname(common), packagePath);
+  const moduleProject = moduleCheckoutProject(repository);
+  const canUseParentModules = !packagePath;
+  if (packagePath) console.log('Using package directory ' + JSON.stringify(packagePath) + '.');
   // Inventories are keyed by content identity, so a module checkout shares the
   // project's central inventory with the session worktrees instead of keeping one.
   const inventoryCommon = moduleProject
     ? resolve(moduleProject, git('-C', moduleProject, 'rev-parse', '--git-common-dir'))
     : common;
-  const action = process.argv[2] ?? 'status';
-  if (!['status', 'install'].includes(action))
-    throw new Error('Usage: verity-dependencies status|install');
   const selected = manager(root);
   if (selected !== 'npm') {
-    if (installed(root) || sharedReady(root, base)) return;
+    if (installed(root) || (canUseParentModules && sharedReady(root, base))) return;
     throw new Error(
       `Use this project's ${selected} install command, then retry; this helper never replaces its package manager with npm.`,
     );
@@ -925,6 +1002,7 @@ async function main() {
     return;
   }
   if (
+    canUseParentModules &&
     sharedReady(root, base) &&
     receiptMatches(base, currentIdentity) &&
     workspaceLinksReady(root)
@@ -938,7 +1016,7 @@ async function main() {
   if (action === 'status') {
     console.error(`Dependencies are not ready: ${readinessReason(root, currentIdentity)}.`);
     // A module checkout is its own repository; the project's installation is not its.
-    if (moduleProject === undefined)
+    if (canUseParentModules && moduleProject === undefined)
       console.error(`Shared project: ${readinessReason(base, currentIdentity)}.`);
     console.error(
       cachedReady(root, join(cacheRoot, currentIdentity), currentIdentity)
@@ -1047,7 +1125,11 @@ async function main() {
     };
     // A skeleton can use an already verified ancestor without mutating packages.
     // Shadowing private files are preserved only when a replacement is available.
-    if (sharedReady(root, base, true) && receiptMatches(base, currentIdentity)) {
+    if (
+      canUseParentModules &&
+      sharedReady(root, base, true) &&
+      receiptMatches(base, currentIdentity)
+    ) {
       await verify();
       checkInputs();
       checkRecovery(ownTrees(base));
@@ -1511,11 +1593,10 @@ function privatize(root) {
   console.log(`Made ${files} shared dependency files private to this session.`);
 }
 
-async function privateCopy() {
-  const root = git('rev-parse', '--show-toplevel');
+async function privateCopy(repository, root) {
   const gitDir = git('rev-parse', '--absolute-git-dir');
-  const common = resolve(root, git('rev-parse', '--git-common-dir'));
-  const project = moduleCheckoutProject(root);
+  const common = resolve(repository, git('-C', repository, 'rev-parse', '--git-common-dir'));
+  const project = moduleCheckoutProject(repository);
   const inventory = project
     ? resolve(project, git('-C', project, 'rev-parse', '--git-common-dir'))
     : common;
@@ -1544,12 +1625,30 @@ function readlinkExists(path) {
     return false;
   }
 }
-main()
-  .then(() => {
-    if (process.argv[2] === 'install' && process.argv.includes('--private') && !process.exitCode)
-      return privateCopy();
-  })
-  .catch((error) => {
-    console.error(error.message);
-    process.exitCode ??= 1;
-  });
+async function run(args) {
+  if (args.includes('--help') || args.includes('-h')) {
+    console.log(usage);
+    return;
+  }
+  const action = args.shift() ?? 'status';
+  if (!['status', 'install'].includes(action)) throw new Error(usage);
+  let requested;
+  let makePrivate = false;
+  while (args.length) {
+    const flag = args.shift();
+    if (flag === '--package' && requested === undefined && args[0] && !args[0].startsWith('-'))
+      requested = args.shift();
+    else if (flag === '--private' && action === 'install' && !makePrivate) makePrivate = true;
+    else throw new Error(usage);
+  }
+  clearGitLocation();
+  const repository = git('rev-parse', '--show-toplevel');
+  const root = packageRoot(repository, requested);
+  await main(action, repository, root);
+  if (makePrivate && !process.exitCode) await privateCopy(repository, root);
+}
+
+run(process.argv.slice(2)).catch((error) => {
+  console.error(error.message);
+  process.exitCode ??= 1;
+});
