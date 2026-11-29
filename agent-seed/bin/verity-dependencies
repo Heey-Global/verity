@@ -573,7 +573,11 @@ function stageInputs(root, stage, nested) {
       recursive: true,
       filter: (entry) => {
         const name = relative(directory, entry).split('/');
-        return !name.includes('.git') && (bundled || !name.includes('node_modules'));
+        if (name.includes('.git') || (!bundled && name.includes('node_modules'))) return false;
+        const path = relative(root, entry);
+        if (nested && name.at(-1) === '.npmrc' && ignoredProjectConfig(root, path))
+          throw new Error(JSON.stringify(path) + ' is ignored by Git and cannot be staged.');
+        return true;
       },
     });
   }
@@ -874,7 +878,6 @@ const usage =
   'Usage: verity dependencies [status|install] [--package <repo-relative-path>] [--private (install only)]';
 
 function ignoredProjectConfig(root, path = '.npmrc') {
-  if (!existsSync(join(root, path))) return false;
   const result = spawnSync('git', ['-C', root, 'check-ignore', '--quiet', '--', path]);
   if (result.status === 0) return true;
   if (result.status === 1) return false;
@@ -994,7 +997,7 @@ function packageRoot(repository, requested) {
       const stat = lstatSync(join(path, name), { throwIfNoEntry: false });
       if (stat && !stat.isFile())
         throw new Error(name + ' must be a regular file in ' + label + '.');
-      if (stat && (!staged.has(name) || (name === '.npmrc' && ignoredProjectConfig(path))))
+      if ((stat && !staged.has(name)) || (name === '.npmrc' && ignoredProjectConfig(path)))
         throw new Error(name + ' in ' + label + ' is ignored by Git and cannot be staged.');
     }
   }
