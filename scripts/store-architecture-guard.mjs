@@ -6,6 +6,7 @@ import ts from 'typescript';
 import { serverImportViolations } from './server-import-guard.mjs';
 
 const FACADE = 'packages/store/src/store.ts';
+const SETTINGS_COMPATIBILITY = 'packages/store/src/settings-compatibility.ts';
 const DEBT = 'scripts/store-architecture-debt.json';
 const AUTOMATION_COMPATIBILITY = 'packages/store/src/session-automation-compatibility.ts';
 const WORKSPACE_COMPATIBILITY = 'packages/store/src/google-workspace-compatibility.ts';
@@ -32,9 +33,11 @@ export function facadeImplementations(
       ts.isImportDeclaration(statement) &&
       ts.isStringLiteral(statement.moduleSpecifier) &&
       statement.moduleSpecifier.text ===
-        (compatibilityName === 'GoogleWorkspaceCompatibility'
-          ? './google-workspace-compatibility.js'
-          : './session-automation-compatibility.js') &&
+        (compatibilityName === 'SettingsCompatibility'
+          ? './settings-compatibility.js'
+          : compatibilityName === 'GoogleWorkspaceCompatibility'
+            ? './google-workspace-compatibility.js'
+            : './session-automation-compatibility.js') &&
       !statement.importClause?.isTypeOnly &&
       statement.importClause?.namedBindings &&
       ts.isNamedImports(statement.importClause.namedBindings) &&
@@ -469,6 +472,124 @@ export function automationCompatibilityProblems(
   return problems.map((problem) => 'Automation compatibility: ' + problem);
 }
 
+const SETTINGS_COMPATIBILITY_SURFACE = {
+  class: 'fafbd452481b6534c04baf5bd0c26a6e5c5316d0d6d9fc2998ddf8ea49d3ffb9',
+  getVeritySettings: '47f6e89593c631e4e64a5580df2032596f97b605a404f6f8b35dccaa03a8364f',
+  getVeritySettingsRaw: '28e34239d950b58896c2438656778e254868387a3e915cfdf8479cee70c01e0a',
+  updateVeritySettings: '16376231668f963f8228b2638468c33d2eab275b4306fd7a6567436639b86b00',
+  updateTranscribeBackendMode: '27924805c74affa8c0c791712e1c96eafa48d05688f30afcc5ce55dfdbb27766',
+  getProjectSettings: '99466a57fde4bfd29dee21b6f6aaa01b087c4485545fa15539248b285530ee59',
+  getProjectSettingsRaw: '2f84f8b763fd9c3488a2c8129b298d5d4741d4c39273fe3e04118f05a9382bf7',
+  updateProjectSettings: '65d597e2a64315d45e876a9895454a00bb7f4cf3f7a23efb3ee081bd3d4cb390',
+  appendProjectMemory: '0f0588f47672836010d9fdfc205714aba718397adeef7a2c05b81eb2f581b23e',
+};
+
+/** @param {string} text @param {string | undefined} baseText @param {string | null} parent */
+export function settingsCompatibilityProblems(
+  text,
+  baseText = undefined,
+  parent = 'SessionAutomationCompatibility',
+) {
+  // Normalize only the permitted retirement edge; runtime members remain fingerprinted.
+  const normalize = (/** @type {string} */ value) => {
+    const source = ts.createSourceFile(SETTINGS_COMPATIBILITY, value, ts.ScriptTarget.Latest, true);
+    const statements = source.statements.flatMap((statement) => {
+      if (
+        ts.isImportDeclaration(statement) &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        ['./session-automation-compatibility.js', './google-workspace-compatibility.js'].includes(
+          statement.moduleSpecifier.text,
+        )
+      )
+        return [];
+      if (ts.isClassDeclaration(statement) && statement.name?.text === 'SettingsCompatibility') {
+        return [
+          ts.factory.updateClassDeclaration(
+            statement,
+            statement.modifiers,
+            statement.name,
+            statement.typeParameters,
+            statement.heritageClauses?.filter(
+              (clause) =>
+                !(
+                  clause.token === ts.SyntaxKind.ExtendsKeyword &&
+                  clause.types.length === 1 &&
+                  clause.types[0] !== undefined &&
+                  ts.isIdentifier(clause.types[0].expression) &&
+                  ['SessionAutomationCompatibility', 'GoogleWorkspaceCompatibility'].includes(
+                    clause.types[0].expression.text,
+                  )
+                ),
+            ),
+            statement.members,
+          ),
+        ];
+      }
+      return [statement];
+    });
+    return ts
+      .createPrinter({ removeComments: true })
+      .printFile(ts.factory.updateSourceFile(source, statements));
+  };
+  const surface = workspaceCompatibilitySurface(normalize(text), 'SettingsCompatibility');
+  const problems = compareBaseline(surface, SETTINGS_COMPATIBILITY_SURFACE);
+  if (baseText !== undefined)
+    problems.push(
+      ...compareBaseline(
+        surface,
+        workspaceCompatibilitySurface(normalize(baseText), 'SettingsCompatibility'),
+      ),
+    );
+  if (surface.class) {
+    const source = ts.createSourceFile(SETTINGS_COMPATIBILITY, text, ts.ScriptTarget.Latest, true);
+    const cls = source.statements.find(
+      (n) => ts.isClassDeclaration(n) && n.name?.text === 'SettingsCompatibility',
+    );
+    const bases =
+      cls && ts.isClassDeclaration(cls)
+        ? (cls.heritageClauses
+            ?.filter((c) => c.token === ts.SyntaxKind.ExtendsKeyword)
+            .flatMap((c) => c.types) ?? [])
+        : [];
+    const module =
+      parent === 'SessionAutomationCompatibility'
+        ? './session-automation-compatibility.js'
+        : './google-workspace-compatibility.js';
+    const imports = source.statements
+      .filter(ts.isImportDeclaration)
+      .filter((n) => !n.importClause?.isTypeOnly);
+    const imported = imports[0];
+    const bindings = imported?.importClause?.namedBindings;
+    const element = bindings && ts.isNamedImports(bindings) ? bindings.elements[0] : undefined;
+    const validImport =
+      imports.length === 1 &&
+      imported &&
+      !imported.attributes &&
+      !imported.importClause?.name &&
+      ts.isStringLiteral(imported.moduleSpecifier) &&
+      imported.moduleSpecifier.text === module &&
+      bindings &&
+      ts.isNamedImports(bindings) &&
+      bindings.elements.length === 1 &&
+      element &&
+      element.name.text === parent &&
+      !element.propertyName &&
+      !element.isTypeOnly;
+    const base = bases[0];
+    if (
+      parent
+        ? bases.length !== 1 ||
+          !base ||
+          base.expression.getText(source) !== parent ||
+          base.typeArguments?.length ||
+          !validImport
+        : bases.length || imports.length
+    )
+      problems.push('Invalid settings compatibility base or runtime import');
+  }
+  return problems.map((p) => 'Settings compatibility: ' + p);
+}
+
 /** @param {string} root @param {string[]} files */
 export function storeImportViolations(root, files) {
   return serverImportViolations(root, files, {
@@ -497,16 +618,22 @@ export function checkStoreArchitecture(root) {
   const automation = existsSync(join(root, AUTOMATION_COMPATIBILITY))
     ? readFileSync(join(root, AUTOMATION_COMPATIBILITY), 'utf8')
     : '';
+  const settings = existsSync(join(root, SETTINGS_COMPATIBILITY))
+    ? readFileSync(join(root, SETTINGS_COMPATIBILITY), 'utf8')
+    : '';
+  const settingsActive = !!workspaceCompatibilitySurface(settings, 'SettingsCompatibility').class;
   const workspaceActive = !!workspaceCompatibilitySurface(workspace).class;
   const automationActive = !!workspaceCompatibilitySurface(
     automation,
     'SessionAutomationCompatibility',
   ).class;
-  const compatibilityName = automationActive
-    ? 'SessionAutomationCompatibility'
-    : workspaceActive
-      ? 'GoogleWorkspaceCompatibility'
-      : null;
+  const compatibilityName = settingsActive
+    ? 'SettingsCompatibility'
+    : automationActive
+      ? 'SessionAutomationCompatibility'
+      : workspaceActive
+        ? 'GoogleWorkspaceCompatibility'
+        : null;
   const problems = compareImplementations(
     facadeImplementations(readFileSync(join(root, FACADE), 'utf8'), compatibilityName, true),
     record.methods,
@@ -515,6 +642,7 @@ export function checkStoreArchitecture(root) {
   // A forwarding override can silently change the target while hiding a guarded base method.
   const owned = new Set(
     [
+      ...Object.keys(SETTINGS_COMPATIBILITY_SURFACE),
       ...Object.keys(WORKSPACE_COMPATIBILITY_SURFACE),
       ...Object.keys(AUTOMATION_COMPATIBILITY_SURFACE),
       ...Object.keys(workspaceCompatibilitySurface(workspace)),
@@ -551,6 +679,17 @@ export function checkStoreArchitecture(root) {
   problems.push(
     ...automationCompatibilityProblems(automation, base?.automationCompatibility, !workspaceActive),
   );
+  problems.push(
+    ...settingsCompatibilityProblems(
+      settings,
+      base?.settingsCompatibility,
+      automationActive
+        ? 'SessionAutomationCompatibility'
+        : workspaceActive
+          ? 'GoogleWorkspaceCompatibility'
+          : null,
+    ),
+  );
   const imports = storeImportViolations(root, files);
   for (const path of imports)
     if (!record.imports.includes(path)) problems.push('Store back-import: ' + path);
@@ -579,6 +718,22 @@ export function hasFacadeAutomation(text) {
         ts.isMethodDeclaration(member) &&
         member.name.getText(source) === 'setSessionAutomation' &&
         !!member.body,
+    )
+  );
+}
+
+/** @param {string} text */
+function hasFacadeSettings(text) {
+  const source = ts.createSourceFile(FACADE, text, ts.ScriptTarget.Latest, true);
+  const cls = source.statements.find(
+    (n) => ts.isClassDeclaration(n) && n.name?.text === 'EventStore',
+  );
+  return (
+    !!cls &&
+    ts.isClassDeclaration(cls) &&
+    cls.members.some(
+      (n) =>
+        ts.isMethodDeclaration(n) && n.name.getText(source) === 'getVeritySettings' && !!n.body,
     )
   );
 }
@@ -620,6 +775,15 @@ function baseRecord(root) {
   ].every((method) => Object.hasOwn(record.methods, method));
   return {
     ...record,
+    settingsCompatibility: execFileSync(
+      'git',
+      ['ls-tree', '--name-only', ref, SETTINGS_COMPATIBILITY],
+      options,
+    ).trim()
+      ? execFileSync('git', ['show', ref + ':' + SETTINGS_COMPATIBILITY], options)
+      : hasFacadeSettings(execFileSync('git', ['show', ref + ':' + FACADE], options))
+        ? undefined
+        : '',
     automationCompatibility: execFileSync(
       'git',
       ['ls-tree', '--name-only', ref, AUTOMATION_COMPATIBILITY],
