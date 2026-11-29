@@ -354,22 +354,24 @@ export class ProjectQAStore {
     await sql`update qa_issues q set state = 'resolved', reason = null, updated_at = now() where q.project_id = ${projectId} and q.state in ('open', 'needs_you', 'deferred', 'taken_over') and exists (select 1 from repair_incidents i where i.issue_id = q.id) and not exists (select 1 from repair_incidents i where i.issue_id = q.id and i.state not in ('resolved', 'superseded'))`.execute(
       this.db,
     );
-    const stopped = (
-      await sql<{
-        id: string;
-        key: string;
-      }>`update qa_issues q set state = 'needs_you', reason = 'rounds-exhausted', notified_at = null, updated_at = now() where q.project_id = ${projectId} and q.state = 'open' and exists (select 1 from repair_incidents i where i.issue_id = q.id and i.state = 'blocked' and i.owner_session_id is null and coalesce((select used from repair_resource_budgets b where b.project_id = i.project_id and b.resource = i.resource), 0) >= ${QA_REPAIR_ROUNDS} + q.extra_rounds) returning q.id, q.key`.execute(
-        this.db,
-      )
-    ).rows;
-    for (const issue of stopped)
-      await recordQAActivity(this.db, {
-        projectId,
-        kind: 'needs_you',
-        resource: issue.key,
-        issueId: issue.id,
-        detail: 'rounds-exhausted',
-      });
+    await this.db.transaction().execute(async (trx) => {
+      const stopped = (
+        await sql<{
+          id: string;
+          key: string;
+        }>`update qa_issues q set state = 'needs_you', reason = 'rounds-exhausted', notified_at = null, updated_at = now() where q.project_id = ${projectId} and q.state = 'open' and exists (select 1 from repair_incidents i where i.issue_id = q.id and i.state = 'blocked' and i.owner_session_id is null and coalesce((select used from repair_resource_budgets b where b.project_id = i.project_id and b.resource = i.resource), 0) >= ${QA_REPAIR_ROUNDS} + q.extra_rounds) returning q.id, q.key`.execute(
+          trx,
+        )
+      ).rows;
+      for (const issue of stopped)
+        await recordQAActivity(trx, {
+          projectId,
+          kind: 'needs_you',
+          resource: issue.key,
+          issueId: issue.id,
+          detail: 'rounds-exhausted',
+        });
+    });
     await pruneQAActivity(this.db, projectId);
   }
 

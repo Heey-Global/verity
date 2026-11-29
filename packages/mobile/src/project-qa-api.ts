@@ -82,6 +82,8 @@ const qaActivitySchema = z.object({
   issueId: z.string().nullable(),
   sessionId: z.string().nullable(),
   sessionName: z.string().nullable(),
+  /** A session owned the resource, even if it no longer exists; absent from older servers. */
+  owned: z.boolean().default(false),
   detail: z.string().nullable(),
 });
 export type QAActivity = z.infer<typeof qaActivitySchema>;

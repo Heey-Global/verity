@@ -175,9 +175,10 @@ export function qaActivityView(entry: QAActivity, now = Date.now()): QAActivityV
     case 'failed':
       return {
         title: `${what} failed`,
-        subtitle: entry.sessionId
-          ? `${when} · ${session} is fixing it, QA watches`
-          : `${when} · no session owns it, QA takes care of it`,
+        subtitle:
+          entry.sessionId || entry.owned
+            ? `${when} · ${session} is fixing it, QA watches`
+            : `${when} · no session owns it, QA takes care of it`,
         icon,
         intent: 'unknown',
       };
@@ -193,7 +194,7 @@ export function qaActivityView(entry: QAActivity, now = Date.now()): QAActivityV
     case 'fixed':
       return {
         title: `${what} is green again`,
-        subtitle: `${when} · ${entry.sessionId ? `fixed by ${session}` : 'checks pass'}`,
+        subtitle: `${when} · ${entry.sessionId || entry.owned ? `fixed by ${session}` : 'checks pass'}`,
         icon: 'fixed',
         intent: 'ready',
       };

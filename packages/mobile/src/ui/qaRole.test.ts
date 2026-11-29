@@ -201,6 +201,7 @@ describe('QA activity', () => {
     issueId: 'i',
     sessionId: null,
     sessionName: null,
+    owned: false,
     detail: null,
     ...over,
   });
@@ -212,6 +213,10 @@ describe('QA activity', () => {
       intent: 'unknown',
     });
     expect(qaActivityView(entry({}), NOW).subtitle).toContain('no session owns it');
+    // Its session was deleted since: still its session's work, not QA's.
+    expect(qaActivityView(entry({ owned: true }), NOW).subtitle).toContain(
+      'its session is fixing it',
+    );
   });
 
   it('counts tries, fixes, stops and answers in plain words', () => {

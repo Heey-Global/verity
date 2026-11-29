@@ -86,6 +86,7 @@ const state = (issues: QAIssue[]): ProjectQAState => ({
       issueId: 'issue-88',
       sessionId: null,
       sessionName: null,
+      owned: false,
       detail: 'rounds-exhausted',
     },
     {
@@ -97,6 +98,7 @@ const state = (issues: QAIssue[]): ProjectQAState => ({
       issueId: 'running',
       sessionId: 'login',
       sessionName: 'Login',
+      owned: true,
       detail: null,
     },
   ],

@@ -50,6 +50,8 @@ interface PublicQAActivity {
   issueId: string | null;
   sessionId: string | null;
   sessionName: string | null;
+  /** A session owned the resource, even if it no longer exists. */
+  owned: boolean;
   detail: string | null;
 }
 
@@ -185,6 +187,7 @@ async function publicActivity(
       issueId: entry.issueId,
       sessionId: session ? entry.sessionId : null,
       sessionName: session?.name ?? null,
+      owned: entry.sessionId !== null,
       detail: entry.detail,
     });
   }

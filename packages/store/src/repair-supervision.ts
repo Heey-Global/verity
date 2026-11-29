@@ -297,6 +297,8 @@ export class RepairSupervisionStore {
       };
     });
     await this.projectQA.file(projectId, incident.id, resource, revision);
+    // Informational: the step follows filing so it links its issue; a failed filing
+    // leaves the incident to the next sweep without a step.
     if (fresh) {
       const filed = (
         await sql<{
