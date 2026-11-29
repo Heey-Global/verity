@@ -72,6 +72,11 @@ it('only accepts the facade receiver for the named session cleanup forwarding ca
   expect(
     facadeImplementations(source('this.sessionLifecycle.finishSessionDeletionCleanup(id, this)')),
   ).toEqual({});
+  expect(
+    facadeImplementations(
+      source('this /* receiver */ .sessionLifecycle.finishSessionDeletionCleanup(id, this)'),
+    ),
+  ).toEqual({});
   for (const call of [
     'this.sessionLifecycle.finishSessionDeletionCleanup(id, {})',
     'this.sessionLifecycle.finishSessionDeletionCleanup(id.trim(), this)',
