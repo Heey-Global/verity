@@ -778,6 +778,13 @@ export class SessionStorage {
         // here and reaches `safeRoot`, which reports it rather than hiding it.
         if (dirname(resolve(session.worktree)) !== managedRoot) {
           report.sessions.unmanaged = (report.sessions.unmanaged ?? 0) + 1;
+          // Documents sessions are expected there; any other layout (or a root
+          // spelled differently from the session's path) stays visible.
+          if (basename(dirname(resolve(session.worktree))) !== '.verity-document-sessions')
+            report.blockers.push({
+              path: session.worktree,
+              reason: 'Unknown or symlinked worktree root',
+            });
           continue;
         }
         if (this.blocked(project.id, session.sessionId)) {

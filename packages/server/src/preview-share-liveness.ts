@@ -43,11 +43,17 @@ export async function livePublicShares(
       live.push(share);
       continue;
     }
-    const connector = await deps.docker
-      .inspectContainer(share.connectorContainerId ?? share.connectorContainerName)
-      .catch((error: unknown) =>
-        error instanceof DockerError && error.kind === 'container_not_found' ? null : undefined,
-      );
+    const inspect = (ref: string) =>
+      deps.docker
+        .inspectContainer(ref)
+        .catch((error: unknown) =>
+          error instanceof DockerError && error.kind === 'container_not_found' ? null : undefined,
+        );
+    // A replacement recreates the connector under the same name before the
+    // record learns its id; a missing id therefore proves nothing on its own.
+    let connector = await inspect(share.connectorContainerId ?? share.connectorContainerName);
+    if (connector === null && share.connectorContainerId)
+      connector = await inspect(share.connectorContainerName);
     if (connector === null) continue;
     if (
       connector === undefined ||
@@ -59,11 +65,13 @@ export async function livePublicShares(
 }
 
 /**
- * A connector whose share has ended (or whose record is gone) serves nothing,
- * yet a stop that failed after the state change left it running, and nothing
- * else ever listed connectors. Containers are listed before shares: a share
- * record precedes its connector, so a connector listed here whose share is not
- * in an active state has ended for good. Returns the removed container ids.
+ * A connector whose share has ended serves nothing, yet a stop that failed after
+ * the state change left it running, and nothing else ever listed connectors.
+ * Only a connector whose share this store records as ended is removed: the
+ * record proves the connector is this installation's, while one without any
+ * record may belong to another installation on the same daemon. Containers are
+ * listed before shares, since a share record precedes its connector. Returns
+ * the removed container ids.
  */
 export async function sweepOrphanedConnectors(deps: Deps): Promise<string[]> {
   if (deps.docker.listContainers === undefined) return [];
@@ -79,7 +87,7 @@ export async function sweepOrphanedConnectors(deps: Deps): Promise<string[]> {
   const removed: string[] = [];
   for (const connector of connectors) {
     const share = shares.get(connector.labels![SHARE_LABEL]!);
-    if (share && ACTIVE_STATES.includes(share.state)) continue;
+    if (!share || ACTIVE_STATES.includes(share.state)) continue;
     await removeContainer(deps.docker, connector.id);
     removed.push(connector.id);
   }

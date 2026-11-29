@@ -144,8 +144,9 @@ the session it names, or the session its dev server previews; a share naming
 neither serves the main checkout and holds no session worktree, and a share
 whose dev server cannot be resolved holds every session. Sessions whose
 worktree lies outside the project's `.verity-sessions` (Documents sessions and
-other layouts) are skipped before any claim and counted as `unmanaged`, not
-reported as blockers. Because one pass covers only what its budget reaches,
+other layouts) are skipped before any claim and counted as `unmanaged`;
+Documents sessions are expected there, while any other layout is still reported
+as a blocker. Because one pass covers only what its budget reaches,
 `worktrees.cycle` sums passes, sessions visited, removals and removed dependency
 bytes since the last pass that reached every project. In a running project a
 session is collected under its own hold only: turns in other sessions of the
@@ -462,7 +463,8 @@ stopped or was replaced keeps its link with an offline connector until it
 expires or the sandbox returns; it reads no worktree, container or cache and no
 longer holds project-wide storage work. A connector whose state cannot be read
 counts as live. Preview reconciliation also removes connector containers whose
-share has ended or whose record is gone.
+share this installation records as ended; a connector without any record may
+belong to another installation on the same daemon and is kept.
 
 Worktree registrations outside the sandbox checkout are never collector-made;
 they are ignored instead of failing the project's whole registration list. A

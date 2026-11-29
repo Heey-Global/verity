@@ -50,8 +50,9 @@ export const storageReclamationActionSchema = z.object({
           estimatedImageBytes: bytes,
           exclusiveImageLayerBytes: bytes.nullable(),
           buildCacheBytes: bytes,
-          volumesRemoved: bytes,
-          relaysRemoved: bytes,
+          /** Anonymous and builder state volumes together. */
+          volumesRemoved: z.number().int().nonnegative(),
+          relaysRemoved: z.number().int().nonnegative(),
           dependencyBytes: bytes.nullable(),
           sharedDependencyBytes: bytes.nullable(),
           runnerCacheBytes: bytes.nullable(),

@@ -756,11 +756,15 @@ describe('safe session storage reclamation', () => {
     }));
     // A Documents session lives outside `.verity-sessions`: it is skipped
     // before any claim, never reported as a blocker on every pass.
-    sessions.push({
-      ...f.session,
-      sessionId: 'documents',
-      worktree: join(f.root, '..', '.verity-document-sessions', 'documents'),
-    });
+    sessions.push(
+      {
+        ...f.session,
+        sessionId: 'documents',
+        worktree: join(f.root, '..', '.verity-document-sessions', 'documents'),
+      },
+      // Any other layout is skipped as well, but stays visible as a blocker.
+      { ...f.session, sessionId: 'elsewhere', worktree: join(f.root, '..', 'elsewhere') },
+    );
     const log = vi.fn();
     const service = new SessionStorage({
       ...f.deps,
@@ -774,9 +778,11 @@ describe('safe session storage reclamation', () => {
       (_, sessionId) => sessionId === 'held',
     );
     await service.runOnce();
-    const coverage = { total: 5, visited: 5, held: 1, noActivity: 1, busy: 1, unmanaged: 1 };
+    const coverage = { total: 6, visited: 6, held: 1, noActivity: 1, busy: 1, unmanaged: 2 };
     expect(service.lastReport?.sessions).toEqual(coverage);
-    expect(service.lastReport?.blockers.map((b) => b.path)).not.toContain(sessions[4]!.worktree);
+    const blocked = service.lastReport?.blockers.map((b) => b.path);
+    expect(blocked).not.toContain(sessions[4]!.worktree);
+    expect(blocked).toContain(sessions[5]!.worktree);
     expect(log.mock.calls[0]![0]).toMatchObject({ completed: true, sessions: coverage });
   });
   // The daily pass alone reached only what one 60-second budget covers.

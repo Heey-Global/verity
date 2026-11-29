@@ -37,6 +37,7 @@ function deps(
 // stopped sandbox and cache helper for that long.
 describe('live public shares', () => {
   it('counts only connectors that can reach the project', async () => {
+    const connectorsByName: Record<string, Partial<ContainerInspect>> = {};
     const d = deps(
       [
         share('online', 'active', 'c-online'),
@@ -47,16 +48,23 @@ describe('live public shares', () => {
         share('unreadable', 'active', 'c-unreadable'),
         share('revoked', 'revoked', 'c-online'),
       ],
-      {
+      Object.assign(connectorsByName, {
         'c-online': { running: true, env: ['VERITY_PREVIEW_TARGET_ORIGIN=http://x:3000'] },
         'c-offline': { running: true, env: ['VERITY_PREVIEW_OFFLINE=1'] },
         'c-stopped': { running: false, env: [] },
         'c-unreadable': new DockerError({ kind: 'other', status: 500, message: 'daemon' }),
-      },
+      }),
     );
+    d.store.listPublicPreviewShares.mockResolvedValueOnce([
+      ...(await d.store.listPublicPreviewShares()),
+      share('recreated', 'active', 'c-old-id'),
+    ]);
+    connectorsByName['verity-preview-recreated'] = { running: true, env: [] };
     const live = await livePublicShares(d, 'p');
     // Transitional and unreadable shares fail closed.
-    expect(live.map((s) => s.id)).toEqual(['online', 'creating', 'unreadable']);
+    // A connector recreated under its name before the record learnt its new id
+    // is found by name.
+    expect(live.map((s) => s.id)).toEqual(['online', 'creating', 'unreadable', 'recreated']);
   });
 });
 
@@ -69,7 +77,7 @@ describe('orphaned connectors', () => {
       'verity.public-preview-share-id': shareId,
     },
   });
-  it('removes connectors whose share ended or vanished and keeps active ones', async () => {
+  it('removes connectors whose recorded share ended and keeps active or unknown ones', async () => {
     const d = deps(
       [share('active', 'active'), share('creating', 'creating'), share('ended', 'revoked')],
       {},
@@ -81,8 +89,9 @@ describe('orphaned connectors', () => {
         { id: 'relay', imageId: 'sha256:r', labels: { 'verity.component': 'project-relay' } },
       ],
     );
-    expect(await sweepOrphanedConnectors(d)).toEqual(['ended', 'vanished']);
-    expect(d.docker.removeContainer.mock.calls.map(([id]) => id)).toEqual(['ended', 'vanished']);
+    // No record: possibly another installation's connector on a shared daemon.
+    expect(await sweepOrphanedConnectors(d)).toEqual(['ended']);
+    expect(d.docker.removeContainer.mock.calls.map(([id]) => id)).toEqual(['ended']);
   });
   it('lists containers before shares so a connector created meanwhile is never orphaned', async () => {
     const order: string[] = [];
