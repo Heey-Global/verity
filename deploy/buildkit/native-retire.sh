@@ -49,7 +49,8 @@ native_retire() (
         blocker builder-admission-busy; report deferred; exit 0
     fi
     # Holding the lock: a pending drain request has done its work.
-    rm -f "$run_dir/admission-drain-requested"
+    [[ -d $run_dir/admission-drain-requested && ! -L $run_dir/admission-drain-requested ]] ||
+        rm -f -- "$run_dir/admission-drain-requested"
     if [[ -e $record ]]; then
         # A crash may have stopped the daemon after journalling. Start only the
         # already-selected overlay worker; the pending flag continues to fence clients.

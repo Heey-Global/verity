@@ -107,6 +107,15 @@ else echo '{"mounts":[{"Source":"${run}"}],"identity":"server","running":${!opti
     );
   return { dir, root, state, run, invoke, report, observeAt };
 }
+/** Wait until a shared holder has the admission lock, as a running build would. */
+async function held(run: string): Promise<void> {
+  const lock = join(run, 'build-admission.lock');
+  for (let i = 0; i < 200; i++) {
+    if (spawnSync('flock', ['-xn', lock, 'true']).status === 1) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error('the admission lock was never held');
+}
 (available ? describe : describe.skip)('native BuildKit retirement', () => {
   it.each(['2026-10-31T11:59:59.000Z', '2026-10-31T12:00:01.000Z'])(
     'retires only native data and refreshes observations at %s, preserving completion metadata',
@@ -192,7 +201,7 @@ else echo '{"mounts":[{"Source":"${run}"}],"identity":"server","running":${!opti
       stdio: ['pipe', 'ignore', 'ignore'],
     });
     try {
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await held(f.run);
       expect(f.invoke().status).toBe(0);
       expect(f.report()).toMatchObject({
         state: 'deferred',
@@ -217,7 +226,7 @@ else echo '{"mounts":[{"Source":"${run}"}],"identity":"server","running":${!opti
       stdio: ['pipe', 'ignore', 'ignore'],
     });
     try {
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await held(f.run);
       expect(f.invoke().status).toBe(0);
       expect(existsSync(join(f.run, 'admission-drain-requested'))).toBe(false);
     } finally {
