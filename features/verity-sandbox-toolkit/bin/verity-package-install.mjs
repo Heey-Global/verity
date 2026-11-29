@@ -228,6 +228,12 @@ async function main() {
       npmPlan = npmInstallPlan(args, directory, environment);
       npmDirectory = directory;
       npmPlan.root = npmProjectRoot(executable, directory, environment, args);
+      const expectedRoot = environment.VERITY_EXPECTED_NPM_PROJECT_ROOT;
+      if ((prepareOnly || verifyOnly) && expectedRoot && expectedRoot !== npmPlan.root)
+        throw new Error(
+          'npm resolved a different workspace root. Select the directory that owns the npm lockfile.',
+        );
+
       installationLock = await lockNpmProject(npmPlan.root, environment);
       delete environment.VERITY_NPM_LOCK_FD;
     }
@@ -285,7 +291,13 @@ async function main() {
       const nativeAge = ages.get(':env:') ?? ages.get('install') ?? ages.get('global');
       if (nativeAge !== undefined) environment.PIP_UPLOADED_PRIOR_TO = nativeAge;
     }
-    let detection = detectReleaseDelay(manager, directory, environment, version.stdout.trim());
+    const policyDirectory = npmPlan?.root ?? directory;
+    let detection = detectReleaseDelay(
+      manager,
+      policyDirectory,
+      environment,
+      version.stdout.trim(),
+    );
     supported = supported && detection.setupSupported !== false;
     const input = {
       manager,
@@ -304,7 +316,12 @@ async function main() {
     if (!['continue', 'configure'].includes(decision.action))
       throw new Error('Invalid package installation decision.');
     if (decision.action === 'configure') {
-      detection = configureReleaseDelay(manager, directory, version.stdout.trim(), environment);
+      detection = configureReleaseDelay(
+        manager,
+        policyDirectory,
+        version.stdout.trim(),
+        environment,
+      );
       if (!detection.protected)
         throw new Error('Could not verify the 3-day delay; installation remains blocked.');
       const confirmed = await broker({

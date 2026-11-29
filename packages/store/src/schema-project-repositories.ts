@@ -24,3 +24,18 @@ export interface SessionRepositoryWorkspacesTable {
   pull_request_history: ColumnType<unknown, unknown, unknown>;
   created_at: Generated<Date>;
 }
+
+/** Baselines and permanent retirement of completed PRs from active session UI. */
+export interface SessionPrVisibilityTable {
+  session_id: string;
+  worktree: string;
+  pr_url: string;
+  fingerprint: string;
+  hidden: boolean;
+}
+
+export interface SessionPrOpenObservationsTable {
+  session_id: string;
+  repository_id: string;
+  pr_url: string;
+}

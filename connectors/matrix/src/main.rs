@@ -10,7 +10,7 @@ use std::{
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -165,6 +165,9 @@ struct Api {
     base: String,
     token: String,
     account_id: String,
+    /// The last bindings answer with its validator. The loop asks every ten
+    /// seconds; Verity answers an unchanged list with an empty 304.
+    bindings_cache: Arc<Mutex<Option<(String, Vec<u8>)>>>,
 }
 
 #[derive(Deserialize)]
@@ -355,19 +358,41 @@ impl Api {
     }
 
     async fn bindings(&self) -> Result<HashMap<String, Binding>> {
-        let response: BindingResponse = self
+        let cached = self
+            .bindings_cache
+            .lock()
+            .ok()
+            .and_then(|cache| cache.clone());
+        let mut request = self
             .client
             .get(format!(
                 "{}/internal/integrations/matrix/bindings",
                 self.base
             ))
             .bearer_auth(&self.token)
-            .query(&[("accountId", &self.account_id)])
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
+            .query(&[("accountId", &self.account_id)]);
+        if let Some((tag, _)) = &cached {
+            request = request.header(reqwest::header::IF_NONE_MATCH, tag.as_str());
+        }
+        let response = request.send().await?;
+        let response: BindingResponse = if response.status() == reqwest::StatusCode::NOT_MODIFIED {
+            let (_, body) = cached.context("bindings answered 304 without a cached list")?;
+            serde_json::from_slice(&body)?
+        } else {
+            let response = response.error_for_status()?;
+            let tag = response
+                .headers()
+                .get(reqwest::header::ETAG)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned);
+            let body = response.bytes().await?.to_vec();
+            let parsed: BindingResponse = serde_json::from_slice(&body)?;
+            // Only a list that parsed may answer a later 304.
+            if let Ok(mut cache) = self.bindings_cache.lock() {
+                *cache = tag.map(|tag| (tag, body));
+            }
+            parsed
+        };
         Ok(response
             .sources
             .into_iter()
@@ -710,6 +735,7 @@ async fn main() -> Result<()> {
         base: config.verity_url.trim_end_matches('/').to_string(),
         token: config.connector_token.clone(),
         account_id: String::new(),
+        bindings_cache: Arc::default(),
     };
     let credentials = loop {
         match api.credentials().await {
@@ -1086,6 +1112,7 @@ mod tests {
             base: format!("http://{address}"),
             token: "test-token".into(),
             account_id: "@verity:example.test".into(),
+            bindings_cache: Arc::default(),
         };
         let client = Client::builder()
             .homeserver_url("https://example.test")

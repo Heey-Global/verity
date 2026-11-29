@@ -41,6 +41,8 @@ import {
 import { MatrixSendPreview } from '../../components/ui/MatrixSendPreview';
 import { Button } from '../../components/ui/Button';
 import { SessionBanner } from '../../components/session/SessionBanner';
+import { SessionHeaderTitle } from '../../components/session/SessionHeaderTitle';
+import { useProjectName } from '../../hooks/useProjectName';
 import { useDeferredSessionWork } from '../../hooks/useDeferredSessionWork';
 import { meetingSavedCard, latestMeetingCards } from '../../lib/meetingSavedCard';
 import { SavedMeetingCard } from '../../components/meeting/SavedMeetingCard';
@@ -1100,7 +1102,7 @@ export const SessionChat = memo(function SessionChat({
     [sessionId, ...(pr.repository ? [pr.repository.id] : []), pr.number, pr.phase].join(':');
   const visiblePullRequests = branches.pullRequests.filter((pr) =>
     shouldShowPullRequest(
-      pr.phase,
+      pr,
       pullRequestBarReady,
       dismissedPullRequests.store.has(pullRequestKey(pr)) ||
         (pr.repository?.isDefault === true &&
@@ -2332,6 +2334,7 @@ export const SessionChat = memo(function SessionChat({
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
   const [sessionSettingsOpen, setSessionSettingsOpen] = useState(false);
   const settingsProjects = useOverviewProjects(client, sessionSettingsOpen);
+  const headerProjectName = useProjectName(client, projectId);
   const askHelp = (question: string) => {
     voice.abort();
     setDraft((current) => appendHelpQuestion(current, question));
@@ -3755,8 +3758,8 @@ export const SessionChat = memo(function SessionChat({
   // read as a tappable Back-style button. Rendering our own header lets the branch be
   // plain inline text (no box) while keeping it tappable to open the switcher. Back
   // chevron + title replace the native equivalents.
-  // One row: back, a left-aligned title block (name over branch) that truncates, and
-  // the round action buttons pinned right.
+  // One row: back, a centred title block (name over project, branch and issue)
+  // that truncates, and the round action buttons pinned right.
   // When `embedded`, this renders inline in a two-pane layout (the embedding screen
   // owns the route header): no back button (no pane-local back nav) and `theme.spacing.sm`
   // top padding instead of the safe-area inset (the pane sits below the app header).
@@ -3792,35 +3795,18 @@ export const SessionChat = memo(function SessionChat({
             </Pressable>
           </View>
         )}
-        {/* Title block: the session name with quiet context underneath — the branch
-            as a bare glyph that opens the switcher (#91, where its full name is
-            shown) and the issue as a bare `#123`. A long-press on a header action
-            briefly swaps this line for the action's name. */}
-        <View style={styles.headerTitleBlock}>
-          <Text style={styles.headerTitle} numberOfLines={1} accessibilityRole="header">
-            {sessionFallback}
-          </Text>
-          {headerHint !== null ? (
-            <Text style={[styles.headerBranch, styles.headerHintText]} numberOfLines={1}>
-              {headerHint}
-            </Text>
-          ) : (
-            <View style={styles.headerSubtitle}>
-              <Pressable
-                onPress={() => setSwitcherOpen(true)}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel={`Current branch ${currentLabel}. Tap to switch branch.`}
-                style={styles.headerBranchBtn}
-              >
-                <Icon name="git-branch" size={13} color={theme.colors.textFaint} />
-              </Pressable>
-              {issueNumber !== null ? (
-                <IssueRef number={issueNumber} url={issueUrl} hostName={codeHostName} />
-              ) : null}
-            </View>
-          )}
-        </View>
+        <SessionHeaderTitle
+          title={sessionFallback}
+          projectName={headerProjectName}
+          hint={headerHint}
+          branchLabel={currentLabel}
+          onOpenBranches={() => setSwitcherOpen(true)}
+          issue={
+            issueNumber !== null
+              ? { number: issueNumber, url: issueUrl, hostName: codeHostName }
+              : null
+          }
+        />
         {/* Actions sit on the title row as large round buttons, so the header needs a
             single row and the targets are big enough to hit and recognise. */}
         <View style={styles.headerActions}>
@@ -4867,42 +4853,6 @@ function HeaderActionButton({
           <Text style={styles.headerActionBadgeText}>{badge > 99 ? '99+' : String(badge)}</Text>
         </View>
       ) : null}
-    </Pressable>
-  );
-}
-
-// The header's issue reference (#125): a bare `#123`. Tappable when `url` is a
-// string (opens the issue on its code host via `Linking.openURL`, announced as a link) and
-// then tinted like the app's other tappable meta; when `url` is null — owner/repo
-// unknown (no GitHub remote / older server) — it stays plain, faint text and never
-// links to a broken URL (#161).
-function IssueRef({
-  number,
-  url,
-  hostName,
-}: {
-  number: number;
-  url: string | null;
-  hostName: string;
-}) {
-  const label = `#${String(number)}`;
-  if (url === null) {
-    return (
-      <Text style={styles.headerBranch} accessibilityLabel={`Issue ${String(number)}`}>
-        {label}
-      </Text>
-    );
-  }
-  return (
-    <Pressable
-      hitSlop={6}
-      // openURL rejects only if no handler can open the (always https) URL; swallow
-      // so it never surfaces as an unhandled rejection.
-      onPress={() => void Linking.openURL(url).catch(() => undefined)}
-      accessibilityRole="link"
-      accessibilityLabel={`Issue ${String(number)}. Tap to open on ${hostName}.`}
-    >
-      <Text style={[styles.headerBranch, styles.headerIssueLink]}>{label}</Text>
     </Pressable>
   );
 }
@@ -7518,53 +7468,12 @@ const styles = StyleSheet.create((theme) => ({
   headerBack: {
     paddingRight: theme.spacing.xs,
   },
-  // Keep the name and branch centred in the space between navigation and actions.
-  // Long names shrink before the action buttons do.
-  headerTitleBlock: {
-    flex: 1,
-    minWidth: 0,
-    justifyContent: 'center',
-    gap: 1,
-  },
-  headerTitle: {
-    color: theme.colors.text,
-    fontSize: theme.typography.row.fontSize,
-    fontFamily: theme.fonts.semibold,
-    textAlign: 'center',
-  },
-  headerSubtitle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: theme.spacing.sm,
-  },
-  headerHintText: {
-    color: theme.colors.action,
-    fontFamily: theme.fonts.semibold,
-    textAlign: 'center',
-  },
   // Fits the 28px back chevron + its padding.
   headerSide: {
     width: 32,
     flexDirection: 'row',
     alignItems: 'center',
   },
-  // The branch glyph under the title: muted so it reads as status, while staying
-  // tappable for the switcher. `headerBranch` is the caption text style that line
-  // (and the action hint replacing it) uses.
-  headerBranchBtn: {
-    flexShrink: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-  },
-  headerBranch: {
-    flexShrink: 1,
-    color: theme.colors.textFaint,
-    fontSize: theme.typography.footnote.fontSize,
-    fontFamily: theme.fonts.regular,
-  },
-  headerIssueLink: { color: theme.colors.action },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',

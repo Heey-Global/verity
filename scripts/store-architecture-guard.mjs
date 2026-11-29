@@ -6,6 +6,7 @@ import ts from 'typescript';
 import { serverImportViolations } from './server-import-guard.mjs';
 
 const FACADE = 'packages/store/src/store.ts';
+const PROJECT_COMPATIBILITY = 'packages/store/src/project-compatibility.ts';
 const GOOGLE_CONNECTION_COMPATIBILITY = 'packages/store/src/google-connection-compatibility.ts';
 const SETTINGS_COMPATIBILITY = 'packages/store/src/settings-compatibility.ts';
 const DEBT = 'scripts/store-architecture-debt.json';
@@ -34,13 +35,15 @@ export function facadeImplementations(
       ts.isImportDeclaration(statement) &&
       ts.isStringLiteral(statement.moduleSpecifier) &&
       statement.moduleSpecifier.text ===
-        (compatibilityName === 'GoogleConnectionCompatibility'
-          ? './google-connection-compatibility.js'
-          : compatibilityName === 'SettingsCompatibility'
-            ? './settings-compatibility.js'
-            : compatibilityName === 'GoogleWorkspaceCompatibility'
-              ? './google-workspace-compatibility.js'
-              : './session-automation-compatibility.js') &&
+        (compatibilityName === 'ProjectCompatibility'
+          ? './project-compatibility.js'
+          : compatibilityName === 'GoogleConnectionCompatibility'
+            ? './google-connection-compatibility.js'
+            : compatibilityName === 'SettingsCompatibility'
+              ? './settings-compatibility.js'
+              : compatibilityName === 'GoogleWorkspaceCompatibility'
+                ? './google-workspace-compatibility.js'
+                : './session-automation-compatibility.js') &&
       !statement.importClause?.isTypeOnly &&
       statement.importClause?.namedBindings &&
       ts.isNamedImports(statement.importClause.namedBindings) &&
@@ -475,6 +478,41 @@ export function automationCompatibilityProblems(
   return problems.map((problem) => 'Automation compatibility: ' + problem);
 }
 
+const PROJECT_COMPATIBILITY_SURFACE = {
+  class: '9621056d87c96ae94b68d61939769a45489a22f4d759282f9089aa61e5641996',
+  listProjectRepositories: '631ea2ecc0084a815bd3b84ab53e1dc5dd626a72381990cc8522eafa20692c99',
+  getProjectRepository: '90ab09e3257eab563a53844399a4d1e2251a05f7c50f84e0620f17e60cb5a597',
+  addProjectRepository: 'c8e8ab2a52c34548cab87518dcb6e72bdfb521281195b55bf3b4ef737adee9f5',
+  removeProjectRepository: '34a0e3688a752471ef80b6cf883c868cac6263f31725765a987e39fce50c883d',
+  recordRepositoryPullRequest: 'e265e5b054f1ee27d236c4285aa5e9abcd4fa0b047fa6979ead35b56efaa180e',
+  sessionRepositoryWorkspaceSessionId:
+    '8ea62f257ed4c89e00b471db871259ccceb13321c1f6551136478c51eeba2185',
+  listSessionRepositoryWorkspaces:
+    '9b979e45b721592d5df00f1640872943f2633922309c4d0d25b6c2581a0e2f9f',
+  upsertSessionRepositoryWorkspace:
+    '0d45ea19e326cfbb1ddc444ddfb924920ae826f9efd88a3120696aec8de958ff',
+  upsertProject: 'e5184407e4d2535b540cbca7dc7cf30aee021796239dbba854d6eeea8063d542',
+  createRepositoryProject: '576a77ce07559a11df38d3c706b90433d250e3f203fccbf431697d6f120947dc',
+  createProject: '31416e47e64595263a324f9d9982f7e38aa4b5e44c4f2e80e854cc71ae2f5308',
+  renameProject: '7319081588c1b5b886e95c2c63d9a283c636c10cac4401413ffebdd78c4610a0',
+  getProject: 'ec17e65b50abec4ef13ac5b4c071be9302ef1f73574e0b4ee1885e3879db5824',
+  getProjectByOwnerRepo: 'a138e24affb8129425dcdb54b023bb1781c7437b5860cb2978569b4b073eacae',
+  listProjectsByOwnerRepo: '47ba05e6a29dedc5b2bcbb5471a262bd1221f5c571662b0580341d61bb9e071c',
+  linkProjectToGitHub: '58c2922602cf1004340a45a53893c7b9056ff9a8ec71b0a70c30b4b5eb10bd8f',
+  disconnectProjectFromGitHub: '801f1a2c4e363672097ee6a9eb404faf5078b2ef2c93107e0c5a34b283a73fb8',
+  reserveProjectIdentity: '675ee1b713d330602d869cdb73de3afa21bc37b55d8e76eb3ed67747481d8ddb',
+  releaseProjectIdentity: 'b6166f40939128b6ceff875c9546fbf09cb741bd6d09aff89f89c9a532f94de5',
+  listProjects: 'eb527df1121d61d4fd2ad71b893afcd39a37cd89b89505cbdba633f6021532be',
+  reorderProjects: 'fd5270d6ab2aea2a44a8cd4b0fb1bc36689182b13c117f11b1c33654a82359fb',
+  hideProject: 'f38daa012e78fcaf42296b14e4f372a3de958877cee38b0ab393dfd102b5fbd2',
+  deleteProject: '093142495b7fe284a9b26ac45b921e8b293a793e32feb946f0cdfdb5e4c3bb9e',
+  updateProjectState: '997839d9a210340ef6790998c8562ff2830eb971f3be58ced15df3a5a128dea8',
+  updateProjectSleepState: '2966a7b8d7a0b4285ead9ba5e534c90b41d089abbc9c9378b03ab919174e21d9',
+  recordProjectImageRef: '8d2138cc7e6732c4012ffc0bac128039e5b61eb82bc73f398160ebbc808cec57',
+  setProjectSetupStatus: '3b7a9abe1a0a7570d67325d3f5493162121ef03526de3e2459f7a208c9ac37ab',
+  updateProjectReleaseStatus: '6c03dd0ab37add8ef75b6c4842508d870fd271fd447c6c307d437dc73c986af3',
+};
+
 const SETTINGS_COMPATIBILITY_SURFACE = {
   class: 'fafbd452481b6534c04baf5bd0c26a6e5c5316d0d6d9fc2998ddf8ea49d3ffb9',
   getVeritySettings: '47f6e89593c631e4e64a5580df2032596f97b605a404f6f8b35dccaa03a8364f',
@@ -513,6 +551,28 @@ const GOOGLE_CONNECTION_COMPATIBILITY_SURFACE = {
   clearSessionContactsConnections:
     'bdf2e03bd67133f9e3ec13c9539fc4290fd58d5863d966a65982b2e0ac97b809',
 };
+
+/** @param {string} text @param {string | undefined} baseText @param {string | null} parent */
+export function projectCompatibilityProblems(
+  text,
+  baseText = undefined,
+  parent = 'GoogleConnectionCompatibility',
+) {
+  return compatibilityLayerProblems(
+    text,
+    baseText,
+    parent,
+    PROJECT_COMPATIBILITY,
+    'ProjectCompatibility',
+    PROJECT_COMPATIBILITY_SURFACE,
+    {
+      GoogleConnectionCompatibility: './google-connection-compatibility.js',
+      SettingsCompatibility: './settings-compatibility.js',
+      SessionAutomationCompatibility: './session-automation-compatibility.js',
+      GoogleWorkspaceCompatibility: './google-workspace-compatibility.js',
+    },
+  ).map((problem) => 'Project compatibility: ' + problem);
+}
 
 /** @param {string} text @param {string | undefined} baseText @param {string | null} parent */
 export function settingsCompatibilityProblems(
@@ -689,6 +749,10 @@ export function checkStoreArchitecture(root) {
   const connections = existsSync(join(root, GOOGLE_CONNECTION_COMPATIBILITY))
     ? readFileSync(join(root, GOOGLE_CONNECTION_COMPATIBILITY), 'utf8')
     : '';
+  const project = existsSync(join(root, PROJECT_COMPATIBILITY))
+    ? readFileSync(join(root, PROJECT_COMPATIBILITY), 'utf8')
+    : '';
+  const projectActive = !!workspaceCompatibilitySurface(project, 'ProjectCompatibility').class;
   const connectionsActive = !!workspaceCompatibilitySurface(
     connections,
     'GoogleConnectionCompatibility',
@@ -699,15 +763,17 @@ export function checkStoreArchitecture(root) {
     automation,
     'SessionAutomationCompatibility',
   ).class;
-  const compatibilityName = connectionsActive
-    ? 'GoogleConnectionCompatibility'
-    : settingsActive
-      ? 'SettingsCompatibility'
-      : automationActive
-        ? 'SessionAutomationCompatibility'
-        : workspaceActive
-          ? 'GoogleWorkspaceCompatibility'
-          : null;
+  const compatibilityName = projectActive
+    ? 'ProjectCompatibility'
+    : connectionsActive
+      ? 'GoogleConnectionCompatibility'
+      : settingsActive
+        ? 'SettingsCompatibility'
+        : automationActive
+          ? 'SessionAutomationCompatibility'
+          : workspaceActive
+            ? 'GoogleWorkspaceCompatibility'
+            : null;
   const problems = compareImplementations(
     facadeImplementations(readFileSync(join(root, FACADE), 'utf8'), compatibilityName, true),
     record.methods,
@@ -716,6 +782,8 @@ export function checkStoreArchitecture(root) {
   // A forwarding override can silently change the target while hiding a guarded base method.
   const owned = new Set(
     [
+      ...Object.keys(PROJECT_COMPATIBILITY_SURFACE),
+      ...Object.keys(workspaceCompatibilitySurface(project, 'ProjectCompatibility')),
       ...Object.keys(GOOGLE_CONNECTION_COMPATIBILITY_SURFACE),
       ...Object.keys(workspaceCompatibilitySurface(connections, 'GoogleConnectionCompatibility')),
       ...Object.keys(SETTINGS_COMPATIBILITY_SURFACE),
@@ -777,6 +845,21 @@ export function checkStoreArchitecture(root) {
           : workspaceActive
             ? 'GoogleWorkspaceCompatibility'
             : null,
+    ),
+  );
+  problems.push(
+    ...projectCompatibilityProblems(
+      project,
+      base?.projectCompatibility,
+      connectionsActive
+        ? 'GoogleConnectionCompatibility'
+        : settingsActive
+          ? 'SettingsCompatibility'
+          : automationActive
+            ? 'SessionAutomationCompatibility'
+            : workspaceActive
+              ? 'GoogleWorkspaceCompatibility'
+              : null,
     ),
   );
   const imports = storeImportViolations(root, files);
@@ -845,6 +928,21 @@ function hasFacadeGoogleConnections(text) {
   );
 }
 
+/** @param {string} text */
+function hasFacadeProjects(text) {
+  const source = ts.createSourceFile(FACADE, text, ts.ScriptTarget.Latest, true);
+  const cls = source.statements.find(
+    (n) => ts.isClassDeclaration(n) && n.name?.text === 'EventStore',
+  );
+  return (
+    !!cls &&
+    ts.isClassDeclaration(cls) &&
+    cls.members.some(
+      (n) => ts.isMethodDeclaration(n) && n.name.getText(source) === 'getProject' && !!n.body,
+    )
+  );
+}
+
 /** @param {string} root */
 function baseRecord(root) {
   const cwd = root;
@@ -882,6 +980,15 @@ function baseRecord(root) {
   ].every((method) => Object.hasOwn(record.methods, method));
   return {
     ...record,
+    projectCompatibility: execFileSync(
+      'git',
+      ['ls-tree', '--name-only', ref, PROJECT_COMPATIBILITY],
+      options,
+    ).trim()
+      ? execFileSync('git', ['show', ref + ':' + PROJECT_COMPATIBILITY], options)
+      : hasFacadeProjects(execFileSync('git', ['show', ref + ':' + FACADE], options))
+        ? undefined
+        : '',
     googleConnectionCompatibility: execFileSync(
       'git',
       ['ls-tree', '--name-only', ref, GOOGLE_CONNECTION_COMPATIBILITY],

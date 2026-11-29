@@ -732,3 +732,17 @@ migrations['0243_managed_dev_server_run_authority'] = {
 
 migrations['0244_server_monitoring_settings'] = serverMonitoringMigration;
 migrations['0245_network_shares'] = networkSharesMigration;
+
+migrations['0246_session_pr_open_observations'] = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`create table session_pr_open_observations (
+      session_id text not null references sessions(session_id) on delete cascade,
+      repository_id text not null,
+      pr_url text not null,
+      primary key (session_id, repository_id, pr_url)
+    )`.execute(db);
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`drop table session_pr_open_observations`.execute(db);
+  },
+};

@@ -11,7 +11,10 @@ export function liveResourceInterval(path: string): number | undefined {
     return 3_000;
   if (p.split('/').some((part) => part === '.' || part === '..' || /%2e|%2f|%5c/iu.test(part)))
     return undefined;
-  if (/^\/projects(?:\/[^/]+(?:\/(?:public-shares|local-shares))?)?$/u.test(p)) return 15_000;
+  // The share manager announces every change to a project's public shares, so
+  // re-reading them is only a fallback for an announcement that was missed.
+  if (/^\/projects\/[^/]+\/public-shares$/u.test(p)) return 120_000;
+  if (/^\/projects(?:\/[^/]+(?:\/local-shares)?)?$/u.test(p)) return 15_000;
   if (
     /^\/sessions\/[^/]+\/(?:google-status|branches|links|collaboration|linked-message-approvals|dev-servers|managed-dev-servers(?:\/[^/]+\/logs)?|local-shares|public-static-entries|public-static-directories)$/u.test(
       p,
