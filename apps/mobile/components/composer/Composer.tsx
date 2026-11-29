@@ -161,10 +161,12 @@ export function Composer({
     (event: Parameters<NonNullable<ComponentProps<typeof TextInput>['onKeyPress']>>[0]) => {
       if (Platform.OS === 'web' && !disabled && shouldSendWebKey(event.nativeEvent)) {
         event.preventDefault();
-        onSend();
+        // The same gate as the send button: Return never sends an empty field or
+        // a message still on its way.
+        if (canSend) onSend();
       }
     },
-    [disabled, onSend],
+    [canSend, disabled, onSend],
   );
   const stoppable = onStop !== undefined && running && !disabled;
   // Auto-grow: let the native multiline TextInput size to its content (it grows up
