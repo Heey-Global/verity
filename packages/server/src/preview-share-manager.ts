@@ -52,7 +52,7 @@ import { containerGenerationOf } from './project-relay-migration.js';
 import {
   livePublicShares,
   removeContainer,
-  sweepOrphanedConnectors,
+  sweepEndedConnectors,
 } from './preview-share-liveness.js';
 import {
   codexGatewayConfig,
@@ -1129,7 +1129,7 @@ export class PreviewShareManager {
         failures.push(error);
       }
     }
-    await sweepOrphanedConnectors(this.options).catch((error: unknown) => failures.push(error));
+    await sweepEndedConnectors(this.options);
     if (failures.length > 0) {
       throw new AggregateError(failures, 'one or more public previews did not reconcile');
     }

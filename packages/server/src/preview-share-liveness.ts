@@ -57,7 +57,9 @@ export async function livePublicShares(
     if (connector === null) continue;
     if (
       connector === undefined ||
-      (connector.running && !(connector.env ?? []).includes('VERITY_PREVIEW_OFFLINE=1'))
+      // A restart policy putting the connector back serves again moments later.
+      ((connector.running || connector.status === 'restarting') &&
+        !(connector.env ?? []).includes('VERITY_PREVIEW_OFFLINE=1'))
     )
       live.push(share);
   }
@@ -99,4 +101,16 @@ export async function sweepOrphanedConnectors(deps: Deps): Promise<string[]> {
   if (failures.length > 0)
     throw new AggregateError(failures, 'one or more ended preview connectors remain');
   return removed;
+}
+
+/**
+ * The reconcile entry point: a connector that cannot be removed is reported,
+ * not a failed reconcile, since every share may well have been reconciled.
+ */
+export async function sweepEndedConnectors(
+  deps: Deps & { log?: Pick<Console, 'warn'> | undefined },
+): Promise<void> {
+  await sweepOrphanedConnectors(deps).catch((error: unknown) =>
+    deps.log?.warn({ err: error }, 'ended public preview connectors remain'),
+  );
 }

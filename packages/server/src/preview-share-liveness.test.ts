@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PublicPreviewShareRecord } from '@verity/store';
 import { DockerError, type ContainerInspect, type DockerContainerSummary } from './docker.js';
-import { livePublicShares, sweepOrphanedConnectors } from './preview-share-liveness.js';
+import {
+  livePublicShares,
+  sweepEndedConnectors,
+  sweepOrphanedConnectors,
+} from './preview-share-liveness.js';
 
 const share = (id: string, state: string, connector?: string) =>
   ({
@@ -44,6 +48,7 @@ describe('live public shares', () => {
         share('offline', 'active', 'c-offline'),
         share('missing', 'active', 'c-missing'),
         share('stopped', 'active', 'c-stopped'),
+        share('restarting', 'active', 'c-restarting'),
         share('creating', 'creating'),
         share('unreadable', 'active', 'c-unreadable'),
         share('revoked', 'revoked', 'c-online'),
@@ -52,6 +57,7 @@ describe('live public shares', () => {
         'c-online': { running: true, env: ['VERITY_PREVIEW_TARGET_ORIGIN=http://x:3000'] },
         'c-offline': { running: true, env: ['VERITY_PREVIEW_OFFLINE=1'] },
         'c-stopped': { running: false, env: [] },
+        'c-restarting': { running: false, status: 'restarting', env: [] },
         'c-unreadable': new DockerError({ kind: 'other', status: 500, message: 'daemon' }),
       }),
     );
@@ -61,10 +67,17 @@ describe('live public shares', () => {
     ]);
     connectorsByName['verity-preview-recreated'] = { running: true, env: [] };
     const live = await livePublicShares(d, 'p');
-    // Transitional and unreadable shares fail closed.
+    // Transitional and unreadable shares fail closed; a restarting connector
+    // serves again moments later.
     // A connector recreated under its name before the record learnt its new id
     // is found by name.
-    expect(live.map((s) => s.id)).toEqual(['online', 'creating', 'unreadable', 'recreated']);
+    expect(live.map((s) => s.id)).toEqual([
+      'online',
+      'restarting',
+      'creating',
+      'unreadable',
+      'recreated',
+    ]);
   });
 });
 
@@ -107,4 +120,14 @@ describe('orphaned connectors', () => {
     expect(await sweepOrphanedConnectors(d)).toEqual([]);
     expect(order).toEqual(['containers', 'shares']);
   });
+});
+
+// One stuck connector made every public-preview reconcile throw, even when
+// every share had been reconciled.
+it('reports a failed connector sweep without failing reconcile', async () => {
+  const d = deps([], {});
+  d.docker.listContainers.mockRejectedValueOnce(new Error('daemon'));
+  const warn = vi.fn();
+  await expect(sweepEndedConnectors({ ...d, log: { warn } })).resolves.toBeUndefined();
+  expect(warn).toHaveBeenCalledOnce();
 });

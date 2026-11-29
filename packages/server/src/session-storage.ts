@@ -766,7 +766,10 @@ export class SessionStorage {
         (s) => s.sessionId,
         this.sessionCursors.get(project.id),
       );
-      const managedRoot = join(resolve(this.deps.root(project)), '.verity-sessions');
+      // Canonical where the paths exist: a symlinked data root spells the same
+      // directory differently from the stored worktree path.
+      const canonical = (path: string) => realpath(path).catch(() => resolve(path));
+      const managedRoot = await canonical(join(this.deps.root(project), '.verity-sessions'));
       for (const session of owned) {
         if (signal.aborted) return;
         this.sessionCursors.set(project.id, session.sessionId);
@@ -777,7 +780,7 @@ export class SessionStorage {
         // this collector may never touch.
         // Resolved first: a path that merely is not normalized still belongs
         // here and reaches `safeRoot`, which reports it rather than hiding it.
-        if (dirname(resolve(session.worktree)) !== managedRoot) {
+        if ((await canonical(dirname(session.worktree))) !== managedRoot) {
           report.sessions.unmanaged = (report.sessions.unmanaged ?? 0) + 1;
           // Documents sessions are expected there; any other layout (or a root
           // spelled differently from the session's path) stays visible.

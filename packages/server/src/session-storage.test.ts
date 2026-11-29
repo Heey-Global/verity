@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectRecord, SessionRecord } from '@verity/store';
 import { WORKTREE_SIDECAR } from './worktree.js';
@@ -784,6 +784,26 @@ describe('safe session storage reclamation', () => {
     expect(blocked).not.toContain(sessions[4]!.worktree);
     expect(blocked).toContain(sessions[5]!.worktree);
     expect(log.mock.calls[0]![0]).toMatchObject({ completed: true, sessions: coverage });
+  });
+  // Compared lexically, a session path spelled through a symlinked data root
+  // looked foreign: every session of such a project was skipped for good.
+  it('treats a worktree under a symlinked spelling of the root as managed', async () => {
+    const f = fixture();
+    const alias = `${f.root}-alias`;
+    symlinkSync(f.root, alias);
+    const service = new SessionStorage({
+      ...f.deps,
+      listSessions: async () => [
+        { ...f.session, worktree: join(alias, '.verity-sessions', basename(f.path)) },
+      ],
+    });
+    service.bind(
+      async () => ({ ran: false }),
+      () => false,
+    );
+    await service.runOnce();
+    expect(service.lastReport?.sessions).toMatchObject({ visited: 1, busy: 1 });
+    expect(service.lastReport?.sessions.unmanaged ?? 0).toBe(0);
   });
   // The daily pass alone reached only what one 60-second budget covers.
   it('continues a pass cut short on its own until one completes', async () => {
