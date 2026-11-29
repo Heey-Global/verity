@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, expect, it } from 'vitest';
+import { BuildStorage } from '../packages/server/src/build-storage.js';
 import { fixture, env as fixtureEnvironment } from './dependency-fixture.js';
 
 const storage = resolve('agent-seed/bin/verity-dependency-storage.mjs');
@@ -148,13 +149,29 @@ it('surfaces only the reasons the Server composes for refused requests', async (
   const root = temporary();
   const capability = join(root, 'capability');
   writeFileSync(capability, 'fixture-capability');
+  const gib = 1024 ** 3;
+  const buildStorage = new BuildStorage(
+    join(root, 'attempts'),
+    join(root, 'storage.json'),
+    { estimateBytes: 0, reserveBytes: 10 * gib, reserveInodes: 100 },
+    () => ({ availableBytes: 4 * gib, freeInodes: 123 }),
+  );
+  const reserveReason = (() => {
+    try {
+      buildStorage.checkDependencyCapacity(2 * gib, 0);
+    } catch (error) {
+      if (error instanceof Error) return error.message;
+      throw error;
+    }
+    throw new Error('Expected storage admission to fail');
+  })();
   const bodies = [
     '{"error":"Dependency capacity inventory is loading."}',
     '{"error":"Build storage admission rejected: earlier build admission remains unconfirmed."}',
     '{"error":"session not found in this project"}',
     '{"error":"Dependency capacity\\u0007 x"}',
     'not json',
-    '{"error":"Build storage admission rejected: available 4 GiB and 123 free inodes; requires 2 GiB estimated growth plus 10 GiB reserve and 100 free inodes."}',
+    JSON.stringify({ error: reserveReason }),
   ];
   const server = createServer((request, response) => {
     request.resume();
@@ -179,7 +196,7 @@ it('surfaces only the reasons the Server composes for refused requests', async (
       // Control characters cannot forge terminal output.
       'Dependency capacity broker refused admission (HTTP 409): Dependency capacity x',
       'Dependency capacity broker refused admission (HTTP 409).',
-      'reserve: Dependency capacity broker refused admission (HTTP 409): Build storage admission rejected: available 4 GiB and 123 free inodes; requires 2 GiB estimated growth plus 10 GiB reserve and 100 free inodes.',
+      `reserve: Dependency capacity broker refused admission (HTTP 409): ${reserveReason}`,
     ]);
   } finally {
     server.closeAllConnections();
