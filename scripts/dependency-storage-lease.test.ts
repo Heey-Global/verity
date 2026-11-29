@@ -154,6 +154,7 @@ it('surfaces only the reasons the Server composes for refused requests', async (
     '{"error":"session not found in this project"}',
     '{"error":"Dependency capacity\\u0007 x"}',
     'not json',
+    '{"error":"Build storage admission rejected: available 4 GiB and 123 free inodes; requires 2 GiB estimated growth plus 10 GiB reserve and 100 free inodes."}',
   ];
   const server = createServer((request, response) => {
     request.resume();
@@ -167,9 +168,9 @@ it('surfaces only the reasons the Server composes for refused requests', async (
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('address unavailable');
     const result = await probe(`
-      for (let i=0;i<5;i++) try{await s.dependencyStorageRequest({action:'reserve',id:'fixture'},
+      for (let i=0;i<6;i++) try{await s.dependencyStorageRequest({action:'reserve',id:'fixture'},
         {VERITY_SESSION_ID:'session',VERITY_PROJECT_MEMORY_URL:${JSON.stringify(`http://127.0.0.1:${address.port}/internal/project/memory`)},
-         VERITY_GH_BROKER_CAPABILITY_FILE:${JSON.stringify(capability)}})}catch(error){console.log(error.message)}
+         VERITY_GH_BROKER_CAPABILITY_FILE:${JSON.stringify(capability)}})}catch(error){console.log(error instanceof s.DependencyStorageReserveError ? 'reserve: '+error.message : error.message)}
     `);
     expect(result.split('\n')).toEqual([
       'Dependency capacity broker refused admission (HTTP 409): Dependency capacity inventory is loading.',
@@ -178,6 +179,7 @@ it('surfaces only the reasons the Server composes for refused requests', async (
       // Control characters cannot forge terminal output.
       'Dependency capacity broker refused admission (HTTP 409): Dependency capacity x',
       'Dependency capacity broker refused admission (HTTP 409).',
+      'reserve: Dependency capacity broker refused admission (HTTP 409): Build storage admission rejected: available 4 GiB and 123 free inodes; requires 2 GiB estimated growth plus 10 GiB reserve and 100 free inodes.',
     ]);
   } finally {
     server.closeAllConnections();
