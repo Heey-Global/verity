@@ -242,8 +242,8 @@ export interface GitBranchService {
    * than the worktree HEAD.
    */
   sessionBranches(worktreePath: string, includeConfiguredBase?: boolean): Promise<string[]>;
-  /** Commit IDs observed on each branch in this worktree's HEAD reflog. */
-  branchRevisions?(worktreePath: string): Promise<Map<string, Set<string>>>;
+  /** Earliest observation time in milliseconds for each branch and commit. */
+  branchRevisions?(worktreePath: string): Promise<Map<string, Map<string, number>>>;
   /** Whether the worktree has uncommitted (or untracked) changes. */
   isDirty(worktreePath: string): Promise<boolean>;
   /** Uncommitted files or committed file changes since branching from the project base. */
@@ -1281,16 +1281,25 @@ export function createGitBranchService(opts: GitBranchServiceOptions): GitBranch
     },
     branchRevisions(worktreePath) {
       const read = async (run: GitOutput) => {
-        const revisions = new Map<string, Set<string>>();
+        const revisions = new Map<string, Map<string, number>>();
         let branch = await attachedBranch(worktreePath, run);
-        const log = await run(['-C', worktreePath, 'reflog', 'show', '--format=%H%x09%gs', 'HEAD']);
+        const log = await run([
+          '-C',
+          worktreePath,
+          'reflog',
+          'show',
+          '--date=unix',
+          '--format=%H%x09%gD%x09%gs',
+          'HEAD',
+        ]);
         for (const line of log.trim().split('\n')) {
-          const [revision, subject] = line.split('\t', 2);
+          const [revision, selector, subject] = line.split('\t', 3);
           const checkout = /^checkout: moving from (.+) to (.+)$/.exec(subject ?? '');
           if (checkout) branch ??= checkout[2];
-          if (branch && revision) {
-            const commits = revisions.get(branch) ?? new Set<string>();
-            commits.add(revision);
+          const timestamp = /@\{(\d+)\}$/.exec(selector ?? '')?.[1];
+          if (branch && revision && timestamp !== undefined) {
+            const commits = revisions.get(branch) ?? new Map<string, number>();
+            commits.set(revision, Number(timestamp) * 1000);
             revisions.set(branch, commits);
           }
           if (checkout) branch = checkout[1];

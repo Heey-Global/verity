@@ -339,8 +339,8 @@ it('reads a branch once more after its pull request leaves the open listing', as
     sessionBranches: async () => ['feat/a'],
     branchRevisions: async () =>
       new Map([
-        ['feat/a', new Set([revision])],
-        ['feat/b', new Set([headSha])],
+        ['feat/a', new Map([[revision, 1000]])],
+        ['feat/b', new Map([[headSha, 1000]])],
       ]),
   } as unknown as GitBranchService;
   let revision = 'different-commit';
@@ -512,19 +512,31 @@ it('associates reflog commits with the branch checked out at each entry', async 
       if (args.includes('symbolic-ref')) return 'feature-b\n';
       expect(args).toContain('reflog');
       return [
-        'new-b\tcommit: update feature-b',
-        'start-b\tcheckout: moving from feature-a to feature-b',
-        'tip-a\tcommit: update feature-a',
-        'start-a\tcheckout: moving from main to feature-a',
-        'tip-main\tcommit: update main',
+        'new-b\tHEAD@{5}\tcommit: update feature-b',
+        'start-b\tHEAD@{4}\tcheckout: moving from feature-a to feature-b',
+        'tip-a\tHEAD@{3}\tcommit: update feature-a',
+        'start-a\tHEAD@{2}\tcheckout: moving from main to feature-a',
+        'tip-main\tHEAD@{1}\tcommit: update main',
       ].join('\n');
     },
   });
   expect(await branches.branchRevisions?.('/worktree')).toEqual(
     new Map([
-      ['feature-b', new Set(['new-b', 'start-b'])],
-      ['feature-a', new Set(['tip-a', 'start-a'])],
-      ['main', new Set(['tip-main'])],
+      [
+        'feature-b',
+        new Map([
+          ['new-b', 5000],
+          ['start-b', 4000],
+        ]),
+      ],
+      [
+        'feature-a',
+        new Map([
+          ['tip-a', 3000],
+          ['start-a', 2000],
+        ]),
+      ],
+      ['main', new Map([['tip-main', 1000]])],
     ]),
   );
 });

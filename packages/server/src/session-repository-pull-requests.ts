@@ -244,23 +244,29 @@ export function createSessionRepositoryPullRequests(
                   )
                     ? await branches?.headRevision?.(worktree)
                     : undefined;
-                  const associated = candidates.filter(
-                    ({ head, status }) =>
-                      status.headSha !== undefined &&
-                      (head === undefined
-                        ? status.phase === 'open' && status.headSha === revision
-                        : revisions?.get(head)?.has(status.headSha)),
-                  );
-                  for (const { status } of associated) observedOpen.add(status.url);
+                  const associated = candidates.filter(({ head, status }) => {
+                    if (status.headSha === undefined) return false;
+                    if (head === undefined)
+                      return status.phase === 'open' && status.headSha === revision;
+                    const observedAt = revisions?.get(head)?.get(status.headSha);
+                    return (
+                      observedAt !== undefined &&
+                      (status.phase === 'open' || observedAt < Date.parse(status.completedAt ?? ''))
+                    );
+                  });
                   const newlyOpened = associated
                     .filter(({ status }) => status.phase === 'open')
                     .map(({ status }) => status.url);
+                  for (const { status } of associated) {
+                    if (status.phase !== 'open') observedOpen.add(status.url);
+                  }
                   if (newlyOpened.length > 0) {
                     await eventStore.sessionPullRequests.recordOpenObservations(
                       session.sessionId,
                       repository.id,
                       newlyOpened,
                     );
+                    for (const url of newlyOpened) observedOpen.add(url);
                   }
                 }
               } catch {
