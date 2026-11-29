@@ -8,6 +8,7 @@ import {
   settingsCompatibilityProblems,
   googleConnectionCompatibilityProblems,
   projectCompatibilityProblems,
+  eventDataCompatibilityProblems,
   compareBaseline,
   compareImplementations,
   facadeImplementations,
@@ -521,7 +522,7 @@ it('allows either compatibility layer to retire through the production guard', (
     join(root, 'packages/store/src/store.ts'),
     facade('SessionAutomationCompatibility', 'session-automation-compatibility').replace(
       '{}',
-      '{ getProject(id) { return this.projectLifecycle.getProject(id); } getVeritySettings() { return this.veritySettings.getVeritySettings(); } getGoogleServiceCredentials(...args) { return this.googleConnections.getGoogleServiceCredentials(...args); } }',
+      '{ getProject(id) { return this.projectLifecycle.getProject(id); } getVeritySettings() { return this.veritySettings.getVeritySettings(); } getGoogleServiceCredentials(...args) { return this.googleConnections.getGoogleServiceCredentials(...args); } getBoundedHistory(...args) { return this.eventHistory.getBoundedHistory(...args); } }',
     ),
   );
   execFileSync('git', ['add', '.'], { cwd: root });
@@ -636,6 +637,22 @@ it('allows either compatibility layer to retire through the production guard', (
     ),
   );
   expect(checkStoreArchitecture(root)).toContain('Facade shadows compatibility member: getProject');
+  const eventDataPath = 'packages/store/src/event-data-compatibility.ts';
+  writeFileSync(join(root, eventDataPath), readFileSync(eventDataPath, 'utf8'));
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('EventDataCompatibility', 'event-data-compatibility'),
+  );
+  expect(checkStoreArchitecture(root)).toEqual([]);
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('EventDataCompatibility', 'event-data-compatibility').replace(
+      '{}',
+      '{ getEvents(id) { return this.eventHistory.getEventsAfter(id, 0); } }',
+    ),
+  );
+  expect(checkStoreArchitecture(root)).toContain('Facade shadows compatibility member: getEvents');
+  rmSync(join(root, eventDataPath));
   rmSync(join(root, connectionsPath));
   writeFileSync(
     join(root, projectPath),
@@ -916,4 +933,30 @@ it('guards project bodies, imports and each parent retirement edge', () => {
   expect(projectCompatibilityProblems(standalone, current, null)).toEqual([]);
   expect(projectCompatibilityProblems('')).toEqual([]);
   expect(projectCompatibilityProblems(current, '').length).toBeGreaterThan(0);
+});
+
+it('guards event data delegates and allows the project layer to retire', () => {
+  const current = readFileSync('packages/store/src/event-data-compatibility.ts', 'utf8');
+  expect(eventDataCompatibilityProblems(current)).toEqual([]);
+  for (const mutated of [
+    current.replace(
+      'this.eventHistory.getEvents(sessionId)',
+      'this.eventHistory.getEventsAfter(sessionId, 0)',
+    ),
+    current.replace('extends ProjectCompatibility', 'extends ForeignBase'),
+    current.replace(
+      'import { ProjectCompatibility }',
+      'import unrelated, { ProjectCompatibility }',
+    ),
+  ]) {
+    expect(mutated).not.toBe(current);
+    expect(eventDataCompatibilityProblems(mutated)).not.toEqual([]);
+  }
+  const retired = current
+    .replaceAll('ProjectCompatibility', 'GoogleConnectionCompatibility')
+    .replace('./project-compatibility.js', './google-connection-compatibility.js');
+  expect(eventDataCompatibilityProblems(retired, current, 'GoogleConnectionCompatibility')).toEqual(
+    [],
+  );
+  expect(eventDataCompatibilityProblems(current, '')).not.toEqual([]);
 });
