@@ -7,6 +7,7 @@ import { sessionCreatorMigration } from './session-creator-migration.js';
 import { changeSubmissionsMigration } from './change-submissions-migration.js';
 import { githubRepositoryIdentityMigration } from './github-repository-identity-migration.js';
 import { dopplerConnectionsMigration } from './doppler-connections-migration.js';
+import { networkShareMemberAccessMigration } from './network-share-member-access-migration.js';
 import { networkSharesMigration } from './network-shares-migration.js';
 import { serverMonitoringMigration } from './server-monitoring-migration.js';
 import { qaActivityMigration } from './qa-activity-migration.js';
@@ -748,4 +749,6 @@ migrations['0246_session_pr_open_observations'] = {
   },
 };
 
-migrations['0247_qa_activity'] = qaActivityMigration;
+migrations['0247_network_share_member_access'] = networkShareMemberAccessMigration;
+
+migrations['0248_qa_activity'] = qaActivityMigration;

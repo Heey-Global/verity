@@ -293,6 +293,7 @@ describe('network share routes', () => {
       (await call(app, 'reader', 'GET', '/projects/p1/network-shares/folders')).json(),
     ).toEqual({
       folders: [],
+      members: [],
     });
   });
 

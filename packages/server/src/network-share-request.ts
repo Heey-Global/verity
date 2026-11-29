@@ -61,7 +61,7 @@ export type NetworkShareRequest = z.infer<typeof networkShareRequestSchema>;
 
 export const NETWORK_SHARE_TOOL_DESCRIPTION =
   'Work with folders on network shares (SMB, for example a NAS) that this project was granted. ' +
-  'Call folders first to get each folderId and whether it is read-only or read-write. ' +
+  'Call folders first to get each folderId and whether it is read-only or read-write for the person you work for: access is set per person, so folders and levels can differ between turns of different people. ' +
   'Paths are relative to the granted folder, use / as separator and cannot leave it. ' +
   'list shows the folders and files in a path; read returns a file as utf8 text when it is valid UTF-8, otherwise base64, with its version. ' +
   'create writes a new file and fails if the name exists; it never replaces a file. ' +

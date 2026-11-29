@@ -643,6 +643,8 @@ export {
   type NetworkShareAccessMode,
   type NetworkShareConnection,
   type NetworkShareFolderListing,
+  type NetworkShareMemberAccess,
+  type NetworkShareTeamMember,
   type NetworkShareTestResult,
   type ProjectNetworkShareFolder,
 } from './network-shares-api.js';

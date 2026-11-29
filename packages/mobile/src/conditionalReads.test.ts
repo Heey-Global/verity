@@ -124,5 +124,9 @@ describe('withConditionalReads', () => {
     expect(isConditionalReadPath('/projects/p1/pull-requests')).toBe(false);
     expect(isConditionalReadPath('/sessions/s1')).toBe(false);
     expect(isConditionalReadPath('/verity/sessions?envelope=1')).toBe(true);
+    expect(isConditionalReadPath('/tasks')).toBe(true);
+    expect(isConditionalReadPath('/tasks?origin=user&status=open')).toBe(true);
+    // Attachments are downloads, not lists.
+    expect(isConditionalReadPath('/tasks/t1/attachments/abc')).toBe(false);
   });
 });

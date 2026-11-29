@@ -22,17 +22,8 @@ import {
 } from '../lib/verityConversation';
 import { subscribeVerityShortcut } from '../lib/voiceShortcut';
 import { MarkdownText } from './chat/MarkdownText';
-import {
-  Button,
-  CaptureField,
-  Card,
-  CardHead,
-  Sheet,
-  SheetHeaderButton,
-  StatusDot,
-  StatusTag,
-  Text,
-} from './ui';
+import { Composer } from './composer/Composer';
+import { Button, Card, CardHead, Sheet, SheetHeaderButton, StatusDot, StatusTag, Text } from './ui';
 import { HandoffCard, VerityApprovalCard } from './verity/HandoffCard';
 import { VerityMark } from './VerityMark';
 
@@ -214,20 +205,25 @@ export function VerityPanel({
         onClose();
       }}
       footer={
-        // The same field as "Tell Verity" on Home; listening shows here, once.
-        <CaptureField
+        // The session chat's composer, without the engine chip: Verity chooses her
+        // engine herself. Listening shows here, once. The plus stays disabled until
+        // the panel can send images.
+        <Composer
+          flush
           value={text}
           onChangeText={(value) => {
             voice.onComposerEdit(value);
             setText(value);
           }}
           placeholder={voice.state === 'recording' ? 'Listening…' : 'Ask or tell Verity anything'}
-          listening={voice.state === 'recording'}
+          voiceState={voice.state}
           onMic={voice.toggle}
           onSend={() => void send()}
-          sendDisabled={!text.trim() || sending}
+          canSend={text.trim().length > 0 && !sending}
+          sending={sending}
           autoFocus={mode === 'text'}
           accessibilityLabel="Message to Verity"
+          sendAccessibilityLabel="Send to Verity"
         />
       }
     >

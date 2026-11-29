@@ -2,8 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { sql, type Kysely } from 'kysely';
 import type { SecretCipher } from './crypto.js';
 import type { Database } from './schema.js';
+import { NetworkShareMemberAccessStore } from './network-share-member-access.js';
 
 export type NetworkShareAccessMode = 'read-only' | 'read-write';
+/** A folder's own level, which owners and administrators hold; none closes it to them. */
+export type NetworkShareFolderAccess = 'none' | NetworkShareAccessMode;
 
 export interface NetworkShareConnectionRecord {
   id: string;
@@ -34,7 +37,8 @@ export interface ProjectNetworkShareFolderRecord {
   connectionLabel: string;
   path: string;
   name: string;
-  accessMode: NetworkShareAccessMode;
+  /** The level of the project's owners and administrators; team members have their own. */
+  accessMode: NetworkShareFolderAccess;
   revision: string;
   /** The connection now points to another server or share; the grant no longer applies. */
   stale: boolean;
@@ -99,10 +103,15 @@ export function networkSharePathWithin(folder: string, path: string): boolean {
  * are encrypted at rest and decrypted only by {@link credentials}.
  */
 export class NetworkShareStore {
+  /** Team members' own levels in project folders. */
+  readonly members: NetworkShareMemberAccessStore;
+
   constructor(
     private readonly getDb: () => Kysely<Database>,
     private readonly getCipher: () => SecretCipher,
-  ) {}
+  ) {
+    this.members = new NetworkShareMemberAccessStore(getDb);
+  }
 
   private get db(): Kysely<Database> {
     return this.getDb();
@@ -307,7 +316,9 @@ export class NetworkShareStore {
     connectionId: string;
     path: string;
     name: string;
-    accessMode?: NetworkShareAccessMode | undefined;
+    accessMode?: NetworkShareFolderAccess | undefined;
+    /** Team members' levels, set with the grant; members not named keep theirs, or have none. */
+    memberAccess?: readonly { userId: string; accessMode: NetworkShareFolderAccess }[] | undefined;
     /** The target the folder was verified on; a different current target refuses the grant. */
     targetRevision?: string;
   }): Promise<string | undefined> {
@@ -350,6 +361,18 @@ export class NetworkShareStore {
           })
           .where('id', '=', existing.id)
           .execute();
+        // Members' and invitations' levels were for the earlier target too; none carries over.
+        if (existing.connection_target_revision !== connection.target_revision) {
+          await tx
+            .deleteFrom('project_network_share_member_access')
+            .where('folder_id', '=', existing.id)
+            .execute();
+          await tx
+            .deleteFrom('project_invitation_network_share_access')
+            .where('folder_id', '=', existing.id)
+            .execute();
+        }
+        await this.members.write(tx, input.projectId, existing.id, input.memberAccess ?? []);
         return existing.id;
       }
       const id = randomUUID();
@@ -366,6 +389,7 @@ export class NetworkShareStore {
           revision: randomUUID(),
         })
         .execute();
+      await this.members.write(tx, input.projectId, id, input.memberAccess ?? []);
       return id;
     });
   }
@@ -373,7 +397,7 @@ export class NetworkShareStore {
   async setFolderAccess(
     projectId: string,
     id: string,
-    accessMode: NetworkShareAccessMode,
+    accessMode: NetworkShareFolderAccess,
   ): Promise<boolean> {
     const result = await this.db
       .updateTable('project_network_share_folders')
@@ -437,7 +461,7 @@ function folderRecord(row: {
   connection_label: string;
   path: string;
   name: string;
-  access_mode: NetworkShareAccessMode;
+  access_mode: NetworkShareFolderAccess;
   revision: string;
   connection_target_revision: string;
   target_revision: string;

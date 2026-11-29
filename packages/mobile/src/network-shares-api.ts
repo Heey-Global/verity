@@ -17,8 +17,17 @@ export const networkShareConnectionSchema = z.object({
 });
 export type NetworkShareConnection = z.infer<typeof networkShareConnectionSchema>;
 
-const networkShareAccessModeSchema = z.enum(['read-only', 'read-write']);
+const networkShareAccessModeSchema = z.enum(['none', 'read-only', 'read-write']);
+/** A level in a folder: "No access", "Read only" or "Read & write". */
 export type NetworkShareAccessMode = z.infer<typeof networkShareAccessModeSchema>;
+
+/** A team member's own level in a folder. */
+const networkShareMemberAccessSchema = z.object({
+  userId: z.string(),
+  displayName: z.string().nullable(),
+  accessMode: networkShareAccessModeSchema,
+});
+export type NetworkShareMemberAccess = z.infer<typeof networkShareMemberAccessSchema>;
 
 export const projectNetworkShareFolderSchema = z.object({
   id: z.string(),
@@ -27,11 +36,32 @@ export const projectNetworkShareFolderSchema = z.object({
   /** The folder inside the share, `/`-separated; '' is the shared folder itself. */
   path: z.string(),
   name: z.string(),
+  /** The level of the project's owners and administrators. */
   accessMode: networkShareAccessModeSchema,
   /** The connection now points elsewhere; the folder must be granted again. */
   stale: z.boolean(),
+  /** What the viewer's own agents may do here; absent from servers that predate member levels. */
+  viewerAccess: networkShareAccessModeSchema.optional(),
+  /**
+   * Team members who may work with agents, each with their own level. People
+   * who manage the project see everyone, others only themselves; a server
+   * that predates member levels sends none.
+   */
+  members: z.array(networkShareMemberAccessSchema).default([]),
 });
 export type ProjectNetworkShareFolder = z.infer<typeof projectNetworkShareFolderSchema>;
+
+/** A team member who can be given a level in the project's folders. */
+const networkShareTeamMemberSchema = z.object({
+  userId: z.string(),
+  displayName: z.string().nullable(),
+});
+export type NetworkShareTeamMember = z.infer<typeof networkShareTeamMemberSchema>;
+
+const projectFolderAccessSchema = z.object({
+  folders: z.array(projectNetworkShareFolderSchema),
+  members: z.array(networkShareTeamMemberSchema).default([]),
+});
 
 const networkShareFolderListingSchema = z.object({
   path: z.string(),
@@ -103,24 +133,40 @@ export function networkSharesClient(request: Request) {
     },
     listProjectFolders: async (projectId: string): Promise<ProjectNetworkShareFolder[]> => {
       const res = await request(folders(projectId), { method: 'GET' });
-      return z.object({ folders: z.array(projectNetworkShareFolderSchema) }).parse(await res.json())
-        .folders;
+      return projectFolderAccessSchema.parse(await res.json()).folders;
+    },
+    /** The folders and the team members who can be given a level in them. */
+    projectFolderAccess: async (
+      projectId: string,
+    ): Promise<{ folders: ProjectNetworkShareFolder[]; members: NetworkShareTeamMember[] }> => {
+      const res = await request(folders(projectId), { method: 'GET' });
+      return projectFolderAccessSchema.parse(await res.json());
     },
     grantProjectFolder: async (
       projectId: string,
-      input: { connectionId: string; path: string; accessMode: NetworkShareAccessMode },
+      input: {
+        connectionId: string;
+        path: string;
+        accessMode: NetworkShareAccessMode;
+        /** Team members' levels; members not named start without access. */
+        members?: { userId: string; accessMode: NetworkShareAccessMode }[];
+      },
     ): Promise<ProjectNetworkShareFolder> => {
       const res = await request(folders(projectId), json('POST', input));
       return projectNetworkShareFolderSchema.parse(await res.json());
     },
+    /** Changes the owners' level, team members' levels, or both; members not named keep theirs. */
     setProjectFolderAccess: async (
       projectId: string,
       folderId: string,
-      accessMode: NetworkShareAccessMode,
+      patch: {
+        accessMode?: NetworkShareAccessMode;
+        members?: { userId: string; accessMode: NetworkShareAccessMode }[];
+      },
     ): Promise<ProjectNetworkShareFolder> => {
       const res = await request(
         `${folders(projectId)}/${encodeURIComponent(folderId)}`,
-        json('PATCH', { accessMode }),
+        json('PATCH', patch),
       );
       return projectNetworkShareFolderSchema.parse(await res.json());
     },

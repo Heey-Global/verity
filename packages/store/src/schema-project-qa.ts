@@ -65,7 +65,7 @@ interface QAIssuesTable {
   updated_at: Generated<Date>;
 }
 
-/** What QA did in a project, for the QA page (migration 0247). */
+/** What QA did in a project, for the QA page (migration 0248). */
 interface QAActivityTable {
   id: Generated<string>;
   project_id: string;
@@ -77,7 +77,7 @@ interface QAActivityTable {
   detail: string | null;
 }
 
-/** Repair supervision and per-project QA (migrations 0172 ff., 0234, 0247). */
+/** Repair supervision and per-project QA (migrations 0172 ff., 0234, 0248). */
 export interface ProjectQADatabase {
   project_roles: ProjectRolesTable;
   qa_activity: QAActivityTable;
