@@ -335,13 +335,18 @@ it('reads a branch once more after its pull request leaves the open listing', as
     ],
     listSessionRepositoryWorkspaces: async () => [],
   } as unknown as EventStore;
-  const branches = { sessionBranches: async () => ['feat/a'] } as unknown as GitBranchService;
+  const branches = {
+    sessionBranches: async () => ['feat/a'],
+    worktreeRevisions: async () => new Set(['local-commit']),
+  } as unknown as GitBranchService;
+  let headSha = 'other-session-commit';
   let phase: PullRequestStatus['phase'] = 'open';
   const status = vi.fn<ProjectPullRequestBackend['status']>(async () => ({
     number: 5,
     url: 'https://github.com/team/site/pull/5',
     title: 'Update',
     phase,
+    headSha: phase === 'open' ? headSha : 'local-commit',
     pipeline: 'success',
     mergeable: phase === 'open' ? true : null,
     checks: { completed: 1, total: 1, successful: 1, failed: 0, pending: 0 },
@@ -364,7 +369,12 @@ it('reads a branch once more after its pull request leaves the open listing', as
   const sweep = () =>
     resolve(session, undefined, undefined, undefined, undefined, { background: true });
 
-  expect((await sweep())?.map((row) => row.status.phase)).toEqual(['open']);
+  expect(sessionPullRequestBarStatuses((await sweep()) ?? [])).toEqual([]);
+  expect(observations.size).toBe(0);
+  headSha = 'local-commit';
+  expect(sessionPullRequestBarStatuses((await sweep()) ?? []).map((row) => row.phase)).toEqual([
+    'open',
+  ]);
   phase = 'merged';
   listed = new Set();
   expect((await sweep())?.map((row) => row.status.phase)).toEqual(['merged']);

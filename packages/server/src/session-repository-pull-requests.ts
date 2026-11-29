@@ -225,21 +225,28 @@ export function createSessionRepositoryPullRequests(
                 : [],
             );
             if (repositoryId === undefined && !signal.aborted) {
-              const newlyOpened = [...statuses.values()]
-                .filter(
-                  ({ status, head }) =>
-                    head !== undefined &&
-                    status.phase === 'open' &&
-                    !recorded.has(status.number) &&
-                    !observedOpen.has(status.url),
-                )
-                .map(({ status }) => status.url);
-              if (newlyOpened.length > 0)
-                await eventStore.sessionPullRequests.recordOpenObservations(
-                  session.sessionId,
-                  repository.id,
-                  newlyOpened,
-                );
+              const candidates = [...statuses.values()].filter(
+                ({ status }) =>
+                  status.phase === 'open' &&
+                  status.headSha &&
+                  !recorded.has(status.number) &&
+                  !observedOpen.has(status.url),
+              );
+              if (candidates.length > 0) {
+                const branches = await (branchService ??= branchesForSession(session));
+                const revisions = await branches?.worktreeRevisions?.(worktree);
+                const newlyOpened = candidates
+                  .filter(({ status }) => revisions?.has(status.headSha!))
+                  .map(({ status }) => status.url);
+                if (newlyOpened.length > 0) {
+                  await eventStore.sessionPullRequests.recordOpenObservations(
+                    session.sessionId,
+                    repository.id,
+                    newlyOpened,
+                  );
+                  for (const url of newlyOpened) observedOpen.add(url);
+                }
+              }
             }
             const rows: ResolvedPullRequest[] = [...statuses.values()].map(({ status, head }) => ({
               status: { ...status, repository: identity },
@@ -315,8 +322,6 @@ export function sessionPullRequestBarStatuses(
   rows: ResolvedPullRequest[],
 ): ResolvedPullRequest['status'][] {
   return rows
-    .filter(
-      ({ status, recorded, observedOpen }) => status.phase === 'open' || recorded || observedOpen,
-    )
+    .filter(({ recorded, observedOpen }) => recorded || observedOpen)
     .map(({ status }) => status);
 }
