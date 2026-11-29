@@ -32,11 +32,14 @@ function cachedPreview(key: string): string | undefined {
 // importing the review costs nothing.
 let watchingEndpoint = false;
 
+/** Called before a load starts, so an endpoint change during it is seen. */
+function watchEndpoint(): void {
+  if (watchingEndpoint) return;
+  watchingEndpoint = true;
+  subscribeVerityBaseUrl(clearMockupPreviewCache);
+}
+
 function rememberPreview(key: string, html: string): void {
-  if (!watchingEndpoint) {
-    watchingEndpoint = true;
-    subscribeVerityBaseUrl(clearMockupPreviewCache);
-  }
   if (html.length > PREVIEW_CACHE_LIMIT) return;
   const before = previews.get(key);
   if (before !== undefined) previewLength -= before.length;
@@ -70,6 +73,7 @@ export function useMockupPreviewDocument(sessionId: string, attachment: string) 
       setDocument({ sessionId, attachment, html: hit });
       return;
     }
+    watchEndpoint();
     const controller = new AbortController();
     const generation = previewGeneration;
     const client = createVerityClient();

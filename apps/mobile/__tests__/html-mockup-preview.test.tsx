@@ -25,6 +25,27 @@ jest.mock('react-native-webview', () => ({
   default: require('react-native').View,
 }));
 
+// Runs before any other test loads a preview, so the cache is not yet watching
+// the endpoint when this load starts.
+it('does not keep a first load that was still running when the endpoint changed', async () => {
+  let finish: (html: string) => void = () => undefined;
+  mockGetDocument.mockImplementationOnce(
+    () =>
+      new Promise<string>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const first = render(<HtmlMockupPreview sessionId="s0" attachment="first" name="First" />);
+  expect(mockEndpointListeners.length).toBeGreaterThan(0);
+  for (const listener of mockEndpointListeners) listener();
+  await act(async () => finish('<p>from the old server</p>'));
+  first.unmount();
+
+  render(<HtmlMockupPreview sessionId="s0" attachment="first" name="First" />);
+  expect(screen.getByText('Loading mockup…')).toBeOnTheScreen();
+  await screen.findByLabelText('First mockup');
+});
+
 it('loads the authorized preview into a local WebView without scripting or a bridge', async () => {
   const preview = render(
     <HtmlMockupPreview sessionId="embedded-session" attachment="saved-screen" name="Pricing" />,
@@ -108,11 +129,8 @@ describe('kept previews', () => {
           finish = resolve;
         }),
     );
+    // The very first load of the app, still running when the endpoint changes.
     const first = render(<HtmlMockupPreview sessionId="s1" attachment="late" name="Late" />);
-    // Subscribe the cache to endpoint changes, as any earlier load would have.
-    const warm = render(<HtmlMockupPreview sessionId="s1" attachment="warm" name="Warm" />);
-    await screen.findByLabelText('Warm mockup');
-    warm.unmount();
     for (const listener of mockEndpointListeners) listener();
     await act(async () => finish('<p>from the old server</p>'));
     first.unmount();
