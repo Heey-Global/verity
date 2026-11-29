@@ -327,11 +327,7 @@ export function createSessionDeletionManager(options: {
       try {
         await deletionDeadline(work, options.deadlineMs ?? 15_000);
         options.report(session.sessionId, 'request', 'completed', 0);
-        return {
-          sessionId: session.sessionId,
-          cleanup: 'pending' as const,
-          deletion: 'complete' as const,
-        };
+        return { sessionId: session.sessionId, cleanup: 'pending' as const };
       } catch (error) {
         options.report(
           session.sessionId,

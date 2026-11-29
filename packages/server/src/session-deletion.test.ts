@@ -146,11 +146,7 @@ describe('durable session deletion', () => {
 
   it('logically deletes with unconfirmed termination and retains physical cleanup ownership', async () => {
     const { options, records, manager } = setup();
-    expect(await manager.remove(session)).toEqual({
-      sessionId: 's',
-      cleanup: 'pending',
-      deletion: 'complete',
-    });
+    expect(await manager.remove(session)).toEqual({ sessionId: 's', cleanup: 'pending' });
     expect(options.store.deleteSession).toHaveBeenCalledOnce();
     expect(options.cleanup).toHaveBeenCalledWith(expect.objectContaining({ session }), false);
     expect(records.has('s')).toBe(true);

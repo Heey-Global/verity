@@ -570,7 +570,7 @@ describe('DELETE /sessions/:id', () => {
 
     const res = await app.inject({ method: 'DELETE', url: '/sessions/s1' });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ sessionId: 's1', cleanup: 'pending', deletion: 'complete' });
+    expect(res.json()).toEqual({ sessionId: 's1', cleanup: 'pending' });
     // Gone from the store, so gone from the list the overview renders.
     expect(await ctx.store.getSession('s1')).toBeUndefined();
     const list = await app.inject({ method: 'GET', url: '/sessions' });
@@ -773,7 +773,7 @@ describe('DELETE /sessions/:id', () => {
     try {
       const res = await a.inject({ method: 'DELETE', url: '/sessions/s1?force=true' });
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toEqual({ sessionId: 's1', cleanup: 'pending', deletion: 'complete' });
+      expect(res.json()).toEqual({ sessionId: 's1', cleanup: 'pending' });
       expect(runBackendHandoff).toHaveBeenCalledWith('s1', expect.any(Function));
       // The agent is reaped, not merely detached — and reaping happens BEFORE the
       // worktree is removed, so the process is never orphaned against a deleted cwd.
