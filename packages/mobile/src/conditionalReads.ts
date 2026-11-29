@@ -1,6 +1,6 @@
 /**
- * Conditional overview reads. The app re-reads `/sessions`, `/projects` and
- * `/projects/:id` after every live hint or invalidation, and most of those
+ * Conditional overview reads. The app re-reads `/sessions`, `/projects`,
+ * `/projects/:id` and the task lists after every live hint or invalidation, and most of those
  * reads return what the app already holds. The server tags these responses
  * with an ETag; this wrapper remembers the last response per URL and
  * credential, asks with `If-None-Match`, and turns a `304 Not Modified` back
@@ -11,7 +11,8 @@
  * path prefix, for servers reached below a base path.
  */
 
-const CONDITIONAL_PATH = /(?:^|\/)(?:sessions|projects(?:\/[^/?]+)?)(?:\?envelope=1)?$/u;
+const CONDITIONAL_PATH =
+  /(?:^|\/)(?:(?:sessions|projects(?:\/[^/?]+)?)(?:\?envelope=1)?|tasks(?:\?[^#]*)?)$/u;
 const MAX_ENTRIES = 16;
 
 interface Remembered {

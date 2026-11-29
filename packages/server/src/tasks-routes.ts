@@ -21,6 +21,7 @@ import {
 } from '@verity/store';
 
 import { attachmentDownloadHeaders } from './attachment-route.js';
+import { conditionalJsonRoute } from './conditional-json.js';
 
 /** Mirrors the legacy-administrator fallback the HTTP MCP connection routes use:
  *  deployments without the auth gate have one implicit user. */
@@ -288,7 +289,9 @@ export function registerTasksRoutes(app: FastifyInstance, deps: TasksRouteDeps):
     return attachmentDownloadHeaders(reply, blob.mediaType).send(blob.bytes);
   });
 
-  app.get('/tasks', async (request) => {
+  // Task details make this the largest list read; it is compressed and an
+  // unchanged list answers 304.
+  app.get('/tasks', conditionalJsonRoute, async (request) => {
     const query = listQuery.parse(request.query);
     const filter = {
       ownerUserId: ownerId(request),
