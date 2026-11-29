@@ -39,6 +39,38 @@ import { tint } from '../ui/tint';
 /** The most files one message carries, in a session turn and to Verity alike. */
 export const MAX_ATTACHMENTS_PER_TURN = 8;
 
+/** What the session chat hands its composer. The session owns the lock,
+ *  placeholder, engine chip, knowledge toggle and keyboard height, and needs
+ *  every feature that is optional here: leaving one out would silently hide
+ *  Stop, disable the plus or drop, end continuous dictation, or keep a sent
+ *  multi-line field from shrinking. */
+export type SessionComposerProps = Omit<
+  ComposerProps,
+  'disabled' | 'placeholder' | 'actionsLeading' | 'knowledge' | 'flush' | 'keyboardHeight'
+> &
+  Required<
+    Pick<
+      ComposerProps,
+      | 'inputRef'
+      | 'sendNonce'
+      | 'sending'
+      | 'compact'
+      | 'running'
+      | 'onStop'
+      | 'activityAnimating'
+      | 'voiceAutoMode'
+      | 'voiceCountdown'
+      | 'onMicLongPress'
+      | 'onPauseVoiceCountdown'
+      | 'attachments'
+      | 'attachingRecent'
+      | 'onRemoveAttachment'
+      | 'onAttach'
+      | 'onDropFiles'
+      | 'onDropRejected'
+    >
+  >;
+
 export interface ComposerProps {
   /** The text field, so a caller can focus it (a "Custom answer" chip, issue #97). */
   inputRef?: RefObject<TextInput | null>;
@@ -77,7 +109,8 @@ export interface ComposerProps {
   /** No outer margins, for a container that pads itself (a sheet footer). */
   flush?: boolean;
   /** Height of the on-screen keyboard, `null` when none is up; decides what Return
-   * does (see `shouldSubmitOnReturn`). Omitted, Return always inserts a newline. */
+   * does on native (see `shouldSubmitOnReturn`). Omitted, native Return inserts a
+   * newline. On web, Return sends and Shift+Return inserts a newline either way. */
   keyboardHeight?: number | null;
   /** Files picked or dropped for the next message, not yet sent. */
   attachments?: readonly AttachmentUpload[];

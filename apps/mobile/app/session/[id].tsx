@@ -256,6 +256,7 @@ import {
   AttachmentImage,
   Composer,
   FilePreview,
+  type SessionComposerProps,
   MAX_ATTACHMENTS_PER_TURN,
 } from '../../components/composer/Composer';
 import { WorkingDot } from '../../components/WorkingDot';
@@ -7281,11 +7282,9 @@ function InputBar({
   knowledgeEnabled,
   saveAttachmentsToKnowledge,
   onToggleSaveAttachmentsToKnowledge,
+  keyboardHeight,
   ...composer
-}: Omit<
-  ComponentProps<typeof Composer>,
-  'disabled' | 'placeholder' | 'actionsLeading' | 'knowledge' | 'flush'
-> & {
+}: SessionComposerProps & {
   hasPlan: boolean;
   planning: boolean;
   /** Session can't be resumed (worktree gone) — lock the input, no send/mic. */
@@ -7293,11 +7292,11 @@ function InputBar({
   voicePreparation?: string | null;
   /** Current engine/model label shown on the chip in the action row. */
   engineLabel: string;
-  /** An engine switch is in flight — the chip shows a spinner and is disabled. */
   engineBusy: boolean;
   /** Open the engine/model picker sheet. */
   onEnginePress: () => void;
   bottomInset: number;
+  keyboardHeight: number | null;
   horizontalInsets: { left: number; right: number };
   /** Reports the bar's rendered height so the scroll-to-bottom button can anchor
    * above it (it grows with multi-line text / attachment previews). */
@@ -7320,6 +7319,7 @@ function InputBar({
     >
       <Composer
         {...composer}
+        keyboardHeight={keyboardHeight}
         voiceState={voiceState}
         disabled={dead}
         placeholder={
@@ -7340,8 +7340,6 @@ function InputBar({
             ? { checked: saveAttachmentsToKnowledge, onToggle: onToggleSaveAttachmentsToKnowledge }
             : undefined
         }
-        // The engine/model chip sits with the composer instead of the nav bar,
-        // like the Claude app.
         actionsLeading={
           <EngineChip
             engine={engineLabel}
