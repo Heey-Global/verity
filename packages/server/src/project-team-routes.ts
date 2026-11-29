@@ -33,6 +33,10 @@ const inviteBody = z
           .strict(),
       )
       .max(500)
+      .refine(
+        (levels) => new Set(levels.map((level) => level.folderId)).size === levels.length,
+        'Name each folder once.',
+      )
       .optional(),
     /** The inviter's own name, as invited people see it (asked once). */
     inviterName: z.string().trim().min(1).max(80).optional(),

@@ -668,6 +668,7 @@ export class ProjectTeamStore {
               .where('a.invitation_id', '=', row.id)
               .where('f.project_id', '=', row.project_id),
           )
+          .onConflict((conflict) => conflict.columns(['folder_id', 'user_id']).doNothing())
           .execute();
       await tx
         .updateTable('project_invitations')

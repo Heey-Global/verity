@@ -94,6 +94,15 @@ describe('roles', () => {
     // Reading a project never reaches its network folders.
     expect(await members().role('p1', 'ben')).toBe('none');
     expect(await members().role('p1', 'stranger')).toBe('none');
+    // The creator holds the project even without a membership row of their own.
+    await ctx.db.deleteFrom('project_memberships').where('user_id', '=', ADMIN).execute();
+    await ctx.db.updateTable('users').set({ role: 'member' }).where('id', '=', ADMIN).execute();
+    expect(await members().role('p1', ADMIN)).toBe('owner');
+    await ctx.db
+      .updateTable('users')
+      .set({ role: 'administrator' })
+      .where('id', '=', ADMIN)
+      .execute();
     await ctx.db
       .updateTable('users')
       .set({ status: 'disabled' })
@@ -156,6 +165,16 @@ describe('levels', () => {
     }))!;
     expect((await shares().projectFolder('p1', folderId))!.accessMode).toBe('none');
     expect((await members().memberLevels('p1', 'anna')).get(folderId)).toBe('read-write');
+    const { invitation } = await new ProjectTeamStore(
+      () => ctx.db,
+      () => createSecretCipher('cd'.repeat(32)),
+    ).createInvitation({
+      projectId: 'p1',
+      inviterUserId: ADMIN,
+      inviteeName: 'Jordan',
+      canExecute: true,
+      networkShareAccess: [{ folderId, accessMode: 'read-write' }],
+    });
     await shares().updateConnection(connectionId, { host: 'other.lan' });
     await shares().grantFolder({
       projectId: 'p1',
@@ -164,6 +183,14 @@ describe('levels', () => {
       name: 'Briefs',
     });
     expect(await members().memberLevels('p1', 'anna')).toEqual(new Map());
+    // A pending invitation must not give a level on a share its inviter never chose.
+    expect(
+      await ctx.db
+        .selectFrom('project_invitation_network_share_access')
+        .where('invitation_id', '=', invitation.id)
+        .selectAll()
+        .execute(),
+    ).toEqual([]);
   });
 
   it('goes with the membership, the right to edit and the folder', async () => {
@@ -189,6 +216,18 @@ describe('levels', () => {
       .where('user_id', '=', 'ben')
       .execute();
     expect((await members().levels('p1')).map((level) => level.userId)).toEqual(['cleo']);
+    // Managing takes the owners' level; becoming a plain member again starts from none.
+    await ctx.db
+      .updateTable('project_memberships')
+      .set({ can_manage: true, can_code: true })
+      .where('user_id', '=', 'cleo')
+      .execute();
+    await ctx.db
+      .updateTable('project_memberships')
+      .set({ can_manage: false })
+      .where('user_id', '=', 'cleo')
+      .execute();
+    expect(await members().memberLevels('p1', 'cleo')).toEqual(new Map());
     await shares().removeFolder('p1', folderId);
     expect(await members().levels('p1')).toEqual([]);
   });

@@ -534,14 +534,16 @@ export function installNetworkShares(app: FastifyInstance, ctx: NetworkShareRout
       return reply.code(400).send({ error: 'invalid folder access' });
     const { id: projectId, folderId } = params.data;
     try {
-      if (
-        body.data.accessMode !== undefined &&
-        !(await shares.setFolderAccess(projectId, folderId, body.data.accessMode))
-      )
-        return reply.code(404).send({ error: 'folder not found' });
+      // Members first: they are the part that can be refused, and a refused
+      // change must leave the owners' level as it was.
       if (
         body.data.members !== undefined &&
         !(await shares.members.setLevels(projectId, folderId, body.data.members))
+      )
+        return reply.code(404).send({ error: 'folder not found' });
+      if (
+        body.data.accessMode !== undefined &&
+        !(await shares.setFolderAccess(projectId, folderId, body.data.accessMode))
       )
         return reply.code(404).send({ error: 'folder not found' });
     } catch (error) {

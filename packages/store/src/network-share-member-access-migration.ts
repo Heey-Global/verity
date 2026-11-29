@@ -32,12 +32,13 @@ export const networkShareMemberAccessMigration: Migration = {
     )`.execute(db);
     await sql`create index project_network_share_member_access_member
       on project_network_share_member_access(project_id, user_id)`.execute(db);
-    // A member who loses Edit loses their folder levels with it; giving Edit
-    // back later starts from no access instead of reviving old levels. A
+    // A member who loses Edit, or starts managing and so takes the owners'
+    // level, loses their own folder levels; becoming a plain member with Edit
+    // again later starts from no access instead of reviving old levels. A
     // trigger, so a server that predates member levels clears them too.
     await sql`create function clear_network_share_member_access() returns trigger as $$
       begin
-        if not new.can_execute then
+        if not new.can_execute or new.can_manage then
           delete from project_network_share_member_access
             where project_id = new.project_id and user_id = new.user_id;
         end if;
@@ -45,7 +46,7 @@ export const networkShareMemberAccessMigration: Migration = {
       end;
       $$ language plpgsql`.execute(db);
     await sql`create trigger project_memberships_network_share_access
-      after update of can_execute on project_memberships
+      after update of can_execute, can_manage on project_memberships
       for each row execute function clear_network_share_member_access()`.execute(db);
     await sql`create table project_invitation_network_share_access (
       invitation_id text not null references project_invitations(id) on delete cascade,

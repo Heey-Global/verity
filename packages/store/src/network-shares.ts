@@ -361,12 +361,17 @@ export class NetworkShareStore {
           })
           .where('id', '=', existing.id)
           .execute();
-        // Members' levels were for the earlier target too; none carries over.
-        if (existing.connection_target_revision !== connection.target_revision)
+        // Members' and invitations' levels were for the earlier target too; none carries over.
+        if (existing.connection_target_revision !== connection.target_revision) {
           await tx
             .deleteFrom('project_network_share_member_access')
             .where('folder_id', '=', existing.id)
             .execute();
+          await tx
+            .deleteFrom('project_invitation_network_share_access')
+            .where('folder_id', '=', existing.id)
+            .execute();
+        }
         await this.members.write(tx, input.projectId, existing.id, input.memberAccess ?? []);
         return existing.id;
       }

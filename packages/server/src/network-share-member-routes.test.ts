@@ -121,7 +121,7 @@ describe('member levels through the folder routes', () => {
   it('changes members’ levels without touching the others', async () => {
     const id = (
       await call(ADMIN, 'POST', folders, { connectionId, path: 'Projects/Briefs' })
-    ).json().id;
+    ).json<{ id: string }>().id;
     await call(ADMIN, 'PATCH', `${folders}/${id}`, {
       members: [{ userId: 'anna', accessMode: 'read-only' }],
     });
@@ -141,7 +141,7 @@ describe('member levels through the folder routes', () => {
   it('refuses levels for people who are not team members, and empty changes', async () => {
     const id = (
       await call(ADMIN, 'POST', folders, { connectionId, path: 'Projects/Briefs' })
-    ).json().id;
+    ).json<{ id: string }>().id;
     for (const userId of ['cleo', ADMIN, 'stranger']) {
       const refused = await call(ADMIN, 'PATCH', `${folders}/${id}`, {
         members: [{ userId, accessMode: 'read-only' }],
@@ -149,6 +149,13 @@ describe('member levels through the folder routes', () => {
       expect(refused.statusCode).toBe(400);
     }
     expect((await call(ADMIN, 'PATCH', `${folders}/${id}`, {})).statusCode).toBe(400);
+    // A refused change leaves the owners' level as it was.
+    const mixed = await call(ADMIN, 'PATCH', `${folders}/${id}`, {
+      accessMode: 'read-write',
+      members: [{ userId: 'cleo', accessMode: 'read-only' }],
+    });
+    expect(mixed.statusCode).toBe(400);
+    expect((await store.networkShares.projectFolder('p1', id))!.accessMode).toBe('read-only');
     const twice = await call(ADMIN, 'PATCH', `${folders}/${id}`, {
       members: [
         { userId: 'anna', accessMode: 'read-only' },

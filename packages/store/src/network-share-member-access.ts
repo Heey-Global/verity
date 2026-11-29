@@ -86,14 +86,25 @@ export class NetworkShareMemberAccessStore {
       .leftJoin('project_memberships as m', (join) =>
         join.onRef('m.user_id', '=', 'u.id').on('m.project_id', '=', projectId),
       )
-      .leftJoin('projects as p', 'p.id', 'm.project_id')
-      .select(['u.role', 'u.status', 'm.can_execute', 'm.can_manage', 'p.created_by_user_id'])
+      .select([
+        'u.role',
+        'u.status',
+        'm.can_execute',
+        'm.can_manage',
+        (eb) =>
+          eb
+            .selectFrom('projects')
+            .select('created_by_user_id')
+            .where('id', '=', projectId)
+            .as('created_by_user_id'),
+      ])
       .where('u.id', '=', userId)
       .executeTakeFirst();
     if (row === undefined || row.status !== 'active') return 'none';
-    if (row.role === 'administrator') return 'owner';
+    // The creator always holds the project, whatever their membership row says.
+    if (row.role === 'administrator' || row.created_by_user_id === userId) return 'owner';
     if (row.can_execute !== true) return 'none';
-    if (row.can_manage === true || row.created_by_user_id === userId) return 'owner';
+    if (row.can_manage === true) return 'owner';
     return 'member';
   }
 
