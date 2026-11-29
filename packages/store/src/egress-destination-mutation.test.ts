@@ -173,6 +173,17 @@ it('reuses the outer transaction across stores sharing a root and isolates a sep
         });
         expect(await ctx.store.readEgressDestinationUrls()).toContain(outerUrl);
 
+        const separateRollback = new Error('rollback separate transaction');
+        await expect(
+          separate.store.withEgressDestinationTransaction(async () => {
+            await separate.store.updateVeritySettings({ opencodeBaseUrl: separateUrl });
+            expect(await separate.store.readEgressDestinationUrls()).toContain(separateUrl);
+            throw separateRollback;
+          }),
+        ).rejects.toBe(separateRollback);
+        expect(await separate.store.readEgressDestinationUrls()).not.toContain(separateUrl);
+        expect(await ctx.store.readEgressDestinationUrls()).toContain(outerUrl);
+
         await separate.store.withEgressDestinationTransaction(async () => {
           expect(await separate.store.readEgressDestinationUrls()).not.toContain(outerUrl);
           await separate.store.updateVeritySettings({ opencodeBaseUrl: separateUrl });
