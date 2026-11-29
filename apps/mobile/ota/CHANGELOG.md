@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.97.5](https://github.com/Heey-Global/verity/compare/mobile-v1.97.4...mobile-v1.97.5) (2026-11-29)
+
+
+### Features
+
+* **qa:** show what QA does in plain words, open its chat anytime, and keep QA beside the project on wide screens ([#3084](https://github.com/Heey-Global/verity/issues/3084)) ([59badf8](https://github.com/Heey-Global/verity/commit/59badf897afafa3b9ef971ec16c1b98c380ba487))
+
+
+### Bug Fixes
+
+* **storage:** let automatic reclamation free regenerable data under low disk ([#3095](https://github.com/Heey-Global/verity/issues/3095)) ([09b2165](https://github.com/Heey-Global/verity/commit/09b2165bec93eeac4f8d3f7ceff4c02e63827f28))
+
+
+### Performance Improvements
+
+* make session deletion fast and report admitted deletions as accepted ([#3099](https://github.com/Heey-Global/verity/issues/3099)) ([ebde5da](https://github.com/Heey-Global/verity/commit/ebde5da3842c644cc79a4f338219d2a1b83a8a42))
+
 ## [1.97.4](https://github.com/Heey-Global/verity/compare/mobile-v1.97.3...mobile-v1.97.4) (2026-11-29)
 
 
