@@ -17,6 +17,7 @@ type ResolvedPullRequest = {
   };
   head: string | undefined;
   recorded: boolean;
+  observedOpen: boolean;
   defaultBranch: string | null;
   worktree: string;
   project: ProjectRecord;
@@ -114,6 +115,11 @@ export function createSessionRepositoryPullRequests(
               : (repository.defaultBranch ?? 'main');
             const readStatus = (head: string, number?: number) =>
               projectPullRequests.status(target, head, number, { background });
+            const observedOpen = new Set(
+              (previous.get(key) ?? [])
+                .filter((row) => row.observedOpen)
+                .map((row) => row.status.number),
+            );
             const statuses = new Map<number, { status: PullRequestStatus; head?: string }>();
             const failed = new Set<number>();
             let discoveryFailed = false;
@@ -219,6 +225,7 @@ export function createSessionRepositoryPullRequests(
               status: { ...status, repository: identity },
               head,
               recorded: recorded.has(status.number),
+              observedOpen: status.phase === 'open' || observedOpen.has(status.number),
               defaultBranch: base,
               worktree,
               project: target,
@@ -280,4 +287,21 @@ export function createSessionRepositoryPullRequests(
       clearTimeout(timer);
     }
   };
+}
+
+// A branch name can be reused. A completed PR discovered only by branch
+// name is not enough to display it in the session's PR bar.
+export function sessionPullRequestBarStatuses(
+  rows: ResolvedPullRequest[],
+  legacy?: PullRequestStatus | null,
+): ResolvedPullRequest['status'][] {
+  return rows
+    .filter(
+      ({ status, recorded, observedOpen }) =>
+        status.phase === 'open' ||
+        recorded ||
+        observedOpen ||
+        (status.repository.isDefault && status.number === legacy?.number),
+    )
+    .map(({ status }) => status);
 }

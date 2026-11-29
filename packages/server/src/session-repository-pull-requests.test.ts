@@ -5,7 +5,10 @@ import type { GitBranchService } from './branches.js';
 import type { PullRequestStatus } from './forge-provider.js';
 import type { ProjectPullRequestBackend } from './project-pull-requests.js';
 import { registerSessionMergeRoutes } from './session-merge-routes.js';
-import { createSessionRepositoryPullRequests } from './session-repository-pull-requests.js';
+import {
+  createSessionRepositoryPullRequests,
+  sessionPullRequestBarStatuses,
+} from './session-repository-pull-requests.js';
 
 it('resolves historical and module PRs, and merges an equal-number PR only in the selected repository', async () => {
   const sha = 'a'.repeat(40);
@@ -349,7 +352,9 @@ it('reads a branch once more after its pull request leaves the open listing', as
   listed = new Set();
   expect((await sweep())?.map((row) => row.status.phase)).toEqual(['merged']);
   status.mockClear();
-  expect((await sweep())?.map((row) => row.status.phase)).toEqual(['merged']);
+  expect(sessionPullRequestBarStatuses((await sweep()) ?? []).map((row) => row.phase)).toEqual([
+    'merged',
+  ]);
   expect(status).not.toHaveBeenCalled();
 });
 
@@ -400,6 +405,7 @@ it('reads every branch on its first background read of a repository', async () =
     background: true,
   });
   expect(rows?.map((row) => row.status.phase)).toEqual(['merged']);
+  expect(sessionPullRequestBarStatuses(rows ?? [])).toEqual([]);
 });
 
 // A branch whose read failed leaves no row, and so no sign it ever had a pull

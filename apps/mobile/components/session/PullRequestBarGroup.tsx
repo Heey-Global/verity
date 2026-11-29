@@ -292,11 +292,13 @@ function PullRequestBar({
             </Text>
           ) : null}
         </SessionBarContent>
+        {onDismiss ? (
+          <CodeHostIcon provider={provider} size={16} color={theme.colors.textMuted} />
+        ) : null}
       </SessionBarTarget>
       {onDismiss ? (
         <Pressable
           style={({ pressed }) => [
-            styles.prMergeButton,
             styles.prDismissButton,
             pressed ? styles.prDismissButtonPressed : null,
           ]}
@@ -308,8 +310,7 @@ function PullRequestBar({
           accessibilityRole="button"
           accessibilityLabel={`Hide pull request ${prNumber} status`}
         >
-          <CodeHostIcon provider={provider} size={16} color={theme.colors.textMuted} />
-          <Text style={styles.prDismissText}>×</Text>
+          <Icon name="x" size={18} color={theme.colors.textFaint} />
         </Pressable>
       ) : (
         <Pressable
@@ -409,17 +410,13 @@ const styles = StyleSheet.create((theme) => ({
     fontFamily: theme.fonts.bold,
   },
   prDismissButton: {
-    backgroundColor: 'transparent',
-    alignItems: 'center',
+    width: 44,
+    minHeight: 44,
+    paddingRight: theme.spacing.sm,
+    alignItems: 'flex-end',
     justifyContent: 'center',
   },
   prDismissButtonPressed: {
     opacity: 0.55,
-  },
-  prDismissText: {
-    color: theme.colors.textFaint,
-    fontSize: theme.typography.title.fontSize,
-    lineHeight: 24 * theme.fontScale,
-    fontFamily: theme.fonts.regular,
   },
 }));

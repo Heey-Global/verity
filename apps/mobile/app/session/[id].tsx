@@ -1102,7 +1102,7 @@ export const SessionChat = memo(function SessionChat({
     [sessionId, ...(pr.repository ? [pr.repository.id] : []), pr.number, pr.phase].join(':');
   const visiblePullRequests = branches.pullRequests.filter((pr) =>
     shouldShowPullRequest(
-      pr.phase,
+      pr,
       pullRequestBarReady,
       dismissedPullRequests.store.has(pullRequestKey(pr)) ||
         (pr.repository?.isDefault === true &&
