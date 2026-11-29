@@ -4,6 +4,7 @@ import type { createEmbeddedGitHub } from './embedded-github.js';
 import { ForgejoTransport } from './forgejo-transport.js';
 import type { ForgeDiscoveryPage, PullRequestStatus } from './forge-provider.js';
 import { projectForgeProvider } from './project-forge-provider.js';
+import { withGitHubReader } from './github-rate-budget.js';
 import { createProjectForgeStatusReader } from './project-forge-status.js';
 import type { ProjectPullRequestBackend } from './project-pull-requests.js';
 
@@ -74,52 +75,62 @@ export function createEmbeddedRepositoryPullRequests(
       else openBranchReads.delete(key);
     }
   };
-  const projectPullRequests: ProjectPullRequestBackend = {
-    list: async (project) => {
-      const provider = await projectForgeProvider(eventStore, githubForge, project);
-      if (!provider?.discover) throw new Error('Pull request listing unsupported');
-      const pulls = new Map<number, ForgeDiscoveryPage['pulls'][number]>();
-      // Three pages cover any open list a person scans on a phone; the host's
-      // pages are newest first, so a cut drops the oldest pull requests.
-      for (let page = 1; page <= 3; page += 1) {
-        const result = await provider.discover(project, page);
-        if (result.errors?.some((error) => error.step === 'pulls'))
-          throw new Error('Pull requests unavailable');
-        for (const pull of result.pulls) pulls.set(pull.number, pull);
-        if (result.pulls.length < 30) break;
+  const listPullRequests = async (project: ProjectRecord) => {
+    const provider = await projectForgeProvider(eventStore, githubForge, project);
+    if (!provider?.discover) throw new Error('Pull request listing unsupported');
+    const pulls = new Map<number, ForgeDiscoveryPage['pulls'][number]>();
+    // Three pages cover any open list a person scans on a phone; the host's
+    // pages are newest first, so a cut drops the oldest pull requests.
+    for (let page = 1; page <= 3; page += 1) {
+      const result = await provider.discover(project, page);
+      if (result.errors?.some((error) => error.step === 'pulls'))
+        throw new Error('Pull requests unavailable');
+      for (const pull of result.pulls) pulls.set(pull.number, pull);
+      if (result.pulls.length < 30) break;
+    }
+    const remember = await isDefaultRepository(project);
+    const deadline = Date.now() + 12_000;
+    const rows = [...pulls.values()];
+    const statuses = new Array<PullRequestStatus | null>(rows.length).fill(null);
+    let next = 0;
+    // Statuses are read a few at a time against one budget: a cold cache over
+    // many pull requests leaves the slow ones without status instead of
+    // turning the whole repository unavailable.
+    const worker = async () => {
+      while (next < rows.length && Date.now() < deadline) {
+        const index = next++;
+        const pull = rows[index]!;
+        if (pull.fork) continue;
+        let timer: NodeJS.Timeout | undefined;
+        const status = await Promise.race([
+          readProjectStatus(project, pull.branch, remember, pull.number).catch(() => null),
+          new Promise<null>((resolve) => {
+            timer = setTimeout(() => resolve(null), Math.max(0, deadline - Date.now()));
+          }),
+        ]).finally(() => clearTimeout(timer));
+        statuses[index] =
+          status && status.number === pull.number && status.phase === 'open' ? status : null;
       }
-      const remember = await isDefaultRepository(project);
-      const deadline = Date.now() + 12_000;
-      const rows = [...pulls.values()];
-      const statuses = new Array<PullRequestStatus | null>(rows.length).fill(null);
-      let next = 0;
-      // Statuses are read a few at a time against one budget: a cold cache over
-      // many pull requests leaves the slow ones without status instead of
-      // turning the whole repository unavailable.
-      const worker = async () => {
-        while (next < rows.length && Date.now() < deadline) {
-          const index = next++;
-          const pull = rows[index]!;
-          if (pull.fork) continue;
-          let timer: NodeJS.Timeout | undefined;
-          const status = await Promise.race([
-            readProjectStatus(project, pull.branch, remember, pull.number).catch(() => null),
-            new Promise<null>((resolve) => {
-              timer = setTimeout(() => resolve(null), Math.max(0, deadline - Date.now()));
-            }),
-          ]).finally(() => clearTimeout(timer));
-          statuses[index] =
-            status && status.number === pull.number && status.phase === 'open' ? status : null;
-        }
-      };
-      await Promise.all(Array.from({ length: Math.min(6, rows.length) }, worker));
-      return {
-        webUrl: provider.cloneUrl(project).replace(/\.git$/u, ''),
-        pulls: rows.map((pull, index) => ({ ...pull, status: statuses[index] ?? null })),
-      };
-    },
+    };
+    await Promise.all(Array.from({ length: Math.min(6, rows.length) }, worker));
+    return {
+      webUrl: provider.cloneUrl(project).replace(/\.git$/u, ''),
+      pulls: rows.map((pull, index) => ({ ...pull, status: statuses[index] ?? null })),
+    };
+  };
+  const projectPullRequests: ProjectPullRequestBackend = {
+    list: (project) => withGitHubReader('project-pulls', () => listPullRequests(project)),
     status: async (project, branch, number, options) =>
-      readProjectStatus(project, branch, await isDefaultRepository(project), number, true, options),
+      withGitHubReader(options?.background === true ? 'session-sweep' : 'viewer', async () =>
+        readProjectStatus(
+          project,
+          branch,
+          await isDefaultRepository(project),
+          number,
+          true,
+          options,
+        ),
+      ),
     defaultBranch: async (project) => {
       const key = JSON.stringify([
         project.id,
@@ -232,105 +243,114 @@ export function createEmbeddedRepositoryAnalysisBindings(ctx: {
       const provider = await projectForgeProvider(eventStore, githubForge, project);
       return (await provider?.repositoryOperations(project).findPullRequest({ number })) ?? null;
     },
-    qaAnalysisRead: async (project, request, authorize) => {
-      if (project.kind === 'forgejo') {
-        await authorize();
-        const provider = await projectForgeProvider(eventStore, githubForge, project);
-        if (request.action === 'pulls' && provider?.discover) {
-          const page = await provider.discover(project, request.page);
+    qaAnalysisRead: (project, request, authorize) =>
+      withGitHubReader('qa-analysis', async () => {
+        if (project.kind === 'forgejo') {
           await authorize();
-          return {
-            data: page.pulls,
-            nextPage: page.nextPage,
-            checkedAt: new Date().toISOString(),
-            untrusted: true,
-          };
-        }
-        if (request.action === 'pull_status' && provider) {
-          const pull = await provider
-            .repositoryOperations(project)
-            .findPullRequest({ number: request.number });
-          await authorize();
-          const status = pull ? await readProjectStatus(project, pull.head) : null;
-          await authorize();
-          return {
-            data: status?.number === request.number ? status : null,
-            checkedAt: new Date().toISOString(),
-            untrusted: true,
-          };
-        }
-        return {
-          available: false,
-          reason:
-            'This Forgejo integration supports PR reads, not historical Actions/release analysis',
-        };
-      }
-      if (project.kind !== 'github')
-        return { available: false, reason: 'This project has no supported repository provider' };
-      return githubQAAnalysis(project, request, authorize);
-    },
-    projectPullRequests,
-    repairDiscovery: async (project, pageNumber) => {
-      const provider = await projectForgeProvider(eventStore, githubForge, project);
-      if (!provider?.discover) throw new Error('Repository monitoring unsupported');
-      const firstPage = await provider.discover(project, 1);
-      const olderPage = pageNumber > 1 ? await provider.discover(project, pageNumber) : undefined;
-      const page = olderPage
-        ? {
-            ...olderPage,
-            pulls: [
-              ...new Map(
-                [...firstPage.pulls, ...olderPage.pulls].map((p) => [p.number, p]),
-              ).values(),
-            ],
-            runs: [
-              ...new Map([...firstPage.runs, ...olderPage.runs].map((r) => [r.id, r])).values(),
-            ],
+          const provider = await projectForgeProvider(eventStore, githubForge, project);
+          if (request.action === 'pulls' && provider?.discover) {
+            const page = await provider.discover(project, request.page);
+            await authorize();
+            return {
+              data: page.pulls,
+              nextPage: page.nextPage,
+              checkedAt: new Date().toISOString(),
+              untrusted: true,
+            };
           }
-        : firstPage;
-      const statuses = [];
-      for (const pull of page.pulls) {
-        if (pull.fork) continue;
-        const status = await readProjectStatus(project, pull.branch, true, pull.number);
-        if (status && status.number === pull.number && status.headSha === pull.sha)
-          statuses.push({ branch: pull.branch, status });
-        else await eventStore.repairs.invalidateObservation(project.id, `pr:${pull.number}`);
-      }
-      for (const incident of await eventStore.repairs.incidents(project.id)) {
-        if (
-          !incident.resource.startsWith('pr:') ||
-          ['resolved', 'superseded'].includes(incident.state)
-        )
-          continue;
-        const evidence = JSON.parse(incident.evidence) as { branch?: string };
-        if (
-          !evidence.branch ||
-          statuses.some((row) => `pr:${row.status.number}` === incident.resource)
-        )
-          continue;
-        const tracked = await provider.repositoryOperations(project).findPullRequest({
-          number: Number(incident.resource.slice(3)),
-        });
-        if (tracked && tracked.state !== 'open') {
-          await eventStore.repairs.retireResource(project.id, incident.resource);
-          continue;
+          if (request.action === 'pull_status' && provider) {
+            const pull = await provider
+              .repositoryOperations(project)
+              .findPullRequest({ number: request.number });
+            await authorize();
+            const status = pull ? await readProjectStatus(project, pull.head) : null;
+            await authorize();
+            return {
+              data: status?.number === request.number ? status : null,
+              checkedAt: new Date().toISOString(),
+              untrusted: true,
+            };
+          }
+          return {
+            available: false,
+            reason:
+              'This Forgejo integration supports PR reads, not historical Actions/release analysis',
+          };
         }
-        const status = await readProjectStatus(
-          project,
-          evidence.branch,
-          true,
-          Number(incident.resource.slice(3)),
-        );
-        const discovered = page.pulls.find((p) => `pr:${p.number}` === incident.resource);
-        if (
-          status &&
-          `pr:${status.number}` === incident.resource &&
-          (!discovered || (!discovered.fork && status.headSha === discovered.sha))
-        )
-          statuses.push({ branch: evidence.branch, status });
-      }
-      return { page, statuses };
-    },
+        if (project.kind !== 'github')
+          return { available: false, reason: 'This project has no supported repository provider' };
+        return githubQAAnalysis(project, request, authorize);
+      }),
+    projectPullRequests,
+    repairDiscovery: (project, pageNumber) =>
+      withGitHubReader('qa-monitoring', async () => {
+        const provider = await projectForgeProvider(eventStore, githubForge, project);
+        if (!provider?.discover) throw new Error('Repository monitoring unsupported');
+        const firstPage = await provider.discover(project, 1);
+        const olderPage = pageNumber > 1 ? await provider.discover(project, pageNumber) : undefined;
+        const page = olderPage
+          ? {
+              ...olderPage,
+              pulls: [
+                ...new Map(
+                  [...firstPage.pulls, ...olderPage.pulls].map((p) => [p.number, p]),
+                ).values(),
+              ],
+              runs: [
+                ...new Map([...firstPage.runs, ...olderPage.runs].map((r) => [r.id, r])).values(),
+              ],
+            }
+          : firstPage;
+        const statuses = [];
+        for (const pull of page.pulls) {
+          if (pull.fork) continue;
+          // Monitoring is background work: finished CI on the head just listed is
+          // not read again until that head moves or the observation is old.
+          const status = await readProjectStatus(project, pull.branch, true, pull.number, false, {
+            background: true,
+            headSha: pull.sha,
+          });
+          if (status && status.number === pull.number && status.headSha === pull.sha)
+            statuses.push({ branch: pull.branch, status });
+          else await eventStore.repairs.invalidateObservation(project.id, `pr:${pull.number}`);
+        }
+        for (const incident of await eventStore.repairs.incidents(project.id)) {
+          if (
+            !incident.resource.startsWith('pr:') ||
+            ['resolved', 'superseded'].includes(incident.state)
+          )
+            continue;
+          const evidence = JSON.parse(incident.evidence) as { branch?: string };
+          if (
+            !evidence.branch ||
+            statuses.some((row) => `pr:${row.status.number}` === incident.resource)
+          )
+            continue;
+          const tracked = await provider.repositoryOperations(project).findPullRequest({
+            number: Number(incident.resource.slice(3)),
+          });
+          if (tracked && tracked.state !== 'open') {
+            await eventStore.repairs.retireResource(project.id, incident.resource);
+            continue;
+          }
+          const discovered = page.pulls.find((p) => `pr:${p.number}` === incident.resource);
+          const status = await readProjectStatus(
+            project,
+            evidence.branch,
+            true,
+            Number(incident.resource.slice(3)),
+            false,
+            { background: true, ...(discovered ? { headSha: discovered.sha } : {}) },
+          );
+          if (
+            status &&
+            `pr:${status.number}` === incident.resource &&
+            (!discovered || (!discovered.fork && status.headSha === discovered.sha))
+          )
+            statuses.push({ branch: evidence.branch, status });
+        }
+        return { page, statuses };
+      }),
   };
 }
 

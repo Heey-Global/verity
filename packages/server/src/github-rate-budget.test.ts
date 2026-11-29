@@ -1,10 +1,14 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createGitHubRateBudget,
   githubRequestTarget,
   trackGitHubFetch,
+  withGitHubReader,
   type GitHubLimitEvent,
 } from './github-rate-budget.js';
+import { ExternalCallObserver, type ExternalObservation } from './metrics/external-calls.js';
 
 const headers = (values: Record<string, string>) => ({
   get: (name: string) => values[name.toLowerCase()] ?? null,
@@ -291,4 +295,36 @@ describe('tracked GitHub fetch', () => {
     expect(await response.text()).toContain('secondary rate limit');
     expect(budget.lockedUntil(repoUrl('team', 'a'))).toBeGreaterThan(0);
   });
+});
+
+// One category serves QA monitoring, the pull request list, the sweep and
+// viewers; a report naming only the category cannot say which to reduce.
+it('names the reader that caused a GitHub call', async () => {
+  const server = createServer((_request, response) => response.end('[]'));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const observed: ExternalObservation[] = [];
+  const observer = new ExternalCallObserver((call) => observed.push(call));
+  observer.setActive(true);
+  try {
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/repos/team/site/pulls`;
+    const tracked = trackGitHubFetch(
+      createGitHubRateBudget({ now: () => 0 }),
+      'repository-status',
+      fetch,
+    );
+    await withGitHubReader('qa-monitoring', async () => (await tracked(url)).text());
+    await (await tracked(url)).text();
+    // QA analysis reading a status through the viewer's path stays QA analysis.
+    await withGitHubReader('qa-analysis', () =>
+      withGitHubReader('viewer', async () => (await tracked(url)).text()),
+    );
+    expect(observed.map((call) => call.cause)).toEqual([
+      'github:repository-status:qa-monitoring',
+      'github:repository-status',
+      'github:repository-status:qa-analysis',
+    ]);
+  } finally {
+    observer.setActive(false);
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });
