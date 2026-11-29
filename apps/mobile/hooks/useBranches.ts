@@ -493,7 +493,12 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
           snapshot?.pullRequests?.some(
             (pr) => pr.repository.id === repositoryId && pr.repository.isDefault,
           );
-        const merged = { phase: 'merged', mergeable: false, mergeState: undefined } as const;
+        const merged = {
+          phase: 'merged',
+          mergeable: false,
+          mergeState: undefined,
+          completedAt: new Date().toISOString(),
+        } as const;
         const updateList = (list: SessionPullRequestStatus[] | null | undefined) =>
           list?.map((pr) =>
             pr.number === number &&

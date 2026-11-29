@@ -217,43 +217,48 @@ export function createSessionRepositoryPullRequests(
               }
             }
             const observedOpen = new Set(
-              repositoryId === undefined && statuses.size > 0
-                ? await eventStore.sessionPullRequests.listOpenObservations(
-                    session.sessionId,
-                    repository.id,
-                  )
-                : [],
+              (previous.get(key) ?? [])
+                .filter((row) => row.observedOpen)
+                .map((row) => row.status.url),
             );
-            if (repositoryId === undefined && !signal.aborted) {
-              const candidates = [...statuses.values()].filter(
-                ({ status }) =>
-                  status.phase === 'open' &&
-                  !status.observationFailed &&
-                  !recorded.has(status.number) &&
-                  !observedOpen.has(status.url),
-              );
-              if (candidates.length > 0) {
-                const branches = await (branchService ??= branchesForSession(session));
-                const current = await branches?.checkedOutBranch?.(worktree);
-                const revision = await branches?.headRevision?.(worktree);
-                const newlyOpened = candidates
-                  .filter(
-                    ({ head, status }) =>
-                      revision !== undefined &&
-                      status.headSha === revision &&
-                      (head === undefined || head === current),
-                  )
-                  .map(({ status }) => status.url);
-                if (newlyOpened.length > 0) {
-                  await eventStore.sessionPullRequests.recordOpenObservations(
-                    session.sessionId,
-                    repository.id,
-                    newlyOpened,
-                  );
-                  for (const url of newlyOpened) observedOpen.add(url);
+            if (repositoryId === undefined && statuses.size > 0 && !signal.aborted)
+              try {
+                for (const url of await eventStore.sessionPullRequests.listOpenObservations(
+                  session.sessionId,
+                  repository.id,
+                ))
+                  observedOpen.add(url);
+                const candidates = [...statuses.values()].filter(
+                  ({ status }) =>
+                    status.phase === 'open' &&
+                    !status.observationFailed &&
+                    !recorded.has(status.number) &&
+                    !observedOpen.has(status.url),
+                );
+                if (candidates.length > 0) {
+                  const branches = await (branchService ??= branchesForSession(session));
+                  const current = await branches?.checkedOutBranch?.(worktree);
+                  const revision = await branches?.headRevision?.(worktree);
+                  const newlyOpened = candidates
+                    .filter(
+                      ({ head, status }) =>
+                        revision !== undefined &&
+                        status.headSha === revision &&
+                        (head === undefined || head === current),
+                    )
+                    .map(({ status }) => status.url);
+                  if (newlyOpened.length > 0) {
+                    await eventStore.sessionPullRequests.recordOpenObservations(
+                      session.sessionId,
+                      repository.id,
+                      newlyOpened,
+                    );
+                    for (const url of newlyOpened) observedOpen.add(url);
+                  }
                 }
+              } catch {
+                // Attribution can be retried without losing the freshly fetched PR status.
               }
-            }
             const rows: ResolvedPullRequest[] = [...statuses.values()].map(({ status, head }) => ({
               status: { ...status, repository: identity },
               head,
