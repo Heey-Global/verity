@@ -938,8 +938,7 @@ function packageRoot(repository, requested) {
       if (owner || hasNpmLock(candidate))
         return packageRoot(repository, relative(repository, owner ?? candidate));
     }
-    if (candidates.length && !hasManifest(repository))
-      return packageRoot(repository, relative(repository, candidates[0]));
+    if (candidates.length) return packageRoot(repository, relative(repository, candidates[0]));
     if (hasManifest(repository)) return repository;
     const staged = new Set(inputFiles(repository));
     const packageDirectories = new Set(
@@ -959,7 +958,6 @@ function packageRoot(repository, requested) {
         isFile('package.json') &&
         ['package-lock.json', 'npm-shrinkwrap.json'].some(isFile) &&
         manager(candidate) === 'npm' &&
-        !ignoredProjectConfig(candidate) &&
         !workspaceRoot(candidate)
       )
         candidates.push(candidate);
