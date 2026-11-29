@@ -16,7 +16,17 @@ interface Entry {
  * the server's own sweep for repairs and notifications. */
 export interface ForgeStatusReadOptions {
   background?: boolean;
+  /** The head commit the caller has just seen listed for this pull request. A
+   * background read whose observation has another head reads again; one whose
+   * observation has this head, passing CI and known mergeability keeps it for
+   * {@link SETTLED_HEAD_MS}. A failure is left at the usual cadence, since a
+   * re-run on the same head is the common next step there. A conflict caused
+   * by a moving base branch is therefore seen up to that long later. */
+  headSha?: string;
 }
+
+/** How long a background read keeps finished CI on a head that has not moved. */
+const SETTLED_HEAD_MS = 600_000;
 
 /**
  * How long an observation answers reads before the forge is asked again.
@@ -31,11 +41,25 @@ export interface ForgeStatusReadOptions {
  * without the mark right before it dispatches, ready notifications follow the
  * session status cache, and a merge names the head commit it was shown.
  */
-function freshFor(entry: Entry, background: boolean): number {
+function freshFor(entry: Entry, background: boolean, headSha?: string): number {
   const { value, failures } = entry;
   if (failures) return Math.min(300_000, 30_000 * 2 ** Math.min(failures - 1, 4));
   if (!value) return background ? 120_000 : 5_000;
   if (value.phase !== 'open') return 300_000;
+  // QA monitoring lists every open pull request with its head every two minutes
+  // and used to re-read the status of each one, which at about four GitHub
+  // calls per read made it the largest consumer of the quota.
+  if (background && headSha !== undefined) {
+    if (value.headSha !== undefined && value.headSha !== headSha) return 0;
+    if (
+      value.headSha === headSha &&
+      value.pipeline === 'success' &&
+      value.checks.total > 0 &&
+      value.checks.pending === 0 &&
+      typeof value.mergeable === 'boolean'
+    )
+      return SETTLED_HEAD_MS;
+  }
   if (value.pipeline === 'running' || value.pipeline === 'pending' || value.checks.total === 0)
     return background ? 30_000 : 15_000;
   return background ? 120_000 : 30_000;
@@ -97,7 +121,7 @@ export function createForgeStatusCache(now: () => number = Date.now) {
       branch: string,
       load: (observationScope: object) => Promise<PullRequestStatus | null>,
       reportUnavailable = false,
-      { background = false }: ForgeStatusReadOptions = {},
+      { background = false, headSha }: ForgeStatusReadOptions = {},
     ): Promise<PullRequestStatus | null> {
       const scopeKey = scope(id);
       let observation = scopes.get(scopeKey);
@@ -118,7 +142,7 @@ export function createForgeStatusCache(now: () => number = Date.now) {
           throw new Error('Forge pull request status unavailable');
         return value;
       };
-      if (previous && now() < previous.checkedAt + freshFor(previous, background))
+      if (previous && now() < previous.checkedAt + freshFor(previous, background, headSha))
         return structuredClone(check(previous.value, previous.failures));
       generation.readers++;
       pruneScopes();

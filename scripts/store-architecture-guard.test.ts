@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import {
   checkStoreArchitecture,
   settingsCompatibilityProblems,
+  googleConnectionCompatibilityProblems,
   compareBaseline,
   compareImplementations,
   facadeImplementations,
@@ -519,7 +520,7 @@ it('allows either compatibility layer to retire through the production guard', (
     join(root, 'packages/store/src/store.ts'),
     facade('SessionAutomationCompatibility', 'session-automation-compatibility').replace(
       '{}',
-      '{ getVeritySettings() { return this.veritySettings.getVeritySettings(); } }',
+      '{ getVeritySettings() { return this.veritySettings.getVeritySettings(); } getGoogleServiceCredentials(...args) { return this.googleConnections.getGoogleServiceCredentials(...args); } }',
     ),
   );
   execFileSync('git', ['add', '.'], { cwd: root });
@@ -600,6 +601,43 @@ it('allows either compatibility layer to retire through the production guard', (
     facade('SettingsCompatibility', 'settings-compatibility'),
   );
   expect(checkStoreArchitecture(root)).toEqual([]);
+  const connectionsPath = 'packages/store/src/google-connection-compatibility.ts';
+  const connections = readFileSync(connectionsPath, 'utf8');
+  writeFileSync(join(root, connectionsPath), connections);
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('GoogleConnectionCompatibility', 'google-connection-compatibility'),
+  );
+  expect(checkStoreArchitecture(root)).toEqual([]);
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('GoogleConnectionCompatibility', 'google-connection-compatibility').replace(
+      '{}',
+      '{ getSessionGmailConnection() { return this.googleConnections.getSessionCalendarConnection(); } }',
+    ),
+  );
+  expect(checkStoreArchitecture(root)).toContain(
+    'Facade shadows compatibility member: getSessionGmailConnection',
+  );
+  rmSync(join(root, settingsPath));
+  writeFileSync(
+    join(root, connectionsPath),
+    connections
+      .replaceAll('SettingsCompatibility', 'SessionAutomationCompatibility')
+      .replace('./settings-compatibility.js', './session-automation-compatibility.js'),
+  );
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('GoogleConnectionCompatibility', 'google-connection-compatibility'),
+  );
+  expect(checkStoreArchitecture(root)).toEqual([]);
+  rmSync(join(root, connectionsPath));
+  writeFileSync(join(root, settingsPath), settings);
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('SettingsCompatibility', 'settings-compatibility'),
+  );
+
   writeFileSync(
     join(root, 'packages/store/src/store.ts'),
     facade('SettingsCompatibility', 'settings-compatibility').replace(
@@ -702,7 +740,7 @@ it('allows either compatibility layer to retire through the production guard', (
   expect(checkStoreArchitecture(root)).toContain(
     'Facade shadows compatibility member: markSessionAutomation',
   );
-});
+}, 60_000);
 
 it('guards settings runtime members and permits type edits and retirement', () => {
   const current = readFileSync('packages/store/src/settings-compatibility.ts', 'utf8');
@@ -760,4 +798,44 @@ it('guards settings runtime members and permits type edits and retirement', () =
   expect(
     settingsCompatibilityProblems(current, '', 'SessionAutomationCompatibility').length,
   ).toBeGreaterThan(0);
+});
+
+it('guards Google connection bodies, imports and independent retirement edges', () => {
+  const current = readFileSync('packages/store/src/google-connection-compatibility.ts', 'utf8');
+  expect(googleConnectionCompatibilityProblems(current)).toEqual([]);
+  expect(
+    googleConnectionCompatibilityProblems('// extends SettingsCompatibility\n' + current),
+  ).toEqual([]);
+  for (const mutated of [
+    current.replace(
+      'return this.googleConnections.disableSessionGmail(sessionId);',
+      'return this.googleConnections.disableSessionCalendar(sessionId);',
+    ),
+    current.replace('extends SettingsCompatibility', 'extends ForeignBase'),
+    current.replace(
+      "from './settings-compatibility.js';",
+      "from './settings-compatibility.js' with { type: 'json' };",
+    ),
+    current.replace(
+      'import { SettingsCompatibility }',
+      'import unrelated, { SettingsCompatibility }',
+    ),
+    current + '\nregister();',
+  ])
+    expect(googleConnectionCompatibilityProblems(mutated).length).toBeGreaterThan(0);
+  for (const [parent, module] of [
+    ['SessionAutomationCompatibility', 'session-automation-compatibility'],
+    ['GoogleWorkspaceCompatibility', 'google-workspace-compatibility'],
+  ] as const) {
+    const retired = current
+      .replaceAll('SettingsCompatibility', parent)
+      .replace('./settings-compatibility.js', './' + module + '.js');
+    expect(googleConnectionCompatibilityProblems(retired, current, parent)).toEqual([]);
+  }
+  const standalone = current
+    .replace("import { SettingsCompatibility } from './settings-compatibility.js';", '')
+    .replace(' extends SettingsCompatibility', '');
+  expect(googleConnectionCompatibilityProblems(standalone, current, null)).toEqual([]);
+  expect(googleConnectionCompatibilityProblems('')).toEqual([]);
+  expect(googleConnectionCompatibilityProblems(current, '').length).toBeGreaterThan(0);
 });
