@@ -1,6 +1,6 @@
 // Scripts must resolve current sources even when workspace dist has not been built.
 import { nativeRetirementSchema } from '../packages/events/src/storage-reclamation.js';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -107,6 +107,15 @@ else echo '{"mounts":[{"Source":"${run}"}],"identity":"server","running":${!opti
     );
   return { dir, root, state, run, invoke, report, observeAt };
 }
+/** Wait until a shared holder has the admission lock, as a running build would. */
+async function held(run: string): Promise<void> {
+  const lock = join(run, 'build-admission.lock');
+  for (let i = 0; i < 200; i++) {
+    if (spawnSync('flock', ['-xn', lock, 'true']).status === 1) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error('the admission lock was never held');
+}
 (available ? describe : describe.skip)('native BuildKit retirement', () => {
   it.each(['2026-10-31T11:59:59.000Z', '2026-10-31T12:00:01.000Z'])(
     'retires only native data and refreshes observations at %s, preserving completion metadata',
@@ -182,4 +191,47 @@ else echo '{"mounts":[{"Source":"${run}"}],"identity":"server","running":${!opti
       expect(existsSync(join(f.state, 'native-retired'))).toBe(true);
     },
   );
+  // Builds hold the admission lock shared for their whole run; with one
+  // overlapping the next, the five-second exclusive wait never succeeded and
+  // retirement stayed deferred. The helper now asks the Server to drain.
+  it('requests a bounded admission drain while builds hold the lock', async () => {
+    const f = fixture();
+    const lock = join(f.run, 'build-admission.lock');
+    const holder = spawn('flock', ['--shared', lock, 'cat'], {
+      stdio: ['pipe', 'ignore', 'ignore'],
+    });
+    try {
+      await held(f.run);
+      expect(f.invoke().status).toBe(0);
+      expect(f.report()).toMatchObject({
+        state: 'deferred',
+        blockers: ['admission-drain-requested', 'builder-admission-busy'],
+      });
+      const drain = join(f.run, 'admission-drain-requested');
+      expect(existsSync(drain)).toBe(true);
+      expect(existsSync(join(f.root, 'runc-native', 'old'))).toBe(true);
+    } finally {
+      holder.stdin.end();
+      await new Promise((resolve) => holder.once('exit', resolve));
+    }
+    // With the lock free the request has done its work and is withdrawn.
+    expect(f.invoke().status).toBe(0);
+    expect(existsSync(join(f.run, 'admission-drain-requested'))).toBe(false);
+    expect(f.report().state).toBe('completed');
+  }, 20_000);
+  it('requests no drain once native state is gone', async () => {
+    const f = fixture();
+    rmSync(join(f.root, 'runc-native'), { recursive: true });
+    const holder = spawn('flock', ['--shared', join(f.run, 'build-admission.lock'), 'cat'], {
+      stdio: ['pipe', 'ignore', 'ignore'],
+    });
+    try {
+      await held(f.run);
+      expect(f.invoke().status).toBe(0);
+      expect(existsSync(join(f.run, 'admission-drain-requested'))).toBe(false);
+    } finally {
+      holder.stdin.end();
+      await new Promise((resolve) => holder.once('exit', resolve));
+    }
+  }, 20_000);
 });

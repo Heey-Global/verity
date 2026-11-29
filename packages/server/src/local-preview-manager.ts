@@ -536,17 +536,23 @@ export class LocalPreviewManager {
       this.blockedSessions.delete(sessionId);
     }
   }
-  /** Fence preview creation without interrupting an existing preview for GC. */
+  /** Fence preview creation without interrupting an existing preview for GC.
+   *  With `sessionId` only that session's previews refuse: the mutation touches
+   *  that session's worktree alone. */
   async withProjectStorageMutation<T>(
     projectId: string,
     mutation: () => Promise<T>,
-    options: { waitForIdle?: boolean } = {},
+    options: { waitForIdle?: boolean; sessionId?: string | undefined } = {},
   ): Promise<T> {
     if (options.waitForIdle === false && this.pendingCreations({ projectId }).length > 0)
       throw new PreviewShareConflictError('Project preview creation is in progress');
     const release = await this.beginSessionMove(projectId);
     try {
-      if (this.listProject(projectId).length > 0)
+      if (
+        options.sessionId === undefined
+          ? this.listProject(projectId).length > 0
+          : this.list(options.sessionId).length > 0
+      )
         throw new PreviewShareConflictError('Project has an active preview');
       return await mutation();
     } finally {

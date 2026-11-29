@@ -24,10 +24,15 @@ type HoldInput = Parameters<typeof storageHold>[0];
  * sleeping project, with the project's token only on fetches.
  */
 export function sessionStorageAccess(deps: {
-  store: Pick<EventStore, 'getProject' | 'listPublicPreviewShares'>;
+  store: Pick<EventStore, 'getProject' | 'listPublicPreviewShares'> &
+    Partial<Pick<EventStore, 'listDevServers'>>;
   docker: DockerClient;
   provisioner: Required<Pick<Provisioner, 'withProjectExclusiveMutation'>>;
-  withStorageProjectMutation: <T>(projectId: string, run: () => Promise<T>) => Promise<T>;
+  withStorageProjectMutation: <T>(
+    projectId: string,
+    run: () => Promise<T>,
+    options?: { sessionId?: string | undefined },
+  ) => Promise<T>;
   /** Read on use: the dev server manager is created after session storage. */
   devServers: () => HoldInput['devServers'];
   localPreviews:
@@ -55,6 +60,26 @@ export function sessionStorageAccess(deps: {
     dataVolumeRoot,
   } = deps;
   const cachedProjectTokenMint = deps.projectTokenMint;
+  /** The project's public shares with the session each dev server previews,
+   *  read only when a share names a dev server rather than a session. */
+  const publicServing = async (
+    projectId: string,
+  ): Promise<Pick<HoldInput, 'publicShares' | 'devServerSessions'>> => {
+    const publicShares = await eventStore.listPublicPreviewShares(projectId);
+    if (!publicShares.some((share) => !share.sessionId && share.devServerId))
+      return { publicShares };
+    const servers = await eventStore.listDevServers?.(projectId);
+    return {
+      publicShares,
+      ...(servers
+        ? {
+            devServerSessions: new Map(
+              servers.map((server) => [server.id, server.previewSessionId] as const),
+            ),
+          }
+        : {}),
+    };
+  };
   const config = {
     hostCloneRoot: deps.hostCloneRoot,
     dockerBaseUrl: deps.dockerBaseUrl,
@@ -78,7 +103,7 @@ export function sessionStorageAccess(deps: {
           sessionId,
           devServers: deps.devServers(),
           localPreviews: deps.localPreviews,
-          publicShares: await eventStore.listPublicPreviewShares(projectId),
+          ...(await publicServing(projectId)),
         });
         if (hold) throw new Error(hold);
         signal?.throwIfAborted();
@@ -93,28 +118,38 @@ export function sessionStorageAccess(deps: {
         provisioner.withProjectExclusiveMutation(
           projectId,
           () =>
-            withStorageProjectMutation(projectId, async () => {
-              const hold = storageHold({
-                projectId,
-                sessionId,
-                devServers: deps.devServers(),
-                localPreviews: deps.localPreviews,
-                publicShares: await eventStore.listPublicPreviewShares(projectId),
-              });
-              if (hold) throw new Error(hold);
-              await recheck?.();
-              if (imageId) preparedWorktreeImages.set(projectId, imageId);
-              try {
-                await operation();
-              } finally {
-                preparedWorktreeImages.delete(projectId);
-              }
-            }),
+            withStorageProjectMutation(
+              projectId,
+              async () => {
+                const hold = storageHold({
+                  projectId,
+                  sessionId,
+                  devServers: deps.devServers(),
+                  localPreviews: deps.localPreviews,
+                  ...(await publicServing(projectId)),
+                });
+                if (hold) throw new Error(hold);
+                await recheck?.();
+                if (imageId) preparedWorktreeImages.set(projectId, imageId);
+                try {
+                  await operation();
+                } finally {
+                  preparedWorktreeImages.delete(projectId);
+                }
+              },
+              // One session's worktree: the preview fences refuse only for
+              // that session's previews; the hold above decides its shares.
+              sessionId ? { sessionId } : {},
+            ),
           sessionId ? new Set([sessionId]) : undefined,
           signal,
         );
       const project = await eventStore.getProject(projectId);
-      if (project?.state === 'sleeping') {
+      // A settled project without a sandbox container (retired while asleep, or
+      // a failed or absent project) reaches Git through a maintenance image.
+      // Only `sleeping` qualified, so a failed project's worktrees met
+      // `container_not_found` on every pass and were never collected.
+      if (project && ['sleeping', 'failed', 'absent'].includes(project.state)) {
         const parent = await projectDocker
           .inspectContainer(project.containerName)
           .catch((error: unknown) => {

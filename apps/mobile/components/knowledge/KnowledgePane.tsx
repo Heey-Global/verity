@@ -12,6 +12,12 @@ export interface KnowledgePane {
   openFile: (scope: KnowledgeScope, file: string) => void;
   /** A file or folder got a new path: the open file follows it there. */
   moved?: (scope: KnowledgeScope, from: string, to: string) => void;
+  /** Opens a project's QA in the same column instead of a full-screen page. */
+  openQA?: (projectId: string) => void;
+  /** The project whose QA is open there, if any. */
+  qaProjectId?: string | null;
+  /** Closes that QA, leaving a file open there alone. */
+  closeQA?: () => void;
 }
 
 export const KnowledgePaneContext = createContext<KnowledgePane | null>(null);

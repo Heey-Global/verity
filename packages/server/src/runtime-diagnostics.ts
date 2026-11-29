@@ -156,6 +156,22 @@ const storageReclamationSchema = z.object({
       imagesRemoved: z.number().int().nonnegative(),
       lowDisk: z.boolean(),
       errors: z.number().int().nonnegative(),
+      // Optional: passes from servers before error details and freed amounts omit them.
+      errorDetails: z
+        .array(z.object({ resource: z.string().max(200), message: z.string().max(500) }))
+        .max(20)
+        .optional(),
+      freed: z
+        .object({
+          estimatedImageBytes: number,
+          exclusiveImageLayerBytes: number.nullable(),
+          buildCacheBytes: number,
+          volumesRemoved: number,
+          builderVolumesRemoved: number,
+          relaysRemoved: number,
+          measuredFreeBytesDelta: z.number().finite().nullable(),
+        })
+        .optional(),
       stoppedContainerPins: z.object({
         images: number,
         containers: number,
@@ -172,7 +188,24 @@ const storageReclamationSchema = z.object({
       // Optional: diagnostics from servers before session coverage omit both.
       completed: z.boolean().optional(),
       sessions: z
-        .object({ total: number, visited: number, held: number, noActivity: number, busy: number })
+        .object({
+          total: number,
+          visited: number,
+          held: number,
+          noActivity: number,
+          busy: number,
+          unmanaged: number.optional(),
+        })
+        .optional(),
+      cycle: z
+        .object({
+          startedAt: timestamp,
+          passes: number,
+          sessionsVisited: number,
+          dependenciesRemoved: number,
+          worktreesRetired: number,
+          dependencyBytesRemoved: number,
+        })
         .optional(),
       dependenciesRemoved: number,
       worktreesRetired: number,

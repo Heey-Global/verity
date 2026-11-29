@@ -237,6 +237,7 @@ export function createRepairSupervisor(deps: RepairSupervisorDeps) {
               observedAt: new Date().toISOString(),
               branch,
               fork: page.pulls.find((p) => p.number === status.number)?.fork ?? false,
+              author: page.pulls.find((p) => p.number === status.number)?.author ?? null,
               status,
             });
             if (status.pipeline === 'failure')

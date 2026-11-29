@@ -25742,6 +25742,22 @@ var storageReclamationActionSchema = import_zod15.z.object({
     dependenciesRemoved: bytes,
     worktreesRetired: bytes,
     runnerCaches: runnerCacheReclamationSchema.nullable().optional(),
+    /** What each category removed, measured where the step can measure it.
+     *  Image bytes are an apparent upper bound and an exclusive-layer lower
+     *  bound; dependency bytes are the allocation verified before removal.
+     *  Null is unknown, never zero. Categories overlap with shared layers and
+     *  links, so they do not sum to the filesystem change. */
+    freed: import_zod15.z.object({
+      estimatedImageBytes: bytes,
+      exclusiveImageLayerBytes: bytes.nullable(),
+      buildCacheBytes: bytes,
+      /** Anonymous and builder state volumes together. */
+      volumesRemoved: import_zod15.z.number().int().nonnegative(),
+      relaysRemoved: import_zod15.z.number().int().nonnegative(),
+      dependencyBytes: bytes.nullable(),
+      sharedDependencyBytes: bytes.nullable(),
+      runnerCacheBytes: bytes.nullable()
+    }).optional(),
     filesystemFreeBytesChange: import_zod15.z.number().finite().nullable(),
     retainedPins: import_zod15.z.array(import_zod15.z.object({ imageId: import_zod15.z.string(), containers: import_zod15.z.array(import_zod15.z.string()), reason: import_zod15.z.string() })),
     blockers: import_zod15.z.array(import_zod15.z.string())

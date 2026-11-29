@@ -10,9 +10,14 @@ export function withPreviewStorageMutation<T>(
     local?: Pick<LocalPreviewManager, 'withProjectStorageMutation'> | undefined;
     public?: Pick<PreviewShareManager, 'withProjectStorageMutation'> | undefined;
     waitForIdle?: boolean;
+    /** The one session whose worktree the mutation touches; omit for project-wide work. */
+    sessionId?: string | undefined;
   },
 ): Promise<T> {
-  const barrier = { waitForIdle: options.waitForIdle ?? true };
+  const barrier = {
+    waitForIdle: options.waitForIdle ?? true,
+    ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
+  };
   const runPublic = () =>
     options.public
       ? options.public.withProjectStorageMutation(projectId, mutation, barrier)

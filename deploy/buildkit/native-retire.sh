@@ -24,7 +24,33 @@ native_retire() (
     trap 'blocker native-retirement-operation-failed; report blocked' ERR
     # Share the install/migration lock, then fence every admission for the entire transaction.
     exec 6>"$state/lock"; flock -n 6 || { blocker maintenance-busy; report deferred; exit 0; }
-    exec 5<"$run_dir/build-admission.lock"; flock -w 5 5 || { blocker builder-admission-busy; report deferred; exit 0; }
+    exec 5<"$run_dir/build-admission.lock"
+    if ! flock -w 5 5; then
+        # Builds hold the admission lock shared for their whole run, so with one
+        # overlapping the next this exclusive wait never succeeded and retirement
+        # stayed deferred indefinitely. While native state awaits retirement, ask
+        # the Server to hold new admissions briefly (it honours the request for a
+        # few minutes, within the time builds already wait for maintenance) so
+        # running builds can drain. One request per hour bounds the cost to builds.
+        if [[ -e $target || -e $record || -e $quarantine ]]; then
+            local drain=$run_dir/admission-drain-requested
+            # A directory in its place is never written into or replaced. The
+            # Server reads only the entry's type and age, so the file keeps
+            # mktemp's private mode and nothing follows a path after creation.
+            # Best effort: failing to request a drain must not turn a deferral
+            # into a failed retirement.
+            if [[ ! -d $drain || -L $drain ]] &&
+               [[ ! -f $drain || -L $drain || -z $(find "$drain" -maxdepth 0 -mmin -60 2>/dev/null) ]]; then
+                if temp=$(mktemp "$run_dir/.admission-drain.XXXXXX") && mv -fT -- "$temp" "$drain"; then
+                    blocker admission-drain-requested
+                else rm -f -- "${temp:-}"; fi
+            fi
+        fi
+        blocker builder-admission-busy; report deferred; exit 0
+    fi
+    # Holding the lock: a pending drain request has done its work.
+    [[ -d $run_dir/admission-drain-requested && ! -L $run_dir/admission-drain-requested ]] ||
+        rm -f -- "$run_dir/admission-drain-requested"
     if [[ -e $record ]]; then
         # A crash may have stopped the daemon after journalling. Start only the
         # already-selected overlay worker; the pending flag continues to fence clients.

@@ -1,4 +1,12 @@
-import type { EventStore, ProjectPermission, QAIssue, RepairIncident } from '@verity/store';
+import { randomUUID } from 'node:crypto';
+import {
+  qaEvidenceTitle,
+  type EventStore,
+  type ProjectPermission,
+  type QAActivity,
+  type QAIssue,
+  type RepairIncident,
+} from '@verity/store';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
@@ -11,6 +19,10 @@ type Permission = ProjectPermission;
 interface PublicQAIssue {
   id: string;
   key: string;
+  /** The pull request's title or the workflow's name; untrusted forge text. */
+  title: string | null;
+  /** Who opened the pull request (e.g. `renovate[bot]`); untrusted forge text. */
+  author: string | null;
   state: QAIssue['state'];
   reason: QAIssue['reason'];
   detail: string | null;
@@ -26,6 +38,31 @@ interface PublicQAIssue {
   originSessionId: string | null;
   detectedAt: string;
   updatedAt: string;
+}
+
+/** One step of QA's activity as the QA page lists it. */
+interface PublicQAActivity {
+  id: string;
+  at: string;
+  kind: QAActivity['kind'];
+  key: string;
+  title: string | null;
+  issueId: string | null;
+  sessionId: string | null;
+  sessionName: string | null;
+  /** A session owned the resource, even if it no longer exists. */
+  owned: boolean;
+  detail: string | null;
+}
+
+function author(incident: RepairIncident | undefined): string | null {
+  if (!incident) return null;
+  try {
+    const evidence = JSON.parse(incident.evidence) as { author?: unknown };
+    return typeof evidence.author === 'string' ? evidence.author.slice(0, 100) : null;
+  } catch {
+    return null;
+  }
 }
 
 function failing(incident: RepairIncident | undefined): string | null {
@@ -65,6 +102,8 @@ async function projectQAState(store: EventStore, projectId: string) {
     issues.push({
       id: issue.id,
       key: issue.key,
+      title: qaEvidenceTitle(latest?.evidence),
+      author: author(latest),
       state: issue.state,
       reason: issue.reason,
       detail: issue.detail,
@@ -116,8 +155,93 @@ async function projectQAState(store: EventStore, projectId: string) {
       },
     },
     issues,
+    activity: await publicActivity(store, projectId, incidents),
     repairSessions: await store.repairs.projectQA.repairSessions(projectId),
   };
+}
+
+/** QA's recent steps with the titles and session names people recognize. */
+async function publicActivity(
+  store: EventStore,
+  projectId: string,
+  incidents: RepairIncident[],
+): Promise<PublicQAActivity[]> {
+  // A session that no longer exists is left out; one without a name stays its session.
+  const sessions = new Map<string, { name: string | null } | null>();
+  const result: PublicQAActivity[] = [];
+  for (const entry of await store.repairs.activity(projectId, 40)) {
+    let session: { name: string | null } | null = null;
+    if (entry.sessionId) {
+      if (!sessions.has(entry.sessionId)) {
+        const found = await store.getSession(entry.sessionId);
+        sessions.set(entry.sessionId, found ? { name: found.name ?? null } : null);
+      }
+      session = sessions.get(entry.sessionId) ?? null;
+    }
+    result.push({
+      id: entry.id,
+      at: entry.at,
+      kind: entry.kind,
+      key: entry.resource,
+      title: qaEvidenceTitle(incidents.find((i) => i.resource === entry.resource)?.evidence),
+      issueId: entry.issueId,
+      sessionId: session ? entry.sessionId : null,
+      sessionName: session?.name ?? null,
+      owned: entry.sessionId !== null,
+      detail: entry.detail,
+    });
+  }
+  return result;
+}
+
+/**
+ * Opens the project's QA chat, creating QA's session when QA has not reviewed the
+ * project yet, so the chat never waits for the first review.
+ */
+export function registerProjectQAChatRoute(
+  app: FastifyInstance,
+  store: EventStore,
+  ensureSession: (projectId: string, sessionId: string) => Promise<void>,
+): void {
+  // One creation per project at a time, so concurrent opens share one session.
+  const opening = new Map<string, Promise<string | null>>();
+  const open = (projectId: string) => {
+    let pending = opening.get(projectId);
+    if (!pending) {
+      pending = (async () => {
+        const role = await store.repairs.projectQA.ensureRole(projectId);
+        if (role.session_id) return role.session_id;
+        const candidate = randomUUID();
+        await ensureSession(projectId, candidate);
+        return store.repairs.projectQA.attachSession(projectId, candidate);
+      })().finally(() => opening.delete(projectId));
+      opening.set(projectId, pending);
+    }
+    return pending;
+  };
+  app.post('/projects/:id/qa/chat', async (request, reply) => {
+    const { id } = z.object({ id: z.string().min(1) }).parse(request.params);
+    const userId = request.localUserId;
+    if (
+      userId == null ||
+      !(
+        (await store.isActiveAdministrator(userId)) ||
+        (await store.hasProjectPermission(userId, id, 'execute'))
+      )
+    )
+      return reply.code(403).send({ error: 'Permission to work with the agent required' });
+    if (!(await store.repairs.qa()).enabled)
+      return reply.code(409).send({ error: 'QA is switched off in system settings' });
+    const project = await store.getProject(id);
+    if (!project || !['github', 'forgejo'].includes(project.kind ?? 'github'))
+      return reply.code(404).send({ error: 'QA exists only in coding projects' });
+    const mandate = await store.repairs.mandate(id);
+    if (!mandate || mandate.mode === 'off')
+      return reply.code(409).send({ error: 'QA is switched off for this project' });
+    const sessionId = await open(id);
+    if (!sessionId) return reply.code(409).send({ error: 'QA chat is not available yet' });
+    return { sessionId };
+  });
 }
 
 export function registerProjectQARoutes(

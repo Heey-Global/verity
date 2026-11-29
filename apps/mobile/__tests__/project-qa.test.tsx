@@ -1,6 +1,6 @@
 // A coding project's QA role in the app (docs/ci-supervision.md): the pinned
-// row on the project page, the QA page with its issues, and the issue detail
-// where the user answers when QA stopped.
+// row on the project page, the QA page with what waits for the user and what QA
+// did, and the issue detail where the user answers when QA stopped.
 jest.mock('expo-router', () => require('./support/settingsHarness').expoRouterMock());
 jest.mock('../lib/client', () => require('./support/settingsHarness').clientMock());
 // The QA screens read the project detail, which otherwise keeps a live subscription open.
@@ -21,6 +21,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 import ProjectQAIssueScreen from '../app/project/[id]/qa/[issue]';
 import ProjectQAScreen from '../app/project/[id]/qa/index';
 import { ProjectQARole } from '../components/project/ProjectQARole';
+import { ProjectQAPane } from '../components/project/ProjectQAView';
 import { workFilter } from '../components/project/ProjectWork';
 import {
   mockCreateVerityClient,
@@ -40,12 +41,16 @@ const summary = (patch: Partial<ProjectQASummary> = {}): ProjectQASummary => ({
   needsYou: 1,
   failingPullRequests: 1,
   failingWorkflows: 0,
+  withSessions: 0,
+  qaRepair: null,
   stopped: [],
   ...patch,
 });
 const issue = (patch: Partial<QAIssue> = {}): QAIssue => ({
   id: 'issue-88',
   key: 'pr:88',
+  title: 'Update sigstore to v5',
+  author: 'renovate[bot]',
   state: 'needs_you',
   reason: 'rounds-exhausted',
   detail: 'sigstore v5 changed its signing API.',
@@ -71,20 +76,78 @@ const state = (issues: QAIssue[]): ProjectQAState => ({
   checkedAt: new Date().toISOString(),
   sources: { pullRequests: { readable: true, failing: 1 }, ci: { readable: true, failing: 0 } },
   issues,
+  activity: [
+    {
+      id: '2',
+      at: new Date().toISOString(),
+      kind: 'needs_you',
+      key: 'pr:88',
+      title: 'Update sigstore to v5',
+      issueId: 'issue-88',
+      sessionId: null,
+      sessionName: null,
+      owned: false,
+      detail: 'rounds-exhausted',
+    },
+    {
+      id: '1',
+      at: new Date().toISOString(),
+      kind: 'failed',
+      key: 'pr:91',
+      title: 'Login flow',
+      issueId: 'running',
+      sessionId: 'login',
+      sessionName: 'Login',
+      owned: true,
+      detail: null,
+    },
+  ],
   repairSessions: [{ session_id: 'repair', issue_id: 'issue-88' }],
 });
 
 describe('QA row', () => {
-  it('shows state, the decision marker and the sources read, and opens QA', () => {
+  it('says in a few words what QA needs or does, and opens QA', () => {
     const onOpen = jest.fn();
-    render(<ProjectQARole summary={summary()} canManage onOpen={onOpen} onTurnOn={jest.fn()} />);
-    expect(screen.getByText('3 open · 1 repair running')).toBeTruthy();
+    const stopped = {
+      id: 'issue-88',
+      key: 'pr:88',
+      title: 'Update sigstore to v5',
+      reason: 'rounds-exhausted' as const,
+      detail: null,
+      updatedAt: new Date().toISOString(),
+    };
+    const { rerender } = render(
+      <ProjectQARole
+        summary={summary({ stopped: [stopped] })}
+        canManage
+        onOpen={onOpen}
+        onTurnOn={jest.fn()}
+      />,
+    );
     expect(screen.getByText('Needs you')).toBeTruthy();
-    expect(screen.getByLabelText(/^PRs 1,/)).toBeTruthy();
-    expect(screen.getByLabelText(/^CI ok,/)).toBeTruthy();
-    expect(screen.getByText(/^Checked \d\d:\d\d$/)).toBeTruthy();
+    expect(screen.getByText('PR #88 “Update sigstore to v5”')).toBeTruthy();
     fireEvent.press(screen.getByText('QA'));
     expect(onOpen).toHaveBeenCalled();
+    rerender(
+      <ProjectQARole
+        summary={summary({ needsYou: 0, withSessions: 1 })}
+        canManage
+        onOpen={onOpen}
+        onTurnOn={jest.fn()}
+      />,
+    );
+    expect(screen.getByText('Watching')).toBeTruthy();
+    expect(screen.getByText('1 PR with their sessions')).toBeTruthy();
+    rerender(
+      <ProjectQARole
+        summary={summary({ needsYou: 0, open: 0, repairing: 0, failingPullRequests: 0 })}
+        canManage
+        onOpen={onOpen}
+        onTurnOn={jest.fn()}
+      />,
+    );
+    expect(screen.getByText('All clear')).toBeTruthy();
+    expect(screen.getByText(/^Checked \d\d:\d\d$/)).toBeTruthy();
   });
 
   it('claims nothing while paused and offers to turn a switched-off QA on only to managers', () => {
@@ -96,8 +159,8 @@ describe('QA row', () => {
         onTurnOn={jest.fn()}
       />,
     );
-    expect(screen.queryByTestId('qa-sources')).toBeNull();
-    expect(screen.getByText('Paused')).toBeTruthy();
+    expect(screen.getByText('Paused · not watching')).toBeTruthy();
+    expect(screen.queryByText('Watching')).toBeNull();
     const onTurnOn = jest.fn();
     rerender(
       <ProjectQARole
@@ -131,7 +194,7 @@ describe('QA row', () => {
 });
 
 describe('QA page', () => {
-  it('lists issues by what they need and opens one', async () => {
+  it('shows what waits for the user and what QA did, and opens an issue and the chat', async () => {
     setSearchParams({ id: 'p' });
     mockCreateVerityClient.mockReturnValue({
       getProject: jest.fn().mockRejectedValue(new Error('offline')),
@@ -148,9 +211,11 @@ describe('QA page', () => {
     } as unknown as VerityClient);
     render(<ProjectQAScreen />);
     expect(await screen.findByText('Needs you · 1')).toBeTruthy();
-    expect(screen.getByText('In progress · 1')).toBeTruthy();
-    expect(screen.getByText('Repair stopped after the allowed rounds.')).toBeTruthy();
-    fireEvent.press(screen.getByText('PR #88'));
+    expect(screen.getByText('What QA did')).toBeTruthy();
+    expect(screen.getByText('PR #91 “Login flow” failed')).toBeTruthy();
+    expect(screen.getByText(/“Login” is fixing it, QA watches$/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    fireEvent.press(screen.getByText('PR #88 “Update sigstore to v5”'));
     expect(mockPush).toHaveBeenCalledWith({
       pathname: '/project/[id]/qa/[issue]',
       params: { id: 'p', issue: 'issue-88' },
@@ -162,6 +227,25 @@ describe('QA page', () => {
     });
   });
 
+  it('opens the chat before QA ever reviewed the project', async () => {
+    setSearchParams({ id: 'p' });
+    const chat = jest.fn().mockResolvedValue('new-qa');
+    mockCreateVerityClient.mockReturnValue({
+      getProject: jest.fn().mockRejectedValue(new Error('offline')),
+      projectQA: {
+        state: jest.fn().mockResolvedValue({ ...state([]), sessionId: null, activity: [] }),
+        chat,
+      },
+    } as unknown as VerityClient);
+    render(<ProjectQAScreen />);
+    expect(await screen.findByText(/^Nothing yet\./)).toBeTruthy();
+    await act(async () => {
+      fireEvent.press(screen.getByText('Chat'));
+    });
+    expect(chat).toHaveBeenCalledWith('p');
+    expect(mockPush).toHaveBeenCalledWith({ pathname: '/session/[id]', params: { id: 'new-qa' } });
+  });
+
   it('answers a stopped issue and shows the evidence QA checked', async () => {
     setSearchParams({ id: 'p', issue: 'issue-88' });
     const decide = jest.fn().mockResolvedValue(state([issue({ state: 'open', reason: null })]));
@@ -170,13 +254,44 @@ describe('QA page', () => {
       projectQA: { state: jest.fn().mockResolvedValue(state([issue()])), decide },
     } as unknown as VerityClient);
     render(<ProjectQAIssueScreen />);
-    expect(await screen.findByText('sigstore v5 changed its signing API.')).toBeTruthy();
-    expect(screen.getByText('2 of 2 used')).toBeTruthy();
+    expect(
+      await screen.findByText('QA tried and it still fails. sigstore v5 changed its signing API.'),
+    ).toBeTruthy();
+    expect(screen.getAllByText('2 of 2 tries').length).toBeGreaterThan(0);
     expect(screen.getByText('9c03e1f')).toBeTruthy();
     await act(async () => {
-      fireEvent.press(screen.getByRole('button', { name: 'Another round' }));
+      fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
     });
     expect(decide).toHaveBeenCalledWith('p', 'issue-88', 'another_round');
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Another round' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull());
+  });
+});
+
+describe('QA beside the project on a wide screen', () => {
+  it('opens an issue in the same column, goes back and closes', async () => {
+    const client = {
+      getProject: jest.fn().mockRejectedValue(new Error('offline')),
+      projectQA: { state: jest.fn().mockResolvedValue(state([issue()])) },
+    } as unknown as VerityClient;
+    const onClose = jest.fn();
+    const onOpenSession = jest.fn();
+    render(
+      <ProjectQAPane
+        client={client}
+        projectId="p"
+        onClose={onClose}
+        onOpenSession={onOpenSession}
+      />,
+    );
+    expect(await screen.findByText('QA · Project')).toBeTruthy();
+    fireEvent.press(screen.getByText('PR #88 “Update sigstore to v5”'));
+    expect(await screen.findByTestId('project-qa-issue')).toBeTruthy();
+    expect(mockPush).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByLabelText('Back to QA'));
+    expect(await screen.findByText('What QA did')).toBeTruthy();
+    fireEvent.press(screen.getByText('Chat'));
+    expect(onOpenSession).toHaveBeenCalledWith('qa-session');
+    fireEvent.press(screen.getByLabelText('Close QA'));
+    expect(onClose).toHaveBeenCalled();
   });
 });

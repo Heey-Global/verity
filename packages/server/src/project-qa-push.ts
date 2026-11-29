@@ -2,9 +2,9 @@ import type { EventStore, QAIssue } from '@verity/store';
 import type { PushSender } from './push-sender.js';
 
 const REASONS: Record<string, string> = {
-  'rounds-exhausted': 'Repair stopped after the allowed rounds.',
-  'beyond-mandate': 'This needs more than a repair within the mandate.',
-  'emergency-brake': 'QA stopped all repairs.',
+  'rounds-exhausted': 'QA tried and it still fails.',
+  'beyond-mandate': 'This needs more than QA may change on its own.',
+  'emergency-brake': 'QA paused all repairs.',
 };
 
 /**
