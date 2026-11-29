@@ -20,7 +20,8 @@ export interface ForgeStatusReadOptions {
    * background read whose observation has another head reads again; one whose
    * observation has this head, passing CI and known mergeability keeps it for
    * {@link SETTLED_HEAD_MS}. A failure is left at the usual cadence, since a
-   * re-run on the same head is the common next step there. */
+   * re-run on the same head is the common next step there. A conflict caused
+   * by a moving base branch is therefore seen up to that long later. */
   headSha?: string;
 }
 
