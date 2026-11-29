@@ -293,15 +293,10 @@ export function createSessionRepositoryPullRequests(
 // name is not enough to display it in the session's PR bar.
 export function sessionPullRequestBarStatuses(
   rows: ResolvedPullRequest[],
-  legacy?: PullRequestStatus | null,
 ): ResolvedPullRequest['status'][] {
   return rows
     .filter(
-      ({ status, recorded, observedOpen }) =>
-        status.phase === 'open' ||
-        recorded ||
-        observedOpen ||
-        (status.repository.isDefault && status.number === legacy?.number),
+      ({ status, recorded, observedOpen }) => status.phase === 'open' || recorded || observedOpen,
     )
     .map(({ status }) => status);
 }

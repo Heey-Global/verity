@@ -401,9 +401,11 @@ it('reads every branch on its first background read of a repository', async () =
     },
     async () => branches,
   );
-  const rows = await resolve(session, undefined, undefined, undefined, undefined, {
+  const legacy = await status(project, 'feat/a');
+  const rows = await resolve(session, legacy, undefined, undefined, undefined, {
     background: true,
   });
+  expect(legacy?.phase).toBe('merged');
   expect(rows?.map((row) => row.status.phase)).toEqual(['merged']);
   expect(sessionPullRequestBarStatuses(rows ?? [])).toEqual([]);
 });

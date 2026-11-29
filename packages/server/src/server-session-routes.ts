@@ -746,9 +746,7 @@ export function installSessionRoutes(
         ...(pullRequests === undefined
           ? {}
           : {
-              pullRequests: pullRequests
-                ? sessionPullRequestBarStatuses(pullRequests, pullRequest)
-                : null,
+              pullRequests: pullRequests ? sessionPullRequestBarStatuses(pullRequests) : null,
             }),
         ...(identity !== null ? { owner: identity.owner, repo: identity.repo } : {}),
         ...(forgeHost !== null && forgeHost !== 'unknown'
