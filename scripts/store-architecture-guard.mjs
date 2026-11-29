@@ -236,6 +236,24 @@ function isStoreWiring(initializer) {
         );
       }
       if (!ts.isArrowFunction(argument)) return false;
+      if (initializer.expression.text === 'EgressDestinationStore' && index !== 1) {
+        return (
+          argument.parameters.length === 0 &&
+          (index === 0
+            ? ts.isPropertyAccessExpression(argument.body) &&
+              argument.body.expression.kind === ts.SyntaxKind.ThisKeyword &&
+              argument.body.name.text === 'rootDb'
+            : index === 2 &&
+              ts.isCallExpression(argument.body) &&
+              !ts.isOptionalChain(argument.body) &&
+              argument.body.arguments.length === 0 &&
+              ts.isPropertyAccessExpression(argument.body.expression) &&
+              argument.body.expression.name.text === 'readEgressDestinations' &&
+              ts.isPropertyAccessExpression(argument.body.expression.expression) &&
+              argument.body.expression.expression.name.text === 'veritySettings' &&
+              argument.body.expression.expression.expression.kind === ts.SyntaxKind.ThisKeyword)
+        );
+      }
       if (initializer.expression.text === 'AttachmentStore') {
         if (index === 1) return isForwardingCallback(argument, 'putAttachment', 2);
         if (index === 2) return isForwardingCallback(argument, 'putTextBlob', 1);
