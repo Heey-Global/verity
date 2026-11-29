@@ -103,26 +103,36 @@ describe('composer Return handling', () => {
   // composer ignores it. These scan the real handler and the real prop wiring — the two
   // places where a plausible-looking edit silently kills the Return key again.
   const source = readFileSync(join(__dirname, '..', 'app', 'session', '[id].tsx'), 'utf8');
+  const composer = readFileSync(
+    join(__dirname, '..', 'components', 'composer', 'Composer.tsx'),
+    'utf8',
+  );
   it('uses native Return handling with the live keyboard height', () => {
-    const input = source.match(/<PromptComposerInput\b[\s\S]*?\/>/);
+    const input = composer.match(/<PromptComposerInput\b[\s\S]*?\/>/);
     expect(input).not.toBeNull();
-    expect(input?.[0]).toMatch(/submitOnReturn=\{shouldSubmitOnReturn\(keyboardHeight\)\}/);
+    expect(input?.[0]).toMatch(
+      /submitOnReturn=\{keyboardHeight !== undefined && shouldSubmitOnReturn\(keyboardHeight\)\}/,
+    );
     expect(input?.[0]).toContain('onSend={onSend}');
     expect(input?.[0]).toContain('onChangeText={onChangeText}');
     // RN keypress has no modifiers: restoring it submits Shift+Enter too.
-    const webHandler = source.match(/const onComposerKeyPress = useCallback\([\s\S]*?\n  \);/);
+    const webHandler = composer.match(/const onComposerKeyPress = useCallback\([\s\S]*?\n  \);/);
     expect(webHandler).not.toBeNull();
     expect(webHandler?.[0]).toMatch(
-      /if \(Platform\.OS === 'web' && !dead && shouldSendWebKey\(event\.nativeEvent\)\)/,
+      /if \(Platform\.OS === 'web' && !disabled && shouldSendWebKey\(event\.nativeEvent\)\)/,
     );
-    expect(source).not.toContain('suppressReturnChangeRef');
+    expect(composer).not.toContain('suppressReturnChangeRef');
   });
 
   it('feeds the composer the height from the live keyboard event', () => {
     // A constant would type-check and read fine: `null` sends even under the touch
     // keyboard, a large value restores the dead Return key.
-    expect(source).toMatch(/keyboardHeight=\{\s*keyboardHeight\s*\}/);
+    // Bounded to the element: an unbounded match reaches into InputBar's own body.
+    const callSite = source.match(/<InputBar\b[\s\S]*?\/>/);
+    expect(callSite).not.toBeNull();
+    expect(callSite?.[0]).toMatch(/keyboardHeight=\{\s*keyboardHeight\s*\}/);
     expect(source).toMatch(/setKeyboardHeight\(\s*event\.endCoordinates\?\.height\s*\?\?\s*0\s*\)/);
+    expect(source).toMatch(/<Composer\b[\s\S]*?keyboardHeight=\{keyboardHeight\}/);
     expect(source).toMatch(/setKeyboardHeight\(\s*null\s*\)/);
   });
 });

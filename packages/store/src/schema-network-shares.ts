@@ -32,13 +32,32 @@ interface ProjectNetworkShareFoldersTable {
   /** Normalized, `/`-separated, without leading or trailing slash; '' is the share root. */
   path: string;
   name: string;
-  access_mode: 'read-only' | 'read-write';
-  /** Changes with every access change, so approvals bind to the grant they saw. */
+  /** The level of the project's owners and administrators; members have their own. */
+  access_mode: 'none' | 'read-only' | 'read-write';
+  /** Changes with every access change, members' included, so approvals bind to the grant they saw. */
   revision: string;
   created_at: ColumnType<Date, string | undefined, never>;
+}
+
+/** A team member's own level in a project folder; no row means no access. */
+interface ProjectNetworkShareMemberAccessTable {
+  folder_id: string;
+  project_id: string;
+  user_id: string;
+  access_mode: 'read-only' | 'read-write';
+  created_at: ColumnType<Date, string | undefined, never>;
+}
+
+/** The level an invitation gives its invitee in a project folder once they join. */
+interface ProjectInvitationNetworkShareAccessTable {
+  invitation_id: string;
+  folder_id: string;
+  access_mode: 'read-only' | 'read-write';
 }
 
 export interface NetworkShareDatabase {
   network_share_connections: NetworkShareConnectionsTable;
   project_network_share_folders: ProjectNetworkShareFoldersTable;
+  project_network_share_member_access: ProjectNetworkShareMemberAccessTable;
+  project_invitation_network_share_access: ProjectInvitationNetworkShareAccessTable;
 }

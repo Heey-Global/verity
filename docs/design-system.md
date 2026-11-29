@@ -416,12 +416,14 @@ Meeting and Premium; it does not introduce a separate palette or set of effects.
   `surface`, 2 px `signature`-to-`action` edge and `signature` glow. At most one such
   surface appears on Home. A compact header does not require a surrounding pane.
   In light theme use a plain border and no glow or gradient.
-- **Capture:** one component, `CaptureField`, the composer of her panel. Match the session chat composer: full-width text
-  above a row of circular microphone and send controls. Idle controls use `surface`
-  with a border and muted icons; enabled send uses `action` with an `onAction` arrow.
-  While dictating, the microphone uses `action` with an `onAction` check to finish
-  dictation and keep the text. Signature identifies Verity. Listening is said once,
-  in the field. The meeting's model selector is not part of this Home pattern.
+- **Capture:** her panel uses `Composer` (`components/composer/Composer.tsx`), the
+  same component as the session chat: full-width text above a row with the plus
+  button on the left and circular microphone and send controls on the right, with
+  picked attachments previewed above the text. Idle controls use `surface` with a
+  border and muted icons; enabled send uses `action` with an `onAction` arrow. While
+  dictating, the microphone shows a check to finish dictation and keep the text, as
+  in a session. Her panel leaves out the engine chip, Stop and the activity line;
+  Verity chooses her engine herself. Listening is said once, in the field.
 - **Mark:** `VerityMark` is her V on its `signature` halo — with glow where she appears
   as herself, flat on the floating V, in her panel's header and before her
   answers there.

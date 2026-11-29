@@ -318,7 +318,7 @@ def settings(s, x, y):
     g.nav_back(s, L, y + P(72), "Google")
     s.t(L, y + P(118), "Meeting calendars", "display")
     gy = y + P(156)
-    s.t(L, gy, "Work · you@company.com", "label")
+    s.t(L, gy, "Work · you@company.example", "label")
     gy = group(s, L, gy + P(10), [
         ("Watch for meetings", "Ask 5 min before a meeting with a link", {"toggle": True}),
         ("Join automatically", "Without asking first", {"toggle": False}),

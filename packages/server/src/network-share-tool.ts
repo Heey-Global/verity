@@ -17,6 +17,12 @@ import {
 
 import { createHash } from 'node:crypto';
 
+import {
+  networkShareLevelAllows,
+  networkShareLevels,
+  type NetworkShareActor,
+  type NetworkShareLevelOf,
+} from './network-share-access.js';
 import { withNetworkShareTarget } from './network-share-routes.js';
 import {
   NetworkShareError,
@@ -120,7 +126,9 @@ function relativePath(path: string): string {
 }
 
 const READ_ONLY =
-  'This project may only read this folder. An administrator can allow changes in project settings.';
+  'You may only read this folder. A project administrator can give you Read & write in the folder settings.';
+const NOT_AVAILABLE =
+  'This folder is not available to you (anymore). Call folders for the current list.';
 
 function decode(request: { content: string; encoding?: 'utf8' | 'base64' | undefined }): Buffer {
   if (request.encoding !== 'base64') return Buffer.from(request.content, 'utf8');
@@ -146,10 +154,18 @@ export function createNetworkShareTool(deps: {
   store: Pick<EventStore, 'getSession' | 'getProject' | 'networkShares'>;
   client: NetworkShareClient;
   isSealed?: () => boolean;
+  /** Who a call acts for; without it every call acts as the single operator. */
+  actor?: (input: {
+    projectId: string;
+    sessionId: string;
+    turnId: string;
+  }) => Promise<NetworkShareActor>;
   /** Logs one change without its content or credentials. */
   logWrite?: (entry: {
     projectId: string;
     sessionId: string;
+    /** The person the change was made for, when there is one. */
+    userId?: string;
     folderId: string;
     path: string;
     /** Where a rename or move put the item. */
@@ -161,6 +177,11 @@ export function createNetworkShareTool(deps: {
     outcome?: 'failed';
   }) => void;
 }) {
+  const actorOf = async (input: Input): Promise<NetworkShareActor> =>
+    (await deps.actor?.(input)) ?? { kind: 'operator' };
+  const levelsFor = async (input: Input): Promise<NetworkShareLevelOf> =>
+    networkShareLevels(deps.store, input.projectId, await actorOf(input));
+
   const resolve = async (input: Input): Promise<Resolved> => {
     const parsed = networkShareRequestSchema.safeParse(input.request);
     if (!parsed.success) throw new ControlPlaneSessionToolError('invalid network share request');
@@ -174,6 +195,9 @@ export function createNetworkShareTool(deps: {
       throw new ControlPlaneSessionAuthorityError(
         'This folder is not shared with the project (anymore). Call folders for the current list.',
       );
+    const levelOf = await levelsFor(input);
+    if (!networkShareLevelAllows(levelOf(folder), 'read'))
+      throw new ControlPlaneSessionAuthorityError(NOT_AVAILABLE);
     const relative = relativePath(request.path ?? '');
     const sharePath = [folder.path, relative].filter(Boolean).join('/');
     // Normalization already refuses `..`; this keeps the boundary explicit.
@@ -185,7 +209,7 @@ export function createNetworkShareTool(deps: {
           ? 'Name a folder inside the granted folder; the granted folder itself cannot be changed.'
           : 'Name a file inside the folder.',
       );
-    if (networkShareIsMutation(request) && folder.accessMode !== 'read-write')
+    if (networkShareIsMutation(request) && !networkShareLevelAllows(levelOf(folder), 'write'))
       throw new ControlPlaneSessionAuthorityError(READ_ONLY);
     if (
       request.action === 'delete' &&
@@ -218,7 +242,9 @@ export function createNetworkShareTool(deps: {
         throw new ControlPlaneSessionAuthorityError(
           'The destination folder is not shared with the project (anymore). Call folders for the current list.',
         );
-      if (target.accessMode !== 'read-write')
+      if (!networkShareLevelAllows(levelOf(target), 'read'))
+        throw new ControlPlaneSessionAuthorityError(NOT_AVAILABLE);
+      if (!networkShareLevelAllows(levelOf(target), 'write'))
         throw new ControlPlaneSessionAuthorityError(READ_ONLY);
       // A move is one rename on the server; it cannot cross to another share.
       if (target.connectionId !== folder.connectionId)
@@ -287,6 +313,8 @@ export function createNetworkShareTool(deps: {
   };
 
   const run = async <T>(
+    input: Input,
+    need: 'read' | 'write',
     folder: ProjectNetworkShareFolderRecord,
     work: (target: SmbTarget) => Promise<T>,
     /** Further grants the call relies on, such as a move's destination. */
@@ -299,15 +327,26 @@ export function createNetworkShareTool(deps: {
         // The grant must still be the one this call was authorized against; a
         // downgrade between authorization and this point must stop a write.
         if (!current || current.stale || current.revision !== folder.revision) return undefined;
+        const currentOthers: ProjectNetworkShareFolderRecord[] = [];
         for (const other of others) {
           const now = await deps.store.networkShares.projectFolder(other.projectId, other.id);
           if (!now || now.stale || now.revision !== other.revision) return undefined;
+          currentOthers.push(now);
         }
+        // The person's own standing is read again: losing Edit, management or
+        // the account itself ends their access without touching the folder.
+        const levelOf = await levelsFor(input);
+        if (
+          ![current, ...currentOthers].every((grant) =>
+            networkShareLevelAllows(levelOf(grant), need),
+          )
+        )
+          return undefined;
         return { value: await signIn(folder.connectionId, target, work) };
       });
       if (result === undefined)
         throw new ControlPlaneSessionAuthorityError(
-          'This folder is no longer shared with the project.',
+          'This folder is no longer available to you, or your access to it changed.',
         );
       return result.value;
     } catch (error) {
@@ -386,16 +425,17 @@ export function createNetworkShareTool(deps: {
       const { request, folder, sharePath, destination } = resolved;
       if (request.action === 'folders') {
         const folders = await deps.store.networkShares.projectFolders(input.projectId);
+        const levelOf = await levelsFor(input);
         return {
           folders: folders
-            .filter((entry) => !entry.stale)
+            .filter((entry) => !entry.stale && networkShareLevelAllows(levelOf(entry), 'read'))
             .map((entry) => ({
               folderId: entry.id,
               name: entry.name,
               location: [entry.connectionLabel, ...entry.path.split('/').filter(Boolean)].join(
                 ' › ',
               ),
-              access: entry.accessMode,
+              access: levelOf(entry),
             })),
         };
       }
@@ -411,10 +451,12 @@ export function createNetworkShareTool(deps: {
       }
       const relative = (path: string, within = folder) =>
         path.slice(within.path.length).replace(/^\//, '');
+      const actor = await actorOf(input);
       const logChange = (action: NetworkShareLogAction, bytes = 0, failed = false) =>
         deps.logWrite?.({
           projectId: input.projectId,
           sessionId: input.sessionId,
+          ...(actor.kind === 'user' ? { userId: actor.userId } : {}),
           folderId: folder.id,
           path: sharePath,
           ...(destination === undefined
@@ -445,11 +487,15 @@ export function createNetworkShareTool(deps: {
       };
       switch (request.action) {
         case 'list': {
-          const entries = await run(folder, (target) => deps.client.list(target, sharePath));
+          const entries = await run(input, 'read', folder, (target) =>
+            deps.client.list(target, sharePath),
+          );
           return { path: relative(sharePath), entries };
         }
         case 'read': {
-          const file = await run(folder, (target) => deps.client.read(target, sharePath));
+          const file = await run(input, 'read', folder, (target) =>
+            deps.client.read(target, sharePath),
+          );
           const decoded = text(file.content);
           return {
             path: relative(sharePath),
@@ -463,7 +509,7 @@ export function createNetworkShareTool(deps: {
         case 'update': {
           const bytes = decode(request);
           const info = await change(request.action, bytes.byteLength, () =>
-            run(folder, (target) =>
+            run(input, 'write', folder, (target) =>
               request.action === 'create'
                 ? deps.client.create(target, sharePath, bytes)
                 : deps.client.update(target, sharePath, bytes, request.expectedVersion),
@@ -473,7 +519,7 @@ export function createNetworkShareTool(deps: {
         }
         case 'create_folder': {
           await change('create_folder', 0, () =>
-            run(folder, (target) => deps.client.createFolder(target, sharePath)),
+            run(input, 'write', folder, (target) => deps.client.createFolder(target, sharePath)),
           );
           return { path: relative(sharePath), kind: 'folder' };
         }
@@ -482,6 +528,8 @@ export function createNetworkShareTool(deps: {
           if (!destination) throw new ControlPlaneSessionToolError('destination required');
           await change(request.action, 0, () =>
             run(
+              input,
+              'write',
               folder,
               (target) =>
                 deps.client.rename(target, request.kind, sharePath, destination.sharePath),
@@ -496,7 +544,7 @@ export function createNetworkShareTool(deps: {
         }
         case 'delete': {
           await change('delete', 0, () =>
-            run(folder, (target) =>
+            run(input, 'write', folder, (target) =>
               request.kind === 'file'
                 ? deps.client.deleteFile(target, sharePath, request.expectedVersion!)
                 : deps.client.deleteFolder(target, sharePath),
@@ -512,9 +560,13 @@ export function createNetworkShareTool(deps: {
 /** The tool as the server wires it: the real SMB client unless a test supplies one. */
 export function createServerNetworkShareTool(
   deps: {
-    eventStore: Pick<EventStore, 'getSession' | 'getProject' | 'networkShares'>;
+    eventStore: Pick<
+      EventStore,
+      'getSession' | 'getProject' | 'networkShares' | 'runningTurnInitiator'
+    >;
     networkShareClient?: NetworkShareClient | undefined;
     secretCipher?: { isSealed(): boolean } | undefined;
+    authRegistry?: { isEnabled(): boolean } | undefined;
   },
   log: { info(entry: object, message: string): void },
 ): ReturnType<typeof createNetworkShareTool> {
@@ -522,6 +574,12 @@ export function createServerNetworkShareTool(
     store: deps.eventStore,
     client: deps.networkShareClient ?? new SmbClient(),
     isSealed: () => deps.secretCipher?.isSealed() === true,
+    // An automation's turns carry its sponsor, so it acts with their access.
+    actor: async (input) => {
+      if (deps.authRegistry?.isEnabled() !== true) return { kind: 'operator' };
+      const user = await deps.eventStore.runningTurnInitiator(input.sessionId, input.turnId);
+      return user === undefined ? { kind: 'nobody' } : { kind: 'user', userId: user.userId };
+    },
     logWrite: (entry) => log.info(entry, 'Agent changed a network share'),
   });
 }

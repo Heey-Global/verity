@@ -59,25 +59,50 @@ files stay on the NAS.
 ## Give a project folders
 
 In **Project settings › Connectors › Network shares**, choose **Add folder**,
-pick the share, open the folder and choose **Use this folder**. Then choose:
+pick the share, open the folder and choose **Use this folder**. Then choose under
+**Access** what each person's agents may do there:
 
-- **Read only** (the default): agents can browse folders and read files.
-- **Read and write**: agents can also create files and folders, and, after an
-  approval card each time, replace, rename, move and delete them.
+- **No access**: the person's agents do not see the folder.
+- **Read only**: agents can browse folders and read files.
+- **Read & write**: agents can also create files and folders on their own and,
+  after an approval card each time, replace, rename, move and delete them.
 
-The folder includes its subfolders. Tap a folder in the list to change its
-access or remove it from the project. Removing a folder or lowering its access
+The first row, **Owners & admins**, applies to the project's creator, everyone
+who manages the project and instance administrators. It starts at **Read
+only**. Below it, every other member who may work with agents (Edit) has a row
+of their own, starting at **No access**. No row limits another: a team member
+may have Read & write where owners and administrators may only read. Members
+who may only read the project never reach its network folders.
+
+A turn uses the level of the person it runs for. An automation runs for the
+person who set it up, so it has their access and loses it with them. A turn that
+runs for nobody, such as one Verity started itself or an automation from before
+sponsors were recorded, has no access. Without user accounts there is one
+operator, who has the Owners & admins level.
+
+When you invite someone with Edit, the invitation lists the project's folders
+and sets their level in each, starting at **No access**. The levels apply when
+the invitation is accepted. A member who loses Edit loses their folder levels,
+and giving Edit back starts again from No access.
+
+The folder includes its subfolders. Tap a folder in the list to change levels
+or remove it from the project. Removing a folder or lowering anyone's level
 applies to the next agent action, also in sessions that are already running.
 When a project gets its first folder, sessions that are already running may only
-see the network share tools after they are restarted. Project members can see which
-folders their project uses; adding, changing and removing them is for
-administrators.
+see the network share tools after they are restarted. Project members see which
+folders their project uses and their own level in each; adding, changing and
+removing folders and levels is for administrators.
+
+When updating from a version without per-person levels, every member with Edit
+keeps the level the project had in each existing folder, and open invitations
+with Edit give the same, so nobody loses access with the update.
 
 ## What agents can do
 
 Agents in Claude and Codex sessions use these tools:
 
-- `verity_share_folders`: the folders granted to the project and their access.
+- `verity_share_folders`: the folders the person a turn runs for may use, with
+  their level.
 - `verity_share_list`: folders and files inside a granted folder.
 - `verity_share_read`: a file's content, as text when it is valid UTF-8 and as
   base64 otherwise, with its version.
@@ -93,7 +118,10 @@ Agents in Claude and Codex sessions use these tools:
 - `verity_share_delete`: deletes a file, only while it still has the version from
   the agent's latest read, or an empty folder.
 
-Replacing, renaming, moving and deleting each need an approval card. The card
+Replacing, renaming, moving and deleting each need an approval card. Only
+someone with Read & write in the folder can allow it, and for a move also at
+the destination; another member watching the session who may only read cannot.
+The card
 names the share and the folders as they appear in Verity, says what approving
 does, and shows the beginning of a replacement's new text; the full request is
 one tap away. Nothing is replaced at the destination of a rename or move: it
@@ -161,9 +189,9 @@ keeps the file open and writes to it during those few moments is not detected.
 ## Logging
 
 Every agent call is recorded in the tool audit trail without its arguments.
-Every change is also logged by the server with project, folder, action, path,
-the destination of a rename or move and the size of a write; file contents and
-credentials are never logged.
+Every change is also logged by the server with project, the person it was made
+for, folder, action, path, the destination of a rename or move and the size of a
+write; file contents and credentials are never logged.
 
 ## Server installation
 

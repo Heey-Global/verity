@@ -41,6 +41,10 @@ const generatedDirectories = new Set([
   '.venv',
   '__pycache__',
 ]);
+// Written beside a script merely by running it. They stay unpublished like every
+// generated directory, but naming them in the session notice reported nothing
+// anyone had done wrong, so the notice reappeared after every generator run.
+const runtimeCaches = new Set(['__pycache__']);
 const skippedVersion = 'snapshot-skipped';
 const ignoredPath = (path: string) =>
   path
@@ -318,8 +322,13 @@ export class DocumentWorkspace {
     }));
   }
   get warning(): string | undefined {
-    if (!this.skippedPaths.size) return undefined;
-    return `Documents sync skipped unsupported or generated entries: ${[...this.skippedPaths].slice(0, 10).join(', ')}${this.skippedPaths.size > 10 ? ' (and more)' : ''}. These entries remain on disk and are not published. Move code, builds and package installs to the code working directory; replace document symlinks with regular files.`;
+    const paths = [...this.skippedPaths].filter(
+      (path) =>
+        this.skippedReasons.get(path) !== 'generated' ||
+        !runtimeCaches.has(path.slice(path.lastIndexOf('/') + 1)),
+    );
+    if (!paths.length) return undefined;
+    return `Documents sync skipped unsupported or generated entries: ${paths.slice(0, 10).join(', ')}${paths.length > 10 ? ' (and more)' : ''}. These entries remain on disk and are not published. Move code, builds and package installs to the code working directory; replace document symlinks with regular files.`;
   }
 
   constructor(
