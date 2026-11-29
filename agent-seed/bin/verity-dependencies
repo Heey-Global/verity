@@ -931,6 +931,30 @@ function packageRoot(repository, requested) {
     return matches[0] === path ? undefined : matches[0];
   };
 
+  const lockfileOwner = (path) => {
+    const workspace = workspaceRoot(path);
+    if (workspace) return workspace;
+    for (let parent = path; parent !== repository;) {
+      parent = dirname(parent);
+      const lock = JSON.parse(
+        read(join(parent, 'npm-shrinkwrap.json')) ??
+          read(join(parent, 'package-lock.json')) ??
+          'null',
+      );
+      const packages = lock?.packages ?? {};
+      if (
+        Object.hasOwn(packages, relative(parent, path)) ||
+        Object.values(packages).some(
+          (entry) =>
+            entry?.link &&
+            typeof entry.resolved === 'string' &&
+            resolve(parent, entry.resolved) === path,
+        )
+      )
+        return parent;
+    }
+  };
+
   const candidates = [];
   if (requested !== undefined) {
     const path = resolve(repository, requested);
@@ -946,7 +970,7 @@ function packageRoot(repository, requested) {
       if (hasManifest(path)) candidates.unshift(path);
     }
     for (const candidate of candidates.reverse()) {
-      const owner = workspaceRoot(candidate);
+      const owner = lockfileOwner(candidate);
       if (owner || hasNpmLock(candidate))
         return packageRoot(repository, relative(repository, owner ?? candidate));
     }
@@ -973,7 +997,7 @@ function packageRoot(repository, requested) {
         isFile('package.json') &&
         ['package-lock.json', 'npm-shrinkwrap.json'].some(isFile) &&
         manager(candidate) === 'npm' &&
-        !workspaceRoot(candidate)
+        !lockfileOwner(candidate)
       )
         candidates.push(candidate);
     }
@@ -995,10 +1019,12 @@ function packageRoot(repository, requested) {
     git('-C', path, 'rev-parse', '--show-toplevel') !== repository
   )
     throw new Error('--package must name a package directory in this worktree.');
-  const owner = workspaceRoot(path);
+  const owner = lockfileOwner(path);
   if (owner)
     throw new Error(
-      'Use the enclosing npm workspace with --package ' +
+      (workspaceRoot(path)
+        ? 'Use the enclosing npm workspace with --package '
+        : 'Use the npm package that owns this lockfile entry with --package ') +
         JSON.stringify(relative(repository, owner) || '.') +
         '.',
     );

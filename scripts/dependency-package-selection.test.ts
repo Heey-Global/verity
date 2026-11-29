@@ -94,6 +94,25 @@ describe('dependency package selection', () => {
     );
     expect(readFileSync(f.called, 'utf8').match(/\nci\n/g)).toHaveLength(1);
   });
+  it('rejects independent activation of a package owned by an ancestor lockfile', () => {
+    const f = fixture();
+    const app = join(f.worktree, 'app');
+    mkdirSync(app);
+    cpSync(join(f.worktree, 'package.json'), join(app, 'package.json'));
+    cpSync(join(f.worktree, 'package-lock.json'), join(app, 'package-lock.json'));
+    writeFileSync(
+      join(f.worktree, 'package-lock.json'),
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: { 'node_modules/app': { resolved: 'app', link: true } },
+      }),
+    );
+    const install = f.run('install', {}, '--package', 'app');
+    expect(install.status).toBe(1);
+    expect(install.stderr).toContain('owns this lockfile entry with --package "."');
+    expect(existsSync(f.called)).toBe(false);
+  });
+
   it('treats install help and unsupported flags as read-only', () => {
     const f = fixture();
     const help = f.run('install', {}, '--help');
