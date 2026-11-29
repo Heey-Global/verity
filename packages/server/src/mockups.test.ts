@@ -275,8 +275,11 @@ describe('presenting mockups', () => {
         's1',
         presentMockupsRequestSchema.parse({ screens: [{ name: 'Many', htmlPath: 'many.html' }] }),
       )
-      .catch((error: unknown) => String(error));
-    expect(String(refusal).match(/<x-tag/g)).toHaveLength(10);
+      .then(
+        () => 'presented',
+        (error: unknown) => (error instanceof Error ? error.message : 'not an Error'),
+      );
+    expect(refusal.match(/<x-tag/g)).toHaveLength(10);
     expect(refusal).toContain(', …. ');
     // Nothing half-presented: the refused file opens no round.
     expect((await store.getSession('s1'))?.mockupReview).toBeUndefined();
