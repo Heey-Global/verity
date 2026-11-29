@@ -121,8 +121,17 @@ describe('shared dependency reuse', () => {
     expect(f.run('status', {}, '--package', 'outside').status).toBe(1);
 
     writeFileSync(
+      join(app, 'package.json'),
+      JSON.stringify({ name: 'app', workspaces: ['/example'] }),
+    );
+    cpSync(join(app, 'package-lock.json'), join(example, 'package-lock.json'));
+    expect(f.run('status').stderr).toContain('Use --package with one of: "another", "app"');
+    rmSync(join(example, 'package-lock.json'));
+    cpSync(join(f.worktree, 'another', 'package.json'), join(app, 'package.json'));
+
+    writeFileSync(
       join(f.worktree, 'package.json'),
-      JSON.stringify({ name: 'root', workspaces: ['a*', '!app'] }),
+      JSON.stringify({ name: 'root', workspaces: ['/a*', '!app'] }),
     );
     expect(f.run('status', {}, '--package', 'app').status).toBe(0);
     expect(f.run('status', {}, '--package', 'another').stderr).toContain(

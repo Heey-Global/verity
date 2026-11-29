@@ -887,7 +887,7 @@ function packageRoot(repository, requested) {
           if (typeof pattern !== 'string') return matched;
           const excluded = pattern.startsWith('!');
           const glob = (excluded ? pattern.slice(1) : pattern)
-            .replace(/^\.\//u, '')
+            .replace(/^(?:\.\/|\/+)/u, '')
             .replace(/\/+$/u, '');
           return matchesGlob(member, glob) ? !excluded : matched;
         }, false)
@@ -928,7 +928,7 @@ function packageRoot(repository, requested) {
             .filter((path) => path.endsWith('/package.json'))
             .map((path) => dirname(join(repository, path))),
         ),
-      ].filter((path) => hasManifest(path) && hasNpmLock(path)),
+      ].filter((path) => hasManifest(path) && hasNpmLock(path) && !workspaceRoot(path)),
     );
     if (candidates.length > 1)
       throw new Error(
