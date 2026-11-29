@@ -11,6 +11,10 @@ import { tint } from './tint';
  *
  * An option with an `icon` shows only the symbol, for a category whose symbol
  * is unmistakable (the favorites star); its `label` becomes the spoken name.
+ *
+ * `fill` shares the width evenly between the chips, for a short fixed set of
+ * levels to choose from (no access, read only, read & write) rather than a
+ * list filter; the chips then also read as a radio group.
  */
 export function FilterChips<T extends string>({
   options,
@@ -19,6 +23,8 @@ export function FilterChips<T extends string>({
   accessibilityLabel,
   wrap = false,
   compact = false,
+  fill = false,
+  disabled = false,
 }: {
   options: readonly { value: T; label: string; icon?: IconName }[];
   value: T;
@@ -27,6 +33,9 @@ export function FilterChips<T extends string>({
   /** Keep every category visible on narrow screens and with enlarged text. */
   wrap?: boolean;
   compact?: boolean;
+  /** Equal-width chips across the full row. */
+  fill?: boolean;
+  disabled?: boolean;
 }) {
   const { theme } = useUnistyles();
   const chips = (
@@ -37,12 +46,15 @@ export function FilterChips<T extends string>({
           <Pressable
             key={option.value}
             onPress={() => onChange(option.value)}
-            accessibilityRole="tab"
-            accessibilityState={{ selected }}
+            disabled={disabled}
+            accessibilityRole={fill ? 'radio' : 'tab'}
+            accessibilityState={fill ? { checked: selected, disabled } : { selected, disabled }}
             {...(option.icon ? { accessibilityLabel: option.label } : {})}
             style={({ pressed }) => [
               styles.chip,
               compact ? styles.compact : null,
+              fill ? styles.fillChip : null,
+              disabled ? styles.disabled : null,
               option.icon ? styles.iconChip : null,
               selected ? styles.selected : null,
               pressed && !selected ? styles.pressed : null,
@@ -70,6 +82,16 @@ export function FilterChips<T extends string>({
       })}
     </>
   );
+  if (fill)
+    return (
+      <View
+        style={[styles.row, styles.fill]}
+        accessibilityRole="radiogroup"
+        accessibilityLabel={accessibilityLabel}
+      >
+        {chips}
+      </View>
+    );
   return wrap ? (
     <View
       style={[styles.row, styles.wrap]}
@@ -94,6 +116,9 @@ export function FilterChips<T extends string>({
 const styles = StyleSheet.create((theme) => ({
   row: { gap: theme.spacing.sm, paddingVertical: theme.spacing.xxs },
   wrap: { flexDirection: 'row', flexWrap: 'wrap' },
+  fill: { flexDirection: 'row' },
+  fillChip: { flex: 1, alignItems: 'center', paddingHorizontal: theme.spacing.xs },
+  disabled: { opacity: 0.5 },
   compact: { paddingHorizontal: theme.spacing.sm },
   compactLabel: { ...theme.typography.bodySmall },
   // Square-ish, so a symbol chip reads as one of the set rather than a stray icon.

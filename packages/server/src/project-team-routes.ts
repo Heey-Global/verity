@@ -22,6 +22,18 @@ const inviteBody = z
     canExecute: z.boolean(),
     /** "Can work with code"; only with `canExecute`. Absent from apps that predate it. */
     canCode: z.boolean().optional(),
+    /** Levels in the project's network share folders; folders not named start without access. */
+    networkShareAccess: z
+      .array(
+        z
+          .object({
+            folderId: z.string().min(1).max(200),
+            accessMode: z.enum(['none', 'read-only', 'read-write']),
+          })
+          .strict(),
+      )
+      .max(500)
+      .optional(),
     /** The inviter's own name, as invited people see it (asked once). */
     inviterName: z.string().trim().min(1).max(80).optional(),
   })
@@ -152,6 +164,9 @@ export function registerProjectTeamRoutes(
         inviteeName: body.inviteeName,
         canExecute: body.canExecute,
         ...(body.canCode === undefined ? {} : { canCode: body.canCode }),
+        ...(body.networkShareAccess === undefined
+          ? {}
+          : { networkShareAccess: body.networkShareAccess }),
       });
       reply.header('cache-control', 'no-store').code(201);
       return {

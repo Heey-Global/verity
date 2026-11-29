@@ -81,7 +81,10 @@ export function registerSessionControlRoutes(
       !(await deps.mayAllowPermission(request, id, toolUseId))
     ) {
       reply.code(403);
-      return { error: 'Allowing secret use or network access needs permission to work with code.' };
+      return {
+        error:
+          'You cannot allow this. Secret use and network access need permission to work with code, and changing a network folder needs Read & write in it.',
+      };
     }
     const decision =
       body.behavior === 'allow'

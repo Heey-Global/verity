@@ -32,7 +32,13 @@ function source(options: {
   pending: string[];
   detached?: { toolUseId: string; tool: string }[];
   count?: number;
-  prompt?: { at: number; id: string; tool: string };
+  prompt?: { at: number; id: string; tool: string; input?: Record<string, unknown> };
+  /** The requester's standing and levels in the project's network share folders. */
+  shares?: {
+    role: 'owner' | 'member' | 'none';
+    folders: Record<string, 'none' | 'read-only' | 'read-write'>;
+    own?: Record<string, 'read-only' | 'read-write'>;
+  };
 }) {
   const count = options.count ?? 5;
   const events = Array.from({ length: count }, (_, i) => {
@@ -43,7 +49,7 @@ function source(options: {
             t: 'permission',
             id: options.prompt.id,
             tool: options.prompt.tool,
-            input: {},
+            input: options.prompt.input ?? {},
             riskClass: 'ask',
           }
         : { t: 'text', delta: 'filler' };
@@ -59,6 +65,16 @@ function source(options: {
       isActiveAdministrator: vi.fn(async () => false),
       getSession: vi.fn(async () => ({ sessionId: 's', projectId: 'p' }) as never),
       hasProjectPermission: vi.fn(async () => false),
+      networkShares: {
+        projectFolder: vi.fn(async (_project: string, id: string) => {
+          const accessMode = options.shares?.folders[id];
+          return accessMode === undefined ? undefined : { id, accessMode, stale: false };
+        }),
+        members: {
+          role: vi.fn(async () => options.shares?.role ?? 'none'),
+          memberLevels: vi.fn(async () => new Map(Object.entries(options.shares?.own ?? {}))),
+        },
+      } as never,
     },
     conductor: {
       pendingPermissions: () => [
@@ -118,5 +134,103 @@ describe('mayAllowPermission', () => {
     const general = source({ pending: ['t1'], prompt: { at: 2, id: 't1', tool: 'Bash' } });
     expect(await mayAllowPermission(general, editor, 's', 't1')).toBe(true);
     expect(await mayAllowPermission(source({ pending: [] }), editor, 's', 'link-1')).toBe(true);
+  });
+
+  describe('network share changes', () => {
+    const card = (input: Record<string, unknown>) => ({
+      pending: ['t1'],
+      prompt: { at: 2, id: 't1', tool: 'mcp__verity__verity_network_shares', input },
+    });
+
+    it('needs Read & write in the folder, whatever Code says', async () => {
+      const remove = card({ action: 'delete', folderId: 'f1', path: 'a.md', kind: 'file' });
+      const reader = source({
+        ...remove,
+        shares: { role: 'member', folders: { f1: 'read-write' }, own: { f1: 'read-only' } },
+      });
+      reader.store.hasProjectPermission.mockResolvedValue(true);
+      expect(await mayAllowPermission(reader, editor, 's', 't1')).toBe(false);
+      const writer = source({
+        ...remove,
+        shares: { role: 'member', folders: { f1: 'read-only' }, own: { f1: 'read-write' } },
+      });
+      expect(await mayAllowPermission(writer, editor, 's', 't1')).toBe(true);
+    });
+
+    it('holds owners to the folder level, not to Code', async () => {
+      const remove = card({ action: 'delete', folderId: 'f1', path: 'a', kind: 'folder' });
+      expect(
+        await mayAllowPermission(
+          source({ ...remove, shares: { role: 'owner', folders: { f1: 'read-only' } } }),
+          editor,
+          's',
+          't1',
+        ),
+      ).toBe(false);
+      expect(
+        await mayAllowPermission(
+          source({ ...remove, shares: { role: 'owner', folders: { f1: 'read-write' } } }),
+          editor,
+          's',
+          't1',
+        ),
+      ).toBe(true);
+    });
+
+    it('needs Read & write at the destination of a move too', async () => {
+      const move = card({
+        action: 'move',
+        folderId: 'f1',
+        toFolderId: 'f2',
+        path: 'a.md',
+        toPath: 'a.md',
+        kind: 'file',
+      });
+      const shares = (f2: 'read-only' | 'read-write') => ({
+        role: 'member' as const,
+        folders: { f1: 'read-write' as const, f2: 'read-write' as const },
+        own: { f1: 'read-write' as const, f2 },
+      });
+      expect(
+        await mayAllowPermission(
+          source({ ...move, shares: shares('read-only') }),
+          editor,
+          's',
+          't1',
+        ),
+      ).toBe(false);
+      expect(
+        await mayAllowPermission(
+          source({ ...move, shares: shares('read-write') }),
+          editor,
+          's',
+          't1',
+        ),
+      ).toBe(true);
+    });
+
+    it('refuses a card whose folder is gone or whose event cannot be read', async () => {
+      const gone = card({ action: 'delete', folderId: 'f9', path: 'a.md', kind: 'file' });
+      expect(
+        await mayAllowPermission(
+          source({ ...gone, shares: { role: 'owner', folders: {} } }),
+          editor,
+          's',
+          't1',
+        ),
+      ).toBe(false);
+      const detached = source({
+        pending: [],
+        detached: [{ toolUseId: 'd1', tool: 'verity_network_shares' }],
+        shares: { role: 'owner', folders: { f1: 'read-write' } },
+      });
+      expect(await mayAllowPermission(detached, editor, 's', 'd1')).toBe(false);
+    });
+
+    it('lets the single operator allow without accounts', async () => {
+      const remove = card({ action: 'delete', folderId: 'f1', path: 'a.md', kind: 'file' });
+      const operator = { localUserId: null, headers: {} } as unknown as FastifyRequest;
+      expect(await mayAllowPermission(source({ ...remove }), operator, 's', 't1')).toBe(true);
+    });
   });
 });

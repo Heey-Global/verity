@@ -1,11 +1,14 @@
 // Project settings › Connectors › Network shares: the folders on centrally
-// connected SMB shares that this project's agents may use, each read only or
-// read and write. Adding a folder runs in one sheet: share, folder, access.
+// connected SMB shares that this project's agents may use. Each folder has a
+// level for the project's owners and administrators and one per team member:
+// no access, read only, or read & write. Adding a folder runs in one sheet:
+// share, folder, access.
 import {
   VerityApiError,
   type NetworkShareAccessMode,
   type NetworkShareConnection,
   type NetworkShareFolderListing,
+  type NetworkShareTeamMember,
   type ProjectNetworkShareFolder,
   type VerityClient,
 } from '@verity/mobile';
@@ -14,13 +17,13 @@ import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
-import { Button, Group, Row, Sheet, SheetHeaderButton, Text } from '../ui';
+import { Button, Group, Row, SectionHeader, Sheet, SheetHeaderButton, Text } from '../ui';
 import {
-  SettingsChoiceRow,
-  SettingsGroup,
-  SettingsListPanel,
-  SettingsNavRow,
-} from './SettingsChrome';
+  NETWORK_SHARE_ACCESS_LABELS,
+  NetworkShareAccessRow,
+  NetworkShareLevelsExplained,
+} from './NetworkShareAccess';
+import { SettingsGroup, SettingsListPanel, SettingsNavRow } from './SettingsChrome';
 
 type Step =
   | { kind: 'share' }
@@ -30,45 +33,65 @@ type Step =
       connection: NetworkShareConnection;
       path: string;
       accessMode: NetworkShareAccessMode;
+      /** Team members' levels by user; anyone not here has no access. */
+      members: Record<string, NetworkShareAccessMode>;
     }
   | { kind: 'manage'; folder: ProjectNetworkShareFolder };
-
-const ACCESS_LABELS: Record<NetworkShareAccessMode, string> = {
-  'read-only': 'Read only',
-  'read-write': 'Read and write',
-};
 
 /** `Studio NAS › Projects › Briefs`: the share's name, then the folders inside it. */
 function networkShareLocation(label: string, path: string): string {
   return [label, ...path.split('/').filter(Boolean)].join(' › ');
 }
 
-function AccessChoices({
-  value,
+/**
+ * Everyone's level in one folder: owners and administrators first, then each
+ * team member who may work with agents. No row limits another, so a member may
+ * hold more than the owners.
+ */
+function AccessList({
+  owners,
+  members,
+  levelOf,
   disabled,
-  onChange,
+  onOwners,
+  onMember,
 }: {
-  value: NetworkShareAccessMode;
-  disabled?: boolean;
-  onChange: (mode: NetworkShareAccessMode) => void;
+  owners: NetworkShareAccessMode;
+  members: readonly NetworkShareTeamMember[];
+  levelOf: (userId: string) => NetworkShareAccessMode;
+  disabled: boolean;
+  onOwners: (mode: NetworkShareAccessMode) => void;
+  onMember: (userId: string, mode: NetworkShareAccessMode) => void;
 }) {
   return (
-    <SettingsListPanel>
-      <SettingsChoiceRow
-        title={ACCESS_LABELS['read-only']}
-        subtitle="Agents can browse and read files"
-        selected={value === 'read-only'}
-        disabled={disabled}
-        onPress={() => onChange('read-only')}
-      />
-      <SettingsChoiceRow
-        title={ACCESS_LABELS['read-write']}
-        subtitle="Agents can also create and update files"
-        selected={value === 'read-write'}
-        disabled={disabled}
-        onPress={() => onChange('read-write')}
-      />
-    </SettingsListPanel>
+    <View style={styles.stack}>
+      <SectionHeader title="Access" variant="eyebrow" />
+      <Group>
+        <NetworkShareAccessRow
+          icon="shield"
+          title="Owners & admins"
+          subtitle="You and everyone who manages the project"
+          value={owners}
+          disabled={disabled}
+          onChange={onOwners}
+        />
+        {members.map((member) => (
+          <NetworkShareAccessRow
+            key={member.userId}
+            icon="user"
+            title={member.displayName ?? 'Team member'}
+            value={levelOf(member.userId)}
+            disabled={disabled}
+            onChange={(mode) => onMember(member.userId, mode)}
+          />
+        ))}
+      </Group>
+      <Text variant="bodySmall" tone="muted">
+        What each person’s agents and automations may do in this folder. Changes apply immediately.
+      </Text>
+      <SectionHeader title="What agents may do" variant="eyebrow" />
+      <NetworkShareLevelsExplained />
+    </View>
   );
 }
 
@@ -86,6 +109,8 @@ export function ProjectNetworkShares({
   onlyWhenUsed?: boolean;
 }) {
   const [folders, setFolders] = useState<ProjectNetworkShareFolder[]>();
+  /** Team members who can be given a level, also in a folder not added yet. */
+  const [team, setTeam] = useState<NetworkShareTeamMember[]>([]);
   /** Undefined while loading; null when the person may not manage folders. */
   const [connections, setConnections] = useState<NetworkShareConnection[] | null>();
   const [step, setStep] = useState<Step>();
@@ -97,7 +122,7 @@ export function ProjectNetworkShares({
   const load = useCallback(async () => {
     const current = ++loads.current;
     const [list, shares] = await Promise.all([
-      client.networkShares.listProjectFolders(projectId),
+      client.networkShares.projectFolderAccess(projectId),
       // Folders stay visible when the shares cannot be listed; only managing waits.
       client.networkShares
         .listConnections()
@@ -112,7 +137,8 @@ export function ProjectNetworkShares({
         })),
     ]);
     if (current !== loads.current) return;
-    setFolders(list);
+    setFolders(list.folders);
+    setTeam(list.members);
     setError('error' in shares ? shares.error : undefined);
     setConnections(shares.connections);
   }, [client, projectId]);
@@ -267,7 +293,14 @@ export function ProjectNetworkShares({
         fullWidth
         disabled={busy || step.listing === undefined}
         onPress={() =>
-          setStep({ kind: 'access', connection: step.connection, path, accessMode: 'read-only' })
+          // Owners start reading; team members start without access.
+          setStep({
+            kind: 'access',
+            connection: step.connection,
+            path,
+            accessMode: 'read-only',
+            members: {},
+          })
         }
       />
     );
@@ -280,10 +313,15 @@ export function ProjectNetworkShares({
         <Text variant="body" tone="muted">
           {`${networkShareLocation(step.connection.label, step.path)}, including its subfolders`}
         </Text>
-        <AccessChoices
-          value={step.accessMode}
+        <AccessList
+          owners={step.accessMode}
+          members={team}
+          levelOf={(userId) => step.members[userId] ?? 'none'}
           disabled={busy}
-          onChange={(accessMode) => setStep({ ...step, accessMode })}
+          onOwners={(accessMode) => setStep({ ...step, accessMode })}
+          onMember={(userId, mode) =>
+            setStep({ ...step, members: { ...step.members, [userId]: mode } })
+          }
         />
         <Text variant="bodySmall" tone="muted">
           You can change this later. Agents never get more rights than the NAS account allows.
@@ -303,6 +341,15 @@ export function ProjectNetworkShares({
                 connectionId: step.connection.id,
                 path: step.path,
                 accessMode: step.accessMode,
+                // Only levels that were given; a server without member levels gets none.
+                ...(Object.values(step.members).some((mode) => mode !== 'none')
+                  ? {
+                      members: Object.entries(step.members).map(([userId, accessMode]) => ({
+                        userId,
+                        accessMode,
+                      })),
+                    }
+                  : {}),
               }),
             () => setStep(undefined),
           )
@@ -312,6 +359,17 @@ export function ProjectNetworkShares({
   } else if (step?.kind === 'manage') {
     const { folder } = step;
     title = folder.name;
+    const change = (patch: Parameters<typeof client.networkShares.setProjectFolderAccess>[2]) =>
+      void perform(async () => {
+        const opened = navigation.current;
+        const updated = await client.networkShares.setProjectFolderAccess(
+          projectId,
+          folder.id,
+          patch,
+        );
+        // A sheet closed meanwhile stays closed.
+        if (opened === navigation.current) setStep({ kind: 'manage', folder: updated });
+      });
     body = (
       <View style={styles.stack}>
         <Text variant="body" tone="muted">
@@ -323,21 +381,15 @@ export function ProjectNetworkShares({
             again.
           </Text>
         ) : (
-          <AccessChoices
-            value={folder.accessMode}
-            disabled={busy}
-            onChange={(accessMode) =>
-              void perform(async () => {
-                const opened = navigation.current;
-                const updated = await client.networkShares.setProjectFolderAccess(
-                  projectId,
-                  folder.id,
-                  accessMode,
-                );
-                // A sheet closed meanwhile stays closed.
-                if (opened === navigation.current) setStep({ kind: 'manage', folder: updated });
-              })
+          <AccessList
+            owners={folder.accessMode}
+            members={folder.members}
+            levelOf={(userId) =>
+              folder.members.find((member) => member.userId === userId)?.accessMode ?? 'none'
             }
+            disabled={busy}
+            onOwners={(accessMode) => change({ accessMode })}
+            onMember={(userId, accessMode) => change({ members: [{ userId, accessMode }] })}
           />
         )}
         <Text variant="bodySmall" tone="muted">
@@ -380,7 +432,13 @@ export function ProjectNetworkShares({
             subtitle={networkShareLocation(folder.connectionLabel, folder.path)}
             {...(folder.stale
               ? { status: { intent: 'needsSetup' as const, label: 'Add again' } }
-              : { value: ACCESS_LABELS[folder.accessMode] })}
+              : {
+                  // Administrators see the owners' level; everyone else their own.
+                  value:
+                    NETWORK_SHARE_ACCESS_LABELS[
+                      canManage ? folder.accessMode : (folder.viewerAccess ?? folder.accessMode)
+                    ],
+                })}
             disabled={!canManage}
             onPress={() => {
               setError(undefined);
