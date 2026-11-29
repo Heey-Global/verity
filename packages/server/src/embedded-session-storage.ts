@@ -128,10 +128,9 @@ export function createEmbeddedSessionStorage(ctx: {
                 project.imageOverrideRef ||
                 ctx.devServers()?.hasRunningServers(projectId) ||
                 ctx.devServers()?.hasUnverifiedServers(projectId) ||
-                (localPreviewManager?.listProject(projectId).length ?? 0) > 0 ||
-                (await eventStore.listPublicPreviewShares(projectId)).some((share) =>
-                  ['creating', 'active', 'revoking'].includes(share.state),
-                )
+                // Live public shares are refused by the storage fence around
+                // this check; an offline link reads no runner cache.
+                (localPreviewManager?.listProject(projectId).length ?? 0) > 0
               )
                 throw cacheMaintenanceFailure('runtime-not-idle');
               const sessions = new Set(
