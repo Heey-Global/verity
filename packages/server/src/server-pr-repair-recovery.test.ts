@@ -25,7 +25,10 @@ const serverDeps = () => ({
   eventStore: ctx.store,
   bus,
   conductor,
-  branches: branchSvc as unknown as NonNullable<ServerDeps['branches']>,
+  branches: {
+    ...branchSvc,
+    worktreeRevisions: async () => new Set([failingPr().headSha]),
+  } as unknown as NonNullable<ServerDeps['branches']>,
   branchPrStatus: vi.fn(async () => failingPr()),
 });
 
