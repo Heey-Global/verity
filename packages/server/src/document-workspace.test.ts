@@ -373,14 +373,18 @@ it('distinguishes generated caches from unsafe entries while publishing regular 
   await mkdir(join(a.view, '__pycache__'));
   await writeFile(join(a.view, '__pycache__', 'module.pyc'), 'generated');
   await symlink(root, join(a.view, 'unsafe-link'));
+  await mkdir(join(a.view, '.venv'));
   await writeFile(join(a.view, 'note.md'), 'publish');
   await a.prepare();
   expect(a.excludedEntries).toEqual(
     expect.arrayContaining([
       { path: '__pycache__', reason: 'generated' },
+      { path: '.venv', reason: 'generated' },
       { path: 'unsafe-link', reason: 'unsupported' },
     ]),
   );
+  // Only runtime caches leave the notice; a misplaced environment still shows.
+  expect(a.warning).toContain('.venv');
   expect(a.warning).toContain('unsafe-link');
   expect(a.warning).not.toContain('__pycache__');
   expect((await a.publish()).changed).toEqual(['note.md']);

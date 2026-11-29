@@ -9,6 +9,7 @@ Inter is not available in the render sandbox, so DejaVu Sans stands in.
 
 Run: see README.md in this directory.
 """
+import base64
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -36,7 +37,10 @@ TYPE = {
 # Sheets land in the directory the generator runs from, so they can go straight to the
 # design pages that show them. See README.md.
 OUT = Path.cwd()
-VMARK = str(Path(__file__).resolve().parent.parent / "website" / "site" / "assets" / "verity-mark.png")
+# Embedded, so a sheet carries no local path and renders wherever it is opened.
+VMARK = "data:image/png;base64," + base64.b64encode(
+    (Path(__file__).resolve().parent.parent / "website" / "site" / "assets" / "verity-mark.png").read_bytes()
+).decode("ascii")
 
 
 def tint(role, strength, over="surface"):
