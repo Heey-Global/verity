@@ -124,12 +124,15 @@ describe('shared dependency reuse', () => {
     symlinkSync(f.root, join(f.worktree, 'outside'));
     expect(f.run('status', {}, '--package', 'outside').status).toBe(1);
 
+    const nativePrefix = { TEST_REAL_NPM_PREFIX: process.env.PATH ?? '' };
     writeFileSync(
       join(app, 'package.json'),
       JSON.stringify({ name: 'app', workspaces: ['!!/example'] }),
     );
     cpSync(join(app, 'package-lock.json'), join(example, 'package-lock.json'));
-    expect(f.run('status').stderr).toContain('Use --package with one of: "another", "app"');
+    expect(f.run('status', nativePrefix).stderr).toContain(
+      'Use --package with one of: "another", "app"',
+    );
     rmSync(join(example, 'package-lock.json'));
     cpSync(join(f.worktree, 'another', 'package.json'), join(app, 'package.json'));
 
@@ -137,8 +140,8 @@ describe('shared dependency reuse', () => {
       join(f.worktree, 'package.json'),
       JSON.stringify({ name: 'root', workspaces: ['/a*', '!app'] }),
     );
-    expect(f.run('status', {}, '--package', 'app').status).toBe(0);
-    expect(f.run('status', {}, '--package', 'another').stderr).toContain(
+    expect(f.run('status', nativePrefix, '--package', 'app').status).toBe(0);
+    expect(f.run('status', nativePrefix, '--package', 'another').stderr).toContain(
       'Use the enclosing npm workspace with --package "."',
     );
     writeFileSync(join(f.worktree, '.gitignore'), '/app/package-lock.json\n');

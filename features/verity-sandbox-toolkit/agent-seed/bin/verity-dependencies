@@ -23,7 +23,7 @@ import {
   copyFileSync,
   linkSync,
 } from 'node:fs';
-import { dirname, join, resolve, isAbsolute, relative, matchesGlob } from 'node:path';
+import { dirname, join, resolve, isAbsolute, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
@@ -876,30 +876,34 @@ function packageRoot(repository, requested) {
   const hasNpmLock = (path) =>
     ['package-lock.json', 'npm-shrinkwrap.json'].some((name) => existsSync(join(path, name)));
   const workspaceRoot = (path) => {
-    let workspace;
+    const ancestors = [];
     for (let parent = path; parent !== repository;) {
       parent = dirname(parent);
-      const workspaces = JSON.parse(read(join(parent, 'package.json')) ?? '{}').workspaces;
-      const patterns = Array.isArray(workspaces) ? workspaces : workspaces?.packages;
-      if (!Array.isArray(patterns)) continue;
-      const member = relative(parent, path);
-      if (
-        patterns.reduce((matched, pattern) => {
-          if (typeof pattern !== 'string') return matched;
-          const modifiers = pattern.match(/^!*/u)[0];
-          const excluded = modifiers.length % 2 === 1;
-          const glob = pattern
-            .slice(modifiers.length)
-            .replace(/^(?:\.\/|\/+)/u, '')
-            .replace(/\/+$/u, '');
-          return matchesGlob(member, glob) ? !excluded : matched;
-        }, false)
-      ) {
-        workspace = parent;
-        path = parent;
-      }
+      if (JSON.parse(read(join(parent, 'package.json')) ?? '{}').workspaces) ancestors.push(parent);
     }
-    return workspace;
+    if (!ancestors.length || manager(path) !== 'npm') return undefined;
+    const result = spawnSync('npm', ['prefix', '--global=false'], {
+      cwd: path,
+      env: npmEnvironment(),
+      encoding: 'utf8',
+      timeout: 15_000,
+      maxBuffer: 65_536,
+    });
+    if (result.status !== 0) throw new Error('Could not resolve the npm workspace root.');
+    const reported = result.stdout.trim();
+    const pattern = new RegExp(
+      '^' +
+        reported
+          .split('***')
+          .map((part) => RegExp.escape(part))
+          .join('[^/]+') +
+        '$',
+      'u',
+    );
+    const matches = [path, ...ancestors].filter((candidate) => pattern.test(candidate));
+    if (matches.length !== 1)
+      throw new Error('npm did not identify a single package directory within this repository.');
+    return matches[0] === path ? undefined : matches[0];
   };
 
   const candidates = [];
