@@ -228,6 +228,7 @@ export function createSessionRepositoryPullRequests(
               const candidates = [...statuses.values()].filter(
                 ({ status }) =>
                   status.phase === 'open' &&
+                  !status.observationFailed &&
                   !recorded.has(status.number) &&
                   !observedOpen.has(status.url),
               );
@@ -326,6 +327,8 @@ export function sessionPullRequestBarStatuses(
   rows: ResolvedPullRequest[],
 ): ResolvedPullRequest['status'][] {
   return rows
-    .filter(({ recorded, observedOpen }) => recorded || observedOpen)
+    .filter(
+      ({ status, recorded, observedOpen }) => status.phase === 'open' || recorded || observedOpen,
+    )
     .map(({ status }) => status);
 }

@@ -370,8 +370,13 @@ it('reads a branch once more after its pull request leaves the open listing', as
   const sweep = () =>
     resolve(session, undefined, undefined, undefined, undefined, { background: true });
 
-  expect(sessionPullRequestBarStatuses((await sweep()) ?? [])).toEqual([]);
+  expect(sessionPullRequestBarStatuses((await sweep()) ?? []).map((row) => row.phase)).toEqual([
+    'open',
+  ]);
   expect(observations.size).toBe(0);
+  phase = 'merged';
+  expect(sessionPullRequestBarStatuses((await sweep()) ?? [])).toEqual([]);
+  phase = 'open';
   current = 'feat/a';
   expect(sessionPullRequestBarStatuses((await sweep()) ?? []).map((row) => row.phase)).toEqual([
     'open',
