@@ -155,17 +155,4 @@ export default tseslint.config(
     files: ['docs/website/site/*.test.mjs'],
     extends: [tseslint.configs.disableTypeChecked],
   },
-  {
-    // A CommonJS helper for the design sketches, run by hand with Node; not part
-    // of a TypeScript project.
-    files: ['docs/design-sketches/*.cjs'],
-    extends: [tseslint.configs.disableTypeChecked],
-    languageOptions: {
-      sourceType: 'commonjs',
-      globals: { require: 'readonly', process: 'readonly', console: 'readonly' },
-    },
-    // CommonJS on purpose: `require` honours NODE_PATH, which the README uses to
-    // find the repository's sharp from outside the repository.
-    rules: { '@typescript-eslint/no-require-imports': 'off' },
-  },
 );

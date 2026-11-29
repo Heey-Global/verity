@@ -9,7 +9,7 @@ glow on success/attention status dots and on the selected card (§4 elevation), 
 success brand moment (pink check tile with glow and short confetti). Buttons never glow,
 pink never marks something tappable.
 
-Rendered with sharp (node render.cjs), so gradients, blur and opacity are real.
+Rendered with sharp (node render.js), so gradients, blur and opacity are real.
 Run: see README.md in this directory.
 """
 import random

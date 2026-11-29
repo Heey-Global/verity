@@ -18,11 +18,11 @@ files into the current directory:
 ```sh
 cd <target directory>
 python3 -B <repository>/docs/design-sketches/mcp_settings_gen.py
-NODE_PATH=<repository>/node_modules node <repository>/docs/design-sketches/render.cjs mcp-settings.svg
+NODE_PATH=<repository>/node_modules node <repository>/docs/design-sketches/render.js mcp-settings.svg
 ```
 
 `-B` keeps Python from writing a `__pycache__` directory beside the
-generators. `render.cjs` converts SVG to PNG with `sharp`, which the server
+generators. `render.js` converts SVG to PNG with `sharp`, which the server
 package already depends on; ImageMagick's built-in SVG renderer drops the
 gradients, blur and opacity the sheets use.
 
