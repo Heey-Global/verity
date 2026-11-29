@@ -613,15 +613,14 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
   const shownPr = heldPr !== undefined && !otherPr ? heldPr : pullRequest;
   const shownRows = useMemo(
     () =>
-      shownPr === pullRequest || shownPr === null || repositoryPullRequests == null
+      shownPr === null || repositoryPullRequests == null
         ? repositoryPullRequests
-        : repositoryPullRequests.map((row) =>
-            row.repository.isDefault &&
-            row.number === shownPr.number &&
-            (row.phase !== 'open' || shownPr.phase === 'open')
-              ? withStatus(row, pullRequestStatus(shownPr))
-              : row,
-          ),
+        : repositoryPullRequests.map((row) => {
+            if (!row.repository.isDefault || row.number !== shownPr.number) return row;
+            if (row.phase === 'open' && shownPr.phase !== 'open')
+              return { ...row, mergeable: null, pipeline: 'unknown' as const };
+            return shownPr === pullRequest ? row : withStatus(row, pullRequestStatus(shownPr));
+          }),
     [shownPr, pullRequest, repositoryPullRequests],
   );
 
