@@ -6,6 +6,7 @@ import ts from 'typescript';
 import { serverImportViolations } from './server-import-guard.mjs';
 
 const FACADE = 'packages/store/src/store.ts';
+const GOOGLE_CONNECTION_COMPATIBILITY = 'packages/store/src/google-connection-compatibility.ts';
 const SETTINGS_COMPATIBILITY = 'packages/store/src/settings-compatibility.ts';
 const DEBT = 'scripts/store-architecture-debt.json';
 const AUTOMATION_COMPATIBILITY = 'packages/store/src/session-automation-compatibility.ts';
@@ -33,11 +34,13 @@ export function facadeImplementations(
       ts.isImportDeclaration(statement) &&
       ts.isStringLiteral(statement.moduleSpecifier) &&
       statement.moduleSpecifier.text ===
-        (compatibilityName === 'SettingsCompatibility'
-          ? './settings-compatibility.js'
-          : compatibilityName === 'GoogleWorkspaceCompatibility'
-            ? './google-workspace-compatibility.js'
-            : './session-automation-compatibility.js') &&
+        (compatibilityName === 'GoogleConnectionCompatibility'
+          ? './google-connection-compatibility.js'
+          : compatibilityName === 'SettingsCompatibility'
+            ? './settings-compatibility.js'
+            : compatibilityName === 'GoogleWorkspaceCompatibility'
+              ? './google-workspace-compatibility.js'
+              : './session-automation-compatibility.js') &&
       !statement.importClause?.isTypeOnly &&
       statement.importClause?.namedBindings &&
       ts.isNamedImports(statement.importClause.namedBindings) &&
@@ -484,25 +487,95 @@ const SETTINGS_COMPATIBILITY_SURFACE = {
   appendProjectMemory: '0f0588f47672836010d9fdfc205714aba718397adeef7a2c05b81eb2f581b23e',
 };
 
+const GOOGLE_CONNECTION_COMPATIBILITY_SURFACE = {
+  class: '86ab7ecacbd27d042eeffcf934263fdff7613759eb55c43e553b4bd039bd222d',
+  getGoogleServiceCredentials:
+    // This executable AST fingerprint guards the credential lookup delegation.
+    'c875a09879319d63bbecdeca7fca075dfca253aa39ef2c414b817b71e6c11789',
+  countLegacyProjectGoogleSessions:
+    '22cfac5a50b9e45239ba00907aeec5e554038e2f0f44a53846847fffb00a5e68',
+  getProjectGoogleConnection: 'ce93a9ba6dbc3fda453f91597316034433f88ff70b399fca015889b65d0907cc',
+  enableProjectGoogleConnection: 'da05d7997b02350e6afed3859a4d851d15d400cdfc2f1114683e26c9ce43c6d2',
+  disableProjectGoogleConnection:
+    '953d0a7bad449195b2e07ce295169f0b8e103465aa73f3598f6b286323dcc030',
+  getSessionGmailConnection: '8e77ddc9d4445523a59aaecff7f24095796d74a9e7df7f566ec377ac4cb89f38',
+  enableSessionGmail: 'bda44d6f8a959ed83dce1bf004ca003509ad74f345df96c58acc7138559ac480',
+  disableSessionGmail: 'e36de67438f24f98d01240c4bb8ad7f27350df5621e29eb4df400ce2ef7ea8ca',
+  clearSessionGmailConnections: '97b94c59061a40ba73a207e8a3fc96d9d0511f759b427226c22f663ae3ddfc59',
+  getSessionCalendarConnection: 'a29f12b59ca59277a3c239adae55525426cc54f607ee638461aa9db8b2995eb4',
+  enableSessionCalendar: '2445c920ffb9e439c129a4355852a047651e5845114da80f930c446018c995a3',
+  disableSessionCalendar: '1cc4201a8a749384b5b6dc08e96135aaa2dfaa8f6c38e4ce995e4c498048eb3c',
+  clearSessionCalendarConnections:
+    '5e9a6889713f1759ddaacb7a138ab93f4648370ac015e350a16aeef82040d381',
+  getSessionContactsConnection: 'ce18ca4c15ebe78fcc580ec20fb32c6d2913e50ead0e79e1001a0b2a2c35b93b',
+  enableSessionContacts: 'df255e5038f4d1176cae8cbc0482ae3a20afc1cabdbdd9e877c06467d3f8e68d',
+  disableSessionContacts: '38e087723b92d69959ebd006c350eadf964a6ce80fe2244de69ae2b059147ed3',
+  clearSessionContactsConnections:
+    'bdf2e03bd67133f9e3ec13c9539fc4290fd58d5863d966a65982b2e0ac97b809',
+};
+
 /** @param {string} text @param {string | undefined} baseText @param {string | null} parent */
 export function settingsCompatibilityProblems(
   text,
   baseText = undefined,
   parent = 'SessionAutomationCompatibility',
 ) {
+  return compatibilityLayerProblems(
+    text,
+    baseText,
+    parent,
+    SETTINGS_COMPATIBILITY,
+    'SettingsCompatibility',
+    SETTINGS_COMPATIBILITY_SURFACE,
+    {
+      SessionAutomationCompatibility: './session-automation-compatibility.js',
+      GoogleWorkspaceCompatibility: './google-workspace-compatibility.js',
+    },
+  ).map((problem) => 'Settings compatibility: ' + problem);
+}
+
+/** @param {string} text @param {string | undefined} baseText @param {string | null} parent */
+export function googleConnectionCompatibilityProblems(
+  text,
+  baseText = undefined,
+  parent = 'SettingsCompatibility',
+) {
+  return compatibilityLayerProblems(
+    text,
+    baseText,
+    parent,
+    GOOGLE_CONNECTION_COMPATIBILITY,
+    'GoogleConnectionCompatibility',
+    GOOGLE_CONNECTION_COMPATIBILITY_SURFACE,
+    {
+      SettingsCompatibility: './settings-compatibility.js',
+      SessionAutomationCompatibility: './session-automation-compatibility.js',
+      GoogleWorkspaceCompatibility: './google-workspace-compatibility.js',
+    },
+  ).map((problem) => 'Google connection compatibility: ' + problem);
+}
+
+/**
+ * @param {string} text
+ * @param {string | undefined} baseText
+ * @param {string | null} parent
+ * @param {string} file
+ * @param {string} className
+ * @param {Record<string, string>} baseline
+ * @param {Record<string, string>} parents
+ */
+function compatibilityLayerProblems(text, baseText, parent, file, className, baseline, parents) {
   // Normalize only the permitted retirement edge; runtime members remain fingerprinted.
   const normalize = (/** @type {string} */ value) => {
-    const source = ts.createSourceFile(SETTINGS_COMPATIBILITY, value, ts.ScriptTarget.Latest, true);
+    const source = ts.createSourceFile(file, value, ts.ScriptTarget.Latest, true);
     const statements = source.statements.flatMap((statement) => {
       if (
         ts.isImportDeclaration(statement) &&
         ts.isStringLiteral(statement.moduleSpecifier) &&
-        ['./session-automation-compatibility.js', './google-workspace-compatibility.js'].includes(
-          statement.moduleSpecifier.text,
-        )
+        Object.values(parents).includes(statement.moduleSpecifier.text)
       )
         return [];
-      if (ts.isClassDeclaration(statement) && statement.name?.text === 'SettingsCompatibility') {
+      if (ts.isClassDeclaration(statement) && statement.name?.text === className) {
         return [
           ts.factory.updateClassDeclaration(
             statement,
@@ -516,9 +589,7 @@ export function settingsCompatibilityProblems(
                   clause.types.length === 1 &&
                   clause.types[0] !== undefined &&
                   ts.isIdentifier(clause.types[0].expression) &&
-                  ['SessionAutomationCompatibility', 'GoogleWorkspaceCompatibility'].includes(
-                    clause.types[0].expression.text,
-                  )
+                  Object.keys(parents).includes(clause.types[0].expression.text)
                 ),
             ),
             statement.members,
@@ -531,19 +602,16 @@ export function settingsCompatibilityProblems(
       .createPrinter({ removeComments: true })
       .printFile(ts.factory.updateSourceFile(source, statements));
   };
-  const surface = workspaceCompatibilitySurface(normalize(text), 'SettingsCompatibility');
-  const problems = compareBaseline(surface, SETTINGS_COMPATIBILITY_SURFACE);
+  const surface = workspaceCompatibilitySurface(normalize(text), className);
+  const problems = compareBaseline(surface, baseline);
   if (baseText !== undefined)
     problems.push(
-      ...compareBaseline(
-        surface,
-        workspaceCompatibilitySurface(normalize(baseText), 'SettingsCompatibility'),
-      ),
+      ...compareBaseline(surface, workspaceCompatibilitySurface(normalize(baseText), className)),
     );
   if (surface.class) {
-    const source = ts.createSourceFile(SETTINGS_COMPATIBILITY, text, ts.ScriptTarget.Latest, true);
+    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
     const cls = source.statements.find(
-      (n) => ts.isClassDeclaration(n) && n.name?.text === 'SettingsCompatibility',
+      (n) => ts.isClassDeclaration(n) && n.name?.text === className,
     );
     const bases =
       cls && ts.isClassDeclaration(cls)
@@ -551,10 +619,7 @@ export function settingsCompatibilityProblems(
             ?.filter((c) => c.token === ts.SyntaxKind.ExtendsKeyword)
             .flatMap((c) => c.types) ?? [])
         : [];
-    const module =
-      parent === 'SessionAutomationCompatibility'
-        ? './session-automation-compatibility.js'
-        : './google-workspace-compatibility.js';
+    const module = parent === null ? undefined : parents[parent];
     const imports = source.statements
       .filter(ts.isImportDeclaration)
       .filter((n) => !n.importClause?.isTypeOnly);
@@ -585,9 +650,9 @@ export function settingsCompatibilityProblems(
           !validImport
         : bases.length || imports.length
     )
-      problems.push('Invalid settings compatibility base or runtime import');
+      problems.push('Invalid compatibility base or runtime import');
   }
-  return problems.map((p) => 'Settings compatibility: ' + p);
+  return problems;
 }
 
 /** @param {string} root @param {string[]} files */
@@ -621,19 +686,28 @@ export function checkStoreArchitecture(root) {
   const settings = existsSync(join(root, SETTINGS_COMPATIBILITY))
     ? readFileSync(join(root, SETTINGS_COMPATIBILITY), 'utf8')
     : '';
+  const connections = existsSync(join(root, GOOGLE_CONNECTION_COMPATIBILITY))
+    ? readFileSync(join(root, GOOGLE_CONNECTION_COMPATIBILITY), 'utf8')
+    : '';
+  const connectionsActive = !!workspaceCompatibilitySurface(
+    connections,
+    'GoogleConnectionCompatibility',
+  ).class;
   const settingsActive = !!workspaceCompatibilitySurface(settings, 'SettingsCompatibility').class;
   const workspaceActive = !!workspaceCompatibilitySurface(workspace).class;
   const automationActive = !!workspaceCompatibilitySurface(
     automation,
     'SessionAutomationCompatibility',
   ).class;
-  const compatibilityName = settingsActive
-    ? 'SettingsCompatibility'
-    : automationActive
-      ? 'SessionAutomationCompatibility'
-      : workspaceActive
-        ? 'GoogleWorkspaceCompatibility'
-        : null;
+  const compatibilityName = connectionsActive
+    ? 'GoogleConnectionCompatibility'
+    : settingsActive
+      ? 'SettingsCompatibility'
+      : automationActive
+        ? 'SessionAutomationCompatibility'
+        : workspaceActive
+          ? 'GoogleWorkspaceCompatibility'
+          : null;
   const problems = compareImplementations(
     facadeImplementations(readFileSync(join(root, FACADE), 'utf8'), compatibilityName, true),
     record.methods,
@@ -642,6 +716,8 @@ export function checkStoreArchitecture(root) {
   // A forwarding override can silently change the target while hiding a guarded base method.
   const owned = new Set(
     [
+      ...Object.keys(GOOGLE_CONNECTION_COMPATIBILITY_SURFACE),
+      ...Object.keys(workspaceCompatibilitySurface(connections, 'GoogleConnectionCompatibility')),
       ...Object.keys(SETTINGS_COMPATIBILITY_SURFACE),
       ...Object.keys(WORKSPACE_COMPATIBILITY_SURFACE),
       ...Object.keys(AUTOMATION_COMPATIBILITY_SURFACE),
@@ -688,6 +764,19 @@ export function checkStoreArchitecture(root) {
         : workspaceActive
           ? 'GoogleWorkspaceCompatibility'
           : null,
+    ),
+  );
+  problems.push(
+    ...googleConnectionCompatibilityProblems(
+      connections,
+      base?.googleConnectionCompatibility,
+      settingsActive
+        ? 'SettingsCompatibility'
+        : automationActive
+          ? 'SessionAutomationCompatibility'
+          : workspaceActive
+            ? 'GoogleWorkspaceCompatibility'
+            : null,
     ),
   );
   const imports = storeImportViolations(root, files);
@@ -738,6 +827,24 @@ function hasFacadeSettings(text) {
   );
 }
 
+/** @param {string} text */
+function hasFacadeGoogleConnections(text) {
+  const source = ts.createSourceFile(FACADE, text, ts.ScriptTarget.Latest, true);
+  const cls = source.statements.find(
+    (n) => ts.isClassDeclaration(n) && n.name?.text === 'EventStore',
+  );
+  return (
+    !!cls &&
+    ts.isClassDeclaration(cls) &&
+    cls.members.some(
+      (n) =>
+        ts.isMethodDeclaration(n) &&
+        n.name.getText(source) === 'getGoogleServiceCredentials' &&
+        !!n.body,
+    )
+  );
+}
+
 /** @param {string} root */
 function baseRecord(root) {
   const cwd = root;
@@ -775,6 +882,15 @@ function baseRecord(root) {
   ].every((method) => Object.hasOwn(record.methods, method));
   return {
     ...record,
+    googleConnectionCompatibility: execFileSync(
+      'git',
+      ['ls-tree', '--name-only', ref, GOOGLE_CONNECTION_COMPATIBILITY],
+      options,
+    ).trim()
+      ? execFileSync('git', ['show', ref + ':' + GOOGLE_CONNECTION_COMPATIBILITY], options)
+      : hasFacadeGoogleConnections(execFileSync('git', ['show', ref + ':' + FACADE], options))
+        ? undefined
+        : '',
     settingsCompatibility: execFileSync(
       'git',
       ['ls-tree', '--name-only', ref, SETTINGS_COMPATIBILITY],
