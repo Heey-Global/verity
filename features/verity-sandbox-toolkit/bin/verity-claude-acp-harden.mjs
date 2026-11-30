@@ -295,22 +295,30 @@ async function readOptional(file) {
 const PLUGIN_MARKER = 'verity:plugin-command-block';
 const PLUGIN_REFUSAL = 'Plugins are managed by Verity and cannot be changed in a session.';
 
-function replaceRequired(source, anchor, replacement, file) {
+function replaceRequired(source, anchor, replacement, file, what = 'plugin') {
   if (source.split(anchor).length !== 2)
-    fail(`upstream restructured ${file}: plugin hardening anchor is missing or ambiguous`);
+    fail(`upstream restructured ${file}: ${what} hardening anchor is missing or ambiguous`);
   return source.replace(anchor, replacement);
+}
+
+/** Fails unless the adapter is a release known to predate 0.113.0, which
+ *  introduced both plugin handling and Remote Control at startup. */
+async function requireLegacyAdapter(packageDir, message) {
+  const manifestSource = await readOptional(path.join(packageDir, 'package.json'));
+  if (manifestSource === undefined) fail('cannot read adapter package.json');
+  const manifest = JSON.parse(manifestSource);
+  const legacy = /^0\.(\d+)\.\d+$/.exec(manifest.version ?? '');
+  if (!legacy || Number(legacy[1]) > 112) fail(message);
 }
 
 async function hardenPlugins(packageDir) {
   const file = path.join(packageDir, 'dist/plugin-command.js');
   const source = await readOptional(file);
   if (source === undefined) {
-    const manifestSource = await readOptional(path.join(packageDir, 'package.json'));
-    if (manifestSource === undefined) fail('cannot read adapter package.json');
-    const manifest = JSON.parse(manifestSource);
-    const legacy = /^0\.(\d+)\.\d+$/.exec(manifest.version ?? '');
-    if (!legacy || Number(legacy[1]) > 112)
-      fail('plugin-command.js missing from an adapter not known to predate plugin handling');
+    await requireLegacyAdapter(
+      packageDir,
+      'plugin-command.js missing from an adapter not known to predate plugin handling',
+    );
     note('no plugin-command.js — plugin hardening not applicable.');
     return;
   }
@@ -443,8 +451,87 @@ async function hardenPlugins(packageDir) {
   note('plugin commands blocked and verified.');
 }
 
+// Independent marker again: images may already carry the title and plugin patches.
+const REMOTE_CONTROL_MARKER = 'verity:remote-control-autostart-block';
+
+/**
+ * From 0.113.0 the adapter starts Claude's Remote Control (claude.ai/code) by
+ * itself when Claude Code's initialization asks for it — a saved setting, a
+ * policy default or a rollout, never a user action in the session. Both ACP
+ * cores decide through `startsWithRemoteControl` and start through
+ * `RemoteControlAtStartup#connect`, so both are closed. The manual
+ * `/remote-control` command stays as it was before 0.113.0.
+ */
+async function hardenRemoteControlAutostart(packageDir) {
+  const file = path.join(packageDir, 'dist/remote-control.js');
+  const source = await readOptional(file);
+  if (source === undefined || !source.includes('export function startsWithRemoteControl(')) {
+    await requireLegacyAdapter(
+      packageDir,
+      'Remote Control startup code missing from an adapter not known to predate it',
+    );
+    note('no Remote Control startup — autostart hardening not applicable.');
+    return;
+  }
+  let patched = source;
+  if (!patched.includes(REMOTE_CONTROL_MARKER)) {
+    patched = replaceRequired(
+      patched,
+      '    return (initializationResult.remote_control_auto_enable === true);',
+      `    /* ${REMOTE_CONTROL_MARKER}: Remote Control only starts on the user's command. */
+    return false;`,
+      file,
+      'Remote Control',
+    );
+    patched = replaceRequired(
+      patched,
+      '    connect(session) {\n',
+      `    connect(session) {
+        /* ${REMOTE_CONTROL_MARKER} */
+        return undefined;
+`,
+      file,
+      'Remote Control',
+    );
+    await writeFile(file, patched);
+  }
+  try {
+    // A fresh module instance: the plugin probe may already hold the unpatched one.
+    const module = await import(`${pathToFileURL(file).href}?verity-probe=remote-control`);
+    if (module.startsWithRemoteControl({ remote_control_auto_enable: true }) !== false)
+      throw new Error('startup still asks for Remote Control');
+    let effects = 0;
+    const unexpected = () => {
+      effects++;
+      throw new Error('Remote Control side effect');
+    };
+    const session = {
+      query: () => ({ enableRemoteControl: unexpected, supportedCommands: unexpected }),
+      working: () => false,
+      logger: { log: unexpected, error: unexpected },
+      sessionId: 'probe',
+    };
+    for (const prepare of [
+      () => {},
+      (startup) => startup.restartedFrom({ turnedOff: false }),
+      (startup) => startup.commandRan({ action: 'connect' }),
+    ]) {
+      const startup = new module.RemoteControlAtStartup(true);
+      prepare(startup);
+      if (startup.connect(session) !== undefined) throw new Error('Remote Control still starts');
+    }
+    if (effects) throw new Error('Remote Control startup executed a side effect');
+    const manual = module.parseRemoteControlCommand([{ type: 'text', text: '/remote-control' }]);
+    if (manual?.action !== 'connect') throw new Error('manual /remote-control changed');
+  } catch (error) {
+    fail(`Remote Control hardening verification failed: ${error?.message ?? error}`);
+  }
+  note('Remote Control autostart blocked and verified.');
+}
+
 const packageDir = resolvePackageDir();
 await hardenPlugins(packageDir);
+await hardenRemoteControlAutostart(packageDir);
 const toolsFile = path.join(packageDir, 'dist', 'tools.js');
 const rendererFile = path.join(packageDir, 'dist', 'tool-calls', 'renderer.js');
 

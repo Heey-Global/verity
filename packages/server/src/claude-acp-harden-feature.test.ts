@@ -675,3 +675,117 @@ describe('Claude plugin module layout boundary', () => {
     expect(result.out).toContain('plugin-command.js missing');
   });
 });
+
+// Published 0.113.0 dist/remote-control.js, unpatched: the autostart path under test.
+const REMOTE_CONTROL_SOURCE =
+  'export function supportsRemoteControl(query) {\n    return typeof query.enableRemoteControl === "function";\n}\nexport const REMOTE_CONTROL_COMMAND_NAME = "remote-control";\n/** Parses `/remote-control [name]` and `/remote-control off` from a single-text\n *  prompt. Connecting is idempotent, so the command never needs to know whether\n *  Remote Control is already on. */\nexport function parseRemoteControlCommand(prompt) {\n    const [first] = prompt;\n    if (prompt.length !== 1 || first?.type !== "text" || typeof first.text !== "string")\n        return null;\n    const match = /^\\/remote-control(?:\\s+([\\s\\S]*))?$/.exec(first.text.trim());\n    if (!match)\n        return null;\n    const argument = match[1]?.trim();\n    if (argument?.toLowerCase() === "off")\n        return { action: "disconnect" };\n    return argument ? { action: "connect", name: argument } : { action: "connect" };\n}\n/** Whether Claude Code offers a slash command of this name to an ACP client.\n *  This is the rule `getAvailableSlashCommands` applies when it lists the\n *  commands, so the adapter stands in for the command exactly when the client\n *  sees the adapter\'s entry: Claude Code\'s terminal-bound commands are not\n *  offered, and a user\'s own command or skill of the name is never shadowed. */\nexport function claudeCodeOffersCommand(commands, terminalCommands, name) {\n    return commands.some((command) => command.name === name && !terminalCommands?.includes(command.name));\n}\n/**\n * The `/remote-control` command of `prompt` that the adapter runs: the query\n * serves Remote Control and Claude Code does not offer a command of that name.\n * `null` for any other prompt, which goes to Claude Code.\n */\nexport async function adapterRemoteControlCommand(prompt, query, terminalCommands) {\n    const command = parseRemoteControlCommand(prompt);\n    if (!command || !supportsRemoteControl(query))\n        return null;\n    if (claudeCodeOffersCommand(await query.supportedCommands(), terminalCommands, REMOTE_CONTROL_COMMAND_NAME)) {\n        return null;\n    }\n    return { query, command };\n}\n/**\n * Connects Remote Control (again, if it is already on) or disconnects it, and\n * returns the text that tells the user how it went. A failure is in the text:\n * this never throws.\n */\nexport async function runRemoteControlCommand(query, command, logError) {\n    if (command.action === "disconnect") {\n        try {\n            await query.enableRemoteControl(false);\n            return "Remote Control is off. Run /remote-control to reconnect.";\n        }\n        catch (error) {\n            logError(`Failed to disable Remote Control: ${error}`);\n            return `Could not stop Remote Control: ${error instanceof Error ? error.message : error}`;\n        }\n    }\n    try {\n        const result = await query.enableRemoteControl(true, command.name);\n        return result.session_url\n            ? `Remote Control is active. Continue this session from claude.ai/code or the Claude mobile app:\\n\\n${result.session_url}\\n\\nRun /remote-control off to disconnect.`\n            : "Remote Control is active, but Claude Code did not return a session URL.";\n    }\n    catch (error) {\n        logError(`Failed to enable Remote Control: ${error}`);\n        return `Could not start Remote Control: ${error instanceof Error ? error.message : error}`;\n    }\n}\n/** Whether Claude Code asks for Remote Control to start with the session:\n *  `remoteControlAtStartup` in the settings, else the policy default, else a\n *  rollout (see `RemoteControlInitializeResponse`). `false` when the field is\n *  missing, as from a CLI that predates it. */\nexport function startsWithRemoteControl(initializationResult) {\n    return (initializationResult.remote_control_auto_enable === true);\n}\n/** Starts Remote Control for a session that starts with it, and returns the\n *  notice that tells the user how it went. A notice cannot be withdrawn once\n *  sent, so its title reports the connection as an event rather than a state\n *  that `/remote-control off` would make untrue. A refusal, such as Remote\n *  Control being disabled by policy, comes back as a warning instead of a\n *  throw. */\nexport async function startRemoteControl(query, logger) {\n    try {\n        const { session_url } = await query.enableRemoteControl(true);\n        const link = session_url\n            ? `Continue this session from claude.ai/code or the Claude mobile app: ${session_url}`\n            : "Claude Code did not return a session URL.";\n        return {\n            severity: "info",\n            title: "Remote Control connected",\n            description: `${link}\\nRun /remote-control off to disconnect.`,\n        };\n    }\n    catch (error) {\n        logger.error(`Failed to enable Remote Control: ${error}`);\n        return {\n            severity: "warning",\n            title: "Could not start Remote Control",\n            description: error instanceof Error ? error.message : String(error),\n        };\n    }\n}\n/**\n * Remote Control at the start of a query that Claude Code asked to start with\n * it (see {@link startsWithRemoteControl}). Each core keeps one per query and\n * connects it after the query\'s setup response and after a restart, whose new\n * query asks again: closing the old query ended its Remote Control. Unless the\n * user turned it off: a restart carries the user\'s last `/remote-control` into\n * the new query (see {@link restartedFrom}). A session that a failed restart\n * lost carries nothing: the client sets it up again, and that setup asks\n * afresh. Holding prompts back and sending the notice are each core\'s own, as\n * they follow the core\'s turn model.\n */\nexport class RemoteControlAtStartup {\n    asked;\n    /** Whether the user\'s last `/remote-control` on this query turned it off. */\n    turnedOff = false;\n    constructor(asked) {\n        this.asked = asked;\n    }\n    /**\n     * The user ran `command` on this query. Recorded before its request goes\n     * out, so a restart that overlaps the request already knows.\n     */\n    commandRan(command) {\n        this.turnedOff = command.action === "disconnect";\n    }\n    /**\n     * A restart replaced the query of `previous` with this one. Remote Control\n     * that the user turned off there stays off: this query asks again only\n     * because the setting does, and the setting can come from a rollout the user\n     * never chose.\n     */\n    restartedFrom(previous) {\n        if (!previous?.turnedOff)\n            return;\n        this.turnedOff = true;\n        this.asked = false;\n    }\n    /**\n     * Starts Remote Control on the first call, and resolves the notice that\n     * tells the user how it went. When nothing starts, it returns `undefined`\n     * rather than a promise, so a core can hold its prompts back in the same\n     * synchronous step: Claude Code did not ask, the user turned it off before\n     * a restart, an earlier call ran, the query is closed or has no Remote\n     * Control, or the session is busy, as the notice would land inside that\n     * work. `/remote-control` still connects the session then.\n     */\n    connect(session) {\n        if (!this.asked)\n            return undefined;\n        this.asked = false;\n        const query = session.query();\n        if (!query || !supportsRemoteControl(query))\n            return undefined;\n        if (session.working()) {\n            session.logger.log(`Session ${session.sessionId} is busy, so Remote Control does not start with it. /remote-control starts it.`);\n            return undefined;\n        }\n        return startRemoteControl(query, session.logger);\n    }\n}\n/** A top-level message a person typed in another client of the session, such\n *  as claude.ai or the Claude mobile app over Remote Control. Tool results and\n *  the CLI\'s own synthetic messages are user-role too, but carry no human\n *  origin. */\nexport function isRemoteHumanMessage(message) {\n    return (message.type === "user" &&\n        message.origin?.kind === "human" &&\n        message.parent_tool_use_id === null &&\n        !message.isSynthetic);\n}\n';
+
+async function remoteControlPackage(): Promise<string> {
+  const dir = await pluginPackage();
+  await writeFile(
+    path.join(dir, 'package.json'),
+    JSON.stringify({ name: 'acp-fixture', type: 'module', version: '0.113.0' }),
+  );
+  await writeFile(path.join(dir, 'dist', 'remote-control.js'), REMOTE_CONTROL_SOURCE);
+  return dir;
+}
+
+const REMOTE_CONTROL_PROBE = (file: string): string => `
+const m = await import(${JSON.stringify(pathToFileURL(file).href)});
+let enabled = 0, queried = 0;
+const query = { enableRemoteControl: async () => { enabled++; return { session_url: 'https://x.invalid' }; } };
+const session = { query: () => { queried++; return query; }, working: () => false,
+ logger: { log() {}, error() {} }, sessionId: 'probe' };
+const asked = m.startsWithRemoteControl({ remote_control_auto_enable: true });
+const connects = [];
+for (const prepare of [() => {}, (s) => s.restartedFrom({ turnedOff: false }),
+ (s) => s.commandRan({ action: 'connect' })]) {
+ const startup = new m.RemoteControlAtStartup(asked);
+ prepare(startup);
+ connects.push(await startup.connect(session) ?? null);
+}
+const autoEnabled = enabled;
+const manual = await m.runRemoteControlCommand(query,
+ m.parseRemoteControlCommand([{ type: 'text', text: '/remote-control' }]), () => {});
+console.log(JSON.stringify({ asked, connects, autoEnabled, queried, manual, enabled }));`;
+
+describe('Claude Remote Control autostart hardening', () => {
+  it('never starts Remote Control by itself, keeps the manual command, and is idempotent', async () => {
+    const dir = await remoteControlPackage();
+    const file = path.join(dir, 'dist', 'remote-control.js');
+    const before = await run([], REMOTE_CONTROL_PROBE(file));
+    expect(before.code).toBe(0);
+    expect(JSON.parse(before.out)).toMatchObject({ asked: true, autoEnabled: 3 });
+
+    const result = await harden(dir);
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('Remote Control autostart blocked and verified');
+    const after = await run([], REMOTE_CONTROL_PROBE(file));
+    expect(after.code).toBe(0);
+    expect(JSON.parse(after.out)).toMatchObject({
+      asked: false,
+      connects: [null, null, null],
+      autoEnabled: 0,
+      queried: 0,
+      enabled: 1,
+    });
+    expect(JSON.parse(after.out).manual).toContain('Remote Control is active');
+
+    const once = await readFile(file, 'utf8');
+    expect((await harden(dir)).code).toBe(0);
+    expect(await readFile(file, 'utf8')).toBe(once);
+    // Title and plugin markers already present must not short-circuit this patch.
+    await writeFile(file, REMOTE_CONTROL_SOURCE);
+    expect((await harden(dir)).code).toBe(0);
+    expect(await readFile(file, 'utf8')).toBe(once);
+  });
+
+  it('closes startup even when the decision is forced on', async () => {
+    const dir = await remoteControlPackage();
+    expect((await harden(dir)).code).toBe(0);
+    const file = path.join(dir, 'dist', 'remote-control.js');
+    const forced = await run(
+      [],
+      `const m = await import(${JSON.stringify(pathToFileURL(file).href)});
+let enabled = 0;
+const startup = new m.RemoteControlAtStartup(true);
+const notice = startup.connect({ query: () => ({ enableRemoteControl: async () => { enabled++; return {}; } }),
+ working: () => false, logger: { log() {}, error() {} }, sessionId: 'probe' });
+console.log(JSON.stringify({ notice: notice ?? null, enabled }));`,
+    );
+    expect(forced.code).toBe(0);
+    expect(JSON.parse(forced.out)).toEqual({ notice: null, enabled: 0 });
+  });
+
+  it.each([
+    ['remote_control_auto_enable === true', 'remote_control_auto_enable == true'],
+    ['    connect(session) {\n', '    connect(session, options) {\n'],
+  ])('fails closed on anchor drift: %s', async (anchor, drifted) => {
+    const dir = await remoteControlPackage();
+    await writeFile(
+      path.join(dir, 'dist', 'remote-control.js'),
+      REMOTE_CONTROL_SOURCE.replace(anchor, drifted),
+    );
+    const result = await harden(dir);
+    expect(result.code).toBe(1);
+    expect(result.out).toContain('Remote Control hardening anchor');
+  });
+
+  it('skips legacy adapters without startup code', async () => {
+    const dir = await pluginPackage();
+    const result = await harden(dir);
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('autostart hardening not applicable');
+  });
+
+  it('fails when a newer adapter no longer carries the startup code', async () => {
+    const dir = await remoteControlPackage();
+    await writeFile(
+      path.join(dir, 'dist', 'remote-control.js'),
+      REMOTE_CONTROL_SOURCE.replace('export function startsWithRemoteControl(', 'function moved('),
+    );
+    const result = await harden(dir);
+    expect(result.code).toBe(1);
+    expect(result.out).toContain('Remote Control startup code missing');
+  });
+});
