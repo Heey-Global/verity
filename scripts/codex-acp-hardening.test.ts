@@ -53,33 +53,41 @@ it.each(['', fixture + ',' + fixture, fixture.replace('trust_level', 'renamed_tr
   },
 );
 
-it.each(['2.6.1', '2.7.0', '2.9.0', '2.10.0', '2.10.1', '2.11.0', '2.11.1', '2.12.1', '99.0.0'])(
-  'requires the pinned adapter to match the audited security version (rejects %s)',
-  (version) => {
-    const manifest = JSON.parse(
-      readFileSync(
-        new URL('../features/verity-sandbox-toolkit/npm/codex-acp/package.json', import.meta.url),
-        'utf8',
-      ),
-    ) as { dependencies: Record<string, string> };
-    const pin = manifest.dependencies['@agentclientprotocol/codex-acp'];
-    expect(readFileSync(new URL(installer), 'utf8')).toContain(`version !== '${pin}'`);
-    const refused = spawnSync(
-      process.execPath,
-      [
-        '--input-type=module',
-        '-e',
-        `
+it.each([
+  '2.6.1',
+  '2.7.0',
+  '2.9.0',
+  '2.10.0',
+  '2.10.1',
+  '2.11.0',
+  '2.11.1',
+  '2.12.0',
+  '2.12.2',
+  '99.0.0',
+])('requires the pinned adapter to match the audited security version (rejects %s)', (version) => {
+  const manifest = JSON.parse(
+    readFileSync(
+      new URL('../features/verity-sandbox-toolkit/npm/codex-acp/package.json', import.meta.url),
+      'utf8',
+    ),
+  ) as { dependencies: Record<string, string> };
+  const pin = manifest.dependencies['@agentclientprotocol/codex-acp'];
+  expect(readFileSync(new URL(installer), 'utf8')).toContain(`version !== '${pin}'`);
+  const refused = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `
     import { installCli } from ${JSON.stringify(installer)};
     installCli('codex-acp', ${JSON.stringify(version)});
   `,
-      ],
-      { encoding: 'utf8' },
-    );
-    expect(refused.status).not.toBe(0);
-    expect(refused.stderr).toContain('requires audited adapter version');
-  },
-);
+    ],
+    { encoding: 'utf8' },
+  );
+  expect(refused.status).not.toBe(0);
+  expect(refused.stderr).toContain('requires audited adapter version');
+});
 
 it.each([
   trustFixture,
