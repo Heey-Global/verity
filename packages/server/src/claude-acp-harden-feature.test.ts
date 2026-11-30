@@ -16,7 +16,7 @@
  * shipping an unhardened adapter.
  */
 import { execFile } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -632,28 +632,22 @@ console.log(JSON.stringify({exec, reload, supported, results,
     expect(await readFile(plugin, 'utf8')).toBe(once);
   });
 
-  it.each(['plugin-command.js', 'adapter-command.js', 'slash-commands.js'])(
-    'fails closed on anchor drift in %s',
-    async (file) => {
-      const dir = await pluginPackage();
-      const target = path.join(dir, 'dist', file);
-      const source = await readFile(target, 'utf8');
-      await writeFile(
-        target,
-        source.replace(
-          file === 'plugin-command.js'
-            ? 'const [, ...words] = text.split(/\\s+/);'
-            : file === 'adapter-command.js'
-              ? 'entries.push(PLUGIN_AVAILABLE_COMMAND);'
-              : 'const UNSUPPORTED_COMMANDS = [',
-          '/* upstream changed */',
-        ),
-      );
-      const result = await harden(dir);
-      expect(result.code).toBe(1);
-      expect(result.out).toContain('plugin hardening anchor');
-    },
-  );
+  it.each([
+    ['plugin-command.js', 'const [, ...words] = text.split(/\\s+/);'],
+    ['adapter-command.js', 'entries.push(PLUGIN_AVAILABLE_COMMAND);'],
+    ['adapter-command.js', '!command || context.remoteSession'],
+    ['adapter-command.js', 'if (claudeCodeOffersCommand(await query.supportedCommands()'],
+    ['slash-commands.js', 'const UNSUPPORTED_COMMANDS = ['],
+  ])('fails closed on anchor drift in %s: %s', async (file, anchor) => {
+    const dir = await pluginPackage();
+    const target = path.join(dir, 'dist', file);
+    const source = await readFile(target, 'utf8');
+    expect(source).toContain(anchor);
+    await writeFile(target, source.replace(anchor, '/* upstream changed */'));
+    const result = await harden(dir);
+    expect(result.code).toBe(1);
+    expect(result.out).toContain('plugin hardening anchor');
+  });
 
   it('skips older adapters without plugin-command.js', async () => {
     const dir = await packageDir(VULNERABLE_TOOLS_JS);
@@ -787,5 +781,34 @@ console.log(JSON.stringify({ notice: notice ?? null, enabled }));`,
     const result = await harden(dir);
     expect(result.code).toBe(1);
     expect(result.out).toContain('Remote Control startup code missing');
+  });
+});
+
+describe('Claude ACP hardening of the installed adapter', () => {
+  it('hardens a copy of the installed pinned package', async () => {
+    const installed = fileURLToPath(
+      new URL('../../../node_modules/@agentclientprotocol/claude-agent-acp', import.meta.url),
+    );
+    // Inside node_modules, so the package's own dependencies resolve as in the image.
+    const scratch = fileURLToPath(new URL('../../../node_modules/.cache', import.meta.url));
+    await mkdir(scratch, { recursive: true });
+    const root = await mkdtemp(path.join(scratch, 'verity-acp-harden-'));
+    created.push(root);
+    const dir = path.join(root, 'package');
+    await cp(installed, dir, { recursive: true });
+    // The managed install is read-only; the image build hardens a writable copy.
+    for (const entry of await readdir(dir, { recursive: true, withFileTypes: true }))
+      await chmod(path.join(entry.parentPath, entry.name), entry.isDirectory() ? 0o755 : 0o644);
+    const { version } = JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8')) as {
+      version: string;
+    };
+    const result = await harden(dir);
+    expect(result.code, result.out).toBe(0);
+    if (Number(/^0\.(\d+)\./.exec(version)?.[1] ?? Infinity) > 112) {
+      expect(result.out).toContain('plugin commands blocked and verified');
+      expect(result.out).toContain('Remote Control autostart blocked and verified');
+    } else {
+      expect(result.out).toContain('autostart hardening not applicable');
+    }
   });
 });

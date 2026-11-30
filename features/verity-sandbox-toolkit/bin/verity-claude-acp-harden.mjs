@@ -298,7 +298,8 @@ const PLUGIN_REFUSAL = 'Plugins are managed by Verity and cannot be changed in a
 function replaceRequired(source, anchor, replacement, file, what = 'plugin') {
   if (source.split(anchor).length !== 2)
     fail(`upstream restructured ${file}: ${what} hardening anchor is missing or ambiguous`);
-  return source.replace(anchor, replacement);
+  // A function, so `$&`-style patterns in a replacement stay literal.
+  return source.replace(anchor, () => replacement);
 }
 
 /** Fails unless the adapter is a release known to predate 0.113.0, which
