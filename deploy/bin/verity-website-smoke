@@ -86,7 +86,7 @@ page="$(docker exec "$TEST_CONTAINER" wget -T 2 -t 1 -qO- http://127.0.0.1:8080/
   fail 'The container is healthy but did not serve the index page'
 grep -q '<title>Verity' <<<"$page" ||
   fail 'The served index page is not the Verity site'
-grep -Fq 'src="https://stats.heey.global/api/script.js"' <<<"$page" ||
+grep -Fq 'src="https://stats.heey.global/script.js"' <<<"$page" ||
   fail 'The served page does not include analytics'
 assets_checked=0
 while IFS= read -r asset; do
