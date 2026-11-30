@@ -3,7 +3,11 @@ import type { ProjectPermission } from './project-team.js';
 import type { Database } from './schema.js';
 
 export class ProjectAccessStore {
-  constructor(private readonly db: Kysely<Database>) {}
+  constructor(private readonly currentDb: () => Kysely<Database>) {}
+
+  private get db(): Kysely<Database> {
+    return this.currentDb();
+  }
 
   /** Whether `userId` created the project (ADR 0023). */
   async isProjectCreator(userId: string, projectId: string): Promise<boolean> {

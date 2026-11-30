@@ -576,9 +576,7 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
     return new UserProviderConnectionStore(this.db, this.cipher);
   }
 
-  private get projectAccess(): ProjectAccessStore {
-    return new ProjectAccessStore(this.db);
-  }
+  private readonly projectAccess = new ProjectAccessStore(() => this.db);
   get projectSandboxes(): ProjectSandboxStore {
     return new ProjectSandboxStore(this.db);
   }
