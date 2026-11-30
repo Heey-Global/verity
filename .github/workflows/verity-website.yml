@@ -73,6 +73,7 @@ jobs:
             exit 1
           fi
           node --test docs/website/site/github-app.test.mjs
+          node --test docs/website/site/analytics.test.mjs
 
   pr-image-smoke:
     if: github.event_name == 'pull_request'

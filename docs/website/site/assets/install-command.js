@@ -1,4 +1,6 @@
 /* global document, navigator, setTimeout, clearTimeout */
+import { track } from './analytics.js';
+
 // Reveals the copy buttons next to commands on the homepage. Without
 // JavaScript or clipboard access the buttons stay hidden and the command
 // remains selectable.
@@ -15,6 +17,7 @@ if (navigator.clipboard) {
       try {
         await navigator.clipboard.writeText(source.textContent.trim());
         button.textContent = 'Copied';
+        void track('code_copy', { location: 'install' });
       } catch {
         button.textContent = 'Copy failed';
       }
