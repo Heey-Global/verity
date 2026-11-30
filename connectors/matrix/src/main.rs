@@ -996,7 +996,6 @@ async fn main() -> Result<()> {
             // the way may cut held reads; either way Verity is then asked
             // without `wait`, and with it again an hour later.
             let mut plain_until: Option<Instant> = None;
-            let mut held_failures = 0u32;
             loop {
                 let round = Instant::now();
                 let mut held = false;
@@ -1006,7 +1005,6 @@ async fn main() -> Result<()> {
                 };
                 match api.bindings(wait).await {
                     Ok((next, waited)) => {
-                        held_failures = 0;
                         *bindings.write().await = next;
                         bindings_read_at.store(
                             u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -1034,19 +1032,13 @@ async fn main() -> Result<()> {
                     }
                     Err(error) => {
                         warn!(%error, "cannot read room bindings");
-                        // Only a read that failed after being held for a while
-                        // was cut on the way; a refused connection or an error
-                        // answered at once, as while Verity restarts, is not.
+                        // A read that failed after being held for a while was
+                        // cut on the way; one cut is enough to stop holding,
+                        // since a second would leave the bindings stale. A
+                        // refused connection or an error answered at once, as
+                        // while Verity restarts, is not a cut.
                         if wait.is_some() && round.elapsed() >= Duration::from_secs(5) {
-                            held_failures += 1;
-                            // A held read that ran out its time was cut on the way.
-                            let timed_out = error
-                                .downcast_ref::<reqwest::Error>()
-                                .is_some_and(reqwest::Error::is_timeout);
-                            if timed_out || held_failures >= 3 {
-                                held_failures = 0;
-                                plain_until = Some(round + Duration::from_secs(3600));
-                            }
+                            plain_until = Some(round + Duration::from_secs(3600));
                         }
                     }
                 }
