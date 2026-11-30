@@ -24,7 +24,7 @@ function conditionalJsonOnSend(
     done(null, payload);
     return;
   }
-  const etag = `W/"${createHash('sha256').update(payload).digest('base64url').slice(0, 32)}"`;
+  const etag = jsonEtag(payload);
   reply.header('etag', etag);
   reply.header('cache-control', 'private, no-store');
   if (ifNoneMatch(request.headers['if-none-match'], etag)) {
@@ -35,6 +35,18 @@ function conditionalJsonOnSend(
     return;
   }
   done(null, payload);
+}
+
+/** The validator {@link conditionalJsonRoute} sends for a serialized JSON body. */
+function jsonEtag(payload: string): string {
+  return `W/"${createHash('sha256').update(payload).digest('base64url').slice(0, 32)}"`;
+}
+
+/** Whether the request already holds this body, i.e. would be answered 304.
+ * Matches the sent tag only while the route uses the default JSON serializer;
+ * a response schema would serialize differently. */
+export function holdsJson(request: FastifyRequest, body: unknown): boolean {
+  return ifNoneMatch(request.headers['if-none-match'], jsonEtag(JSON.stringify(body)));
 }
 
 function ifNoneMatch(header: string | undefined, etag: string): boolean {
