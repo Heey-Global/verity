@@ -794,10 +794,14 @@ export function SessionFilesSheet({
         setLoading(true);
         setPreview(null);
         setError(null);
+        // Drive may still count as active behind Network shares; list it anew either way.
+        reload();
       }}
       onShares={() => {
         previewRequest.current += 1;
         endSelection();
+        // Drive is left like any tab, so coming back to it lists it again.
+        setDriveActive(false);
         setSharesActive(true);
       }}
     />

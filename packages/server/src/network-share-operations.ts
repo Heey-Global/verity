@@ -203,6 +203,9 @@ export function createNetworkShareOperations(deps: {
     work: (target: SmbTarget) => Promise<T>,
   ): Promise<T> => {
     const key = signInKey(connectionId, target);
+    // Paused details that were replaced are never asked about again; drop them once expired.
+    for (const [refused, at] of refusedSignIns)
+      if (Date.now() - at >= SIGN_IN_PAUSE_MS) refusedSignIns.delete(refused);
     const refusedAt = refusedSignIns.get(key);
     if (refusedAt !== undefined && Date.now() - refusedAt < SIGN_IN_PAUSE_MS)
       throw new NetworkShareError('sign_in_failed');

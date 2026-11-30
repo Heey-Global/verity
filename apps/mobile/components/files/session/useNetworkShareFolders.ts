@@ -1,6 +1,8 @@
 import type { ProjectNetworkShareFolder, VerityClient } from '@verity/mobile';
 import { useEffect, useState } from 'react';
 
+const NONE: ProjectNetworkShareFolder[] = [];
+
 /** The level the signed-in person holds; servers without member levels send the owners'. */
 export const networkShareLevel = (folder: ProjectNetworkShareFolder) =>
   folder.viewerAccess ?? folder.accessMode;
@@ -22,16 +24,17 @@ export function useNetworkShareFolders(
   projectId: string | null,
   reloadKey: number,
 ): ProjectNetworkShareFolder[] {
-  const [folders, setFolders] = useState<ProjectNetworkShareFolder[]>([]);
+  // Kept with the project they belong to, so another project's never show.
+  const [loaded, setLoaded] = useState<{
+    projectId: string;
+    folders: ProjectNetworkShareFolder[];
+  } | null>(null);
   useEffect(() => {
-    if (!projectId) {
-      setFolders([]);
-      return;
-    }
+    if (!projectId) return;
     let live = true;
     client.networkShares.listProjectFolders(projectId).then(
       (next) => {
-        if (live) setFolders(readableNetworkShareFolders(next));
+        if (live) setLoaded({ projectId, folders: readableNetworkShareFolders(next) });
       },
       // A failed refresh keeps the last list; the pane reports what fails inside it.
       () => undefined,
@@ -40,5 +43,5 @@ export function useNetworkShareFolders(
       live = false;
     };
   }, [client, projectId, reloadKey]);
-  return folders;
+  return loaded !== null && loaded.projectId === projectId ? loaded.folders : NONE;
 }

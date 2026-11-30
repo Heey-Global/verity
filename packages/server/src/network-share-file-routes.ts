@@ -430,8 +430,9 @@ export function installNetworkShareFiles(
     );
   });
 
-  // Delete removes a file only while it is the version the person saw, and a
-  // folder only when it is empty; a share has no trash to restore from.
+  // Delete removes a file as it is now, after the person confirmed it, or only
+  // while it is `expectedVersion` when one is named; a folder only when it is
+  // empty. A share has no trash to restore from.
   app.post('/projects/:id/network-shares/folders/:folderId/delete', (request, reply) => {
     const body = deleteBody.safeParse(request.body);
     return handle(
