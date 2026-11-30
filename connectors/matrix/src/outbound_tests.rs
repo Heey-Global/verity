@@ -143,6 +143,8 @@ impl Fixture {
                 base,
                 token: "connector-token".into(),
                 account_id: "@verity:example.org".into(),
+                bindings_cache: Arc::default(),
+                last_report: Arc::default(),
             },
             client,
             requests,

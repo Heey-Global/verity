@@ -79,7 +79,34 @@ export class IntegrationStore {
     private readonly cipher: SecretCipher = createPassthroughCipher(),
     private readonly egressDestinationMutation: EgressDestinationMutation = unguardedEgressDestinationMutation,
   ) {
-    this.outbound = new MatrixOutboundStore(rootDb, cipher);
+    this.outbound = new MatrixOutboundStore(rootDb, cipher, (accountId) => this.changed(accountId));
+  }
+
+  private readonly listeners = new Set<(accountId: string) => void>();
+
+  /**
+   * Announces, per account, each committed write that changes what its
+   * connector has to act on: a room binding, pause, release, discovery or
+   * departure, and an approved outbound message. The connector's bindings read
+   * waits for these instead of asking again every few seconds. Writes outside
+   * this store, such as a project deletion releasing its rooms, are not
+   * announced; the connector sees them when its wait times out.
+   */
+  onChange(listener: (accountId: string) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private changed(accountId: string): void {
+    for (const listener of this.listeners) {
+      try {
+        listener(accountId);
+      } catch {
+        /* A listener must not turn a committed write into a failure. */
+      }
+    }
   }
 
   private get db(): Kysely<Database> {
@@ -282,6 +309,7 @@ export class IntegrationStore {
         }),
       )
       .execute();
+    this.changed(input.accountId);
   }
 
   async rediscoverSource(accountId: string, sourceId: string): Promise<void> {
@@ -292,6 +320,7 @@ export class IntegrationStore {
       .where('source_id', '=', sourceId)
       .where('status', '=', 'left')
       .execute();
+    this.changed(accountId);
   }
 
   async markSourceLeft(accountId: string, sourceId: string): Promise<void> {
@@ -302,6 +331,7 @@ export class IntegrationStore {
       .where('account_id', '=', accountId)
       .where('source_id', '=', sourceId)
       .execute();
+    this.changed(accountId);
   }
 
   async listSources(projectId?: string, includeLeft = false): Promise<IntegrationSource[]> {
@@ -373,6 +403,7 @@ export class IntegrationStore {
         .returningAll()
         .executeTakeFirstOrThrow();
     });
+    if (row) this.changed(accountId);
     return row
       ? {
           bindingVersion: row.binding_version,
@@ -400,6 +431,7 @@ export class IntegrationStore {
       .where('source_id', '=', sourceId)
       .where('project_id', 'is not', null)
       .executeTakeFirst();
+    this.changed(accountId);
   }
 
   async deleteSource(accountId: string, sourceId: string): Promise<boolean> {
@@ -418,6 +450,7 @@ export class IntegrationStore {
       .where('project_id', 'is not', null)
       .returning('source_id')
       .executeTakeFirst();
+    if (row) this.changed(accountId);
     return row !== undefined;
   }
 
