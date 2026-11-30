@@ -23,7 +23,7 @@ const sent = (transport: ReturnType<typeof respond>, index = 0) => {
 const base = '/projects/p%2F1/network-shares/folders/f%201';
 
 describe('network share file calls', () => {
-  it('lists a folder and reads text with the path encoded once', async () => {
+  it('lists a folder and builds a download URL with paths encoded once', async () => {
     const transport = respond({
       path: 'Plän',
       entries: [{ name: 'a.md', kind: 'file', size: 3, path: 'Plän/a.md' }],
@@ -41,6 +41,43 @@ describe('network share file calls', () => {
     expect(verity.networkShares.downloadUrl('p/1', 'f 1', 'a b.pdf')).toBe(
       `https://example.test${base}/download?path=a%20b.pdf`,
     );
+  });
+
+  it('reads text and sends the version back when saving an edit', async () => {
+    const path = 'Docs/Ä.md';
+    const original = { path, content: 'old', version: 'v1', size: 3 };
+    const updated = { path, content: 'new', version: 'v2', size: 3 };
+    const transport = respond(updated).mockResolvedValueOnce(Response.json(original));
+    const shares = client(transport).networkShares;
+
+    const text = await shares.readText('p/1', 'f 1', path);
+    expect(text).toEqual(original);
+    expect(sent(transport)).toEqual({
+      method: 'GET',
+      url: `${base}/content?path=Docs%2F%C3%84.md`,
+      body: undefined,
+    });
+    await expect(shares.saveText('p/1', 'f 1', path, 'new', text.version)).resolves.toEqual(
+      updated,
+    );
+    expect(sent(transport, 1)).toEqual({
+      method: 'PUT',
+      url: `${base}/content`,
+      body: { path, content: 'new', expectedVersion: 'v1' },
+    });
+  });
+
+  it('preserves the bytes of a downloaded file', async () => {
+    const bytes = new Uint8Array([0, 255, 42]);
+    const transport = respond(null).mockResolvedValueOnce(new Response(bytes));
+    const file = await client(transport).networkShares.download('p/1', 'f 1', 'a b.pdf');
+
+    expect(new Uint8Array(await file.arrayBuffer())).toEqual(bytes);
+    expect(sent(transport)).toEqual({
+      method: 'GET',
+      url: `${base}/download?path=a%20b.pdf`,
+      body: undefined,
+    });
   });
 
   it('sends changes as JSON and uploads through the upload transport', async () => {

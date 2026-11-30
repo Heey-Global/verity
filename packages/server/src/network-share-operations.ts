@@ -58,7 +58,7 @@ const NOT_AVAILABLE =
   'This folder is not available to you (anymore). Call folders for the current list.';
 
 /** A path relative to a granted folder, normalized; an unusable one is an invalid request. */
-export function networkShareRelativePath(path: string): string {
+function networkShareRelativePath(path: string): string {
   try {
     return normalizeNetworkSharePath(path);
   } catch (error) {
@@ -269,5 +269,3 @@ export function createNetworkShareOperations(deps: {
 
   return { resolve, run };
 }
-
-export type NetworkShareOperations = ReturnType<typeof createNetworkShareOperations>;
