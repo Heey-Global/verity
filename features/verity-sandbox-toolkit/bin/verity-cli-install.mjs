@@ -129,8 +129,10 @@ export function installCli(
   // removes both application sites so they cannot override the pinned mode.
   // MCP merging remains confined to mcp_servers/features; dotted keys come from
   // the adapter's own config. Session options/rewind add no policy overrides.
-  if (id === 'codex-acp' && version !== '2.12.0')
-    throw new Error('Codex ACP security hardening requires audited adapter version 2.12.0');
+  // Audited 2.12.0 -> 2.12.1: bundled adapter code is unchanged; only its
+  // version metadata and @openai/codex dependency range change (to ^0.172.0).
+  if (id === 'codex-acp' && version !== '2.12.1')
+    throw new Error('Codex ACP security hardening requires audited adapter version 2.12.1');
   if (!/^\d+\.\d+\.\d+(?:-[\da-zA-Z.-]+)?(?:\+[\da-zA-Z.-]+)?$/.test(version)) {
     throw new Error('CLI version must be exact');
   }
