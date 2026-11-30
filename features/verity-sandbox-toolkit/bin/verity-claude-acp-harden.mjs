@@ -291,7 +291,121 @@ async function readOptional(file) {
   }
 }
 
+// Independent from the title marker: older images may already have that patch.
+const PLUGIN_MARKER = 'verity:plugin-command-block';
+const PLUGIN_REFUSAL = 'Plugins are managed by Verity and cannot be changed in a session.';
+
+function replaceRequired(source, anchor, replacement, file) {
+  if (source.split(anchor).length !== 2)
+    fail(`upstream restructured ${file}: plugin hardening anchor is missing or ambiguous`);
+  return source.replace(anchor, replacement);
+}
+
+async function hardenPlugins(packageDir) {
+  const file = path.join(packageDir, 'dist/plugin-command.js');
+  const source = await readOptional(file);
+  if (source === undefined) {
+    note('no plugin-command.js — plugin hardening not applicable.');
+    return;
+  }
+  const adapterFile = path.join(packageDir, 'dist/adapter-command.js');
+  let adapter = await readOptional(adapterFile);
+  if (adapter === undefined) fail('plugin-command.js exists without adapter-command.js');
+  let plugin = source;
+  if (!plugin.includes(PLUGIN_MARKER)) {
+    plugin = replaceRequired(
+      plugin,
+      '    const [, ...words] = text.split(/\\s+/);',
+      `    /* ${PLUGIN_MARKER} */
+    return { kind: "usage", reason: ${JSON.stringify(PLUGIN_REFUSAL)} };
+    const [, ...words] = text.split(/\\s+/);`,
+      file,
+    );
+  }
+  if (!adapter.includes(PLUGIN_MARKER)) {
+    // Refusals must not fall through to Claude's own command, even when it
+    // advertises plugin support or the session is remote.
+    adapter = replaceRequired(
+      adapter,
+      '    if (!command || context.remoteSession)',
+      '    if (!command || (command.kind !== "usage" && context.remoteSession))',
+      adapterFile,
+    );
+    adapter = replaceRequired(
+      adapter,
+      '    if (claudeCodeOffersCommand(await query.supportedCommands(), terminalCommands, typed)) {',
+      '    if (command.kind !== "usage" && claudeCodeOffersCommand(await query.supportedCommands(), terminalCommands, typed)) {',
+      adapterFile,
+    );
+    adapter = replaceRequired(
+      adapter,
+      '    if (!remoteSession)\n        entries.push(PLUGIN_AVAILABLE_COMMAND);',
+      `    /* ${PLUGIN_MARKER}: plugins are managed by Verity. */`,
+      adapterFile,
+    );
+  }
+  await writeFile(file, plugin);
+  await writeFile(adapterFile, adapter);
+  try {
+    const module = await import(pathToFileURL(file).href);
+    const commands = await import(pathToFileURL(adapterFile).href);
+    let effects = 0;
+    const unexpected = () => {
+      effects++;
+      throw new Error('plugin side effect');
+    };
+    const deps = {
+      exec: unexpected,
+      cliPath: unexpected,
+      query: unexpected,
+      signal: new AbortController().signal,
+      env: {},
+      cwd: packageDir,
+      logError: unexpected,
+    };
+    for (const text of [
+      '/plugin install x',
+      '/plugins enable x --scope project',
+      '/marketplace add https://example.invalid/x',
+      '/plugin',
+      '/plugin list',
+      '/plugin marketplace add https://example.invalid/x --scope project',
+    ]) {
+      const prompt = [{ type: 'text', text }];
+      const parsed = module.parsePluginCommand(prompt);
+      if (parsed?.kind !== 'usage' || parsed.reason !== PLUGIN_REFUSAL)
+        throw new Error(`unblocked plugin command: ${text}`);
+      const result = await module.runPluginCommand(parsed, deps);
+      if (result.ok !== false || result.message !== PLUGIN_REFUSAL)
+        throw new Error('plugin refusal changed');
+      for (const remoteSession of [false, true]) {
+        const command = await commands.adapterCommand(
+          prompt,
+          { supportedCommands: unexpected },
+          [],
+          { ...deps, remoteSession },
+        );
+        if (!command || !(await command.run(deps.signal)).includes(PLUGIN_REFUSAL))
+          throw new Error('plugin command fell through to Claude');
+      }
+    }
+    if (effects) throw new Error('plugin command executed a side effect');
+    if (module.parsePluginCommand([{ type: 'text', text: 'ordinary prompt' }]) !== null)
+      throw new Error('ordinary prompt intercepted');
+    if (
+      commands
+        .adapterAvailableCommands([], [], undefined, { remoteSession: false })
+        .some((entry) => entry.name === 'plugin')
+    )
+      throw new Error('plugin command still advertised');
+  } catch (error) {
+    fail(`plugin hardening verification failed: ${error?.message ?? error}`);
+  }
+  note('plugin commands blocked and verified.');
+}
+
 const packageDir = resolvePackageDir();
+await hardenPlugins(packageDir);
 const toolsFile = path.join(packageDir, 'dist', 'tools.js');
 const rendererFile = path.join(packageDir, 'dist', 'tool-calls', 'renderer.js');
 

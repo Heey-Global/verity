@@ -527,3 +527,123 @@ describe('Claude ACP tool-title hardening of the renderer layout', () => {
     expect(await readFile(rendererFile(dir), 'utf8')).toBe(reshaped);
   });
 });
+
+// Published 0.113.0 routing: keep both fallthroughs to test the security boundary.
+const PLUGIN_ADAPTER =
+  'import { claudeCliPath, isRemoteSession } from "./claude-cli.js";\nimport { parsePluginCommand, pluginCommandMarkdown, PLUGIN_AVAILABLE_COMMAND, PLUGIN_COMMAND_NAME, runPluginCommand, } from "./plugin-command.js";\nimport { adapterRemoteControlCommand, claudeCodeOffersCommand, parseRemoteControlCommand, REMOTE_CONTROL_COMMAND_NAME, runRemoteControlCommand, supportsRemoteControl, } from "./remote-control.js";\n/** The session\'s client options (`_meta.claudeCode.options`) that decide where\n *  an adapter command runs: the CLI\'s `env`, and whether Claude Code is remote. */\nexport function sessionAdapterOptions(creationParams) {\n    const options = creationParams?._meta?.claudeCode?.options;\n    return {\n        env: { ...process.env, ...options?.env },\n        remoteSession: isRemoteSession(options?.extraArgs),\n    };\n}\nconst REMOTE_CONTROL_ENTRY = {\n    name: REMOTE_CONTROL_COMMAND_NAME,\n    description: "Continue this session from claude.ai/code or the Claude mobile app; `off` disconnects",\n    input: { hint: "[session name | off]" },\n};\n/** A cheap synchronous check for the cores, before any await: the prompt has\n *  the form of an adapter command. Whether the adapter serves it is\n *  {@link adapterCommand}\'s decision. */\nexport function mayBeAdapterCommand(prompt) {\n    return parseRemoteControlCommand(prompt) !== null || parsePluginCommand(prompt) !== null;\n}\n/** The adapter command of `prompt` that the adapter runs, or `null` for a\n *  prompt that goes to Claude Code. */\nexport async function adapterCommand(prompt, query, terminalCommands, context) {\n    const remoteControl = await adapterRemoteControlCommand(prompt, query, terminalCommands);\n    if (remoteControl) {\n        return {\n            name: REMOTE_CONTROL_COMMAND_NAME,\n            busyMessage: "Remote Control can\'t be changed while Claude is working. Try again when the turn ends.",\n            inFlightMessage: "Remote Control is already being changed. Try again in a moment.",\n            remoteControl: remoteControl.command,\n            run: () => runRemoteControlCommand(remoteControl.query, remoteControl.command, context.logError),\n        };\n    }\n    const command = parsePluginCommand(prompt);\n    // A session with `sdk-url` runs Claude Code on another machine; the CLI that\n    // the adapter would start here changes the plugins of this machine instead.\n    if (!command || context.remoteSession)\n        return null;\n    const typed = typedCommandName(prompt);\n    if (claudeCodeOffersCommand(await query.supportedCommands(), terminalCommands, typed)) {\n        return null;\n    }\n    return {\n        name: PLUGIN_COMMAND_NAME,\n        busyMessage: "/plugin can\'t run while Claude is working. Try again when the turn ends.",\n        inFlightMessage: "Another command is still running. Try again in a moment.",\n        run: async (signal) => pluginCommandMarkdown(await runPluginCommand(command, {\n            cliPath: claudeCliPath,\n            cwd: context.cwd,\n            env: context.env,\n            signal,\n            query: context.query,\n            logError: context.logError,\n        })),\n    };\n}\n/** The name the user typed: `plugin`, `plugins` or `marketplace`. */\nfunction typedCommandName(prompt) {\n    const text = typeof prompt[0]?.text === "string" ? prompt[0].text : "";\n    return /^\\/([^\\s]+)/.exec(text.trim())?.[1] ?? PLUGIN_COMMAND_NAME;\n}\n/** The entries of `available_commands_update` that the adapter serves,\n *  without those that Claude Code offers under the same name. */\nexport function adapterAvailableCommands(commands, terminalCommands, query, { remoteSession }) {\n    const entries = [];\n    if (query && supportsRemoteControl(query))\n        entries.push(REMOTE_CONTROL_ENTRY);\n    if (!remoteSession)\n        entries.push(PLUGIN_AVAILABLE_COMMAND);\n    return entries.filter((entry) => !claudeCodeOffersCommand(commands, terminalCommands, entry.name));\n}\n';
+
+const PLUGIN_FIXTURE = `export function parsePluginCommand(prompt) {
+    const [first] = prompt;
+    if (prompt.length !== 1 || first?.type !== "text" || typeof first.text !== "string")
+        return null;
+    const text = first.text.trim();
+    if (!/^\\/(?:plugins?|marketplace)(?:\\s|$)/.test(text))
+        return null;
+    const [, ...words] = text.split(/\\s+/);
+    return { kind: "cli", argv: words };
+}
+export async function runPluginCommand(command, deps) {
+    if (command.kind === "usage") return { ok: false, operation: "usage", message: command.reason };
+    await deps.exec();
+    await deps.query().reloadPlugins();
+    return { ok: true };
+}
+export function pluginCommandMarkdown(result) { return result.message; }
+export const PLUGIN_COMMAND_NAME = "plugin";
+export const PLUGIN_AVAILABLE_COMMAND = { name: "plugin" };
+`;
+
+async function pluginPackage(): Promise<string> {
+  const dir = await packageDir(VULNERABLE_TOOLS_JS);
+  for (const [file, source] of Object.entries({
+    'plugin-command.js': PLUGIN_FIXTURE,
+    'adapter-command.js': PLUGIN_ADAPTER,
+    'claude-cli.js':
+      'export const claudeCliPath = () => {}; export const isRemoteSession = () => false;',
+    'remote-control.js': `export const REMOTE_CONTROL_COMMAND_NAME = "remote-control";
+export const adapterRemoteControlCommand = async () => null;
+export const claudeCodeOffersCommand = (commands, terminal, name) => commands.some(c => c.name === name);
+export const parseRemoteControlCommand = () => null;
+export const runRemoteControlCommand = () => {};
+export const supportsRemoteControl = () => false;`,
+  }))
+    await writeFile(path.join(dir, 'dist', file), source);
+  return dir;
+}
+
+describe('Claude ACP plugin command hardening', () => {
+  it('blocks execution and reload, removes advertising, and is independently idempotent', async () => {
+    const dir = await pluginPackage();
+    const plugin = path.join(dir, 'dist/plugin-command.js');
+    const adapter = path.join(dir, 'dist/adapter-command.js');
+    const probe = `const p = await import(${JSON.stringify(pathToFileURL(plugin).href)});
+const a = await import(${JSON.stringify(pathToFileURL(adapter).href)});
+let exec = 0, reload = 0, supported = 0;
+const deps = { exec: async () => { exec++; }, query: () => ({reloadPlugins: () => {reload++;}}),
+ signal: new AbortController().signal };
+const results = [];
+for (const text of ['/plugin install x', '/plugins enable x --scope project', '/marketplace add url']) {
+ const prompt = [{type: 'text', text}];
+ results.push(await p.runPluginCommand(p.parsePluginCommand(prompt), deps));
+ for (const remoteSession of [false, true]) {
+  const c = await a.adapterCommand(prompt, {supportedCommands: async () => {supported++; return [{name:'plugin'}, {name:'plugins'}, {name:'marketplace'}];}},
+   [], {...deps, remoteSession});
+  results.push(c ? await c.run(deps.signal) : 'FELL THROUGH');
+ }
+}
+console.log(JSON.stringify({exec, reload, supported, results,
+ commands: a.adapterAvailableCommands([], [], undefined, {remoteSession:false})}));`;
+    const before = await run([], probe);
+    expect(before.code).toBe(0);
+    expect(JSON.parse(before.out)).toMatchObject({ exec: 3, reload: 3 });
+    expect((await harden(dir)).code).toBe(0);
+    const after = await run([], probe);
+    expect(after.code).toBe(0);
+    const result = JSON.parse(after.out) as {
+      exec: number;
+      reload: number;
+      supported: number;
+      results: unknown[];
+      commands: unknown[];
+    };
+    expect(result).toMatchObject({ exec: 0, reload: 0, supported: 0, commands: [] });
+    expect(JSON.stringify(result.results)).not.toContain('FELL THROUGH');
+    expect(JSON.stringify(result.results)).toContain('Plugins are managed by Verity');
+    const once = await readFile(plugin, 'utf8');
+    expect((await harden(dir)).code).toBe(0);
+    expect(await readFile(plugin, 'utf8')).toBe(once);
+    // Title hardening must not short-circuit the new independent patch.
+    await writeFile(plugin, PLUGIN_FIXTURE);
+    await writeFile(adapter, PLUGIN_ADAPTER);
+    expect((await harden(dir)).code).toBe(0);
+    expect(await readFile(plugin, 'utf8')).toBe(once);
+  });
+
+  it.each(['plugin-command.js', 'adapter-command.js'])(
+    'fails closed on anchor drift in %s',
+    async (file) => {
+      const dir = await pluginPackage();
+      const target = path.join(dir, 'dist', file);
+      const source = await readFile(target, 'utf8');
+      await writeFile(
+        target,
+        source.replace(
+          file === 'plugin-command.js'
+            ? 'const [, ...words] = text.split(/\\s+/);'
+            : 'entries.push(PLUGIN_AVAILABLE_COMMAND);',
+          '/* upstream changed */',
+        ),
+      );
+      const result = await harden(dir);
+      expect(result.code).toBe(1);
+      expect(result.out).toContain('plugin hardening anchor');
+    },
+  );
+
+  it('skips older adapters without plugin-command.js', async () => {
+    const dir = await packageDir(VULNERABLE_TOOLS_JS);
+    const result = await harden(dir);
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('plugin hardening not applicable');
+  });
+});
