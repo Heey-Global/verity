@@ -869,7 +869,7 @@
       }
 
       /* The command stays selectable without JavaScript; the copy button is
-         revealed by the copy-command script. */
+         revealed by the install-command script. */
       .command {
         display: flex;
         align-items: center;
@@ -1042,7 +1042,8 @@
       data-exclude-hash="true"
       defer
     ></script>
-    <script src="assets/copy-command.js" defer></script>
+    <link rel="modulepreload" href="assets/analytics.js" />
+    <script type="module" src="assets/install-command.js"></script>
   </head>
   <body>
     <header>
@@ -1056,7 +1057,7 @@
           <a href="#anywhere">Always on</a>
           <a href="#models">Models</a>
           <a href="https://github.com/Heey-Global/verity">GitHub</a>
-          <a class="button" href="#install">Install</a>
+          <a class="button" href="#install" data-cta-location="header" data-cta-target="install">Install</a>
         </nav>
       </div>
     </header>
@@ -1072,8 +1073,8 @@
               what matters, from anywhere.
             </p>
             <div class="actions">
-              <a class="button" href="#install">Install Verity</a>
-              <a class="text-link" href="#security">See how it's secured</a>
+              <a class="button" href="#install" data-cta-location="hero" data-cta-target="install">Install Verity</a>
+              <a class="text-link" href="#security" data-cta-location="hero" data-cta-target="security">See how it's secured</a>
             </div>
           </div>
 
@@ -1378,8 +1379,8 @@
             or ChatGPT subscription or an OpenAI-compatible API key.
           </p>
           <div class="actions">
-            <a class="button" href="https://github.com/Heey-Global/verity/blob/main/docs/getting-started.md">Read the setup guide</a>
-            <a class="button button-secondary" href="mailto:hello@verity.build?subject=Verity%20beta%20invitation">Request a TestFlight invitation</a>
+            <a class="button" href="https://github.com/Heey-Global/verity/blob/main/docs/getting-started.md" data-cta-location="install" data-cta-target="github">Read the setup guide</a>
+            <a class="button button-secondary" href="mailto:hello@verity.build?subject=Verity%20beta%20invitation" data-cta-location="install" data-cta-target="contact">Request a TestFlight invitation</a>
           </div>
           <ul class="limits">
             <li><strong>Not an editor.</strong> Agents work on your repositories, not inside your IDE.</li>
