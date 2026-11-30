@@ -182,7 +182,7 @@ describe('tasks routes', () => {
     const detail = 'Long task description. '.repeat(500);
     await store.tasks.upsert({ id: T1, ownerUserId: ADMIN, origin: 'user', title: 'Task', detail });
     const sample = async () =>
-      (await app.inject({ url: '/tasks?origin=user&view=digest' })).json() as { digest: string };
+      (await app.inject({ url: '/tasks?origin=user&view=digest' })).json<{ digest: string }>();
     const before = await sample();
     // The live observer reads this on every announcement; a list here grew with
     // every agent step of the last month.
