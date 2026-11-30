@@ -72,12 +72,38 @@ describe('describeBuildTimeout', () => {
     );
   });
 
+  it('separates a later build that reuses step numbers and names unbracketed steps', () => {
+    const output = [
+      '#3 [dev 1/2] RUN npm ci',
+      '#3 DONE 9.1s',
+      '#3 [uid 1/1] RUN usermod -u 1000 node',
+      '#3 0.400 usermod: no changes',
+      '#3 [uid 1/1] RUN usermod -u 1000 node',
+      '#4 exporting to image',
+      '#4 exporting layers',
+    ].join('\n');
+    expect(describeBuildTimeout('build/export', timedOut(output), 60_000)).toBe(
+      'build/export timed out after 1 min in step exporting to image; it wrote no output',
+    );
+    expect(describeBuildTimeout('build/export', timedOut(output.split('\n#4')[0]!), 60_000)).toBe(
+      'build/export timed out after 1 min in step [uid 1/1] RUN usermod -u 1000 node; its ' +
+        'last output, 0 s into the step, was "usermod: no changes"',
+    );
+  });
+
   it('reports a silent step and falls back to the limit alone without BuildKit steps', () => {
     expect(
       describeBuildTimeout('build/export', timedOut('#4 [dev 1/2] RUN sleep 9999'), 30 * 60_000),
     ).toBe(
       'build/export timed out after 30 min in step [dev 1/2] RUN sleep 9999; it wrote no output',
     );
+    expect(describeBuildTimeout('build/export', timedOut(`#4 ${'x'.repeat(300)}`), 60_000)).toBe(
+      'build/export timed out after 1 min',
+    );
+    for (const midStep of ['#10 1.904 Downloading', '#10 3.001 '])
+      expect(describeBuildTimeout('build/export', timedOut(midStep), 90_000)).toBe(
+        'build/export timed out after 90 s',
+      );
     expect(describeBuildTimeout('image import', timedOut('loading layers'), 15_000)).toBe(
       'image import timed out after 15 s',
     );
@@ -120,19 +146,26 @@ describe('build timeout marker', () => {
     ).acquire();
     try {
       const stopped = lease
-        .run(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
-          env: process.env,
-          timeout: 150,
-          maxBuffer: 1024 * 1024,
-        })
+        .run(
+          process.execPath,
+          ['-e', "console.log('#4 [dev 1/2] RUN wait'); setInterval(() => {}, 1000)"],
+          {
+            env: process.env,
+            timeout: 1000,
+            maxBuffer: 1024 * 1024,
+          },
+        )
         .catch((error: unknown) => error);
       // Without the limit on the error the status shows the stalled step's tail.
-      expect(buildTimeoutMs(await stopped)).toBe(150);
+      expect(buildTimeoutMs(await stopped)).toBe(1000);
+      // The step can only be named when the stopped command's output reaches the error.
+      expect(describeBuildTimeout('build/export', await stopped, 1000)).toContain('RUN wait');
+      expect(buildTimeoutMs(new Error('wrapped', { cause: await stopped }))).toBe(1000);
       expect(buildTimeoutMs(new Error('Build command exited 1'))).toBeUndefined();
     } finally {
       lease.dispose();
     }
-  });
+  }, 15_000);
 });
 
 describe('devcontainer build spawner timeout message', () => {

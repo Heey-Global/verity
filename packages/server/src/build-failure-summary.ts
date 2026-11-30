@@ -69,17 +69,24 @@ export function buildOutputTail(error: unknown): string | undefined {
 
 /** The time limit a build command was stopped at, when it was stopped for that reason. */
 export function buildTimeoutMs(error: unknown): number | undefined {
-  const value = (error as { [BUILD_TIMEOUT_MS]?: unknown } | null)?.[BUILD_TIMEOUT_MS];
-  return typeof value === 'number' && value > 0 ? value : undefined;
+  // Followed through wrappers like the command output, so a wrapped timeout is still named.
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && current !== undefined && current !== null; depth++) {
+    const value = (current as { [BUILD_TIMEOUT_MS]?: unknown })[BUILD_TIMEOUT_MS];
+    if (typeof value === 'number' && value > 0) return value;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return undefined;
 }
 
-// BuildKit plain progress: `#10 [dev 4/9] RUN …` opens a step, `#10 12.3 text` is its
-// output with seconds since the step started, `#10 DONE 4.2s` closes it. The
-// devcontainer CLI may prefix its own bracketed timestamp.
+// BuildKit plain progress: a step's first line names it (`#10 [dev 4/9] RUN …`, or
+// `#14 exporting to image`), `#10 12.3 text` is its output with seconds since the
+// step started, `#10 DONE 4.2s` closes it. BuildKit repeats the name line when it
+// switches between concurrent steps. The devcontainer CLI may prefix its own
+// bracketed timestamp, and may run a second build whose step numbers restart at #1.
 const STEP_LINE = /^(?:\[[^\]#]*\]\s+)?#(\d+) (.+)$/;
-const STEP_HEADER = /^\[[^\]]+\] .+/;
 const STEP_END = /^(?:DONE|CACHED|ERROR|CANCELED)\b/;
-const STEP_OUTPUT = /^(\d+(?:\.\d+)?) (.*\S)\s*$/;
+const STEP_OUTPUT = /^(\d+(?:\.\d+)?)(?: +(.*\S))?\s*$/;
 const STEP_TEXT_CHARS = 200;
 
 interface StepProgress {
@@ -96,15 +103,21 @@ function stalledStep(output: string): StepProgress | undefined {
     const match = STEP_LINE.exec(raw.trimEnd());
     if (match === null) return;
     const [, id = '', rest = ''] = match;
-    const step = steps.get(id) ?? { ended: false, lastLine: index };
+    const ends = STEP_END.test(rest);
+    const known = steps.get(id);
+    // A line for a step that already ended belongs to a later build reusing its number.
+    const step =
+      known !== undefined && !(known.ended && !ends) ? known : { ended: false, lastLine: index };
     step.lastLine = index;
-    if (STEP_END.test(rest)) step.ended = true;
-    else if (step.header === undefined && STEP_HEADER.test(rest)) step.header = rest;
-    else {
-      const progress = STEP_OUTPUT.exec(rest);
-      if (progress !== null)
-        step.lastOutput = { seconds: Number(progress[1]), text: progress[2] ?? '' };
+    const progress = STEP_OUTPUT.exec(rest);
+    if (ends) step.ended = true;
+    else if (progress !== null) {
+      // A blank output line is still output, but says nothing worth quoting.
+      if (progress[2] !== undefined)
+        step.lastOutput = { seconds: Number(progress[1]), text: progress[2] };
     }
+    // Output captured from mid-step has no name line; timed output must not stand in.
+    else step.header ??= rest;
     steps.set(id, step);
   });
   let latest: StepProgress | undefined;
@@ -115,7 +128,7 @@ function stalledStep(output: string): StepProgress | undefined {
 }
 
 function formatDuration(ms: number): string {
-  if (ms >= 60_000) return `${Math.round(ms / 60_000)} min`;
+  if (ms >= 60_000 && ms % 60_000 === 0) return `${ms / 60_000} min`;
   return `${Math.max(1, Math.round(ms / 1000))} s`;
 }
 
@@ -128,8 +141,9 @@ function formatDuration(ms: number): string {
 export function describeBuildTimeout(phase: string, error: unknown, timeoutMs: number): string {
   const stopped = `${phase} timed out after ${formatDuration(timeoutMs)}`;
   const step = stalledStep(commandOutput(error) ?? '');
-  if (step?.header === undefined) return stopped;
-  const header = keepFirst(step.header, STEP_TEXT_CHARS);
+  // keepFirst drops a single over-long token whole, which can leave nothing to name.
+  const header = step?.header === undefined ? '' : keepFirst(step.header, STEP_TEXT_CHARS);
+  if (step === undefined || header === '') return stopped;
   if (step.lastOutput === undefined) return `${stopped} in step ${header}; it wrote no output`;
   const seconds = Math.round(step.lastOutput.seconds);
   return (
