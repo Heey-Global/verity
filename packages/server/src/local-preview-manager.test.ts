@@ -584,6 +584,14 @@ it('storage maintenance preserves active previews and does not remove their conn
   expect(mutation).not.toHaveBeenCalled();
   expect(manager.listProject('p1').map((item) => item.id)).toContain(share.id);
   expect(docker.removeContainer).not.toHaveBeenCalled();
+  // A mutation scoped to another session's worktree is not that preview's business.
+  await expect(
+    manager.withProjectStorageMutation('p1', mutation, { sessionId: 's2' }),
+  ).resolves.toBeUndefined();
+  await expect(
+    manager.withProjectStorageMutation('p1', mutation, { sessionId: 's1' }),
+  ).rejects.toThrow('active preview');
+  expect(mutation).toHaveBeenCalledOnce();
 });
 
 // Storage collection of one session used the project-wide fence, which refuses

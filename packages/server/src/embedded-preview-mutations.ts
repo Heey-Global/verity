@@ -24,12 +24,13 @@ export function createEmbeddedPreviewMutations(managers: {
   const withStorageProjectMutation = async <T>(
     projectId: string,
     mutation: () => Promise<T>,
-    options: { waitForIdle?: boolean } = {},
+    options: { waitForIdle?: boolean; sessionId?: string | undefined } = {},
   ): Promise<T> =>
     withPreviewStorageMutation(projectId, mutation, {
       local: managers.local(),
       public: managers.public(),
       waitForIdle: options.waitForIdle ?? true,
+      ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
     });
   return { withPreviewProjectMutation, withStorageProjectMutation };
 }

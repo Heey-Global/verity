@@ -110,6 +110,16 @@ export class StorageReclamation {
         dependenciesRemoved: worktrees?.dependenciesRemoved.length ?? 0,
         worktreesRetired: worktrees?.worktreesRetired.length ?? 0,
         runnerCaches: runnerCaches ?? null,
+        freed: {
+          estimatedImageBytes: report.estimatedImageBytes,
+          exclusiveImageLayerBytes: report.exclusiveImageLayerBytes ?? null,
+          buildCacheBytes: report.buildCacheBytes,
+          volumesRemoved: report.volumesRemoved + report.builderVolumesRemoved,
+          relaysRemoved: report.relaysRemoved.length,
+          dependencyBytes: worktrees?.comparedDependencyBytes ?? null,
+          sharedDependencyBytes: worktrees?.sharedDependencyBytes ?? null,
+          runnerCacheBytes: runnerCaches?.removedBytes ?? null,
+        },
         filesystemFreeBytesChange: before === null || after === null ? null : after - before,
         retainedPins: report.keptImageReasons.map((pin) => ({
           ...pin,

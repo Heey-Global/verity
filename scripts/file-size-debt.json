@@ -1,8 +1,8 @@
 {
   "apps/mobile/__tests__/static-preview-sheet.test.tsx": 1967,
-  "apps/mobile/app/index.tsx": 2720,
+  "apps/mobile/app/index.tsx": 2664,
   "apps/mobile/app/meeting/[sessionId].tsx": 3389,
-  "apps/mobile/app/session/[id].tsx": 9120,
+  "apps/mobile/app/session/[id].tsx": 8431,
   "apps/mobile/components/project/StaticPreviewSheet.tsx": 2530,
   "apps/mobile/lib/remoteControlTransport.test.ts": 1848,
   "apps/mobile/tests/live-meeting-screen.test.tsx": 2857,
@@ -23,7 +23,7 @@
   "packages/server/src/preview-share-manager.test.ts": 2967,
   "packages/server/src/preview-share-manager.ts": 2109,
   "packages/server/src/provisioner.test.ts": 13770,
-  "packages/server/src/provisioner.ts": 8059,
+  "packages/server/src/provisioner.ts": 8021,
   "packages/server/src/runner-boundary-attestation.test.ts": 1611,
   "packages/server/src/self-update-live-smoke.ts": 3133,
   "packages/server/src/self-update/docker-update-preparation.test.ts": 1873,
@@ -51,7 +51,6 @@
   "packages/store/src/projects.test.ts": 1766,
   "packages/store/src/schema.ts": 2072,
   "packages/store/src/store.test.ts": 2605,
-  "packages/store/src/store.ts": 1983,
   "scripts/ci-workflow.test.ts": 6046,
   "scripts/probes/project-egress/host-smoke.ts": 1523,
   "scripts/release-workflow.test.ts": 1842

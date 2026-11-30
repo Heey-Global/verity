@@ -1,5 +1,47 @@
 # Changelog
 
+## [1.97.5](https://github.com/Heey-Global/verity/compare/mobile-v1.97.4...mobile-v1.97.5) (2026-11-29)
+
+
+### Features
+
+* **qa:** show what QA does in plain words, open its chat anytime, and keep QA beside the project on wide screens ([#3084](https://github.com/Heey-Global/verity/issues/3084)) ([59badf8](https://github.com/Heey-Global/verity/commit/59badf897afafa3b9ef971ec16c1b98c380ba487))
+
+
+### Bug Fixes
+
+* **storage:** let automatic reclamation free regenerable data under low disk ([#3095](https://github.com/Heey-Global/verity/issues/3095)) ([09b2165](https://github.com/Heey-Global/verity/commit/09b2165bec93eeac4f8d3f7ceff4c02e63827f28))
+
+
+### Performance Improvements
+
+* make session deletion fast and report admitted deletions as accepted ([#3099](https://github.com/Heey-Global/verity/issues/3099)) ([ebde5da](https://github.com/Heey-Global/verity/commit/ebde5da3842c644cc79a4f338219d2a1b83a8a42))
+
+## [1.97.4](https://github.com/Heey-Global/verity/compare/mobile-v1.97.3...mobile-v1.97.4) (2026-11-29)
+
+
+### Features
+
+* **mobile:** show the project name in the session header ([#3075](https://github.com/Heey-Global/verity/issues/3075)) ([7159797](https://github.com/Heey-Global/verity/commit/7159797c23d35087ee48abb7d143f4f245b10e85))
+* **mockups:** show HTML mockups whole and swipeable like pictures ([#3083](https://github.com/Heey-Global/verity/issues/3083)) ([55923ff](https://github.com/Heey-Global/verity/commit/55923ffd66ef8500e69d8ee7a26619332a14469a))
+* **network-shares:** set network folder access per team member ([#3089](https://github.com/Heey-Global/verity/issues/3089)) ([8fd36cc](https://github.com/Heey-Global/verity/commit/8fd36cc24b83abab376cb1f21e0bc76900d0cbb7))
+
+
+### Bug Fixes
+
+* **dependencies:** support nested npm packages ([#3079](https://github.com/Heey-Global/verity/issues/3079)) ([3dd73d0](https://github.com/Heey-Global/verity/commit/3dd73d0ef81db2fa56e82c4869ee06ab0c4682d5))
+* **deps:** update dependency @agentclientprotocol/sdk to v2.12.0 ([#3044](https://github.com/Heey-Global/verity/issues/3044)) ([840a48e](https://github.com/Heey-Global/verity/commit/840a48e19444f061609708f5c3587bbd2dcc648f))
+* **deps:** update dependency @napi-rs/canvas to v1.2.1 ([#3065](https://github.com/Heey-Global/verity/issues/3065)) ([262ef8d](https://github.com/Heey-Global/verity/commit/262ef8d047495ca26f60c8ec44c49cd12e1fa6f0))
+* **mobile:** align server resources with the Home bottom edge ([#3080](https://github.com/Heey-Global/verity/issues/3080)) ([a6723d8](https://github.com/Heey-Global/verity/commit/a6723d89c5417fa8307a748eb905d1f001708311))
+* **mobile:** anchor Home server resources to the bottom ([#3077](https://github.com/Heey-Global/verity/issues/3077)) ([121f358](https://github.com/Heey-Global/verity/commit/121f358b663af3250b06c2d3b4ab72c98b8f6f09))
+* **session:** filter completed PRs and align dismiss button ([#3082](https://github.com/Heey-Global/verity/issues/3082)) ([866798c](https://github.com/Heey-Global/verity/commit/866798c99f5ef90a5464213966b3039e36cad3e8))
+
+
+### Performance Improvements
+
+* **server:** revalidate Matrix bindings and announce public share changes ([#3076](https://github.com/Heey-Global/verity/issues/3076)) ([b95e8dc](https://github.com/Heey-Global/verity/commit/b95e8dcd4949d132f3349945ef716f8ede3cfdd1))
+* **tasks:** compress and revalidate task list reads ([#3088](https://github.com/Heey-Global/verity/issues/3088)) ([49a944c](https://github.com/Heey-Global/verity/commit/49a944c6e062eb6bac01d3a949b19e0effb64e65))
+
 ## [1.97.3](https://github.com/Heey-Global/verity/compare/mobile-v1.97.2...mobile-v1.97.3) (2026-11-28)
 
 

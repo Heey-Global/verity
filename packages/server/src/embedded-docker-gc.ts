@@ -101,12 +101,10 @@ export function installEmbeddedDockerGc(
                   managedDevServerManager?.hasUnverifiedServers(id)
                 )
                   throw new Error('Managed dev server is active');
-                if (
-                  (localPreviewManager?.listProject(id).length ?? 0) > 0 ||
-                  (await eventStore.listPublicPreviewShares(id)).some((s) =>
-                    ['creating', 'active', 'revoking'].includes(s.state),
-                  )
-                )
+                // Public shares are the storage fence's decision: it refuses
+                // while one serves content, not for an offline link that
+                // outlived its stopped sandbox.
+                if ((localPreviewManager?.listProject(id).length ?? 0) > 0)
                   throw new Error('Preview is active');
                 await run();
               },

@@ -6,6 +6,53 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.114.0](https://github.com/Heey-Global/verity/compare/v4.113.0...v4.114.0) (2026-11-29)
+
+
+### Features
+
+* **qa:** show what QA does in plain words, open its chat anytime, and keep QA beside the project on wide screens ([#3084](https://github.com/Heey-Global/verity/issues/3084)) ([59badf8](https://github.com/Heey-Global/verity/commit/59badf897afafa3b9ef971ec16c1b98c380ba487))
+
+
+### Bug Fixes
+
+* **server:** stop flagging Python caches in the Documents sync notice ([#3086](https://github.com/Heey-Global/verity/issues/3086)) ([f97b77f](https://github.com/Heey-Global/verity/commit/f97b77fc3899e6267c1edd2b111a3f848dec9904))
+* **storage:** let automatic reclamation free regenerable data under low disk ([#3095](https://github.com/Heey-Global/verity/issues/3095)) ([09b2165](https://github.com/Heey-Global/verity/commit/09b2165bec93eeac4f8d3f7ceff4c02e63827f28))
+
+
+### Performance Improvements
+
+* make session deletion fast and report admitted deletions as accepted ([#3099](https://github.com/Heey-Global/verity/issues/3099)) ([ebde5da](https://github.com/Heey-Global/verity/commit/ebde5da3842c644cc79a4f338219d2a1b83a8a42))
+
+## [4.113.0](https://github.com/Heey-Global/verity/compare/v4.112.0...v4.113.0) (2026-11-29)
+
+
+### Features
+
+* **mobile:** show the project name in the session header ([#3075](https://github.com/Heey-Global/verity/issues/3075)) ([7159797](https://github.com/Heey-Global/verity/commit/7159797c23d35087ee48abb7d143f4f245b10e85))
+* **mockups:** show HTML mockups whole and swipeable like pictures ([#3083](https://github.com/Heey-Global/verity/issues/3083)) ([55923ff](https://github.com/Heey-Global/verity/commit/55923ffd66ef8500e69d8ee7a26619332a14469a))
+* **network-shares:** set network folder access per team member ([#3089](https://github.com/Heey-Global/verity/issues/3089)) ([8fd36cc](https://github.com/Heey-Global/verity/commit/8fd36cc24b83abab376cb1f21e0bc76900d0cbb7))
+
+
+### Bug Fixes
+
+* **dependencies:** support nested npm packages ([#3079](https://github.com/Heey-Global/verity/issues/3079)) ([3dd73d0](https://github.com/Heey-Global/verity/commit/3dd73d0ef81db2fa56e82c4869ee06ab0c4682d5))
+* **deps:** update dependency @agentclientprotocol/sdk to v2.12.0 ([#3044](https://github.com/Heey-Global/verity/issues/3044)) ([840a48e](https://github.com/Heey-Global/verity/commit/840a48e19444f061609708f5c3587bbd2dcc648f))
+* **deps:** update dependency @napi-rs/canvas to v1.2.1 ([#3065](https://github.com/Heey-Global/verity/issues/3065)) ([262ef8d](https://github.com/Heey-Global/verity/commit/262ef8d047495ca26f60c8ec44c49cd12e1fa6f0))
+* **deps:** update dependency @opencode/cli to v2.4.2 ([#3068](https://github.com/Heey-Global/verity/issues/3068)) ([a2deea5](https://github.com/Heey-Global/verity/commit/a2deea563cdf7b062894433320be2d2548a1a69e))
+* **deps:** update matrix-rust-sdk to v0.20.0 ([#3066](https://github.com/Heey-Global/verity/issues/3066)) ([41d04ec](https://github.com/Heey-Global/verity/commit/41d04ec3e42bafe1846726d1e952be70bd41e674))
+* **sandbox:** clarify dependency preparation failures before push ([#3074](https://github.com/Heey-Global/verity/issues/3074)) ([50902bc](https://github.com/Heey-Global/verity/commit/50902bcf4135f5583c7043b27af24e9b713d5e6c))
+* **server:** stream held MCP gateway calls so approvals outlive the client's 60 s header deadline ([#3057](https://github.com/Heey-Global/verity/issues/3057)) ([f9ea50e](https://github.com/Heey-Global/verity/commit/f9ea50e8078fb00b2645cf105f55769c0eef9a76))
+* **session:** filter completed PRs and align dismiss button ([#3082](https://github.com/Heey-Global/verity/issues/3082)) ([866798c](https://github.com/Heey-Global/verity/commit/866798c99f5ef90a5464213966b3039e36cad3e8))
+* **session:** split large broker stdin writes ([#3072](https://github.com/Heey-Global/verity/issues/3072)) ([3f6b563](https://github.com/Heey-Global/verity/commit/3f6b563883e40b0fe0b7029b874e17b32e8efd6d))
+
+
+### Performance Improvements
+
+* **server:** read monitored pull requests again only when their head moves, and name GitHub readers ([#3071](https://github.com/Heey-Global/verity/issues/3071)) ([1c17a22](https://github.com/Heey-Global/verity/commit/1c17a22386580edd557bccd54911409cd5cdd891))
+* **server:** revalidate Matrix bindings and announce public share changes ([#3076](https://github.com/Heey-Global/verity/issues/3076)) ([b95e8dc](https://github.com/Heey-Global/verity/commit/b95e8dcd4949d132f3349945ef716f8ede3cfdd1))
+* **tasks:** compress and revalidate task list reads ([#3088](https://github.com/Heey-Global/verity/issues/3088)) ([49a944c](https://github.com/Heey-Global/verity/commit/49a944c6e062eb6bac01d3a949b19e0effb64e65))
+
 ## [4.112.0](https://github.com/Heey-Global/verity/compare/v4.111.0...v4.112.0) (2026-11-28)
 
 

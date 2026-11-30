@@ -61,8 +61,12 @@ jobs:
           grep -Fq 'location = /healthz' docs/website/nginx.conf
           grep -Fq 'Content-Security-Policy' docs/website/nginx.conf
           grep -Fq "script-src 'self' https://stats.heey.global" docs/website/nginx.conf
-          grep -Fq 'src="https://stats.heey.global/api/script.js"' "$page"
-          grep -Fq 'data-site-id="2895f37c1a49"' "$page"
+          grep -Fq "connect-src 'self' https://stats.heey.global" docs/website/nginx.conf
+          grep -Fq 'src="https://stats.heey.global/script.js"' "$page"
+          grep -Fq 'data-website-id="31aa03d9-2d80-4289-ac0b-6e8dce6a748e"' "$page"
+          grep -Fq 'data-do-not-track="true"' "$page"
+          grep -Fq 'data-exclude-search="true"' "$page"
+          grep -Fq 'data-exclude-hash="true"' "$page"
           ! grep -Eqi 'fonts\.(googleapis|gstatic)\.com' "$page"
           if grep -Eq 'fakeSubmit|you are on the list' "$page"; then
             echo 'Website contains a non-persisting signup confirmation' >&2

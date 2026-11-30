@@ -71,6 +71,7 @@ import type { DerivedImageReferences, DerivedImageSnapshot } from './derived-ima
  * `automation-scheduler.ts`) — a single self-rescheduling unref'd timer, an
  * overlap guard, and a disposer.
  */
+import { redactCheckoutOutput } from './session-repositories.js';
 import { statfs } from 'node:fs/promises';
 import { DockerError } from './docker.js';
 import { DEVCONTAINER_IMAGE_PREFIX } from './provisioner.js';
@@ -123,10 +124,16 @@ const PROJECT_ID_LABEL = 'verity.project-id';
 const CONTAINER_GENERATION_LABEL = 'verity.container-generation';
 const COMPONENT_LABEL = 'verity.component';
 const VERITY_IMAGE_SOURCE = 'https://github.com/Heey-Global/verity';
+/** Service images Verity pulls per release. Older generations no container
+ *  references are kept only up to the release retention; the connectors were
+ *  missing, so every generation of them stayed on disk. */
 const VERITY_RELEASE_REPOSITORIES = new Set([
   'ghcr.io/heey-global/verity/verity-server',
   'ghcr.io/heey-global/verity/verity-sandbox',
   'ghcr.io/heey-global/verity/verity-project-relay',
+  'ghcr.io/heey-global/verity/verity-preview-connector',
+  'ghcr.io/heey-global/verity/preview-connector',
+  'ghcr.io/heey-global/verity/verity-matrix-connector',
 ]);
 
 export interface DockerGcPolicy {
@@ -167,6 +174,10 @@ export interface DockerGcPolicy {
   lowDiskFreeBytes?: number | undefined;
   /** Generations to keep per repo while under disk pressure. */
   lowDiskKeepImagesPerRepo: number;
+  /** Verity release generations to keep per repository under disk pressure.
+   *  Images a container uses stay regardless; a release image no container
+   *  references is a fresh pull away. */
+  lowDiskKeepReleaseImagesPerRepo?: number | undefined;
 }
 
 export const DEFAULT_DOCKER_GC_POLICY: DockerGcPolicy = {
@@ -184,6 +195,7 @@ export const DEFAULT_DOCKER_GC_POLICY: DockerGcPolicy = {
   relayMinAgeMs: 30 * 60_000,
   lowDiskFreeBytes: 40 * 1024 ** 3,
   lowDiskKeepImagesPerRepo: 1,
+  lowDiskKeepReleaseImagesPerRepo: 1,
 };
 
 interface DockerGcLogger {
@@ -650,7 +662,12 @@ export async function runDockerGc(
           images,
           inUseImageIds,
           keepPerRepo,
-          keepReleaseImagesPerRepo: policy.keepReleaseImagesPerRepo,
+          keepReleaseImagesPerRepo: lowDisk
+            ? Math.min(
+                policy.keepReleaseImagesPerRepo,
+                policy.lowDiskKeepReleaseImagesPerRepo ?? policy.keepReleaseImagesPerRepo,
+              )
+            : policy.keepReleaseImagesPerRepo,
           untaggedReleaseImageMinAgeMs: policy.untaggedReleaseImageMinAgeMs,
           now: now(),
         });
@@ -1012,6 +1029,21 @@ export function dockerGcDiagnostics(report: DockerGcReport) {
     imagesRemoved: report.imagesRemoved.length,
     lowDisk: report.lowDisk,
     errors: report.errors.length,
+    // The count alone left a failing step undiagnosable from outside. Pull and
+    // registry failures can quote URLs, so credentials and tokens are removed.
+    errorDetails: report.errors.slice(0, 20).map((error) => ({
+      resource: redactCheckoutOutput(error.resource).slice(0, 200),
+      message: redactCheckoutOutput(error.message).slice(0, 500),
+    })),
+    freed: {
+      estimatedImageBytes: report.estimatedImageBytes,
+      exclusiveImageLayerBytes: report.exclusiveImageLayerBytes ?? null,
+      buildCacheBytes: report.buildCacheBytes,
+      volumesRemoved: report.volumesRemoved,
+      builderVolumesRemoved: report.builderVolumesRemoved,
+      relaysRemoved: report.relaysRemoved.length,
+      measuredFreeBytesDelta: report.measuredFreeBytesDelta ?? null,
+    },
     stoppedContainerPins: report.stoppedContainerPins,
     keptImageReasons: report.keptImageReasons,
     retainedContainers: report.retainedContainers,

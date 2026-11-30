@@ -643,6 +643,8 @@ export {
   type NetworkShareAccessMode,
   type NetworkShareConnection,
   type NetworkShareFolderListing,
+  type NetworkShareMemberAccess,
+  type NetworkShareTeamMember,
   type NetworkShareTestResult,
   type ProjectNetworkShareFolder,
 } from './network-shares-api.js';
@@ -831,6 +833,7 @@ export { qaAssignmentView } from './ui/qaAssignment.js';
 export type {
   ProjectQASummary,
   ProjectQAState,
+  QAActivity,
   QAIssue,
   QAIssueDecision,
   QAIssueReason,
@@ -838,10 +841,15 @@ export type {
   QASettings,
 } from './project-qa-api.js';
 export {
+  QA_DECISION_LABELS,
   QA_FRESH_MS,
+  qaActivityView,
   qaIssueLabel,
+  qaIssueTitle,
   qaRowView,
   qaStopReason,
+  qaWhen,
+  type QAActivityView,
   type QARowState,
   type QARowView,
 } from './ui/qaRole.js';

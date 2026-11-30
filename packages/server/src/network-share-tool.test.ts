@@ -305,7 +305,7 @@ describe('network share agent tool', () => {
     });
     await expect(
       tool.invoke(input({ action: 'create', folderId, path: 'new.md', content: 'x' })),
-    ).rejects.toThrow('no longer shared');
+    ).rejects.toThrow('no longer available');
     expect(client.create).not.toHaveBeenCalled();
   });
 

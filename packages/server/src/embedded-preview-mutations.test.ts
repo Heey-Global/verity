@@ -13,9 +13,11 @@ function manager(events: string[], name: string) {
     withProjectStorageMutation: async <T>(
       projectId: string,
       mutation: () => Promise<T>,
-      options?: { waitForIdle?: boolean },
+      options?: { waitForIdle?: boolean; sessionId?: string },
     ): Promise<T> => {
-      events.push(`${name}:storage:${projectId}:${String(options?.waitForIdle)}`);
+      events.push(
+        `${name}:storage:${projectId}:${String(options?.waitForIdle)}${options?.sessionId ? `:${options.sessionId}` : ''}`,
+      );
       return mutation();
     },
   };
@@ -120,3 +122,17 @@ it.each([undefined, false, true])(
     ]);
   },
 );
+
+// A session-scoped storage mutation must reach both fences with its session,
+// or each refuses for previews of every other session of the project.
+it('passes the collected session through both managers', async () => {
+  const events: string[] = [];
+  const runtime = createEmbeddedPreviewMutations({
+    local: () => manager(events, 'local'),
+    public: () => manager(events, 'public'),
+  });
+  await runtime.withStorageProjectMutation('p', async () => events.push('mutation'), {
+    sessionId: 's1',
+  });
+  expect(events).toEqual(['local:storage:p:true:s1', 'public:storage:p:true:s1', 'mutation']);
+});

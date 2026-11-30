@@ -29,6 +29,7 @@ import { z } from 'zod';
 import { ProtectedBuildFailure } from './project-egress-build-error.js';
 import { protectedBuildReply, protectedBuildRequest } from './project-egress-build.js';
 import { builderAdmissionMessage, readBuilderAdmissionState } from './builder-admission.js';
+import { BUILD_TIMEOUT_MS } from './build-failure-summary.js';
 
 const GiB = 1024 ** 3;
 /** Marks a rejection whose command exited on its own with a status. */
@@ -65,6 +66,25 @@ type RemoteOperation = z.infer<typeof remoteRecordSchema>['operation'];
  *  builder update restarts BuildKit in a few minutes; this leaves headroom for a
  *  slow image pull without turning a stuck maintenance run into a hung build. */
 const BUILDER_MAINTENANCE_WAIT_MS = 10 * 60_000;
+/** How long a host drain request holds new admissions, well inside the wait above. */
+const ADMISSION_DRAIN_MS = 4 * 60_000;
+
+/**
+ * The host's native BuildKit retirement needs the admission lock exclusively.
+ * Builds hold it shared for their whole run, so overlapping builds kept it from
+ * ever succeeding. The root-owned helper then requests a drain (at most hourly);
+ * new builds wait as for any maintenance while running ones finish. A stale or
+ * future-dated request is ignored, so a helper that stopped cannot hold builds.
+ */
+export function admissionDrainRequested(directory: string, now = Date.now()): boolean {
+  try {
+    const stat = lstatSync(join(directory, 'admission-drain-requested'));
+    const age = now - stat.mtimeMs;
+    return stat.isFile() && age >= -60_000 && age < ADMISSION_DRAIN_MS;
+  } catch {
+    return false;
+  }
+}
 const BUILDER_MAINTENANCE_POLL_MS = 5_000;
 const BUILDER_MAINTENANCE_REASON = 'builder maintenance is in progress';
 /** `flock --nonblock` exit status when another holder has the lock. */
@@ -574,7 +594,11 @@ export class BuildStorage {
       });
       // Only "lock held" (exit 1 under --nonblock) is maintenance; a timeout or a
       // failed spawn is a broken check, which must not be waited out as one.
-      if (locked.status === FLOCK_HELD) reason = BUILDER_MAINTENANCE_REASON;
+      if (
+        locked.status === FLOCK_HELD ||
+        (locked.status === 0 && admissionDrainRequested(this.admissionDirectory))
+      )
+        reason = BUILDER_MAINTENANCE_REASON;
       else if (locked.status !== 0) reason = 'the builder admission lock could not be checked';
       else if (existsSync(join(this.admissionDirectory, 'migration-pending')))
         reason = 'builder migration recovery is pending';
@@ -661,6 +685,8 @@ export class BuildStorage {
         if (locked.status === FLOCK_HELD)
           throw new BuilderMaintenanceError(BUILDER_MAINTENANCE_REASON);
         if (locked.status !== 0) throw new Error('the builder admission lock could not be checked');
+        if (admissionDrainRequested(this.admissionDirectory))
+          throw new BuilderMaintenanceError(BUILDER_MAINTENANCE_REASON);
         if (existsSync(join(this.admissionDirectory, 'migration-pending')))
           throw new Error('builder migration recovery is pending');
         // The shared descriptor fences the check/create race with the host's exclusive lock.
@@ -1365,7 +1391,9 @@ export class BuildStorage {
                 terminate();
               });
               const timeout = setTimeout(() => {
-                failure ??= new Error('Build command timed out');
+                failure ??= Object.assign(new Error('Build command timed out'), {
+                  [BUILD_TIMEOUT_MS]: options.timeout,
+                });
                 terminate();
               }, options.timeout);
               timeout.unref();

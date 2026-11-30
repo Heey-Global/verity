@@ -40,6 +40,24 @@ export const storageReclamationActionSchema = z.object({
       dependenciesRemoved: bytes,
       worktreesRetired: bytes,
       runnerCaches: runnerCacheReclamationSchema.nullable().optional(),
+      /** What each category removed, measured where the step can measure it.
+       *  Image bytes are an apparent upper bound and an exclusive-layer lower
+       *  bound; dependency bytes are the allocation verified before removal.
+       *  Null is unknown, never zero. Categories overlap with shared layers and
+       *  links, so they do not sum to the filesystem change. */
+      freed: z
+        .object({
+          estimatedImageBytes: bytes,
+          exclusiveImageLayerBytes: bytes.nullable(),
+          buildCacheBytes: bytes,
+          /** Anonymous and builder state volumes together. */
+          volumesRemoved: z.number().int().nonnegative(),
+          relaysRemoved: z.number().int().nonnegative(),
+          dependencyBytes: bytes.nullable(),
+          sharedDependencyBytes: bytes.nullable(),
+          runnerCacheBytes: bytes.nullable(),
+        })
+        .optional(),
       filesystemFreeBytesChange: z.number().finite().nullable(),
       retainedPins: z.array(
         z.object({ imageId: z.string(), containers: z.array(z.string()), reason: z.string() }),

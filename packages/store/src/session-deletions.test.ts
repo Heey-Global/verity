@@ -12,6 +12,19 @@ beforeEach(async () => {
   await truncateAll(ctx.db);
 });
 afterEach(() => vi.restoreAllMocks());
+it('finishes cleanup through the instance override', async () => {
+  const cleanup = vi
+    .spyOn(ctx.store, 'withSessionDeletionCleanup')
+    .mockImplementation(async function (this: EventStore, _sessionId, work) {
+      expect(this).toBe(ctx.store);
+      return work('{}');
+    });
+
+  await expect(ctx.store.finishSessionDeletionCleanup('session')).resolves.toBeUndefined();
+  expect(cleanup).toHaveBeenCalledExactlyOnceWith('session', expect.any(Function));
+  await expect(cleanup.mock.results[0]?.value).resolves.toBe(true);
+});
+
 it('keeps deletion ownership outside session cascades and permanently refuses late writes and ID reuse', async () => {
   const input = { sessionId: 'deleted', worktree: '/wt/deleted', model: 'm' };
   await ctx.store.createSession(input);

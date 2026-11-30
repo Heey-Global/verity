@@ -307,6 +307,7 @@ export {
   type QAIssueReason,
   type QAIssueState,
 } from './project-qa.js';
+export { qaEvidenceTitle, type QAActivity, type QAActivityKind } from './qa-activity.js';
 
 export {
   UserContextStore,
@@ -455,9 +456,17 @@ export {
   networkSharePathWithin,
   normalizeNetworkSharePath,
   type NetworkShareAccessMode,
+  type NetworkShareFolderAccess,
   type NetworkShareConnectionRecord,
   type NetworkShareCredentials,
   type ProjectNetworkShareFolderRecord,
 } from './network-shares.js';
+export {
+  NetworkShareMemberAccessStore,
+  NetworkShareMemberError,
+  type NetworkShareMemberLevel,
+  type NetworkShareRole,
+  type NetworkShareTeamMember,
+} from './network-share-member-access.js';
 
 export type { PublicPreviewShareTransitionPatch } from './preview-shares.js';

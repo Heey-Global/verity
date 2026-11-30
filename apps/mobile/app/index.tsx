@@ -137,14 +137,11 @@ import { HomeTabBar, type HomeTab } from '../components/home/HomeTabBar';
 import { pressHomeTab } from '../components/home/pressHomeTab';
 import { useNewDesign } from '../lib/homePreferences';
 import { ProjectPage } from '../components/project/ProjectPage';
-import { KnowledgeFileView } from '../components/knowledge/KnowledgeFileView';
-import {
-  followMove,
-  KnowledgePaneContext,
-  type KnowledgePane,
-} from '../components/knowledge/KnowledgePane';
+import { WidePaneOverlay } from '../components/WidePaneOverlay';
+import { KnowledgePaneContext } from '../components/knowledge/KnowledgePane';
+import { useWidePane } from '../lib/useWidePane';
 import { KnowledgeColumn } from '../components/knowledge/KnowledgeBrowser';
-import { SHARED, type KnowledgeScope } from '../components/knowledge/knowledgeScope';
+import { SHARED } from '../components/knowledge/knowledgeScope';
 import { ProjectCard } from '../components/project/ProjectCard';
 import { toneColor } from '../theme/tokens';
 import { useConfirm } from '../components/ui';
@@ -193,54 +190,8 @@ function SessionList({ client }: { client: VerityClient }) {
       mockups?: string;
     }>();
   const [selectedId, setSelectedId] = useState<string | null>(selected ?? null);
-  // A knowledge file read in the wide layout's right column, over the session,
-  // which stays mounted underneath so closing the file shows it unchanged.
-  const [knowledgeFile, setKnowledgeFile] = useState<{
-    scope: KnowledgeScope;
-    file: string;
-  } | null>(null);
-  // Unsaved edits in that file: replacing it asks first, as its own close does.
-  const knowledgeDirty = useRef(false);
-  const afterDiscard = useCallback((action: () => void) => {
-    if (!knowledgeDirty.current) {
-      action();
-      return;
-    }
-    Alert.alert('Discard changes?', 'Your edits to this file are not saved.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Discard',
-        style: 'destructive',
-        onPress: () => {
-          knowledgeDirty.current = false;
-          action();
-        },
-      },
-    ]);
-  }, []);
-  const knowledgePane = useMemo<KnowledgePane>(
-    () => ({
-      openFile: (scope, file) => afterDiscard(() => setKnowledgeFile({ scope, file })),
-      moved: (scope, from, to) =>
-        setKnowledgeFile((current) => followMove(current, scope, from, to)),
-    }),
-    [afterDiscard],
-  );
-  // Any other way to a session (a deep link, a move, a deletion) as well —
-  // unless the file has unsaved edits, which then stay in front to be saved.
-  useEffect(() => {
-    if (!knowledgeDirty.current) setKnowledgeFile(null);
-  }, [selectedId]);
-  // Choosing a session — from the list, Home or a project page — means reading it,
-  // even when it is the one already selected under the file.
-  const selectSession = useCallback(
-    (sessionId: string | null) =>
-      afterDiscard(() => {
-        setKnowledgeFile(null);
-        setSelectedId(sessionId);
-      }),
-    [afterDiscard],
-  );
+  const widePane = useWidePane(selectedId, setSelectedId);
+  const { knowledgeFile, qaProjectId, selectSession } = widePane;
   if (selectedId) markFirstSessionRender(selectedId, 'selection-home-render-entry');
   const finishHomeWork = beginRenderWork('home-body', selectedId ?? undefined);
   useSessionLayoutNavigation(wide, selectedId, {
@@ -757,9 +708,9 @@ function SessionList({ client }: { client: VerityClient }) {
       // navigate through their own Link, so Home navigates here, once.
       if (wide) {
         // Nothing happens until unsaved edits in a file beside it are given up.
-        afterDiscard(() => {
+        widePane.afterDiscard(() => {
           if (session) onOpenSession(session);
-          setKnowledgeFile(null);
+          widePane.close();
           setSelectedId(sessionId);
           router.setParams({ selected: sessionId, mockups: options?.mockups ? '1' : undefined });
         });
@@ -771,7 +722,7 @@ function SessionList({ client }: { client: VerityClient }) {
         params: options?.mockups === true ? { id: sessionId, mockups: '1' } : { id: sessionId },
       });
     },
-    [sessions, onOpenSession, wide, afterDiscard],
+    [sessions, onOpenSession, wide, widePane],
   );
   const repairFromHome = useCallback(
     (projectId: string) => void repairProjectRow(projectId),
@@ -1288,38 +1239,32 @@ function SessionList({ client }: { client: VerityClient }) {
       </SchedulingDiagnostics>
     );
 
+  const covered = widePane.covered;
   return (
-    <KnowledgePaneContext.Provider value={knowledgePane}>
+    <KnowledgePaneContext.Provider value={widePane.pane}>
       <View style={styles.splitRow}>
         <View style={[styles.leftPane, { width: sidebarWidth }]}>
           <SchedulingDiagnostics stage="sidebar">{gestureSidebar}</SchedulingDiagnostics>
           {confirmSheet}
         </View>
         <View style={styles.rightPane}>
-          {knowledgeFile ? (
-            <View style={styles.knowledgeOverlay}>
-              <KnowledgeFileView
-                key={JSON.stringify([knowledgeFile.scope, knowledgeFile.file])}
-                client={client}
-                scope={knowledgeFile.scope}
-                file={knowledgeFile.file}
-                chrome="pane"
-                onClose={() => setKnowledgeFile(null)}
-                onDirtyChange={(dirty) => {
-                  knowledgeDirty.current = dirty;
-                }}
-              />
-            </View>
-          ) : null}
-          {/* While a file lies over it, the session stays mounted but takes no
+          <WidePaneOverlay
+            client={client}
+            knowledgeFile={knowledgeFile}
+            qaProjectId={qaProjectId}
+            onClose={widePane.close}
+            onDirtyChange={widePane.setDirty}
+            onOpenSession={selectSession}
+          />
+          {/* While a file or QA lies over it, the session stays mounted but takes no
               touches and is hidden from VoiceOver and TalkBack, so no control under
-              the file (an Allow, say) can be activated unseen. */}
+              it (an Allow, say) can be activated unseen. */}
           <View
             style={styles.flex}
-            pointerEvents={knowledgeFile !== null ? 'none' : 'auto'}
-            accessibilityElementsHidden={knowledgeFile !== null}
-            importantForAccessibility={knowledgeFile !== null ? 'no-hide-descendants' : 'auto'}
-            aria-hidden={knowledgeFile !== null}
+            pointerEvents={covered ? 'none' : 'auto'}
+            accessibilityElementsHidden={covered}
+            importantForAccessibility={covered ? 'no-hide-descendants' : 'auto'}
+            aria-hidden={covered}
           >
             {selectedId && baseUrl ? (
               <DeferredSessionPane
@@ -2409,7 +2354,6 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.background,
   },
   // Above the session pane, which stays mounted below it.
-  knowledgeOverlay: { ...StyleSheet.absoluteFillObject, zIndex: 1 },
   rightPanePlaceholder: {
     flex: 1,
     alignItems: 'center',

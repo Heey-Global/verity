@@ -454,3 +454,19 @@ it('dates a result that arrived on another day than its handoff', () => {
   const day = new Date(answered).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
   expect(screen.getByText(new RegExp(`Result from the session · ${day}, `))).toBeTruthy();
 });
+
+it('uses the session composer without an engine chip, its plus off until images are accepted', () => {
+  const screen = render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+  // A plus that opened the add menu here would let a picked image vanish on send,
+  // since the conversation route accepts text only.
+  expect(
+    screen.getByRole('button', { name: 'Add content or connect a service' }).props
+      .accessibilityState,
+  ).toMatchObject({ disabled: true });
+  expect(screen.queryByText(/sonnet|opus|codex/i)).toBeNull();
+  // The unsent draft outlives the panel, so an earlier test's text may still be there.
+  fireEvent.changeText(screen.getByLabelText('Message to Verity'), '');
+  expect(
+    screen.getByRole('button', { name: 'Send to Verity' }).props.accessibilityState,
+  ).toMatchObject({ disabled: true });
+});

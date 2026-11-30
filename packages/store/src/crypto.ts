@@ -30,6 +30,14 @@ export interface SecretCipher {
   decryptBytes(stored: string): Buffer;
 }
 
+export function encryptNullableSecret(cipher: SecretCipher, value: string | null): string | null {
+  return value === null ? null : cipher.encrypt(value);
+}
+
+export function decryptNullableSecret(cipher: SecretCipher, value: string | null): string | null {
+  return value === null ? null : cipher.decrypt(value);
+}
+
 /** True when a stored value is in the encrypted envelope. */
 export function isEncrypted(value: string): boolean {
   return value.startsWith(PREFIX);

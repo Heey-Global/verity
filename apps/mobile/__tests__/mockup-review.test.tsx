@@ -20,7 +20,7 @@ const html: MockupScreenView = {
   attachment: 'pricing-html',
   mediaType: 'text/html',
   width: 840,
-  height: 600,
+  height: 768,
   verdict: 'open',
 };
 

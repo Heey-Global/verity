@@ -4,15 +4,17 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
 import { serverImportViolations } from './server-import-guard.mjs';
-
 const FACADE = 'packages/store/src/store.ts';
+const SESSION_MOVE_COMPATIBILITY = 'packages/store/src/session-move-compatibility.ts';
+const EVENT_WRITE_COMPATIBILITY = 'packages/store/src/event-write-compatibility.ts';
+const SESSION_TURN_COMPATIBILITY = 'packages/store/src/session-turn-compatibility.ts';
+const EVENT_DATA_COMPATIBILITY = 'packages/store/src/event-data-compatibility.ts';
 const PROJECT_COMPATIBILITY = 'packages/store/src/project-compatibility.ts';
 const GOOGLE_CONNECTION_COMPATIBILITY = 'packages/store/src/google-connection-compatibility.ts';
 const SETTINGS_COMPATIBILITY = 'packages/store/src/settings-compatibility.ts';
 const DEBT = 'scripts/store-architecture-debt.json';
 const AUTOMATION_COMPATIBILITY = 'packages/store/src/session-automation-compatibility.ts';
 const WORKSPACE_COMPATIBILITY = 'packages/store/src/google-workspace-compatibility.ts';
-
 /** Only direct collaborator calls with forwarded parameters belong in facade methods.
  * Callback adapters and lifecycle infrastructure remain explicit migration debt.
  * @param {string} text
@@ -35,15 +37,23 @@ export function facadeImplementations(
       ts.isImportDeclaration(statement) &&
       ts.isStringLiteral(statement.moduleSpecifier) &&
       statement.moduleSpecifier.text ===
-        (compatibilityName === 'ProjectCompatibility'
-          ? './project-compatibility.js'
-          : compatibilityName === 'GoogleConnectionCompatibility'
-            ? './google-connection-compatibility.js'
-            : compatibilityName === 'SettingsCompatibility'
-              ? './settings-compatibility.js'
-              : compatibilityName === 'GoogleWorkspaceCompatibility'
-                ? './google-workspace-compatibility.js'
-                : './session-automation-compatibility.js') &&
+        (compatibilityName === 'SessionMoveCompatibility'
+          ? './session-move-compatibility.js'
+          : compatibilityName === 'EventWriteCompatibility'
+            ? './event-write-compatibility.js'
+            : compatibilityName === 'SessionTurnCompatibility'
+              ? './session-turn-compatibility.js'
+              : compatibilityName === 'EventDataCompatibility'
+                ? './event-data-compatibility.js'
+                : compatibilityName === 'ProjectCompatibility'
+                  ? './project-compatibility.js'
+                  : compatibilityName === 'GoogleConnectionCompatibility'
+                    ? './google-connection-compatibility.js'
+                    : compatibilityName === 'SettingsCompatibility'
+                      ? './settings-compatibility.js'
+                      : compatibilityName === 'GoogleWorkspaceCompatibility'
+                        ? './google-workspace-compatibility.js'
+                        : './session-automation-compatibility.js') &&
       !statement.importClause?.isTypeOnly &&
       statement.importClause?.namedBindings &&
       ts.isNamedImports(statement.importClause.namedBindings) &&
@@ -105,6 +115,14 @@ export function facadeImplementations(
         ? statements[0].expression
         : undefined;
     const parameterNodes = ts.isFunctionLike(member) ? member.parameters : [];
+    const cleanupReceiver =
+      name === 'finishSessionDeletionCleanup' &&
+      expression &&
+      ts.isCallExpression(expression) &&
+      ts.isPropertyAccessExpression(expression.expression) &&
+      expression.expression.name.text === name &&
+      ts.isPropertyAccessExpression(expression.expression.expression) &&
+      expression.expression.expression.name.text === 'sessionLifecycle';
     const forwarded =
       ts.isMethodDeclaration(member) &&
       !member.asteriskToken &&
@@ -124,9 +142,10 @@ export function facadeImplementations(
       expression.expression.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
       expression.expression.expression.name.text !== 'db' &&
       expression.expression.expression.name.text !== 'rootDb' &&
-      expression.arguments.length === parameterNodes.length &&
+      expression.arguments.length === parameterNodes.length + Number(cleanupReceiver) &&
       expression.arguments.every((argument, index) => {
         const parameter = parameterNodes[index];
+        if (!parameter && cleanupReceiver) return argument.kind === ts.SyntaxKind.ThisKeyword;
         if (!parameter || Boolean(parameter.dotDotDotToken) !== ts.isSpreadElement(argument)) {
           return false;
         }
@@ -138,7 +157,7 @@ export function facadeImplementations(
       (member.parent === facade &&
         !decorators?.length &&
         !computedName &&
-        isStoreWiring(initializer))
+        isStoreWiring(initializer, member))
     ) {
       continue;
     }
@@ -165,6 +184,21 @@ export function facadeImplementations(
         );
       }
     }
+    if (member.parent === facade && name === 'eventWrites' && ts.isGetAccessorDeclaration(member)) {
+      const modifiers = member.modifiers?.map((modifier) =>
+        modifier.kind === ts.SyntaxKind.ProtectedKeyword
+          ? ts.factory.createModifier(ts.SyntaxKind.PrivateKeyword)
+          : modifier,
+      );
+      fingerprintMember = ts.factory.updateGetAccessorDeclaration(
+        member,
+        modifiers,
+        member.name,
+        member.parameters,
+        member.type,
+        member.body,
+      );
+    }
     const syntax = ts
       .createPrinter({ removeComments: true })
       .printNode(ts.EmitHint.Unspecified, fingerprintMember, source);
@@ -176,78 +210,113 @@ export function facadeImplementations(
   return debt;
 }
 
-/** @param {ts.Expression | undefined} initializer */
-function isStoreWiring(initializer) {
-  return (
-    initializer &&
-    ts.isNewExpression(initializer) &&
-    ts.isIdentifier(initializer.expression) &&
-    initializer.expression.text.endsWith('Store') &&
-    (initializer.arguments ?? []).every((argument, index) => {
-      if (initializer.expression.text === 'ProjectLifecycleStore' && index === 2) {
-        return (
-          ts.isPropertyAccessExpression(argument) &&
-          argument.expression.kind === ts.SyntaxKind.ThisKeyword &&
-          argument.name.text === 'projectChanges'
-        );
-      }
-      if (!ts.isArrowFunction(argument)) return false;
-      if (initializer.expression.text === 'AttachmentStore') {
-        if (index === 1) return isForwardingCallback(argument, 'putAttachment', 2);
-        if (index === 2) return isForwardingCallback(argument, 'putTextBlob', 1);
-      }
-      if (initializer.expression.text === 'TurnRecordStore') {
-        if (index === 1) return isForwardingCallback(argument, 'isSessionDeleting', 1);
-        if (index === 2) return isForwardingCallback(argument, 'listRunningTurns', 0);
-        if (index === 3) return isForwardingCallback(argument, 'promptInitiatorAt', 2);
-      }
-      if (initializer.expression.text === 'PreviewShareStore') {
-        if (index === 1) return isForwardingCallback(argument, 'encryptSecret', 1);
-        if (index === 2) return isForwardingCallback(argument, 'decryptSecret', 1);
-        if (index === 3) return isForwardingCallback(argument, 'getPublicPreviewShare', 1);
-      }
-      if (initializer.expression.text === 'ProjectLifecycleStore') {
-        if (index === 1) return isForwardingCallback(argument, 'getProject', 1);
-        if (index === 3) return isForwardingCallback(argument, 'listProjects', 0);
-        if (index === 4) return isForwardingCallback(argument, 'listProjectsByOwnerRepo', 3);
-      }
-      if (index === 1 && initializer.expression.text === 'ProjectRepositoryStore') {
-        return isForwardingCallback(argument, 'getProject', 1);
-      }
-      if (index === 1 && initializer.expression.text === 'EventHistoryStore') {
-        return isForwardingCallback(argument, 'getEventsBeforeSeq', 3);
-      }
-      if (index === 2 && initializer.expression.text === 'EventHistoryStore') {
-        return isForwardingCallback(argument, 'getEventsAfter', 2);
-      }
-      if (initializer.expression.text === 'GoogleConnectionStore' && index >= 2) {
-        const method = [
-          'getSession',
-          'getProjectGoogleConnection',
-          'getSessionGmailConnection',
-          'getSessionCalendarConnection',
-          'getSessionContactsConnection',
-        ][index - 2];
-        return method !== undefined && isForwardingCallback(argument, method, index === 2 ? 1 : 2);
-      }
+/** @param {ts.Expression | undefined} initializer @param {ts.Node} member */
+function isStoreWiring(initializer, member) {
+  if (
+    !initializer ||
+    !ts.isNewExpression(initializer) ||
+    !ts.isIdentifier(initializer.expression)
+  ) {
+    return false;
+  }
+  const storeName = initializer.expression.text;
+  if (storeName === 'ProjectChangeFeed' || storeName === 'MessageProjectionStore') {
+    if (
+      !ts.isPropertyDeclaration(member) ||
+      !member.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ReadonlyKeyword) ||
+      member.modifiers.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword)
+    )
+      return false;
+    if (initializer.arguments?.length !== (storeName === 'ProjectChangeFeed' ? 0 : 3)) return false;
+    if (storeName === 'ProjectChangeFeed') return true;
+  }
+  if (!storeName.endsWith('Store')) return false;
+  return (initializer.arguments ?? []).every((argument, index) => {
+    if (storeName === 'ProjectLifecycleStore' && index === 2) {
+      return (
+        ts.isPropertyAccessExpression(argument) &&
+        argument.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        argument.name.text === 'projectChanges'
+      );
+    }
+    if (!ts.isArrowFunction(argument)) return false;
+    if (storeName === 'EgressDestinationStore' && index !== 1) {
       return (
         argument.parameters.length === 0 &&
-        ts.isPropertyAccessExpression(argument.body) &&
-        argument.body.expression.kind === ts.SyntaxKind.ThisKeyword &&
-        (argument.body.name.text === 'db' ||
-          ((initializer.expression.text === 'GoogleWorkspaceStore' ||
-            initializer.expression.text === 'GoogleConnectionStore') &&
-            argument.body.name.text === 'googleAccounts') ||
-          ((initializer.expression.text === 'AttendeeStateStore' ||
-            initializer.expression.text === 'NetworkShareStore') &&
-            argument.body.name.text === 'cipher') ||
-          (initializer.expression.text === 'ProjectTeamStore' &&
-            ['cipher', 'projectChanges'].includes(argument.body.name.text)) ||
-          (initializer.expression.text === 'PlanImplementationStore' &&
-            ['cipher', 'eventWrites', 'messageProjection'].includes(argument.body.name.text)))
+        (index === 0
+          ? ts.isPropertyAccessExpression(argument.body) &&
+            argument.body.expression.kind === ts.SyntaxKind.ThisKeyword &&
+            argument.body.name.text === 'rootDb'
+          : index === 2 &&
+            ts.isCallExpression(argument.body) &&
+            !ts.isOptionalChain(argument.body) &&
+            argument.body.arguments.length === 0 &&
+            ts.isPropertyAccessExpression(argument.body.expression) &&
+            argument.body.expression.name.text === 'readEgressDestinations' &&
+            ts.isPropertyAccessExpression(argument.body.expression.expression) &&
+            argument.body.expression.expression.name.text === 'veritySettings' &&
+            argument.body.expression.expression.expression.kind === ts.SyntaxKind.ThisKeyword)
       );
-    })
-  );
+    }
+    if (storeName === 'AttachmentStore') {
+      if (index === 1) return isForwardingCallback(argument, 'putAttachment', 2);
+      if (index === 2) return isForwardingCallback(argument, 'putTextBlob', 1);
+    }
+    if (storeName === 'MessageProjectionStore') {
+      if (argument.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword))
+        return false;
+      if (index === 1) return isForwardingCallback(argument, 'listSessions', 0);
+      if (index === 2) return isForwardingCallback(argument, 'scheduleMessageProjection', 0);
+    }
+    if (storeName === 'TurnRecordStore') {
+      if (index === 1) return isForwardingCallback(argument, 'isSessionDeleting', 1);
+      if (index === 2) return isForwardingCallback(argument, 'listRunningTurns', 0);
+      if (index === 3) return isForwardingCallback(argument, 'promptInitiatorAt', 2);
+    }
+    if (index === 2 && storeName === 'HttpMcpConnectionStore')
+      return isForwardingCallback(argument, 'egressDestinationMutation', 1);
+    if (index === 2 && storeName === 'PreviewShareStore') {
+      return isForwardingCallback(argument, 'getPublicPreviewShare', 1);
+    }
+    if (storeName === 'ProjectLifecycleStore') {
+      if (index === 1) return isForwardingCallback(argument, 'getProject', 1);
+      if (index === 3) return isForwardingCallback(argument, 'listProjects', 0);
+      if (index === 4) return isForwardingCallback(argument, 'listProjectsByOwnerRepo', 3);
+    }
+    if (index === 1 && storeName === 'ProjectRepositoryStore') {
+      return isForwardingCallback(argument, 'getProject', 1);
+    }
+    if (index === 1 && storeName === 'EventHistoryStore') {
+      return isForwardingCallback(argument, 'getEventsBeforeSeq', 3);
+    }
+    if (index === 2 && storeName === 'EventHistoryStore') {
+      return isForwardingCallback(argument, 'getEventsAfter', 2);
+    }
+    if (storeName === 'GoogleConnectionStore' && index >= 2) {
+      const method = [
+        'getSession',
+        'getProjectGoogleConnection',
+        'getSessionGmailConnection',
+        'getSessionCalendarConnection',
+        'getSessionContactsConnection',
+      ][index - 2];
+      return method !== undefined && isForwardingCallback(argument, method, index === 2 ? 1 : 2);
+    }
+    return (
+      argument.parameters.length === 0 &&
+      ts.isPropertyAccessExpression(argument.body) &&
+      argument.body.expression.kind === ts.SyntaxKind.ThisKeyword &&
+      (argument.body.name.text === 'db' ||
+        ((storeName === 'GoogleWorkspaceStore' || storeName === 'GoogleConnectionStore') &&
+          argument.body.name.text === 'googleAccounts') ||
+        (argument.body.name.text === 'cipher' &&
+          /^(AttendeeState|NetworkShare|HttpMcpConnection|PreviewShare)Store$/.test(storeName)) ||
+        (storeName === 'ProjectTeamStore' &&
+          ['cipher', 'projectChanges'].includes(argument.body.name.text)) ||
+        (storeName === 'PlanImplementationStore' &&
+          ['cipher', 'eventWrites', 'messageProjection'].includes(argument.body.name.text)))
+    );
+  });
 }
 
 /** @param {ts.ArrowFunction} callback @param {string} method @param {number} arity */
@@ -478,6 +547,76 @@ export function automationCompatibilityProblems(
   return problems.map((problem) => 'Automation compatibility: ' + problem);
 }
 
+const SESSION_MOVE_COMPATIBILITY_SURFACE = {
+  class: '4b83638ebfd865ef4361be68a8faeaf0bcda11ef12a0a8cad7f62b0150f8e7d7',
+  listPreparedSessionMoves: '0d6881db8fb0d99d0c9abdffb16c2be6cdc42f26da925998f110d6e91b4e214b',
+  listMovePreviewRestarts: '117d94b2007d48895a779f94ba97be315a9554c677358632e34e423f3f6983da',
+  setMovePreviewRestart: '7cc507fd2e56468255714ae2f4f179c03e4d0359d62ba8275019d59049e6a0c2',
+  getSessionMove: 'af93611af6c3f895ffff91baa466b24ae7f083a023acd8d52acc568bf3ae55c0',
+  getSessionMoveNotice: 'd3da29e53e13032670e28602be487ac352ea57f2fc07ec35028cd12c75409ca4',
+  prepareSessionMove: '5d46eccef97858ea0aee637c131e48003aed43cc002bf0dca64aa3353639ae0c',
+  commitSessionMove: '7d32bf8824fe1c64a7968e5d4aa19eaa1c597ec6aca881e6e142c947f3f06f16',
+  replaceLocalSessionWorkspace: '35a4b92ecda839fb165781496d0f57ddf01bc1946b48ecce3878c9639ec9983e',
+  setSessionProject: '6f37d6fd69fb800585f314e7d2963d4ad6062de8677db20eeb7d49a700b620cc',
+};
+
+const EVENT_WRITE_COMPATIBILITY_SURFACE = {
+  class: '5951cf40e8043b9e0bfcbf48e7641db06633a7a215cdd45be6c217e1b9859738',
+  scheduleMessageProjection: 'bf79ec0ddcb05134ac7af8baddb3ec8f015d28a6399c0afa674834bbf83a00ae',
+  waitForMessageProjectionIdle: '2951eeb7a2176f92058b6a16d143bd82cade05f13ac85d91c257b62bc93bfd55',
+  searchMessages: 'c7f6ace0b5b5745680798314c4a16faf7c586bb1d023d4bfa2e67b1dbb79bb9a',
+  reserveBackgroundDispatch: 'bc9df3e518cb3b52f6ae4600541e31e3762995b60a3f0241171ee78f018b6b85',
+  admitBackgroundDispatch: '436b215393857a58411cf63610e4e3983a225665c9893adbf76de00cee0e717b',
+  appendEvent: 'dbff683f8dd77dd1b7189d769ca2e3222aa2a46438a286f4c5b245c2d9cc2dad',
+  appendEventForRunningTurn: '2a7b9a52e05825c6882112df7db47122d3c969ddc687e9ac07ed35db81886c0d',
+  ingestRunnerFrame: '9acb3ef7f2fed36394d4d76935e4764f671acd42a5e7cfc5c2491f70241ec1a0',
+  hasAbandonedRunnerTurns: '7f572ce4d5f2d7d8281accfc3b01510732e3558f522f5092a558f53d0ed0f95c',
+  fenceAbandonedTurn: '4f75083a6f7f0689c765f75ebb54a31f67fa734ce83191f9fca5fd8e5b8e17a8',
+  fenceRunningTurnIfSilent: 'a2c5145910fdf2cf6ab68068d2621eea99e93137723e2466ac78c664f2d53999',
+  releaseRunningTurnFence: '06a3145cb030dfa7d3c25702cef76a1a264ed593dd1547e058f50399ba44e98b',
+  drainQueuedTurn: '9987901c44aa5ce286ded84c508daf21d9a49077b6411fa334fb37a9985ab07f',
+};
+
+const SESSION_TURN_COMPATIBILITY_SURFACE = {
+  class: '9ef5adfa14b4bba857d9a52f7cd7feb9181c3b032ef09f5484085ea8ae228d60',
+  runningTurnInitiator: '46db5dd8c077cfd40f4350b3eab5d0ef3feba3b6ad978cf8708bd462edd18140',
+  listSessionProjectionFacts: '9bd9194efab85eacde6ec14429af5beb3639ea049fc3bf8612283b266f2da9de',
+  listSessionProjectionEvents: '46a3c08e8057d2b461dbf432875198a56909285aa25c92bdd168d66d6f95bff2',
+  visitSessionProjectionEvents: '54de152cdb4da50a6ac5b28e5f8ea28acfcb01cd812ee60d0fcae80e7fcc731d',
+  listRecentSessionProjectionEvents:
+    'd47ef2d613686c5294b3c2f4d992428119d75f3bad2dd22a1dd399fb1b746141',
+  latestSessionTurnControlEvent: '8d81a1714205516ff531a5748c7d5fd986e744f06d4cc0a05b87a251c57bd849',
+  sessionHasTaskLifecycleEvent: '12d73979e78f457f3b5202153e09ae29c9db3006389e33ed94be43c617729430',
+  enqueueTurn: '0274e921af8d05a5dcf20577ec0e975f710087224c0dafb87f6ebdbcebb704a5',
+  deleteQueuedTurn: '48cd749498cd439039accac0b320a98e4650267bf3fed78eb3f798ca6d6d9cd1',
+  deleteQueuedTurns: 'ec482b1a65793ac1d0a044acf6bee34bf578a5f0f7c2724215e30803d7e6bf78',
+  listQueuedTurns: 'a5593307d888136465a107982346a3df7b6e961668043a3969d8ee4985da6f45',
+  markTurnRunning: 'bd7ab5bc749161e5451819c731893325d84155eb0ce7790ea0654817dd0f8240',
+  confirmTurnSettled: '14fb56384dc911bec631e0ffceca8cf14b0e6d57920326e3afe314630215858f',
+  bindTurnIdentity: 'e05cd641740eb626649c62506e665b1daf3e1efa21bb8649c473895ff2c5ec68',
+  clearRunningTurn: '4345f004e15907b62d9d309ddc2fd8f443ffc244eb90af84a614d18f36f9042c',
+  resolveRunnerTurnOwnership: 'd1cabb83c42fd970ca314e793cfb1f6d849bf08afe160ef309773ff2e2a3d1d5',
+  listRunningTurns: '0817ad863a06333b4071dc1b0493922e1154348502a3504ec0e2620260981f23',
+};
+
+const EVENT_DATA_COMPATIBILITY_SURFACE = {
+  class: '61a49361711cccf2145e8d19bc6eb04b382a1a68c8a638071a2813d40996a6b6',
+  getSessionEventStats: '3a08515048707875e8ffdc88bb04828db27db96ccc2509ebbd19705c1cea6675',
+  latestEventSeq: '7719a1c33dd2aae928a6648640666b926252bf9e71cda49fcf76aa368eca0b0f',
+  putTextBlob: '5fd32dec5416425c930f165db32f61cb0a957761f6256c216036129c1555d4a3',
+  putAttachment: '337b4bad7990f967ae30a770905d300344fe024df07eb5aa3bb0342c1d94b08d',
+  getAttachment: '5bc3597bbf35a1aa48b2b3d2c2780390766291e88f6d3d4a2869ad0cb1ad4dc3',
+  sessionHasAttachment: '0e24335e2e6b228edad9c8843a94d0ca89ea907084dbd0ef1ca45e65cc6dc5a9',
+  getLatestDevServersEvent: '2023d2be292fe3fdddf913ec8bc1e077d469d7246d029639ea1c4ff3537b0c77',
+  getMcpAppEvent: 'a786926a9f3a0ddc8fcabeed9e04a3d2879d4a030a90ed31ba1c6320ecc0c415',
+  getEvents: '35e0846b3eeab3d32cfea3190825a659200511f4937d8ebc98f1939d9423494e',
+  getBoundedHistory: '52923719e35318776310f4c2799a33ade411b0626e5c8e2cd76cb3e64d4ffd12',
+  getEventsBeforeSeq: '46ddbd57eafadc62f8decf3134822f945dfc6c0f068cfe772383b8c3b54c3b9b',
+  latestPromptInitiator: 'bbbad4dc1050f4526eab42c7dd6dec9eb993656c2dec58338e2c7c3ef1928886',
+  promptInitiatorAt: '67c43815e978715cc5a650366257072e35e6dd7f1a7b71d51b5f9b0eed9a138f',
+  getEventsAfter: '4b5f72f7858d85887665bab66484355398f2ba0bed191a64329561ab727a8c04',
+};
+
 const PROJECT_COMPATIBILITY_SURFACE = {
   class: '9621056d87c96ae94b68d61939769a45489a22f4d759282f9089aa61e5641996',
   listProjectRepositories: '631ea2ecc0084a815bd3b84ab53e1dc5dd626a72381990cc8522eafa20692c99',
@@ -551,6 +690,104 @@ const GOOGLE_CONNECTION_COMPATIBILITY_SURFACE = {
   clearSessionContactsConnections:
     'bdf2e03bd67133f9e3ec13c9539fc4290fd58d5863d966a65982b2e0ac97b809',
 };
+
+/** @param {string} text @param {string | undefined} baseText @param {string | null} parent */
+export function sessionMoveCompatibilityProblems(
+  text,
+  baseText = undefined,
+  parent = 'EventWriteCompatibility',
+) {
+  return compatibilityLayerProblems(
+    text,
+    baseText,
+    parent,
+    SESSION_MOVE_COMPATIBILITY,
+    'SessionMoveCompatibility',
+    SESSION_MOVE_COMPATIBILITY_SURFACE,
+    {
+      EventWriteCompatibility: './event-write-compatibility.js',
+      SessionTurnCompatibility: './session-turn-compatibility.js',
+      EventDataCompatibility: './event-data-compatibility.js',
+      ProjectCompatibility: './project-compatibility.js',
+      GoogleConnectionCompatibility: './google-connection-compatibility.js',
+      SettingsCompatibility: './settings-compatibility.js',
+      SessionAutomationCompatibility: './session-automation-compatibility.js',
+      GoogleWorkspaceCompatibility: './google-workspace-compatibility.js',
+    },
+  ).map((problem) => 'Session move compatibility: ' + problem);
+}
+
+/** @param {string} text @param {string | undefined} baseText @param {string | null} parent */
+export function eventWriteCompatibilityProblems(
+  text,
+  baseText = undefined,
+  parent = 'SessionTurnCompatibility',
+) {
+  return compatibilityLayerProblems(
+    text,
+    baseText,
+    parent,
+    EVENT_WRITE_COMPATIBILITY,
+    'EventWriteCompatibility',
+    EVENT_WRITE_COMPATIBILITY_SURFACE,
+    {
+      SessionTurnCompatibility: './session-turn-compatibility.js',
+      EventDataCompatibility: './event-data-compatibility.js',
+      ProjectCompatibility: './project-compatibility.js',
+      GoogleConnectionCompatibility: './google-connection-compatibility.js',
+      SettingsCompatibility: './settings-compatibility.js',
+      SessionAutomationCompatibility: './session-automation-compatibility.js',
+      GoogleWorkspaceCompatibility: './google-workspace-compatibility.js',
+    },
+  ).map((problem) => 'Event write compatibility: ' + problem);
+}
+
+/** @param {string} text @param {string | undefined} baseText @param {string | null} parent */
+export function sessionTurnCompatibilityProblems(
+  text,
+  baseText = undefined,
+  parent = 'EventDataCompatibility',
+) {
+  return compatibilityLayerProblems(
+    text,
+    baseText,
+    parent,
+    SESSION_TURN_COMPATIBILITY,
+    'SessionTurnCompatibility',
+    SESSION_TURN_COMPATIBILITY_SURFACE,
+    {
+      EventDataCompatibility: './event-data-compatibility.js',
+      ProjectCompatibility: './project-compatibility.js',
+      GoogleConnectionCompatibility: './google-connection-compatibility.js',
+      SettingsCompatibility: './settings-compatibility.js',
+      SessionAutomationCompatibility: './session-automation-compatibility.js',
+      GoogleWorkspaceCompatibility: './google-workspace-compatibility.js',
+    },
+  ).map((problem) => 'Session turn compatibility: ' + problem);
+}
+
+/** @param {string} text @param {string | undefined} baseText @param {string | null} parent */
+export function eventDataCompatibilityProblems(
+  text,
+  baseText = undefined,
+  parent = 'ProjectCompatibility',
+) {
+  return compatibilityLayerProblems(
+    text,
+    baseText,
+    parent,
+    EVENT_DATA_COMPATIBILITY,
+    'EventDataCompatibility',
+    EVENT_DATA_COMPATIBILITY_SURFACE,
+    {
+      ProjectCompatibility: './project-compatibility.js',
+      GoogleConnectionCompatibility: './google-connection-compatibility.js',
+      SettingsCompatibility: './settings-compatibility.js',
+      SessionAutomationCompatibility: './session-automation-compatibility.js',
+      GoogleWorkspaceCompatibility: './google-workspace-compatibility.js',
+    },
+  ).map((problem) => 'Event data compatibility: ' + problem);
+}
 
 /** @param {string} text @param {string | undefined} baseText @param {string | null} parent */
 export function projectCompatibilityProblems(
@@ -752,6 +989,26 @@ export function checkStoreArchitecture(root) {
   const project = existsSync(join(root, PROJECT_COMPATIBILITY))
     ? readFileSync(join(root, PROJECT_COMPATIBILITY), 'utf8')
     : '';
+  const eventData = existsSync(join(root, EVENT_DATA_COMPATIBILITY))
+    ? readFileSync(join(root, EVENT_DATA_COMPATIBILITY), 'utf8')
+    : '';
+  const sessionTurn = existsSync(join(root, SESSION_TURN_COMPATIBILITY))
+    ? readFileSync(join(root, SESSION_TURN_COMPATIBILITY), 'utf8')
+    : '';
+  const eventWrite = existsSync(join(root, EVENT_WRITE_COMPATIBILITY))
+    ? readFileSync(join(root, EVENT_WRITE_COMPATIBILITY), 'utf8')
+    : '';
+  const sessionMove = existsSync(join(root, SESSION_MOVE_COMPATIBILITY))
+    ? readFileSync(join(root, SESSION_MOVE_COMPATIBILITY), 'utf8')
+    : '';
+  const sessionMoveActive = !!workspaceCompatibilitySurface(sessionMove, 'SessionMoveCompatibility')
+    .class;
+  const eventWriteActive = !!workspaceCompatibilitySurface(eventWrite, 'EventWriteCompatibility')
+    .class;
+  const sessionTurnActive = !!workspaceCompatibilitySurface(sessionTurn, 'SessionTurnCompatibility')
+    .class;
+  const eventDataActive = !!workspaceCompatibilitySurface(eventData, 'EventDataCompatibility')
+    .class;
   const projectActive = !!workspaceCompatibilitySurface(project, 'ProjectCompatibility').class;
   const connectionsActive = !!workspaceCompatibilitySurface(
     connections,
@@ -763,17 +1020,25 @@ export function checkStoreArchitecture(root) {
     automation,
     'SessionAutomationCompatibility',
   ).class;
-  const compatibilityName = projectActive
-    ? 'ProjectCompatibility'
-    : connectionsActive
-      ? 'GoogleConnectionCompatibility'
-      : settingsActive
-        ? 'SettingsCompatibility'
-        : automationActive
-          ? 'SessionAutomationCompatibility'
-          : workspaceActive
-            ? 'GoogleWorkspaceCompatibility'
-            : null;
+  const compatibilityName = sessionMoveActive
+    ? 'SessionMoveCompatibility'
+    : eventWriteActive
+      ? 'EventWriteCompatibility'
+      : sessionTurnActive
+        ? 'SessionTurnCompatibility'
+        : eventDataActive
+          ? 'EventDataCompatibility'
+          : projectActive
+            ? 'ProjectCompatibility'
+            : connectionsActive
+              ? 'GoogleConnectionCompatibility'
+              : settingsActive
+                ? 'SettingsCompatibility'
+                : automationActive
+                  ? 'SessionAutomationCompatibility'
+                  : workspaceActive
+                    ? 'GoogleWorkspaceCompatibility'
+                    : null;
   const problems = compareImplementations(
     facadeImplementations(readFileSync(join(root, FACADE), 'utf8'), compatibilityName, true),
     record.methods,
@@ -782,6 +1047,14 @@ export function checkStoreArchitecture(root) {
   // A forwarding override can silently change the target while hiding a guarded base method.
   const owned = new Set(
     [
+      ...Object.keys(SESSION_MOVE_COMPATIBILITY_SURFACE),
+      ...Object.keys(workspaceCompatibilitySurface(sessionMove, 'SessionMoveCompatibility')),
+      ...Object.keys(EVENT_WRITE_COMPATIBILITY_SURFACE),
+      ...Object.keys(workspaceCompatibilitySurface(eventWrite, 'EventWriteCompatibility')),
+      ...Object.keys(SESSION_TURN_COMPATIBILITY_SURFACE),
+      ...Object.keys(workspaceCompatibilitySurface(sessionTurn, 'SessionTurnCompatibility')),
+      ...Object.keys(EVENT_DATA_COMPATIBILITY_SURFACE),
+      ...Object.keys(workspaceCompatibilitySurface(eventData, 'EventDataCompatibility')),
       ...Object.keys(PROJECT_COMPATIBILITY_SURFACE),
       ...Object.keys(workspaceCompatibilitySurface(project, 'ProjectCompatibility')),
       ...Object.keys(GOOGLE_CONNECTION_COMPATIBILITY_SURFACE),
@@ -862,6 +1135,86 @@ export function checkStoreArchitecture(root) {
               : null,
     ),
   );
+  problems.push(
+    ...eventDataCompatibilityProblems(
+      eventData,
+      base?.eventDataCompatibility,
+      projectActive
+        ? 'ProjectCompatibility'
+        : connectionsActive
+          ? 'GoogleConnectionCompatibility'
+          : settingsActive
+            ? 'SettingsCompatibility'
+            : automationActive
+              ? 'SessionAutomationCompatibility'
+              : workspaceActive
+                ? 'GoogleWorkspaceCompatibility'
+                : null,
+    ),
+  );
+  problems.push(
+    ...sessionTurnCompatibilityProblems(
+      sessionTurn,
+      base?.sessionTurnCompatibility,
+      eventDataActive
+        ? 'EventDataCompatibility'
+        : projectActive
+          ? 'ProjectCompatibility'
+          : connectionsActive
+            ? 'GoogleConnectionCompatibility'
+            : settingsActive
+              ? 'SettingsCompatibility'
+              : automationActive
+                ? 'SessionAutomationCompatibility'
+                : workspaceActive
+                  ? 'GoogleWorkspaceCompatibility'
+                  : null,
+    ),
+  );
+  problems.push(
+    ...eventWriteCompatibilityProblems(
+      eventWrite,
+      base?.eventWriteCompatibility,
+      sessionTurnActive
+        ? 'SessionTurnCompatibility'
+        : eventDataActive
+          ? 'EventDataCompatibility'
+          : projectActive
+            ? 'ProjectCompatibility'
+            : connectionsActive
+              ? 'GoogleConnectionCompatibility'
+              : settingsActive
+                ? 'SettingsCompatibility'
+                : automationActive
+                  ? 'SessionAutomationCompatibility'
+                  : workspaceActive
+                    ? 'GoogleWorkspaceCompatibility'
+                    : null,
+    ),
+  );
+  problems.push(
+    ...sessionMoveCompatibilityProblems(
+      sessionMove,
+      base?.sessionMoveCompatibility,
+      eventWriteActive
+        ? 'EventWriteCompatibility'
+        : sessionTurnActive
+          ? 'SessionTurnCompatibility'
+          : eventDataActive
+            ? 'EventDataCompatibility'
+            : projectActive
+              ? 'ProjectCompatibility'
+              : connectionsActive
+                ? 'GoogleConnectionCompatibility'
+                : settingsActive
+                  ? 'SettingsCompatibility'
+                  : automationActive
+                    ? 'SessionAutomationCompatibility'
+                    : workspaceActive
+                      ? 'GoogleWorkspaceCompatibility'
+                      : null,
+    ),
+  );
   const imports = storeImportViolations(root, files);
   for (const path of imports)
     if (!record.imports.includes(path)) problems.push('Store back-import: ' + path);
@@ -929,6 +1282,68 @@ function hasFacadeGoogleConnections(text) {
 }
 
 /** @param {string} text */
+function hasFacadeSessionMove(text) {
+  const source = ts.createSourceFile(FACADE, text, ts.ScriptTarget.Latest, true);
+  const cls = source.statements.find(
+    (n) => ts.isClassDeclaration(n) && n.name?.text === 'EventStore',
+  );
+  return (
+    !!cls &&
+    ts.isClassDeclaration(cls) &&
+    cls.members.some(
+      (n) =>
+        ts.isMethodDeclaration(n) && n.name.getText(source) === 'prepareSessionMove' && !!n.body,
+    )
+  );
+}
+
+/** @param {string} text */
+function hasFacadeEventWrite(text) {
+  const source = ts.createSourceFile(FACADE, text, ts.ScriptTarget.Latest, true);
+  const cls = source.statements.find(
+    (n) => ts.isClassDeclaration(n) && n.name?.text === 'EventStore',
+  );
+  return (
+    !!cls &&
+    ts.isClassDeclaration(cls) &&
+    cls.members.some(
+      (n) => ts.isMethodDeclaration(n) && n.name.getText(source) === 'appendEvent' && !!n.body,
+    )
+  );
+}
+
+/** @param {string} text */
+function hasFacadeSessionTurn(text) {
+  const source = ts.createSourceFile(FACADE, text, ts.ScriptTarget.Latest, true);
+  const cls = source.statements.find(
+    (n) => ts.isClassDeclaration(n) && n.name?.text === 'EventStore',
+  );
+  return (
+    !!cls &&
+    ts.isClassDeclaration(cls) &&
+    cls.members.some(
+      (n) => ts.isMethodDeclaration(n) && n.name.getText(source) === 'listRunningTurns' && !!n.body,
+    )
+  );
+}
+
+/** @param {string} text */
+function hasFacadeEventData(text) {
+  const source = ts.createSourceFile(FACADE, text, ts.ScriptTarget.Latest, true);
+  const cls = source.statements.find(
+    (n) => ts.isClassDeclaration(n) && n.name?.text === 'EventStore',
+  );
+  return (
+    !!cls &&
+    ts.isClassDeclaration(cls) &&
+    cls.members.some(
+      (n) =>
+        ts.isMethodDeclaration(n) && n.name.getText(source) === 'getBoundedHistory' && !!n.body,
+    )
+  );
+}
+
+/** @param {string} text */
 function hasFacadeProjects(text) {
   const source = ts.createSourceFile(FACADE, text, ts.ScriptTarget.Latest, true);
   const cls = source.statements.find(
@@ -980,6 +1395,42 @@ function baseRecord(root) {
   ].every((method) => Object.hasOwn(record.methods, method));
   return {
     ...record,
+    sessionMoveCompatibility: execFileSync(
+      'git',
+      ['ls-tree', '--name-only', ref, SESSION_MOVE_COMPATIBILITY],
+      options,
+    ).trim()
+      ? execFileSync('git', ['show', ref + ':' + SESSION_MOVE_COMPATIBILITY], options)
+      : hasFacadeSessionMove(execFileSync('git', ['show', ref + ':' + FACADE], options))
+        ? undefined
+        : '',
+    eventWriteCompatibility: execFileSync(
+      'git',
+      ['ls-tree', '--name-only', ref, EVENT_WRITE_COMPATIBILITY],
+      options,
+    ).trim()
+      ? execFileSync('git', ['show', ref + ':' + EVENT_WRITE_COMPATIBILITY], options)
+      : hasFacadeEventWrite(execFileSync('git', ['show', ref + ':' + FACADE], options))
+        ? undefined
+        : '',
+    sessionTurnCompatibility: execFileSync(
+      'git',
+      ['ls-tree', '--name-only', ref, SESSION_TURN_COMPATIBILITY],
+      options,
+    ).trim()
+      ? execFileSync('git', ['show', ref + ':' + SESSION_TURN_COMPATIBILITY], options)
+      : hasFacadeSessionTurn(execFileSync('git', ['show', ref + ':' + FACADE], options))
+        ? undefined
+        : '',
+    eventDataCompatibility: execFileSync(
+      'git',
+      ['ls-tree', '--name-only', ref, EVENT_DATA_COMPATIBILITY],
+      options,
+    ).trim()
+      ? execFileSync('git', ['show', ref + ':' + EVENT_DATA_COMPATIBILITY], options)
+      : hasFacadeEventData(execFileSync('git', ['show', ref + ':' + FACADE], options))
+        ? undefined
+        : '',
     projectCompatibility: execFileSync(
       'git',
       ['ls-tree', '--name-only', ref, PROJECT_COMPATIBILITY],

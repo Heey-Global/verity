@@ -25742,6 +25742,22 @@ var storageReclamationActionSchema = import_zod15.z.object({
     dependenciesRemoved: bytes,
     worktreesRetired: bytes,
     runnerCaches: runnerCacheReclamationSchema.nullable().optional(),
+    /** What each category removed, measured where the step can measure it.
+     *  Image bytes are an apparent upper bound and an exclusive-layer lower
+     *  bound; dependency bytes are the allocation verified before removal.
+     *  Null is unknown, never zero. Categories overlap with shared layers and
+     *  links, so they do not sum to the filesystem change. */
+    freed: import_zod15.z.object({
+      estimatedImageBytes: bytes,
+      exclusiveImageLayerBytes: bytes.nullable(),
+      buildCacheBytes: bytes,
+      /** Anonymous and builder state volumes together. */
+      volumesRemoved: import_zod15.z.number().int().nonnegative(),
+      relaysRemoved: import_zod15.z.number().int().nonnegative(),
+      dependencyBytes: bytes.nullable(),
+      sharedDependencyBytes: bytes.nullable(),
+      runnerCacheBytes: bytes.nullable()
+    }).optional(),
     filesystemFreeBytesChange: import_zod15.z.number().finite().nullable(),
     retainedPins: import_zod15.z.array(import_zod15.z.object({ imageId: import_zod15.z.string(), containers: import_zod15.z.array(import_zod15.z.string()), reason: import_zod15.z.string() })),
     blockers: import_zod15.z.array(import_zod15.z.string())
@@ -27479,6 +27495,43 @@ function wideInt() {
     error: "Invalid input: expected int, received number"
   });
 }
+function untaggedFallback(schema, key, rule) {
+  return z22.unknown().transform((value, context) => {
+    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+      const tag = value[key];
+      const rejected = "reserved" in rule ? typeof tag === "string" && rule.reserved.includes(tag) : tag !== void 0 && !(typeof tag === "string" && rule.allowed.includes(tag));
+      if (rejected) {
+        context.addIssue({
+          code: "custom",
+          path: [key],
+          message: "reserved" in rule ? `${key} ${JSON.stringify(tag)} is reserved by another variant, but the value does not match that variant's schema` : `${key} ${JSON.stringify(tag)} does not select this variant: omit it or use one of ${JSON.stringify(rule.allowed)}`
+        });
+        return z22.NEVER;
+      }
+    }
+    const result3 = schema.safeParse(value);
+    if (!result3.success) {
+      for (const issue of result3.error.issues) {
+        context.addIssue({ ...issue, input: value });
+      }
+      return z22.NEVER;
+    }
+    return result3.data;
+  });
+}
+function requireCompanionKey(schema, key, companion) {
+  return schema.superRefine((value, context) => {
+    if (stringTag(value, key) === void 0)
+      return;
+    if (stringTag(value, companion) !== void 0)
+      return;
+    context.addIssue({
+      code: "custom",
+      path: [companion],
+      message: `\`${companion}\` is required when \`${key}\` is present`
+    });
+  });
+}
 
 // node_modules/@agentclientprotocol/sdk/dist/v1/unstable/schema/zod.gen.js
 var z23 = __toESM(require_v4(), 1);
@@ -27834,13 +27887,15 @@ var zCreateElicitationRequest = preserveCustomPayload(z23.intersection(z23.union
 })), "mode", ["form", "url"]);
 var zMcpServerAcpId = z23.string();
 var zMcpRequestId = z23.string();
-var zMessageMcpRequest = z23.object({
+var zMessageMcpRequest = requireCompanionKey(z23.object({
   serverId: zMcpServerAcpId,
   requestId: zMcpRequestId,
   method: z23.string(),
   params: z23.record(z23.string(), z23.unknown()).nullish(),
+  sessionId: zSessionId.nullish(),
+  toolCallId: defaultOnError(zToolCallId.nullish(), () => void 0),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
-});
+}), "toolCallId", "sessionId");
 var zExtRequest = z23.unknown();
 var zAgentRequest = z23.object({
   id: zRequestId,
@@ -28850,7 +28905,7 @@ var zMcpServer = z23.union([
   zMcpServerAcp.and(z23.object({
     type: z23.literal("acp")
   })),
-  zMcpServerStdio
+  untaggedFallback(zMcpServerStdio, "type", { allowed: ["stdio"] })
 ]);
 var zSystemPromptMode = z23.union([
   z23.literal("append"),
@@ -28867,9 +28922,9 @@ var zInitialSessionConfigOption = z23.intersection(z23.union([
     type: z23.literal("boolean"),
     value: z23.boolean()
   }),
-  z23.object({
+  untaggedFallback(z23.object({
     value: zSessionConfigValueId
-  })
+  }), "type", { reserved: ["boolean"] })
 ]), z23.object({
   configId: zSessionConfigId,
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
@@ -28963,9 +29018,9 @@ var zSetSessionConfigOptionRequest = z23.intersection(z23.union([
     type: z23.literal("boolean"),
     value: z23.boolean()
   }),
-  z23.object({
+  untaggedFallback(z23.object({
     value: zSessionConfigValueId
-  })
+  }), "type", { reserved: ["boolean"] })
 ]), z23.object({
   sessionId: zSessionId,
   configId: zSessionConfigId,

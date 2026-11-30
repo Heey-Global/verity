@@ -8,6 +8,10 @@ import {
   settingsCompatibilityProblems,
   googleConnectionCompatibilityProblems,
   projectCompatibilityProblems,
+  eventDataCompatibilityProblems,
+  sessionTurnCompatibilityProblems,
+  eventWriteCompatibilityProblems,
+  sessionMoveCompatibilityProblems,
   compareBaseline,
   compareImplementations,
   facadeImplementations,
@@ -60,6 +64,29 @@ it.each(['appId, sessionId', 'sessionId', 'sessionId, sessionId'])(
     expect(Object.keys(facadeImplementations(source))).toEqual(['read']);
   },
 );
+
+it('only accepts the facade receiver for the named session cleanup forwarding call', () => {
+  const source = (call: string) =>
+    'class EventStore { finishSessionDeletionCleanup(id: string) { return ' + call + '; } }';
+
+  expect(
+    facadeImplementations(source('this.sessionLifecycle.finishSessionDeletionCleanup(id, this)')),
+  ).toEqual({});
+  expect(
+    facadeImplementations(
+      source('this /* receiver */ .sessionLifecycle.finishSessionDeletionCleanup(id, this)'),
+    ),
+  ).toEqual({});
+  for (const call of [
+    'this.sessionLifecycle.finishSessionDeletionCleanup(id, {})',
+    'this.sessionLifecycle.finishSessionDeletionCleanup(id.trim(), this)',
+    'this.otherStore.finishSessionDeletionCleanup(id, this)',
+  ]) {
+    expect(Object.keys(facadeImplementations(source(call)))).toEqual([
+      'finishSessionDeletionCleanup',
+    ]);
+  }
+});
 
 it('checks computed method names and rest forwarding', () => {
   expect(
@@ -195,6 +222,40 @@ it('allows the project lifecycle store to forward reads and receive the change f
   expect(facadeImplementations(source('this.projectChanges'))).toEqual({});
   expect(Object.keys(facadeImplementations(source('this.otherFeed')))).toEqual(['lifecycle']);
 });
+
+it.each([
+  ['new ProjectChangeFeed()', []],
+  ['new ProjectChangeFeed(register())', ['wiring']],
+  ['new MessageProjectionStore()', ['wiring']],
+  [
+    'new MessageProjectionStore(() => this.db, () => this.listSessions(), () => this.scheduleMessageProjection(), () => this.db)',
+    ['wiring'],
+  ],
+  [
+    'new MessageProjectionStore(() => this.db, () => this.listSessions(), () => this.scheduleMessageProjection())',
+    [],
+  ],
+  [
+    'new MessageProjectionStore(() => this.db, () => this.listSessions(), () => this.scheduleMessageProjection(true))',
+    ['wiring'],
+  ],
+  [
+    'new MessageProjectionStore(() => this.db, () => this.listSessions(), async () => this.scheduleMessageProjection())',
+    ['wiring'],
+  ],
+])('checks the project feed and message projection wiring: %s', (initializer, expected) => {
+  expect(
+    Object.keys(facadeImplementations(`class EventStore { readonly wiring = ${initializer}; }`)),
+  ).toEqual(expected);
+});
+
+it.each(['', 'static readonly '])(
+  'requires a readonly instance project change feed (%s)',
+  (modifiers) => {
+    const source = `class EventStore { ${modifiers}projectChanges = new ProjectChangeFeed(); }`;
+    expect(Object.keys(facadeImplementations(source))).toEqual(['projectChanges']);
+  },
+);
 
 it('allows plan implementation to use the existing append and projection stores', () => {
   const source = (store: string, projection: string) =>
@@ -521,7 +582,7 @@ it('allows either compatibility layer to retire through the production guard', (
     join(root, 'packages/store/src/store.ts'),
     facade('SessionAutomationCompatibility', 'session-automation-compatibility').replace(
       '{}',
-      '{ getProject(id) { return this.projectLifecycle.getProject(id); } getVeritySettings() { return this.veritySettings.getVeritySettings(); } getGoogleServiceCredentials(...args) { return this.googleConnections.getGoogleServiceCredentials(...args); } }',
+      '{ prepareSessionMove(input) { return this.sessionMoves.prepareSessionMove(input); } appendEvent(id, event) { return this.eventWrites.appendEvent(id, event); } listRunningTurns(id) { return this.turnRecords.listRunningTurns(id); } getProject(id) { return this.projectLifecycle.getProject(id); } getVeritySettings() { return this.veritySettings.getVeritySettings(); } getGoogleServiceCredentials(...args) { return this.googleConnections.getGoogleServiceCredentials(...args); } getBoundedHistory(...args) { return this.eventHistory.getBoundedHistory(...args); } }',
     ),
   );
   execFileSync('git', ['add', '.'], { cwd: root });
@@ -636,6 +697,42 @@ it('allows either compatibility layer to retire through the production guard', (
     ),
   );
   expect(checkStoreArchitecture(root)).toContain('Facade shadows compatibility member: getProject');
+  const eventDataPath = 'packages/store/src/event-data-compatibility.ts';
+  writeFileSync(join(root, eventDataPath), readFileSync(eventDataPath, 'utf8'));
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('EventDataCompatibility', 'event-data-compatibility'),
+  );
+  expect(checkStoreArchitecture(root)).toEqual([]);
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('EventDataCompatibility', 'event-data-compatibility').replace(
+      '{}',
+      '{ getEvents(id) { return this.eventHistory.getEventsAfter(id, 0); } }',
+    ),
+  );
+  expect(checkStoreArchitecture(root)).toContain('Facade shadows compatibility member: getEvents');
+  const moveLayerPaths = ['session-turn', 'event-write', 'session-move'].map(
+    (name) => `packages/store/src/${name}-compatibility.ts`,
+  );
+  for (const path of moveLayerPaths) writeFileSync(join(root, path), readFileSync(path, 'utf8'));
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('SessionMoveCompatibility', 'session-move-compatibility'),
+  );
+  expect(checkStoreArchitecture(root)).toEqual([]);
+  writeFileSync(
+    join(root, 'packages/store/src/store.ts'),
+    facade('SessionMoveCompatibility', 'session-move-compatibility').replace(
+      '{}',
+      '{ getSessionMove(id, operation) { return this.sessionMoves.getSessionMove(operation, id); } }',
+    ),
+  );
+  expect(checkStoreArchitecture(root)).toContain(
+    'Facade shadows compatibility member: getSessionMove',
+  );
+  for (const path of moveLayerPaths) rmSync(join(root, path));
+  rmSync(join(root, eventDataPath));
   rmSync(join(root, connectionsPath));
   writeFileSync(
     join(root, projectPath),
@@ -916,4 +1013,108 @@ it('guards project bodies, imports and each parent retirement edge', () => {
   expect(projectCompatibilityProblems(standalone, current, null)).toEqual([]);
   expect(projectCompatibilityProblems('')).toEqual([]);
   expect(projectCompatibilityProblems(current, '').length).toBeGreaterThan(0);
+});
+
+it('guards event data delegates and allows the project layer to retire', () => {
+  const current = readFileSync('packages/store/src/event-data-compatibility.ts', 'utf8');
+  expect(eventDataCompatibilityProblems(current)).toEqual([]);
+  for (const mutated of [
+    current.replace(
+      'this.eventHistory.getEvents(sessionId)',
+      'this.eventHistory.getEventsAfter(sessionId, 0)',
+    ),
+    current.replace('extends ProjectCompatibility', 'extends ForeignBase'),
+    current.replace(
+      'import { ProjectCompatibility }',
+      'import unrelated, { ProjectCompatibility }',
+    ),
+  ]) {
+    expect(mutated).not.toBe(current);
+    expect(eventDataCompatibilityProblems(mutated)).not.toEqual([]);
+  }
+  const retired = current
+    .replaceAll('ProjectCompatibility', 'GoogleConnectionCompatibility')
+    .replace('./project-compatibility.js', './google-connection-compatibility.js');
+  expect(eventDataCompatibilityProblems(retired, current, 'GoogleConnectionCompatibility')).toEqual(
+    [],
+  );
+  expect(eventDataCompatibilityProblems(current, '')).not.toEqual([]);
+});
+
+it('guards session turn delegates and the event data retirement edge', () => {
+  const current = readFileSync('packages/store/src/session-turn-compatibility.ts', 'utf8');
+  expect(sessionTurnCompatibilityProblems(current)).toEqual([]);
+  for (const mutated of [
+    current.replace(
+      'this.turnRecords.deleteQueuedTurn(id)',
+      'this.turnRecords.clearRunningTurn(id)',
+    ),
+    current.replace('extends EventDataCompatibility', 'extends ForeignBase'),
+    current.replace(
+      'import { EventDataCompatibility }',
+      'import unrelated, { EventDataCompatibility }',
+    ),
+  ]) {
+    expect(mutated).not.toBe(current);
+    expect(sessionTurnCompatibilityProblems(mutated)).not.toEqual([]);
+  }
+  const retired = current
+    .replaceAll('EventDataCompatibility', 'ProjectCompatibility')
+    .replace('./event-data-compatibility.js', './project-compatibility.js');
+  expect(sessionTurnCompatibilityProblems(retired, current, 'ProjectCompatibility')).toEqual([]);
+  expect(sessionTurnCompatibilityProblems(current, '')).not.toEqual([]);
+});
+
+it('guards event write delegates and the session turn retirement edge', () => {
+  const current = readFileSync('packages/store/src/event-write-compatibility.ts', 'utf8');
+  expect(eventWriteCompatibilityProblems(current)).toEqual([]);
+  for (const mutated of [
+    current.replace(
+      'this.eventWrites.appendEvent(sessionId, event)',
+      'this.eventWrites.drainQueuedTurn(sessionId, sessionId, event)',
+    ),
+    current.replace('extends SessionTurnCompatibility', 'extends ForeignBase'),
+    current.replace(
+      'import { SessionTurnCompatibility }',
+      'import unrelated, { SessionTurnCompatibility }',
+    ),
+  ]) {
+    expect(mutated).not.toBe(current);
+    expect(eventWriteCompatibilityProblems(mutated)).not.toEqual([]);
+  }
+  const retired = current
+    .replaceAll('SessionTurnCompatibility', 'EventDataCompatibility')
+    .replace('./session-turn-compatibility.js', './event-data-compatibility.js');
+  expect(eventWriteCompatibilityProblems(retired, current, 'EventDataCompatibility')).toEqual([]);
+  expect(eventWriteCompatibilityProblems(current, '')).not.toEqual([]);
+});
+
+it('guards session move delegates, callback dispatch and the event write retirement edge', () => {
+  const current = readFileSync('packages/store/src/session-move-compatibility.ts', 'utf8');
+  expect(sessionMoveCompatibilityProblems(current)).toEqual([]);
+  for (const mutated of [
+    current.replace(
+      'this.sessionMoves.getSessionMove(sessionId, operationId)',
+      'this.sessionMoves.getSessionMove(operationId, sessionId)',
+    ),
+    current.replace(
+      'this.getSessionBackendStates(sessionId)',
+      'super.getSessionBackendStates(sessionId)',
+    ),
+    current.replace('extends EventWriteCompatibility', 'extends ForeignBase'),
+    current.replace(
+      'import { EventWriteCompatibility }',
+      'import unrelated, { EventWriteCompatibility }',
+    ),
+  ]) {
+    expect(mutated).not.toBe(current);
+    expect(sessionMoveCompatibilityProblems(mutated)).not.toEqual([]);
+  }
+  const retired = current
+    .replaceAll('EventWriteCompatibility', 'SessionTurnCompatibility')
+    .replace('./event-write-compatibility.js', './session-turn-compatibility.js');
+  expect(sessionMoveCompatibilityProblems(retired, current, 'SessionTurnCompatibility')).toEqual(
+    [],
+  );
+  expect(sessionMoveCompatibilityProblems(current, '')).not.toEqual([]);
 });

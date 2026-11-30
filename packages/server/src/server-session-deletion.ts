@@ -5,6 +5,7 @@ import { createDocumentWorkspaceProvisioner, isDocumentWorkspace } from './docum
 import { projectClonePath } from './provisioner.js';
 import { registerSessionDeleteRoute } from './session-delete-route.js';
 import {
+  acceptedSessionDeletion,
   createSessionDeletionManager,
   deletionDeadline,
   SessionDeletionDeadlineError,
@@ -306,6 +307,7 @@ export function installSessionDeletion(
   lifecycle.onClose(() => sessionDeletions.close());
 
   registerSessionDeleteRoute(app, {
+    isAdmitted: (id) => sessionDeletions.isAdmitted(id),
     remove: async (request, reply, id, force, options) => {
       if (conductor.isMovingSession?.(id)) {
         reply.code(409);
@@ -336,6 +338,15 @@ export function installSessionDeletion(
         },
       );
       if (!session) {
+        // A retry after the deletion finished (its first answer lost or late)
+        // must confirm it, not report an unknown session.
+        const tombstone = await deps.eventStore.getSessionDeletion(id);
+        if (tombstone)
+          return {
+            sessionId: id,
+            cleanup: tombstone.cleanupPending ? 'pending' : 'complete',
+            deletion: 'complete',
+          };
         reply.code(404);
         return { error: `session ${id} not found` };
       }
@@ -385,6 +396,10 @@ export function installSessionDeletion(
           { errorKind: error instanceof Error ? error.name : 'unknown', sessionId: id },
           'verity: session deletion deferred',
         );
+        if (error instanceof SessionDeletionDeadlineError && sessionDeletions.isAdmitted(id)) {
+          reply.code(202);
+          return acceptedSessionDeletion(id);
+        }
         reply.code(503).header('retry-after', '5');
         return {
           error:

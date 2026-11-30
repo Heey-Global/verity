@@ -8,14 +8,7 @@ import {
   SessionBackendStateStore,
   type SessionBackendStateRecord,
 } from './session-backend-state.js';
-import {
-  TurnRecordStore,
-  type QueuedTurnRecord,
-  type QueuedTurnInput,
-  type RunningTurnRecord,
-  type RunnerTurnOwnershipRequest,
-  type RunnerTurnOwnership,
-} from './turn-records.js';
+import { TurnRecordStore, type QueuedTurnInput } from './turn-records.js';
 export type {
   QueuedTurnRecord,
   QueuedTurnInput,
@@ -66,13 +59,9 @@ export type {
   PublicPreviewShareRecord,
   PublicPreviewShareCreateInput,
 } from './preview-shares.js';
-import { AttachmentStore, type AttachmentBlob } from './attachments.js';
+import { AttachmentStore } from './attachments.js';
 export type { AttachmentBlob } from './attachments.js';
-import {
-  EventWriteStore,
-  type RunnerFrameIngest,
-  type RunnerFrameIngestResult,
-} from './event-writes.js';
+import { EventWriteStore } from './event-writes.js';
 export {
   RUNNER_FRAME_PROTOCOL_VERSION,
   type RunnerFrameIngest,
@@ -105,11 +94,7 @@ import { SessionPlanningStore, type SessionPlanning } from './session-planning.j
 import type { SessionRecord } from './session-rows.js';
 import type { EventSink, SessionInput } from './event-sink.js';
 import { CapacityLeaseStore } from './capacity-leases.js';
-import {
-  SessionProjectionStore,
-  type SessionEventStats,
-  type SessionProjectionFacts,
-} from './session-projection.js';
+import { SessionProjectionStore } from './session-projection.js';
 export type { SessionEventStats, SessionProjectionFacts } from './session-projection.js';
 import {
   SessionLinkStore,
@@ -120,8 +105,6 @@ import {
 import { ProjectTeamStore, type ProjectPermission } from './project-team.js';
 import {
   MessageProjectionStore,
-  type MessageSearchInput,
-  type MessageSearchResult,
   waitForPendingMessageProjections,
   waitForMessageProjectionWork,
 } from './message-projection.js';
@@ -134,9 +117,8 @@ import { SandboxRepairIntentStore } from './sandbox-repair-intents.js';
 import { WikiMaintenanceStore, WikiOccasionStore } from './wiki-occasions.js';
 import {
   egressDestinationDb,
-  withEgressDestinationTransaction,
+  EgressDestinationStore,
   type EgressDestinationMutation,
-  unguardedEgressDestinationMutation,
 } from './egress-destination-mutation.js';
 import { UserContextStore } from './user-context.js';
 import { UserProfileStore } from './user-profile.js';
@@ -161,7 +143,7 @@ import { ChangeSubmissionStore } from './change-submissions.js';
 import { GitHubRepositoryIdentityStore } from './github-repository-identity.js';
 import { ForgeConnectionStore } from './forge-connections.js';
 import { CalendarWatchStore } from './calendar-watch.js';
-import { ProjectCompatibility } from './project-compatibility.js';
+import { SessionMoveCompatibility } from './session-move-compatibility.js';
 import { GoogleAccountStore } from './google-accounts.js';
 import { GoogleWorkspaceStore } from './google-workspace.js';
 export type {
@@ -176,7 +158,6 @@ export type {
   SessionCalendarConnection,
   SessionContactsConnection,
 } from './google-connections.js';
-import type { BoundedHistoryResult } from '@verity/events';
 import { BackupRepositoryStore } from './backup-repositories.js';
 import type { AgentEvent } from '@verity/events';
 import type { Kysely } from 'kysely';
@@ -259,50 +240,39 @@ export {
  * is persisted and again when it is read back, so the log can never hold — or
  * hand out — an event that violates the schema.
  */
-export class EventStore extends ProjectCompatibility implements EventSink {
+export class EventStore extends SessionMoveCompatibility implements EventSink {
   protected readonly projectRepositories = new ProjectRepositoryStore(
     () => this.db,
     (id) => this.getProject(id),
   );
 
-  private egressDestinationMutation: EgressDestinationMutation = unguardedEgressDestinationMutation;
+  private readonly egressDestinations = new EgressDestinationStore(
+    () => this.rootDb,
+    () => this.db,
+    () => this.veritySettings.readEgressDestinations(),
+  );
+
+  private egressDestinationMutation<T>(
+    ...args: [action: () => Promise<T>, changesDestinations?: () => Promise<boolean>]
+  ): Promise<T> {
+    return this.egressDestinations.mutate(...args);
+  }
 
   /** Installed before request handlers; every destination store shares this barrier. */
   setEgressDestinationMutation(barrier: EgressDestinationMutation): void {
-    this.egressDestinationMutation = barrier;
+    return this.egressDestinations.setMutation(barrier);
   }
 
   /** Plain endpoint metadata only; usable while credentials are sealed. */
   async readEgressDestinationUrls(): Promise<string[]> {
-    const [settings, mcp, forge, matrix, accounts] = await Promise.all([
-      this.veritySettings.readEgressDestinations(),
-      this.db
-        .selectFrom('http_mcp_connections')
-        .select(['url', 'oauth_authorization_endpoint', 'oauth_token_endpoint'])
-        .execute(),
-      this.db.selectFrom('forge_connections').select('base_url').execute(),
-      this.db.selectFrom('matrix_connector_config').select('endpoint').execute(),
-      this.db.selectFrom('integration_accounts').select('endpoint').execute(),
-    ]);
-    return [
-      settings?.opencode_base_url,
-      settings?.transcribe_base_url,
-      ...mcp.flatMap((row) => [
-        row.url,
-        row.oauth_authorization_endpoint,
-        row.oauth_token_endpoint,
-      ]),
-      ...forge.map((row) => row.base_url),
-      ...matrix.map((row) => row.endpoint),
-      ...accounts.map((row) => row.endpoint),
-    ].filter((url): url is string => typeof url === 'string' && url.trim().length > 0);
+    return this.egressDestinations.readEgressDestinationUrls();
   }
 
   private get db(): Kysely<Database> {
     return egressDestinationDb(this.rootDb);
   }
   withEgressDestinationTransaction<T>(action: () => Promise<T>): Promise<T> {
-    return withEgressDestinationTransaction(this.rootDb, action);
+    return this.egressDestinations.transaction(action);
   }
   /** Project writes, announced after they commit for live views (ADR 0033). */
   readonly projectChanges = new ProjectChangeFeed();
@@ -316,38 +286,36 @@ export class EventStore extends ProjectCompatibility implements EventSink {
   private readonly claudeEgressIdentity: ClaudeEgressIdentityStore;
   private readonly httpMcpConnections = new HttpMcpConnectionStore(
     () => this.db,
-    (value) => this.encryptSecret(value),
-    (value) => this.decryptSecret(value),
+    () => this.cipher,
     (action) => this.egressDestinationMutation(action),
   );
   private readonly devicePushTokens = new DevicePushTokenStore(() => this.db);
   private readonly previewShares: PreviewShareStore = new PreviewShareStore(
     () => this.db,
-    (value) => this.encryptSecret(value),
-    (value) => this.decryptSecret(value),
+    () => this.cipher,
     (id) => this.getPublicPreviewShare(id),
   );
   private readonly devServerConfigs = new DevServerConfigStore(() => this.db);
   private readonly sessionBackendState = new SessionBackendStateStore(() => this.db);
-  private readonly turnRecords: TurnRecordStore = new TurnRecordStore(
+  protected readonly turnRecords: TurnRecordStore = new TurnRecordStore(
     () => this.db,
     (id) => this.isSessionDeleting(id),
     () => this.listRunningTurns(),
     (sessionId, seq) => this.promptInitiatorAt(sessionId, seq),
   );
-  private readonly messageProjection = new MessageProjectionStore(
+  protected readonly messageProjection = new MessageProjectionStore(
     () => this.db,
     () => this.listSessions(),
     () => this.scheduleMessageProjection(),
   );
-  private readonly attachments: AttachmentStore = new AttachmentStore(
+  protected readonly attachments: AttachmentStore = new AttachmentStore(
     () => this.db,
     (mediaType, data) => this.putAttachment(mediaType, data),
     (jsonText) => this.putTextBlob(jsonText),
   );
 
   private eventWriteStore: EventWriteStore | undefined;
-  private get eventWrites(): EventWriteStore {
+  protected get eventWrites(): EventWriteStore {
     return (this.eventWriteStore ??= new EventWriteStore({
       currentDb: () => this.db,
       isSessionDeleting: (id) => this.isSessionDeleting(id),
@@ -565,17 +533,6 @@ export class EventStore extends ProjectCompatibility implements EventSink {
     );
   }
 
-  /** Encrypt a normalized secret value for storage (null stays null). */
-  private encryptSecret(value: string | null): string | null {
-    return value === null ? null : this.cipher.encrypt(value);
-  }
-
-  /** Decrypt a stored secret value on read (null stays null; plaintext passes
-   *  through untouched for rows written before encryption was enabled). */
-  private decryptSecret(value: string | null): string | null {
-    return value === null ? null : this.cipher.decrypt(value);
-  }
-
   /**
    * Register a session. The `worktree` UNIQUE constraint enforces the strict
    * 1:1 session ↔ worktree invariant (§5a) — a duplicate session id or worktree
@@ -665,12 +622,12 @@ export class EventStore extends ProjectCompatibility implements EventSink {
     () => this.googleAccounts,
   );
   readonly sessionProjections = new SessionProjectionStore(() => this.db);
-  private readonly eventHistory = new EventHistoryStore(
+  protected readonly eventHistory = new EventHistoryStore(
     () => this.db,
     (sessionId, limit, beforeSeq) => this.getEventsBeforeSeq(sessionId, limit, beforeSeq),
     (sessionId, afterSeq) => this.getEventsAfter(sessionId, afterSeq),
   );
-  private readonly eventSnapshots = new EventSnapshotStore(() => this.db);
+  protected readonly eventSnapshots = new EventSnapshotStore(() => this.db);
   private readonly starterProjects = new StarterProjectStore(() => this.db);
   readonly projectTeam = new ProjectTeamStore(
     () => this.db,
@@ -705,96 +662,12 @@ export class EventStore extends ProjectCompatibility implements EventSink {
     return this.sessionOrder.reorderSessions(projectId, ids);
   }
 
-  async listPreparedSessionMoves() {
-    return this.sessionMoves.listPreparedSessionMoves();
-  }
-
-  async listMovePreviewRestarts() {
-    return this.sessionMoves.listMovePreviewRestarts();
-  }
-
-  async setMovePreviewRestart(
-    sessionId: string,
-    operationId: string,
-    serverIds: string[] | null,
-  ): Promise<void> {
-    return this.sessionMoves.setMovePreviewRestart(sessionId, operationId, serverIds);
-  }
-
-  async getSessionMove(sessionId: string, operationId: string) {
-    return this.sessionMoves.getSessionMove(sessionId, operationId);
-  }
-
-  async getSessionMoveNotice(sessionId: string): Promise<string | undefined> {
-    return this.sessionMoves.getSessionMoveNotice(sessionId);
-  }
-
-  /** Reserve a destination before touching disk, so an interrupted preparation remains identifiable. */
-  async prepareSessionMove(input: {
-    sessionId: string;
-    operationId: string;
-    sourceProjectId: string;
-    sourceWorktree: string;
-    targetProjectId: string;
-    targetWorktree: string;
-    branch: string;
-    onCommits: string;
-  }): Promise<void> {
-    return this.sessionMoves.prepareSessionMove(input, (sessionId) =>
-      this.getSessionBackendStates(sessionId),
-    );
-  }
-
-  async commitSessionMove(
-    sessionId: string,
-    operationId: string,
-    notice: string,
-    resultJson: string,
-  ): Promise<void> {
-    await this.sessionMoves.commit(sessionId, operationId, notice, resultJson);
-  }
-
   private get sessionLifecycle(): SessionLifecycleStore {
     return new SessionLifecycleStore(() => this.db);
   }
 
   get sessionMoves(): SessionMoveStore {
     return new SessionMoveStore(this.db);
-  }
-
-  /** Replace a legacy local Git workspace after its verified filesystem migration. */
-  async replaceLocalSessionWorkspace(
-    sessionId: string,
-    projectId: string,
-    previous: string,
-    next: string,
-    note: string,
-  ): Promise<void> {
-    return this.sessionMoves.replaceLocalSessionWorkspace(
-      sessionId,
-      projectId,
-      previous,
-      next,
-      note,
-    );
-  }
-
-  /**
-   * Set (or clear, with `null`) a session's project binding. Returns `true` if a
-   * row matched (`UPDATE` affected a row), `false` if the session id is unknown.
-   * Pure metadata: never touches the durable event log. Used by the
-   * provisioning+dispatch paths (slice 3) to attach a session to its project when
-   * `POST /sessions` triggers auto-provisioning.
-   *
-   * The non-null case can throw a Postgres FK-violation error if `projectId`
-   * refers to a project row that no longer exists (race with a concurrent
-   * `deleteProject` in slice 3, or a buggy caller) — the boolean return only
-   * signals session-unknown, NOT project-unknown. Callers MUST handle the throw
-   * separately; the typical response is to surface it as a 4xx (or retry with
-   * the project re-resolved via GitHub sync).
-   */
-  async setSessionProject(sessionId: string, projectId: string | null): Promise<boolean> {
-    return this.sessionMoves.setSessionProject(sessionId, projectId);
   }
 
   /**
@@ -1047,32 +920,6 @@ export class EventStore extends ProjectCompatibility implements EventSink {
     return this.sessionPullRequests.finishPrReadyDelivery(sessionId, marker, claim, outcome, now);
   }
 
-  /** Constant-size log marker; a never-written session has no stats row. */
-  async getSessionEventStats(sessionId: string): Promise<SessionEventStats | undefined> {
-    return this.eventHistory.getSessionEventStats(sessionId);
-  }
-
-  async latestEventSeq(sessionId: string): Promise<number> {
-    return this.eventHistory.latestEventSeq(sessionId);
-  }
-
-  scheduleMessageProjection(): void {
-    return this.messageProjection.scheduleMessageProjection();
-  }
-
-  /** Wait until both ordered live projection and any recovery/search backfill are
-   * idle. This is a lifecycle barrier, not an error-reporting seam: live failures
-   * are intentionally contained so canonical event persistence stays successful.
-   * The barrier waits for all resulting recovery attempts, but does not assert that
-   * a deliberately unavailable projection became healthy. */
-  async waitForMessageProjectionIdle(): Promise<void> {
-    return this.messageProjection.waitForMessageProjectionIdle();
-  }
-
-  async searchMessages(input: MessageSearchInput): Promise<MessageSearchResult[]> {
-    return this.messageProjection.searchMessages(input);
-  }
-
   /**
    * Permanently delete a session and its durable log. The `events` and
    * `transcript_lines` foreign keys are `restrict`, so the child rows must go
@@ -1112,7 +959,7 @@ export class EventStore extends ProjectCompatibility implements EventSink {
   }
 
   async finishSessionDeletionCleanup(sessionId: string): Promise<void> {
-    await this.withSessionDeletionCleanup(sessionId, () => Promise.resolve(true));
+    return this.sessionLifecycle.finishSessionDeletionCleanup(sessionId, this);
   }
 
   /** Hold cross-Server cleanup ownership without a transaction around host I/O.
@@ -1129,311 +976,10 @@ export class EventStore extends ProjectCompatibility implements EventSink {
     return this.sessionLifecycle.deleteSession(sessionId);
   }
 
-  /** Accept a background dispatch, its prompt and recovery marker in one commit.
-   * Cancellation races on the same receipt row; only the winner can run the backend. */
-  /** Reserve a server-authored dispatch for atomic prompt admission and replay. */
-  async reserveBackgroundDispatch(id: string, sessionId: string): Promise<void> {
-    return this.eventWrites.reserveBackgroundDispatch(id, sessionId);
-  }
-
-  async admitBackgroundDispatch(
-    id: string,
-    sessionId: string,
-    event: AgentEvent,
-  ): Promise<{ seq: number; ts: number; existing: boolean; markerId?: string } | undefined> {
-    return this.eventWrites.admitBackgroundDispatch(id, sessionId, event);
-  }
-
-  /**
-   * Append one canonical event to the session's log. Validates against the
-   * canonical schema first and refuses to persist anything invalid — the store
-   * is the last line of defense behind the adapter's own guarantee. Returns the
-   * assigned `seq` (bigserial id) and the row's `created_at` as epoch
-   * milliseconds (`ts`), so the live fan-out can broadcast the real persist time
-   * alongside `seq` (#32) — matching what the read paths surface.
-   */
-  async appendEvent(
-    sessionId: string,
-    event: AgentEvent,
-  ): Promise<{ seq: number; ts: number; existing?: true }> {
-    return this.eventWrites.appendEvent(sessionId, event);
-  }
-
-  /**
-   * {@link appendEvent}, but the row lands ONLY while `sessionId`'s in-flight marker
-   * still anchors exactly the given turn (`prompt_seq` AND `turn_id`) and that turn has
-   * stayed silent since `silentSinceSeq`. Returns `null` when it no longer does — the
-   * turn spoke, settled, or was replaced — and then nothing was written.
-   *
-   * For an OUT-OF-BAND observer that reaches a verdict about one turn over seconds of
-   * probing (the liveness sweep) and wants to say so in that turn's transcript. Checking
-   * first would only narrow the race: the turn's own terminal event, the marker clear
-   * that follows it, and the successor it drains can all land between the check and the
-   * insert — putting a message about a dead turn after a successful result, or into a
-   * healthy turn's transcript. `insert … select … where` is one statement, so what it
-   * tests cannot be overtaken by what it writes, and {@link EventWriteStore.withSessionEventAppend}
-   * keeps a concurrent append from being invisible to the test yet ordered before it.
-   *
-   * `turn_id` is part of the anchor, not just `prompt_seq`: a resume-retry re-anchors the
-   * SAME `prompt_seq` as a fresh attempt with a new identity ({@link markTurnRunning}),
-   * so `prompt_seq` alone would let a verdict about the previous attempt through.
-   * `silentSinceSeq` is the newest event the observer saw before forming its verdict;
-   * requiring the log not to have moved keeps this free of any notion of which events
-   * end a turn — ANY new event means the observation is out of date.
-   */
-  async appendEventForRunningTurn(
-    sessionId: string,
-    anchor: { promptSeq: number; turnId: string | null; silentSinceSeq: number },
-    event: AgentEvent,
-  ): Promise<{ seq: number; ts: number } | null> {
-    return this.eventWrites.appendEventForRunningTurn(sessionId, anchor, event);
-  }
-
-  /**
-   * Ingest one Runner frame idempotently (ADR 0006 D4) — the restart-safe seam that
-   * lets a new Server re-tail a turn's append-only frame file from byte zero without
-   * duplicating events. In ONE transaction this:
-   *
-   *   1. verifies the immutable `turn_id → runner_instance_id` binding;
-   *   2. returns `duplicate` if `(turn_id, frame_seq)` is already claimed — after
-   *      checking the replay carries the SAME `payload_hash` (a changed one is
-   *      corruption, not a duplicate);
-   *   3. otherwise enforces contiguity (`frame_seq` 1, or `frame_seq - 1` present);
-   *   4. persists the `event` row when the frame carries one; and
-   *   5. claims `(turn_id, frame_seq)` under the primary key; and
-   *   6. for a terminal frame, closes the matching `running_turns` marker.
-   *
-   * Only a newly-claimed frame returns `accepted` — the caller publishes those to
-   * live subscribers and suppresses `duplicate`s (which reconnecting clients receive
-   * through backlog replay). A single file tail delivers serially, while overlapping
-   * Server generations are serialized by the per-turn in-process queue plus the
-   * PostgreSQL transaction advisory lock below.
-   *
-   */
-  async ingestRunnerFrame(
-    sessionId: string,
-    frame: RunnerFrameIngest,
-  ): Promise<RunnerFrameIngestResult> {
-    return this.eventWrites.ingestRunnerFrame(sessionId, frame);
-  }
-
-  /**
-   * Close a turn's frame stream for good, for a Runner that was never confirmed gone.
-   *
-   * ADR 0006 D7 step 5 gives up on a Runner the discovery seam can never answer for and
-   * settles its turn so the session is usable again. That verdict is a bound, not proof:
-   * the Runner may still be alive and may still stream. A confirmed-dead one is fenced
-   * by its own terminal frame; this one has none, so nothing would stop its frames from
-   * appending into the transcript of whatever turn holds the session next.
-   *
-   * The fence is a `runner_frames` row claiming the next sequence with a reserved
-   * `payload_hash`, so it lives under the primary key that already orders a turn's
-   * frames and needs no state of its own. Everything from that sequence on is refused;
-   * a replay of a frame the turn claimed while it still held the session sits below the
-   * fence and stays a valid duplicate. Idempotent — fencing an already-fenced turn is a
-   * no-op, so the retry that follows a failed settle does not stack fences.
-   *
-   * What this cannot do is stop the Runner itself. A Runner that cannot be reached
-   * cannot be killed, so its side effects on the worktree are the residual cost of
-   * bounding step 5 — the fence bounds what reaches the LOG, not what reaches the disk.
-   */
-  /** An abandoned stream fence closes the log, but never proves worker exit. */
-  async hasAbandonedRunnerTurns(sessionId: string): Promise<boolean> {
-    return this.eventWrites.hasAbandonedRunnerTurns(sessionId);
-  }
-
-  async fenceAbandonedTurn(sessionId: string, turnId: string): Promise<void> {
-    return this.eventWrites.fenceAbandonedTurn(sessionId, turnId);
-  }
-
-  /**
-   * Fence a still-running turn only if it has remained silent through `latestSeq`.
-   *
-   * The turn advisory lock is the same lock used by runner-frame ingestion, making
-   * the silence check and fence insertion atomic with respect to a late frame. A
-   * changed marker or any newer event refuses the fence and leaves the turn alone.
-   */
-  async fenceRunningTurnIfSilent(
-    anchor: RunningTurnRecord,
-    latestSeq: number,
-    event?: AgentEvent,
-  ): Promise<{ seq: number; ts: number; fenceSeq: number; noticeSeq: number | null } | null> {
-    return this.eventWrites.fenceRunningTurnIfSilent(anchor, latestSeq, event);
-  }
-
-  /** Undo a stalled-turn fence when shutdown won immediately after it committed. */
-  async releaseRunningTurnFence(
-    anchor: RunningTurnRecord,
-    noticeSeq: number | null,
-    fenceSeq: number,
-  ): Promise<void> {
-    return this.eventWrites.releaseRunningTurnFence(anchor, noticeSeq, fenceSeq);
-  }
-
   private async externalizeToolResult(
     event: Extract<AgentEvent, { t: 'tool_result' }>,
   ): Promise<AgentEvent> {
     return this.attachments.externalizeToolResult(event);
-  }
-  /**
-   * Store a UTF-8 text blob content-addressed by the SHA-256 of its bytes, reusing
-   * the `attachments` table (a generic content-addressed blob store). Idempotent —
-   * identical text dedupes to one row. Returns the hash — the `id` a `tool_result`'s
-   * `outputRef` references and a consumer fetches by. Stored as `application/json`
-   * because the externalized body is the JSON serialization of the tool output.
-   */
-  async putTextBlob(jsonText: string): Promise<string> {
-    return this.attachments.putTextBlob(jsonText);
-  }
-
-  async putAttachment(
-    mediaType: string,
-    base64Data: string,
-    mockupSessionId?: string,
-  ): Promise<string> {
-    return this.attachments.putAttachment(mediaType, base64Data, mockupSessionId);
-  }
-
-  /** Read a stored blob; an optional byte ceiling filters it before transfer. */
-  async getAttachment(hash: string, maxBytes?: number): Promise<AttachmentBlob | undefined> {
-    return this.attachments.getAttachment(hash, maxBytes);
-  }
-
-  /** Whether a prompt in this session references the content-addressed attachment. */
-  async sessionHasAttachment(sessionId: string, hash: string): Promise<boolean> {
-    return this.attachments.sessionHasAttachment(sessionId, hash);
-  }
-
-  /** Restore listener discovery's baseline without reading the session's transcript. */
-  async getLatestDevServersEvent(
-    sessionId: string,
-  ): Promise<Extract<AgentEvent, { t: 'dev_servers_changed' }> | undefined> {
-    return this.eventSnapshots.getLatestDevServersEvent(sessionId);
-  }
-
-  /** Fetch one app snapshot without hydrating the surrounding transcript. */
-  async getMcpAppEvent(
-    sessionId: string,
-    appId: string,
-  ): Promise<Extract<AgentEvent, { t: 'mcp_app' }> | undefined> {
-    return this.eventSnapshots.getMcpAppEvent(sessionId, appId);
-  }
-
-  /** Read a session's full event log in append order. Validates each payload. */
-  async getEvents(sessionId: string): Promise<AgentEvent[]> {
-    return this.eventHistory.getEvents(sessionId);
-  }
-
-  /** Return a contiguous suffix of complete events within the negotiated wire
-   * budget. An oversized boundary event remains the next event to request. */
-  async getBoundedHistory(
-    sessionId: string,
-    beforeSeq?: number,
-    snapshotSeq?: number,
-    eventOffset?: number,
-  ): Promise<BoundedHistoryResult> {
-    return this.eventHistory.getBoundedHistory(sessionId, beforeSeq, snapshotSeq, eventOffset);
-  }
-
-  /**
-   * Read a backward page of history: the newest `limit` events with `seq <
-   * beforeSeq`, returned in ascending `seq` order (ready to prepend to the
-   * transcript). Omit `beforeSeq` (or pass a value past the head) for the most
-   * recent page. Lets a long session open with only its tail and fetch older
-   * turns on scroll-up, instead of replaying the whole log. `hasMore` tells the
-   * caller whether still-older events exist before the page.
-   */
-  async getEventsBeforeSeq(
-    sessionId: string,
-    limit: number,
-    beforeSeq?: number,
-  ): Promise<{ events: SequencedEvent[]; hasMore: boolean }> {
-    return this.eventHistory.getEventsBeforeSeq(sessionId, limit, beforeSeq);
-  }
-
-  /** The user behind the session's most recent prompt that names one, or `undefined`
-   *  when no prompt in the session has an initiator. */
-  async latestPromptInitiator(sessionId: string): Promise<{ userId: string } | undefined> {
-    return this.eventHistory.latestPromptInitiator(sessionId);
-  }
-
-  /** The user a turn runs for while it is the session's running turn, or
-   *  `undefined` when `turnId` is not running there or names no initiator. Tools
-   *  resolve personal credentials through this, never through the session alone. */
-  async runningTurnInitiator(
-    sessionId: string,
-    turnId: string,
-  ): Promise<{ userId: string } | undefined> {
-    return this.turnRecords.runningTurnInitiator(sessionId, turnId);
-  }
-
-  /** The user a specific prompt event was sent by, or `undefined` when that
-   *  event is not a prompt or names no initiator. Recovery uses it to resume a
-   *  turn under the identity it started with rather than the latest one. */
-  async promptInitiatorAt(sessionId: string, seq: number): Promise<{ userId: string } | undefined> {
-    return this.eventHistory.promptInitiatorAt(sessionId, seq);
-  }
-
-  /**
-   * Read events with `seq > afterSeq` (the bigserial id) in order, each tagged
-   * with its `seq`. `afterSeq = 0` returns the full log. The cursor lets a WS
-   * client page a backlog and resume after a reconnect without re-sending it.
-   */
-  async getEventsAfter(
-    sessionId: string,
-    afterSeq: number,
-    limit?: number,
-  ): Promise<SequencedEvent[]> {
-    return this.eventHistory.getEventsAfter(sessionId, afterSeq, limit);
-  }
-
-  async listSessionProjectionFacts(
-    sessionIds: readonly string[],
-    tailLimit: number,
-  ): Promise<Map<string, SessionProjectionFacts>> {
-    return this.sessionProjections.listSessionProjectionFacts(sessionIds, tailLimit);
-  }
-
-  async listSessionProjectionEvents(
-    sessionIds: readonly string[],
-    throughSeq?: number,
-  ): Promise<Map<string, SequencedEvent[]>> {
-    return this.sessionProjections.listSessionProjectionEvents(sessionIds, throughSeq);
-  }
-
-  async visitSessionProjectionEvents(
-    boundaries: ReadonlyMap<string, number>,
-    visit: (sessionId: string, events: SequencedEvent[]) => Promise<void>,
-  ): Promise<void> {
-    return this.sessionProjections.visitSessionProjectionEvents(boundaries, visit);
-  }
-
-  async listRecentSessionProjectionEvents(
-    sessionId: string,
-    limit: number,
-  ): Promise<SequencedEvent[]> {
-    return this.sessionProjections.listRecentSessionProjectionEvents(sessionId, limit);
-  }
-
-  async latestSessionTurnControlEvent(
-    sessionId: string,
-    afterSeq: number,
-  ): Promise<SequencedEvent | undefined> {
-    return this.sessionProjections.latestSessionTurnControlEvent(sessionId, afterSeq);
-  }
-
-  async sessionHasTaskLifecycleEvent(sessionId: string): Promise<boolean> {
-    return this.sessionProjections.sessionHasTaskLifecycleEvent(sessionId);
-  }
-
-  /**
-   * Persist one queued turn to the durable backlog (issue #80). The conductor
-   * mirrors its in-memory FIFO queue here so a turn sent while the session was busy
-   * survives a server restart. The bigserial `seq` is assigned by the database and
-   * fixes the FIFO order; `id` is the conductor-minted retract handle.
-   */
-  async enqueueTurn(input: QueuedTurnInput): Promise<void> {
-    return this.turnRecords.enqueueTurn(input);
   }
 
   /** Accept a plan and its implementation backlog entry together. A restart
@@ -1445,120 +991,6 @@ export class EventStore extends ProjectCompatibility implements EventSink {
     consent?: PlanningConsent,
   ): Promise<boolean> {
     return this.planImplementation.enqueuePlanImplementation(input, revision, onPersisted, consent);
-  }
-
-  /**
-   * Remove one queued turn from the durable backlog by its `id` — called when the
-   * turn dispatches (drained as the session goes idle) or the operator retracts it
-   * (issue #80). Returns `true` if a row matched, `false` if it was already gone (a
-   * harmless no-op: e.g. a retract racing the drain that just dispatched it).
-   */
-  async deleteQueuedTurn(id: string): Promise<boolean> {
-    return this.turnRecords.deleteQueuedTurn(id);
-  }
-
-  /** Remove a backlog snapshot atomically: either every queued row is deleted or
-   * none is. Stop uses this so a storage failure cannot leave a partially deleted
-   * backlog split between live memory and durable recovery. */
-  async deleteQueuedTurns(ids: readonly string[]): Promise<void> {
-    return this.turnRecords.deleteQueuedTurns(ids);
-  }
-
-  /**
-   * Read the entire durable backlog across all sessions in FIFO order, for the
-   * conductor to rebuild its in-memory queues on startup (issue #80). Ordered by
-   * `seq` so each session's turns recover in the order they were enqueued.
-   */
-  async listQueuedTurns(): Promise<QueuedTurnRecord[]> {
-    return this.turnRecords.listQueuedTurns();
-  }
-
-  /** Mark a turn in flight for `sessionId` (upsert — only one turn runs at a time).
-   * Recovery reads these at startup: a marker still present means the turn was
-   * abandoned by a crash/restart and must be settled rather than re-inferred. */
-  async markTurnRunning(input: {
-    sessionId: string;
-    promptSeq: number;
-    markerId?: string;
-  }): Promise<void> {
-    return this.turnRecords.markTurnRunning(input);
-  }
-
-  /** Record backend-confirmed completion, independently of best-effort cleanup.
-   * A unique marker identity prevents late completion from settling a resumed
-   * attempt even when that attempt reuses the same prompt sequence. The Runner identity must match too; alternatively admission can use
-   * its durable terminal/fence claim. */
-  async confirmTurnSettled(
-    sessionId: string,
-    promptSeq: number,
-    markerId: string,
-    turnId?: string | null,
-  ): Promise<void> {
-    return this.turnRecords.confirmTurnSettled(sessionId, promptSeq, markerId, turnId);
-  }
-
-  /** ADR 0006 Stage 4: bind the Server-allocated turn identity onto the in-flight
-   * marker BEFORE the Runner launches (D2), so recovery can discover the turn on the
-   * Sandbox supervisor and repeat its idempotent StartTurn. Scoped to `sessionId`
-   * (one turn runs at a time under the session lock); a no-op if the marker is gone.
-   * Best-effort like {@link markTurnRunning} — never on the turn's critical path. */
-  async bindTurnIdentity(
-    sessionId: string,
-    identity: { turnId: string; startCommandId: string },
-  ): Promise<void> {
-    return this.turnRecords.bindTurnIdentity(sessionId, identity);
-  }
-
-  /** Clear the in-flight marker for `sessionId` once its turn reaches a terminal
-   * event. Idempotent — a no-op if no marker is present. When `promptSeq` is given,
-   * the delete is SCOPED to that anchor (`prompt_seq = ?`), so a settling turn's
-   * late clear can only remove ITS OWN marker, never a newer turn's marker that
-   * already replaced the row (the settle-vs-next-turn race). `markerId` additionally
-   * distinguishes attempts reusing a prompt anchor; snapshots of legacy markers
-   * pass null. Omitting both scopes is reserved for deliberate unconditional cleanup. */
-  async clearRunningTurn(
-    sessionId: string,
-    promptSeq?: number,
-    markerId?: string | null,
-  ): Promise<void> {
-    return this.turnRecords.clearRunningTurn(sessionId, promptSeq, markerId);
-  }
-
-  /** Resolve a bounded maintenance page against Server-owned execution records.
-   * The caller derives sessionIds from the runtime's authoritative routing, including
-   * dedicated control-plane routing. Query all owners before applying that scope:
-   * filtering first would hide a conflicting binding in another runtime. */
-  async resolveRunnerTurnOwnership(input: {
-    sessionIds: string[];
-    turns: RunnerTurnOwnershipRequest[];
-  }): Promise<RunnerTurnOwnership[]> {
-    return this.turnRecords.resolveRunnerTurnOwnership(input);
-  }
-
-  /** All in-flight markers. At startup a non-empty result flags sessions whose
-   * turn was abandoned by a crash/restart. */
-  async listRunningTurns(): Promise<RunningTurnRecord[]> {
-    return this.turnRecords.listRunningTurns();
-  }
-
-  /**
-   * Atomically drain a queued turn (lifecycle Phase 1, SR-5): in ONE transaction,
-   * delete its durable `queued_turns` row AND append its prompt `event`. Either the
-   * turn leaves the queue and its prompt is persisted, or neither — closing the
-   * `delete → persist` window where a crash dropped the row (double-run on restart)
-   * or dropped the prompt (lost turn). Returns the appended event's `seq`/`ts` for
-   * the live broadcast, or `undefined` if the row was already gone (a concurrent
-   * drain/retract won the race — the run-once latch: nothing persisted, no turn).
-   *
-   * The event is the drained turn's prompt (never a `tool_result`), so it needs no
-   * blob externalization — its attachments are already content-addressed refs.
-   */
-  async drainQueuedTurn(
-    id: string,
-    sessionId: string,
-    event: AgentEvent,
-  ): Promise<{ seq: number; ts: number } | undefined> {
-    return this.eventWrites.drainQueuedTurn(id, sessionId, event);
   }
 
   /** Whether `userId` created the project (ADR 0023). */

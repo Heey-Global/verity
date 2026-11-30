@@ -1,7 +1,11 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
-import { deletionDeadline, SessionDeletionDeadlineError } from './session-deletion.js';
+import {
+  acceptedSessionDeletion,
+  deletionDeadline,
+  SessionDeletionDeadlineError,
+} from './session-deletion.js';
 import { sessionParams } from './session-route-schemas.js';
 
 const deleteSessionQuery = z.object({
@@ -25,6 +29,8 @@ export interface SessionDeleteRouteDeps {
     force: boolean,
     options?: { keepForWiki: boolean },
   ) => Promise<unknown>;
+  /** Whether the deletion is durably admitted and finishes without the client. */
+  isAdmitted?: (sessionId: string) => boolean;
 }
 
 /** Registers deletion of a session and its owned runtime resources. */
@@ -49,6 +55,13 @@ export function registerSessionDeleteRoute(
     } catch (error) {
       outcome = error instanceof SessionDeletionDeadlineError ? 'deadline' : 'failed';
       if (!(error instanceof SessionDeletionDeadlineError)) throw error;
+      // Past admission the server owns the deletion; a 503 would tell the user
+      // it failed while it completes moments later.
+      if (deps.isAdmitted?.(id)) {
+        outcome = 'accepted';
+        reply.code(202);
+        return acceptedSessionDeletion(id);
+      }
       reply.code(503).header('retry-after', '5');
       return { error: error.message };
     } finally {

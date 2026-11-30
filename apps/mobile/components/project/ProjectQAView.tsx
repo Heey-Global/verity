@@ -1,0 +1,222 @@
+import { projectTitle, qaRowView, type VerityClient } from '@verity/mobile';
+import { useState, type ReactNode } from 'react';
+import { ActivityIndicator, Alert, RefreshControl, ScrollView, View } from 'react-native';
+import { StyleSheet, useUnistyles } from 'react-native-unistyles';
+
+import { useProjectDetail } from '../../lib/useProjectDetail';
+import { useProjectQA } from '../../lib/useProjectQA';
+import { FileSheetHeader, HeaderIconButton } from '../files/FileSheetHeader';
+import { Button, Text } from '../ui';
+import {
+  QAActivityList,
+  QAIssueDetail,
+  QANeedsYou,
+  QAStatusCard,
+  qaIssueScreenTitle,
+} from './ProjectQAPage';
+
+/**
+ * A project's QA as one page (docs/ci-supervision.md): what QA does now with
+ * the way to its chat, what waits for the user, and what QA did. Shared by the
+ * QA screen on a phone and the right column of a wide screen.
+ */
+export function ProjectQAView({
+  client,
+  projectId,
+  onOpenIssue,
+  onOpenSession,
+  header,
+}: {
+  client: VerityClient;
+  projectId: string;
+  onOpenIssue: (issueId: string) => void;
+  onOpenSession: (sessionId: string) => void;
+  /** Drawn above the page where no navigation bar names it (the wide column). */
+  header?: (name: string) => ReactNode;
+}) {
+  const { detail } = useProjectDetail(client, projectId);
+  const qa = useProjectQA(client, projectId, true);
+  const [chatPending, setChatPending] = useState(false);
+  const name = detail ? projectTitle(detail.project) : 'Project';
+  const summary = detail?.project.qaSummary;
+  const state = qa.state;
+  // The server checks every answer; the app only hides what the viewer surely may not do.
+  const canCode = detail?.viewer?.canCode ?? true;
+  const canChat = detail?.viewer?.canExecute ?? canCode;
+  const openChat = () => {
+    if (state?.sessionId) {
+      onOpenSession(state.sessionId);
+      return;
+    }
+    setChatPending(true);
+    client.projectQA
+      .chat(projectId)
+      .then(onOpenSession, (caught: unknown) =>
+        Alert.alert(
+          'Chat not available',
+          caught instanceof Error ? caught.message : 'Please try again.',
+        ),
+      )
+      .finally(() => setChatPending(false));
+  };
+  return (
+    <View style={styles.root} testID="project-qa">
+      {header?.(name)}
+      {state === undefined ? (
+        <Pending error={qa.error} onRetry={qa.reload} />
+      ) : (
+        <ScrollView
+          contentContainerStyle={styles.content}
+          refreshControl={<RefreshControl refreshing={false} onRefresh={qa.reload} />}
+        >
+          <QAStatusCard
+            state={state}
+            view={summary ? qaRowView(summary) : null}
+            onChat={
+              state.sessionId || (canChat && state.enabled && state.coding && state.mode !== 'off')
+                ? openChat
+                : undefined
+            }
+            chatPending={chatPending}
+          />
+          <QANeedsYou
+            issues={state.issues}
+            canDecide={canCode}
+            onDecide={async (issue, decision) => {
+              qa.setState(await client.projectQA.decide(projectId, issue.id, decision));
+            }}
+            onOpen={(issue) => onOpenIssue(issue.id)}
+          />
+          <QAActivityList activity={state.activity} onOpenIssue={onOpenIssue} />
+        </ScrollView>
+      )}
+    </View>
+  );
+}
+
+/** One QA issue, by id; it may have left QA's list since it was opened. */
+export function ProjectQAIssueView({
+  client,
+  projectId,
+  issueId,
+  onOpenSession,
+  header,
+}: {
+  client: VerityClient;
+  projectId: string;
+  issueId: string;
+  onOpenSession: (sessionId: string) => void;
+  header?: (title: string) => ReactNode;
+}) {
+  const { detail } = useProjectDetail(client, projectId);
+  const qa = useProjectQA(client, projectId, true);
+  const issue = qa.state?.issues.find((row) => row.id === issueId);
+  const canCode = detail?.viewer?.canCode ?? true;
+  return (
+    <View style={styles.root} testID="project-qa-issue">
+      {header?.(qaIssueScreenTitle(issue))}
+      {qa.state === undefined ? (
+        <Pending error={qa.error} onRetry={qa.reload} />
+      ) : !issue ? (
+        <View style={styles.centered}>
+          <Text variant="body" tone="muted">
+            This issue is no longer tracked.
+          </Text>
+        </View>
+      ) : (
+        <ScrollView contentContainerStyle={styles.content}>
+          <QAIssueDetail
+            issue={issue}
+            projectName={detail ? projectTitle(detail.project) : 'Project'}
+            canDecide={canCode}
+            onDecide={async (decision) => {
+              qa.setState(await client.projectQA.decide(projectId, issue.id, decision));
+            }}
+            onOpenSession={onOpenSession}
+          />
+        </ScrollView>
+      )}
+    </View>
+  );
+}
+
+/**
+ * QA in the wide layout's right column: the page, and an issue over it with a
+ * way back. Closing returns the column to the session underneath.
+ */
+export function ProjectQAPane({
+  client,
+  projectId,
+  onClose,
+  onOpenSession,
+}: {
+  client: VerityClient;
+  projectId: string;
+  onClose: () => void;
+  onOpenSession: (sessionId: string) => void;
+}) {
+  const [issueId, setIssueId] = useState<string | null>(null);
+  const close = <HeaderIconButton icon="x" accessibilityLabel="Close QA" onPress={onClose} />;
+  if (issueId)
+    return (
+      <ProjectQAIssueView
+        client={client}
+        projectId={projectId}
+        issueId={issueId}
+        onOpenSession={onOpenSession}
+        header={(title) => (
+          <View style={styles.paneHeader}>
+            <FileSheetHeader
+              leading={
+                <HeaderIconButton
+                  icon="chevron-left"
+                  accessibilityLabel="Back to QA"
+                  onPress={() => setIssueId(null)}
+                />
+              }
+              title={title}
+              trailing={close}
+            />
+          </View>
+        )}
+      />
+    );
+  return (
+    <ProjectQAView
+      client={client}
+      projectId={projectId}
+      onOpenIssue={setIssueId}
+      onOpenSession={onOpenSession}
+      header={(name) => (
+        <View style={styles.paneHeader}>
+          <FileSheetHeader title={`QA · ${name}`} trailing={close} />
+        </View>
+      )}
+    />
+  );
+}
+
+function Pending({ error, onRetry }: { error: string | undefined; onRetry: () => void }) {
+  const { theme } = useUnistyles();
+  return (
+    <View style={styles.centered}>
+      {error ? (
+        <>
+          <Text variant="body" tone="muted">
+            {error}
+          </Text>
+          <Button label="Retry" variant="secondary" size="compact" onPress={onRetry} />
+        </>
+      ) : (
+        <ActivityIndicator color={theme.colors.text} />
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create((theme) => ({
+  root: { flex: 1, backgroundColor: theme.colors.background },
+  content: { padding: theme.spacing.lg, gap: theme.spacing.sm },
+  centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: theme.spacing.md },
+  paneHeader: { paddingHorizontal: theme.spacing.lg, paddingTop: theme.spacing.md },
+}));
