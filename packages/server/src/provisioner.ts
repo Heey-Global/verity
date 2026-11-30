@@ -261,6 +261,7 @@ import {
   SANDBOX_REPAIR_RETRY_MAX_MS,
   SANDBOX_REPAIR_RETRY_MIN_MS,
 } from './project-relay-migration.js';
+import { probeRelayHealth } from './project-relay-health.js';
 import { automaticSandboxRepairAllowed, owesMissingContainerRepair } from './project-state.js';
 
 export interface ProjectRelayControl {
@@ -3959,7 +3960,20 @@ export class ProvisionerImpl implements Provisioner {
       inspect,
       projectId: project.id,
       projectNetwork: await this.expectedProjectNetwork(project.id, inspect),
-      relayHealthy: await this.isRelayHealthy(project, containerGenerationOf(inspect)),
+      relayHealthy: await probeRelayHealth(
+        {
+          projectRelay: this.opts.projectRelay,
+          currentProject: (id) => this.opts.store.getProject(id),
+          relayBinding: async (current, generation) =>
+            this.relayBinding(
+              current,
+              generation,
+              await this.generationEgress(current.id, generation),
+            ),
+        },
+        project,
+        containerGenerationOf(inspect),
+      ),
       considerEnvDrift: this.opts.recreateEnvDriftedSandboxes !== false,
     };
     const classification = classifyProjectContainer(input);
@@ -4162,33 +4176,6 @@ export class ProvisionerImpl implements Provisioner {
       blockers.set(projectId, this.imageUpdateDeferralReasons.get(projectId) ?? []);
     }
     return blockers;
-  }
-
-  /** Is the relay behind a sandbox of this generation still live? Reported only
-   *  when the sandbox carries a generation and the relay control can answer;
-   *  otherwise the health stays UNKNOWN (undefined), never `false`. A probe that
-   *  throws also reads unknown: a flaky Docker call must not be able to condemn a
-   *  working sandbox to a recreate. */
-  private async isRelayHealthy(
-    project: ProjectRecord,
-    containerGeneration: string | undefined,
-  ): Promise<boolean | undefined> {
-    const isHealthy = this.opts.projectRelay.isHealthy;
-    if (isHealthy === undefined || containerGeneration === undefined) return undefined;
-    try {
-      const sandbox = originalSandbox(project.id);
-      if (await isHealthy({ sandbox, containerGeneration })) return true;
-      if (this.opts.projectRelay.resume === undefined) return false;
-      const binding = await this.relayBinding(
-        project,
-        containerGeneration,
-        await this.generationEgress(project.id, containerGeneration),
-      );
-      if (!(await this.opts.projectRelay.resume(binding))) return false;
-      return await isHealthy({ sandbox, containerGeneration });
-    } catch {
-      return undefined;
-    }
   }
 
   private async projectEgressEnabled(): Promise<boolean> {
