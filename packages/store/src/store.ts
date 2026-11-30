@@ -286,15 +286,13 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
   private readonly claudeEgressIdentity: ClaudeEgressIdentityStore;
   private readonly httpMcpConnections = new HttpMcpConnectionStore(
     () => this.db,
-    (value) => this.encryptSecret(value),
-    (value) => this.decryptSecret(value),
+    () => this.cipher,
     (action) => this.egressDestinationMutation(action),
   );
   private readonly devicePushTokens = new DevicePushTokenStore(() => this.db);
   private readonly previewShares: PreviewShareStore = new PreviewShareStore(
     () => this.db,
-    (value) => this.encryptSecret(value),
-    (value) => this.decryptSecret(value),
+    () => this.cipher,
     (id) => this.getPublicPreviewShare(id),
   );
   private readonly devServerConfigs = new DevServerConfigStore(() => this.db);
@@ -533,17 +531,6 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
       approvedRenewal,
       deliver,
     );
-  }
-
-  /** Encrypt a normalized secret value for storage (null stays null). */
-  private encryptSecret(value: string | null): string | null {
-    return value === null ? null : this.cipher.encrypt(value);
-  }
-
-  /** Decrypt a stored secret value on read (null stays null; plaintext passes
-   *  through untouched for rows written before encryption was enabled). */
-  private decryptSecret(value: string | null): string | null {
-    return value === null ? null : this.cipher.decrypt(value);
   }
 
   /**
