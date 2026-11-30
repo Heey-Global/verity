@@ -341,6 +341,84 @@ describe('ProjectRelayLifecycle', () => {
     );
   });
 
+  // A health probe that ran while the Sandbox slept adopted its relay through
+  // resume, which registers the generation without issuing capabilities. Wake then
+  // refused every attempt as "already active" until a deprovision cleared it.
+  it('wakes a slept generation that a resume re-registered in the meantime', async () => {
+    const h = harness();
+    await h.lifecycle.start(binding);
+    await h.lifecycle.sleep(originalSandbox('p1'));
+    await h.lifecycle.resume(binding);
+    expect(h.lifecycle.isActive(originalSandbox('p1'), 'generation-1')).toBe(true);
+    h.calls.length = 0;
+
+    await expect(h.lifecycle.reactivate(binding)).resolves.toMatchObject({
+      signingCapability: 'sign-cap',
+      githubCapability: 'gh-cap',
+    });
+
+    // Retired as a sleep would (authority revoked, relay container kept, never
+    // closed), then woken with fresh capabilities against the same generation.
+    expect(h.calls).toEqual([
+      'signing.revoke',
+      'github.revoke',
+      'runtime.quiesce',
+      'broker.close',
+      'claude.close',
+      'broker.start',
+      'claude.start',
+      'signing.issue',
+      'github.issue',
+      'runtime.start',
+    ]);
+    expect(h.runtime.close).not.toHaveBeenCalled();
+    expect(h.startRelay).toHaveBeenLastCalledWith(
+      expect.objectContaining({ resumeExisting: true }),
+    );
+    expect(h.lifecycle.isActive(originalSandbox('p1'), 'generation-1')).toBe(true);
+  });
+
+  it('wakes a generation whose earlier sleep left handles behind', async () => {
+    const h = harness();
+    await h.lifecycle.start(binding);
+    h.runtime.quiesce.mockRejectedValueOnce(new Error('relay stop failed'));
+    await expect(h.lifecycle.sleep(originalSandbox('p1'))).rejects.toThrow(/relay sleep failed/);
+
+    await expect(h.lifecycle.reactivate(binding)).resolves.toMatchObject({
+      signingCapability: 'sign-cap',
+    });
+    expect(h.runtime.quiesce).toHaveBeenCalledTimes(2);
+    // The listeners that already closed are not closed a second time.
+    expect(h.brokerClose).toHaveBeenCalledOnce();
+    expect(h.claudeClose).toHaveBeenCalledOnce();
+  });
+
+  it('does not wake when the stale registration cannot be retired', async () => {
+    const h = harness();
+    await h.lifecycle.resume(binding);
+    h.runtime.quiesce.mockRejectedValueOnce(new Error('relay stop failed'));
+
+    await expect(h.lifecycle.reactivate(binding)).rejects.toThrow(/relay sleep failed/);
+    expect(h.signing.issue).not.toHaveBeenCalled();
+    expect(h.github.issue).not.toHaveBeenCalled();
+    // Still held, so the GC cannot collect the relay and a retry can finish it.
+    expect(h.lifecycle.heldRelays()).toEqual([
+      { projectId: 'p1', containerGeneration: 'generation-1' },
+    ]);
+  });
+
+  it('still refuses to wake over a different generation it holds', async () => {
+    const h = harness();
+    await h.lifecycle.start(binding);
+    h.calls.length = 0;
+
+    await expect(
+      h.lifecycle.reactivate({ ...binding, containerGeneration: 'generation-2' }),
+    ).rejects.toThrow('project relay already active');
+    expect(h.calls).toEqual([]);
+    expect(h.lifecycle.isActive(originalSandbox('p1'), 'generation-1')).toBe(true);
+  });
+
   it('retains failed sleep handles for retry without reclosing successful resources', async () => {
     const h = harness();
     await h.lifecycle.start(binding);
