@@ -23,6 +23,8 @@ export interface SampleEntry {
   icon?: IconName;
   meta?: string;
   inert?: boolean;
+  /** A place rather than an entry, like Drive's linked folders: no "⋯". */
+  noMenu?: boolean;
 }
 
 export interface ListState {
@@ -53,7 +55,7 @@ export function EntryList({
       {entries.map((entry) => {
         const folder = entry.folder === true;
         const inert = (entry.inert ?? false) || (picker && !folder) || (selecting && folder);
-        const more = !selecting && !picker && !inert;
+        const more = !selecting && !picker && !inert && entry.noMenu !== true;
         return (
           <View key={entry.name} style={styles.entry}>
             <View style={[styles.entryRow, swiped === entry.name ? styles.slid : null]}>
@@ -167,6 +169,33 @@ function Body({ tabs, root, segments = [], entries, list, footer }: ExplorerBody
 
 const addButton = <HeaderIconButton icon="plus" tint accessibilityLabel="Add" onPress={ignore} />;
 
+/** The sheet's header where + adds nothing: a share overview, a read-only folder. */
+export function SessionHeader({
+  addDisabled,
+  addLabel,
+}: {
+  addDisabled: boolean;
+  addLabel: string;
+}) {
+  return (
+    <FileSheetHeader
+      title="Files"
+      trailing={
+        <>
+          <HeaderIconButton
+            icon="plus"
+            tint
+            disabled={addDisabled}
+            accessibilityLabel={addLabel}
+            onPress={ignore}
+          />
+          <HeaderIconButton icon="x" accessibilityLabel="Close files" onPress={ignore} />
+        </>
+      }
+    />
+  );
+}
+
 /**
  * A library page — Settings › Shared knowledge, a project's Knowledge — laid
  * out like the Files sheet: the screen's header carries its title and the +,
@@ -236,7 +265,11 @@ export function SessionExplorer(props: ExplorerBody) {
   );
 }
 
-export function sessionTabs(active: 'code' | 'drive'): FileTab[] {
+/** The session's tabs; Network shares appears once a linked folder is readable. */
+export function sessionTabs(
+  active: 'code' | 'drive' | 'shares',
+  { shares = false }: { shares?: boolean } = {},
+): FileTab[] {
   return [
     { key: 'code', icon: 'folder', label: 'Code', active: active === 'code', onPress: ignore },
     {
@@ -246,6 +279,17 @@ export function sessionTabs(active: 'code' | 'drive'): FileTab[] {
       active: active === 'drive',
       onPress: ignore,
     },
+    ...(shares || active === 'shares'
+      ? [
+          {
+            key: 'shares',
+            icon: 'server' as const,
+            label: 'Network shares',
+            active: active === 'shares',
+            onPress: ignore,
+          },
+        ]
+      : []),
   ];
 }
 
@@ -254,6 +298,19 @@ export const SHARED_WIKI: readonly SampleEntry[] = [
   { name: 'holger-steckbrief.md', meta: '4 KB · Nov 12' },
   { name: 'holger-values-purpose.md', meta: '3 KB · Nov 12' },
   { name: 'tone-of-voice.md', meta: '6 KB · Nov 18' },
+];
+
+/** A linked network share folder, as the session sees it with write access. */
+export const SHARE_ROOT = { label: 'Network shares', icon: 'server' as const };
+export const SHARE_PRODUCTION: readonly SampleEntry[] = [
+  { name: 'Schedules', folder: true, meta: '4 items' },
+  { name: 'checklist.txt', meta: '3 KB · Nov 21' },
+  { name: 'run-of-show.md', meta: '8 KB · Nov 27' },
+];
+export const SHARE_REFERENCE: readonly SampleEntry[] = [
+  { name: 'Floor plans', folder: true, meta: '6 items' },
+  { name: 'contacts.txt', meta: '2 KB · Oct 30' },
+  { name: 'venue-guide.md', meta: '12 KB · Nov 3' },
 ];
 
 /** The menu every file row opens; a folder's lacks Open with and Edit text. */

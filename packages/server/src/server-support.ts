@@ -1151,5 +1151,6 @@ export const WS_LIVE_PATH = /^\/live$/;
  *  `request.routeOptions.url`. */
 export const BINARY_UPLOAD_ROUTES = new Set([
   '/sessions/:id/files',
+  '/projects/:id/network-shares/folders/:folderId/files',
   '/sessions/:id/meetings/transcripts/stream',
 ]);

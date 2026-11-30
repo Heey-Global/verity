@@ -185,7 +185,7 @@ function addressable(parent: string, name: string): boolean {
 }
 
 /** The reply for an adapter failure: a stable code and a message without NAS internals. */
-function sendNetworkShareError(reply: FastifyReply, error: unknown) {
+export function sendNetworkShareError(reply: FastifyReply, error: unknown) {
   if (error instanceof NetworkShareError) {
     const status =
       error.code === 'not_found' || error.code === 'share_not_found'
@@ -228,7 +228,7 @@ export interface NetworkShareRouteContext {
 
 /** Runs `work` with a connection's decrypted target and erases the password afterwards. */
 export async function withNetworkShareTarget<T>(
-  ctx: Pick<NetworkShareRouteContext, 'store' | 'isSealed'>,
+  ctx: { store: Pick<EventStore, 'networkShares'>; isSealed?: (() => boolean) | undefined },
   connectionId: string,
   work: (target: SmbTarget, targetRevision: string) => Promise<T>,
 ): Promise<T | undefined> {
