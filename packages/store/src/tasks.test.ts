@@ -45,6 +45,27 @@ function tasks(): TaskStore {
 }
 
 describe('TaskStore', () => {
+  it('orders tasks with equal sort and creation time by id', async () => {
+    // The live observer hashes this order; a tie left to the query plan would
+    // change the digest without any task changing and re-push the list.
+    const ids = [
+      '00000000-0000-4000-8000-0000000000c3',
+      '00000000-0000-4000-8000-0000000000a1',
+      '00000000-0000-4000-8000-0000000000b2',
+    ];
+    for (const id of ids)
+      await tasks().upsert({ id, ownerUserId: ADMIN, origin: 'user', title: id });
+    await ctx.db
+      .updateTable('tasks')
+      .set({ sort: 0, created_at: new Date('2026-01-01T00:00:00Z').toISOString() })
+      .execute();
+    const sorted = [...ids].sort();
+    expect((await tasks().list({ ownerUserId: ADMIN })).map((task) => task.id)).toEqual(sorted);
+    expect((await tasks().listRevisions({ ownerUserId: ADMIN })).map((task) => task.id)).toEqual(
+      sorted,
+    );
+  });
+
   it('announces every committed write, once, and nothing that failed', async () => {
     const tasks = new TaskStore(ctx.db);
     const changed: number[] = [];

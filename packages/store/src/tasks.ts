@@ -192,7 +192,7 @@ export class TaskStore {
           eb('completed_at', 'is', null),
         ]),
       );
-    return query.orderBy('sort', 'asc').orderBy('created_at', 'asc');
+    return query.orderBy('sort', 'asc').orderBy('created_at', 'asc').orderBy('id', 'asc');
   }
 
   async list(filter: TaskListFilter): Promise<TaskRecord[]> {
