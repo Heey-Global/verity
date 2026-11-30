@@ -60,6 +60,14 @@ import {
   type BuildStorage,
   type BuildStorageLease,
 } from './build-storage.js';
+import {
+  buildOutputTail,
+  buildTimeoutMs,
+  describeBuildTimeout,
+  keepFirst,
+  keepLast,
+  STACK_FRAME,
+} from './build-failure-summary.js';
 import type { BuildDiagnosticStore } from './build-diagnostics.js';
 import type { DerivedImageReferences } from './derived-image-references.js';
 import { createSignedEmptyCommit, createSignedMergeCommit } from './signed-bootstrap.js';
@@ -785,8 +793,12 @@ export const defaultDevcontainerBuildSpawner: DevcontainerBuildSpawner = async (
     });
     return built;
   } catch (cause) {
+    // A stalled step's tail is progress noise; name the limit and step instead.
+    const timeoutMs = buildTimeoutMs(cause);
     throw new Error(
-      `Devcontainer ${phase} failed: ${buildFailureMessage(cause)}` +
+      (timeoutMs === undefined
+        ? `Devcontainer ${phase} failed: ${buildFailureMessage(cause)}`
+        : `Devcontainer ${describeBuildTimeout(phase, cause, timeoutMs)}`) +
         (storageLease?.retainArtifacts
           ? '. The builder has not confirmed that this attempt ended, so it keeps its files and its estimated space until it does; other builds continue and the reservation is released automatically.'
           : ''),
@@ -1657,7 +1669,6 @@ const COMMAND_OUTPUT_TAIL_LINES = 12;
 const COMMAND_OUTPUT_MAX_CHARS = 1000;
 const COMMAND_OUTPUT_CAUSE_LINES = 3;
 const COMMAND_OUTPUT_CAUSE_CHARS = 500;
-const STACK_FRAME = /^\s+at\s.+(?:\(.*\)|:\d+:\d+)$/;
 const BUILD_FAILURE_LINE = /^(?:#\d+ )?ERROR\b|failed to solve|did not complete successfully/;
 
 /** Actionable hint for common devcontainer failures under Verity's sandbox
@@ -1736,23 +1747,6 @@ async function serverCanReachSupervisor(runtimePath: string): Promise<void> {
   );
 }
 
-// Callers redact credentials by exact value after formatting. A cut inside a
-// token would leave a fragment that redaction no longer matches, so output is
-// cut only at whitespace and the token the limit falls in is dropped whole.
-function keepLast(text: string, max: number): string {
-  if (text.length <= max) return text;
-  const window = text.slice(-max);
-  const boundary = window.search(/\s/);
-  return boundary === -1 ? '' : window.slice(boundary + 1);
-}
-
-function keepFirst(text: string, max: number): string {
-  if (text.length <= max) return text;
-  const window = text.slice(0, max + 1);
-  const boundary = window.search(/\s\S*$/);
-  return boundary === -1 ? '' : `${window.slice(0, boundary)} …`;
-}
-
 function commandFailureMessage(error: unknown): string {
   const stdout = (error as { stdout?: unknown } | null)?.stdout;
   const stderr = (error as { stderr?: unknown } | null)?.stderr;
@@ -1782,38 +1776,6 @@ function commandFailureMessage(error: unknown): string {
   const body = causes.length > 0 ? `${causes.join('\n')}\n…\n${tail}` : tail;
   const hint = devcontainerFailureHint(raw);
   return hint !== undefined ? `${hint}\n\n${body}` : body;
-}
-
-/** Lines a failed build keeps for diagnostics; the surfaced message keeps far fewer. */
-const BUILD_LOG_TAIL_LINES = 100;
-const BUILD_LOG_TAIL_CHARS = 16_000;
-
-/**
- * The end of a failed build's own output, for diagnostics rather than the one-line
- * project status. The provisioning error keeps a dozen lines, which a long pip or
- * ansible-galaxy failure overflows with its own traceback before the cause is
- * reached; this keeps the last {@link BUILD_LOG_TAIL_LINES}. Spawner wrappers hold
- * the command output on their `cause`, so the chain is followed to it.
- */
-export function buildOutputTail(error: unknown): string | undefined {
-  let current: unknown = error;
-  for (let depth = 0; depth < 5 && current !== undefined && current !== null; depth++) {
-    const output = [
-      (current as { stdout?: unknown }).stdout,
-      (current as { stderr?: unknown }).stderr,
-    ]
-      .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
-      .join('\n');
-    if (output.length > 0) {
-      const lines = output
-        .split('\n')
-        .map((line) => line.trimEnd())
-        .filter((line) => line.trim().length > 0 && !STACK_FRAME.test(line));
-      return keepLast(lines.slice(-BUILD_LOG_TAIL_LINES).join('\n'), BUILD_LOG_TAIL_CHARS);
-    }
-    current = (current as { cause?: unknown }).cause;
-  }
-  return undefined;
 }
 
 /** Failure message for a devcontainer build (ADR 0003 R3.1). Prefers the
