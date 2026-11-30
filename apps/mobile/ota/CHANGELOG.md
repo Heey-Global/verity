@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.97.6](https://github.com/Heey-Global/verity/compare/mobile-v1.97.5...mobile-v1.97.6) (2026-11-30)
+
+
+### Features
+
+* **network-shares:** browse and change network share folders in the session file explorer ([#3118](https://github.com/Heey-Global/verity/issues/3118)) ([af27d69](https://github.com/Heey-Global/verity/commit/af27d694cc13fab81476059c8876dfb9b03c9fb1))
+
+
+### Bug Fixes
+
+* **deps:** update agent clis ([#3102](https://github.com/Heey-Global/verity/issues/3102)) ([782f628](https://github.com/Heey-Global/verity/commit/782f62818261e28406fd4f7bc4705c20b34d6ea4))
+
+
+### Performance Improvements
+
+* **server:** announce task writes from the store and observe a digest; trim Matrix bindings ([#3110](https://github.com/Heey-Global/verity/issues/3110)) ([4b4fcde](https://github.com/Heey-Global/verity/commit/4b4fcdefb30a11876f17fe20398e3ae11f12831a))
+
 ## [1.97.5](https://github.com/Heey-Global/verity/compare/mobile-v1.97.4...mobile-v1.97.5) (2026-11-29)
 
 
