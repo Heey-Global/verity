@@ -122,9 +122,14 @@ export function NetworkSharesPane({
     }
   }, [folder, folderId]);
 
+  // Leaving a folder ends selecting; a reload after a partial failure keeps
+  // what is left selected, so a retry acts only on it, as in Code.
   useEffect(() => {
     setSelecting(false);
     setSelected([]);
+  }, [folderId, path]);
+
+  useEffect(() => {
     if (!folderId) {
       setEntries([]);
       setError(null);
@@ -137,7 +142,11 @@ export function NetworkSharesPane({
       .listFolderEntries(projectId, folderId, path)
       .then(
         (listing) => {
-          if (live) setEntries(listing.entries);
+          if (!live) return;
+          setEntries(listing.entries);
+          setSelected((current) =>
+            current.filter((item) => listing.entries.some((entry) => entry.path === item)),
+          );
         },
         (caught: unknown) => {
           if (!live) return;
