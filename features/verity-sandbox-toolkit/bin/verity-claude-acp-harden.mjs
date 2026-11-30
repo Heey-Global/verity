@@ -358,7 +358,7 @@ async function hardenPlugins(packageDir) {
       exec: unexpected,
       cliPath: unexpected,
       query: unexpected,
-      signal: new AbortController().signal,
+      signal: new globalThis.AbortController().signal,
       env: {},
       cwd: packageDir,
       logError: unexpected,
