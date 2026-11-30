@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.8.2](https://github.com/Heey-Global/verity/compare/website-v2.8.1...website-v2.8.2) (2026-11-30)
+
+
+### Bug Fixes
+
+* **website:** switch analytics to Umami ([#3105](https://github.com/Heey-Global/verity/issues/3105)) ([2b489a6](https://github.com/Heey-Global/verity/commit/2b489a60d80911842fea9cc48e1f36d95a5e88bc))
+
 ## [2.8.1](https://github.com/Heey-Global/verity/compare/website-v2.8.0...website-v2.8.1) (2026-11-05)
 
 
