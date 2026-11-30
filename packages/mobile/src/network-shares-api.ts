@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import type { TransportRequestInit } from './api.js';
+import { networkShareFilesClient } from './network-share-files-api.js';
 
 // Network shares (SMB) connected centrally and the folders projects may use.
 // `VerityClient` carries these calls as `networkShares`
@@ -86,9 +87,13 @@ const connection = (id: string) => `/network-shares/${encodeURIComponent(id)}`;
 const folders = (projectId: string) =>
   `/projects/${encodeURIComponent(projectId)}/network-shares/folders`;
 
-/** The network share calls, bound to the client's `request`. */
-export function networkSharesClient(request: Request) {
+/**
+ * The network share calls, bound to the client's `request`; `upload` and
+ * `baseUrl` serve the folder files (network-share-files-api.ts).
+ */
+export function networkSharesClient(request: Request, upload: Request, baseUrl: () => string) {
   return {
+    ...networkShareFilesClient(request, upload, baseUrl),
     /** Connected shares; administrators only. Passwords are never returned. */
     listConnections: async (): Promise<NetworkShareConnection[]> => {
       const res = await request('/network-shares', { method: 'GET' });

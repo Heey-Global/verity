@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import { AccessibilityInfo } from 'react-native';
+import { AccessibilityInfo, Platform } from 'react-native';
 
 import { ExplorerRow } from './ExplorerRow';
 import { FolderPicker, type PickerEntry } from './FolderPicker';
@@ -47,6 +47,21 @@ describe('the explorer menu', () => {
 });
 
 describe('an explorer row', () => {
+  // Platform and the screen reader are replaced per test; later rows must see the defaults.
+  afterEach(() => jest.restoreAllMocks());
+
+  it('uses the single inline menu button when web reports a screen reader', async () => {
+    jest.replaceProperty(Platform, 'OS', 'web');
+    jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled').mockResolvedValue(true);
+    const menu = jest.fn();
+    render(<ExplorerRow name="notes.md" icon="file-text" onPress={noop} onMenu={menu} />);
+    await act(async () => {});
+
+    fireEvent.press(screen.getByRole('button', { name: 'Actions for notes.md' }));
+    expect(menu).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Actions for notes.md')).toBeNull();
+  });
+
   it('ends in "⋯" for its menu and offers More and Delete on the swipe', async () => {
     const menu = jest.fn();
     const remove = jest.fn();

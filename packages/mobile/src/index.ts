@@ -648,6 +648,12 @@ export {
   type NetworkShareTestResult,
   type ProjectNetworkShareFolder,
 } from './network-shares-api.js';
+export {
+  NETWORK_SHARE_MAX_FILE_BYTES,
+  type NetworkShareEntry,
+  type NetworkShareListing,
+  type NetworkShareText,
+} from './network-share-files-api.js';
 export { signingKeyGenerateSchema, type SigningKeyGenerateResult } from './api.js';
 export {
   driveFileSchema,

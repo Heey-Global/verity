@@ -1,15 +1,8 @@
 // The agent tool for network share folders granted to a project. Every call is
 // checked against the project's current grant, so a revoked or downgraded
 // folder stops working for running sessions with their next call.
+import type { EventStore, ProjectNetworkShareFolderRecord } from '@verity/store';
 import {
-  InvalidNetworkSharePathError,
-  networkSharePathWithin,
-  normalizeNetworkSharePath,
-  type EventStore,
-  type ProjectNetworkShareFolderRecord,
-} from '@verity/store';
-import {
-  networkShareIsMutation,
   networkShareNeedsApproval,
   networkShareRequestSchema,
   type NetworkShareRequest,
@@ -23,7 +16,14 @@ import {
   type NetworkShareActor,
   type NetworkShareLevelOf,
 } from './network-share-access.js';
-import { withNetworkShareTarget } from './network-share-routes.js';
+
+export { SIGN_IN_PAUSE_MS } from './network-share-operations.js';
+import {
+  createNetworkShareOperations,
+  NetworkShareRefusal,
+  networkShareRelativeTo,
+  type ResolvedNetworkShareItem,
+} from './network-share-operations.js';
 import {
   NetworkShareError,
   SmbClient,
@@ -106,29 +106,15 @@ type NetworkShareLogAction = 'create' | 'update' | 'create_folder' | 'rename' | 
 
 type Input = { projectId: string; sessionId: string; turnId: string; request: unknown };
 
-interface Resolved {
-  request: NetworkShareRequest;
-  folder?: ProjectNetworkShareFolderRecord;
-  /** The path on the share: the granted folder joined with the request's path. */
-  sharePath?: string;
-  /** Where a rename or move puts the item, and the grant that covers it. */
-  destination?: { folder: ProjectNetworkShareFolderRecord; sharePath: string };
-}
+type Resolved = { request: NetworkShareRequest } & Partial<ResolvedNetworkShareItem>;
 
-function relativePath(path: string): string {
-  try {
-    return normalizeNetworkSharePath(path);
-  } catch (error) {
-    if (error instanceof InvalidNetworkSharePathError)
-      throw new ControlPlaneSessionToolError(error.message);
-    throw error;
-  }
+/** The tool's errors for a refusal: an unusable request, or a matter of access. */
+function toolError(error: unknown): unknown {
+  if (!(error instanceof NetworkShareRefusal)) return error;
+  return error.code === 'invalid'
+    ? new ControlPlaneSessionToolError(error.message)
+    : new ControlPlaneSessionAuthorityError(error.message);
 }
-
-const READ_ONLY =
-  'You may only read this folder. A project administrator can give you Read & write in the folder settings.';
-const NOT_AVAILABLE =
-  'This folder is not available to you (anymore). Call folders for the current list.';
 
 function decode(request: { content: string; encoding?: 'utf8' | 'base64' | undefined }): Buffer {
   if (request.encoding !== 'base64') return Buffer.from(request.content, 'utf8');
@@ -146,9 +132,6 @@ function text(content: Buffer): string | undefined {
     return undefined;
   }
 }
-
-/** How long agents leave saved sign-in details alone after the NAS refused them. */
-export const SIGN_IN_PAUSE_MS = 5 * 60_000;
 
 export function createNetworkShareTool(deps: {
   store: Pick<EventStore, 'getSession' | 'getProject' | 'networkShares'>;
@@ -181,6 +164,7 @@ export function createNetworkShareTool(deps: {
     (await deps.actor?.(input)) ?? { kind: 'operator' };
   const levelsFor = async (input: Input): Promise<NetworkShareLevelOf> =>
     networkShareLevels(deps.store, input.projectId, await actorOf(input));
+  const operations = createNetworkShareOperations(deps);
 
   const resolve = async (input: Input): Promise<Resolved> => {
     const parsed = networkShareRequestSchema.safeParse(input.request);
@@ -190,27 +174,13 @@ export function createNetworkShareTool(deps: {
     if (session?.projectId !== input.projectId)
       throw new ControlPlaneSessionAuthorityError('session project changed');
     if (request.action === 'folders') return { request };
-    const folder = await deps.store.networkShares.projectFolder(input.projectId, request.folderId);
-    if (!folder || folder.stale)
-      throw new ControlPlaneSessionAuthorityError(
-        'This folder is not shared with the project (anymore). Call folders for the current list.',
-      );
-    const levelOf = await levelsFor(input);
-    if (!networkShareLevelAllows(levelOf(folder), 'read'))
-      throw new ControlPlaneSessionAuthorityError(NOT_AVAILABLE);
-    const relative = relativePath(request.path ?? '');
-    const sharePath = [folder.path, relative].filter(Boolean).join('/');
-    // Normalization already refuses `..`; this keeps the boundary explicit.
-    if (!networkSharePathWithin(folder.path, sharePath))
-      throw new ControlPlaneSessionAuthorityError('The path leaves the shared folder.');
-    if ((request.action === 'read' || networkShareIsMutation(request)) && relative === '')
-      throw new ControlPlaneSessionToolError(
-        request.action === 'create_folder' || ('kind' in request && request.kind === 'folder')
-          ? 'Name a folder inside the granted folder; the granted folder itself cannot be changed.'
-          : 'Name a file inside the folder.',
-      );
-    if (networkShareIsMutation(request) && !networkShareLevelAllows(levelOf(folder), 'write'))
-      throw new ControlPlaneSessionAuthorityError(READ_ONLY);
+    let item: ResolvedNetworkShareItem;
+    try {
+      item = await operations.resolve(input.projectId, () => levelsFor(input), request);
+    } catch (error) {
+      throw toolError(error);
+    }
+    // Agents delete only what they read last; a folder has no version.
     if (
       request.action === 'delete' &&
       (request.kind === 'file') !== (request.expectedVersion !== undefined)
@@ -220,96 +190,7 @@ export function createNetworkShareTool(deps: {
           ? 'Deleting a file needs expectedVersion from your latest read of it.'
           : 'A folder has no version; leave out expectedVersion.',
       );
-    let destination: Resolved['destination'];
-    if (request.action === 'rename') {
-      if (request.newName.includes('/') || request.newName.includes('\\'))
-        throw new ControlPlaneSessionToolError(
-          'newName is a name only; use move to change folders.',
-        );
-      const name = relativePath(request.newName);
-      if (name === '') throw new ControlPlaneSessionToolError('newName names the item.');
-      const parent = sharePath.split('/').slice(0, -1);
-      destination = { folder, sharePath: [...parent, name].join('/') };
-      // A change of letter case is a rename; the very same name is not.
-      if (destination.sharePath === sharePath)
-        throw new ControlPlaneSessionToolError('The item already has this name.');
-    } else if (request.action === 'move') {
-      const target =
-        request.toFolderId === undefined || request.toFolderId === folder.id
-          ? folder
-          : await deps.store.networkShares.projectFolder(input.projectId, request.toFolderId);
-      if (!target || target.stale)
-        throw new ControlPlaneSessionAuthorityError(
-          'The destination folder is not shared with the project (anymore). Call folders for the current list.',
-        );
-      if (!networkShareLevelAllows(levelOf(target), 'read'))
-        throw new ControlPlaneSessionAuthorityError(NOT_AVAILABLE);
-      if (!networkShareLevelAllows(levelOf(target), 'write'))
-        throw new ControlPlaneSessionAuthorityError(READ_ONLY);
-      // A move is one rename on the server; it cannot cross to another share.
-      if (target.connectionId !== folder.connectionId)
-        throw new ControlPlaneSessionToolError(
-          'Files can only be moved between folders on the same network share.',
-        );
-      const to = relativePath(request.toPath);
-      if (to === '')
-        throw new ControlPlaneSessionToolError('toPath names the new place of the item.');
-      destination = { folder: target, sharePath: [target.path, to].filter(Boolean).join('/') };
-      if (!networkSharePathWithin(target.path, destination.sharePath))
-        throw new ControlPlaneSessionAuthorityError('The destination leaves the shared folder.');
-      if (networkSharePathWithin(sharePath, destination.sharePath))
-        throw new ControlPlaneSessionToolError(
-          sharePath.toLowerCase() === destination.sharePath.toLowerCase()
-            ? 'The item is already there.'
-            : 'A folder cannot be moved into itself.',
-        );
-    }
-    if (networkShareIsMutation(request)) {
-      // Grants are paths. Changing a folder that is or holds one would leave a
-      // project without its folder or, worse, point the grant at other files;
-      // creating one where a granted folder is missing would fill another
-      // project's grant with files this agent chose.
-      const granted = await deps.store.networkShares.grantedPaths(folder.connectionId);
-      const touched = [sharePath, ...(destination ? [destination.sharePath] : [])];
-      if (granted.some((path) => touched.some((item) => networkSharePathWithin(item, path))))
-        throw new ControlPlaneSessionAuthorityError(
-          'This path is, or contains, a folder shared with a project, so it cannot be created, renamed, moved or deleted here.',
-        );
-    }
-    return { request, folder, sharePath, ...(destination === undefined ? {} : { destination }) };
-  };
-
-  // A NAS counts failed sign-ins and may block the server's address after a
-  // few. Once the saved details are refused, agents stop retrying them for a
-  // while; new details from an administrator form a new key at once.
-  const refusedSignIns = new Map<string, number>();
-  const signInKey = (connectionId: string, target: SmbTarget) =>
-    createHash('sha256')
-      .update(connectionId)
-      .update('\0')
-      .update(`${target.host}:${target.port ?? ''}/${target.share}`)
-      .update('\0')
-      .update(target.username)
-      .update('\0')
-      .update(target.password)
-      .digest('hex');
-  const signIn = async <T>(
-    connectionId: string,
-    target: SmbTarget,
-    work: (target: SmbTarget) => Promise<T>,
-  ): Promise<T> => {
-    const key = signInKey(connectionId, target);
-    const refusedAt = refusedSignIns.get(key);
-    if (refusedAt !== undefined && Date.now() - refusedAt < SIGN_IN_PAUSE_MS)
-      throw new NetworkShareError('sign_in_failed');
-    refusedSignIns.delete(key);
-    try {
-      return await work(target);
-    } catch (error) {
-      if (error instanceof NetworkShareError && error.code === 'sign_in_failed')
-        refusedSignIns.set(key, Date.now());
-      throw error;
-    }
+    return { request, ...item };
   };
 
   const run = async <T>(
@@ -321,37 +202,10 @@ export function createNetworkShareTool(deps: {
     others: readonly ProjectNetworkShareFolderRecord[] = [],
   ): Promise<T> => {
     try {
-      const result = await withNetworkShareTarget(deps, folder.connectionId, async (target) => {
-        // The grant was made for one server and share; never follow a changed target.
-        const current = await deps.store.networkShares.projectFolder(folder.projectId, folder.id);
-        // The grant must still be the one this call was authorized against; a
-        // downgrade between authorization and this point must stop a write.
-        if (!current || current.stale || current.revision !== folder.revision) return undefined;
-        const currentOthers: ProjectNetworkShareFolderRecord[] = [];
-        for (const other of others) {
-          const now = await deps.store.networkShares.projectFolder(other.projectId, other.id);
-          if (!now || now.stale || now.revision !== other.revision) return undefined;
-          currentOthers.push(now);
-        }
-        // The person's own standing is read again: losing Edit, management or
-        // the account itself ends their access without touching the folder.
-        const levelOf = await levelsFor(input);
-        if (
-          ![current, ...currentOthers].every((grant) =>
-            networkShareLevelAllows(levelOf(grant), need),
-          )
-        )
-          return undefined;
-        return { value: await signIn(folder.connectionId, target, work) };
-      });
-      if (result === undefined)
-        throw new ControlPlaneSessionAuthorityError(
-          'This folder is no longer available to you, or your access to it changed.',
-        );
-      return result.value;
+      return await operations.run(() => levelsFor(input), need, folder, work, others);
     } catch (error) {
       if (error instanceof NetworkShareError) throw new ControlPlaneSessionToolError(error.message);
-      throw error;
+      throw toolError(error);
     }
   };
 
@@ -449,8 +303,7 @@ export function createNetworkShareTool(deps: {
             'Folder access changed since the approval. Ask again.',
           );
       }
-      const relative = (path: string, within = folder) =>
-        path.slice(within.path.length).replace(/^\//, '');
+      const relative = (path: string, within = folder) => networkShareRelativeTo(within, path);
       const actor = await actorOf(input);
       const logChange = (action: NetworkShareLogAction, bytes = 0, failed = false) =>
         deps.logWrite?.({

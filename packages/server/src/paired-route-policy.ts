@@ -436,6 +436,44 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
     routeScopeKey('GET', '/projects/:id/network-shares/folders'),
     { kind: 'project', parameter: 'id', permission: 'read' },
   ],
+  // The files in those folders, for the people working with agents there; the
+  // handlers apply each person's own level in the folder (none, read, write).
+  [
+    routeScopeKey('GET', '/projects/:id/network-shares/folders/:folderId/entries'),
+    { kind: 'project', parameter: 'id', permission: 'execute' },
+  ],
+  [
+    routeScopeKey('GET', '/projects/:id/network-shares/folders/:folderId/content'),
+    { kind: 'project', parameter: 'id', permission: 'execute' },
+  ],
+  [
+    routeScopeKey('GET', '/projects/:id/network-shares/folders/:folderId/download'),
+    { kind: 'project', parameter: 'id', permission: 'execute' },
+  ],
+  [
+    routeScopeKey('PUT', '/projects/:id/network-shares/folders/:folderId/content'),
+    { kind: 'project', parameter: 'id', permission: 'execute' },
+  ],
+  [
+    routeScopeKey('POST', '/projects/:id/network-shares/folders/:folderId/files'),
+    { kind: 'project', parameter: 'id', permission: 'execute' },
+  ],
+  [
+    routeScopeKey('POST', '/projects/:id/network-shares/folders/:folderId/directories'),
+    { kind: 'project', parameter: 'id', permission: 'execute' },
+  ],
+  [
+    routeScopeKey('POST', '/projects/:id/network-shares/folders/:folderId/rename'),
+    { kind: 'project', parameter: 'id', permission: 'execute' },
+  ],
+  [
+    routeScopeKey('POST', '/projects/:id/network-shares/folders/:folderId/move'),
+    { kind: 'project', parameter: 'id', permission: 'execute' },
+  ],
+  [
+    routeScopeKey('POST', '/projects/:id/network-shares/folders/:folderId/delete'),
+    { kind: 'project', parameter: 'id', permission: 'execute' },
+  ],
   // Which Doppler configs a project reads from (ADR 0031); members see them next
   // to their own tokens. Changing them stays with administrators, see below.
   [

@@ -2553,12 +2553,14 @@ export type LiveMeetingInsight = z.infer<typeof liveMeetingInsightSchema>;
 export class VerityClient {
   readonly secretApprovals: ReturnType<typeof createSecretApprovalsClient>;
   private readonly send = (path: string, init: TransportRequestInit) => this.request(path, init);
+  private readonly uploadSend = (path: string, init: TransportRequestInit) =>
+    this.request(path, init, this.uploadFetchImpl);
   readonly sessionCollaboration = createSessionCollaborationClient(this.send);
   // Team and personal connection calls (people-api.ts); set before the fields below.
   readonly people = peopleClient((path, init) => this.request(path, init));
   readonly projectQA = projectQAClient((path, init) => this.request(path, init));
   readonly doppler = dopplerClient((path, init) => this.request(path, init));
-  readonly networkShares = networkSharesClient(this.send);
+  readonly networkShares = networkSharesClient(this.send, this.uploadSend, () => this.baseUrl);
   readonly getHostResources = hostResourcesClient((path, init) => this.request(path, init));
   readonly monitoring = serverMonitoringClient((path, init) => this.request(path, init));
   readonly listDopplerConnections = this.doppler.listConnections;
@@ -2588,10 +2590,7 @@ export class VerityClient {
   private readonly workspaces = sessionWorkspaceClient((path, init) => this.request(path, init));
   readonly moveSession = this.workspaces.moveSession;
   readonly restoreSessionCodeWorkspace = this.workspaces.restoreSessionCodeWorkspace;
-  private readonly knowledgeFiles = knowledgeFilesClient(
-    (path, init) => this.request(path, init),
-    (path, init) => this.request(path, init, this.uploadFetchImpl),
-  );
+  private readonly knowledgeFiles = knowledgeFilesClient(this.send, this.uploadSend);
   readonly deleteKnowledgeFile = this.knowledgeFiles.deleteKnowledgeFile;
   readonly renameKnowledgeFile = this.knowledgeFiles.renameKnowledgeFile;
   readonly moveKnowledgeFile = this.knowledgeFiles.moveKnowledgeFile;

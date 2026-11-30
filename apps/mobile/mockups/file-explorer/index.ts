@@ -6,6 +6,11 @@ import RowMenuMockup from './row-menu';
 import SelectionMockup from './selection';
 import SessionCodeMockup from './session-code';
 import SessionDriveMockup from './session-drive';
+import SharesAddMenuMockup from './shares-add-menu';
+import SharesDeleteMockup from './shares-delete';
+import SharesOverviewMockup from './shares-overview';
+import SharesReadOnlyMenuMockup from './shares-read-only-menu';
+import SharesRowMenuMockup from './shares-row-menu';
 import SharedListMockup from './shared-list';
 import SwipeMockup from './swipe';
 
@@ -27,5 +32,10 @@ export const fileExplorerSpec: MockupSpec = {
     'move-confirm': { title: 'Shared knowledge', Component: MoveConfirmMockup },
     'session-code': { title: 'Session', Component: SessionCodeMockup },
     'session-drive': { title: 'Session', Component: SessionDriveMockup },
+    'shares-overview': { title: 'Session', Component: SharesOverviewMockup },
+    'shares-add-menu': { title: 'Session', Component: SharesAddMenuMockup },
+    'shares-row-menu': { title: 'Session', Component: SharesRowMenuMockup },
+    'shares-read-only-menu': { title: 'Session', Component: SharesReadOnlyMenuMockup },
+    'shares-delete': { title: 'Session', Component: SharesDeleteMockup },
   },
 };

@@ -53,7 +53,6 @@ import {
   parentPath,
   renameProblem,
 } from '../../../lib/sessionFileUi';
-import { MarkdownLine, MarkdownTable } from '../../chat/MarkdownText';
 import { DragSource } from '../../DragSource';
 import { DropZone } from '../../DropZone';
 import { Icon, type IconName } from '../../Icon';
@@ -62,7 +61,6 @@ import { WikiDetails } from '../../WikiDetails';
 import { CodeWorkspaceNotice } from '../CodeWorkspaceNotice';
 import { FileActionMenu, type FileAction } from '../FileActionMenu';
 import { FileBreadcrumb } from '../FileBreadcrumb';
-import { FileContentPreview } from '../FileContentPreview';
 import { FileNameDialog } from '../FileNameDialog';
 import { FileRootTabs } from '../FileRootTabs';
 import { FileSheetHeader, HeaderIconButton, HeaderTextButton } from '../FileSheetHeader';
@@ -70,8 +68,11 @@ import { FileTextEditor } from '../FileTextEditor';
 import { ResizableSheetPanel } from '../ResizableSheet';
 import { useCodeWorkspaceAvailability } from '../useCodeWorkspaceAvailability';
 import { KNOWLEDGE_ICON } from '../knowledgeIcon';
+import { SessionFilePreview } from './SessionFilePreview';
 import { useFileExport } from './useFileExport';
 import { sessionFilesStyles as styles } from './sessionFilesStyles';
+import { NetworkSharesPane } from './NetworkSharesPane';
+import { useNetworkShareFolders } from './useNetworkShareFolders';
 import { isDriveOverviewEntry, useSessionDrive } from './useSessionDrive';
 import { SelectionBar } from '../explorer/ExplorerBar';
 import { ExplorerRow } from '../explorer/ExplorerRow';
@@ -154,6 +155,7 @@ export function SessionFilesSheet({
   const [selected, setSelected] = useState<string[]>([]);
   const [dropActive, setDropActive] = useState(false);
   const [driveActive, setDriveActive] = useState(false);
+  const [sharesActive, setSharesActive] = useState(false);
   // The file whose action menu is open, and the one being renamed. Both are drawn
   // over the sheet (see FileActionMenu), so they live here rather than in a row.
   const [menuFor, setMenuFor] = useState<{ path: string; inPreview: boolean } | null>(null);
@@ -168,6 +170,14 @@ export function SessionFilesSheet({
   const [driveRenaming, setDriveRenaming] = useState<DriveFile | null>(null);
   const [driveMoving, setDriveMoving] = useState<readonly DriveFile[] | null>(null);
   const reload = useCallback(() => setReloadKey((key) => key + 1), []);
+  // Listed on opening and when the tab finds its access changed, not on every file change.
+  const [shareReload, setShareReload] = useState(0);
+  const [sharesBusy, setSharesBusy] = useState(false);
+  const shareFolders = useNetworkShareFolders(client, projectId, shareReload);
+  // The last folder taken away (or out of reach) leaves the tab; Code shows again.
+  useEffect(() => {
+    if (sharesActive && shareFolders.length === 0) setSharesActive(false);
+  }, [shareFolders.length, sharesActive]);
   const drive = useSessionDrive({
     client,
     projectId,
@@ -763,6 +773,41 @@ export function SessionFilesSheet({
     setError(null);
   };
 
+  const rootTabs = (
+    <FileRootTabs
+      codeIcon={FILE_ROOT_ICON.worktree}
+      codeActive={!driveActive && !sharesActive && root === 'worktree'}
+      codeDisabled={documentSession || (!codeAvailable && !codeMissing)}
+      driveActive={driveActive && !sharesActive}
+      sharesActive={sharesActive}
+      shares={shareFolders.length > 0}
+      drive={Boolean(projectId)}
+      disabled={mutating || sharesBusy}
+      onCode={() => {
+        setSharesActive(false);
+        navigateRoot('worktree');
+      }}
+      onDrive={() => {
+        setSharesActive(false);
+        previewRequest.current += 1;
+        endSelection();
+        setDriveActive(true);
+        setLoading(true);
+        setPreview(null);
+        setError(null);
+        // Drive may still count as active behind Network shares; list it anew either way.
+        reload();
+      }}
+      onShares={() => {
+        previewRequest.current += 1;
+        endSelection();
+        // Drive is left like any tab, so coming back to it lists it again.
+        setDriveActive(false);
+        setSharesActive(true);
+      }}
+    />
+  );
+
   return (
     <Modal visible animationType="slide" transparent onRequestClose={onClose}>
       <GestureHandlerRootView style={styles.flex}>
@@ -770,577 +815,572 @@ export function SessionFilesSheet({
           <View />
         </Pressable>
         <ResizableSheetPanel>
-          {!preview ? (
-            selecting ? (
-              <FileSheetHeader
-                leading={
-                  <HeaderTextButton
-                    label={allSelected ? 'Select None' : 'Select All'}
-                    disabled={mutating}
-                    onPress={() => {
-                      modifierClick.current = { anchor: null, range: [] };
-                      setSelected(allSelected ? [] : selectableEntries.map((entry) => entry.path));
-                    }}
-                  />
-                }
-                title={selected.length > 0 ? selectionSummary(selected.length) : 'Select files'}
-                trailing={
-                  // Text, not a glyph: the old toggle turned into an X beside the X
-                  // that closes the sheet, and nobody could tell which ended what.
-                  <HeaderTextButton
-                    label="Done"
-                    emphasis="strong"
-                    disabled={mutating}
-                    accessibilityLabel="Done selecting files"
-                    onPress={endSelection}
-                  />
-                }
-              />
-            ) : (
-              <FileSheetHeader
-                title="Files"
-                trailing={
-                  <>
-                    {/* One way in to adding, as in every file app's toolbar. Selecting
-                      is not up here: a long press on a row starts it, as does
-                      "Select" in the row's menu, so the bar stays two glyphs. */}
-                    <HeaderIconButton
-                      icon="plus"
-                      tint
-                      busy={uploading}
-                      disabled={
-                        mutating ||
-                        root === 'drafts' ||
-                        error !== null ||
-                        (driveActive && (drive.unconfigured || !drive.canWrite || !drive.parentId))
-                      }
-                      accessibilityLabel={
-                        driveActive && !drive.canWrite
-                          ? 'Google Drive is read-only'
-                          : 'New or upload files'
-                      }
-                      onPress={() => setAdding(true)}
-                    />
-                    <HeaderIconButton icon="x" accessibilityLabel="Close files" onPress={onClose} />
-                  </>
-                }
-              />
-            )
-          ) : null}
-          {!preview ? (
-            <FileRootTabs
-              codeIcon={FILE_ROOT_ICON.worktree}
-              codeActive={!driveActive && root === 'worktree'}
-              codeDisabled={documentSession || (!codeAvailable && !codeMissing)}
-              driveActive={driveActive}
-              drive={Boolean(projectId)}
-              disabled={mutating}
-              onCode={() => navigateRoot('worktree')}
-              onDrive={() => {
-                previewRequest.current += 1;
-                endSelection();
-                setDriveActive(true);
-                setLoading(true);
-                setPreview(null);
-                setError(null);
-              }}
+          {sharesActive && projectId && shareFolders.length > 0 ? (
+            <NetworkSharesPane
+              client={client}
+              projectId={projectId}
+              baseUrl={baseUrl}
+              folders={shareFolders}
+              tabs={rootTabs}
+              onClose={onClose}
+              onFoldersChanged={() => setShareReload((key) => key + 1)}
+              onBusyChange={setSharesBusy}
             />
-          ) : null}
-          {preview ? null : driveActive ? (
-            (drive.links.length > 1 ? drive.path.length > 0 : drive.path.length > 1) ? (
-              <FileBreadcrumb
-                rootIcon="hard-drive"
-                rootLabel={
-                  drive.links.length > 1 ? 'Google Drive' : (drive.path[0]?.name ?? 'Google Drive')
-                }
-                segments={(drive.links.length > 1 ? drive.path : drive.path.slice(1)).map(
-                  ({ id, name }) => ({ key: id, name }),
-                )}
-                disabled={mutating}
-                onNavigate={(index) =>
-                  drive.setPath((current) =>
-                    current.slice(0, index + (drive.links.length > 1 ? 1 : 2)),
-                  )
-                }
-              />
-            ) : null
-          ) : path ? (
-            // At the top of a tab the tab itself says where you are; a breadcrumb
-            // of nothing but the root would be a control with nowhere to go.
-            <FileBreadcrumb
-              rootIcon={FILE_ROOT_ICON[root]}
-              rootLabel={rootLabel(root, documentSession)}
-              segments={breadcrumbSegments(path).map((segment) => ({
-                key: segment.path,
-                name: segment.name,
-              }))}
-              disabled={mutating || selecting}
-              onNavigate={(index) =>
-                setPath(index < 0 ? '' : breadcrumbSegments(path)[index]!.path)
-              }
-            />
-          ) : null}
-          {!driveActive ? (
-            <WikiDetails
-              root={root}
-              documentSession={documentSession}
-              status={documentStatus}
-              error={error}
-              hasConflicts={
-                root === 'documents' && !path && entries.some((entry) => entry.name === 'Conflicts')
-              }
-              disabled={mutating}
-              navigate={navigateRoot}
-            />
-          ) : null}
-          {driveActive ? (
-            <ScrollView style={styles.filesList}>
-              {error ? <Text style={styles.sheetError}>{error}</Text> : null}
-              {drive.unconfigured && projectId ? (
-                <View style={styles.driveSetupNotice}>
-                  <Icon name="hard-drive" size={28} color={theme.colors.textFaint} />
-                  <Text style={styles.emptyTitle}>No Google Drive folder</Text>
-                  <Text style={styles.emptySubtitle}>
-                    Connect a folder in the project settings to use its documents in this project.
-                  </Text>
-                  <Pressable
-                    onPress={() => {
-                      onClose();
-                      router.push({
-                        pathname: '/project/[id]/settings/services',
-                        params: { id: projectId, section: 'drive' },
-                      });
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Open project settings to connect Google Drive"
-                    style={({ pressed }) => [
-                      styles.driveSetupButton,
-                      pressed ? styles.driveSetupButtonPressed : null,
-                    ]}
-                  >
-                    <Text style={styles.driveSetupButtonLabel}>Connect a folder</Text>
-                  </Pressable>
-                </View>
-              ) : loading ? (
-                <View style={styles.sheetLoading}>
-                  <ActivityIndicator color={theme.colors.textMuted} />
-                </View>
-              ) : drive.entries.length === 0 && !error ? (
-                <Text style={styles.sheetEmpty}>This folder is empty.</Text>
-              ) : (
-                drive.entries.map((file) => {
-                  const folder = isDriveFolder(file);
-                  const overview = isDriveOverviewEntry(file);
-                  const enter = () =>
-                    drive.setPath((current) => [...current, { id: file.id, name: file.name }]);
-                  const menu = () => setDriveMenuFor(file);
-                  return (
-                    <ExplorerRow
-                      key={file.id}
-                      name={file.name}
-                      icon={folder ? 'folder' : 'file'}
-                      meta={overview ? undefined : driveEntryMeta(file)}
-                      disabled={mutating}
-                      deleteLabel="Move to trash"
-                      onPress={
-                        folder ? enter : file.webViewLink ? () => drive.openInDrive(file) : menu
-                      }
-                      onMenu={overview ? undefined : menu}
-                      onDelete={!overview && drive.canWrite ? () => drive.trash(file) : undefined}
-                    />
-                  );
-                })
-              )}
-            </ScrollView>
-          ) : preview ? (
-            <View style={styles.filesPreviewWrap}>
-              <FileSheetHeader
-                leading={
-                  <HeaderIconButton
-                    icon="chevron-left"
-                    accessibilityLabel="Back to file list"
-                    onPress={closePreview}
-                  />
-                }
-                title={fileNameFromPath(preview.path)}
-                subtitle={parentPath(preview.path) || null}
-                trailing={
-                  <>
-                    {preview.editable && preview.version ? (
-                      <HeaderTextButton
-                        label="Edit"
-                        disabled={mutating}
-                        onPress={() => setEditing(preview)}
-                      />
-                    ) : null}
-                    <HeaderIconButton
-                      icon="more-horizontal"
-                      disabled={mutating}
-                      accessibilityLabel={`More actions for ${fileNameFromPath(preview.path)}`}
-                      onPress={() => setMenuFor({ path: preview.path, inPreview: true })}
-                    />
-                    <HeaderIconButton icon="x" accessibilityLabel="Close files" onPress={onClose} />
-                  </>
-                }
-              />
-              <FileContentPreview
-                key={preview.path}
-                path={preview.path}
-                content={preview.content}
-                listStyle={styles.filesPreview}
-                bodyStyle={styles.filesPreviewBody}
-                textStyle={styles.filesPreviewText}
-                renderMarkdown={(item) =>
-                  item.type === 'table' ? (
-                    <MarkdownTable header={item.header} rows={item.rows} />
-                  ) : item.type === 'code' ? (
-                    <View style={styles.codeBlock}>
-                      {item.lang ? <Text style={styles.codeLang}>{item.lang}</Text> : null}
-                      <Text selectable style={styles.codeText}>
-                        {item.content}
-                      </Text>
-                    </View>
-                  ) : (
-                    <MarkdownLine
-                      line={item.content}
-                      onOpenLocalFile={null}
-                      onOpenAppLink={null}
-                      sessionFileImageSource={null}
-                      onOpenImage={() => {}}
-                    />
-                  )
-                }
-              />
-            </View>
-          ) : previewLoading ? (
-            <View style={styles.sheetLoading}>
-              <ActivityIndicator color={theme.colors.textMuted} />
-            </View>
           ) : (
             <>
-              {error &&
-              root !== 'documents' &&
-              root !== 'drafts' &&
-              !(documentSession && root === 'worktree') ? (
-                <Text style={styles.sheetError}>{error}</Text>
+              {!preview ? (
+                selecting ? (
+                  <FileSheetHeader
+                    leading={
+                      <HeaderTextButton
+                        label={allSelected ? 'Select None' : 'Select All'}
+                        disabled={mutating}
+                        onPress={() => {
+                          modifierClick.current = { anchor: null, range: [] };
+                          setSelected(
+                            allSelected ? [] : selectableEntries.map((entry) => entry.path),
+                          );
+                        }}
+                      />
+                    }
+                    title={selected.length > 0 ? selectionSummary(selected.length) : 'Select files'}
+                    trailing={
+                      // Text, not a glyph: the old toggle turned into an X beside the X
+                      // that closes the sheet, and nobody could tell which ended what.
+                      <HeaderTextButton
+                        label="Done"
+                        emphasis="strong"
+                        disabled={mutating}
+                        accessibilityLabel="Done selecting files"
+                        onPress={endSelection}
+                      />
+                    }
+                  />
+                ) : (
+                  <FileSheetHeader
+                    title="Files"
+                    trailing={
+                      <>
+                        {/* One way in to adding, as in every file app's toolbar. Selecting
+                      is not up here: a long press on a row starts it, as does
+                      "Select" in the row's menu, so the bar stays two glyphs. */}
+                        <HeaderIconButton
+                          icon="plus"
+                          tint
+                          busy={uploading}
+                          disabled={
+                            mutating ||
+                            root === 'drafts' ||
+                            error !== null ||
+                            (driveActive &&
+                              (drive.unconfigured || !drive.canWrite || !drive.parentId))
+                          }
+                          accessibilityLabel={
+                            driveActive && !drive.canWrite
+                              ? 'Google Drive is read-only'
+                              : 'New or upload files'
+                          }
+                          onPress={() => setAdding(true)}
+                        />
+                        <HeaderIconButton
+                          icon="x"
+                          accessibilityLabel="Close files"
+                          onPress={onClose}
+                        />
+                      </>
+                    }
+                  />
+                )
               ) : null}
-              {truncated ? (
-                <Text style={styles.sheetLimited}>Showing first 1000 entries</Text>
+              {!preview ? rootTabs : null}
+              {preview ? null : driveActive ? (
+                (drive.links.length > 1 ? drive.path.length > 0 : drive.path.length > 1) ? (
+                  <FileBreadcrumb
+                    rootIcon="hard-drive"
+                    rootLabel={
+                      drive.links.length > 1
+                        ? 'Google Drive'
+                        : (drive.path[0]?.name ?? 'Google Drive')
+                    }
+                    segments={(drive.links.length > 1 ? drive.path : drive.path.slice(1)).map(
+                      ({ id, name }) => ({ key: id, name }),
+                    )}
+                    disabled={mutating}
+                    onNavigate={(index) =>
+                      drive.setPath((current) =>
+                        current.slice(0, index + (drive.links.length > 1 ? 1 : 2)),
+                      )
+                    }
+                  />
+                ) : null
+              ) : path ? (
+                // At the top of a tab the tab itself says where you are; a breadcrumb
+                // of nothing but the root would be a control with nowhere to go.
+                <FileBreadcrumb
+                  rootIcon={FILE_ROOT_ICON[root]}
+                  rootLabel={rootLabel(root, documentSession)}
+                  segments={breadcrumbSegments(path).map((segment) => ({
+                    key: segment.path,
+                    name: segment.name,
+                  }))}
+                  disabled={mutating || selecting}
+                  onNavigate={(index) =>
+                    setPath(index < 0 ? '' : breadcrumbSegments(path)[index]!.path)
+                  }
+                />
               ) : null}
-              {loading ? (
+              {!driveActive ? (
+                <WikiDetails
+                  root={root}
+                  documentSession={documentSession}
+                  status={documentStatus}
+                  error={error}
+                  hasConflicts={
+                    root === 'documents' &&
+                    !path &&
+                    entries.some((entry) => entry.name === 'Conflicts')
+                  }
+                  disabled={mutating}
+                  navigate={navigateRoot}
+                />
+              ) : null}
+              {driveActive ? (
+                <ScrollView style={styles.filesList}>
+                  {error ? <Text style={styles.sheetError}>{error}</Text> : null}
+                  {drive.unconfigured && projectId ? (
+                    <View style={styles.driveSetupNotice}>
+                      <Icon name="hard-drive" size={28} color={theme.colors.textFaint} />
+                      <Text style={styles.emptyTitle}>No Google Drive folder</Text>
+                      <Text style={styles.emptySubtitle}>
+                        Connect a folder in the project settings to use its documents in this
+                        project.
+                      </Text>
+                      <Pressable
+                        onPress={() => {
+                          onClose();
+                          router.push({
+                            pathname: '/project/[id]/settings/services',
+                            params: { id: projectId, section: 'drive' },
+                          });
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel="Open project settings to connect Google Drive"
+                        style={({ pressed }) => [
+                          styles.driveSetupButton,
+                          pressed ? styles.driveSetupButtonPressed : null,
+                        ]}
+                      >
+                        <Text style={styles.driveSetupButtonLabel}>Connect a folder</Text>
+                      </Pressable>
+                    </View>
+                  ) : loading ? (
+                    <View style={styles.sheetLoading}>
+                      <ActivityIndicator color={theme.colors.textMuted} />
+                    </View>
+                  ) : drive.entries.length === 0 && !error ? (
+                    <Text style={styles.sheetEmpty}>This folder is empty.</Text>
+                  ) : (
+                    drive.entries.map((file) => {
+                      const folder = isDriveFolder(file);
+                      const overview = isDriveOverviewEntry(file);
+                      const enter = () =>
+                        drive.setPath((current) => [...current, { id: file.id, name: file.name }]);
+                      const menu = () => setDriveMenuFor(file);
+                      return (
+                        <ExplorerRow
+                          key={file.id}
+                          name={file.name}
+                          icon={folder ? 'folder' : 'file'}
+                          meta={overview ? undefined : driveEntryMeta(file)}
+                          disabled={mutating}
+                          deleteLabel="Move to trash"
+                          onPress={
+                            folder ? enter : file.webViewLink ? () => drive.openInDrive(file) : menu
+                          }
+                          onMenu={overview ? undefined : menu}
+                          onDelete={
+                            !overview && drive.canWrite ? () => drive.trash(file) : undefined
+                          }
+                        />
+                      );
+                    })
+                  )}
+                </ScrollView>
+              ) : preview ? (
+                <View style={styles.filesPreviewWrap}>
+                  <FileSheetHeader
+                    leading={
+                      <HeaderIconButton
+                        icon="chevron-left"
+                        accessibilityLabel="Back to file list"
+                        onPress={closePreview}
+                      />
+                    }
+                    title={fileNameFromPath(preview.path)}
+                    subtitle={parentPath(preview.path) || null}
+                    trailing={
+                      <>
+                        {preview.editable && preview.version ? (
+                          <HeaderTextButton
+                            label="Edit"
+                            disabled={mutating}
+                            onPress={() => setEditing(preview)}
+                          />
+                        ) : null}
+                        <HeaderIconButton
+                          icon="more-horizontal"
+                          disabled={mutating}
+                          accessibilityLabel={`More actions for ${fileNameFromPath(preview.path)}`}
+                          onPress={() => setMenuFor({ path: preview.path, inPreview: true })}
+                        />
+                        <HeaderIconButton
+                          icon="x"
+                          accessibilityLabel="Close files"
+                          onPress={onClose}
+                        />
+                      </>
+                    }
+                  />
+                  <SessionFilePreview path={preview.path} content={preview.content} />
+                </View>
+              ) : previewLoading ? (
                 <View style={styles.sheetLoading}>
                   <ActivityIndicator color={theme.colors.textMuted} />
                 </View>
-              ) : codeMissing && root === 'worktree' ? (
-                <CodeWorkspaceNotice
-                  restoring={restore.running}
-                  failure={restore.failure}
-                  onRestore={restoreCodeWorkspace}
-                  onOpenDocuments={projectId ? () => navigateRoot('documents') : undefined}
-                />
               ) : (
-                <DropZone
-                  style={styles.filesDropZone}
-                  enabled={!uploading && root !== 'drafts'}
-                  maxFiles={MAX_DROPPED_UPLOADS}
-                  maxFileBytes={MAX_DROPPED_UPLOAD_BYTES}
-                  maxTotalBytes={MAX_DROPPED_UPLOAD_TOTAL_BYTES}
-                  onFiles={uploadDroppedFiles}
-                  onRejected={onUploadDropRejected}
-                  onActiveChange={setDropActive}
-                >
-                  {/* A touch that turned into a scroll never reaches a press, so
-                    the modifiers it reported have to be withdrawn here too. */}
-                  <ScrollView style={styles.filesList} onScrollBeginDrag={forgetModifiers}>
-                    {entries.length === 0 ? (
-                      <Text style={styles.sheetEmpty}>
-                        {error
-                          ? 'Files could not be loaded. Reopen this view to try again.'
-                          : 'No files'}
-                      </Text>
-                    ) : (
-                      entries.map((entry) => {
-                        const meta = fileEntryMeta(entry);
-                        const selectable = isSelectableFile(entry);
-                        const picked = selectable && selected.includes(entry.path);
-                        // In selection mode only files respond: a directory has
-                        // nothing to select, and navigating away would discard the
-                        // selection you are still building.
-                        const inert = selecting
-                          ? !selectable
-                          : entry.kind === 'symlink' || entry.kind === 'other';
-                        return (
-                          <DragSource
-                            key={entry.path}
-                            // Every row stays draggable while selecting: grabbing
-                            // one outside the selection drags just that file, the
-                            // same as Finder. `items` already encodes which.
-                            enabled={!isDemoMode()}
-                            items={dragItemsByPath.get(entry.path) ?? []}
-                            authorization={authorization}
-                            tlsPin={directTlsPin ?? ''}
-                            origin={baseUrl}
-                            // The selection has done its job once the files land
-                            // somewhere; leaving it up would strand the sheet in a
-                            // mode you have to dismiss by hand. A row dragged from
-                            // outside the selection did not carry it, so it leaves
-                            // the selection alone.
-                            onDelivered={selecting && picked ? endSelection : undefined}
-                            onModifiers={rememberModifiers}
-                          >
-                            <ExplorerRow
-                              name={entry.name}
-                              icon={fileIcon(entry)}
-                              meta={meta}
-                              selecting={selecting}
-                              picked={picked}
-                              inert={inert}
-                              disabled={mutating}
-                              onPress={() => pressFileRow(entry)}
-                              // Not on iPad, where a long press is the lift that
-                              // starts a native drag (UIDragInteraction is off on
-                              // iPhone by default); both firing at ~500 ms would
-                              // race. There the row menu and ⌘-click remain.
-                              onLongPress={
-                                !selecting && selectable && !longPressDrags
-                                  ? () => startSelection(entry)
-                                  : undefined
-                              }
-                              onMenu={() => setMenuFor({ path: entry.path, inPreview: false })}
-                              onDelete={
-                                root !== 'drafts' &&
-                                (entry.kind === 'file' || entry.kind === 'directory')
-                                  ? () => confirmDelete([entry.path], () => undefined)
-                                  : undefined
-                              }
-                            />
-                          </DragSource>
-                        );
-                      })
-                    )}
-                  </ScrollView>
-                  {dropActive ? (
-                    <View pointerEvents="none" style={styles.filesDropHint}>
-                      <Icon name="download" size={18} color={theme.colors.action} />
-                      <Text style={styles.filesDropHintText}>Drop to upload to /{path}</Text>
-                    </View>
+                <>
+                  {error &&
+                  root !== 'documents' &&
+                  root !== 'drafts' &&
+                  !(documentSession && root === 'worktree') ? (
+                    <Text style={styles.sheetError}>{error}</Text>
                   ) : null}
-                </DropZone>
+                  {truncated ? (
+                    <Text style={styles.sheetLimited}>Showing first 1000 entries</Text>
+                  ) : null}
+                  {loading ? (
+                    <View style={styles.sheetLoading}>
+                      <ActivityIndicator color={theme.colors.textMuted} />
+                    </View>
+                  ) : codeMissing && root === 'worktree' ? (
+                    <CodeWorkspaceNotice
+                      restoring={restore.running}
+                      failure={restore.failure}
+                      onRestore={restoreCodeWorkspace}
+                      onOpenDocuments={projectId ? () => navigateRoot('documents') : undefined}
+                    />
+                  ) : (
+                    <DropZone
+                      style={styles.filesDropZone}
+                      enabled={!uploading && root !== 'drafts'}
+                      maxFiles={MAX_DROPPED_UPLOADS}
+                      maxFileBytes={MAX_DROPPED_UPLOAD_BYTES}
+                      maxTotalBytes={MAX_DROPPED_UPLOAD_TOTAL_BYTES}
+                      onFiles={uploadDroppedFiles}
+                      onRejected={onUploadDropRejected}
+                      onActiveChange={setDropActive}
+                    >
+                      {/* A touch that turned into a scroll never reaches a press, so
+                    the modifiers it reported have to be withdrawn here too. */}
+                      <ScrollView style={styles.filesList} onScrollBeginDrag={forgetModifiers}>
+                        {entries.length === 0 ? (
+                          <Text style={styles.sheetEmpty}>
+                            {error
+                              ? 'Files could not be loaded. Reopen this view to try again.'
+                              : 'No files'}
+                          </Text>
+                        ) : (
+                          entries.map((entry) => {
+                            const meta = fileEntryMeta(entry);
+                            const selectable = isSelectableFile(entry);
+                            const picked = selectable && selected.includes(entry.path);
+                            // In selection mode only files respond: a directory has
+                            // nothing to select, and navigating away would discard the
+                            // selection you are still building.
+                            const inert = selecting
+                              ? !selectable
+                              : entry.kind === 'symlink' || entry.kind === 'other';
+                            return (
+                              <DragSource
+                                key={entry.path}
+                                // Every row stays draggable while selecting: grabbing
+                                // one outside the selection drags just that file, the
+                                // same as Finder. `items` already encodes which.
+                                enabled={!isDemoMode()}
+                                items={dragItemsByPath.get(entry.path) ?? []}
+                                authorization={authorization}
+                                tlsPin={directTlsPin ?? ''}
+                                origin={baseUrl}
+                                // The selection has done its job once the files land
+                                // somewhere; leaving it up would strand the sheet in a
+                                // mode you have to dismiss by hand. A row dragged from
+                                // outside the selection did not carry it, so it leaves
+                                // the selection alone.
+                                onDelivered={selecting && picked ? endSelection : undefined}
+                                onModifiers={rememberModifiers}
+                              >
+                                <ExplorerRow
+                                  name={entry.name}
+                                  icon={fileIcon(entry)}
+                                  meta={meta}
+                                  selecting={selecting}
+                                  picked={picked}
+                                  inert={inert}
+                                  disabled={mutating}
+                                  onPress={() => pressFileRow(entry)}
+                                  // Not on iPad, where a long press is the lift that
+                                  // starts a native drag (UIDragInteraction is off on
+                                  // iPhone by default); both firing at ~500 ms would
+                                  // race. There the row menu and ⌘-click remain.
+                                  onLongPress={
+                                    !selecting && selectable && !longPressDrags
+                                      ? () => startSelection(entry)
+                                      : undefined
+                                  }
+                                  onMenu={() => setMenuFor({ path: entry.path, inPreview: false })}
+                                  onDelete={
+                                    root !== 'drafts' &&
+                                    (entry.kind === 'file' || entry.kind === 'directory')
+                                      ? () => confirmDelete([entry.path], () => undefined)
+                                      : undefined
+                                  }
+                                />
+                              </DragSource>
+                            );
+                          })
+                        )}
+                      </ScrollView>
+                      {dropActive ? (
+                        <View pointerEvents="none" style={styles.filesDropHint}>
+                          <Icon name="download" size={18} color={theme.colors.action} />
+                          <Text style={styles.filesDropHintText}>Drop to upload to /{path}</Text>
+                        </View>
+                      ) : null}
+                    </DropZone>
+                  )}
+                  {selecting ? (
+                    <SelectionBar
+                      count={selected.length}
+                      disabled={root === 'drafts' || mutating}
+                      onMove={root === 'worktree' ? () => setMoving(selected) : undefined}
+                      onDelete={deleteSelectedFiles}
+                    />
+                  ) : null}
+                </>
               )}
-              {selecting ? (
-                <SelectionBar
-                  count={selected.length}
-                  disabled={root === 'drafts' || mutating}
-                  onMove={root === 'worktree' ? () => setMoving(selected) : undefined}
-                  onDelete={deleteSelectedFiles}
+              {confirmSheet}
+              {menuFor ? (
+                <FileActionMenu
+                  title={fileNameFromPath(menuFor.path)}
+                  actions={menuActions}
+                  onDismiss={() => setMenuFor(null)}
+                />
+              ) : null}
+              {driveMenuFor ? (
+                <FileActionMenu
+                  title={driveMenuFor.name}
+                  actions={drive.actionsFor(driveMenuFor, {
+                    rename: () => setDriveRenaming(driveMenuFor),
+                    move: () => setDriveMoving([driveMenuFor]),
+                  })}
+                  onDismiss={() => setDriveMenuFor(null)}
+                />
+              ) : null}
+              {adding ? (
+                <FileActionMenu
+                  title="Add files"
+                  onDismiss={() => setAdding(false)}
+                  actions={
+                    driveActive
+                      ? addFileActions({ folder: () => setNaming(true), upload: drive.upload })
+                      : addFileActions({
+                          create: root === 'sources' ? undefined : () => setCreating(true),
+                          // Shared knowledge is managed from Settings, not a session.
+                          folder: root === 'shared' ? undefined : () => setNaming(true),
+                          upload: uploadFiles,
+                        })
+                  }
+                />
+              ) : null}
+              {naming ? (
+                <FileNameDialog
+                  title="New folder"
+                  initialName="New folder"
+                  allowUnchanged
+                  confirmLabel="Create"
+                  validate={(name) =>
+                    fileNameProblem(
+                      name,
+                      driveActive
+                        ? drive.entries.map((file) => file.name)
+                        : entries.map((entry) => entry.name),
+                    )
+                  }
+                  onCancel={() => setNaming(false)}
+                  onSubmit={async (name) => {
+                    if (driveActive) {
+                      if (drive.parentId) await drive.createFolder(drive.parentId, name);
+                    } else
+                      await client.createSessionFolder(sessionId, writableRoot(root), path, name);
+                    setNaming(false);
+                    reload();
+                  }}
+                />
+              ) : null}
+              {creating ? (
+                <FileNameDialog
+                  title="New Markdown file"
+                  initialName="note.md"
+                  allowUnchanged
+                  confirmLabel="Create"
+                  validate={(name) =>
+                    renameProblem(
+                      name,
+                      '',
+                      entries.map((entry) => entry.name),
+                    ) ?? (!/\.md$/i.test(name) ? 'Use a .md extension.' : null)
+                  }
+                  onCancel={() => setCreating(false)}
+                  onSubmit={async (name) => {
+                    setCreating(false);
+                    setEditing({
+                      path: [path, name].filter(Boolean).join('/'),
+                      content: '',
+                      size: 0,
+                      editable: true,
+                    });
+                  }}
+                />
+              ) : null}
+              {editing ? (
+                <FileTextEditor
+                  file={editing}
+                  onCancel={() => setEditing(null)}
+                  onRead={(filePath) => client.getSessionFileContent(sessionId, filePath, root)}
+                  onHistory={() => client.listSessionFileVersions(sessionId, root, editing.path)}
+                  onVersion={(version) =>
+                    client.readSessionFileVersion(sessionId, root, editing.path, version)
+                  }
+                  onSave={(filePath, content, version) =>
+                    client.saveSessionFileContent(sessionId, root, filePath, content, version)
+                  }
+                  onSaved={(file) => {
+                    if (file.warning) Alert.alert('File saved', file.warning);
+                    setEditing(null);
+                    setPreview(file);
+                    setPath(parentPath(file.path));
+                    setReloadKey((key) => key + 1);
+                  }}
+                />
+              ) : null}
+              {renaming ? (
+                <FileNameDialog
+                  title="Rename"
+                  subtitle={parentPath(renaming) ? `in /${parentPath(renaming)}` : undefined}
+                  initialName={fileNameFromPath(renaming)}
+                  confirmLabel="Rename"
+                  validate={(name) =>
+                    renameProblem(
+                      name,
+                      fileNameFromPath(renaming),
+                      entries.filter((entry) => entry.path !== renaming).map((entry) => entry.name),
+                    )
+                  }
+                  onSubmit={(name) => renameFile(renaming, name)}
+                  onCancel={() => setRenaming(null)}
+                />
+              ) : null}
+              {driveRenaming ? (
+                <FileNameDialog
+                  title="Rename"
+                  initialName={driveRenaming.name}
+                  confirmLabel="Rename"
+                  validate={(name) =>
+                    fileNameProblem(
+                      name,
+                      drive.entries
+                        .filter((file) => file.id !== driveRenaming.id)
+                        .map((file) => file.name),
+                    )
+                  }
+                  onSubmit={async (name) => {
+                    await drive.rename(driveRenaming, name);
+                    setDriveRenaming(null);
+                  }}
+                  onCancel={() => setDriveRenaming(null)}
+                />
+              ) : null}
+              {moving ? (
+                <FolderPicker
+                  title={moveTitle(moving.length)}
+                  root={{
+                    id: '',
+                    label: rootLabel(root, documentSession),
+                    icon: FILE_ROOT_ICON[root],
+                  }}
+                  start={breadcrumbSegments(path).map((segment) => ({
+                    id: segment.path,
+                    name: segment.name,
+                    folder: true,
+                  }))}
+                  current={path}
+                  list={listSessionFolders}
+                  excluded={(id) =>
+                    moving.some((moved) => id === moved || id.startsWith(`${moved}/`))
+                  }
+                  createFolder={async (parent, name) => {
+                    const created = await client.createSessionFolder(
+                      sessionId,
+                      writableRoot(root),
+                      parent,
+                      name,
+                    );
+                    return { id: created.path, name, folder: true };
+                  }}
+                  onPick={async (destination) => {
+                    // One move per entry: whatever moved before a failure is listed
+                    // in its new place, and leaves the selection, before the error shows.
+                    try {
+                      for (const moved of moving) {
+                        await client.moveSessionFile(sessionId, {
+                          root,
+                          path: moved,
+                          toRoot: root,
+                          toPath: destination,
+                        });
+                        // A retry after a failure moves only what is still left.
+                        setMoving((current) => current?.filter((path) => path !== moved) ?? null);
+                      }
+                      setMoving(null);
+                      closePreview();
+                    } finally {
+                      endSelection();
+                      reload();
+                    }
+                  }}
+                  onCancel={() => setMoving(null)}
+                />
+              ) : null}
+              {driveMoving && drive.link ? (
+                <FolderPicker
+                  title={moveTitle(driveMoving.length)}
+                  root={{ id: drive.link.folderId, label: drive.link.name, icon: 'hard-drive' }}
+                  start={drive.path
+                    .filter((part) => !isDriveOverviewEntry({ ...part, mimeType: '' }))
+                    .map((part) => ({ ...part, folder: true }))}
+                  current={drive.parentId ?? drive.link.folderId}
+                  list={drive.listFolders}
+                  excluded={(id) => driveMoving.some((file) => file.id === id)}
+                  createFolder={drive.createFolder}
+                  onPick={async (destination) => {
+                    await drive.move(driveMoving, destination);
+                    setDriveMoving(null);
+                  }}
+                  onCancel={() => setDriveMoving(null)}
                 />
               ) : null}
             </>
           )}
-          {confirmSheet}
-          {menuFor ? (
-            <FileActionMenu
-              title={fileNameFromPath(menuFor.path)}
-              actions={menuActions}
-              onDismiss={() => setMenuFor(null)}
-            />
-          ) : null}
-          {driveMenuFor ? (
-            <FileActionMenu
-              title={driveMenuFor.name}
-              actions={drive.actionsFor(driveMenuFor, {
-                rename: () => setDriveRenaming(driveMenuFor),
-                move: () => setDriveMoving([driveMenuFor]),
-              })}
-              onDismiss={() => setDriveMenuFor(null)}
-            />
-          ) : null}
-          {adding ? (
-            <FileActionMenu
-              title="Add files"
-              onDismiss={() => setAdding(false)}
-              actions={
-                driveActive
-                  ? addFileActions({ folder: () => setNaming(true), upload: drive.upload })
-                  : addFileActions({
-                      create: root === 'sources' ? undefined : () => setCreating(true),
-                      // Shared knowledge is managed from Settings, not a session.
-                      folder: root === 'shared' ? undefined : () => setNaming(true),
-                      upload: uploadFiles,
-                    })
-              }
-            />
-          ) : null}
-          {naming ? (
-            <FileNameDialog
-              title="New folder"
-              initialName="New folder"
-              allowUnchanged
-              confirmLabel="Create"
-              validate={(name) =>
-                fileNameProblem(
-                  name,
-                  driveActive
-                    ? drive.entries.map((file) => file.name)
-                    : entries.map((entry) => entry.name),
-                )
-              }
-              onCancel={() => setNaming(false)}
-              onSubmit={async (name) => {
-                if (driveActive) {
-                  if (drive.parentId) await drive.createFolder(drive.parentId, name);
-                } else await client.createSessionFolder(sessionId, writableRoot(root), path, name);
-                setNaming(false);
-                reload();
-              }}
-            />
-          ) : null}
-          {creating ? (
-            <FileNameDialog
-              title="New Markdown file"
-              initialName="note.md"
-              allowUnchanged
-              confirmLabel="Create"
-              validate={(name) =>
-                renameProblem(
-                  name,
-                  '',
-                  entries.map((entry) => entry.name),
-                ) ?? (!/\.md$/i.test(name) ? 'Use a .md extension.' : null)
-              }
-              onCancel={() => setCreating(false)}
-              onSubmit={async (name) => {
-                setCreating(false);
-                setEditing({
-                  path: [path, name].filter(Boolean).join('/'),
-                  content: '',
-                  size: 0,
-                  editable: true,
-                });
-              }}
-            />
-          ) : null}
-          {editing ? (
-            <FileTextEditor
-              file={editing}
-              onCancel={() => setEditing(null)}
-              onRead={(filePath) => client.getSessionFileContent(sessionId, filePath, root)}
-              onHistory={() => client.listSessionFileVersions(sessionId, root, editing.path)}
-              onVersion={(version) =>
-                client.readSessionFileVersion(sessionId, root, editing.path, version)
-              }
-              onSave={(filePath, content, version) =>
-                client.saveSessionFileContent(sessionId, root, filePath, content, version)
-              }
-              onSaved={(file) => {
-                if (file.warning) Alert.alert('File saved', file.warning);
-                setEditing(null);
-                setPreview(file);
-                setPath(parentPath(file.path));
-                setReloadKey((key) => key + 1);
-              }}
-            />
-          ) : null}
-          {renaming ? (
-            <FileNameDialog
-              title="Rename"
-              subtitle={parentPath(renaming) ? `in /${parentPath(renaming)}` : undefined}
-              initialName={fileNameFromPath(renaming)}
-              confirmLabel="Rename"
-              validate={(name) =>
-                renameProblem(
-                  name,
-                  fileNameFromPath(renaming),
-                  entries.filter((entry) => entry.path !== renaming).map((entry) => entry.name),
-                )
-              }
-              onSubmit={(name) => renameFile(renaming, name)}
-              onCancel={() => setRenaming(null)}
-            />
-          ) : null}
-          {driveRenaming ? (
-            <FileNameDialog
-              title="Rename"
-              initialName={driveRenaming.name}
-              confirmLabel="Rename"
-              validate={(name) =>
-                fileNameProblem(
-                  name,
-                  drive.entries
-                    .filter((file) => file.id !== driveRenaming.id)
-                    .map((file) => file.name),
-                )
-              }
-              onSubmit={async (name) => {
-                await drive.rename(driveRenaming, name);
-                setDriveRenaming(null);
-              }}
-              onCancel={() => setDriveRenaming(null)}
-            />
-          ) : null}
-          {moving ? (
-            <FolderPicker
-              title={moveTitle(moving.length)}
-              root={{ id: '', label: rootLabel(root, documentSession), icon: FILE_ROOT_ICON[root] }}
-              start={breadcrumbSegments(path).map((segment) => ({
-                id: segment.path,
-                name: segment.name,
-                folder: true,
-              }))}
-              current={path}
-              list={listSessionFolders}
-              excluded={(id) => moving.some((moved) => id === moved || id.startsWith(`${moved}/`))}
-              createFolder={async (parent, name) => {
-                const created = await client.createSessionFolder(
-                  sessionId,
-                  writableRoot(root),
-                  parent,
-                  name,
-                );
-                return { id: created.path, name, folder: true };
-              }}
-              onPick={async (destination) => {
-                // One move per entry: whatever moved before a failure is listed
-                // in its new place, and leaves the selection, before the error shows.
-                try {
-                  for (const moved of moving) {
-                    await client.moveSessionFile(sessionId, {
-                      root,
-                      path: moved,
-                      toRoot: root,
-                      toPath: destination,
-                    });
-                    // A retry after a failure moves only what is still left.
-                    setMoving((current) => current?.filter((path) => path !== moved) ?? null);
-                  }
-                  setMoving(null);
-                  closePreview();
-                } finally {
-                  endSelection();
-                  reload();
-                }
-              }}
-              onCancel={() => setMoving(null)}
-            />
-          ) : null}
-          {driveMoving && drive.link ? (
-            <FolderPicker
-              title={moveTitle(driveMoving.length)}
-              root={{ id: drive.link.folderId, label: drive.link.name, icon: 'hard-drive' }}
-              start={drive.path
-                .filter((part) => !isDriveOverviewEntry({ ...part, mimeType: '' }))
-                .map((part) => ({ ...part, folder: true }))}
-              current={drive.parentId ?? drive.link.folderId}
-              list={drive.listFolders}
-              excluded={(id) => driveMoving.some((file) => file.id === id)}
-              createFolder={drive.createFolder}
-              onPick={async (destination) => {
-                await drive.move(driveMoving, destination);
-                setDriveMoving(null);
-              }}
-              onCancel={() => setDriveMoving(null)}
-            />
-          ) : null}
         </ResizableSheetPanel>
       </GestureHandlerRootView>
     </Modal>
