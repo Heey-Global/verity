@@ -255,7 +255,7 @@ export function createEmbeddedSessionBackend(
           let repairFailure: AgentGatewayRepairFailure | undefined;
           try {
             const inspected = await runtime.docker.inspectContainer(sandbox.containerName);
-            gatewayReady = await agentGatewayReady(sandbox, inspected);
+            gatewayReady = await agentGatewayReady(sandbox, inspected, preparation.canWait);
           } catch (error) {
             runtime.log.warn(
               { err: error, projectId: project.id },

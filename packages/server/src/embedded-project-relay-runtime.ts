@@ -1,6 +1,8 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { EventStore } from '@verity/store';
+import type { createRelayRestartRouteProjection } from './embedded-agent-gateway-identity.js';
+import type { ListenerDiscovery } from './listener-discovery.js';
 import type { EmbeddedServerConfig } from './embedded-types.js';
 import {
   createProjectRelayRuntime,
@@ -21,6 +23,8 @@ type Context = Pick<
   ghTokenCapabilities: ProjectRelayRuntimeOptions['githubCapabilities'];
   eventStore: Pick<EventStore, 'getProject' | 'forgeConnections' | 'projectSandboxes'>;
   sandboxNetworkName: ProjectRelayRuntimeOptions['sandboxNetwork'];
+  listenerDiscovery: Pick<ListenerDiscovery, 'invalidateProject'> | undefined;
+  restartRoutes: Pick<ReturnType<typeof createRelayRestartRouteProjection>, 'refresh' | 'close'>;
 };
 
 export function installEmbeddedProjectRelayRuntime({
@@ -34,6 +38,8 @@ export function installEmbeddedProjectRelayRuntime({
   forgeProxyEnabled,
   eventStore,
   sandboxNetworkName,
+  listenerDiscovery,
+  restartRoutes,
 }: Context): ReturnType<typeof createProjectRelayRuntime> | undefined {
   if (projectRelayEnabled) {
     if (
@@ -52,6 +58,10 @@ export function installEmbeddedProjectRelayRuntime({
     mkdirSync(brokerSocketRoot, { recursive: true, mode: 0o700 });
     mkdirSync(claudeSocketRoot, { recursive: true, mode: 0o700 });
     mkdirSync(codexSocketRoot, { recursive: true, mode: 0o700 });
+    app.addHook('onClose', (_instance, done) => {
+      restartRoutes.close();
+      done();
+    });
     return createProjectRelayRuntime({
       app,
       docker,
@@ -79,6 +89,11 @@ export function installEmbeddedProjectRelayRuntime({
       socketOwnerUid: process.getuid?.() ?? 1000,
       relayGid,
       sandboxNetwork: sandboxNetworkName,
+      onRestartedInPlace: ({ projectId }) => {
+        listenerDiscovery?.invalidateProject(projectId);
+        // Keep inspections of other peers out of this sandbox's lifecycle queue.
+        void restartRoutes.refresh();
+      },
       defaultSandboxUser: (projectId) => recordedDefaultSandboxUser(eventStore, projectId),
     });
   }

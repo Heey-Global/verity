@@ -84,6 +84,7 @@ function harness(options: { defaultSandboxUser?: string | null } = {}) {
     ensureRunning: vi.fn(async () => {
       calls.push('runtime.ensureRunning');
     }),
+    onRestartedDuringAdoption: vi.fn(),
   };
   const startBrokerListener = vi.fn(async () => {
     calls.push('broker.start');
@@ -232,6 +233,15 @@ describe('ProjectRelayLifecycle', () => {
     expect(h.github.issue).not.toHaveBeenCalled();
     expect(h.calls).toEqual(['broker.start', 'claude.start', 'runtime.start']);
     expect(h.startRelay).toHaveBeenCalledWith(expect.objectContaining({ resumeExisting: true }));
+  });
+
+  it('notifies gateway routing only after the adopted generation becomes active', async () => {
+    const h = harness();
+    h.runtime.onRestartedDuringAdoption.mockImplementation(() => {
+      expect(h.lifecycle.isActive(originalSandbox('p1'), 'generation-1')).toBe(true);
+    });
+    await h.lifecycle.resume(binding);
+    expect(h.runtime.onRestartedDuringAdoption).toHaveBeenCalledOnce();
   });
 
   it('restarts the exited container of a generation it already holds instead of ignoring it', async () => {

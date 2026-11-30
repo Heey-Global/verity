@@ -202,6 +202,11 @@ describe('embedded session backend', () => {
     vi.mocked(resolveTurnSandbox).mockResolvedValue({ userId: 'person', projectDefault: false });
     vi.mocked(f.context.agentGatewayReady).mockResolvedValue(false);
     await f.resolve();
+    expect(f.context.agentGatewayReady).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      true,
+    );
     expect(f.context.repairPersonalSandboxForAgentTurn).toHaveBeenCalledWith(
       project,
       'person',
@@ -221,6 +226,11 @@ describe('embedded session backend', () => {
     } catch (error) {
       expect(isSandboxNotReadyError(error)).toBe(true);
     }
+    expect(f.context.agentGatewayReady).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: project.id }),
+      expect.anything(),
+      false,
+    );
     expect(f.context.synchronizeAgentGatewayForTurn).not.toHaveBeenCalled();
   });
 });

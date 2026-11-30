@@ -20,6 +20,8 @@ interface AgentGatewayState {
   tls: ClaudeEgressMtlsMaterial | undefined;
   bindings: readonly ClaudeEgressPeerBinding[];
   bindingGeneration: number;
+  routingGeneration: number;
+  routingSnapshotGeneration: number;
   bindingProjection: Promise<void>;
   /** Undefined keeps recovery spill; null explicitly revokes; a string installs a login. */
   accessToken: string | null | undefined;
@@ -59,6 +61,8 @@ export function createEmbeddedAgentGateway({
     tls: undefined,
     bindings: [],
     bindingGeneration: 0,
+    routingGeneration: 0,
+    routingSnapshotGeneration: 0,
     bindingProjection: Promise.resolve(),
     accessToken: undefined,
     codexAuthJson: undefined,

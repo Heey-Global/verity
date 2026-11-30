@@ -589,11 +589,8 @@ export async function buildEmbeddedServer(
     config,
     personalProviderCredentials,
     getClaudeCredentialSync: () => claudeCredentialSync,
-    onError: (error) =>
-      app.log.warn({ err: error }, 'Standalone agent gateway reconciliation failed'),
+    onError: (err) => app.log.warn({ err }, 'Standalone agent gateway reconciliation failed'),
   });
-  /** Ask the project's runner supervisor whether its agent connections accept
-   *  connects yet. A toolkit without the request keeps its previous behaviour. */
   const probeSandboxEgressReadiness = async (
     runnersVolumeRoot: string,
     /** The sandbox's runner directory, relative to the data volume root. */
@@ -612,7 +609,11 @@ export async function buildEmbeddedServer(
     }
   };
   const { projectRelayControlRef, healthyRelayGeneration, agentGatewayReady } =
-    createEmbeddedAgentGatewayReadiness({ secretRoot, state: agentGatewayState });
+    createEmbeddedAgentGatewayReadiness({
+      secretRoot,
+      state: agentGatewayState,
+      refreshRoutes: (onIncomplete) => refreshRoutesForTurn(onIncomplete),
+    });
   const {
     repairPersonalSandboxForAgentTurn,
     repairSandboxForAgentTurn,
@@ -962,9 +963,7 @@ export async function buildEmbeddedServer(
   const allocateEventFile = (): string => join(runnerTransportDir, `${randomUUID()}.events.jsonl`);
   const allocateControlSocket = (): string => join(runnerTransportDir, `${randomUUID()}.sock`);
 
-  // One verbatim transcript store shared by the Conductor (restore-before-resume +
-  // in-process tail) and, on the runner-supervisor path, the server-side {@link
-  // ServerTranscript} sink — both are stateless handles over the same `db`.
+  // The Conductor and runner supervisor share the same transcript store.
   const transcriptStore = new TranscriptStore(db);
 
   const claudeCredentialSync = createEmbeddedClaudeCredentialSync(eventStore, secretRoot);
@@ -978,15 +977,17 @@ export async function buildEmbeddedServer(
       syncAgentGateway,
     });
 
-  const projectAgentGatewayIdentity = createEmbeddedAgentGatewayIdentityProjection({
-    state: agentGatewayState,
-    agentGatewayConfiguration,
-    agentGatewaySynchronizer,
-    syncAgentGateway,
-    routedAgentGatewayBindings,
-    claudeEgressIdentity,
-    refreshAgentGatewayCredential,
-  });
+  const { projectAgentGatewayIdentity, restartRoutes, refreshRoutesForTurn } =
+    createEmbeddedAgentGatewayIdentityProjection({
+      state: agentGatewayState,
+      agentGatewayConfiguration,
+      agentGatewaySynchronizer,
+      syncAgentGateway,
+      routedAgentGatewayBindings,
+      claudeEgressIdentity,
+      refreshAgentGatewayCredential,
+      onRouteRefreshError: (err) => app.log.warn({ err }, 'Agent Gateway route refresh incomplete'),
+    });
   try {
     await projectAgentGatewayIdentity();
   } catch (error) {
@@ -1452,7 +1453,6 @@ export async function buildEmbeddedServer(
     },
   });
   installEmbeddedModels(app, models);
-
   projectRelayLifecycle = installEmbeddedProjectRelayRuntime({
     app,
     config,
@@ -1464,6 +1464,8 @@ export async function buildEmbeddedServer(
     forgeProxyEnabled,
     eventStore,
     sandboxNetworkName,
+    listenerDiscovery,
+    restartRoutes,
   });
   const stopRunnerSupervisorReconciler = await startEmbeddedRunnerRecovery({
     config,
@@ -1472,9 +1474,7 @@ export async function buildEmbeddedServer(
     log: app.log,
     hasClaudeEgressIdentity: claudeEgressIdentity !== undefined,
   });
-  // Last thing before the server object exists, because from here on the only way out is
-  // the `return` below: everything that could still have thrown has run, so the caller is
-  // guaranteed to receive the handle that can stop this walk.
+  // Start the sweep after fallible startup.
   const transcriptSweep = sessionMaintenance.start();
   sessionCleanupWorker?.start();
   return {

@@ -37,6 +37,8 @@ export interface ProjectRelayRuntime {
    * caller can tell "restarted" from "there is nothing left to restart".
    */
   ensureRunning?(): Promise<void>;
+  /** Notify consumers once an adopted relay that restarted is registered as active. */
+  onRestartedDuringAdoption?: () => void;
 }
 
 /** Start failed after acquiring a retryable runtime resource. */
@@ -474,6 +476,7 @@ export class ProjectRelayLifecycle {
       }
       throw error;
     }
+    if (!issueCapabilities) runtime?.onRestartedDuringAdoption?.();
   }
 
   private async stopExclusive(sandbox: ProjectRelaySandbox): Promise<void> {

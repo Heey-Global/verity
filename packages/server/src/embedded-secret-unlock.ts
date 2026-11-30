@@ -16,7 +16,9 @@ export function createEmbeddedSecretUnlock(ctx: {
   eventStore: Pick<EventStore, 'listProjects'>;
   docker: Pick<DockerClient, 'inspectContainer'> | undefined;
   provisioner: Pick<ProvisionerImpl, 'resumeProjectRelay' | 'repairSandboxForTurn'> | undefined;
-  projectAgentGatewayIdentity: ReturnType<typeof createEmbeddedAgentGatewayIdentityProjection>;
+  projectAgentGatewayIdentity: ReturnType<
+    typeof createEmbeddedAgentGatewayIdentityProjection
+  >['projectAgentGatewayIdentity'];
   agentGatewayReady: ReturnType<typeof createEmbeddedAgentGatewayReadiness>['agentGatewayReady'];
   agentGatewayState: Pick<ReturnType<typeof createEmbeddedAgentGateway>['state'], 'bindings'>;
   publishRunnerIdentity: ReturnType<typeof createEmbeddedRunnerIdentityPublisher>;
