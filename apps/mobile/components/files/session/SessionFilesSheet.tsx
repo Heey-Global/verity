@@ -170,7 +170,9 @@ export function SessionFilesSheet({
   const [driveRenaming, setDriveRenaming] = useState<DriveFile | null>(null);
   const [driveMoving, setDriveMoving] = useState<readonly DriveFile[] | null>(null);
   const reload = useCallback(() => setReloadKey((key) => key + 1), []);
-  const shareFolders = useNetworkShareFolders(client, projectId, reloadKey);
+  // Listed on opening and when the tab finds its access changed, not on every file change.
+  const [shareReload, setShareReload] = useState(0);
+  const shareFolders = useNetworkShareFolders(client, projectId, shareReload);
   // The last folder taken away (or out of reach) leaves the tab; Code shows again.
   useEffect(() => {
     if (sharesActive && shareFolders.length === 0) setSharesActive(false);
@@ -816,7 +818,7 @@ export function SessionFilesSheet({
               folders={shareFolders}
               tabs={rootTabs}
               onClose={onClose}
-              onFoldersChanged={reload}
+              onFoldersChanged={() => setShareReload((key) => key + 1)}
             />
           ) : (
             <>

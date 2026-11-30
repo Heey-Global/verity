@@ -42,6 +42,9 @@ const ROOT = { label: 'Network shares', icon: 'server' as const };
 /** Files accepted from one drop, as in Code. */
 const MAX_DROPPED_UPLOADS = 24;
 
+/** Files the share changes only up to its limit; larger ones can be opened, not deleted. */
+const changeable = (entry: NetworkShareEntry) =>
+  entry.kind === 'folder' || entry.size <= NETWORK_SHARE_MAX_FILE_BYTES;
 const message = (caught: unknown) => (caught instanceof Error ? caught.message : String(caught));
 const join = (...parts: string[]) => parts.filter(Boolean).join('/');
 /** One string for a place on any folder, as the export and the move picker key items. */
@@ -152,8 +155,14 @@ export function NetworkSharesPane({
           if (!live) return;
           setEntries([]);
           setError(message(caught));
-          if (caught instanceof VerityApiError && (caught.status === 403 || caught.status === 404))
+          if (
+            caught instanceof VerityApiError &&
+            (caught.status === 403 || caught.status === 404)
+          ) {
+            // A folder gone from inside the grant: back to its top, which still lists.
+            if (path !== '') setPath('');
             onFoldersChanged();
+          }
         },
       )
       .finally(() => {
@@ -236,7 +245,7 @@ export function NetworkSharesPane({
   };
 
   const startSelection = (entry: NetworkShareEntry) => {
-    if (mutating || !canWrite || entry.kind !== 'file') return;
+    if (mutating || !canWrite || entry.kind !== 'file' || !changeable(entry)) return;
     setSelected([entry.path]);
     setSelecting(true);
     void Haptics.selectionAsync();
@@ -372,7 +381,10 @@ export function NetworkSharesPane({
     const content = inPreview ? preview : null;
     return fileActions({
       open: file && !inPreview ? () => openFile(entry) : undefined,
-      select: file && canWrite && !inPreview ? () => startSelection(entry) : undefined,
+      select:
+        file && canWrite && changeable(entry) && !inPreview
+          ? () => startSelection(entry)
+          : undefined,
       copy: content
         ? () =>
             void Clipboard.setStringAsync(content.content)
@@ -387,12 +399,13 @@ export function NetworkSharesPane({
           : undefined,
       rename: canWrite ? () => setRenaming(entry) : undefined,
       move: canWrite ? () => setMoving([entry]) : undefined,
-      delete: canWrite
-        ? () =>
-            confirmDelete([entry], () => {
-              if (inPreview) setPreview(null);
-            })
-        : undefined,
+      delete:
+        canWrite && changeable(entry)
+          ? () =>
+              confirmDelete([entry], () => {
+                if (inPreview) setPreview(null);
+              })
+          : undefined,
     });
   })();
 
@@ -497,10 +510,14 @@ export function NetworkSharesPane({
               inert={selecting && !file}
               disabled={mutating}
               onPress={() => (selecting ? toggle(entry) : openFile(entry))}
-              onLongPress={!selecting && file && canWrite ? () => startSelection(entry) : undefined}
+              onLongPress={
+                !selecting && file && canWrite && changeable(entry)
+                  ? () => startSelection(entry)
+                  : undefined
+              }
               // A sub-folder of a read-only folder has nothing to offer but opening.
               onMenu={file || canWrite ? () => setMenuFor({ entry, inPreview: false }) : undefined}
-              onDelete={canWrite ? () => confirmDelete([entry]) : undefined}
+              onDelete={canWrite && changeable(entry) ? () => confirmDelete([entry]) : undefined}
             />
           );
         })

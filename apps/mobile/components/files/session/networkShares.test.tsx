@@ -6,7 +6,11 @@ jest.mock('expo-router', () =>
   require('../../../__tests__/support/settingsHarness').expoRouterMock(),
 );
 
-import type { ProjectNetworkShareFolder, VerityClient } from '@verity/mobile';
+import {
+  NETWORK_SHARE_MAX_FILE_BYTES,
+  type ProjectNetworkShareFolder,
+  type VerityClient,
+} from '@verity/mobile';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
 import { FileRootTabs } from '../FileRootTabs';
@@ -39,6 +43,7 @@ function fakeClient() {
       path: '',
       entries: [
         { name: 'Schedules', kind: 'folder', size: 0, path: 'Schedules' },
+        { name: 'film.mov', kind: 'file', size: 20_000_000, path: 'film.mov' },
         {
           name: folderId === 'f1' ? 'run-of-show.md' : 'venue-guide.md',
           kind: 'file',
@@ -154,6 +159,21 @@ describe('Network shares tab', () => {
         path: 'run-of-show.md',
         kind: 'file',
       }),
+    );
+  });
+
+  // The share deletes a file only after checking it is unchanged, which it does
+  // up to its file limit; offering Delete past it would only ever fail.
+  it('offers no Delete or Select for a file past the share limit', async () => {
+    expect(20_000_000).toBeGreaterThan(NETWORK_SHARE_MAX_FILE_BYTES);
+    const { client } = fakeClient();
+    pane(client);
+    fireEvent.press(screen.getByText('Production'));
+    fireEvent.press(await screen.findByLabelText('Actions for film.mov'));
+    expect(menuLabels()).toEqual(
+      fileActions({ open: () => {}, openWith: () => {}, rename: () => {}, move: () => {} }).map(
+        (action) => action.label,
+      ),
     );
   });
 });

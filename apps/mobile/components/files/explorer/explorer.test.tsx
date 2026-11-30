@@ -47,6 +47,9 @@ describe('the explorer menu', () => {
 });
 
 describe('an explorer row', () => {
+  // Platform and the screen reader are replaced per test; later rows must see the defaults.
+  afterEach(() => jest.restoreAllMocks());
+
   it('uses the single inline menu button when web reports a screen reader', async () => {
     jest.replaceProperty(Platform, 'OS', 'web');
     jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled').mockResolvedValue(true);

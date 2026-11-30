@@ -14,7 +14,7 @@ import {
 import { createHash } from 'node:crypto';
 
 import { networkShareLevelAllows, type NetworkShareLevelOf } from './network-share-access.js';
-import type { NetworkShareRequest } from './network-share-request.js';
+import { networkShareIsMutation, type NetworkShareRequest } from './network-share-request.js';
 import { withNetworkShareTarget } from './network-share-routes.js';
 import { NetworkShareError, type NetworkShareClient, type SmbTarget } from './network-share-smb.js';
 
@@ -76,9 +76,6 @@ export function networkShareRelativeTo(
   return sharePath.slice(folder.path.length).replace(/^\//, '');
 }
 
-const isMutation = (request: NetworkShareItemRequest) =>
-  request.action !== 'list' && request.action !== 'read';
-
 /** How long saved sign-in details are left alone after the NAS refused them. */
 export const SIGN_IN_PAUSE_MS = 5 * 60_000;
 
@@ -117,14 +114,14 @@ export function createNetworkShareOperations(deps: {
     // Normalization already refuses `..`; this keeps the boundary explicit.
     if (!networkSharePathWithin(folder.path, sharePath))
       throw new NetworkShareRefusal('outside', 'The path leaves the shared folder.');
-    if ((request.action === 'read' || isMutation(request)) && relative === '')
+    if ((request.action === 'read' || networkShareIsMutation(request)) && relative === '')
       throw new NetworkShareRefusal(
         'invalid',
         request.action === 'create_folder' || ('kind' in request && request.kind === 'folder')
           ? 'Name a folder inside the granted folder; the granted folder itself cannot be changed.'
           : 'Name a file inside the folder.',
       );
-    if (isMutation(request) && !networkShareLevelAllows(levelOf(folder), 'write'))
+    if (networkShareIsMutation(request) && !networkShareLevelAllows(levelOf(folder), 'write'))
       throw new NetworkShareRefusal('read_only', READ_ONLY);
     let destination: ResolvedNetworkShareItem['destination'];
     if (request.action === 'rename') {
@@ -174,7 +171,7 @@ export function createNetworkShareOperations(deps: {
             : 'A folder cannot be moved into itself.',
         );
     }
-    if (isMutation(request)) {
+    if (networkShareIsMutation(request)) {
       // Grants are paths. Changing a folder that is or holds one would leave a
       // project without its folder or, worse, point the grant at other files;
       // creating one where a granted folder is missing would fill another
