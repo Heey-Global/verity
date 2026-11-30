@@ -1716,7 +1716,7 @@ it('serves the durable task list through the full server', async () => {
 describe('error boundary', () => {
   it('never reflects an internal store error to the client', async () => {
     const throwing = {
-      tasks: { expirePendingTitles: async () => [] },
+      tasks: { expirePendingTitles: async () => [], onChange: () => () => undefined },
       liveMeetings: { unfinishedResults: async () => [] },
       listMovePreviewRestarts: async () => [],
       listPendingSessionDeletions: async () => [],
@@ -1992,7 +1992,7 @@ describe('GET /live (WebSocket)', () => {
 
   it('ends the subscription without detail if the backlog read fails', async () => {
     const throwing = {
-      tasks: { expirePendingTitles: async () => [] },
+      tasks: { expirePendingTitles: async () => [], onChange: () => () => undefined },
       liveMeetings: { unfinishedResults: async () => [] },
       listMovePreviewRestarts: async () => [],
       listPendingSessionDeletions: async () => [],

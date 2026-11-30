@@ -1,3 +1,4 @@
+import { sql } from 'kysely';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { createSecretCipher, isEncrypted } from './crypto.js';
@@ -45,6 +46,47 @@ function tasks(): TaskStore {
 }
 
 describe('TaskStore', () => {
+  it('orders tasks with equal sort and creation time by id', async () => {
+    // The live observer hashes this order; a tie left to the query plan would
+    // change the digest without any task changing and re-push the list.
+    const ids = [
+      '00000000-0000-4000-8000-0000000000c3',
+      '00000000-0000-4000-8000-0000000000a1',
+      '00000000-0000-4000-8000-0000000000b2',
+    ];
+    for (const id of ids)
+      await tasks().upsert({ id, ownerUserId: ADMIN, origin: 'user', title: id });
+    // The schema keeps created_at immutable; only a test may force the tie.
+    await sql`update tasks set sort = 0, created_at = '2026-01-01T00:00:00Z'`.execute(ctx.db);
+    const sorted = [...ids].sort();
+    expect((await tasks().list({ ownerUserId: ADMIN })).map((task) => task.id)).toEqual(sorted);
+    expect((await tasks().listRevisions({ ownerUserId: ADMIN })).map((task) => task.id)).toEqual(
+      sorted,
+    );
+  });
+
+  it('announces every committed write, once, and nothing that failed', async () => {
+    const tasks = new TaskStore(ctx.db);
+    const changed: number[] = [];
+    const stop = tasks.onChange(() => changed.push(changed.length));
+    const id = '11111111-1111-4111-8111-111111111111';
+    const created = await tasks.upsert({ id, ownerUserId: ADMIN, origin: 'user', title: 'A' });
+    // A replacement runs the patch inside the transaction; it still counts once.
+    await tasks.upsert({ id, ownerUserId: ADMIN, origin: 'user', title: 'B' }, created.revision);
+    expect(changed).toHaveLength(2);
+    await expect(tasks.patch(id, ADMIN, { title: 'C' }, 99)).rejects.toThrow(
+      TaskRevisionConflictError,
+    );
+    expect(await tasks.delete(id, OTHER)).toBe(false);
+    expect(changed).toHaveLength(2);
+    await tasks.patch(id, ADMIN, { status: 'done' });
+    expect(await tasks.delete(id, ADMIN)).toBe(true);
+    expect(changed).toHaveLength(4);
+    stop();
+    await tasks.upsert({ id, ownerUserId: ADMIN, origin: 'user', title: 'D' });
+    expect(changed).toHaveLength(4);
+  });
+
   it('serializes concurrent saves without losing revisions', async () => {
     const input = { id: 'race', ownerUserId: ADMIN, origin: 'user' as const, title: 'Capture' };
     const first = await Promise.all([tasks().upsert(input), tasks().upsert(input)]);

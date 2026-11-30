@@ -26,10 +26,17 @@ export function installTasks(app: FastifyInstance, ctx: ServerContext, wiring: T
     instanceClaudeServes,
     publishSessionEvent,
   } = wiring;
+  // Writes through the task store announce themselves once committed, whoever
+  // wrote them: the routes, agent steps, QA follow-ups and the assistant. Task
+  // changes inside other transactions are left to the observer's sampling.
+  const stopAnnouncing = deps.eventStore.tasks.onChange(() => resources.invalidate('/tasks'));
+  app.addHook('onClose', (_instance, done) => {
+    stopAnnouncing();
+    done();
+  });
   registerTasksRoutes(app, {
     eventStore: deps.eventStore,
     publish: publishSessionEvent,
-    tasksChanged: () => resources.invalidate('/tasks'),
     queryTitle: async (task, prompt, signal) => {
       // Named on the account of the task's owner.
       const person = task.ownerUserId;

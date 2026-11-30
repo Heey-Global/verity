@@ -29,6 +29,9 @@ export function liveResourceInterval(path: string): number | undefined {
   if (/^\/settings\/agent-logins\/[^/]+$/u.test(p)) return 2_500;
   if (p === '/sessions' || p === '/provider-limits') return 30_000;
   if (/^\/sessions\/[^/]+\/activity$/u.test(p)) return 10_000;
+  // Writes through the task store announce themselves; plan acceptance, session
+  // ends and moves change tasks inside their own transactions and are only
+  // seen by this sample.
   if (p === '/tasks') return 15_000;
   if (p === '/secret/status') return 15_000;
   if (p === '/onboarding/status') return 3_000;
