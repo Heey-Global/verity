@@ -43,6 +43,8 @@ const MAX_ATTACHMENT_BYTES: usize = 50 * 1024 * 1024;
 const MAX_IMPORT_DIAGNOSTICS: usize = 20;
 /// How long Verity may hold a bindings read that has nothing new.
 const BINDINGS_WAIT_SECONDS: u64 = 50;
+/// The local loop pauses once the last good bindings read is older than this.
+const BINDINGS_STALE_SECONDS: u64 = 120;
 /// Verity keeps the last status report; an unchanged one is renewed this often.
 const REPORT_RENEWAL: Duration = Duration::from_secs(600);
 
@@ -302,6 +304,12 @@ async fn download_media_bounded(
     } else {
         Ok(Some(ciphertext))
     }
+}
+
+fn unix_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 async fn read_media_bounded(
@@ -980,11 +988,14 @@ async fn main() -> Result<()> {
 
     // Verity tells this task when a binding changes or a message is due; the
     // local loop below only handles Matrix-side changes and the outbox.
+    // Seconds since the epoch of the last good bindings read.
+    let bindings_read_at = Arc::new(AtomicU64::new(unix_seconds()));
     {
         let api = api.clone();
         let client = client.clone();
         let bindings = bindings.clone();
         let sync_healthy = sync_healthy.clone();
+        let bindings_read_at = bindings_read_at.clone();
         tokio::spawn(async move {
             loop {
                 let started = Instant::now();
@@ -992,6 +1003,7 @@ async fn main() -> Result<()> {
                 match api.bindings(Some(BINDINGS_WAIT_SECONDS)).await {
                     Ok((next, waited)) => {
                         *bindings.write().await = next;
+                        bindings_read_at.store(unix_seconds(), Ordering::Relaxed);
                         if sync_healthy.load(Ordering::Relaxed) {
                             // Only a read Verity actually held counts: one that
                             // never waits, for whatever reason, must not turn
@@ -1016,6 +1028,15 @@ async fn main() -> Result<()> {
     }
 
     loop {
+        // Bindings that stopped refreshing, through failed reads or a task that
+        // ended, must not be acted on or reported as a healthy connector.
+        if unix_seconds().saturating_sub(bindings_read_at.load(Ordering::Relaxed))
+            > BINDINGS_STALE_SECONDS
+        {
+            warn!("room bindings are stale; waiting for Verity");
+            sleep(Duration::from_secs(10)).await;
+            continue;
+        }
         let mut next = bindings.read().await.clone();
         // Explicit leave state is authoritative; missing rooms during sync are not.
         for room in client.left_rooms() {

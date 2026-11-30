@@ -45,9 +45,9 @@ export function createBindingsWaits(store: WaitStore) {
         if (closed || changed || !holdsJson(request, body)) return body;
         const due = await store.outbound.nextClaimAt(accountId);
         const ms = Math.min(seconds * 1000, due ? due.getTime() - Date.now() : Infinity);
-        if (ms <= 0 || changed) return body;
+        const socket = request.raw.socket;
+        if (ms <= 0 || changed || closed || socket?.destroyed) return body;
         await new Promise<void>((resolve) => {
-          const socket = request.raw.socket;
           const done = () => {
             clearTimeout(timer);
             socket?.off('close', done);
