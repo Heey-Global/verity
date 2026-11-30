@@ -259,6 +259,8 @@ export function createBrokerRelayServer(options: BrokerRelayOptions = {}): HttpS
   server.keepAliveTimeout = Math.min(limits.idleTimeoutMs, limits.requestTimeoutMs);
   server.on('connection', (socket) => trackSocket(connections, socket, limits.idleTimeoutMs));
   server.on('connect', (request, socket, head) => {
+    // Node hands off CONNECT and upgrade streams without its HTTP error handler.
+    socket.on('error', () => socket.destroy());
     if (
       options.forgeProxy !== true ||
       !(options.brokerAuthorizesForgeAuthorities === true
@@ -300,6 +302,7 @@ export function createBrokerRelayServer(options: BrokerRelayOptions = {}): HttpS
       socket.destroy();
     });
     upstream.once('connect', (response, tunnel, upstreamHead) => {
+      tunnel.on('error', () => socket.destroy());
       if (response.statusCode !== 200) {
         tunnel.destroy();
         socket.destroy();
@@ -313,7 +316,6 @@ export function createBrokerRelayServer(options: BrokerRelayOptions = {}): HttpS
         // discards queued TLS records before a slow client can receive them.
         if (!tunnel.readableEnded) socket.destroy();
       });
-      tunnel.once('error', () => socket.destroy());
       socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
       if (upstreamHead.length) socket.write(upstreamHead);
       socket.pipe(tunnel);
@@ -321,7 +323,10 @@ export function createBrokerRelayServer(options: BrokerRelayOptions = {}): HttpS
     });
     upstream.end();
   });
-  server.on('upgrade', (_request, socket) => rejectRawSocket(socket));
+  server.on('upgrade', (_request, socket) => {
+    socket.on('error', () => socket.destroy());
+    rejectRawSocket(socket);
+  });
   server.on('checkContinue', (_request, response) => {
     response.writeHead(417, { connection: 'close', 'content-type': 'application/json' });
     response.end('{"error":"expectation failed"}');

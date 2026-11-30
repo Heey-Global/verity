@@ -45,7 +45,8 @@ async function harness() {
   let downstreamSocket: Socket | undefined;
   relay.on('connection', (socket) => {
     downstreamSocket = socket;
-    track(socket);
+    // Let the relay own error handling on its side of the tunnel.
+    sockets.add(socket);
   });
   await new Promise<void>((resolve) => relay.listen(0, '127.0.0.1', resolve));
   const address = relay.address();
@@ -65,7 +66,7 @@ async function harness() {
     outgoing.end();
   });
   if (!upstreamSocket || !downstreamSocket) throw new Error('Missing tunnel socket');
-  return { client, upstream: upstreamSocket, downstream: downstreamSocket };
+  return { client, upstream: upstreamSocket, downstream: downstreamSocket, port: address.port };
 }
 
 function receivedUntilClose(socket: Socket): Promise<Buffer> {
@@ -111,6 +112,9 @@ it('releases the upstream Forge tunnel when its client resets the connection', a
   h.client.resetAndDestroy();
   await upstreamClosed;
   expect(h.upstream.destroyed).toBe(true);
+  const response = await fetch(`http://127.0.0.1:${h.port}/`);
+  expect(response.status).toBe(404);
+  await response.text();
 });
 
 it('closes the client when the upstream Forge tunnel disappears', async () => {

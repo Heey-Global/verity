@@ -322,6 +322,28 @@ describe('broker relay', () => {
     expect(response.headers.allow).toBe('POST');
   });
 
+  it.each([
+    ['connect', 'CONNECT example.test:443 HTTP/1.1\r\nHost: example.test\r\n\r\n'],
+    [
+      'upgrade',
+      'GET / HTTP/1.1\r\nHost: relay\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n',
+    ],
+  ] as const)('keeps serving after a stream error on rejected %s', async (event, payload) => {
+    const relay = createBrokerRelayServer({ forgeProxy: true });
+    const port = await listenTcp(relay);
+    // Destroy the handed-off stream before the short rejection can finish.
+    const reset = new Promise<void>((resolve) => {
+      relay.prependOnceListener(event, (_request, socket) => {
+        socket.destroy(Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }));
+        resolve();
+      });
+    });
+
+    await rawCallUntilClose(port, payload);
+    await reset;
+    expect(await rawCall(port, payload)).toContain('405 Method Not Allowed');
+  });
+
   it('rejects arbitrary targets, methods, queries, upgrades, and CONNECT without touching the socket', async () => {
     let calls = 0;
     const socketPath = await fakeBroker(async () => {
