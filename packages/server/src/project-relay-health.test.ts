@@ -112,6 +112,19 @@ describe('probeRelayHealth', () => {
     },
   );
 
+  // The caller's snapshot can outlive the project. Adopting its relay then would
+  // hold a generation deprovision just released, out of the relay GC's reach.
+  it('does not adopt the relay of a project that no longer exists', async () => {
+    const { lifecycle, control, resume } = relay();
+    const gone: RelayHealthHost = {
+      ...host(control, 'active'),
+      currentProject: async () => undefined,
+    };
+    await expect(probeRelayHealth(gone, project('active'), GENERATION)).resolves.toBeUndefined();
+    expect(resume).not.toHaveBeenCalled();
+    expect(lifecycle.heldRelays()).toEqual([]);
+  });
+
   it('reads unknown, not unhealthy, when the probe itself fails', async () => {
     const control: RelayHealthHost['projectRelay'] = {
       isHealthy: async () => {

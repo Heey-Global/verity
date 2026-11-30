@@ -22,7 +22,9 @@ export interface RelayHealthHost {
  * holds none) unless the project is asleep or waking: that relay belongs to sleep
  * and wake. Adopting it registers the generation without capabilities behind the
  * back of the wake that must reactivate it, and every later wake was refused as
- * "project relay already active" until a deprovision cleared it.
+ * "project relay already active" until a deprovision cleared it. The state read
+ * can still race a sleep that begins right after it; wake itself retires such a
+ * leftover registration, so that is the guarantee and this check the first line.
  */
 export async function probeRelayHealth(
   host: RelayHealthHost,
@@ -36,7 +38,11 @@ export async function probeRelayHealth(
     const sandbox = originalSandbox(project.id);
     if (await isHealthy({ sandbox, containerGeneration })) return true;
     if (relay.resume === undefined) return false;
-    const state = (await host.currentProject(project.id))?.state;
+    const current = await host.currentProject(project.id);
+    // Gone since the caller's snapshot: adopting would re-register a generation
+    // that deprovision just released, where the relay GC can no longer reach it.
+    if (current === undefined) return undefined;
+    const state = current.state;
     if (state === 'sleeping_starting' || state === 'sleeping' || state === 'waking')
       return undefined;
     if (!(await relay.resume(await host.relayBinding(project, containerGeneration)))) return false;
