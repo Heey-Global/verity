@@ -29,6 +29,7 @@ import { z } from 'zod';
 import { ProtectedBuildFailure } from './project-egress-build-error.js';
 import { protectedBuildReply, protectedBuildRequest } from './project-egress-build.js';
 import { builderAdmissionMessage, readBuilderAdmissionState } from './builder-admission.js';
+import { BUILD_TIMEOUT_MS } from './build-failure-summary.js';
 
 const GiB = 1024 ** 3;
 /** Marks a rejection whose command exited on its own with a status. */
@@ -1390,7 +1391,9 @@ export class BuildStorage {
                 terminate();
               });
               const timeout = setTimeout(() => {
-                failure ??= new Error('Build command timed out');
+                failure ??= Object.assign(new Error('Build command timed out'), {
+                  [BUILD_TIMEOUT_MS]: options.timeout,
+                });
                 terminate();
               }, options.timeout);
               timeout.unref();
