@@ -157,7 +157,7 @@ export function facadeImplementations(
       (member.parent === facade &&
         !decorators?.length &&
         !computedName &&
-        isStoreWiring(initializer))
+        isStoreWiring(initializer, member))
     ) {
       continue;
     }
@@ -184,37 +184,20 @@ export function facadeImplementations(
         );
       }
     }
-    // These collaborators are protected so the compatibility class can delegate.
-    // Keep their executable wiring pinned to the original private declarations.
-    if (
-      member.parent === facade &&
-      (name === 'messageProjection' || name === 'eventWrites') &&
-      (ts.isPropertyDeclaration(member) || ts.isGetAccessorDeclaration(member)) &&
-      member.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ProtectedKeyword)
-    ) {
-      const modifiers = member.modifiers.map((modifier) =>
+    if (member.parent === facade && name === 'eventWrites' && ts.isGetAccessorDeclaration(member)) {
+      const modifiers = member.modifiers?.map((modifier) =>
         modifier.kind === ts.SyntaxKind.ProtectedKeyword
           ? ts.factory.createModifier(ts.SyntaxKind.PrivateKeyword)
           : modifier,
       );
-      if (ts.isPropertyDeclaration(member))
-        fingerprintMember = ts.factory.updatePropertyDeclaration(
-          member,
-          modifiers,
-          member.name,
-          member.questionToken ?? member.exclamationToken,
-          member.type,
-          member.initializer,
-        );
-      if (ts.isGetAccessorDeclaration(member))
-        fingerprintMember = ts.factory.updateGetAccessorDeclaration(
-          member,
-          modifiers,
-          member.name,
-          member.parameters,
-          member.type,
-          member.body,
-        );
+      fingerprintMember = ts.factory.updateGetAccessorDeclaration(
+        member,
+        modifiers,
+        member.name,
+        member.parameters,
+        member.type,
+        member.body,
+      );
     }
     const syntax = ts
       .createPrinter({ removeComments: true })
@@ -227,8 +210,8 @@ export function facadeImplementations(
   return debt;
 }
 
-/** @param {ts.Expression | undefined} initializer */
-function isStoreWiring(initializer) {
+/** @param {ts.Expression | undefined} initializer @param {ts.Node} member */
+function isStoreWiring(initializer, member) {
   if (
     !initializer ||
     !ts.isNewExpression(initializer) ||
@@ -237,6 +220,16 @@ function isStoreWiring(initializer) {
     return false;
   }
   const storeName = initializer.expression.text;
+  if (storeName === 'ProjectChangeFeed' || storeName === 'MessageProjectionStore') {
+    if (
+      !ts.isPropertyDeclaration(member) ||
+      !member.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ReadonlyKeyword) ||
+      member.modifiers.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword)
+    )
+      return false;
+    if (initializer.arguments?.length !== (storeName === 'ProjectChangeFeed' ? 0 : 3)) return false;
+    if (storeName === 'ProjectChangeFeed') return true;
+  }
   if (!storeName.endsWith('Store')) return false;
   return (initializer.arguments ?? []).every((argument, index) => {
     if (storeName === 'ProjectLifecycleStore' && index === 2) {
@@ -268,6 +261,12 @@ function isStoreWiring(initializer) {
     if (storeName === 'AttachmentStore') {
       if (index === 1) return isForwardingCallback(argument, 'putAttachment', 2);
       if (index === 2) return isForwardingCallback(argument, 'putTextBlob', 1);
+    }
+    if (storeName === 'MessageProjectionStore') {
+      if (argument.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword))
+        return false;
+      if (index === 1) return isForwardingCallback(argument, 'listSessions', 0);
+      if (index === 2) return isForwardingCallback(argument, 'scheduleMessageProjection', 0);
     }
     if (storeName === 'TurnRecordStore') {
       if (index === 1) return isForwardingCallback(argument, 'isSessionDeleting', 1);

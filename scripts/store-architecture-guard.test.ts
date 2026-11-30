@@ -223,6 +223,40 @@ it('allows the project lifecycle store to forward reads and receive the change f
   expect(Object.keys(facadeImplementations(source('this.otherFeed')))).toEqual(['lifecycle']);
 });
 
+it.each([
+  ['new ProjectChangeFeed()', []],
+  ['new ProjectChangeFeed(register())', ['wiring']],
+  ['new MessageProjectionStore()', ['wiring']],
+  [
+    'new MessageProjectionStore(() => this.db, () => this.listSessions(), () => this.scheduleMessageProjection(), () => this.db)',
+    ['wiring'],
+  ],
+  [
+    'new MessageProjectionStore(() => this.db, () => this.listSessions(), () => this.scheduleMessageProjection())',
+    [],
+  ],
+  [
+    'new MessageProjectionStore(() => this.db, () => this.listSessions(), () => this.scheduleMessageProjection(true))',
+    ['wiring'],
+  ],
+  [
+    'new MessageProjectionStore(() => this.db, () => this.listSessions(), async () => this.scheduleMessageProjection())',
+    ['wiring'],
+  ],
+])('checks the project feed and message projection wiring: %s', (initializer, expected) => {
+  expect(
+    Object.keys(facadeImplementations(`class EventStore { readonly wiring = ${initializer}; }`)),
+  ).toEqual(expected);
+});
+
+it.each(['', 'static readonly '])(
+  'requires a readonly instance project change feed (%s)',
+  (modifiers) => {
+    const source = `class EventStore { ${modifiers}projectChanges = new ProjectChangeFeed(); }`;
+    expect(Object.keys(facadeImplementations(source))).toEqual(['projectChanges']);
+  },
+);
+
 it('allows plan implementation to use the existing append and projection stores', () => {
   const source = (store: string, projection: string) =>
     'class EventStore { plan = new ' +
