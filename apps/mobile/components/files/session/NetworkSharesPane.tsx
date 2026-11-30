@@ -117,6 +117,8 @@ export function NetworkSharesPane({
   const previewRequest = useRef(0);
   const reload = useCallback(() => setReloadKey((key) => key + 1), []);
 
+  // Leaving the tab mid-change must not leave the sheet's tabs held.
+  useEffect(() => () => onBusyChange(false), [onBusyChange]);
   useEffect(() => {
     onBusyChange(mutating || uploading);
     // Told on every change of the two; the callback only stores it.

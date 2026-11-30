@@ -93,8 +93,12 @@ function text(content: Buffer): string | undefined {
 /** The request's bytes, refusing more than a network share file may hold. */
 async function uploadedBytes(request: FastifyRequest): Promise<Buffer> {
   const body = request.body;
-  if (Buffer.isBuffer(body)) return body;
-  if (typeof body === 'string') return Buffer.from(body);
+  const bounded = (bytes: Buffer) => {
+    if (bytes.byteLength > NETWORK_SHARE_MAX_FILE_BYTES) throw new NetworkShareError('too_large');
+    return bytes;
+  };
+  if (Buffer.isBuffer(body)) return bounded(body);
+  if (typeof body === 'string') return bounded(Buffer.from(body));
   if (body === undefined || body === null || !(Symbol.asyncIterator in Object(body)))
     throw new NetworkShareRefusal('invalid', 'The upload has no content.');
   const chunks: Buffer[] = [];
