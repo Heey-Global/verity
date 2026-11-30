@@ -1,3 +1,4 @@
+import { sql } from 'kysely';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { createSecretCipher, isEncrypted } from './crypto.js';
@@ -55,10 +56,8 @@ describe('TaskStore', () => {
     ];
     for (const id of ids)
       await tasks().upsert({ id, ownerUserId: ADMIN, origin: 'user', title: id });
-    await ctx.db
-      .updateTable('tasks')
-      .set({ sort: 0, created_at: new Date('2026-01-01T00:00:00Z').toISOString() })
-      .execute();
+    // The schema keeps created_at immutable; only a test may force the tie.
+    await sql`update tasks set sort = 0, created_at = '2026-01-01T00:00:00Z'`.execute(ctx.db);
     const sorted = [...ids].sort();
     expect((await tasks().list({ ownerUserId: ADMIN })).map((task) => task.id)).toEqual(sorted);
     expect((await tasks().listRevisions({ ownerUserId: ADMIN })).map((task) => task.id)).toEqual(
