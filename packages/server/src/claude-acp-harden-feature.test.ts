@@ -548,7 +548,7 @@ export async function runPluginCommand(command, deps) {
     await deps.query().reloadPlugins();
     return { ok: true };
 }
-export function pluginCommandMarkdown(result) { return result.message; }
+export function pluginCommandMarkdown(result) { return result.message + "\\nPlugin installation help"; }
 export const PLUGIN_COMMAND_NAME = "plugin";
 export const PLUGIN_AVAILABLE_COMMAND = { name: "plugin" };
 `;
@@ -614,6 +614,7 @@ console.log(JSON.stringify({exec, reload, supported, results,
     };
     expect(result).toMatchObject({ exec: 0, reload: 0, supported: 0, commands: [] });
     expect(JSON.stringify(result.results)).not.toContain('FELL THROUGH');
+    expect(JSON.stringify(result.results)).not.toContain('Plugin installation help');
     expect(JSON.stringify(result.results)).toContain('Plugins are managed by Verity');
     const once = await readFile(plugin, 'utf8');
     expect((await harden(dir)).code).toBe(0);

@@ -322,6 +322,17 @@ async function hardenPlugins(packageDir) {
       file,
     );
   }
+  if (!plugin.includes('verity:plugin-refusal-rendering')) {
+    plugin = replaceRequired(
+      plugin,
+      'export function pluginCommandMarkdown(result) {',
+      `export function pluginCommandMarkdown(result) {
+    /* verity:plugin-refusal-rendering */
+    if (result.operation === "usage" && result.message === ${JSON.stringify(PLUGIN_REFUSAL)})
+        return result.message;`,
+      file,
+    );
+  }
   if (!adapter.includes(PLUGIN_MARKER)) {
     // Refusals must not fall through to Claude's own command, even when it
     // advertises plugin support or the session is remote.
@@ -407,7 +418,7 @@ async function hardenPlugins(packageDir) {
           [],
           { ...deps, remoteSession },
         );
-        if (!command || !(await command.run(deps.signal)).includes(PLUGIN_REFUSAL))
+        if (!command || (await command.run(deps.signal)) !== PLUGIN_REFUSAL)
           throw new Error('plugin command fell through to Claude');
       }
     }
