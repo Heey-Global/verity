@@ -993,7 +993,10 @@ async fn main() -> Result<()> {
                     Ok((next, waited)) => {
                         *bindings.write().await = next;
                         if sync_healthy.load(Ordering::Relaxed) {
-                            held = waited;
+                            // Only a read Verity actually held counts: one that
+                            // never waits, for whatever reason, must not turn
+                            // into asking every two seconds.
+                            held = waited && started.elapsed() >= Duration::from_secs(1);
                             if let Err(error) = api.dispatch_outbound(&client).await {
                                 warn!(%error, "Matrix outbound dispatch failed");
                             }
@@ -1001,9 +1004,9 @@ async fn main() -> Result<()> {
                     }
                     Err(error) => warn!(%error, "cannot read room bindings"),
                 }
-                // A held read can return at once while a message is due, but is
-                // never repeated faster than every two seconds. Without a holding
-                // Verity, a failed read or Matrix sync, ask at the fixed interval.
+                // After a held read, ask again shortly. After an immediate answer,
+                // a Verity that does not hold reads, a failed read or a Matrix
+                // sync that is down, ask at the fixed interval.
                 let pause = Duration::from_secs(if held { 2 } else { 10 });
                 if let Some(rest) = pause.checked_sub(started.elapsed()) {
                     sleep(rest).await;
@@ -1030,7 +1033,9 @@ async fn main() -> Result<()> {
                     {
                         Ok(()) => {
                             binding.status = "left".into();
-                            // Until Verity's own answer says so as well.
+                            // Verity's next answer normally agrees; one read before
+                            // this report can briefly undo it, and the report is
+                            // then repeated, which Verity accepts.
                             if let Some(shared) =
                                 bindings.write().await.get_mut(room.room_id().as_str())
                             {
