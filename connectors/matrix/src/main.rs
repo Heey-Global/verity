@@ -306,12 +306,6 @@ async fn download_media_bounded(
     }
 }
 
-fn unix_seconds() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs())
-}
-
 async fn read_media_bounded(
     mut response: reqwest::Response,
     limit: usize,
@@ -988,31 +982,52 @@ async fn main() -> Result<()> {
 
     // Verity tells this task when a binding changes or a message is due; the
     // local loop below only handles Matrix-side changes and the outbox.
-    // Seconds since the epoch of the last good bindings read.
-    let bindings_read_at = Arc::new(AtomicU64::new(unix_seconds()));
-    {
+    // Milliseconds after `started` of the last good bindings read.
+    let started = Instant::now();
+    let bindings_read_at = Arc::new(AtomicU64::new(0));
+    let watcher = {
         let api = api.clone();
         let client = client.clone();
         let bindings = bindings.clone();
         let sync_healthy = sync_healthy.clone();
         let bindings_read_at = bindings_read_at.clone();
         tokio::spawn(async move {
+            // A Verity from before held reads rejects `wait`; it is then asked
+            // without it, and again with it an hour later, after an update.
+            let mut plain_until: Option<Instant> = None;
             loop {
-                let started = Instant::now();
+                let round = Instant::now();
                 let mut held = false;
-                match api.bindings(Some(BINDINGS_WAIT_SECONDS)).await {
+                let wait = match plain_until {
+                    Some(until) if until > round => None,
+                    _ => Some(BINDINGS_WAIT_SECONDS),
+                };
+                match api.bindings(wait).await {
                     Ok((next, waited)) => {
                         *bindings.write().await = next;
-                        bindings_read_at.store(unix_seconds(), Ordering::Relaxed);
+                        bindings_read_at.store(
+                            u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                            Ordering::Relaxed,
+                        );
                         if sync_healthy.load(Ordering::Relaxed) {
                             // Only a read Verity actually held counts: one that
                             // never waits, for whatever reason, must not turn
                             // into asking every two seconds.
-                            held = waited && started.elapsed() >= Duration::from_secs(1);
+                            held = waited && round.elapsed() >= Duration::from_secs(1);
                             if let Err(error) = api.dispatch_outbound(&client).await {
                                 warn!(%error, "Matrix outbound dispatch failed");
                             }
                         }
+                    }
+                    Err(error)
+                        if wait.is_some()
+                            && error
+                                .downcast_ref::<reqwest::Error>()
+                                .and_then(reqwest::Error::status)
+                                == Some(reqwest::StatusCode::BAD_REQUEST) =>
+                    {
+                        info!("Verity does not hold bindings reads; asking at a fixed interval");
+                        plain_until = Some(round + Duration::from_secs(3600));
                     }
                     Err(error) => warn!(%error, "cannot read room bindings"),
                 }
@@ -1020,19 +1035,23 @@ async fn main() -> Result<()> {
                 // a Verity that does not hold reads, a failed read or a Matrix
                 // sync that is down, ask at the fixed interval.
                 let pause = Duration::from_secs(if held { 2 } else { 10 });
-                if let Some(rest) = pause.checked_sub(started.elapsed()) {
+                if let Some(rest) = pause.checked_sub(round.elapsed()) {
                     sleep(rest).await;
                 }
             }
-        });
-    }
+        })
+    };
 
     loop {
+        // A watcher that ended cannot recover here; exit so the supervisor
+        // restarts the connector.
+        if watcher.is_finished() {
+            bail!("Matrix bindings watcher stopped");
+        }
         // Bindings that stopped refreshing, through failed reads or a task that
         // ended, must not be acted on or reported as a healthy connector.
-        if unix_seconds().saturating_sub(bindings_read_at.load(Ordering::Relaxed))
-            > BINDINGS_STALE_SECONDS
-        {
+        let read_at = Duration::from_millis(bindings_read_at.load(Ordering::Relaxed));
+        if started.elapsed().saturating_sub(read_at) > Duration::from_secs(BINDINGS_STALE_SECONDS) {
             warn!("room bindings are stale; waiting for Verity");
             sleep(Duration::from_secs(10)).await;
             continue;
