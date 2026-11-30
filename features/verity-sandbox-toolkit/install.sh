@@ -38,7 +38,7 @@ printf '%s\n' "$TIMEZONE" > /etc/timezone
 # renovate: datasource=npm depName=@anthropic-ai/claude-code
 CLAUDE_CODE_VERSION="${CLAUDECODEVERSION:-2.1.332}"
 # renovate: datasource=npm depName=@agentclientprotocol/claude-agent-acp
-CLAUDE_ACP_VERSION="${CLAUDEACPVERSION:-0.112.0}"
+CLAUDE_ACP_VERSION="${CLAUDEACPVERSION:-0.113.0}"
 # renovate: datasource=github-releases depName=cli/cli
 GH_VERSION="${GHVERSION:-2.100.0}"
 # renovate: datasource=github-releases depName=DopplerHQ/cli
@@ -50,7 +50,7 @@ OSV_SCANNER_VERSION="${OSVSCANNERVERSION:-2.6.0}"
 # renovate: datasource=npm depName=@openai/codex
 CODEX_VERSION="${CODEXVERSION:-0.172.0}"
 # renovate: datasource=npm depName=@agentclientprotocol/codex-acp
-CODEX_ACP_VERSION="${CODEXACPVERSION:-2.12.0}"
+CODEX_ACP_VERSION="${CODEXACPVERSION:-2.12.1}"
 # renovate: datasource=npm depName=@opencode/cli
 OPENCODE_VERSION="${OPENCODEVERSION:-2.4.2}"
 RUNNER_UID="${RUNNERUID:-1101}"
