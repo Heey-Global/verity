@@ -1,3 +1,6 @@
+import Constants from 'expo-constants';
+import { Platform } from 'react-native';
+
 import { BUILD_COMMIT, RELEASE_VERSION } from './buildInfo.generated';
 
 /**
@@ -29,7 +32,8 @@ export function describeBuild(commit: string = BUILD_COMMIT): BuildLabel {
 /**
  * Return the version of the JavaScript bundle that is actually running. OTA
  * exports carry their own patch version; an embedded bundle falls back to the
- * native marketing version baked into the binary.
+ * native marketing version baked into the binary. Web exports carry their
+ * version in the Expo config.
  */
 export function runningReleaseVersion(
   nativeVersion: string | null | undefined,
@@ -37,5 +41,6 @@ export function runningReleaseVersion(
 ): string {
   const stamped = otaVersion?.trim();
   if (stamped) return stamped;
-  return nativeVersion?.trim() || '0.0.0';
+  const bundledVersion = Platform.OS === 'web' ? Constants.expoConfig?.version : nativeVersion;
+  return bundledVersion?.trim() || '0.0.0';
 }
