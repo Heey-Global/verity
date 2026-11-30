@@ -662,9 +662,7 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
     return this.sessionOrder.reorderSessions(projectId, ids);
   }
 
-  private get sessionLifecycle(): SessionLifecycleStore {
-    return new SessionLifecycleStore(() => this.db);
-  }
+  private readonly sessionLifecycle = new SessionLifecycleStore(() => this.db);
 
   get sessionMoves(): SessionMoveStore {
     return new SessionMoveStore(this.db);

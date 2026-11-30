@@ -25,6 +25,22 @@ it('finishes cleanup through the instance override', async () => {
   await expect(cleanup.mock.results[0]?.value).resolves.toBe(true);
 });
 
+it('uses the active transaction for session metadata and reads from root after rollback', async () => {
+  const input = { sessionId: 'rollback', worktree: '/wt/rollback', model: 'm', name: 'before' };
+  await ctx.store.createSession(input);
+  const rollback = new Error('rollback');
+
+  await expect(
+    ctx.store.withEgressDestinationTransaction(async () => {
+      await ctx.store.renameSession(input.sessionId, 'inside');
+      expect(await ctx.store.getSession(input.sessionId)).toMatchObject({ name: 'inside' });
+      throw rollback;
+    }),
+  ).rejects.toBe(rollback);
+
+  expect(await ctx.store.getSession(input.sessionId)).toMatchObject({ name: 'before' });
+});
+
 it('keeps deletion ownership outside session cascades and permanently refuses late writes and ID reuse', async () => {
   const input = { sessionId: 'deleted', worktree: '/wt/deleted', model: 'm' };
   await ctx.store.createSession(input);
