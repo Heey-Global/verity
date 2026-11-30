@@ -556,6 +556,12 @@ export const PLUGIN_AVAILABLE_COMMAND = { name: "plugin" };
 async function pluginPackage(): Promise<string> {
   const dir = await packageDir(VULNERABLE_TOOLS_JS);
   for (const [file, source] of Object.entries({
+    'slash-commands.js': `export function getAvailableSlashCommands(commands) {
+    const UNSUPPORTED_COMMANDS = [
+      "clear",
+    ];
+    return commands.filter(command => !UNSUPPORTED_COMMANDS.includes(command.name));
+}`,
     'plugin-command.js': PLUGIN_FIXTURE,
     'adapter-command.js': PLUGIN_ADAPTER,
     'claude-cli.js':
@@ -619,7 +625,7 @@ console.log(JSON.stringify({exec, reload, supported, results,
     expect(await readFile(plugin, 'utf8')).toBe(once);
   });
 
-  it.each(['plugin-command.js', 'adapter-command.js'])(
+  it.each(['plugin-command.js', 'adapter-command.js', 'slash-commands.js'])(
     'fails closed on anchor drift in %s',
     async (file) => {
       const dir = await pluginPackage();
@@ -630,7 +636,9 @@ console.log(JSON.stringify({exec, reload, supported, results,
         source.replace(
           file === 'plugin-command.js'
             ? 'const [, ...words] = text.split(/\\s+/);'
-            : 'entries.push(PLUGIN_AVAILABLE_COMMAND);',
+            : file === 'adapter-command.js'
+              ? 'entries.push(PLUGIN_AVAILABLE_COMMAND);'
+              : 'const UNSUPPORTED_COMMANDS = [',
           '/* upstream changed */',
         ),
       );

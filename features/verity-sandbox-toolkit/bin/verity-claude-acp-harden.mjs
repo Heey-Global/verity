@@ -344,11 +344,33 @@ async function hardenPlugins(packageDir) {
       adapterFile,
     );
   }
+  const slashFile = path.join(packageDir, 'dist/slash-commands.js');
+  let slash = await readOptional(slashFile);
+  if (slash === undefined) fail('plugin-command.js exists without slash-commands.js');
+  if (!slash.includes(PLUGIN_MARKER)) {
+    slash = replaceRequired(
+      slash,
+      '    const UNSUPPORTED_COMMANDS = [',
+      `    /* ${PLUGIN_MARKER}: also hide commands advertised by Claude Code. */
+    const UNSUPPORTED_COMMANDS = ["plugin", "plugins", "marketplace",`,
+      slashFile,
+    );
+  }
+  await writeFile(slashFile, slash);
   await writeFile(file, plugin);
   await writeFile(adapterFile, adapter);
   try {
     const module = await import(pathToFileURL(file).href);
     const commands = await import(pathToFileURL(adapterFile).href);
+    const slashCommands = await import(pathToFileURL(slashFile).href);
+    const advertised = slashCommands.getAvailableSlashCommands(
+      ['plugin', 'plugins', 'marketplace', 'ordinary'].map((name) => ({ name })),
+      [],
+    );
+    if (advertised.some((entry) => ['plugin', 'plugins', 'marketplace'].includes(entry.name)))
+      throw new Error('Claude plugin command still advertised');
+    if (!advertised.some((entry) => entry.name === 'ordinary'))
+      throw new Error('ordinary command hidden');
     let effects = 0;
     const unexpected = () => {
       effects++;
