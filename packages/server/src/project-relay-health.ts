@@ -45,7 +45,7 @@ export async function probeRelayHealth(
     const state = current.state;
     if (state === 'sleeping_starting' || state === 'sleeping' || state === 'waking')
       return undefined;
-    if (!(await relay.resume(await host.relayBinding(project, containerGeneration)))) return false;
+    if (!(await relay.resume(await host.relayBinding(current, containerGeneration)))) return false;
     return await isHealthy({ sandbox, containerGeneration });
   } catch {
     return undefined;
