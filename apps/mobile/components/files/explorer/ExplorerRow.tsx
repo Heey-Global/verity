@@ -64,6 +64,7 @@ export function ExplorerRow({
     <FileRowActions
       label={name}
       menuLabel="More"
+      hasMenuButton={Boolean(menu)}
       disabled={disabled || selecting || inert}
       onMenu={menu}
       onDelete={onDelete}

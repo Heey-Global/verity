@@ -21,6 +21,7 @@ export function FileRowActions({
   onRename,
   moveLabel = 'Move',
   menuLabel = 'Actions',
+  hasMenuButton = false,
   disabled = false,
   deleteLabel = 'Delete',
 }: {
@@ -33,6 +34,8 @@ export function FileRowActions({
   moveLabel?: string;
   /** The swipe lane that opens `onMenu`; the explorer calls it "More". */
   menuLabel?: string;
+  /** The row already provides an accessible button for the menu. */
+  hasMenuButton?: boolean;
   disabled?: boolean;
   deleteLabel?: string;
 }) {
@@ -154,7 +157,7 @@ export function FileRowActions({
       >
         {children}
       </ReanimatedSwipeable>
-      {screenReader && available ? (
+      {screenReader && available && !hasMenuButton ? (
         <Button label={`Actions for ${label}`} variant="text" size="compact" onPress={openMenu} />
       ) : null}
       {available && !onMenu ? (
