@@ -38,7 +38,7 @@ function conditionalJsonOnSend(
 }
 
 /** The validator {@link conditionalJsonRoute} sends for a serialized JSON body. */
-export function jsonEtag(payload: string): string {
+function jsonEtag(payload: string): string {
   return `W/"${createHash('sha256').update(payload).digest('base64url').slice(0, 32)}"`;
 }
 
