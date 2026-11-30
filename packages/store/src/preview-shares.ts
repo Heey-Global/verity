@@ -1,4 +1,5 @@
 import { sql, type Kysely, type Selectable } from 'kysely';
+import { decryptNullableSecret, encryptNullableSecret, type SecretCipher } from './crypto.js';
 import type { Database, PublicPreviewSharesTable } from './schema.js';
 
 export interface LocalPreviewShareRecord {
@@ -76,8 +77,7 @@ export interface PublicPreviewShareTransitionPatch {
 export class PreviewShareStore {
   constructor(
     private readonly getDb: () => Kysely<Database>,
-    private readonly encryptSecret: (value: string | null) => string | null,
-    private readonly decryptSecret: (value: string | null) => string | null,
+    private readonly cipher: () => SecretCipher,
     private readonly readPublicPreviewShare: PreviewShareStore['getPublicPreviewShare'],
   ) {}
 
@@ -97,7 +97,7 @@ export class PreviewShareStore {
         url: input.url,
         target_port: input.targetPort,
         static_path: input.staticPath,
-        connector_secret: this.encryptSecret(input.connectorSecret)!,
+        connector_secret: encryptNullableSecret(this.cipher(), input.connectorSecret)!,
         state: 'active',
         expires_at: input.expiresAt.toISOString(),
       })
@@ -115,7 +115,7 @@ export class PreviewShareStore {
       url: row.url,
       targetPort: row.target_port,
       staticPath: row.static_path,
-      connectorSecret: this.decryptSecret(row.connector_secret)!,
+      connectorSecret: decryptNullableSecret(this.cipher(), row.connector_secret)!,
       state: row.state,
       expiresAt: row.expires_at,
     }));
@@ -159,11 +159,11 @@ export class PreviewShareStore {
       state: row.state as PublicPreviewShareState,
       publicOrigin: row.public_origin,
       edgeUrl: row.edge_url,
-      pinHash: this.decryptSecret(row.pin_hash_secret) ?? '',
-      pin: this.decryptSecret(row.pin_secret)!,
+      pinHash: decryptNullableSecret(this.cipher(), row.pin_hash_secret) ?? '',
+      pin: decryptNullableSecret(this.cipher(), row.pin_secret)!,
       pinLocked: row.pin_locked,
-      connectorToken: this.decryptSecret(row.connector_token_secret) ?? '',
-      sessionSecret: this.decryptSecret(row.session_secret) ?? '',
+      connectorToken: decryptNullableSecret(this.cipher(), row.connector_token_secret) ?? '',
+      sessionSecret: decryptNullableSecret(this.cipher(), row.session_secret) ?? '',
       connectorContainerName: row.connector_container_name,
       connectorContainerId: row.connector_container_id,
       expiresAt: row.expires_at,
@@ -192,10 +192,10 @@ export class PreviewShareStore {
         state: 'creating',
         public_origin: input.publicOrigin,
         edge_url: input.edgeUrl,
-        pin_hash_secret: this.encryptSecret(input.pinHash) ?? '',
-        pin_secret: this.encryptSecret(input.pin),
-        connector_token_secret: this.encryptSecret(input.connectorToken) ?? '',
-        session_secret: this.encryptSecret(input.sessionSecret) ?? '',
+        pin_hash_secret: encryptNullableSecret(this.cipher(), input.pinHash) ?? '',
+        pin_secret: encryptNullableSecret(this.cipher(), input.pin),
+        connector_token_secret: encryptNullableSecret(this.cipher(), input.connectorToken) ?? '',
+        session_secret: encryptNullableSecret(this.cipher(), input.sessionSecret) ?? '',
         connector_container_name: input.connectorContainerName,
         expires_at: input.expiresAt.toISOString(),
       })

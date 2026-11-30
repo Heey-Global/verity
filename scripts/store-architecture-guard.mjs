@@ -4,7 +4,6 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
 import { serverImportViolations } from './server-import-guard.mjs';
-
 const FACADE = 'packages/store/src/store.ts';
 const SESSION_MOVE_COMPATIBILITY = 'packages/store/src/session-move-compatibility.ts';
 const EVENT_WRITE_COMPATIBILITY = 'packages/store/src/event-write-compatibility.ts';
@@ -16,7 +15,6 @@ const SETTINGS_COMPATIBILITY = 'packages/store/src/settings-compatibility.ts';
 const DEBT = 'scripts/store-architecture-debt.json';
 const AUTOMATION_COMPATIBILITY = 'packages/store/src/session-automation-compatibility.ts';
 const WORKSPACE_COMPATIBILITY = 'packages/store/src/google-workspace-compatibility.ts';
-
 /** Only direct collaborator calls with forwarded parameters belong in facade methods.
  * Callback adapters and lifecycle infrastructure remain explicit migration debt.
  * @param {string} text
@@ -117,6 +115,14 @@ export function facadeImplementations(
         ? statements[0].expression
         : undefined;
     const parameterNodes = ts.isFunctionLike(member) ? member.parameters : [];
+    const cleanupReceiver =
+      name === 'finishSessionDeletionCleanup' &&
+      expression &&
+      ts.isCallExpression(expression) &&
+      ts.isPropertyAccessExpression(expression.expression) &&
+      expression.expression.name.text === name &&
+      ts.isPropertyAccessExpression(expression.expression.expression) &&
+      expression.expression.expression.name.text === 'sessionLifecycle';
     const forwarded =
       ts.isMethodDeclaration(member) &&
       !member.asteriskToken &&
@@ -136,9 +142,10 @@ export function facadeImplementations(
       expression.expression.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
       expression.expression.expression.name.text !== 'db' &&
       expression.expression.expression.name.text !== 'rootDb' &&
-      expression.arguments.length === parameterNodes.length &&
+      expression.arguments.length === parameterNodes.length + Number(cleanupReceiver) &&
       expression.arguments.every((argument, index) => {
         const parameter = parameterNodes[index];
+        if (!parameter && cleanupReceiver) return argument.kind === ts.SyntaxKind.ThisKeyword;
         if (!parameter || Boolean(parameter.dotDotDotToken) !== ts.isSpreadElement(argument)) {
           return false;
         }
@@ -222,94 +229,95 @@ export function facadeImplementations(
 
 /** @param {ts.Expression | undefined} initializer */
 function isStoreWiring(initializer) {
-  return (
-    initializer &&
-    ts.isNewExpression(initializer) &&
-    ts.isIdentifier(initializer.expression) &&
-    initializer.expression.text.endsWith('Store') &&
-    (initializer.arguments ?? []).every((argument, index) => {
-      if (initializer.expression.text === 'ProjectLifecycleStore' && index === 2) {
-        return (
-          ts.isPropertyAccessExpression(argument) &&
-          argument.expression.kind === ts.SyntaxKind.ThisKeyword &&
-          argument.name.text === 'projectChanges'
-        );
-      }
-      if (!ts.isArrowFunction(argument)) return false;
-      if (initializer.expression.text === 'EgressDestinationStore' && index !== 1) {
-        return (
-          argument.parameters.length === 0 &&
-          (index === 0
-            ? ts.isPropertyAccessExpression(argument.body) &&
-              argument.body.expression.kind === ts.SyntaxKind.ThisKeyword &&
-              argument.body.name.text === 'rootDb'
-            : index === 2 &&
-              ts.isCallExpression(argument.body) &&
-              !ts.isOptionalChain(argument.body) &&
-              argument.body.arguments.length === 0 &&
-              ts.isPropertyAccessExpression(argument.body.expression) &&
-              argument.body.expression.name.text === 'readEgressDestinations' &&
-              ts.isPropertyAccessExpression(argument.body.expression.expression) &&
-              argument.body.expression.expression.name.text === 'veritySettings' &&
-              argument.body.expression.expression.expression.kind === ts.SyntaxKind.ThisKeyword)
-        );
-      }
-      if (initializer.expression.text === 'AttachmentStore') {
-        if (index === 1) return isForwardingCallback(argument, 'putAttachment', 2);
-        if (index === 2) return isForwardingCallback(argument, 'putTextBlob', 1);
-      }
-      if (initializer.expression.text === 'TurnRecordStore') {
-        if (index === 1) return isForwardingCallback(argument, 'isSessionDeleting', 1);
-        if (index === 2) return isForwardingCallback(argument, 'listRunningTurns', 0);
-        if (index === 3) return isForwardingCallback(argument, 'promptInitiatorAt', 2);
-      }
-      if (initializer.expression.text === 'PreviewShareStore') {
-        if (index === 1) return isForwardingCallback(argument, 'encryptSecret', 1);
-        if (index === 2) return isForwardingCallback(argument, 'decryptSecret', 1);
-        if (index === 3) return isForwardingCallback(argument, 'getPublicPreviewShare', 1);
-      }
-      if (initializer.expression.text === 'ProjectLifecycleStore') {
-        if (index === 1) return isForwardingCallback(argument, 'getProject', 1);
-        if (index === 3) return isForwardingCallback(argument, 'listProjects', 0);
-        if (index === 4) return isForwardingCallback(argument, 'listProjectsByOwnerRepo', 3);
-      }
-      if (index === 1 && initializer.expression.text === 'ProjectRepositoryStore') {
-        return isForwardingCallback(argument, 'getProject', 1);
-      }
-      if (index === 1 && initializer.expression.text === 'EventHistoryStore') {
-        return isForwardingCallback(argument, 'getEventsBeforeSeq', 3);
-      }
-      if (index === 2 && initializer.expression.text === 'EventHistoryStore') {
-        return isForwardingCallback(argument, 'getEventsAfter', 2);
-      }
-      if (initializer.expression.text === 'GoogleConnectionStore' && index >= 2) {
-        const method = [
-          'getSession',
-          'getProjectGoogleConnection',
-          'getSessionGmailConnection',
-          'getSessionCalendarConnection',
-          'getSessionContactsConnection',
-        ][index - 2];
-        return method !== undefined && isForwardingCallback(argument, method, index === 2 ? 1 : 2);
-      }
+  if (
+    !initializer ||
+    !ts.isNewExpression(initializer) ||
+    !ts.isIdentifier(initializer.expression)
+  ) {
+    return false;
+  }
+  const storeName = initializer.expression.text;
+  if (!storeName.endsWith('Store')) return false;
+  return (initializer.arguments ?? []).every((argument, index) => {
+    if (storeName === 'ProjectLifecycleStore' && index === 2) {
+      return (
+        ts.isPropertyAccessExpression(argument) &&
+        argument.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        argument.name.text === 'projectChanges'
+      );
+    }
+    if (!ts.isArrowFunction(argument)) return false;
+    if (storeName === 'EgressDestinationStore' && index !== 1) {
       return (
         argument.parameters.length === 0 &&
-        ts.isPropertyAccessExpression(argument.body) &&
-        argument.body.expression.kind === ts.SyntaxKind.ThisKeyword &&
-        (argument.body.name.text === 'db' ||
-          ((initializer.expression.text === 'GoogleWorkspaceStore' ||
-            initializer.expression.text === 'GoogleConnectionStore') &&
-            argument.body.name.text === 'googleAccounts') ||
-          ((initializer.expression.text === 'AttendeeStateStore' ||
-            initializer.expression.text === 'NetworkShareStore') &&
-            argument.body.name.text === 'cipher') ||
-          (initializer.expression.text === 'ProjectTeamStore' &&
-            ['cipher', 'projectChanges'].includes(argument.body.name.text)) ||
-          (initializer.expression.text === 'PlanImplementationStore' &&
-            ['cipher', 'eventWrites', 'messageProjection'].includes(argument.body.name.text)))
+        (index === 0
+          ? ts.isPropertyAccessExpression(argument.body) &&
+            argument.body.expression.kind === ts.SyntaxKind.ThisKeyword &&
+            argument.body.name.text === 'rootDb'
+          : index === 2 &&
+            ts.isCallExpression(argument.body) &&
+            !ts.isOptionalChain(argument.body) &&
+            argument.body.arguments.length === 0 &&
+            ts.isPropertyAccessExpression(argument.body.expression) &&
+            argument.body.expression.name.text === 'readEgressDestinations' &&
+            ts.isPropertyAccessExpression(argument.body.expression.expression) &&
+            argument.body.expression.expression.name.text === 'veritySettings' &&
+            argument.body.expression.expression.expression.kind === ts.SyntaxKind.ThisKeyword)
       );
-    })
-  );
+    }
+    if (storeName === 'AttachmentStore') {
+      if (index === 1) return isForwardingCallback(argument, 'putAttachment', 2);
+      if (index === 2) return isForwardingCallback(argument, 'putTextBlob', 1);
+    }
+    if (storeName === 'TurnRecordStore') {
+      if (index === 1) return isForwardingCallback(argument, 'isSessionDeleting', 1);
+      if (index === 2) return isForwardingCallback(argument, 'listRunningTurns', 0);
+      if (index === 3) return isForwardingCallback(argument, 'promptInitiatorAt', 2);
+    }
+    if (index === 2 && storeName === 'HttpMcpConnectionStore')
+      return isForwardingCallback(argument, 'egressDestinationMutation', 1);
+    if (index === 2 && storeName === 'PreviewShareStore') {
+      return isForwardingCallback(argument, 'getPublicPreviewShare', 1);
+    }
+    if (storeName === 'ProjectLifecycleStore') {
+      if (index === 1) return isForwardingCallback(argument, 'getProject', 1);
+      if (index === 3) return isForwardingCallback(argument, 'listProjects', 0);
+      if (index === 4) return isForwardingCallback(argument, 'listProjectsByOwnerRepo', 3);
+    }
+    if (index === 1 && storeName === 'ProjectRepositoryStore') {
+      return isForwardingCallback(argument, 'getProject', 1);
+    }
+    if (index === 1 && storeName === 'EventHistoryStore') {
+      return isForwardingCallback(argument, 'getEventsBeforeSeq', 3);
+    }
+    if (index === 2 && storeName === 'EventHistoryStore') {
+      return isForwardingCallback(argument, 'getEventsAfter', 2);
+    }
+    if (storeName === 'GoogleConnectionStore' && index >= 2) {
+      const method = [
+        'getSession',
+        'getProjectGoogleConnection',
+        'getSessionGmailConnection',
+        'getSessionCalendarConnection',
+        'getSessionContactsConnection',
+      ][index - 2];
+      return method !== undefined && isForwardingCallback(argument, method, index === 2 ? 1 : 2);
+    }
+    return (
+      argument.parameters.length === 0 &&
+      ts.isPropertyAccessExpression(argument.body) &&
+      argument.body.expression.kind === ts.SyntaxKind.ThisKeyword &&
+      (argument.body.name.text === 'db' ||
+        ((storeName === 'GoogleWorkspaceStore' || storeName === 'GoogleConnectionStore') &&
+          argument.body.name.text === 'googleAccounts') ||
+        (argument.body.name.text === 'cipher' &&
+          /^(AttendeeState|NetworkShare|HttpMcpConnection|PreviewShare)Store$/.test(storeName)) ||
+        (storeName === 'ProjectTeamStore' &&
+          ['cipher', 'projectChanges'].includes(argument.body.name.text)) ||
+        (storeName === 'PlanImplementationStore' &&
+          ['cipher', 'eventWrites', 'messageProjection'].includes(argument.body.name.text)))
+    );
+  });
 }
 
 /** @param {ts.ArrowFunction} callback @param {string} method @param {number} arity */

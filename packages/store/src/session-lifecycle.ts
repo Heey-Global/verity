@@ -258,6 +258,13 @@ export class SessionLifecycleStore {
     });
   }
 
+  async finishSessionDeletionCleanup(
+    sessionId: string,
+    receiver: Pick<SessionLifecycleStore, 'withSessionDeletionCleanup'>,
+  ): Promise<void> {
+    await receiver.withSessionDeletionCleanup(sessionId, () => Promise.resolve(true));
+  }
+
   /** Hold cross-Server cleanup ownership without a transaction around host I/O.
    * Callback queries need their own pool connections; an open transaction here
    * deadlocks the single-connection test driver and can exhaust a production pool. */

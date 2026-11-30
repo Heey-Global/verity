@@ -1,3 +1,4 @@
+import { decryptNullableSecret, encryptNullableSecret, type SecretCipher } from './crypto.js';
 import type { Kysely } from 'kysely';
 import type { EgressDestinationMutation } from './egress-destination-mutation.js';
 import type { Database } from './schema.js';
@@ -48,8 +49,7 @@ export interface ProjectMcpBindingRecord {
 export class HttpMcpConnectionStore {
   constructor(
     private readonly getDb: () => Kysely<Database>,
-    private readonly encryptSecret: (value: string | null) => string | null,
-    private readonly decryptSecret: (value: string | null) => string | null,
+    private readonly cipher: () => SecretCipher,
     private readonly egressDestinationMutation: EgressDestinationMutation,
   ) {}
 
@@ -66,16 +66,22 @@ export class HttpMcpConnectionStore {
           ...(record.ownerUserId === undefined ? {} : { owner_user_id: record.ownerUserId }),
           name: record.name,
           url: record.url,
-          authorization: this.encryptSecret(record.authorization),
+          authorization: encryptNullableSecret(this.cipher(), record.authorization),
           auth_type: record.authType ?? (record.authorization === null ? 'none' : 'static'),
           oauth_client_id: record.oauthClientId ?? null,
           oauth_token_auth_method: record.oauthTokenAuthMethod ?? 'client_secret_post',
-          oauth_client_secret: this.encryptSecret(record.oauthClientSecret ?? null),
+          oauth_client_secret: encryptNullableSecret(
+            this.cipher(),
+            record.oauthClientSecret ?? null,
+          ),
           oauth_authorization_endpoint: record.oauthAuthorizationEndpoint ?? null,
           oauth_token_endpoint: record.oauthTokenEndpoint ?? null,
           oauth_scopes: record.oauthScopes ?? null,
-          oauth_access_token: this.encryptSecret(record.oauthAccessToken ?? null),
-          oauth_refresh_token: this.encryptSecret(record.oauthRefreshToken ?? null),
+          oauth_access_token: encryptNullableSecret(this.cipher(), record.oauthAccessToken ?? null),
+          oauth_refresh_token: encryptNullableSecret(
+            this.cipher(),
+            record.oauthRefreshToken ?? null,
+          ),
           oauth_expires_at: record.oauthExpiresAt?.toISOString() ?? null,
           enabled: record.enabled,
         })
@@ -83,16 +89,25 @@ export class HttpMcpConnectionStore {
           conflict.column('id').doUpdateSet({
             name: record.name,
             url: record.url,
-            authorization: this.encryptSecret(record.authorization),
+            authorization: encryptNullableSecret(this.cipher(), record.authorization),
             auth_type: record.authType ?? (record.authorization === null ? 'none' : 'static'),
             oauth_client_id: record.oauthClientId ?? null,
             oauth_token_auth_method: record.oauthTokenAuthMethod ?? 'client_secret_post',
-            oauth_client_secret: this.encryptSecret(record.oauthClientSecret ?? null),
+            oauth_client_secret: encryptNullableSecret(
+              this.cipher(),
+              record.oauthClientSecret ?? null,
+            ),
             oauth_authorization_endpoint: record.oauthAuthorizationEndpoint ?? null,
             oauth_token_endpoint: record.oauthTokenEndpoint ?? null,
             oauth_scopes: record.oauthScopes ?? null,
-            oauth_access_token: this.encryptSecret(record.oauthAccessToken ?? null),
-            oauth_refresh_token: this.encryptSecret(record.oauthRefreshToken ?? null),
+            oauth_access_token: encryptNullableSecret(
+              this.cipher(),
+              record.oauthAccessToken ?? null,
+            ),
+            oauth_refresh_token: encryptNullableSecret(
+              this.cipher(),
+              record.oauthRefreshToken ?? null,
+            ),
             oauth_expires_at: record.oauthExpiresAt?.toISOString() ?? null,
             enabled: record.enabled,
           }),
@@ -114,18 +129,18 @@ export class HttpMcpConnectionStore {
       ownerUserId: row.owner_user_id,
       name: row.name,
       url: row.url,
-      authorization: this.decryptSecret(row.authorization),
+      authorization: decryptNullableSecret(this.cipher(), row.authorization),
       authType: row.auth_type as NonNullable<HttpMcpConnectionRecord['authType']>,
       oauthClientId: row.oauth_client_id,
       oauthTokenAuthMethod: row.oauth_token_auth_method as NonNullable<
         HttpMcpConnectionRecord['oauthTokenAuthMethod']
       >,
-      oauthClientSecret: this.decryptSecret(row.oauth_client_secret),
+      oauthClientSecret: decryptNullableSecret(this.cipher(), row.oauth_client_secret),
       oauthAuthorizationEndpoint: row.oauth_authorization_endpoint,
       oauthTokenEndpoint: row.oauth_token_endpoint,
       oauthScopes: row.oauth_scopes,
-      oauthAccessToken: this.decryptSecret(row.oauth_access_token),
-      oauthRefreshToken: this.decryptSecret(row.oauth_refresh_token),
+      oauthAccessToken: decryptNullableSecret(this.cipher(), row.oauth_access_token),
+      oauthRefreshToken: decryptNullableSecret(this.cipher(), row.oauth_refresh_token),
       oauthExpiresAt: row.oauth_expires_at,
       enabled: row.enabled,
     }));
@@ -140,8 +155,8 @@ export class HttpMcpConnectionStore {
     const result = await this.db
       .updateTable('http_mcp_connections')
       .set({
-        oauth_access_token: this.encryptSecret(tokens.accessToken),
-        oauth_refresh_token: this.encryptSecret(tokens.refreshToken),
+        oauth_access_token: encryptNullableSecret(this.cipher(), tokens.accessToken),
+        oauth_refresh_token: encryptNullableSecret(this.cipher(), tokens.refreshToken),
         oauth_expires_at: tokens.expiresAt?.toISOString() ?? null,
       })
       .where('id', '=', id)
