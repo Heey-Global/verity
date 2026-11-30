@@ -6,6 +6,31 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.115.0](https://github.com/Heey-Global/verity/compare/v4.114.0...v4.115.0) (2026-11-30)
+
+
+### Features
+
+* **network-shares:** browse and change network share folders in the session file explorer ([#3118](https://github.com/Heey-Global/verity/issues/3118)) ([af27d69](https://github.com/Heey-Global/verity/commit/af27d694cc13fab81476059c8876dfb9b03c9fb1))
+
+
+### Bug Fixes
+
+* **deps:** update agent clis ([#3102](https://github.com/Heey-Global/verity/issues/3102)) ([782f628](https://github.com/Heey-Global/verity/commit/782f62818261e28406fd4f7bc4705c20b34d6ea4))
+* **deps:** update gvisor runtime to release-20261123.1 ([#3103](https://github.com/Heey-Global/verity/issues/3103)) ([6c96453](https://github.com/Heey-Global/verity/commit/6c964539ee54bd164d54a4aecac951b6cd5eda5c))
+* **project-relay:** contain peer resets on raw streams ([#3114](https://github.com/Heey-Global/verity/issues/3114)) ([6c72523](https://github.com/Heey-Global/verity/commit/6c72523cf17167b21be8a17227a41ec72d5307a6))
+* **release:** retry failed pull request page decoding ([#3116](https://github.com/Heey-Global/verity/issues/3116)) ([e90b624](https://github.com/Heey-Global/verity/commit/e90b6247d6abc66d84355113f29198fc512c0f4b))
+* **server:** name the stalled step when a devcontainer build times out ([#3109](https://github.com/Heey-Global/verity/issues/3109)) ([6b1033b](https://github.com/Heey-Global/verity/commit/6b1033bc8009c825fbd8b3a810e6987cc5b54301))
+* **server:** restore gateway routes after relay restart ([#3119](https://github.com/Heey-Global/verity/issues/3119)) ([8c7e31e](https://github.com/Heey-Global/verity/commit/8c7e31ec05e1e347edab12cbc01035eff8bc46ba))
+* **server:** wake a slept project whose relay generation was re-registered ([#3111](https://github.com/Heey-Global/verity/issues/3111)) ([55de13d](https://github.com/Heey-Global/verity/commit/55de13d476d71ef524efddafe7ee8c93dbf7614a))
+* **website:** switch analytics to Umami ([#3105](https://github.com/Heey-Global/verity/issues/3105)) ([2b489a6](https://github.com/Heey-Global/verity/commit/2b489a60d80911842fea9cc48e1f36d95a5e88bc))
+
+
+### Performance Improvements
+
+* **matrix:** hold the connector's bindings read until there is work ([#3120](https://github.com/Heey-Global/verity/issues/3120)) ([eee80e6](https://github.com/Heey-Global/verity/commit/eee80e6ac3da284028a191e62eb4dcc7afd8ccfb))
+* **server:** announce task writes from the store and observe a digest; trim Matrix bindings ([#3110](https://github.com/Heey-Global/verity/issues/3110)) ([4b4fcde](https://github.com/Heey-Global/verity/commit/4b4fcdefb30a11876f17fe20398e3ae11f12831a))
+
 ## [4.114.0](https://github.com/Heey-Global/verity/compare/v4.113.0...v4.114.0) (2026-11-29)
 
 
