@@ -64,7 +64,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -474,6 +474,20 @@ async function hardenRemoteControlAutostart(packageDir) {
     note('no Remote Control startup — autostart hardening not applicable.');
     return;
   }
+  // Tripwire: the manual command (off, on) and the startup path are the only
+  // callers in 0.113.0. Another call site is an unreviewed way to connect.
+  for (const entry of await readdir(path.join(packageDir, 'dist'), {
+    recursive: true,
+    withFileTypes: true,
+  })) {
+    if (!entry.isFile() || !entry.name.endsWith('.js')) continue;
+    const candidate = path.join(entry.parentPath, entry.name);
+    const calls = (await readFile(candidate, 'utf8')).split('enableRemoteControl(').length - 1;
+    if (calls !== (candidate === file ? 3 : 0))
+      fail(
+        `upstream added a Remote Control call path in ${candidate}; re-audit autostart hardening`,
+      );
+  }
   let patched = source;
   if (!patched.includes(REMOTE_CONTROL_MARKER)) {
     patched = replaceRequired(
@@ -490,6 +504,16 @@ async function hardenRemoteControlAutostart(packageDir) {
       `    connect(session) {
         /* ${REMOTE_CONTROL_MARKER} */
         return undefined;
+`,
+      file,
+      'Remote Control',
+    );
+    patched = replaceRequired(
+      patched,
+      'export async function startRemoteControl(query, logger) {\n',
+      `export async function startRemoteControl(query, logger) {
+    /* ${REMOTE_CONTROL_MARKER} */
+    return undefined;
 `,
       file,
       'Remote Control',
@@ -521,6 +545,8 @@ async function hardenRemoteControlAutostart(packageDir) {
       prepare(startup);
       if (startup.connect(session) !== undefined) throw new Error('Remote Control still starts');
     }
+    if ((await module.startRemoteControl(session.query(), session.logger)) !== undefined)
+      throw new Error('startRemoteControl still connects');
     if (effects) throw new Error('Remote Control startup executed a side effect');
     const manual = module.parseRemoteControlCommand([{ type: 'text', text: '/remote-control' }]);
     if (manual?.action !== 'connect') throw new Error('manual /remote-control changed');

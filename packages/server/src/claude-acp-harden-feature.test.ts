@@ -637,6 +637,7 @@ console.log(JSON.stringify({exec, reload, supported, results,
     ['adapter-command.js', 'entries.push(PLUGIN_AVAILABLE_COMMAND);'],
     ['adapter-command.js', '!command || context.remoteSession'],
     ['adapter-command.js', 'if (claudeCodeOffersCommand(await query.supportedCommands()'],
+    ['plugin-command.js', 'export function pluginCommandMarkdown(result) {'],
     ['slash-commands.js', 'const UNSUPPORTED_COMMANDS = ['],
   ])('fails closed on anchor drift in %s: %s', async (file, anchor) => {
     const dir = await pluginPackage();
@@ -698,6 +699,7 @@ for (const prepare of [() => {}, (s) => s.restartedFrom({ turnedOff: false }),
  prepare(startup);
  connects.push(await startup.connect(session) ?? null);
 }
+connects.push((await m.startRemoteControl(query, session.logger)) ?? null);
 const autoEnabled = enabled;
 const manual = await m.runRemoteControlCommand(query,
  m.parseRemoteControlCommand([{ type: 'text', text: '/remote-control' }]), () => {});
@@ -709,7 +711,7 @@ describe('Claude Remote Control autostart hardening', () => {
     const file = path.join(dir, 'dist', 'remote-control.js');
     const before = await run([], REMOTE_CONTROL_PROBE(file));
     expect(before.code).toBe(0);
-    expect(JSON.parse(before.out)).toMatchObject({ asked: true, autoEnabled: 3 });
+    expect(JSON.parse(before.out)).toMatchObject({ asked: true, autoEnabled: 4 });
 
     const result = await harden(dir);
     expect(result.code).toBe(0);
@@ -718,7 +720,7 @@ describe('Claude Remote Control autostart hardening', () => {
     expect(after.code).toBe(0);
     expect(JSON.parse(after.out)).toMatchObject({
       asked: false,
-      connects: [null, null, null],
+      connects: [null, null, null, null],
       autoEnabled: 0,
       queried: 0,
       enabled: 1,
@@ -754,6 +756,10 @@ console.log(JSON.stringify({ notice: notice ?? null, enabled }));`,
   it.each([
     ['remote_control_auto_enable === true', 'remote_control_auto_enable == true'],
     ['    connect(session) {\n', '    connect(session, options) {\n'],
+    [
+      'export async function startRemoteControl(query, logger) {\n',
+      'export async function startRemoteControl(query, logger, options) {\n',
+    ],
   ])('fails closed on anchor drift: %s', async (anchor, drifted) => {
     const dir = await remoteControlPackage();
     await writeFile(
@@ -763,6 +769,17 @@ console.log(JSON.stringify({ notice: notice ?? null, enabled }));`,
     const result = await harden(dir);
     expect(result.code).toBe(1);
     expect(result.out).toContain('Remote Control hardening anchor');
+  });
+
+  it('fails when upstream adds another Remote Control call path', async () => {
+    const dir = await remoteControlPackage();
+    await writeFile(
+      path.join(dir, 'dist', 'restarts.js'),
+      'export const reconnect = (query) => query.enableRemoteControl(true);',
+    );
+    const result = await harden(dir);
+    expect(result.code).toBe(1);
+    expect(result.out).toContain('added a Remote Control call path');
   });
 
   it('skips legacy adapters without startup code', async () => {
