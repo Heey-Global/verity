@@ -82,6 +82,12 @@ const isMutation = (request: NetworkShareItemRequest) =>
 /** How long saved sign-in details are left alone after the NAS refused them. */
 export const SIGN_IN_PAUSE_MS = 5 * 60_000;
 
+// A NAS counts failed sign-ins and may block the server's address after a few.
+// Once the saved details are refused, every caller — agents and people alike —
+// stops retrying them for a while; new details from an administrator form a
+// new key at once. Shared by every instance below, as the NAS counts them all.
+const refusedSignIns = new Map<string, number>();
+
 export function createNetworkShareOperations(deps: {
   store: Pick<EventStore, 'networkShares'>;
   client: NetworkShareClient;
@@ -184,10 +190,6 @@ export function createNetworkShareOperations(deps: {
     return { folder, sharePath, ...(destination === undefined ? {} : { destination }) };
   };
 
-  // A NAS counts failed sign-ins and may block the server's address after a
-  // few. Once the saved details are refused, calls stop retrying them for a
-  // while; new details from an administrator form a new key at once.
-  const refusedSignIns = new Map<string, number>();
   const signInKey = (connectionId: string, target: SmbTarget) =>
     createHash('sha256')
       .update(connectionId)

@@ -292,7 +292,9 @@ export function NetworkSharesPane({
           try {
             const data = await file.data();
             if (data.size > NETWORK_SHARE_MAX_FILE_BYTES)
-              throw new Error('Files on network shares are limited to 10 MB.');
+              throw new Error(
+                `Files on network shares are limited to ${NETWORK_SHARE_MAX_FILE_BYTES / 1_000_000} MB.`,
+              );
             await client.networkShares.uploadFile(projectId, folderId, {
               parent: path,
               fileName: file.fileName,

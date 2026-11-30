@@ -15,7 +15,7 @@ export function readableNetworkShareFolders(
 /**
  * The folders behind the Files sheet's Network shares tab, which appears only
  * while at least one of them can be read. Loaded again with `reloadKey`; a
- * failure leaves the tab out rather than in the way of the other tabs.
+ * failed first load leaves the tab out rather than in the way of the others.
  */
 export function useNetworkShareFolders(
   client: VerityClient,
@@ -33,9 +33,8 @@ export function useNetworkShareFolders(
       (next) => {
         if (live) setFolders(readableNetworkShareFolders(next));
       },
-      () => {
-        if (live) setFolders([]);
-      },
+      // A failed refresh keeps the last list; the pane reports what fails inside it.
+      () => undefined,
     );
     return () => {
       live = false;

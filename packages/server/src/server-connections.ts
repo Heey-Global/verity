@@ -17,5 +17,8 @@ export function installConnections(app: FastifyInstance, ctx: ServerContext): vo
     isSealed: () => ctx.deps.secretCipher?.isSealed() === true,
   };
   installNetworkShares(app, networkShares);
-  installNetworkShareFiles(app, networkShares);
+  installNetworkShareFiles(app, {
+    ...networkShares,
+    accountsEnabled: () => ctx.deps.authRegistry?.isEnabled() === true,
+  });
 }

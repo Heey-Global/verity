@@ -11,6 +11,7 @@ import {
 } from './network-share-file-routes.js';
 import { NETWORK_SHARE_MAX_FILE_BYTES, NetworkShareError } from './network-share-smb.js';
 import type { NetworkShareClient } from './network-share-smb.js';
+import { createNetworkShareOperations } from './network-share-operations.js';
 import { BINARY_UPLOAD_ROUTES } from './server-support.js';
 
 const ADMIN = '00000000-0000-4000-8000-000000000001';
@@ -56,6 +57,8 @@ let connectionId: string;
 let folderId: string;
 /** A second folder on the same share that anna may write too. */
 let otherId: string;
+/** Whether the server has accounts; the routes then never act as the operator. */
+let accounts: boolean;
 
 beforeAll(async () => {
   ctx = await createTestDb();
@@ -125,6 +128,7 @@ beforeEach(async () => {
   ]);
   client = fakeClient();
   logged = [];
+  accounts = true;
   const sink = new Writable({
     write(chunk, _encoding, done) {
       for (const line of String(chunk).split('\n').filter(Boolean))
@@ -138,12 +142,12 @@ beforeEach(async () => {
   app.decorateRequest('localUserId', null);
   app.addHook('onRequest', async (request) => {
     const user = request.headers['x-test-user'];
-    request.localUserId = typeof user === 'string' ? user : null;
+    request.localUserId = typeof user === 'string' && user !== '' ? user : null;
   });
   app.addContentTypeParser('application/octet-stream', (_request, payload, done) => {
     done(null, payload);
   });
-  installNetworkShareFiles(app, { store, client });
+  installNetworkShareFiles(app, { store, client, accountsEnabled: () => accounts });
 });
 
 const base = () => `/projects/p1/network-shares/folders/${folderId}`;
@@ -349,5 +353,50 @@ describe('network share files per person', () => {
   // parsed, or refused, instead of as its bytes.
   it('streams uploads through the server upload parser', () => {
     expect(BINARY_UPLOAD_ROUTES.has(NETWORK_SHARE_UPLOAD_ROUTE)).toBe(true);
+  });
+
+  // With accounts, every call acts for a person; a call that reaches a route
+  // without one must not fall back to the owners' level.
+  it('gives a call without a person no access while the server has accounts', async () => {
+    const anonymous = () =>
+      app.inject({ method: 'GET', url: `${base()}/entries`, headers: { 'x-test-user': '' } });
+    expect((await anonymous()).statusCode).toBe(404);
+    expect(client.list).not.toHaveBeenCalled();
+    // Without accounts the one operator holds the owners' level, here read only.
+    accounts = false;
+    expect((await anonymous()).statusCode).toBe(200);
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: `${base()}/directories`,
+          headers: { 'x-test-user': '' },
+          payload: { path: 'New' },
+        })
+      ).statusCode,
+    ).toBe(403);
+  });
+
+  // The NAS counts every failed sign-in, whoever caused it; people and agents
+  // must pause together, or the share sees twice the attempts before a lockout.
+  it('pauses sign-ins refused for anyone, people and agents alike', async () => {
+    const folder = (await store.networkShares.projectFolder('p1', folderId))!;
+    const levels = async () => () => 'read-write' as const;
+    const refusing = {
+      ...client,
+      list: vi.fn<NetworkShareClient['list']>(async () =>
+        Promise.reject(new NetworkShareError('sign_in_failed')),
+      ),
+    };
+    const people = createNetworkShareOperations({ store, client: refusing });
+    const agents = createNetworkShareOperations({ store, client: refusing });
+    await expect(
+      people.run(levels, 'read', folder, (target) => refusing.list(target, folder.path)),
+    ).rejects.toMatchObject({ code: 'sign_in_failed' });
+    await expect(
+      agents.run(levels, 'read', folder, (target) => refusing.list(target, folder.path)),
+    ).rejects.toMatchObject({ code: 'sign_in_failed' });
+    // The second caller never reached the share.
+    expect(refusing.list).toHaveBeenCalledTimes(1);
   });
 });

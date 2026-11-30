@@ -171,6 +171,10 @@ export function SessionFilesSheet({
   const [driveMoving, setDriveMoving] = useState<readonly DriveFile[] | null>(null);
   const reload = useCallback(() => setReloadKey((key) => key + 1), []);
   const shareFolders = useNetworkShareFolders(client, projectId, reloadKey);
+  // The last folder taken away (or out of reach) leaves the tab; Code shows again.
+  useEffect(() => {
+    if (sharesActive && shareFolders.length === 0) setSharesActive(false);
+  }, [shareFolders.length, sharesActive]);
   const drive = useSessionDrive({
     client,
     projectId,

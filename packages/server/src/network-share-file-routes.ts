@@ -51,6 +51,8 @@ export interface NetworkShareFileRouteContext {
   store: Pick<EventStore, 'getProject' | 'networkShares'>;
   client: NetworkShareClient;
   isSealed?: () => boolean;
+  /** Whether the server has accounts; without them every call acts as the one operator. */
+  accountsEnabled?: () => boolean;
 }
 
 /** The reply for a refusal, in a person's terms rather than an agent's. */
@@ -114,12 +116,19 @@ export function installNetworkShareFiles(
 ): void {
   const operations = createNetworkShareOperations(ctx);
 
-  /** The person's levels, read again for every check; without accounts, the operator's. */
+  /**
+   * The person's levels, read again for every check. Without accounts the one
+   * operator holds the owners' level; with them, a call without a person has none.
+   */
   const levelsFor = (projectId: string, request: FastifyRequest) => () =>
     networkShareLevels(
       ctx.store,
       projectId,
-      request.localUserId ? { kind: 'user', userId: request.localUserId } : { kind: 'operator' },
+      request.localUserId
+        ? { kind: 'user', userId: request.localUserId }
+        : ctx.accountsEnabled?.() === true
+          ? { kind: 'nobody' }
+          : { kind: 'operator' },
     );
 
   /**
@@ -290,7 +299,7 @@ export function installNetworkShareFiles(
                 }
             : undefined,
         async ({ projectId, resolved, levels }) => {
-          const { path: itemPath, content, expectedVersion } = body.data!;
+          const { content, expectedVersion } = body.data!;
           const bytes = Buffer.from(content, 'utf8');
           if (bytes.byteLength > NETWORK_SHARE_MAX_FILE_BYTES)
             throw new NetworkShareError('too_large');
@@ -307,7 +316,12 @@ export function installNetworkShareFiles(
                   : ctx.client.update(target, resolved.sharePath, bytes, expectedVersion),
               ),
           );
-          return { path: itemPath, content, version: info.version, size: info.size };
+          return {
+            path: networkShareRelativeTo(resolved.folder, resolved.sharePath),
+            content,
+            version: info.version,
+            size: info.size,
+          };
         },
       );
     },
