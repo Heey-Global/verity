@@ -41,25 +41,43 @@ export function createBindingsWaits(store: WaitStore) {
         wake?.();
       });
       try {
-        const body = await read();
-        if (closed || changed || !holdsJson(request, body)) return body;
-        const due = await store.outbound.nextClaimAt(accountId);
-        const ms = Math.min(seconds * 1000, due ? due.getTime() - Date.now() : Infinity);
-        const socket = request.raw.socket;
-        if (ms <= 0 || changed || closed || socket?.destroyed) return body;
-        await new Promise<void>((resolve) => {
-          const done = () => {
-            clearTimeout(timer);
-            socket?.off('close', done);
-            waiting.delete(done);
-            resolve();
-          };
-          const timer = setTimeout(done, ms);
-          socket?.once('close', done);
-          waiting.add(done);
-          wake = done;
-        });
-        return await read();
+        const deadline = Date.now() + seconds * 1000;
+        let body = await read();
+        // A wake can be spurious, e.g. a repeated discovery that changed
+        // nothing: keep holding while the answer is unchanged and nothing is due.
+        for (;;) {
+          if (closed || !holdsJson(request, body)) return body;
+          if (changed) {
+            // The read may predate the change: read again before answering.
+            if (Date.now() >= deadline) return body;
+            changed = false;
+            body = await read();
+            continue;
+          }
+          const due = await store.outbound.nextClaimAt(accountId);
+          const ms = Math.min(deadline, due ? due.getTime() : Infinity) - Date.now();
+          const socket = request.raw.socket;
+          if (ms <= 0 || closed || socket?.destroyed) return body;
+          if (changed) continue;
+          let timedOut = false;
+          await new Promise<void>((resolve) => {
+            const done = () => {
+              clearTimeout(timer);
+              socket?.off('close', done);
+              waiting.delete(done);
+              resolve();
+            };
+            const timer = setTimeout(() => {
+              timedOut = true;
+              done();
+            }, ms);
+            socket?.once('close', done);
+            waiting.add(done);
+            wake = done;
+          });
+          wake = undefined;
+          if (timedOut || closed || socket?.destroyed) return await read();
+        }
       } finally {
         stop();
       }

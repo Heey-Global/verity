@@ -126,6 +126,17 @@ it('ignores changes of other accounts', async () => {
   expect((await read.response).statusCode).toBe(200);
 });
 
+it('keeps holding after an announcement that left the list unchanged', async () => {
+  const read = hold(await currentTag());
+  // The connector reports joined rooms again; the binding stays as it was.
+  await ctx.store.integrations.discoverSource({ accountId, sourceId: roomId, displayName: 'Room' });
+  await settle();
+  // An early 304 here would cost the connector its next ten seconds.
+  expect(read.answered()).toBe(false);
+  await ctx.store.integrations.setSourcePaused(accountId, roomId, true);
+  expect((await read.response).statusCode).toBe(200);
+});
+
 it('wakes the connector for an approved message, and answers at once while one is due', async () => {
   const tag = await currentTag();
   const read = hold(tag);

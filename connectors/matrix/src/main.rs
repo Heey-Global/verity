@@ -1034,7 +1034,10 @@ async fn main() -> Result<()> {
                     }
                     Err(error) => {
                         warn!(%error, "cannot read room bindings");
-                        if wait.is_some() {
+                        // Only a read that failed after being held for a while
+                        // was cut on the way; a refused connection or an error
+                        // answered at once, as while Verity restarts, is not.
+                        if wait.is_some() && round.elapsed() >= Duration::from_secs(5) {
                             held_failures += 1;
                             // A held read that ran out its time was cut on the way.
                             let timed_out = error
