@@ -4,7 +4,6 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
 import { serverImportViolations } from './server-import-guard.mjs';
-
 const FACADE = 'packages/store/src/store.ts';
 const SESSION_MOVE_COMPATIBILITY = 'packages/store/src/session-move-compatibility.ts';
 const EVENT_WRITE_COMPATIBILITY = 'packages/store/src/event-write-compatibility.ts';
@@ -16,7 +15,6 @@ const SETTINGS_COMPATIBILITY = 'packages/store/src/settings-compatibility.ts';
 const DEBT = 'scripts/store-architecture-debt.json';
 const AUTOMATION_COMPATIBILITY = 'packages/store/src/session-automation-compatibility.ts';
 const WORKSPACE_COMPATIBILITY = 'packages/store/src/google-workspace-compatibility.ts';
-
 /** Only direct collaborator calls with forwarded parameters belong in facade methods.
  * Callback adapters and lifecycle infrastructure remain explicit migration debt.
  * @param {string} text
@@ -117,6 +115,14 @@ export function facadeImplementations(
         ? statements[0].expression
         : undefined;
     const parameterNodes = ts.isFunctionLike(member) ? member.parameters : [];
+    const cleanupReceiver =
+      name === 'finishSessionDeletionCleanup' &&
+      expression &&
+      ts.isCallExpression(expression) &&
+      ts.isPropertyAccessExpression(expression.expression) &&
+      expression.expression.name.text === name &&
+      ts.isPropertyAccessExpression(expression.expression.expression) &&
+      expression.expression.expression.name.text === 'sessionLifecycle';
     const forwarded =
       ts.isMethodDeclaration(member) &&
       !member.asteriskToken &&
@@ -136,9 +142,10 @@ export function facadeImplementations(
       expression.expression.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
       expression.expression.expression.name.text !== 'db' &&
       expression.expression.expression.name.text !== 'rootDb' &&
-      expression.arguments.length === parameterNodes.length &&
+      expression.arguments.length === parameterNodes.length + Number(cleanupReceiver) &&
       expression.arguments.every((argument, index) => {
         const parameter = parameterNodes[index];
+        if (!parameter && cleanupReceiver) return argument.kind === ts.SyntaxKind.ThisKeyword;
         if (!parameter || Boolean(parameter.dotDotDotToken) !== ts.isSpreadElement(argument)) {
           return false;
         }

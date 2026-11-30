@@ -972,7 +972,7 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
   }
 
   async finishSessionDeletionCleanup(sessionId: string): Promise<void> {
-    await this.withSessionDeletionCleanup(sessionId, () => Promise.resolve(true));
+    return this.sessionLifecycle.finishSessionDeletionCleanup(sessionId, this);
   }
 
   /** Hold cross-Server cleanup ownership without a transaction around host I/O.

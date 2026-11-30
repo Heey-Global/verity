@@ -65,6 +65,29 @@ it.each(['appId, sessionId', 'sessionId', 'sessionId, sessionId'])(
   },
 );
 
+it('only accepts the facade receiver for the named session cleanup forwarding call', () => {
+  const source = (call: string) =>
+    'class EventStore { finishSessionDeletionCleanup(id: string) { return ' + call + '; } }';
+
+  expect(
+    facadeImplementations(source('this.sessionLifecycle.finishSessionDeletionCleanup(id, this)')),
+  ).toEqual({});
+  expect(
+    facadeImplementations(
+      source('this /* receiver */ .sessionLifecycle.finishSessionDeletionCleanup(id, this)'),
+    ),
+  ).toEqual({});
+  for (const call of [
+    'this.sessionLifecycle.finishSessionDeletionCleanup(id, {})',
+    'this.sessionLifecycle.finishSessionDeletionCleanup(id.trim(), this)',
+    'this.otherStore.finishSessionDeletionCleanup(id, this)',
+  ]) {
+    expect(Object.keys(facadeImplementations(source(call)))).toEqual([
+      'finishSessionDeletionCleanup',
+    ]);
+  }
+});
+
 it('checks computed method names and rest forwarding', () => {
   expect(
     facadeImplementations('class EventStore { read(...ids) { return this.events.read(...ids); } }'),
