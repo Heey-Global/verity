@@ -1036,7 +1036,11 @@ async fn main() -> Result<()> {
                         warn!(%error, "cannot read room bindings");
                         if wait.is_some() {
                             held_failures += 1;
-                            if held_failures >= 3 {
+                            // A held read that ran out its time was cut on the way.
+                            let timed_out = error
+                                .downcast_ref::<reqwest::Error>()
+                                .is_some_and(reqwest::Error::is_timeout);
+                            if timed_out || held_failures >= 3 {
                                 held_failures = 0;
                                 plain_until = Some(round + Duration::from_secs(3600));
                             }
@@ -1060,11 +1064,22 @@ async fn main() -> Result<()> {
         if watcher.is_finished() {
             bail!("Matrix bindings watcher stopped");
         }
-        // Bindings that stopped refreshing, through failed reads or a task that
-        // ended, must not be acted on or reported as a healthy connector.
+        // Bindings that stopped refreshing are not acted on, and the connector
+        // reports itself offline until they refresh again.
         let read_at = Duration::from_millis(bindings_read_at.load(Ordering::Relaxed));
         if started.elapsed().saturating_sub(read_at) > Duration::from_secs(BINDINGS_STALE_SECONDS) {
             warn!("room bindings are stale; waiting for Verity");
+            if let Err(error) = api
+                .report_account(
+                    &credentials.endpoint,
+                    "offline",
+                    Some("Waiting for Verity room bindings".to_string()),
+                    None,
+                )
+                .await
+            {
+                warn!(%error, "could not update connector status");
+            }
             sleep(Duration::from_secs(10)).await;
             continue;
         }
