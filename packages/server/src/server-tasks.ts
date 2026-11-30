@@ -26,9 +26,9 @@ export function installTasks(app: FastifyInstance, ctx: ServerContext, wiring: T
     instanceClaudeServes,
     publishSessionEvent,
   } = wiring;
-  // Every committed task write announces itself, whoever wrote it: the routes,
-  // agent steps, QA follow-ups and the assistant. The list is then only
-  // re-sampled as a fallback for writes outside the task store.
+  // Writes through the task store announce themselves once committed, whoever
+  // wrote them: the routes, agent steps, QA follow-ups and the assistant. Task
+  // changes inside other transactions are left to the observer's sampling.
   const stopAnnouncing = deps.eventStore.tasks.onChange(() => resources.invalidate('/tasks'));
   app.addHook('onClose', (_instance, done) => {
     stopAnnouncing();
