@@ -12,7 +12,25 @@ const trains = [
 const shaPattern = /^[a-f0-9]{40}$/;
 /** @param {string} command @param {string[]} args */
 function execute(command, args) {
-  return execFileSync(command, args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }).trim();
+  return execFileSync(command, args, {
+    encoding: 'utf8',
+    maxBuffer: 32 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+}
+
+/** @param {typeof execute} run @param {string[]} args */
+function readPullRequests(run, args) {
+  try {
+    return run('gh', args);
+  } catch (error) {
+    const stderr = /** @type {{ stderr?: string } | null} */ (error)?.stderr;
+    if (!stderr?.includes("invalid character 'u' looking for beginning of value")) throw error;
+    // Pagination may have emitted earlier pages before jq failed. Read the
+    // entire listing again so no release decision uses partial metadata.
+    console.warn('GitHub CLI could not decode a pull request page. Retrying the listing once.');
+    return run('gh', args);
+  }
 }
 
 /**
@@ -50,7 +68,7 @@ export function registerReleaseTags(mode, head, options = {}) {
       throw new Error(`Invalid ${spec.train} release version at ${sha}`);
     return version;
   };
-  const records = run('gh', [
+  const records = readPullRequests(run, [
     'api',
     '--paginate',
     `repos/${repository}/pulls?state=closed&base=main&per_page=100`,
