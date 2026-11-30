@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.9.0](https://github.com/Heey-Global/verity/compare/website-v2.8.2...website-v2.9.0) (2026-11-30)
+
+
+### Features
+
+* **website:** track key interactions with Umami ([#3113](https://github.com/Heey-Global/verity/issues/3113)) ([23c8530](https://github.com/Heey-Global/verity/commit/23c8530fb36d846e83df7fa62fbf3f2eb2c005bb))
+
 ## [2.8.2](https://github.com/Heey-Global/verity/compare/website-v2.8.1...website-v2.8.2) (2026-11-30)
 
 
