@@ -91,11 +91,7 @@ const folders = (projectId: string) =>
  * The network share calls, bound to the client's `request`; `upload` and
  * `baseUrl` serve the folder files (network-share-files-api.ts).
  */
-export function networkSharesClient(
-  request: Request,
-  upload: Request = request,
-  baseUrl: () => string = () => '',
-) {
+export function networkSharesClient(request: Request, upload: Request, baseUrl: () => string) {
   return {
     ...networkShareFilesClient(request, upload, baseUrl),
     /** Connected shares; administrators only. Passwords are never returned. */

@@ -70,6 +70,7 @@ const pane = (client: VerityClient, folders = FOLDERS) =>
       tabs={null}
       onClose={() => {}}
       onFoldersChanged={() => {}}
+      onBusyChange={() => {}}
     />,
   );
 

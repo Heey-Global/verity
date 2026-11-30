@@ -172,6 +172,7 @@ export function SessionFilesSheet({
   const reload = useCallback(() => setReloadKey((key) => key + 1), []);
   // Listed on opening and when the tab finds its access changed, not on every file change.
   const [shareReload, setShareReload] = useState(0);
+  const [sharesBusy, setSharesBusy] = useState(false);
   const shareFolders = useNetworkShareFolders(client, projectId, shareReload);
   // The last folder taken away (or out of reach) leaves the tab; Code shows again.
   useEffect(() => {
@@ -781,7 +782,7 @@ export function SessionFilesSheet({
       sharesActive={sharesActive}
       shares={shareFolders.length > 0}
       drive={Boolean(projectId)}
-      disabled={mutating}
+      disabled={mutating || sharesBusy}
       onCode={() => {
         setSharesActive(false);
         navigateRoot('worktree');
@@ -823,6 +824,7 @@ export function SessionFilesSheet({
               tabs={rootTabs}
               onClose={onClose}
               onFoldersChanged={() => setShareReload((key) => key + 1)}
+              onBusyChange={setSharesBusy}
             />
           ) : (
             <>

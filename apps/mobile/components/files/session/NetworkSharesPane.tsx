@@ -74,6 +74,7 @@ export function NetworkSharesPane({
   tabs,
   onClose,
   onFoldersChanged,
+  onBusyChange,
 }: {
   client: VerityClient;
   projectId: string;
@@ -84,6 +85,8 @@ export function NetworkSharesPane({
   onClose: () => void;
   /** A refusal suggests the folders or levels changed; the sheet lists them again. */
   onFoldersChanged: () => void;
+  /** While a change or upload runs, the sheet holds its tabs, as it does for its own. */
+  onBusyChange: (busy: boolean) => void;
 }) {
   const { theme } = useUnistyles();
   const [confirm, confirmSheet] = useConfirm();
@@ -113,6 +116,12 @@ export function NetworkSharesPane({
   const [dropActive, setDropActive] = useState(false);
   const previewRequest = useRef(0);
   const reload = useCallback(() => setReloadKey((key) => key + 1), []);
+
+  useEffect(() => {
+    onBusyChange(mutating || uploading);
+    // Told on every change of the two; the callback only stores it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mutating, uploading]);
 
   const folder = folders.find((candidate) => candidate.id === folderId);
   const canWrite = folder !== undefined && networkShareLevel(folder) === 'read-write';
@@ -228,7 +237,8 @@ export function NetworkSharesPane({
           // As in Code: what cannot be shown here opens in another app.
           if (caught instanceof VerityApiError && (caught.status === 413 || caught.status === 415))
             openWith(keyOf(folderId, entry.path));
-          else setError(message(caught));
+          // The list itself is fine; the file alone could not be opened.
+          else Alert.alert('Could not open file', message(caught));
         },
       )
       .finally(() => {
