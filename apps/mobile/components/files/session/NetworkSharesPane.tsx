@@ -489,7 +489,8 @@ export function NetworkSharesPane({
               disabled={mutating}
               onPress={() => (selecting ? toggle(entry) : openFile(entry))}
               onLongPress={!selecting && file && canWrite ? () => startSelection(entry) : undefined}
-              onMenu={() => setMenuFor({ entry, inPreview: false })}
+              // A sub-folder of a read-only folder has nothing to offer but opening.
+              onMenu={file || canWrite ? () => setMenuFor({ entry, inPreview: false }) : undefined}
               onDelete={canWrite ? () => confirmDelete([entry]) : undefined}
             />
           );

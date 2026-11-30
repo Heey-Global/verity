@@ -112,6 +112,8 @@ describe('Network shares tab', () => {
     fireEvent.press(screen.getByText('Reference'));
     fireEvent.press(await screen.findByLabelText('Actions for venue-guide.md'));
     expect(menuLabels()).toEqual([FILE_ACTION.open.label, FILE_ACTION.openWith.label]);
+    // A sub-folder there offers nothing but opening, so it has no empty menu.
+    expect(screen.queryByLabelText('Actions for Schedules')).toBeNull();
     expect(screen.getByLabelText('This network share folder is read-only')).toBeDisabled();
   });
 

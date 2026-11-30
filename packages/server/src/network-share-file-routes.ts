@@ -52,7 +52,7 @@ export interface NetworkShareFileRouteContext {
   client: NetworkShareClient;
   isSealed?: () => boolean;
   /** Whether the server has accounts; without them every call acts as the one operator. */
-  accountsEnabled?: () => boolean;
+  accountsEnabled: () => boolean;
 }
 
 /** The reply for a refusal, in a person's terms rather than an agent's. */
@@ -126,7 +126,7 @@ export function installNetworkShareFiles(
       projectId,
       request.localUserId
         ? { kind: 'user', userId: request.localUserId }
-        : ctx.accountsEnabled?.() === true
+        : ctx.accountsEnabled()
           ? { kind: 'nobody' }
           : { kind: 'operator' },
     );
