@@ -12,7 +12,10 @@ import {
   startProjectClaudeUnixListener,
   type ProjectClaudeUnixListener,
 } from './project-claude-unix-listener.js';
-import { createDockerProjectRelayStarter } from './project-relay-docker.js';
+import {
+  createDockerProjectRelayStarter,
+  type DockerProjectRelayOptions,
+} from './project-relay-docker.js';
 import {
   ProjectRelayLifecycle,
   type ProjectRelayRuntime,
@@ -39,6 +42,7 @@ export interface ProjectRelayRuntimeOptions {
   sandboxNetwork(
     sandbox: Pick<InternalConnectionIdentity, 'projectId' | 'userId' | 'projectDefault'>,
   ): string;
+  onRestartedInPlace?: DockerProjectRelayOptions['onRestartedInPlace'];
   /** The person of a project's original sandbox. */
   defaultSandboxUser(projectId: string): Promise<string | undefined>;
   /** Narrow dependency-injection seams used by composition tests. */
@@ -116,6 +120,7 @@ export function createProjectRelayRuntime(
       socketOwnerUid: options.socketOwnerUid,
       relayGid: options.relayGid,
       sandboxNetwork: (sandbox) => options.sandboxNetwork(sandbox),
+      onRestartedInPlace: options.onRestartedInPlace,
       log: options.app.log,
     });
 

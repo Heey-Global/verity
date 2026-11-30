@@ -6,8 +6,11 @@ import type { GhTokenCapabilityRegistry } from './github-token-broker.js';
 import type { ProjectInternalUnixListener } from './internal-listener.js';
 import type { ProjectClaudeUnixListener } from './project-claude-unix-listener.js';
 import { originalSandbox } from './project-relay-lifecycle.js';
+import { createDockerProjectRelayStarter } from './project-relay-docker.js';
 import { createProjectRelayRuntime } from './project-relay-runtime.js';
 import type { SigningCapabilityRegistry } from './signing-capability.js';
+
+vi.mock('./project-relay-docker.js', () => ({ createDockerProjectRelayStarter: vi.fn() }));
 
 const SANDBOX_USER = '00000000-0000-4000-8000-000000000001';
 
@@ -53,6 +56,8 @@ describe('project relay runtime composition', () => {
       quiesce: vi.fn(async () => {}),
       close: vi.fn(async () => {}),
     }));
+    const onRestartedInPlace = vi.fn();
+    vi.mocked(createDockerProjectRelayStarter).mockReturnValueOnce(startRelay);
     const runtime = createProjectRelayRuntime({
       app: {} as FastifyInstance,
       docker: {} as DockerClient,
@@ -71,8 +76,11 @@ describe('project relay runtime composition', () => {
       startBrokerListener: vi.fn(async () => broker),
       startClaudeListener: vi.fn(async () => claude),
       startCodexListener: vi.fn(async () => codex),
-      startRelay,
+      onRestartedInPlace,
     });
+    expect(createDockerProjectRelayStarter).toHaveBeenCalledWith(
+      expect.objectContaining({ onRestartedInPlace }),
+    );
 
     await expect(
       runtime.start({

@@ -17,8 +17,15 @@ function fixture() {
     forgeConnections: { get: getConnection },
     projectSandboxes: { projectDefault: vi.fn() },
   } as unknown as Context['eventStore'];
+  const listenerDiscovery = { invalidateProject: vi.fn() };
+  const restartRoutes = {
+    refresh: vi.fn<Context['restartRoutes']['refresh']>().mockResolvedValue(undefined),
+    close: vi.fn(),
+  };
   const context = {
-    app: {},
+    listenerDiscovery,
+    restartRoutes,
+    app: { addHook: vi.fn(), log: { warn: vi.fn() } },
     config: {
       dataVolumeRoot: '/data',
       dataVolume: 'data',
@@ -32,7 +39,7 @@ function fixture() {
     eventStore,
     sandboxNetworkName: vi.fn(),
   } as unknown as Context;
-  return { context, getProject, getConnection };
+  return { context, getProject, getConnection, listenerDiscovery, restartRoutes };
 }
 function options(): ProjectRelayRuntimeOptions {
   return vi.mocked(createProjectRelayRuntime).mock.calls.at(-1)![0];
@@ -102,6 +109,27 @@ describe('embedded project relay runtime', () => {
       claudeSocketRoot: '/data/relay/claude',
       codexSocketRoot: '/data/relay/codex',
     });
+  });
+
+  it('invalidates listeners and queues gateway routing after an in-place restart', () => {
+    const f = fixture();
+    installEmbeddedProjectRelayRuntime(f.context);
+    let finishProjection!: () => void;
+    f.restartRoutes.refresh.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishProjection = resolve;
+      }),
+    );
+    options().onRestartedInPlace!({
+      projectId: 'project',
+      userId: 'person',
+      projectDefault: false,
+      containerGeneration: 'generation',
+    });
+    expect(f.listenerDiscovery.invalidateProject).toHaveBeenCalledExactlyOnceWith('project');
+    expect(f.restartRoutes.refresh).toHaveBeenCalledOnce();
+    expect(f.listenerDiscovery.invalidateProject).toHaveBeenCalledBefore(f.restartRoutes.refresh);
+    finishProjection();
   });
 
   it('uses GitHub authorities for non-Forgejo projects', async () => {

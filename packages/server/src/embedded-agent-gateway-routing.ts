@@ -14,12 +14,34 @@ import { sandboxIdentity } from './sandbox-identity.js';
 
 type GatewayState = ReturnType<typeof createEmbeddedAgentGateway>['state'];
 
+export type RouteInspectionFailureHandler = (
+  error: unknown,
+  binding: ClaudeEgressPeerBinding,
+) => void;
+
+function matchesSandboxBinding(
+  binding: ClaudeEgressPeerBinding,
+  sandbox: ProjectRelaySandboxRef,
+  fingerprint: string | undefined,
+): boolean {
+  // A binding naming a person vouches only for that person's sandbox.
+  return (
+    binding.projectId === sandbox.projectId &&
+    binding.fingerprint256 === fingerprint &&
+    (sandbox.userId === undefined ||
+      binding.userId === undefined ||
+      binding.userId === sandbox.userId)
+  );
+}
+
 export function createEmbeddedAgentGatewayReadiness({
   secretRoot,
   state: agentGatewayState,
+  refreshRoutes,
 }: {
   secretRoot: string | undefined;
   state: Pick<GatewayState, 'bindings' | 'bindingProjection'>;
+  refreshRoutes?: (onIncomplete: RouteInspectionFailureHandler) => Promise<void>;
 }) {
   const projectRelayControlRef: { current: Pick<ProjectRelayControl, 'isHealthy'> | undefined } = {
     current: undefined,
@@ -47,28 +69,56 @@ export function createEmbeddedAgentGatewayReadiness({
     // A woken Sandbox holds a certificate re-issued after its creation-time label
     // was written; the provisioner vouches for that one per container generation.
     const fingerprint = projectedAgentGatewayFingerprint(secretRoot, sandbox.projectId, inspected);
-    return (
-      fingerprint !== undefined &&
-      agentGatewayState.bindings.some(
-        (binding) =>
-          binding.projectId === sandbox.projectId &&
-          binding.fingerprint256 === fingerprint &&
-          // A binding names its person; it vouches only for that person's sandbox.
-          (sandbox.userId === undefined ||
-            binding.userId === undefined ||
-            binding.userId === sandbox.userId),
-      )
+    return agentGatewayState.bindings.some((binding) =>
+      matchesSandboxBinding(binding, sandbox, fingerprint),
     );
+  };
+  let routeRefresh: Promise<readonly Parameters<RouteInspectionFailureHandler>[]> | undefined;
+  const refreshMissingRoutes = () => {
+    routeRefresh ??= (async () => {
+      const failures: Parameters<RouteInspectionFailureHandler>[] = [];
+      await refreshRoutes?.((...failure) => {
+        failures.push(failure);
+      });
+      return failures;
+    })().finally(() => {
+      routeRefresh = undefined;
+    });
+    return routeRefresh;
   };
   const agentGatewayReady = async (
     sandbox: ProjectRelaySandboxRef,
     inspected: Awaited<ReturnType<DockerClient['inspectContainer']>>,
+    retryMissingRoute = false,
   ): Promise<boolean> => {
-    await agentGatewayState.bindingProjection;
-    return (
-      (await healthyRelayGeneration(sandbox, inspected)) &&
-      hasProjectedAgentGatewayBinding(sandbox, inspected)
-    );
+    let previousProjectionFailed = false;
+    try {
+      await agentGatewayState.bindingProjection;
+    } catch (error) {
+      if (!retryMissingRoute || refreshRoutes === undefined) {
+        throw new Error('Agent Gateway binding projection failed', { cause: error });
+      }
+      previousProjectionFailed = true;
+    }
+    if (!(await healthyRelayGeneration(sandbox, inspected))) return false;
+    if (!previousProjectionFailed && hasProjectedAgentGatewayBinding(sandbox, inspected))
+      return true;
+    if (!retryMissingRoute || refreshRoutes === undefined) return false;
+    const fingerprint = projectedAgentGatewayFingerprint(secretRoot, sandbox.projectId, inspected);
+    if (fingerprint === undefined) return false;
+    // A restart can leave Docker running even if rebuilding the gateway snapshot
+    // failed. Retry the projection once before considering a sandbox rebuild.
+    const failures = await refreshMissingRoutes();
+    const inspectionFailure = failures.find(([, binding]) =>
+      matchesSandboxBinding(binding, sandbox, fingerprint),
+    )?.[0];
+    const ready = await agentGatewayReady(sandbox, inspected);
+    if (!ready && inspectionFailure !== undefined) {
+      throw new Error('Agent Gateway route inspection did not complete', {
+        cause: inspectionFailure,
+      });
+    }
+    return ready;
   };
 
   return { projectRelayControlRef, healthyRelayGeneration, agentGatewayReady };
@@ -91,8 +141,16 @@ export function createEmbeddedAgentGatewayRouting({
     typeof createEmbeddedAgentGatewayReadiness
   >['healthyRelayGeneration'];
 }) {
+  const hasCachedBinding = (binding: ClaudeEgressPeerBinding): boolean =>
+    agentGatewayState.bindings.some(
+      (cached) =>
+        cached.projectId === binding.projectId &&
+        cached.userId === binding.userId &&
+        cached.fingerprint256 === binding.fingerprint256,
+    );
   const routedAgentGatewayBindings = async (
     bindings: readonly ClaudeEgressPeerBinding[],
+    onIncomplete?: RouteInspectionFailureHandler,
   ): Promise<readonly ClaudeEgressPeerBinding[]> => {
     const docker = getDocker();
     if (docker === undefined || agentGatewayUrl === undefined) return [];
@@ -109,23 +167,37 @@ export function createEmbeddedAgentGatewayRouting({
         routed.push(binding);
         continue;
       }
-      const project = await eventStore.getProject(binding.projectId);
-      if (project === undefined || project.kind === 'control_plane') continue;
-      // A person's own sandbox is routed too: the gateway serves it with that
-      // person's own login or none, and the synchronizer withdraws such routes
-      // from a gateway that cannot tell people apart (ADR 0023 §3–4).
+      let project: Awaited<ReturnType<EventStore['getProject']>>;
       try {
-        // Each binding is checked against its own person's container and relay; the
-        // original container vouches only for the original sandbox's bindings.
+        project = await eventStore.getProject(binding.projectId);
+      } catch (error) {
+        if (onIncomplete === undefined) {
+          throw new Error('Could not look up project for Agent Gateway routing', { cause: error });
+        }
+        if (hasCachedBinding(binding)) routed.push(binding);
+        onIncomplete(error, binding);
+        continue;
+      }
+      if (project === undefined || project.kind === 'control_plane') continue;
+      let containerName: string;
+      let sandbox: ProjectRelaySandboxRef;
+      try {
+        // Each person's binding is checked against that person's container and relay.
         const defaultUser = await recordedDefaultSandboxUser(eventStore, project.id);
-        const sandbox =
+        sandbox =
           binding.userId === undefined || binding.userId === defaultUser
             ? originalSandbox(project.id)
             : { projectId: project.id, userId: binding.userId, projectDefault: false };
-        const containerName =
+        containerName =
           sandbox.userId === undefined
             ? project.containerName
             : sandboxIdentity(project, sandbox).containerName;
+      } catch (error) {
+        if (onIncomplete !== undefined && hasCachedBinding(binding)) routed.push(binding);
+        onIncomplete?.(error, binding);
+        continue;
+      }
+      try {
         const inspected = await docker.inspectContainer(containerName);
         if (await healthyRelayGeneration(sandbox, inspected)) {
           routed.push(binding);
@@ -138,13 +210,10 @@ export function createEmbeddedAgentGatewayRouting({
         const transient =
           error instanceof DockerError &&
           (error.kind === 'network' || (error.kind === 'other' && (error.status ?? 0) >= 500));
-        const previouslyRouted = agentGatewayState.bindings.some(
-          (routed) =>
-            routed.projectId === binding.projectId &&
-            routed.userId === binding.userId &&
-            routed.fingerprint256 === binding.fingerprint256,
-        );
-        if (transient && previouslyRouted) routed.push(binding);
+        if (transient && hasCachedBinding(binding)) routed.push(binding);
+        if (!(error instanceof DockerError && error.kind === 'container_not_found')) {
+          onIncomplete?.(error, binding);
+        }
       }
     }
     return routed;

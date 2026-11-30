@@ -57,6 +57,7 @@ export interface DockerProjectRelayOptions {
   sandboxNetwork(
     sandbox: Pick<InternalConnectionIdentity, 'projectId' | 'userId' | 'projectDefault'>,
   ): string;
+  onRestartedInPlace?: ((identity: InternalConnectionIdentity) => void) | undefined;
   validateSocketTree?: ((input: SocketTreeValidation) => boolean) | undefined;
   /** Warn sink for the best-effort sweep of superseded relays. Optional: a missing
    *  logger silences the warning, never the sweep. */
@@ -213,7 +214,13 @@ export function createDockerProjectRelayStarter(
       if (context.egress !== undefined)
         await context.egress.start(context.identity, 'relay', existing.id);
       else if (!existing.running) await options.docker.startContainer(existing.id);
-      return containerRuntime(options, context, existing.id);
+      const { onRestartedInPlace } = options;
+      return {
+        ...containerRuntime(options, context, existing.id),
+        ...(!existing.running && onRestartedInPlace !== undefined
+          ? { onRestartedDuringAdoption: () => onRestartedInPlace(context.identity) }
+          : {}),
+      };
     }
 
     const created = await createPullingIfMissing(options.docker, spec);
@@ -355,10 +362,7 @@ function containerRuntime(
       if (egress !== undefined) await egress.start(identity, 'relay', id);
       if (current.running) return;
       if (egress === undefined) await docker.startContainer(id);
-      // Warned, not merely noted: the relay has no restart policy on purpose, so an
-      // exit here was never asked for. The status is what Docker knew about the
-      // exit (`exited`, `dead`); the cause (OOM kill, crash) is in the host's kernel
-      // log, which this process cannot read.
+      // The relay has no restart policy, so an exit found here was unexpected.
       options.log?.warn(
         {
           projectId: identity.projectId,
@@ -368,6 +372,7 @@ function containerRuntime(
         },
         'project relay had exited and was restarted in place; its sandbox was kept',
       );
+      options.onRestartedInPlace?.(identity);
     },
   };
 }
