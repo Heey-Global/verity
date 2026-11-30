@@ -992,9 +992,11 @@ async fn main() -> Result<()> {
         let sync_healthy = sync_healthy.clone();
         let bindings_read_at = bindings_read_at.clone();
         tokio::spawn(async move {
-            // A Verity from before held reads rejects `wait`; it is then asked
-            // without it, and again with it an hour later, after an update.
+            // A Verity from before held reads rejects `wait`, and something on
+            // the way may cut held reads; either way Verity is then asked
+            // without `wait`, and with it again an hour later.
             let mut plain_until: Option<Instant> = None;
+            let mut held_failures = 0u32;
             loop {
                 let round = Instant::now();
                 let mut held = false;
@@ -1004,6 +1006,7 @@ async fn main() -> Result<()> {
                 };
                 match api.bindings(wait).await {
                     Ok((next, waited)) => {
+                        held_failures = 0;
                         *bindings.write().await = next;
                         bindings_read_at.store(
                             u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -1029,7 +1032,16 @@ async fn main() -> Result<()> {
                         info!("Verity does not hold bindings reads; asking at a fixed interval");
                         plain_until = Some(round + Duration::from_secs(3600));
                     }
-                    Err(error) => warn!(%error, "cannot read room bindings"),
+                    Err(error) => {
+                        warn!(%error, "cannot read room bindings");
+                        if wait.is_some() {
+                            held_failures += 1;
+                            if held_failures >= 3 {
+                                held_failures = 0;
+                                plain_until = Some(round + Duration::from_secs(3600));
+                            }
+                        }
+                    }
                 }
                 // After a held read, ask again shortly. After an immediate answer,
                 // a Verity that does not hold reads, a failed read or a Matrix

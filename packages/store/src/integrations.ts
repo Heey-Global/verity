@@ -313,25 +313,25 @@ export class IntegrationStore {
   }
 
   async rediscoverSource(accountId: string, sourceId: string): Promise<void> {
-    await this.db
+    const result = await this.db
       .updateTable('integration_sources')
       .set({ status: 'paused' })
       .where('account_id', '=', accountId)
       .where('source_id', '=', sourceId)
       .where('status', '=', 'left')
-      .execute();
-    this.changed(accountId);
+      .executeTakeFirst();
+    if (result.numUpdatedRows > 0n) this.changed(accountId);
   }
 
   async markSourceLeft(accountId: string, sourceId: string): Promise<void> {
     // Keep the binding and event rows: deleting the source would cascade into imported history.
-    await this.db
+    const result = await this.db
       .updateTable('integration_sources')
       .set({ status: 'left' })
       .where('account_id', '=', accountId)
       .where('source_id', '=', sourceId)
-      .execute();
-    this.changed(accountId);
+      .executeTakeFirst();
+    if (result.numUpdatedRows > 0n) this.changed(accountId);
   }
 
   async listSources(projectId?: string, includeLeft = false): Promise<IntegrationSource[]> {
@@ -424,14 +424,14 @@ export class IntegrationStore {
   }
 
   async setSourcePaused(accountId: string, sourceId: string, paused: boolean): Promise<void> {
-    await this.db
+    const result = await this.db
       .updateTable('integration_sources')
       .set({ status: paused ? 'paused' : 'active' })
       .where('account_id', '=', accountId)
       .where('source_id', '=', sourceId)
       .where('project_id', 'is not', null)
       .executeTakeFirst();
-    this.changed(accountId);
+    if (result.numUpdatedRows > 0n) this.changed(accountId);
   }
 
   async deleteSource(accountId: string, sourceId: string): Promise<boolean> {

@@ -42,7 +42,9 @@ export function jsonEtag(payload: string): string {
   return `W/"${createHash('sha256').update(payload).digest('base64url').slice(0, 32)}"`;
 }
 
-/** Whether the request already holds this body, i.e. would be answered 304. */
+/** Whether the request already holds this body, i.e. would be answered 304.
+ * Matches the sent tag only while the route uses the default JSON serializer;
+ * a response schema would serialize differently. */
 export function holdsJson(request: FastifyRequest, body: unknown): boolean {
   return ifNoneMatch(request.headers['if-none-match'], jsonEtag(JSON.stringify(body)));
 }
