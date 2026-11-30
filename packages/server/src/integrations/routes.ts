@@ -284,10 +284,17 @@ export function registerIntegrationRoutes(
       { ...conditionalJsonRoute, preHandler: workerOnly },
       async (request) => {
         const { accountId } = z.object({ accountId: identifier }).strict().parse(request.query);
+        // Only what the connector reads: ingestion times and diagnostics change on
+        // every pass and would turn each revalidation into a full answer.
         return {
-          sources: (await store.listSources(undefined, true)).filter(
-            (item) => item.accountId === accountId,
-          ),
+          sources: (await store.listSources(undefined, true))
+            .filter((item) => item.accountId === accountId)
+            .map(({ sourceId, status, projectId, activatedAt }) => ({
+              sourceId,
+              status,
+              projectId,
+              activatedAt,
+            })),
         };
       },
     );

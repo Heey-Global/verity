@@ -878,6 +878,12 @@ it('answers an unchanged bindings read with 304 and a changed one in full', asyn
   // A known tag must not stand in for the worker credential.
   const anonymous = await app.inject({ method: 'GET', url, headers: { 'if-none-match': etag } });
   expect(anonymous.statusCode).toBe(401);
+  // Ingestion and the connector's own status reports rewrite the source row on
+  // every pass. The connector reads none of those fields; they made every read
+  // of a running connector a full answer.
+  await ctx.store.integrations.markProjected(accountId, '!first:example.test');
+  await ctx.store.integrations.replaceImportDiagnostics(accountId, []);
+  expect((await read(String(etag))).statusCode).toBe(304);
   expect((await discover('!second:example.test')).statusCode).toBe(200);
   const changed = await read(String(etag));
   expect(changed.statusCode).toBe(200);

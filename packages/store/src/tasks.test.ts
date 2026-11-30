@@ -45,6 +45,28 @@ function tasks(): TaskStore {
 }
 
 describe('TaskStore', () => {
+  it('announces every committed write, once, and nothing that failed', async () => {
+    const tasks = new TaskStore(ctx.db);
+    const changed: number[] = [];
+    const stop = tasks.onChange(() => changed.push(changed.length));
+    const id = '11111111-1111-4111-8111-111111111111';
+    const created = await tasks.upsert({ id, ownerUserId: ADMIN, origin: 'user', title: 'A' });
+    // A replacement runs the patch inside the transaction; it still counts once.
+    await tasks.upsert({ id, ownerUserId: ADMIN, origin: 'user', title: 'B' }, created.revision);
+    expect(changed).toHaveLength(2);
+    await expect(tasks.patch(id, ADMIN, { title: 'C' }, 99)).rejects.toThrow(
+      TaskRevisionConflictError,
+    );
+    expect(await tasks.delete(id, OTHER)).toBe(false);
+    expect(changed).toHaveLength(2);
+    await tasks.patch(id, ADMIN, { status: 'done' });
+    expect(await tasks.delete(id, ADMIN)).toBe(true);
+    expect(changed).toHaveLength(4);
+    stop();
+    await tasks.upsert({ id, ownerUserId: ADMIN, origin: 'user', title: 'D' });
+    expect(changed).toHaveLength(4);
+  });
+
   it('serializes concurrent saves without losing revisions', async () => {
     const input = { id: 'race', ownerUserId: ADMIN, origin: 'user' as const, title: 'Capture' };
     const first = await Promise.all([tasks().upsert(input), tasks().upsert(input)]);

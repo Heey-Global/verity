@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { TaskTitleJobs, TASK_TITLE_RECOVERY_MS } from './task-titles.js';
 
 import type { FastifyInstance, FastifyReply } from 'fastify';
@@ -43,7 +43,7 @@ const sessionIdSchema = z.string().trim().min(1).max(128);
 
 const listQuery = z
   .object({
-    view: z.literal('revisions').optional(),
+    view: z.literal('digest').optional(),
     /** `general` selects the bucket without a project. */
     projectId: z.string().trim().min(1).max(128).optional(),
     sessionId: sessionIdSchema.optional(),
@@ -141,7 +141,6 @@ export interface TasksRouteDeps {
     prompt: string,
     signal: AbortSignal,
   ) => Promise<string | undefined>;
-  tasksChanged?: () => void;
   /** Fan a {@link AgentEvent} out to a session's live stream after it is stored. */
   publish: (sessionId: string, event: AgentEvent) => Promise<void>;
 }
@@ -182,7 +181,6 @@ export function registerTasksRoutes(app: FastifyInstance, deps: TasksRouteDeps):
         save: async (snapshot, title) => {
           const task = await tasks.setGeneratedTitle(snapshot, title);
           if (!task) return;
-          deps.tasksChanged?.();
           await notify(task, null, 'updated');
         },
       })
@@ -192,10 +190,7 @@ export function registerTasksRoutes(app: FastifyInstance, deps: TasksRouteDeps):
   const recover = (): Promise<void> => {
     if (recovering) return recovering;
     recovering = (async () => {
-      const expired = await tasks.expirePendingTitles(
-        new Date(Date.now() - TASK_TITLE_RECOVERY_MS),
-      );
-      if (expired.length) deps.tasksChanged?.();
+      await tasks.expirePendingTitles(new Date(Date.now() - TASK_TITLE_RECOVERY_MS));
     })().finally(() => {
       recovering = undefined;
     });
@@ -315,21 +310,15 @@ export function registerTasksRoutes(app: FastifyInstance, deps: TasksRouteDeps):
       }
       return list.filter((task) => readable.has(task.projectId));
     };
-    if (query.view === 'revisions') {
+    if (query.view === 'digest') {
+      // The live observer only compares reads, so it gets a hash instead of a
+      // list that grows with every agent step of the last weeks.
       const revisions = await visible(await tasks.listRevisions(filter));
-      return {
-        tasks: revisions.map(
-          ({ id, revision, createdAt, projectId, sessionId, sourceSessionId }) => ({
-            id,
-            revision,
-            createdAt: createdAt.toISOString(),
-            // Foreign-key cleanup can change these fields without editing the task.
-            projectId,
-            sessionId,
-            sourceSessionId,
-          }),
-        ),
-      };
+      const digest = createHash('sha256');
+      for (const { id, revision, projectId, sessionId, sourceSessionId } of revisions)
+        // Foreign-key cleanup can change these fields without editing the task.
+        digest.update(JSON.stringify([id, revision, projectId, sessionId, sourceSessionId]));
+      return { digest: digest.digest('base64url') };
     }
     return { tasks: (await visible(await tasks.list(filter))).map(taskResponse) };
   });

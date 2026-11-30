@@ -31,6 +31,8 @@ beforeEach(async () => {
   tasksChanged.mockClear();
   await truncateAll(ctx.db);
   store = new EventStore(ctx.db);
+  // Announcements come from the task store, whoever wrote.
+  store.tasks.onChange(tasksChanged);
   await ctx.db
     .insertInto('users')
     .values({ id: MEMBER, role: 'member', status: 'active' })
@@ -58,7 +60,6 @@ beforeEach(async () => {
   registerTasksRoutes(app, {
     eventStore: store,
     queryTitle,
-    tasksChanged,
     publish: async (sessionId, event) => {
       published.push({ sessionId, event });
     },
@@ -177,31 +178,29 @@ describe('tasks routes', () => {
     expect((await app.inject({ method: 'GET', url: '/tasks' })).json().tasks).toHaveLength(2);
   });
 
-  it('observes task revisions without serializing the task payload', async () => {
+  it('observes the task list through a digest instead of the list', async () => {
     const detail = 'Long task description. '.repeat(500);
     await store.tasks.upsert({ id: T1, ownerUserId: ADMIN, origin: 'user', title: 'Task', detail });
-    const full = await app.inject({ url: '/tasks?origin=user' });
-    const sample = () => app.inject({ url: '/tasks?origin=user&view=revisions' });
+    const sample = async () =>
+      (await app.inject({ url: '/tasks?origin=user&view=digest' })).json() as { digest: string };
     const before = await sample();
-    expect(full.json().tasks[0]?.detail).toBe(detail.trim());
-    expect(before.json().tasks).toEqual([
-      {
-        id: T1,
-        revision: 1,
-        createdAt: full.json().tasks[0]?.createdAt,
-        projectId: null,
-        sessionId: null,
-        sourceSessionId: null,
-      },
-    ]);
-    expect(Buffer.byteLength(before.body)).toBeLessThan(Buffer.byteLength(full.body) / 50);
+    // The live observer reads this on every announcement; a list here grew with
+    // every agent step of the last month.
+    expect(Object.keys(before)).toEqual(['digest']);
+    expect(await sample()).toEqual(before);
     const edited = await app.inject({
       method: 'PATCH',
       url: `/tasks/${T1}`,
       payload: { detail: 'Changed' },
     });
     expect(edited.statusCode).toBe(200);
-    expect((await sample()).json().tasks[0]?.revision).toBe(2);
+    const afterEdit = await sample();
+    expect(afterEdit).not.toEqual(before);
+    // The digest follows the filtered read: an agent step is not in the own list.
+    await store.tasks.upsert({ id: T2, ownerUserId: ADMIN, origin: 'agent', title: 'Step' });
+    expect(await sample()).toEqual(afterEdit);
+    await app.inject({ method: 'DELETE', url: `/tasks/${T1}` });
+    expect(await sample()).not.toEqual(afterEdit);
   });
 
   it('lists the operator tasks apart from the steps agents recorded', async () => {
@@ -925,6 +924,7 @@ describe('background voice task titles', () => {
     expect(performance.now() - start).toBeLessThan(1000);
     await app.inject({ method: 'PUT', url: `/tasks/${T1}`, payload: capture });
     expect(queryTitle).toHaveBeenCalledTimes(1);
+    tasksChanged.mockClear();
     finish('Improve voice task titles');
     await vi.waitFor(async () =>
       expect((await store.tasks.get(T1, ADMIN))?.title).toBe('Improve voice task titles'),
@@ -950,6 +950,8 @@ describe('background voice task titles', () => {
         payload: { ...patch, expectedRevision: 1 },
       });
       const write = vi.spyOn(store.tasks, 'setGeneratedTitle');
+      // The capture and the edit announced themselves; a discarded title must not.
+      tasksChanged.mockClear();
       finish('Generated title');
       // Wait for the conditional write to finish rather than testing before it runs.
       await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1));
@@ -1057,6 +1059,8 @@ it('settles interrupted old title requests on startup while leaving fresh work u
     .set({ updated_at: new Date(Date.now() - 10 * 60_000).toISOString() })
     .where('id', '=', T1)
     .execute();
+  // Only the settled title counts; the setup writes announced themselves.
+  tasksChanged.mockClear();
   await app.ready();
   expect(await store.tasks.get(T1, ADMIN)).toMatchObject({
     titleGenerationStatus: 'failed',

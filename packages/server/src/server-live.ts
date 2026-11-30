@@ -107,9 +107,9 @@ export function createServerLiveHub(
           let url = target.path;
           const [path, query] = url.split(/\?(.*)/su);
           if (path === '/tasks') {
-            // The observer hashes the result and sends only an invalidation.
+            // The observer only compares reads; the digest spares it the list.
             const params = new URLSearchParams(query);
-            params.set('view', 'revisions');
+            params.set('view', 'digest');
             url = `/tasks?${params.toString()}`;
           }
           const response = await app.inject({
