@@ -140,7 +140,10 @@ async function packageDir(toolsJs: string): Promise<string> {
   const root = await mkdtemp(path.join(tmpdir(), 'verity-acp-harden-'));
   created.push(root);
   await mkdir(path.join(root, 'dist'), { recursive: true });
-  await writeFile(path.join(root, 'package.json'), '{"name":"acp-fixture","type":"module"}');
+  await writeFile(
+    path.join(root, 'package.json'),
+    '{"name":"acp-fixture","version":"0.112.0","type":"module"}',
+  );
   await writeFile(path.join(root, 'dist', 'tools.js'), toolsJs);
   return root;
 }
@@ -274,7 +277,10 @@ export function reporterFor(name) {
 async function rendererPackage(files = RENDERER_LAYOUT): Promise<string> {
   const root = await mkdtemp(path.join(tmpdir(), 'verity-acp-harden-'));
   created.push(root);
-  await writeFile(path.join(root, 'package.json'), '{"name":"acp-fixture","type":"module"}');
+  await writeFile(
+    path.join(root, 'package.json'),
+    '{"name":"acp-fixture","version":"0.112.0","type":"module"}',
+  );
   for (const [file, source] of Object.entries(files)) {
     await mkdir(path.dirname(path.join(root, file)), { recursive: true });
     await writeFile(path.join(root, file), source);
@@ -654,5 +660,18 @@ console.log(JSON.stringify({exec, reload, supported, results,
     const result = await harden(dir);
     expect(result.code).toBe(0);
     expect(result.out).toContain('plugin hardening not applicable');
+  });
+});
+
+describe('Claude plugin module layout boundary', () => {
+  it('fails when a plugin-capable release loses its module', async () => {
+    const dir = await packageDir(VULNERABLE_TOOLS_JS);
+    await writeFile(
+      path.join(dir, 'package.json'),
+      JSON.stringify({ name: 'acp-fixture', type: 'module', version: '0.113.0' }),
+    );
+    const result = await harden(dir);
+    expect(result.code).toBe(1);
+    expect(result.out).toContain('plugin-command.js missing');
   });
 });

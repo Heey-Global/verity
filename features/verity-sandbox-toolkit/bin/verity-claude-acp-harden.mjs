@@ -305,6 +305,12 @@ async function hardenPlugins(packageDir) {
   const file = path.join(packageDir, 'dist/plugin-command.js');
   const source = await readOptional(file);
   if (source === undefined) {
+    const manifestSource = await readOptional(path.join(packageDir, 'package.json'));
+    if (manifestSource === undefined) fail('cannot read adapter package.json');
+    const manifest = JSON.parse(manifestSource);
+    const legacy = /^0\.(\d+)\.\d+$/.exec(manifest.version ?? '');
+    if (!legacy || Number(legacy[1]) > 112)
+      fail('plugin-command.js missing from an adapter not known to predate plugin handling');
     note('no plugin-command.js — plugin hardening not applicable.');
     return;
   }
