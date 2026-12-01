@@ -184,6 +184,23 @@ describe('network share access per person', () => {
       await expect(reader.invoke(request)).resolves.toEqual({ path: 'episode.mp3', size: 3 });
       expect(download.mock.calls[0]?.[1]).toBe('Projects/Briefs/episode.mp3');
       expect(await readFile(join(worktree, 'episode.mp3'))).toEqual(bytes);
+      download.mockImplementationOnce(async (_target, _path, local) => {
+        await writeFile(local, bytes);
+        await store.networkShares.members.setLevels('p1', folderId, [
+          { userId: 'ben', accessMode: 'none' },
+        ]);
+        return bytes.length;
+      });
+      const revoked = {
+        ...request,
+        request: { ...request.request, workspacePath: 'revoked.mp3' },
+      };
+      await expect(reader.invoke(revoked)).rejects.toBeInstanceOf(
+        ControlPlaneSessionAuthorityError,
+      );
+      await expect(readFile(join(worktree, 'revoked.mp3'))).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
     } finally {
       await rm(worktree, { recursive: true, force: true });
     }

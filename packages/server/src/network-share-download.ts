@@ -90,7 +90,8 @@ export async function downloadToWorktree(
         try {
           const original = await handle.stat();
           const current = await lstat(file).catch(() => undefined);
-          if (current?.dev === original.dev && current.ino === original.ino) await unlink(file);
+          if (current?.dev === original.dev && current.ino === original.ino)
+            await unlink(file).catch(() => undefined);
         } finally {
           await handle.close();
         }
