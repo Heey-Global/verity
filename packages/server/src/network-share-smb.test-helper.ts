@@ -17,7 +17,8 @@ import { SmbClient, type SmbTarget } from './network-share-smb.js';
 
 export type Fault =
   | { at: number; drop: 'before' | 'after'; stayDown?: true }
-  | { at: number; create: string; content: string };
+  | { at: number; create: string; content: string }
+  | { at: number; growTo: number };
 
 /**
  * A stand-in smbclient over a local folder. It understands the commands the
@@ -68,7 +69,9 @@ function fakeSmbclient(): void {
       else say(`attributes:  (80)\nstream: [::$DATA], ${fs.statSync(target).size} bytes`);
     } else if (command === 'put') fs.copyFileSync(args[0]!, local(args[1]!));
     else if (command === 'get') {
-      if (fs.existsSync(local(args[0]!))) fs.copyFileSync(local(args[0]!), args[1]!);
+      const source = local(args[0]!);
+      for (const fault of faults) if ('growTo' in fault) fs.truncateSync(source, fault.growTo);
+      if (fs.existsSync(source)) fs.copyFileSync(source, args[1]!);
       else missing();
     } else if (command === 'rename') {
       const [from, to] = [local(args[0]!), local(args[1]!)];

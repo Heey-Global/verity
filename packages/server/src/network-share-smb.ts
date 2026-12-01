@@ -180,16 +180,24 @@ async function runBatch(
     tooLarge: boolean;
   }>((resolve, reject) => {
     let child: ChildProcessByStdio<Writable, null, Readable>;
+    const binary = options.binary ?? 'smbclient';
+    const hardLimit = download?.maxBytes === NETWORK_SHARE_MAX_DOWNLOAD_BYTES;
     try {
-      child = spawn(options.binary ?? 'smbclient', args, {
-        env: {
-          PATH: process.env.PATH,
-          ...options.env,
-          USER: target.username,
-          PASSWD: target.password.toString('utf8'),
+      child = spawn(
+        hardLimit ? 'prlimit' : binary,
+        hardLimit
+          ? [`--fsize=${download.maxBytes}:${download.maxBytes}`, '--', binary, ...args]
+          : args,
+        {
+          env: {
+            PATH: process.env.PATH,
+            ...options.env,
+            USER: target.username,
+            PASSWD: target.password.toString('utf8'),
+          },
+          stdio: ['pipe', 'ignore', 'pipe'],
         },
-        stdio: ['pipe', 'ignore', 'pipe'],
-      });
+      );
     } catch {
       // Node names the offending environment value in its message; that
       // value can be the password, so none of it may reach a log.
@@ -229,11 +237,11 @@ async function runBatch(
       clearInterval(watchdog);
       reject(new NetworkShareError('failed', 'spawn'));
     });
-    child.on('close', () => {
+    child.on('close', (_code, exitSignal) => {
       signal?.removeEventListener('abort', abort);
       clearTimeout(timer);
       clearInterval(watchdog);
-      resolve({ output: text, timedOut, tooLarge });
+      resolve({ output: text, timedOut, tooLarge: tooLarge || exitSignal === 'SIGXFSZ' });
     });
     child.stdin.on('error', () => undefined);
     child.stdin.end(`${input}quit\n`);

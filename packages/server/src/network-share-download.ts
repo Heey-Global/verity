@@ -1,9 +1,13 @@
+import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
-import { link, lstat, mkdtemp, open, realpath, rm } from 'node:fs/promises';
+import { lstat, mkdtemp, open, realpath, rm } from 'node:fs/promises';
+import { promisify } from 'node:util';
 import { dirname, isAbsolute, join, win32 } from 'node:path';
 
 import { assertProjectTransportAuthority } from './project-transport-authority.js';
 import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
+
+const exec = promisify(execFile);
 
 export async function downloadToWorktree(
   worktree: string,
@@ -34,7 +38,7 @@ export async function downloadToWorktree(
 
   // Pin directory and file descriptors so swapping a pathname during the transfer cannot
   // redirect writes. smbclient opens the server's file descriptor from a separate process.
-  const parentFd = `/proc/self/fd/${parent.fd}`;
+  const parentFd = `/proc/${process.pid}/fd/${parent.fd}`;
   const pinnedTarget = join(parentFd, segments[segments.length - 1]!);
   const verifyParent = async () => {
     if ((await realpath(parentFd)) !== parentPath || (await realpath(worktree)) !== root)
@@ -56,15 +60,24 @@ export async function downloadToWorktree(
       const file = join(staging, 'payload');
       const handle = await open(file, 'wx', 0o644);
       try {
-        const size = await download(`/proc/${process.pid}/fd/${handle.fd}`);
+        const pinnedFile = `/proc/${process.pid}/fd/${handle.fd}`;
+        const size = await download(pinnedFile);
         await assertProjectTransportAuthority();
-        const staged = await lstat(file);
-        const downloaded = await handle.stat();
-        if (staged.dev !== downloaded.dev || staged.ino !== downloaded.ino || staged.size !== size)
+        if ((await handle.stat()).size !== size)
           throw new ControlPlaneSessionToolError('The workspace download staging file changed.');
         await verifyParent();
         signal?.throwIfAborted();
-        await link(file, pinnedTarget);
+        // GNU ln -L uses linkat with AT_SYMLINK_FOLLOW; Node's link would link
+        // the procfs symlink instead of the inode pinned by the descriptor.
+        try {
+          await exec('ln', ['-LT', '--', pinnedFile, pinnedTarget]);
+        } catch {
+          if (await lstat(pinnedTarget).catch(() => undefined))
+            throw new ControlPlaneSessionToolError('workspacePath already exists.');
+          throw new ControlPlaneSessionToolError(
+            'The download could not be published in the workspace.',
+          );
+        }
         return { path: workspacePath, size };
       } finally {
         await handle.close();

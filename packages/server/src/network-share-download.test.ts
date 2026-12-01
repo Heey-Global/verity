@@ -1,6 +1,16 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdtemp, readdir, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import {
+  mkdtemp,
+  readdir,
+  readlink,
+  rename,
+  rm,
+  stat,
+  symlink,
+  truncate,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -49,6 +59,23 @@ describe('network share downloads to a session workspace', () => {
     expect(await readdir(workspace)).toEqual([]);
   });
 
+  it('does not publish an SMB file that grows during the transfer', async () => {
+    await writeFile(join(share.root, 'episode.mp3'), 'episode');
+    const client = share.client([{ at: 2, growTo: 100_000_001 }]);
+    let stagedSize: number | undefined;
+    await expect(
+      downloadToWorktree(workspace, 'episode.mp3', async (file) => {
+        try {
+          return await client.download(FAKE_TARGET, 'episode.mp3', file);
+        } finally {
+          stagedSize = (await stat(file)).size;
+        }
+      }),
+    ).rejects.toThrow();
+    expect(stagedSize).toBeLessThanOrEqual(100_000_000);
+    expect(await readdir(workspace)).toEqual([]);
+  });
+
   it('keeps incomplete SMB downloads out of the workspace', async () => {
     await writeFile(join(share.root, 'episode.mp3'), 'episode');
     const client = share.client([{ at: 2, drop: 'after' }]);
@@ -86,6 +113,19 @@ describe('network share downloads to a session workspace', () => {
     }
     expect(download).not.toHaveBeenCalled();
     expect(await readdir(share.root)).toEqual([]);
+  });
+
+  it('publishes the pinned file even if its staging name is replaced', async () => {
+    const target = join(workspace, 'episode.mp3');
+    await downloadToWorktree(workspace, 'episode.mp3', async (file) => {
+      await writeFile(file, 'data');
+      const stagingName = await readlink(file);
+      await rename(stagingName, `${stagingName}.original`);
+      await writeFile(stagingName, 'fake');
+      return 4;
+    });
+    expect(await hash(target)).toEqual([createHash('sha256').update('data').digest()]);
+    expect(await readdir(workspace)).toEqual(['episode.mp3']);
   });
 
   it('keeps a file created at the destination during transfer', async () => {
