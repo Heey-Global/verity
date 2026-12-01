@@ -314,16 +314,17 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
     (jsonText) => this.putTextBlob(jsonText),
   );
 
-  private eventWriteStore: EventWriteStore | undefined;
+  private readonly eventWriteStore = new EventWriteStore({
+    currentDb: () => this.db,
+    isSessionDeleting: (id) => this.isSessionDeleting(id),
+    externalizeToolResult: (event) => this.externalizeToolResult(event),
+    enqueuePersistedMessageEvent: (id, seq, at, event) =>
+      this.enqueuePersistedMessageEvent(id, seq, at, event),
+    scheduleMessageProjection: () => this.scheduleMessageProjection(),
+  });
+
   protected get eventWrites(): EventWriteStore {
-    return (this.eventWriteStore ??= new EventWriteStore({
-      currentDb: () => this.db,
-      isSessionDeleting: (id) => this.isSessionDeleting(id),
-      externalizeToolResult: (event) => this.externalizeToolResult(event),
-      enqueuePersistedMessageEvent: (id, seq, at, event) =>
-        this.enqueuePersistedMessageEvent(id, seq, at, event),
-      scheduleMessageProjection: () => this.scheduleMessageProjection(),
-    }));
+    return this.eventWriteStore;
   }
 
   private enqueuePersistedMessageEvent(
@@ -343,7 +344,6 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
     private readonly cipher: SecretCipher = createPassthroughCipher(),
   ) {
     super();
-    const db = rootDb;
     this.claudeEgressIdentity = new ClaudeEgressIdentityStore(() => this.db, cipher);
     this.veritySettings = new VeritySettingsStore(
       () => this.db,
@@ -351,35 +351,35 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
       (action) => this.egressDestinationMutation(action),
       (token, transaction) => this.dopplerConnections.setLegacyToken(token, transaction),
     );
-    this.sessionAutomations = new SessionAutomationStore(db);
-    this.projectSettings = new ProjectSettingsStore(db, cipher, (id) => this.getProject(id));
-    this.sessionLinks = new SessionLinkStore(db);
-    this.capacityLeases = new CapacityLeaseStore(db);
-    this.userContext = new UserContextStore(db);
-    this.userProfiles = new UserProfileStore(db);
-    this.viewState = new ViewStateStore(db);
-    this.projectEgress = new ProjectEgressStore(db);
-    this.knowledge = new KnowledgeStore(db);
-    this.integrations = new IntegrationStore(db, cipher, (action, changesDestinations) =>
+    this.sessionAutomations = new SessionAutomationStore(rootDb);
+    this.projectSettings = new ProjectSettingsStore(rootDb, cipher, (id) => this.getProject(id));
+    this.sessionLinks = new SessionLinkStore(rootDb);
+    this.capacityLeases = new CapacityLeaseStore(rootDb);
+    this.userContext = new UserContextStore(rootDb);
+    this.userProfiles = new UserProfileStore(rootDb);
+    this.viewState = new ViewStateStore(rootDb);
+    this.projectEgress = new ProjectEgressStore(rootDb);
+    this.knowledge = new KnowledgeStore(rootDb);
+    this.integrations = new IntegrationStore(rootDb, cipher, (action, changesDestinations) =>
       this.egressDestinationMutation(action, changesDestinations),
     );
-    this.liveMeetings = new LiveMeetingStore(db, cipher);
-    this.managedDevServers = new ManagedDevServerStore(db);
-    this.vulnerabilityScans = new VulnerabilityScanStore(db);
-    this.tasks = new TaskStore(db, cipher);
-    this.repairs = new RepairSupervisionStore(db);
-    this.qaAssignments = new QAAssignmentStore(db);
-    this.assistant = new AssistantStore(db);
-    this.projectInquiries = new ProjectInquiryStore(db);
-    this.sessionCoordination = new SessionCoordinationStore(db);
-    this.wikiOccasions = new WikiOccasionStore(db);
-    this.wikiMaintenance = new WikiMaintenanceStore(db);
-    this.sandboxUpdateState = new SandboxUpdateStateStore(db);
-    this.sandboxRepairIntents = new SandboxRepairIntentStore(db);
-    this.scheduling = new SchedulingStore(db, cipher);
-    this.sessionPeople = new SessionPeopleStore(db);
-    this.changeSubmissions = new ChangeSubmissionStore(db);
-    this.githubRepositories = new GitHubRepositoryIdentityStore(db);
+    this.liveMeetings = new LiveMeetingStore(rootDb, cipher);
+    this.managedDevServers = new ManagedDevServerStore(rootDb);
+    this.vulnerabilityScans = new VulnerabilityScanStore(rootDb);
+    this.tasks = new TaskStore(rootDb, cipher);
+    this.repairs = new RepairSupervisionStore(rootDb);
+    this.qaAssignments = new QAAssignmentStore(rootDb);
+    this.assistant = new AssistantStore(rootDb);
+    this.projectInquiries = new ProjectInquiryStore(rootDb);
+    this.sessionCoordination = new SessionCoordinationStore(rootDb);
+    this.wikiOccasions = new WikiOccasionStore(rootDb);
+    this.wikiMaintenance = new WikiMaintenanceStore(rootDb);
+    this.sandboxUpdateState = new SandboxUpdateStateStore(rootDb);
+    this.sandboxRepairIntents = new SandboxRepairIntentStore(rootDb);
+    this.scheduling = new SchedulingStore(rootDb, cipher);
+    this.sessionPeople = new SessionPeopleStore(rootDb);
+    this.changeSubmissions = new ChangeSubmissionStore(rootDb);
+    this.githubRepositories = new GitHubRepositoryIdentityStore(rootDb);
   }
 
   private readonly planImplementation = new PlanImplementationStore(

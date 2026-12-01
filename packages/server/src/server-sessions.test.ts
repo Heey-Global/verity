@@ -1,5 +1,10 @@
-import type { Conductor } from '@verity/session';
-import { BackendTerminationUnconfirmedError, SessionBusyError } from '@verity/session';
+import type { Backend, Conductor } from '@verity/session';
+import {
+  BackendTerminationUnconfirmedError,
+  InMemoryEventBus,
+  SessionBusyError,
+} from '@verity/session';
+import { createSealableSecretCipher, type ProjectRecord } from '@verity/store';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,6 +18,7 @@ import {
   conductor,
   ctx,
   isBusy,
+  recover,
   runBackendHandoff,
   tryRunExclusive,
 } from './server-fixture.test-helper.js';
@@ -1185,6 +1191,160 @@ describe('DELETE /sessions/:id (worktree cleanup)', () => {
       expect(f.removed).toEqual([]); // the /work checkout is left untouched
     } finally {
       await a.close();
+    }
+  });
+});
+
+describe('POST /sessions project provisioning', () => {
+  function fakeProvisioner() {
+    return {
+      provision: vi.fn(async (projectId: string): Promise<ProjectRecord> => {
+        const updated = await ctx.store.updateProjectState(projectId, 'active');
+        return updated ?? ((await ctx.store.getProject(projectId)) as ProjectRecord);
+      }),
+    };
+  }
+
+  it('defers queued-turn recovery while the secret store is sealed and runs it after unlock', async () => {
+    const cipher = createSealableSecretCipher();
+    const sealed = buildServer({
+      eventStore: ctx.store,
+      bus: new InMemoryEventBus(),
+      conductor,
+      secretCipher: cipher,
+    });
+    try {
+      await sealed.ready();
+      expect(recover).not.toHaveBeenCalled();
+
+      const init = await sealed.inject({
+        method: 'POST',
+        url: '/secret/init',
+        payload: { password: 'correct horse battery staple', deviceLabel: 'test device' },
+      });
+
+      expect(init.statusCode).toBe(200);
+      await vi.waitFor(() => {
+        expect(recover).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      await sealed.close();
+    }
+  });
+
+  it('keeps queued turns deferred when post-unlock broker activation fails', async () => {
+    const cipher = createSealableSecretCipher();
+    const sealed = buildServer({
+      eventStore: ctx.store,
+      bus: new InMemoryEventBus(),
+      conductor,
+      secretCipher: cipher,
+      onSecretUnlocked: () => Promise.reject(new Error('cutover failed')),
+    });
+    try {
+      await sealed.ready();
+      expect(recover).not.toHaveBeenCalled();
+
+      const init = await sealed.inject({
+        method: 'POST',
+        url: '/secret/init',
+        payload: { password: 'correct horse battery staple', deviceLabel: 'test device' },
+      });
+
+      expect(init.statusCode).toBe(503);
+      expect(recover).not.toHaveBeenCalled();
+    } finally {
+      await sealed.close();
+    }
+  });
+
+  it('runs queued-turn recovery immediately for deployments without managed secrets', async () => {
+    const plain = buildServer({
+      eventStore: ctx.store,
+      bus: new InMemoryEventBus(),
+      conductor,
+    });
+    try {
+      await plain.ready();
+      await vi.waitFor(() => {
+        expect(recover).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      await plain.close();
+    }
+  });
+
+  it('does not re-run queued-turn recovery after a failed attempt (P0d)', async () => {
+    const cipher = createSealableSecretCipher();
+    recover.mockRejectedValueOnce(new Error('recovery boom')); // first attempt fails
+    const sealed = buildServer({
+      eventStore: ctx.store,
+      bus: new InMemoryEventBus(),
+      conductor,
+      secretCipher: cipher,
+    });
+    try {
+      await sealed.ready();
+      const password = 'correct horse battery staple';
+      const init = await sealed.inject({
+        method: 'POST',
+        url: '/secret/init',
+        payload: { password, deviceLabel: 'test device' },
+      });
+      expect(init.statusCode).toBe(200);
+      // Unlock #1 (via init) ran recovery once — and it FAILED.
+      await vi.waitFor(() => expect(recover).toHaveBeenCalledTimes(1));
+
+      // A later unlock trigger must NOT re-run recovery: the run-once latch holds
+      // despite the failure, so orphan tail-prompts can't be double-dispatched.
+      const unlock = await sealed.inject({
+        method: 'POST',
+        url: '/secret/unlock',
+        payload: { password, deviceLabel: 'test device' },
+      });
+      expect(unlock.statusCode).toBe(200);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(recover).toHaveBeenCalledTimes(1);
+    } finally {
+      await sealed.close();
+    }
+  });
+
+  it('503s without queuing project provisioning when the secret store is sealed', async () => {
+    await ctx.store.upsertProject({
+      id: 'p-session-sealed',
+      owner: 'heey-global',
+      repo: 'k8s',
+      containerName: 'verity-heey-global--k8s',
+      state: 'failed',
+    });
+    const provisioner = fakeProvisioner();
+    const sealed = buildServer({
+      eventStore: ctx.store,
+      bus,
+      conductor,
+      provisioner,
+      projectCloneRoot: '/srv/verity/workspaces',
+      projectBackend: () =>
+        ({ start: vi.fn(), send: vi.fn(), cancel: vi.fn(), run: vi.fn() }) as unknown as Backend,
+      secretCipher: createSealableSecretCipher(),
+    });
+    try {
+      const res = await sealed.inject({
+        method: 'POST',
+        url: '/sessions',
+        payload: {
+          name: 'k8s test',
+          model: 'codex/gpt-5.1-codex-max',
+          project: 'heey-global/k8s',
+        },
+      });
+      expect(res.statusCode).toBe(503);
+      expect(res.json()).toEqual({ error: 'secret store is sealed', status: 'sealed' });
+      expect(provisioner.provision).not.toHaveBeenCalled();
+      expect(await ctx.store.getProject('p-session-sealed')).toMatchObject({ state: 'failed' });
+    } finally {
+      await sealed.close();
     }
   });
 });

@@ -1,19 +1,4 @@
 {
-  "methods": {
-    "db": "8a8f0754 089fc4d8 76c841ec edca4508 d6ca2860 fd4ae85c 6105ea8b 5a97a00f",
-    "eventWrites": "bd000f81 451cadfe 98d4947d 15c90673 42d7e4e0 c64e6e18 b7347726 6b9e7bf4",
-    "constructor": "83a90758 775a1855 03e0656c 3b9ae587 cffcb084 08faf722 6257e2e5 9a87168e",
-    "forgeConnections": "c8c7328f 35ad260a b50d3722 b6ee89b9 0b23b56d e662ae3b f9c27922 fa82bc50",
-    "userProviderConnections": "6a0540c2 3979717a 87c67625 0ac56796 c398919c 6271c19f 109bcce3 935556cd",
-    "projectSandboxes": "6e0c05a6 624c5570 b8ef0827 ff2624e8 88ade154 8fe42f2f 62adec25 c144d18d",
-    "userDopplerConnections": "22478278 d89cdebc 3250a04c b1cf74b7 b1e0c6a1 3680ea1d ce20ea00 8c677b90",
-    "dopplerConnections": "810f2afb 7efc9642 90f1b597 7ee97ba6 dd9f76e1 1852c473 2de9c4ae 0819da13",
-    "projectDopplerBindings": "1a02bd6c caccdde4 d3c89f2f 1a97ad74 a7d67ce1 8a51dce6 82dab418 0123b580",
-    "userGithubAuthorizations": "e403e0d5 46febdd4 35b7533c 446c908b 4bad95d9 adbba72c 0c8d3b61 ef5f8776",
-    "userGitIdentities": "da3cf334 5dbc85c8 75ebfdfc 8f9efd2c cf11f067 536cfa65 eb94d563 6313efef",
-    "googleAccounts": "c989aed3 9f424d1d 63625815 22e16076 e96c292f 676fd8e3 3e808ec4 8e866295",
-    "calendarWatch": "eeb08d3f a44e5b64 397f50f0 2478a1de 8fd88ad3 b112f65a 63713c41 335103d6",
-    "sessionMoves": "a316dca3 9f0d3804 db75340d 017e95cf c72922fb 31359f37 21407131 66d46e10"
-  },
+  "methods": {},
   "imports": []
 }

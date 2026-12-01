@@ -1,3 +1,7 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { EventStore, createSecretCipher } from '@verity/store';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,6 +10,16 @@ import type { NetworkShareActor } from './network-share-access.js';
 import type { NetworkShareClient } from './network-share-smb.js';
 import { createNetworkShareTool, createServerNetworkShareTool } from './network-share-tool.js';
 import { ControlPlaneSessionAuthorityError } from './session-handoff-tool.js';
+
+// Keep the free-space reserve independent of the disk the tests run on.
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  const statfs = (async (path: string, options?: { bigint?: boolean }) => {
+    const real = await actual.statfs(path, { bigint: true });
+    return options?.bigint ? { ...real, bavail: 1n << 40n, bsize: 4096n } : real;
+  }) as typeof actual.statfs;
+  return { ...actual, statfs };
+});
 
 const ADMIN = '00000000-0000-4000-8000-000000000001';
 let ctx: TestDb;
@@ -137,6 +151,69 @@ describe('network share access per person', () => {
     await expect(
       as(user('cleo')).authorize(call({ action: 'list', folderId })),
     ).rejects.toBeInstanceOf(ControlPlaneSessionAuthorityError);
+  });
+
+  it('downloads under a read-only grant without requesting approval', async () => {
+    const worktree = await mkdtemp(join(tmpdir(), 'verity-share-member-'));
+    try {
+      await store.createSession({
+        sessionId: 's-download',
+        projectId: 'p1',
+        worktree,
+        model: 't',
+      });
+      const request = {
+        ...call({
+          action: 'download',
+          folderId,
+          path: 'episode.mp3',
+          workspacePath: 'episode.mp3',
+        }),
+        sessionId: 's-download',
+      };
+      const bytes = Buffer.from([0xff, 0x00, 0xfe]);
+      const download = vi.fn<NonNullable<NetworkShareClient['download']>>(
+        async (_target, _path, local) => {
+          await writeFile(local, bytes);
+          return bytes.length;
+        },
+      );
+      const reader = createNetworkShareTool({
+        store,
+        client: { ...client(), download },
+        actor: async () => user('ben'),
+      });
+      await expect(reader.standing(request)).resolves.toBe(true);
+      await expect(reader.snapshot(request)).resolves.toBeUndefined();
+      await expect(as(user('cleo')).invoke(request)).rejects.toBeInstanceOf(
+        ControlPlaneSessionAuthorityError,
+      );
+      await expect(as({ kind: 'nobody' }).standing(request)).rejects.toBeInstanceOf(
+        ControlPlaneSessionAuthorityError,
+      );
+      await expect(reader.invoke(request)).resolves.toEqual({ path: 'episode.mp3', size: 3 });
+      expect(download.mock.calls[0]?.[1]).toBe('Projects/Briefs/episode.mp3');
+      expect(await readFile(join(worktree, 'episode.mp3'))).toEqual(bytes);
+      download.mockImplementationOnce(async (_target, _path, local) => {
+        await writeFile(local, bytes);
+        await store.networkShares.members.setLevels('p1', folderId, [
+          { userId: 'ben', accessMode: 'none' },
+        ]);
+        return bytes.length;
+      });
+      const revoked = {
+        ...request,
+        request: { ...request.request, workspacePath: 'revoked.mp3' },
+      };
+      await expect(reader.invoke(revoked)).rejects.toBeInstanceOf(
+        ControlPlaneSessionAuthorityError,
+      );
+      await expect(readFile(join(worktree, 'revoked.mp3'))).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+    } finally {
+      await rm(worktree, { recursive: true, force: true });
+    }
   });
 
   it('ends access at once when a level or the right to edit is taken away', async () => {

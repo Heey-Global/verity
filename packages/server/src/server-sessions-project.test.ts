@@ -653,8 +653,8 @@ describe('POST /sessions with project field (#174)', () => {
   });
 
   // A member sees only the sessions of projects they can read, and may start one
-  // only where they can work; sessions outside any project are the
-  // administrator's.
+  // only where they can work; a legacy session outside any project stays hidden,
+  // and nobody may start a new one there.
   it("lists and starts sessions only within a member's projects", async () => {
     for (const id of ['p-mine', 'p-other']) {
       await ctx.store.upsertProject({
@@ -723,7 +723,8 @@ describe('POST /sessions with project field (#174)', () => {
       });
       expect(elsewhere.statusCode).toBe(404);
       const outside = await asReader.inject({ method: 'POST', url: '/sessions', payload: {} });
-      expect(outside.statusCode).toBe(403);
+      expect(outside.statusCode).toBe(400);
+      expect(outside.json()).toEqual({ error: 'Sessions need a project' });
     } finally {
       await asReader.close();
     }

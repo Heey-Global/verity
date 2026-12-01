@@ -57,12 +57,7 @@ import { cleanupTurnImageAttachments, materializeFileAttachments } from './file-
 import { buildHandoffPromptWithStoredResults } from './handoff.js';
 import { isNoSessionInitFailure } from './ingest.js';
 import { withMeetingContext } from './meeting-context.js';
-import {
-  buildBranchPrompt,
-  buildTitlePrompt,
-  sanitizeBranchName,
-  sanitizeTitle,
-} from './session-title.js';
+import { ConductorAutoTitle } from './conductor-auto-title.js';
 import { buildVisibleMediaRepairEvent } from './visible-media-repair.js';
 import { brokeredGrantTarget, brokeredGrantToolName } from './brokered-grants.js';
 export {
@@ -650,37 +645,6 @@ function isTurnTerminalEvent(event: AgentEvent): boolean {
   );
 }
 
-/**
- * Build a compact `User:`/`Assistant:` transcript of the FIRST `maxPrompts`
- * operator turns from a session's event log, for the auto-title hook. Only the
- * operator prompts (`prompt`) and the agent's visible text (`text` deltas) are
- * kept — tool calls/results/thinking are noise for naming a topic. Stops once the
- * `(maxPrompts + 1)`-th prompt begins, so a long session never feeds its whole log.
- */
-function buildConversationDigest(events: readonly AgentEvent[], maxPrompts: number): string {
-  const lines: string[] = [];
-  let prompts = 0;
-  let pendingText = '';
-  const flushAgentText = (): void => {
-    const text = pendingText.trim();
-    if (text.length > 0) lines.push(`Assistant: ${text}`);
-    pendingText = '';
-  };
-  for (const event of events) {
-    if (event.t === 'prompt') {
-      flushAgentText();
-      if (prompts >= maxPrompts) break; // opening captured; ignore the rest
-      prompts += 1;
-      const text = event.text.trim();
-      if (text.length > 0) lines.push(`User: ${text}`);
-    } else if (event.t === 'text') {
-      pendingText += event.delta;
-    }
-  }
-  flushAgentText();
-  return lines.join('\n');
-}
-
 export interface StartOptions extends PromptOrigin {
   /** Optional Verity-owned session id to persist the new run under. */
   sessionId?: string | undefined;
@@ -1034,14 +998,7 @@ export class Conductor {
   private readonly maintenanceLocks = new Set<string>();
   private readonly deferredAfterCurrentTurn = new Map<string, Array<() => void>>();
   private readonly maxQueue: number;
-  // Auto-title bookkeeping (in-memory). `autoTitleDone` holds sessions whose titling
-  // is settled — named by the operator, generated, or attempted-and-given-up — so we
-  // never revisit them; `autoTitleInFlight` guards against two overlapping settles
-  // spawning two generations for the same session. Both are process-local: a restart
-  // just re-evaluates against the persisted name, costing at most one extra cheap
-  // check on an early turn. See {@link maybeAutoTitle}.
-  private readonly autoTitleDone = new Set<string>();
-  private readonly autoTitleInFlight = new Set<string>();
+  private readonly autoTitle: ConductorAutoTitle;
   // Idempotency memo for `clientReplyId`-keyed dispatches (ADR 0008): session id →
   // (clientReplyId → the in-flight-or-settled dispatch promise). A replay returns
   // the SAME promise, so it never launches a second turn and mirrors the original
@@ -1069,6 +1026,18 @@ export class Conductor {
   private readonly autoResumeDelayMs: number;
 
   constructor(private readonly deps: ConductorDeps) {
+    this.autoTitle = new ConductorAutoTitle({
+      store: this.deps.store,
+      configuration: () => this.deps.autoTitle,
+      isDeleting: (sessionId) => this.deletingSessions.has(sessionId),
+      backendForSession: (session, initiatedBy) =>
+        this.backendForSession(session, session.model, undefined, initiatedBy),
+      queryWithBackend: (backend, input, context) => this.queryWithBackend(backend, input, context),
+      sessionNamed: (sessionId) => this.sessionChanged(sessionId, 'name'),
+      withWorkspaceOperation: (sessionId, action) => this.withWorkspaceOperation(sessionId, action),
+      reportTurnError: (sessionId, error) => this.reportTurnError(sessionId, error),
+    });
+
     this.maxQueue = deps.maxQueuedTurns ?? 10;
     this.autoResumeAttempts = deps.autoResumeAttempts ?? 1;
     this.autoResumeDelayMs = deps.autoResumeDelayMs ?? AUTO_RESUME_DELAY_MS;
@@ -5996,126 +5965,8 @@ export class Conductor {
     if (timer) clearTimeout(timer);
   }
 
-  /**
-   * Best-effort auto-naming, fired at turn START — right after the operator's prompt is
-   * persisted, concurrently with the still-running turn — and again after the turn
-   * settles as a fallback. No-ops unless the {@link ConductorDeps.autoTitle} hook is
-   * configured and the session is still unnamed with at least `afterTurns` operator
-   * prompts on record. When it fires it reads the opening events, asks the hook for a
-   * 2–3 word title (using the session's model), and persists it as the display name.
-   * Fully self-contained and fire-and-forget: it never throws into the turn path, and it
-   * marks the session done on the first attempt so a failed generation doesn't retry on
-   * every turn. Firing at turn start means the name is derived from the prompt (plus any
-   * reply text already on record) without waiting for the reply to stream or settle.
-   */
   private maybeAutoTitle(sessionId: string): void {
-    if (this.deletingSessions.has(sessionId)) return;
-    const autoTitle = this.deps.autoTitle;
-    if (!autoTitle) return;
-    if (this.autoTitleDone.has(sessionId) || this.autoTitleInFlight.has(sessionId)) return;
-    this.autoTitleInFlight.add(sessionId);
-    void (async () => {
-      try {
-        const session = await this.deps.store.getSession(sessionId);
-        // Unknown session, or the operator already named it (at spawn or via rename):
-        // settle it so we never look again — auto-titling never overwrites a name.
-        if (!session || session.name !== null) {
-          this.autoTitleDone.add(sessionId);
-          return;
-        }
-        const events = await this.deps.store.getEvents(sessionId);
-        const prompts = events.reduce((n, e) => (e.t === 'prompt' ? n + 1 : n), 0);
-        if (prompts < autoTitle.afterTurns) return; // too few chats yet — retry next settle
-        // Route through the SAME backend the session runs turns on, picked by its
-        // model (Claude / Codex / OpenCode, plus any per-session Docker wrapper), so
-        // the title is generated by the operator's selected LLM. A backend without a
-        // one-shot `query` simply yields no title (we still settle below).
-        // Generated with the credentials of whoever sent the latest prompt — the
-        // turn that triggered the title — never with another member's.
-        const backend = await this.backendForSession(
-          session,
-          session.model,
-          undefined,
-          await this.deps.store.latestPromptInitiator(sessionId),
-        );
-        const digest = buildConversationDigest(events, autoTitle.afterTurns);
-        const prompt = buildTitlePrompt(digest);
-        // Settle regardless of outcome: an empty/failed generation must not re-run on
-        // every subsequent turn (the operator can still rename manually).
-        this.autoTitleDone.add(sessionId);
-        if (prompt.length === 0) return;
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), autoTitle.timeoutMs ?? 45_000);
-        let raw: string | undefined;
-        try {
-          raw = await this.queryWithBackend(
-            backend,
-            {
-              prompt,
-              model: session.model,
-              cwd: session.worktree,
-              signal: controller.signal,
-            },
-            {
-              sessionId: session.sessionId,
-              projectId: session.projectId,
-              worktree: session.worktree,
-            },
-          );
-          const title = raw !== undefined ? sanitizeTitle(raw) : undefined;
-          if (!this.deletingSessions.has(sessionId) && title !== undefined && title.length > 0) {
-            // Guarded write: skip if the operator named the session DURING this ~45s
-            // query (renameSessionIfUnnamed is a no-op when a name already exists), so
-            // auto-titling never clobbers a manual rename. If the operator took over the
-            // name, don't auto-derive a branch either — they're driving.
-            const named = await this.deps.store.renameSessionIfUnnamed(sessionId, title);
-            if (named) this.sessionChanged(sessionId, 'name');
-            if (named && autoTitle.onBranchName !== undefined) {
-              // Contained per the `onBranchName` contract ("the conductor never lets
-              // hook failures affect turns"). The title is already persisted at this
-              // point, so everything below is a pure bonus: a worktree that isn't a git
-              // repo (control-plane sessions), a rename git refuses, or a throwing hook
-              // must not reach `reportTurnError` — that surfaces to the operator as a
-              // failed turn even though their turn ran fine.
-              try {
-                const branchPrompt = buildBranchPrompt(digest);
-                if (branchPrompt.length > 0) {
-                  const branchRaw = await this.queryWithBackend(
-                    backend,
-                    {
-                      prompt: branchPrompt,
-                      model: session.model,
-                      cwd: session.worktree,
-                      signal: controller.signal,
-                    },
-                    {
-                      sessionId: session.sessionId,
-                      projectId: session.projectId,
-                      worktree: session.worktree,
-                    },
-                  );
-                  const branchName =
-                    branchRaw !== undefined ? sanitizeBranchName(branchRaw) : undefined;
-                  if (!this.deletingSessions.has(sessionId) && branchName !== undefined)
-                    await this.withWorkspaceOperation(sessionId, () =>
-                      autoTitle.onBranchName!(session, branchName),
-                    );
-                }
-              } catch {
-                // Swallowed on purpose — the session keeps its auto-title and its
-                // existing branch label.
-              }
-            }
-          }
-        } finally {
-          clearTimeout(timer);
-        }
-      } catch (error) {
-        this.reportTurnError(sessionId, error);
-      } finally {
-        this.autoTitleInFlight.delete(sessionId);
-      }
-    })();
+    this.autoTitle.maybeAutoTitle(sessionId);
   }
 
   /**

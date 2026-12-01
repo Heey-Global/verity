@@ -17,6 +17,7 @@ import { projectClonePath, type ProvisionerImpl } from './provisioner.js';
 import { PROJECT_RUNSC_RUNTIME } from './gvisor-runtime-config.js';
 import { requestRunnerSupervisor } from '@verity/session';
 import { candidateRunnerProjectIds, CONTROL_PLANE_RUNNER_PROJECT_ID } from './embedded-support.js';
+import { withGitHubReader } from './github-rate-budget.js';
 
 type Access = Parameters<typeof sessionStorageAccess>[0];
 export function createEmbeddedSessionStorage(ctx: {
@@ -89,7 +90,8 @@ export function createEmbeddedSessionStorage(ctx: {
             if (project.state === 'sleeping')
               await provisioner.ensureProjectSandboxAwake?.(project.id, new Set([sessionId]));
           },
-          pr: (project, branch) => readProjectStatus(project, branch),
+          pr: (project, branch) =>
+            withGitHubReader('session-storage', () => readProjectStatus(project, branch)),
         })
       : undefined;
   const runnerCacheMaintenance = new RunnerCacheMaintenance({

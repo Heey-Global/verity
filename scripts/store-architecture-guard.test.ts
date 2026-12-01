@@ -257,6 +257,79 @@ it.each(['', 'static readonly '])(
   },
 );
 
+it.each([
+  ['get store(): SessionMoveStore { return new SessionMoveStore(this.db); }', []],
+  ['get store(): GoogleAccountStore { return new GoogleAccountStore(this.db, this.cipher); }', []],
+  [
+    'get store(): ForgeConnectionStore { return new ForgeConnectionStore(this.db, this.cipher, (action) => this.egressDestinationMutation(action)); }',
+    [],
+  ],
+  [
+    'get store(): ForgeConnectionStore { return new ForgeConnectionStore(this.db, this.cipher); }',
+    ['store'],
+  ],
+  ['get store(): ForgeStore { return new ForgeStore(this.db, this.cipher); }', ['store']],
+  ['static get store(): SessionMoveStore { return new SessionMoveStore(this.db); }', ['store']],
+  ['get store(): SessionMoveStore { touch(); return new SessionMoveStore(this.db); }', ['store']],
+  ['get store(): SessionMoveStore { return new SessionMoveStore(this.rootDb); }', ['store']],
+  [
+    'get store(): SessionMoveStore { return new SessionMoveStore(this.db, createCipher()); }',
+    ['store'],
+  ],
+  ['get store(): SessionMoveStore { return new OtherStore(this.db); }', ['store']],
+  [
+    'get store(): ForgeConnectionStore { return new ForgeConnectionStore(this.db, this.cipher, (action) => this.egressDestinationMutation(wrap(action))); }',
+    ['store'],
+  ],
+])('checks transaction-bound store getter wiring: %s', (getter, expected) => {
+  expect(Object.keys(facadeImplementations(`class EventStore { ${getter} }`))).toEqual(expected);
+});
+
+it('accepts only direct transaction-aware database wiring', () => {
+  const imported = "import { egressDestinationDb } from './egress-destination-mutation.js';";
+  const getter = 'private get db() { return egressDestinationDb(this.rootDb); }';
+  const inspect = (body: string, imports = imported) =>
+    Object.keys(facadeImplementations(`${imports} class EventStore { ${body} }`));
+
+  expect(inspect(getter)).toEqual([]);
+  expect(inspect(getter, '')).toEqual(['db']);
+  expect(
+    inspect(getter, imported.replace('./egress-destination-mutation.js', './other.js')),
+  ).toEqual(['db']);
+  expect(inspect(getter.replace('egressDestinationDb(this.rootDb)', 'this.rootDb'))).toEqual([
+    'db',
+  ]);
+  expect(inspect(getter.replace('this.rootDb', 'readRootDb()'))).toEqual(['db']);
+  expect(inspect(getter.replace('private', 'private static'))).toEqual(['db']);
+});
+
+it('allows event write wiring and rejects callbacks that change forwarded arguments', () => {
+  const source = `class EventStore {
+    private readonly eventWriteStore = new EventWriteStore({
+      currentDb: () => this.db,
+      isSessionDeleting: (id) => this.isSessionDeleting(id),
+      externalizeToolResult: (event) => this.externalizeToolResult(event),
+      enqueuePersistedMessageEvent: (id, seq, at, event) =>
+        this.enqueuePersistedMessageEvent(id, seq, at, event),
+      scheduleMessageProjection: () => this.scheduleMessageProjection(),
+    });
+    protected get eventWrites() { return this.eventWriteStore; }
+  }`;
+  expect(facadeImplementations(source)).toEqual({});
+  expect(
+    Object.keys(
+      facadeImplementations(source.replace('(id, seq, at, event),', '(id, at, seq, event),')),
+    ),
+  ).toEqual(['eventWriteStore']);
+  expect(
+    Object.keys(
+      facadeImplementations(
+        source.replace('return this.eventWriteStore;', 'return createStore();'),
+      ),
+    ),
+  ).toEqual(['eventWrites']);
+});
+
 it('allows plan implementation to use the existing append and projection stores', () => {
   const source = (store: string, projection: string) =>
     'class EventStore { plan = new ' +
@@ -341,6 +414,57 @@ it.each([
   expect(storeImportViolations(root, Object.keys(files))).toEqual(
     targets.map((name) => 'packages/store/src/domain.ts -> packages/store/src/' + name + '.ts'),
   );
+});
+
+it('accepts a constructor that only wires stores', () => {
+  const source = `
+    import { SessionAutomationCompatibility } from './session-automation-compatibility.js';
+    class EventStore extends SessionAutomationCompatibility {
+      private readonly tasks: TaskStore;
+      private readonly scheduling: SchedulingStore;
+      private readonly sessions: SessionAutomationStore;
+      private readonly veritySettings: VeritySettingsStore;
+      constructor(
+        private readonly rootDb: Kysely<Database>,
+        private readonly cipher: SecretCipher = createPassthroughCipher(),
+      ) {
+        super();
+        this.tasks = new TaskStore(rootDb, cipher);
+        this.scheduling = new SchedulingStore(rootDb, cipher);
+        this.sessions = new SessionAutomationStore(rootDb);
+        this.veritySettings = new VeritySettingsStore(
+          () => this.db,
+          cipher,
+          (action) => this.egressDestinationMutation(action),
+          (token, transaction) => this.dopplerConnections.setLegacyToken(token, transaction),
+        );
+      }
+    }
+  `;
+  expect(facadeImplementations(source)).toEqual({});
+  for (const [before, after] of [
+    ['super();', 'super(); register();'],
+    [
+      'readonly sessions: SessionAutomationStore;',
+      'readonly sessions: SessionAutomationStore = new SessionAutomationStore();',
+    ],
+    ['this.sessions =', 'this.unknown ='],
+    ['this.sessions = new SessionAutomationStore(rootDb);', ''],
+    ['super();', 'super(); this.sessions = new SessionAutomationStore(rootDb);'],
+    ['super();', 'super(rootDb);'],
+    ['new TaskStore(rootDb, cipher)', 'new TaskStore(rootDb)'],
+    ['new SchedulingStore(rootDb, cipher)', 'new SchedulingStore(rootDb)'],
+    ['createPassthroughCipher()', 'createPassthroughCipher(loadKey())'],
+    ['new SessionAutomationStore(rootDb)', 'new SessionAutomationStore(resolveDb(rootDb))'],
+    ['() => this.db', '() => this.rootDb'],
+    ['this.egressDestinationMutation(action)', 'this.egressDestinationMutation(wrap(action))'],
+    ['(token, transaction),', '(transaction, token),'],
+    ['this.dopplerConnections.setLegacyToken', 'this.otherStore.setLegacyToken'],
+  ]) {
+    expect(Object.keys(facadeImplementations(source.replace(before, after)))).toEqual([
+      'constructor',
+    ]);
+  }
 });
 
 it('requires removal of a retired constructor exception', () => {

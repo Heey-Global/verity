@@ -36,6 +36,18 @@
     }
   },
   {
+    "name": "verity_share_download",
+    "title": "Verity · Share · Download",
+    "entryPoint": "tool",
+    "scope": "authenticated-session",
+    "connector": "network-shares",
+    "skill": null,
+    "compatibility": {
+      "name": "verity_network_shares",
+      "action": "download"
+    }
+  },
+  {
     "name": "verity_share_create",
     "title": "Verity · Share · Create",
     "entryPoint": "tool",

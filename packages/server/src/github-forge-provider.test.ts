@@ -358,3 +358,79 @@ describe('open pull request heads', () => {
     expect(urls).toHaveLength(1);
   });
 });
+
+// QA monitoring and the session sweep list the same pages every few minutes.
+// GitHub answers an unchanged page with 304, which does not count against the
+// installation's rate limit; an unconditional read, or a URL that is new every
+// time, always does, and discovery was the quota's largest unconditional user.
+describe('discovery revalidation', () => {
+  const runs = {
+    workflow_runs: [
+      {
+        id: 1,
+        workflow_id: 2,
+        head_sha: 'abc',
+        head_branch: 'main',
+        event: 'push',
+        head_repository: { full_name: 'acme/app' },
+        conclusion: 'success',
+        html_url: 'https://github.com/acme/app/actions/runs/1',
+      },
+    ],
+  };
+  const pulls = [
+    {
+      number: 7,
+      head: { ref: 'feat/a', sha: 'abc', repo: { id: 1, full_name: 'acme/app' } },
+      base: { repo: { id: 1, full_name: 'acme/app' } },
+    },
+  ];
+  /** A GitHub that tags every answer with its URL and honours If-None-Match. */
+  const revalidating = () => {
+    const calls: { url: string; validator: string | undefined; status: number }[] = [];
+    const fetch: HttpFetch = async (url, init) => {
+      const validator = init?.headers?.['If-None-Match'];
+      const etag = `"${url}"`;
+      const status = validator === etag ? 304 : 200;
+      calls.push({ url, validator, status });
+      const body = url.includes('/actions/runs?')
+        ? runs
+        : url.includes('/pulls?')
+          ? pulls
+          : { default_branch: 'main' };
+      return {
+        ok: status === 200,
+        status,
+        headers: { get: (name: string) => (name.toLowerCase() === 'etag' ? etag : null) },
+        json: async () => (status === 200 ? structuredClone(body) : {}),
+      };
+    };
+    return { forge: provider(fetch), calls };
+  };
+
+  it('revalidates every discovery page and reuses the answer GitHub confirms', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-01T00:05:00Z'));
+      const { forge, calls } = revalidating();
+      const first = await forge.discover!(project, 1);
+      expect(calls.map((call) => call.status)).toEqual([200, 200, 200]);
+      // Later the same day: the runs window must name the same URL again.
+      vi.setSystemTime(new Date('2026-12-01T23:55:00Z'));
+      const second = await forge.discover!(project, 1);
+      expect(calls.slice(3).map((call) => call.status)).toEqual([304, 304, 304]);
+      expect(calls.slice(3).map((call) => call.url)).toEqual(calls.slice(0, 3).map((c) => c.url));
+      expect(second).toEqual(first);
+      expect(second.runs.map((run) => run.id)).toEqual(['1']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('revalidates the open pull request listing', async () => {
+    const { forge, calls } = revalidating();
+    expect(await forge.openPullHeads!(project)).toEqual(new Set(['feat/a']));
+    expect(await forge.openPullHeads!(project)).toEqual(new Set(['feat/a']));
+    expect(calls.map((call) => call.status)).toEqual([200, 304]);
+  });
+});

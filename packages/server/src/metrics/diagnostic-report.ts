@@ -26,6 +26,8 @@ export interface ReportInput {
   monitoring: MonitoringState;
   resources: ProcessResources;
   server: { version: string; startedAt: Date };
+  /** Records that break a product rule, counted once at startup; null until then. */
+  dataQuality: { sessionsWithoutProject: number | null };
   now: Date;
   /** `hashed` for anything that leaves the server; `raw` only for Verity Control. */
   sessionIds: 'hashed' | 'raw';
@@ -33,12 +35,21 @@ export interface ReportInput {
 
 /**
  * Outbound calls per target, and the causes that make the most of them. A
- * duplicate is the same read repeated within two seconds.
+ * duplicate is the same read repeated within two seconds; a not-modified call
+ * revalidated an earlier answer, which GitHub does not count against its rate
+ * limit, so `calls - notModified` is what a cause spends of the quota.
  */
 function externalCalls(metrics: ServerMetrics) {
   const byTarget = new Map<
     string,
-    { target: string; calls: number; failed: number; duplicates: number; latency: LatencyHistogram }
+    {
+      target: string;
+      calls: number;
+      failed: number;
+      duplicates: number;
+      notModified: number;
+      latency: LatencyHistogram;
+    }
   >();
   const byCause = new Map<
     string,
@@ -49,6 +60,7 @@ function externalCalls(metrics: ServerMetrics) {
       calls: number;
       failed: number;
       duplicates: number;
+      notModified: number;
       latency: LatencyHistogram;
     }
   >();
@@ -58,6 +70,7 @@ function externalCalls(metrics: ServerMetrics) {
       calls: 0,
       failed: 0,
       duplicates: 0,
+      notModified: 0,
       latency: new LatencyHistogram(),
     };
     const causeKey = `${series.target} ${series.cause} ${series.method}`;
@@ -68,12 +81,14 @@ function externalCalls(metrics: ServerMetrics) {
       calls: 0,
       failed: 0,
       duplicates: 0,
+      notModified: 0,
       latency: new LatencyHistogram(),
     };
     for (const entry of [target, cause]) {
       entry.calls += series.calls;
       entry.failed += series.failed;
       entry.duplicates += series.duplicates;
+      entry.notModified += series.notModified;
       entry.latency.merge(series.latency);
     }
     byTarget.set(series.target, target);
@@ -198,6 +213,9 @@ export function buildDiagnosticReport(input: ReportInput) {
       uptimeSeconds: Math.round((now.getTime() - server.startedAt.getTime()) / 1000),
       node: process.version,
     },
+    // Sessions outside a project other than Verity Control: none should exist;
+    // the count tells an administrator how many to delete by hand.
+    dataQuality: { ...input.dataQuality },
     monitoring: {
       ...monitoring,
       measuringSince: metrics.since.toISOString(),
