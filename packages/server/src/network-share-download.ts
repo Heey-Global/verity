@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { constants, realpathSync } from 'node:fs';
-import { lstat, mkdtemp, open, realpath, rm } from 'node:fs/promises';
+import { lstat, mkdtemp, open, realpath, rm, unlink } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { basename, dirname, join, resolve } from 'node:path';
 
@@ -45,6 +45,11 @@ export async function downloadToWorktree(
     if ((await realpath(parentFd)) !== root || (await realpath(worktree)) !== root)
       throw new ControlPlaneSessionToolError('workspacePath must stay inside the workspace.');
   };
+  const stillAtRoot = async () =>
+    verifyParent().then(
+      () => true,
+      () => false,
+    );
   try {
     await verifyParent();
     await lstat(pinnedTarget).then(
@@ -91,6 +96,17 @@ export async function downloadToWorktree(
           throw new ControlPlaneSessionToolError(
             'The download could not be published in the workspace.',
           );
+        }
+        // The pinned descriptor keeps the link inside the verified directory
+        // inode, but a rename between the check above and linkat could move that
+        // directory away from the session path. Re-verify after publication and
+        // withdraw our own link so a moved workspace never keeps the download.
+        if (!(await stillAtRoot())) {
+          const published = await lstat(pinnedTarget).catch(() => undefined);
+          const downloaded = await handle.stat();
+          if (published?.dev === downloaded.dev && published.ino === downloaded.ino)
+            await unlink(pinnedTarget).catch(() => undefined);
+          throw new ControlPlaneSessionToolError('workspacePath must stay inside the workspace.');
         }
         return { path: workspacePath, size };
       } finally {

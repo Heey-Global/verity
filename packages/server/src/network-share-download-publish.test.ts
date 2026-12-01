@@ -1,0 +1,69 @@
+import type { execFile as ExecFile } from 'node:child_process';
+import { mkdir, mkdtemp, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const hooks = vi.hoisted(() => ({ beforeLink: undefined as (() => Promise<void>) | undefined }));
+
+// Intercept the publication step so the workspace can be moved in the window
+// between the final location check and linkat, which no real timing reproduces.
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>();
+  const execFile = ((...args: Parameters<typeof ExecFile>) => {
+    const callback = args[args.length - 1] as (error: Error | null) => void;
+    const run = () => (actual.execFile as (...a: unknown[]) => unknown)(...args);
+    const hook = hooks.beforeLink;
+    hooks.beforeLink = undefined;
+    if (args[0] === 'ln' && hook) void hook().then(run, callback);
+    else run();
+  }) as typeof ExecFile;
+  return { ...actual, execFile };
+});
+
+const { downloadToWorktree } = await import('./network-share-download.js');
+
+describe('network share download publication', () => {
+  let base: string;
+
+  beforeEach(async () => {
+    base = await mkdtemp(join(tmpdir(), 'verity-download-publish-'));
+  });
+  afterEach(async () => {
+    hooks.beforeLink = undefined;
+    await rm(base, { recursive: true, force: true });
+  });
+
+  it('withdraws a download whose workspace moved while it was published', async () => {
+    // Without the post-publication check the file stays in the moved directory
+    // and the tool reports success for a path that no longer holds it.
+    const workspace = join(base, 'session');
+    const moved = join(base, 'moved');
+    await mkdir(workspace);
+    hooks.beforeLink = async () => {
+      await rename(workspace, moved);
+      await mkdir(workspace);
+    };
+    await expect(
+      downloadToWorktree(workspace, 'episode.mp3', async (file) => {
+        await writeFile(file, 'data');
+        return 4;
+      }),
+    ).rejects.toThrow('inside the workspace');
+    expect(await readdir(moved)).toEqual([]);
+    expect(await readdir(workspace)).toEqual([]);
+  });
+
+  it('publishes normally when the workspace stays in place', async () => {
+    const workspace = join(base, 'session');
+    await mkdir(workspace);
+    hooks.beforeLink = async () => undefined;
+    await expect(
+      downloadToWorktree(workspace, 'episode.mp3', async (file) => {
+        await writeFile(file, 'data');
+        return 4;
+      }),
+    ).resolves.toEqual({ path: 'episode.mp3', size: 4 });
+    expect(await readdir(workspace)).toEqual(['episode.mp3']);
+  });
+});
