@@ -26,6 +26,8 @@ export interface ReportInput {
   monitoring: MonitoringState;
   resources: ProcessResources;
   server: { version: string; startedAt: Date };
+  /** Records that break a product rule, counted once at startup; null until then. */
+  dataQuality: { sessionsWithoutProject: number | null };
   now: Date;
   /** `hashed` for anything that leaves the server; `raw` only for Verity Control. */
   sessionIds: 'hashed' | 'raw';
@@ -211,6 +213,9 @@ export function buildDiagnosticReport(input: ReportInput) {
       uptimeSeconds: Math.round((now.getTime() - server.startedAt.getTime()) / 1000),
       node: process.version,
     },
+    // Sessions outside a project other than Verity Control: none should exist;
+    // the count tells an administrator how many to delete by hand.
+    dataQuality: { ...input.dataQuality },
     monitoring: {
       ...monitoring,
       measuringSince: metrics.since.toISOString(),
