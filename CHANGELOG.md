@@ -6,6 +6,30 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.116.0](https://github.com/Heey-Global/verity/compare/v4.115.1...v4.116.0) (2026-12-01)
+
+
+### Features
+
+* **network-shares:** download files to session workspaces ([#3147](https://github.com/Heey-Global/verity/issues/3147)) ([7b54f88](https://github.com/Heey-Global/verity/commit/7b54f888e35494f13d50604094a34e8824e5263e))
+* **server:** require a project for every session except Verity Control ([#3146](https://github.com/Heey-Global/verity/issues/3146)) ([64efb3d](https://github.com/Heey-Global/verity/commit/64efb3d84af5dfab38cc8d4d5edf9dfa349f0cde))
+
+
+### Bug Fixes
+
+* **deps:** Bump cross-spawn from 7.0.6 to 7.1.2 ([#3131](https://github.com/Heey-Global/verity/issues/3131)) ([be330ce](https://github.com/Heey-Global/verity/commit/be330ce7938e86a9af94ebfa8f6dbe9810eec506))
+* **deps:** update dependency ws to v8.23.1 ([#3125](https://github.com/Heey-Global/verity/issues/3125)) ([fbba056](https://github.com/Heey-Global/verity/commit/fbba0565d212f492d00132c7bfd74e206498819d))
+* **server:** roll a seccomp profile change through working Sandboxes gradually ([#3132](https://github.com/Heey-Global/verity/issues/3132)) ([003a2ba](https://github.com/Heey-Global/verity/commit/003a2ba24aa2e2883ff8b8f4c70ba734e66f8407))
+* **web:** show the app version and server release notes ([#3123](https://github.com/Heey-Global/verity/issues/3123)) ([85bcdeb](https://github.com/Heey-Global/verity/commit/85bcdebc8fa68da629d8310190f661bc423f73ef))
+
+
+### Performance Improvements
+
+* **github:** name the session overview and storage status readers ([#3141](https://github.com/Heey-Global/verity/issues/3141)) ([dbf31a5](https://github.com/Heey-Global/verity/commit/dbf31a50bdec7ed38934b77afe2ab27769296017))
+* **github:** revalidate discovery reads and count not-modified calls ([#3139](https://github.com/Heey-Global/verity/issues/3139)) ([3e44dc6](https://github.com/Heey-Global/verity/commit/3e44dc6fdebb337ceb052be81da508c6ba21c70a))
+* **live:** revalidate observed resources with the last answer's tag ([#3144](https://github.com/Heey-Global/verity/issues/3144)) ([a826698](https://github.com/Heey-Global/verity/commit/a826698b8dd33577aaee03ed14b7cdabcdad7dc3))
+* **mobile:** follow sessions without a project on their own topic ([#3148](https://github.com/Heey-Global/verity/issues/3148)) ([5ae636b](https://github.com/Heey-Global/verity/commit/5ae636b5f20e38c2de7dfcdd291c7e71a169b87f))
+
 ## [4.115.1](https://github.com/Heey-Global/verity/compare/v4.115.0...v4.115.1) (2026-12-01)
 
 
