@@ -1,7 +1,7 @@
 import type { DomainEvent, LiveTopicSink, ProjectRecord } from '@verity/mobile';
 import { act, render, renderHook } from '@testing-library/react-native';
 import { createElement } from 'react';
-import { useOverviewStore, useOverviewTopics } from './overviewTopics';
+import { overviewFollows, useOverviewStore, useOverviewTopics } from './overviewTopics';
 
 const mockSinks = new Map<string, LiveTopicSink>();
 const mockUnsubscribed: string[] = [];
@@ -113,6 +113,11 @@ describe('useOverviewTopics', () => {
     const subscribed = [...mockSinks.keys()];
     expect(subscribed.filter((topic) => topic.startsWith('session:'))).toHaveLength(8);
     expect(subscribed).toContain('project:p1');
+    // The list's coverage asks the hub, not the connection: a topic the hub
+    // could not take does not feed the list, whoever else follows it.
+    expect(overviewFollows('https://core.example', 'session:s0')).toBe(true);
+    expect(overviewFollows('https://core.example', 'session:s9')).toBe(false);
+    expect(overviewFollows('https://other.example', 'session:s0')).toBe(false);
   });
 
   it('shares one subscription and one gate between views of the same project', () => {

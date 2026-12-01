@@ -17,7 +17,7 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getVerityBaseUrl } from '../lib/client';
 import { liveConnectionFor, useLiveHints } from '../lib/liveConnection';
-import { useOverviewStore, useOverviewTopics } from '../lib/overviewTopics';
+import { overviewFollows, useOverviewStore, useOverviewTopics } from '../lib/overviewTopics';
 
 export interface UseSessionList extends SessionListState {
   /** Force an immediate reload (e.g. pull-to-refresh / retry button). `silent`
@@ -159,11 +159,18 @@ export function useSessionList(client: VerityClient): UseSessionList {
           covered: (path, connection) =>
             path === '/sessions' &&
             connection.topicsSupported &&
-            model.state.sessions.every((session) =>
-              connection.followsTopic(
-                session.projectId ? `project:${session.projectId}` : `session:${session.sessionId}`,
-              ),
-            ),
+            model.state.sessions.every((session) => {
+              if (session.projectId) return connection.followsTopic(`project:${session.projectId}`);
+              // An open session screen follows this topic too, but only the
+              // overview's own subscription feeds the list.
+              const topic = `session:${session.sessionId}`;
+              const baseUrl = getVerityBaseUrl();
+              return (
+                connection.followsTopic(topic) &&
+                baseUrl !== null &&
+                overviewFollows(baseUrl, topic)
+              );
+            }),
         },
       ),
     [client, model, coverageRechecks],

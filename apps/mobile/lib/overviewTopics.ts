@@ -67,6 +67,11 @@ class OverviewHub {
     return this.listeners.size === 0;
   }
 
+  /** Whether the hub itself holds `topic` live, so its events reach the views. */
+  follows(topic: string): boolean {
+    return this.topics.get(topic)?.detach !== undefined;
+  }
+
   attach(listener: OverviewListener): () => void {
     this.listeners.add(listener);
     const projects = [...listener.topics].filter((topic) => topic.startsWith('project:'));
@@ -291,6 +296,18 @@ function subscribeAccount(listener: () => void): () => void {
   return () => {
     for (const unsubscribe of detach) unsubscribe();
   };
+}
+
+/**
+ * Whether the overview follows `topic` on this server. The connection may
+ * follow a session topic for an open session screen while the overview could
+ * not take it; only the overview's own subscription feeds the lists.
+ */
+export function overviewFollows(baseUrl: string, topic: string): boolean {
+  for (const [scope, hub] of hubs) {
+    if ((JSON.parse(scope) as [string, unknown])[0] === baseUrl && hub.follows(topic)) return true;
+  }
+  return false;
 }
 
 /** Attach a view to the hub of this server and the signed-in account; another
