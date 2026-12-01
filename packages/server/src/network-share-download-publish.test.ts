@@ -145,6 +145,8 @@ describe('network share download publication', () => {
   it('finishes a download before the MCP proxy abandons the tool call', async () => {
     // A transfer outliving the proxy is reported to the agent as failed while
     // the file still lands; its retry then hits "already exists".
+    // One probe plus one transfer is the whole path: network share operations
+    // never retry, and a paused sign-in refuses at once instead of waiting.
     const { DEFAULT_TIMEOUT_MS, DOWNLOAD_TIMEOUT_MS } = await import('./network-share-smb.js');
     const { INTERNAL_MCP_TIMEOUT_MS } = await import('./self-update/managed-gateway.js');
     expect(DEFAULT_TIMEOUT_MS + DOWNLOAD_TIMEOUT_MS).toBeLessThan(INTERNAL_MCP_TIMEOUT_MS);

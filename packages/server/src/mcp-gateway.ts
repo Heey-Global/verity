@@ -1342,9 +1342,7 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
               },
               execute,
               {
-                committedResult:
-                  toolName === 'verity_network_shares' &&
-                  (request.data as { action?: string } | null | undefined)?.action === 'download',
+                committedResult: networkShare.networkShareCommitsResult(toolName, request.data),
               },
             );
     } catch (error) {
