@@ -4,7 +4,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const hooks = vi.hoisted(() => ({ beforeLink: undefined as (() => Promise<void>) | undefined }));
+const hooks = vi.hoisted(() => ({
+  beforeLink: undefined as (() => Promise<void>) | undefined,
+  freeBlocks: undefined as bigint | undefined,
+}));
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  const statfs = (async (path: string, options?: { bigint?: boolean }) => {
+    const real = await actual.statfs(path, { bigint: true });
+    const result = hooks.freeBlocks === undefined ? real : { ...real, bavail: hooks.freeBlocks };
+    return options?.bigint ? result : real;
+  }) as typeof actual.statfs;
+  return { ...actual, statfs };
+});
 
 // Intercept the publication step so the workspace can be moved in the window
 // between the final location check and linkat, which no real timing reproduces.
@@ -31,6 +44,7 @@ describe('network share download publication', () => {
   });
   afterEach(async () => {
     hooks.beforeLink = undefined;
+    hooks.freeBlocks = undefined;
     await rm(base, { recursive: true, force: true });
   });
 
@@ -65,5 +79,19 @@ describe('network share download publication', () => {
       }),
     ).resolves.toEqual({ path: 'episode.mp3', size: 4 });
     expect(await readdir(workspace)).toEqual(['episode.mp3']);
+  });
+
+  it('refuses to stage when the data volume is nearly full', async () => {
+    // Downloads need no approval: without the reserve a looping agent fills the
+    // volume every other session and project shares.
+    const workspace = join(base, 'session');
+    await mkdir(workspace);
+    hooks.freeBlocks = 10n;
+    const download = vi.fn();
+    await expect(downloadToWorktree(workspace, 'episode.mp3', download)).rejects.toThrow(
+      'low on disk space',
+    );
+    expect(download).not.toHaveBeenCalled();
+    expect(await readdir(base)).toEqual(['session']);
   });
 });

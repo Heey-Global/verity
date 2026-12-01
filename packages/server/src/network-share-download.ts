@@ -1,14 +1,17 @@
 import { execFile } from 'node:child_process';
 import { constants, realpathSync } from 'node:fs';
-import { lstat, mkdtemp, open, readdir, realpath, rm, unlink } from 'node:fs/promises';
+import { lstat, mkdtemp, open, readdir, realpath, rm, statfs, unlink } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
+import { NETWORK_SHARE_MAX_DOWNLOAD_BYTES } from './network-share-smb.js';
 import { assertProjectTransportAuthority } from './project-transport-authority.js';
 import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
 
 const exec = promisify(execFile);
 const STAGING_PREFIX = '.verity-download-';
+/** Space that must stay free on the data volume after a full-size download. */
+const DOWNLOAD_FREE_SPACE_RESERVE = 2_000_000_000;
 /** Longer than any download may run, so only spools of a crashed server match. */
 const STALE_STAGING_MS = 6 * 60 * 60 * 1000;
 
@@ -62,10 +65,7 @@ export async function downloadToWorktree(
   // Canonicalise through the opened descriptor, so a symlinked ancestor of the
   // session directory (a linked data volume, for example) does not refuse
   // every download.
-  const root = await realpath(parentFd).catch(async (error: unknown) => {
-    await parent.close();
-    throw error;
-  });
+  let root = '';
   const verifyParent = async () => {
     if ((await realpath(parentFd)) !== root || (await realpath(worktree)) !== root)
       throw new ControlPlaneSessionToolError('workspacePath must stay inside the workspace.');
@@ -76,6 +76,7 @@ export async function downloadToWorktree(
       () => false,
     );
   try {
+    root = await realpath(parentFd);
     await verifyParent();
     await lstat(pinnedTarget).then(
       () => {
@@ -94,6 +95,13 @@ export async function downloadToWorktree(
         ? dirname(dirname(worktreeParent))
         : worktreeParent;
     await reapStaleStaging(stagingParent);
+    // Downloads need no approval, so a looping agent must not be able to fill
+    // the volume other sessions and projects share.
+    const { bavail, bsize } = await statfs(stagingParent, { bigint: true });
+    if (bavail * bsize < BigInt(DOWNLOAD_FREE_SPACE_RESERVE + NETWORK_SHARE_MAX_DOWNLOAD_BYTES))
+      throw new ControlPlaneSessionToolError(
+        'The server is low on disk space; free space in the workspace before downloading more.',
+      );
     const staging = await mkdtemp(join(stagingParent, STAGING_PREFIX));
     try {
       const handle = await open(join(staging, 'payload'), 'wx', 0o644);

@@ -10,9 +10,10 @@ import { join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 
 export const NETWORK_SHARE_MAX_FILE_BYTES = 10_000_000;
-const NETWORK_SHARE_MAX_DOWNLOAD_BYTES = 100_000_000;
+export const NETWORK_SHARE_MAX_DOWNLOAD_BYTES = 100_000_000;
 const DEFAULT_TIMEOUT_MS = 30_000;
-const DOWNLOAD_TIMEOUT_MS = 120_000;
+// 100 MB at roughly 200 kB/s, so slow VPN links to a NAS still complete.
+const DOWNLOAD_TIMEOUT_MS = 600_000;
 const STATUS = /\b(NT_STATUS_[A-Z0-9_]+)\b/;
 
 export interface SmbTarget {
@@ -144,6 +145,8 @@ export interface SmbClientOptions {
   /** Extra environment, for library paths of a non-system Samba. */
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
+  /** Timeout for a binary download; separate because transfers run far longer. */
+  downloadTimeoutMs?: number;
 }
 
 /**
@@ -215,7 +218,9 @@ async function runBatch(
         timedOut = true;
         child.kill('SIGKILL');
       },
-      options.timeoutMs ?? (hardLimit ? DOWNLOAD_TIMEOUT_MS : DEFAULT_TIMEOUT_MS),
+      hardLimit
+        ? (options.downloadTimeoutMs ?? DOWNLOAD_TIMEOUT_MS)
+        : (options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
     );
     // The size checked before a download is only the server's word; a file
     // that grows meanwhile must not fill the server's disk.
