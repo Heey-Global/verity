@@ -4,6 +4,7 @@ import { rename, rm, writeFile } from 'node:fs/promises';
 import type { createEmbeddedRepositoryAccess } from './embedded-repositories.js';
 import type { ServerDeps } from './server-deps.js';
 import { selectBranchStatus } from './forge-status-cache.js';
+import { withGitHubReader } from './github-rate-budget.js';
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import type { EventStore } from '@verity/store';
@@ -47,14 +48,19 @@ export function createEmbeddedWorktreeStatus(
   readProjectStatus: ReturnType<typeof createEmbeddedRepositoryPullRequests>['readProjectStatus'],
   forgeForWorktree: ReturnType<typeof createEmbeddedWorktreeForge>,
 ) {
-  const readWorktreeStatus = async (branch: string, worktree: string) => {
-    const session = (await eventStore.listSessions()).find((row) => row.worktree === worktree);
-    const project = session?.projectId ? await eventStore.getProject(session.projectId) : undefined;
-    return project
-      ? readProjectStatus(project, branch)
-      : ((await forgeForWorktree(worktree))?.prServiceFor(worktree).prStatusForBranch(branch) ??
-          null);
-  };
+  // Named, so a diagnostic report can tell the session overview's reads from
+  // the other users of the same repository status reader.
+  const readWorktreeStatus = (branch: string, worktree: string) =>
+    withGitHubReader('session-overview', async () => {
+      const session = (await eventStore.listSessions()).find((row) => row.worktree === worktree);
+      const project = session?.projectId
+        ? await eventStore.getProject(session.projectId)
+        : undefined;
+      return project
+        ? readProjectStatus(project, branch)
+        : ((await forgeForWorktree(worktree))?.prServiceFor(worktree).prStatusForBranch(branch) ??
+            null);
+    });
   return readWorktreeStatus;
 }
 

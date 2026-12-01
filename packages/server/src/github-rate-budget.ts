@@ -36,7 +36,16 @@ export type GitHubCallerCategory = (typeof GITHUB_CALLER_CATEGORIES)[number];
  * monitoring, the project's pull request list, the session sweep and viewers
  * alike, so without the reader a report cannot say which of them spends it.
  */
-type GitHubReader = 'qa-monitoring' | 'qa-analysis' | 'project-pulls' | 'session-sweep' | 'viewer';
+type GitHubReader =
+  | 'qa-monitoring'
+  | 'qa-analysis'
+  | 'project-pulls'
+  | 'session-sweep'
+  | 'viewer'
+  /** The pull request a session's overview and branch strip show. */
+  | 'session-overview'
+  /** Session storage asking whether a session's branch still has a pull request. */
+  | 'session-storage';
 
 const readers = new AsyncLocalStorage<GitHubReader>();
 
