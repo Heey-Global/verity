@@ -116,14 +116,17 @@ function openSandbox(projectId: string) {
 export type NeedsYouEntry = SessionWorkEntry;
 export const nowSections = sessionWorkSections;
 
-/** Which sessions the All and favorites filters keep; never one QA works a case in. */
+/**
+ * Which sessions the All and favorites filters keep. All leaves out the sessions
+ * QA works its cases in; a session the user made a favorite stays one.
+ */
 export function workFilter(
   session: SessionSummary,
   filter: Exclude<WorkFilter, 'now'>,
   hidden?: ReadonlySet<string>,
 ): boolean {
-  if (hidden?.has(session.sessionId) === true) return false;
-  return filter === 'all' || session.favorite === true;
+  if (filter === 'favorites') return session.favorite === true;
+  return hidden?.has(session.sessionId) !== true;
 }
 
 // The tile's phase glyph: git symbols for code, so a pull request's verdict is
@@ -392,10 +395,9 @@ export function ProjectWork({
     return [...kept, ...candidates.filter((id) => !kept.includes(id))];
   };
   const ids = retain(
-    (filter === 'favorites'
+    filter === 'favorites'
       ? layout.ids.filter((id) => live.get(id)?.favorite === true)
-      : layout.ids
-    ).filter((id) => hiddenSessions?.has(id) !== true),
+      : layout.ids.filter((id) => hiddenSessions?.has(id) !== true),
     freshListed.map((s) => s.sessionId),
   );
   if (reset || layout.source !== sessions || layout.nowSource !== freshNow) {

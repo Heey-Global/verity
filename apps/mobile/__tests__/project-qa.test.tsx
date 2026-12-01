@@ -183,12 +183,16 @@ describe('QA row', () => {
     expect(screen.queryByRole('button', { name: 'Turn on' })).toBeNull();
   });
 
-  it('keeps the sessions QA works its cases in out of All and favorites', () => {
+  it('keeps the sessions QA works its cases in out of All but not out of favorites', () => {
     const session = { sessionId: 'repair', favorite: true } as never;
     const other = { sessionId: 'other', favorite: true } as never;
     const qa = new Set(['repair']);
     expect(workFilter(session, 'all', qa)).toBe(false);
-    expect(workFilter(session, 'favorites', qa)).toBe(false);
+    // A favorite is the user's own pick, and for an older QA session the only way back.
+    expect(workFilter(session, 'favorites', qa)).toBe(true);
+    expect(workFilter({ sessionId: 'plain', favorite: false } as never, 'favorites', qa)).toBe(
+      false,
+    );
     expect(workFilter(other, 'all', qa)).toBe(true);
   });
 });

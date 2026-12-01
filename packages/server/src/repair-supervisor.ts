@@ -76,7 +76,8 @@ export function caseSessionName(incident: Pick<RepairIncident, 'resource' | 'evi
     (incident.resource.startsWith('pr:')
       ? `PR #${incident.resource.slice(3)}`
       : incident.resource.replace(/^workflow:/, ''));
-  return `QA · ${title}`.slice(0, 80);
+  // By code point, so a title cut at the limit never ends in half an emoji.
+  return Array.from(`QA · ${title}`).slice(0, 80).join('');
 }
 
 /** Server-owned admission and evidence; agent output never grants authority or closes incidents. */
