@@ -115,17 +115,30 @@ describe('network share downloads to a session workspace', () => {
     expect(await readdir(share.root)).toEqual([]);
   });
 
-  it('keeps the staged bytes outside the mounted workspace until publication', async () => {
+  it('keeps staged bytes outside a code runner project mount', async () => {
+    const project = join(workspace, 'project');
+    const checkout = join(project, '.verity-sessions', 'session');
+    await mkdir(checkout, { recursive: true });
     let stagedPath: string | undefined;
-    await downloadToWorktree(workspace, 'episode.mp3', async (file) => {
+    await downloadToWorktree(checkout, 'episode.mp3', async (file) => {
       await writeFile(file, 'data');
       stagedPath = await readlink(file);
-      expect(dirname(dirname(stagedPath))).toBe(dirname(workspace));
-      expect(await readdir(workspace)).toEqual([]);
+      expect(dirname(dirname(stagedPath))).toBe(workspace);
+      expect(await readdir(project)).toEqual(['.verity-sessions']);
       return 4;
     });
     await expect(stat(stagedPath!)).rejects.toMatchObject({ code: 'ENOENT' });
-    expect(await readdir(workspace)).toEqual(['episode.mp3']);
+    expect(await readdir(checkout)).toEqual(['episode.mp3']);
+  });
+
+  it('rejects a workspace path replaced with a symlink', async () => {
+    const substitute = join(workspace, 'substitute');
+    await symlink(share.root, substitute);
+    const download = vi.fn();
+    await expect(downloadToWorktree(substitute, 'episode.mp3', download)).rejects.toThrow(
+      'workspace directory',
+    );
+    expect(download).not.toHaveBeenCalled();
   });
 
   it('refuses destinations in movable workspace subdirectories', async () => {

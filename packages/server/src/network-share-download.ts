@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
-import { constants } from 'node:fs';
+import { constants, realpathSync } from 'node:fs';
 import { lstat, mkdtemp, open, realpath, rm } from 'node:fs/promises';
 import { promisify } from 'node:util';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 import { assertProjectTransportAuthority } from './project-transport-authority.js';
 import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
@@ -27,9 +27,9 @@ export async function downloadToWorktree(
     );
 
   await assertProjectTransportAuthority();
-  const root = await realpath(worktree);
-  // The runner is given the worktree as its mount root. It can rearrange
-  // descendants but cannot rename that root in the host's session directory.
+  const root = resolve(worktree);
+  // Open the configured path before resolving it so a symlink substituted for
+  // the checkout cannot become the trusted root.
   const parent = await open(
     root,
     constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
@@ -56,9 +56,14 @@ export async function downloadToWorktree(
       },
     );
     signal?.throwIfAborted();
-    // Stage alongside the worktree on the same filesystem, outside the
-    // runner mount. The runner must not see the bytes before the final grant check.
-    const staging = await mkdtemp(join(dirname(root), '.verity-download-'));
+    const worktreeParent = dirname(root);
+    // Code runners mount the project clone, which contains .verity-sessions.
+    // Stage above that clone, or alongside the workspace for standalone sessions.
+    const stagingParent =
+      basename(worktreeParent) === '.verity-sessions'
+        ? dirname(dirname(worktreeParent))
+        : worktreeParent;
+    const staging = await mkdtemp(join(stagingParent, '.verity-download-'));
     try {
       const handle = await open(join(staging, 'payload'), 'wx', 0o644);
       try {
@@ -69,6 +74,10 @@ export async function downloadToWorktree(
         await verifyParent();
         await assertProjectTransportAuthority();
         await authorizePublication?.();
+        // Keep this check synchronous so notification of cancellation or other JS
+        // callbacks cannot intervene before entering the publication operation.
+        if (realpathSync(parentFd) !== root || realpathSync(worktree) !== root)
+          throw new ControlPlaneSessionToolError('workspacePath must stay inside the workspace.');
         signal?.throwIfAborted();
         // GNU ln -L uses linkat with AT_SYMLINK_FOLLOW; Node's link would link
         // the procfs symlink instead of the inode pinned by the descriptor.
