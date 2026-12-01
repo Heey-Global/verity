@@ -1,4 +1,4 @@
-import { File as FsFile, Paths } from 'expo-file-system';
+import { Directory, File as FsFile, Paths } from 'expo-file-system';
 import type { ImageSource } from 'expo-image';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -27,6 +27,24 @@ function attachmentSource(a: {
   }
   if (a.data !== undefined) return { uri: `data:${a.mediaType};base64,${a.data}` };
   return undefined;
+}
+
+/** A stored attachment's URL ends in the SHA-256 of its bytes. */
+const CONTENT_ADDRESSED = /\/attachments\/([a-f0-9]{64})$/u;
+
+/** Downloads of content-addressed images under way, by the file they fill, so
+ * views showing the same image at once share one download. */
+const pendingImages = new Map<string, Promise<string>>();
+
+/**
+ * Where a content-addressed image is kept for good: its bytes never change, so
+ * one download serves every later view. Per server, as each has its own store.
+ */
+function storedImage(baseUrl: string, hash: string): FsFile {
+  const server = baseUrl.replace(/^https?:\/\//u, '').replace(/[^A-Za-z0-9.-]/g, '_');
+  const directory = new Directory(Paths.cache, 'verity-attachments', server.slice(0, 80));
+  directory.create({ intermediates: true, idempotent: true });
+  return new FsFile(directory, hash);
 }
 
 /** Resolve stored images through the same native public-key-pinned downloader as
@@ -75,6 +93,54 @@ export function usePinnedImageSource(
     }
     let active = true;
     let cachedUri: string | undefined;
+    // A content-addressed image is downloaded once and kept: every later view
+    // of it, after scrolling or reopening a session, reads the stored copy.
+    // Each view used to download it again and delete it when it left.
+    const hash = CONTENT_ADDRESSED.exec(immediate!.uri!)?.[1];
+    if (hash !== undefined) {
+      const stored = storedImage(baseUrl, hash);
+      if (stored.exists) {
+        setSource({ uri: stored.uri });
+        return;
+      }
+      let download = pendingImages.get(stored.uri);
+      if (download === undefined) {
+        const partial = new FsFile(
+          Paths.cache,
+          'verity-attachments',
+          `${hash}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+        );
+        const token = getAuthToken(baseUrl);
+        download = downloadPinnedFile({
+          url: immediate!.uri!,
+          destination: partial.uri,
+          tlsPin: endpoint.tlsPin,
+          useRemote: true,
+          ...(token ? { headers: { authorization: `Bearer ${token}` } } : {}),
+        })
+          // Only a complete download takes the stored name.
+          .then(async (uri) => {
+            const file = new FsFile(uri);
+            if (stored.exists) file.delete();
+            else await file.move(stored);
+            return stored.uri;
+          })
+          .finally(() => pendingImages.delete(stored.uri));
+        pendingImages.set(stored.uri, download);
+      }
+      download
+        .then((uri) => {
+          if (active) setSource({ uri });
+        })
+        .catch(() => {
+          if (!active) return;
+          setSource(undefined);
+          onErrorRef.current?.();
+        });
+      return () => {
+        active = false;
+      };
+    }
     const destination = new FsFile(
       Paths.cache,
       'verity-attachments',
