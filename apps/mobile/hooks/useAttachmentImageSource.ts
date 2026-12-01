@@ -6,7 +6,7 @@ import { getAuthToken } from '../lib/authToken';
 import { getVerityBaseUrl } from '../lib/client';
 import { downloadPinnedFile } from '../lib/pinnedTransport';
 import { getServerProfile } from '../lib/serverProfile';
-import { prepareStoredImages, storedImage } from '../lib/storedImages';
+import { prepareStoredImages, storedImage, storedImageGeneration } from '../lib/storedImages';
 
 // Resolve an attachment to a renderable URI: a stored ref (id) → the server's
 // content-addressed endpoint (expo-image lazy-fetches + disk-caches it); a pending
@@ -93,7 +93,9 @@ export function usePinnedImageSource(
         setSource({ uri: stored.uri });
         return;
       }
-      let download = pendingImages.get(stored.uri);
+      const generation = storedImageGeneration(baseUrl);
+      const pendingKey = `${stored.uri}#${String(generation)}`;
+      let download = pendingImages.get(pendingKey);
       if (download === undefined) {
         prepareStoredImages(baseUrl);
         const partial = new FsFile(
@@ -112,6 +114,11 @@ export function usePinnedImageSource(
           // Only a complete download takes the stored name.
           .then(async (uri) => {
             const file = new FsFile(uri);
+            // The server's images were forgotten while this ran: keep nothing.
+            if (storedImageGeneration(baseUrl) !== generation) {
+              file.delete();
+              throw new Error('Stored images of this server were forgotten.');
+            }
             if (stored.exists) file.delete();
             else await file.move(stored);
             return stored.uri;
@@ -124,8 +131,8 @@ export function usePinnedImageSource(
             }
             throw error;
           })
-          .finally(() => pendingImages.delete(stored.uri));
-        pendingImages.set(stored.uri, download);
+          .finally(() => pendingImages.delete(pendingKey));
+        pendingImages.set(pendingKey, download);
       }
       download
         .then((uri) => {

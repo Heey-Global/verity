@@ -100,6 +100,27 @@ describe('content-addressed images over a pinned connection', () => {
     expect(mockDownload).toHaveBeenCalledTimes(2);
   });
 
+  // A download that outlives the forgetting of its server ran on the
+  // forgotten credentials: it must not put the image back on the device.
+  it('keeps nothing from a download that finishes after the server was forgotten', async () => {
+    let finish!: () => void;
+    mockDownload.mockImplementationOnce(
+      ({ destination }: { destination: string }) =>
+        new Promise((resolve) => {
+          finish = () => {
+            mockFiles.add(destination);
+            resolve(destination);
+          };
+        }),
+    );
+    const view = renderHook(() => useAttachmentImageSource(image));
+    await waitFor(() => expect(mockDownload).toHaveBeenCalledTimes(1));
+    forgetStoredImages('https://core.example');
+    finish();
+    await waitFor(() => expect(mockFiles.size).toBe(0));
+    expect(view.result.current).toBeUndefined();
+  });
+
   // Session files change under the same path: they must not be kept.
   it('still downloads a file that is not content-addressed for each view', async () => {
     const source = { uri: 'https://core.example/sessions/s1/files/raw?path=a.png' };
