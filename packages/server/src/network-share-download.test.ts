@@ -175,6 +175,16 @@ describe('network share downloads to a session workspace', () => {
     expect(left).not.toContain('.verity-download-stale');
   });
 
+  it('refuses a session without an absolute workspace', async () => {
+    // '' would resolve to the server's working directory and publish there.
+    const download = vi.fn();
+    for (const worktree of ['', 'relative/session'])
+      await expect(downloadToWorktree(worktree, 'episode.mp3', download)).rejects.toThrow(
+        'no workspace',
+      );
+    expect(download).not.toHaveBeenCalled();
+  });
+
   it('refuses destinations in movable workspace subdirectories', async () => {
     await mkdir(join(workspace, 'destination'));
     const download = vi.fn();

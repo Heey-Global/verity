@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { constants, realpathSync } from 'node:fs';
 import { lstat, mkdtemp, open, readdir, realpath, rm, unlink } from 'node:fs/promises';
 import { promisify } from 'node:util';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
 import { assertProjectTransportAuthority } from './project-transport-authority.js';
 import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
@@ -41,6 +41,10 @@ export async function downloadToWorktree(
       'workspacePath must be a filename in the workspace root.',
     );
 
+  // An empty or relative worktree would resolve against the server's own
+  // working directory and publish the download there.
+  if (!isAbsolute(worktree))
+    throw new ControlPlaneSessionToolError('This session has no workspace for downloads.');
   await assertProjectTransportAuthority();
   // O_NOFOLLOW refuses a symlink substituted for the checkout itself, so it
   // cannot become the trusted root.

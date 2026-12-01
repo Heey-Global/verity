@@ -1344,7 +1344,7 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
               {
                 committedResult:
                   toolName === 'verity_network_shares' &&
-                  (request.data as { action?: string }).action === 'download',
+                  (request.data as { action?: string } | null | undefined)?.action === 'download',
               },
             );
     } catch (error) {
