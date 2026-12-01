@@ -132,7 +132,9 @@ function discoveryProjection(path: string): (body: unknown) => unknown {
         }),
       };
     };
-  return (body) => ({ default_branch: field(body)?.default_branch ?? null });
+  if (path === '') return (body) => ({ default_branch: field(body)?.default_branch ?? null });
+  // A page without a projection of its own is kept whole rather than emptied.
+  return (body) => body;
 }
 
 /**
