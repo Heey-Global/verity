@@ -34,7 +34,7 @@ export function registerWebAppRoutes(app: FastifyInstance, buildDir?: string): v
     reply.header('X-Frame-Options', 'DENY');
     reply.header(
       'Content-Security-Policy',
-      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
+      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob: https://api.github.com; frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
     );
     reply.header('Cache-Control', 'no-cache');
     if (request.url.split('?', 1)[0] === '/app/mcp/oauth/callback') {
