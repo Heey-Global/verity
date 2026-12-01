@@ -72,6 +72,42 @@ export function classifyTarget(host: string | undefined): ExternalTarget {
   return 'other';
 }
 
+const PULL_PARTS: ReadonlySet<string> = new Set([
+  'files',
+  'reviews',
+  'comments',
+  'merge',
+  'commits',
+]);
+
+/**
+ * The kind of GitHub REST endpoint a path names, from a small closed set, so a
+ * report can say which requests spend the rate limit without keeping a path:
+ * owners, repositories, numbers and commit hashes never leave this function.
+ */
+export function githubEndpoint(path: string): string {
+  const parts = path
+    .split('?')[0]!
+    .split('/')
+    .filter((part) => part !== '');
+  if (parts[0] === 'graphql') return 'graphql';
+  if (parts[0] === 'installation' || parts[0] === 'app') return 'installation';
+  if (parts[0] !== 'repos' || parts.length < 3) return 'other';
+  const [area, id, sub] = parts.slice(3);
+  if (area === undefined) return 'repository';
+  if (area === 'pulls') {
+    if (id === undefined) return 'pulls';
+    if (sub === undefined) return 'pull';
+    return PULL_PARTS.has(sub) ? `pull/${sub}` : 'pull/other';
+  }
+  if (area === 'commits' && sub === 'check-runs') return 'check-runs';
+  if (area === 'commits' && (sub === 'status' || sub === 'statuses')) return 'commit-status';
+  if (area === 'actions') return id === 'runs' ? 'actions-runs' : 'actions';
+  if (area === 'issues' || area === 'releases' || area === 'git' || area === 'branches')
+    return area;
+  return 'other';
+}
+
 /** What a call is made for. One object per HTTP request; counts for detail mode. */
 export interface ExternalCause {
   readonly cause: string;
@@ -113,6 +149,8 @@ export interface ExternalObservation {
   durationMs: number;
   duplicate: boolean;
   rateLimit: { remaining: number; limit: number | null } | null;
+  /** For GitHub calls: the endpoint kind ({@link githubEndpoint}). */
+  endpoint?: string | undefined;
 }
 
 const text = (value: unknown, fallback: string): string =>
@@ -161,6 +199,7 @@ function rateLimitOf(headers: unknown): ExternalObservation['rateLimit'] {
 
 interface Pending {
   target: ExternalTarget;
+  endpoint: string | undefined;
   cause: ExternalCause | undefined;
   method: string;
   startedAt: bigint;
@@ -200,6 +239,7 @@ export class ExternalCallObserver {
     const context = causes.getStore();
     this.pending.set(request, {
       target,
+      endpoint: target === 'github' ? githubEndpoint(path) : undefined,
       cause: context,
       method: method.toUpperCase(),
       startedAt: process.hrtime.bigint(),
@@ -242,6 +282,7 @@ export class ExternalCallObserver {
       durationMs,
       duplicate: pending.duplicate,
       rateLimit: status === 0 ? null : rateLimitOf(headers),
+      endpoint: pending.endpoint,
     });
   }
 
