@@ -6,6 +6,13 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.115.1](https://github.com/Heey-Global/verity/compare/v4.115.0...v4.115.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **server:** give gVisor project Sandboxes a seccomp profile that admits script isolation ([#3128](https://github.com/Heey-Global/verity/issues/3128)) ([f17b59a](https://github.com/Heey-Global/verity/commit/f17b59a64d0d16f9cf59ff5baebc55f18670cd57))
+
 ## [4.115.0](https://github.com/Heey-Global/verity/compare/v4.114.0...v4.115.0) (2026-11-30)
 
 
