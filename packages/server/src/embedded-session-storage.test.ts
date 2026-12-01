@@ -1,5 +1,10 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import type { ProjectRecord } from '@verity/store';
 import { describe, expect, it, vi } from 'vitest';
 import { createEmbeddedSessionStorage } from './embedded-session-storage.js';
+import { createGitHubRateBudget, trackGitHubFetch } from './github-rate-budget.js';
+import { ExternalCallObserver, type ExternalObservation } from './metrics/external-calls.js';
 
 const captured = vi.hoisted<{ session: unknown; cache: unknown }>(() => ({
   session: undefined,
@@ -72,5 +77,44 @@ describe('embedded session storage bootstrap', () => {
       failure,
       'Runner cache maintenance failed; unverified caches retained',
     );
+  });
+
+  // Its pull request checks go through the same repository status reader as
+  // the overview, QA and the sweep; unnamed, a report cannot tell them apart.
+  it('names session storage as the reader of its pull request checks', async () => {
+    const server = createServer((_request, response) => response.end('[]'));
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const observed: ExternalObservation[] = [];
+    const observer = new ExternalCallObserver((call) => observed.push(call));
+    observer.setActive(true);
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/repos/team/site/pulls`;
+      const tracked = trackGitHubFetch(
+        createGitHubRateBudget({ now: () => 0 }),
+        'repository-status',
+        fetch,
+      );
+      const ctx = context();
+      ctx.config = { hostCloneRoot: '/host/clones' };
+      ctx.projectDocker = {} as NonNullable<Context['projectDocker']>;
+      ctx.provisioner = { withProjectExclusiveMutation: vi.fn() } as unknown as NonNullable<
+        Context['provisioner']
+      >;
+      ctx.readProjectStatus = async () => {
+        await (await tracked(url)).text();
+        return null;
+      };
+      createEmbeddedSessionStorage(ctx);
+      const session = captured.session as {
+        pr: (project: ProjectRecord, branch: string) => Promise<unknown>;
+      };
+      await session.pr({ id: 'p' } as ProjectRecord, 'feature');
+      expect(observed.map((call) => call.cause)).toEqual([
+        'github:repository-status:session-storage',
+      ]);
+    } finally {
+      observer.setActive(false);
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
