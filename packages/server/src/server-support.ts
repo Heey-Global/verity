@@ -204,7 +204,7 @@ export function startProjectRelayMigrationScheduler(
             info.imageUpdate
               ? 'sandbox image update completed after the project became idle'
               : info.envDrift
-                ? 'relay migration recreated a sandbox carrying half an env block'
+                ? 'relay migration recreated a drifted sandbox (half an env block or an outdated seccomp profile)'
                 : 'relay migration recreated a legacy sandbox onto its project network',
           ),
         // Not another recreate away: the sandbox came back drifted every time, so the
@@ -212,7 +212,7 @@ export function startProjectRelayMigrationScheduler(
         onEnvDriftUnresolved: (projectId, info) =>
           log.error(
             { projectId, attempts: info.attempts },
-            'giving up on an env-drifted sandbox: recreating it did not restore the missing env block',
+            'giving up on a drifted sandbox: recreating it did not restore the missing env block or seccomp profile',
           ),
         // Not another recreate away either: the sandbox was rebuilt and still runs
         // behind its target, so whatever builds it does not build FROM that target.
@@ -234,7 +234,7 @@ export function startProjectRelayMigrationScheduler(
               attempted: info.attempted,
               projectIds: info.projectIds.slice(0, 10),
             },
-            'reached the per-tick limit on env-drift recreates; the remaining sandboxes are repaired on later ticks',
+            'reached the per-tick limit on drift recreates; the remaining sandboxes are repaired on later ticks',
           ),
         onRepaired: (projectId, info) =>
           log.warn(

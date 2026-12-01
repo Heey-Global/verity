@@ -6,7 +6,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 
-import type { ContainerSpec } from './docker.js';
+import type { ContainerInspect, ContainerSpec } from './docker.js';
+import type { ProjectRecord } from '@verity/store';
 import { createGhTokenCapabilityRegistry } from './github-token-broker.js';
 import {
   projectSandboxSeccompProfileJson,
@@ -20,7 +21,11 @@ import {
   fakeGit,
 } from './provisioner.test-helper.js';
 import { sandboxSleepCompatibilityFingerprint } from './provisioner.js';
-import { CONTAINER_GENERATION_LABEL, PROJECT_ID_LABEL } from './project-relay-migration.js';
+import {
+  CONTAINER_GENERATION_LABEL,
+  ENV_DRIFT_RECREATES_PER_TICK,
+  PROJECT_ID_LABEL,
+} from './project-relay-migration.js';
 import { projectNetworkName } from './sandbox-identity.js';
 
 let ctx: TestDb;
@@ -134,12 +139,15 @@ describe('project Sandbox seccomp profile', () => {
     expect(spec.labels).not.toHaveProperty(SANDBOX_SECCOMP_PROFILE_LABEL);
   });
 
-  // A person's own sandbox is reused while its relay is healthy, outside the
-  // reconciler. One created before the profile would keep failing every turn.
+  // A person's own sandbox is reused while its relay is healthy, outside the reconciler,
+  // and nothing here knows whether its owner is working in it. One whose profile refuses
+  // script isolation fails every turn and is rebuilt; one that merely predates the
+  // current profile still works and keeps running until its next start.
   it.each([
-    ['recreates', false],
-    ['keeps', true],
-  ] as const)('%s a running personal gVisor sandbox by its profile label', async (_, current) => {
+    ['rebuilds a broken', false, false],
+    ['keeps a stale but working', false, true],
+    ['keeps a current', true, false],
+  ] as const)('%s personal gVisor sandbox', async (_, current, isolation) => {
     const root = mkdtempSync(join(tmpdir(), 'verity-seccomp-personal-'));
     try {
       const id = randomUUID();
@@ -220,13 +228,14 @@ describe('project Sandbox seccomp profile', () => {
         projectTokenMint: async () => 'server-side-token',
         git,
         isDirectory: () => false,
+        supervisorScriptIsolation: async () => isolation,
       });
       await provisioner.provision(id);
       await provisioner.ensurePersonalSandbox(id, 'lena');
       const before = calls.length;
       await provisioner.ensurePersonalSandbox(id, 'lena');
       const rebuilt = calls.slice(before).some((call) => call.method === 'createContainer');
-      expect(rebuilt).toBe(!current);
+      expect(rebuilt).toBe(!current && !isolation);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -305,5 +314,60 @@ describe('project Sandbox seccomp profile', () => {
         id,
         expect.objectContaining({ initiator: { kind: 'system', trigger: 'sandbox_wake' } }),
       );
+  });
+
+  // A profile change reaches every gVisor Sandbox at once. While they still work, a
+  // fleet-wide rebuild in one tick is the repair arriving as an outage; while they
+  // cannot start an agent, holding any of them back keeps that project down.
+  it.each([
+    ['stale', true, ENV_DRIFT_RECREATES_PER_TICK],
+    ['broken', false, ENV_DRIFT_RECREATES_PER_TICK + 3],
+  ] as const)('recreates %s gVisor Sandboxes %#', async (_, isolation, expected) => {
+    const projects: ProjectRecord[] = [];
+    const containers = new Map<string, ContainerInspect>();
+    for (let index = 0; index < ENV_DRIFT_RECREATES_PER_TICK + 3; index++) {
+      const project = await ctx.store.upsertProject({
+        id: `seccomp-fleet-${String(index)}`,
+        owner: 'example-org',
+        repo: `fleet-${String(index)}`,
+        containerName: `dev-seccomp-fleet-${String(index)}`,
+        state: 'active',
+      });
+      projects.push(project);
+      containers.set(project.containerName, {
+        id: `cid-${project.id}`,
+        running: true,
+        runtime: 'runsc-project',
+        labels: { [PROJECT_ID_LABEL]: project.id, [CONTAINER_GENERATION_LABEL]: 'gen-1' },
+        networks: { [projectNetworkName(project.id)]: {} },
+      });
+    }
+    const { client: docker } = fakeDocker({
+      inspectContainer: vi.fn(async (name: string) => containers.get(name)!),
+    });
+    const relay = defaultProjectRelay();
+    relay.isHealthy = async () => true;
+    const probe = vi.fn(async () => isolation);
+    const provisioner = createProvisioner({
+      store: ctx.store,
+      db: ctx.db,
+      docker,
+      projectTokenMint: async () => 'tok',
+      defaultImageRef: 'default',
+      hostCloneRoot: '/srv/verity/workspaces',
+      dataVolumeRoot: '/srv/verity',
+      isDirectory: () => false,
+      projectRelay: relay,
+      supervisorScriptIsolation: probe,
+    });
+    provisioner.attachProjectBusyProbe(async () => false);
+    const recreate = vi
+      .spyOn(provisioner, 'recreateContainer')
+      .mockImplementation(async (id: string) => projects.find((p) => p.id === id)!);
+
+    await provisioner.reconcileRelays(projects, {});
+
+    expect(recreate).toHaveBeenCalledTimes(expected);
+    expect(probe).toHaveBeenCalledWith('/srv/verity/runners/seccomp-fleet-0');
   });
 });

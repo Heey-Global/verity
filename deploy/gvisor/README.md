@@ -105,8 +105,18 @@ The Server therefore creates every `runsc-project` Sandbox with its own profile
 unchanged in `packages/server/src/seccomp/docker-default.json`, plus exactly the namespace calls
 the helper makes. gVisor's Sentry implements those calls itself, so they never reach the host
 kernel, and runsc's own host filters are unchanged. A runc Sandbox keeps Docker's default. Each
-Sandbox carries the profile's identity in the `verity.sandbox-seccomp-profile` label, and the
-reconciler recreates one whose label is missing or out of date once it is idle.
+Sandbox carries the profile's identity in the `verity.sandbox-seccomp-profile` label. When the
+label is missing or out of date, the Server asks the Sandbox's Runner whether script isolation
+still works:
+
+- **Broken** (the Runner reports isolation failed): no agent can start, so the Sandbox is replaced
+  at once — a project Sandbox by the reconciler or the turn that needs it, a personal Sandbox on
+  its next start, a sleeping one when it wakes.
+- **Stale** (isolation works, or the Runner cannot say): the Sandbox keeps working. A project
+  Sandbox is replaced as drift once it is idle, at most `ENV_DRIFT_RECREATES_PER_TICK` per
+  reconcile pass and under the `VERITY_RECREATE_ENV_DRIFTED_SANDBOXES` kill switch, so a later
+  profile change rolls through the fleet a few Sandboxes at a time. A running personal Sandbox
+  is kept and receives the profile at its next start.
 
 Three checks keep this from regressing:
 
