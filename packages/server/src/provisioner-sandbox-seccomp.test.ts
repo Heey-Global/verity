@@ -13,7 +13,14 @@ import {
   SANDBOX_SECCOMP_PROFILE_ID,
   SANDBOX_SECCOMP_PROFILE_LABEL,
 } from './project-sandbox-seccomp.js';
-import { createProvisioner, fakeDocker, fakeGit } from './provisioner.test-helper.js';
+import {
+  createProvisioner,
+  defaultProjectRelay,
+  fakeDocker,
+  fakeGit,
+} from './provisioner.test-helper.js';
+import { sandboxSleepCompatibilityFingerprint } from './provisioner.js';
+import { CONTAINER_GENERATION_LABEL, PROJECT_ID_LABEL } from './project-relay-migration.js';
 import { projectNetworkName } from './sandbox-identity.js';
 
 let ctx: TestDb;
@@ -223,5 +230,80 @@ describe('project Sandbox seccomp profile', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  // A sleeping Sandbox resumes as it was created. One from before the profile would
+  // wake into the same EPERM on the waking turn's first agent start.
+  it.each([
+    ['replaces', false],
+    ['wakes', true],
+  ] as const)('%s a retained gVisor Sandbox by its profile label', async (_, current) => {
+    const id = randomUUID();
+    await ctx.store.upsertProject({
+      id,
+      owner: 'example-org',
+      repo: 'example-repo',
+      containerName: 'dev-example-org-example-repo',
+      state: 'active',
+    });
+    const retained = {
+      id: 'container-1',
+      running: false,
+      runtime: 'runsc-project',
+      networks: { [projectNetworkName(id)]: {} },
+      labels: {
+        [PROJECT_ID_LABEL]: id,
+        [CONTAINER_GENERATION_LABEL]: 'generation-1',
+        ...(current ? { [SANDBOX_SECCOMP_PROFILE_LABEL]: SANDBOX_SECCOMP_PROFILE_ID } : {}),
+      },
+    };
+    await ctx.store.updateProjectSleepState(id, 'sleeping', {
+      sleepCompatibilityFingerprint: sandboxSleepCompatibilityFingerprint({
+        ...retained,
+        running: true,
+      }),
+      sleepingSince: new Date(),
+      wakeStartedAt: null,
+    });
+    const { client: docker } = fakeDocker({
+      inspectContainer: vi
+        .fn()
+        .mockResolvedValueOnce(retained)
+        .mockResolvedValue({ ...retained, running: true }),
+    });
+    const relay = defaultProjectRelay();
+    relay.reactivate = async () => ({
+      identity: {
+        projectId: id,
+        userId: '00000000-0000-4000-8000-000000000001',
+        projectDefault: true,
+        containerGeneration: 'generation-1',
+      },
+      signingCapability: 'fresh-signing',
+      githubCapability: 'fresh-github',
+    });
+    const provisioner = createProvisioner({
+      store: ctx.store,
+      db: ctx.db,
+      docker,
+      projectTokenMint: async () => undefined,
+      defaultImageRef: 'sandbox:test',
+      hostCloneRoot: '/work',
+      projectRelay: relay,
+    });
+    provisioner.attachProjectBusyProbe(async () => false);
+    const replace = vi.spyOn(provisioner, 'recreateContainer').mockImplementation(async () => {
+      await ctx.store.updateProjectState(id, 'active');
+      return (await ctx.store.getProject(id))!;
+    });
+
+    await provisioner.ensureProjectSandboxAwake(id, new Set(['s1']));
+
+    if (current) expect(replace).not.toHaveBeenCalled();
+    else
+      expect(replace).toHaveBeenCalledWith(
+        id,
+        expect.objectContaining({ initiator: { kind: 'system', trigger: 'sandbox_wake' } }),
+      );
   });
 });

@@ -3688,7 +3688,8 @@ export class ProvisionerImpl implements Provisioner {
                   : generation === undefined
                     ? 'generation_missing'
                     : sandboxSleepCompatibilityFingerprint(inspect) !==
-                        project.sleepCompatibilityFingerprint
+                          project.sleepCompatibilityFingerprint ||
+                        !carriesCurrentSeccompProfile(inspect)
                       ? 'contract_mismatch'
                       : undefined;
           const egress = await this.egressFor();
@@ -7036,7 +7037,6 @@ export class ProvisionerImpl implements Provisioner {
         ...(signingBrokerTokenDigest !== undefined
           ? { [SIGNING_BROKER_TOKEN_HASH_LABEL]: signingBrokerTokenDigest }
           : {}),
-        // Which seccomp profile it carries, so the reconciler can recreate a stale one.
         ...sandboxSeccompFor(sandboxRuntime).labels,
       },
       env: [
