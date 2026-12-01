@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
-import { isStoreWiring } from './store-architecture-wiring.mjs';
+import { isStoreGetterWiring, isStoreWiring } from './store-architecture-wiring.mjs';
 import { serverImportViolations } from './server-import-guard.mjs';
 const FACADE = 'packages/store/src/store.ts';
 const SESSION_MOVE_COMPATIBILITY = 'packages/store/src/session-move-compatibility.ts';
@@ -159,6 +159,7 @@ export function facadeImplementations(
         !decorators?.length &&
         !computedName &&
         (isStoreWiring(initializer, member) ||
+          isStoreGetterWiring(expression, member) ||
           (name === 'eventWrites' &&
             ts.isGetAccessorDeclaration(member) &&
             member.modifiers?.length === 1 &&
