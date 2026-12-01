@@ -1,4 +1,5 @@
 import type { ContainerInspect } from './docker.js';
+import { carriesCurrentSeccompProfile } from './project-sandbox-seccomp.js';
 
 /**
  * Stage 5 (Temporary Public Previews spike §7.5): migrate existing shared-network
@@ -244,6 +245,11 @@ export interface ClassifyProjectContainerInput {
    *  sandboxes with the emergency switch flipped. A switch one caller can forget is
    *  not an emergency switch. */
   considerEnvDrift?: boolean | undefined;
+  /** Whether a `runsc-project` Sandbox must carry the current seccomp profile
+   *  ({@link carriesCurrentSeccompProfile}). A Sandbox created without it, or with an
+   *  older one, cannot start an agent once runsc enforces the profile, and nothing
+   *  short of a recreate changes a container's profile. Off by default. */
+  requireCurrentSeccompProfile?: boolean | undefined;
 }
 
 /**
@@ -286,6 +292,10 @@ export function classifyProjectContainer(
   // and no other path repairs it — `migrated` would park it there forever.
   if (hasGeneration && singleHomedOnProjectNetwork) {
     if (relayHealthy === false) return 'orphaned';
+    // Structurally migrated, but created without the profile its runtime needs. The
+    // recreate writes the current label, so the next classification is `migrated`.
+    if (input.requireCurrentSeccompProfile === true && !carriesCurrentSeccompProfile(inspect))
+      return 'legacy';
     // Structurally migrated, but built before env it now needs. `legacy` rather than
     // `orphaned` on purpose: such a sandbox still reaches its broker and still signs
     // commits, so it is only PARTLY broken and can afford to wait for idle. Orphans

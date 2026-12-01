@@ -35,6 +35,7 @@ import type {
 } from './runner-contract.js';
 import type { RunnerRecovery, RunnerRecoveryOutcome } from './runner-contract.js';
 import type { RunnerTranscriptSink } from './runner-transcript-sink.js';
+import { missingSecurityBoundaryMessage } from './runner-security-boundaries.js';
 
 const PROTOCOL_VERSION = 1;
 
@@ -1024,15 +1025,11 @@ export class SupervisorRunnerClient implements RunnerClient {
         { kind: 'status' },
         this.options.timeoutMs,
       );
-      if (
-        capabilities['managedAgentConfig'] !== true ||
-        (this.options.persistentSessionHomes === true &&
-          capabilities['persistentSessionHomes'] !== true) ||
-        (opts.planning === true && capabilities['planningIsolation'] !== true)
-      )
-        throw new Error(
-          'Required agent security boundaries are unavailable; recreate the Sandbox with the updated toolkit',
-        );
+      const message = missingSecurityBoundaryMessage(capabilities, {
+        persistentSessionHomes: this.options.persistentSessionHomes === true,
+        planning: opts.planning === true,
+      });
+      if (message !== undefined) throw new Error(message);
     }
     const mcpServers = validatedMcpServers(opts.mcpServers);
     // `command`, `extraArgs`, `spawner`, `claudeHome` and `env` describe how the SERVER

@@ -618,16 +618,21 @@ describe('Server pre-approval refusal', () => {
     },
   };
 
-  it.each([{}, { managedAgentConfig: true, planningIsolation: false }])(
+  // Only a toolkit that lacks the field is helped by a recreate. One whose probe failed
+  // under the runtime would fail the same probe again in the recreated Sandbox.
+  it.each([
+    [{}, /recreate the Sandbox/],
+    [{ managedAgentConfig: true, planningIsolation: false }, /container runtime refuses/],
+  ])(
     'refuses entering planning before changing state when the boundary is unavailable',
-    async (status) => {
+    async (status, reason) => {
       const preflight = createTrustedCliPreflight({
         runnerRoot: '/r',
         requestStatus: async () => status,
       });
-      await expect(preflight({ ...call({}), toolName: 'verity_start_planning' })).rejects.toThrow(
-        'Planning requires',
-      );
+      const refused = preflight({ ...call({}), toolName: 'verity_start_planning' });
+      await expect(refused).rejects.toThrow(/^Planning is unavailable/);
+      await expect(refused).rejects.toThrow(reason);
     },
   );
 
