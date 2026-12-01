@@ -134,18 +134,13 @@ describe('network share downloads to a session workspace', () => {
     expect(await readdir(join(workspace, 'moved'))).toEqual([]);
   });
 
-  it('refuses publication when the destination directory moves during transfer', async () => {
-    const directory = join(workspace, 'destination');
-    await mkdir(directory);
-    const moved = join(share.root, 'outside');
+  it('refuses destinations in movable workspace subdirectories', async () => {
+    await mkdir(join(workspace, 'destination'));
+    const download = vi.fn();
     await expect(
-      downloadToWorktree(workspace, 'destination/episode.mp3', async (file) => {
-        await writeFile(file, 'data');
-        await rename(directory, moved);
-        return 4;
-      }),
-    ).rejects.toThrow('inside the workspace');
-    expect(await readdir(moved)).toEqual([]);
+      downloadToWorktree(workspace, 'destination/episode.mp3', download),
+    ).rejects.toThrow('workspace root');
+    expect(download).not.toHaveBeenCalled();
   });
 
   it('keeps a file created at the destination during transfer', async () => {

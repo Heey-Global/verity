@@ -195,6 +195,14 @@ write; file contents and credentials are never logged.
 
 ## Server installation
 
+Agents with a read grant can use the network share tool's `download` action
+to save a file of up to 100 MB using a new filename in the session workspace
+root. The tool returns the relative filename and byte count. It does not show
+an additional approval prompt.
+
+For agent downloads outside the Verity server image, the Linux host also needs
+procfs, GNU coreutils (`ln`), and util-linux (`prlimit`).
+
 The Verity server image includes Samba's `smbclient`, which carries out every
 SMB operation. When running the server outside the image, install `smbclient`
 (Samba 4.15 or newer) so it is on the server's `PATH`.

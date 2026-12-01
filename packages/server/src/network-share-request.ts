@@ -65,7 +65,7 @@ export const NETWORK_SHARE_TOOL_DESCRIPTION =
   'Call folders first to get each folderId and whether it is read-only or read-write for the person you work for: access is set per person, so folders and levels can differ between turns of different people. ' +
   'Paths are relative to the granted folder, use / as separator and cannot leave it. ' +
   'list shows the folders and files in a path; read returns a file as utf8 text when it is valid UTF-8, otherwise base64, with its version. ' +
-  'download saves a file up to 100 MB to a new relative workspacePath in an existing directory and returns its path and size. Read access is sufficient. ' +
+  'download saves a file up to 100 MB to a new workspacePath filename in the workspace root and returns its path and size. Read access is sufficient. ' +
   'create writes a new file and fails if the name exists; it never replaces a file. ' +
   'update replaces a file and needs the version from the latest read as expectedVersion; it requires user approval and fails with a conflict if the file changed in the meantime, in which case read it again. ' +
   'create_folder makes a new folder. ' +

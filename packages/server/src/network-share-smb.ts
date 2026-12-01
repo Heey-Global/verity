@@ -231,11 +231,19 @@ async function runBatch(
     child.stderr.on('data', (chunk: string) => {
       text += chunk;
     });
-    child.on('error', () => {
+    child.on('error', (error: NodeJS.ErrnoException) => {
       signal?.removeEventListener('abort', abort);
       clearTimeout(timer);
       clearInterval(watchdog);
-      reject(new NetworkShareError('failed', 'spawn'));
+      reject(
+        hardLimit && error.code === 'ENOENT'
+          ? new NetworkShareError(
+              'failed',
+              'spawn',
+              'Network share downloads require util-linux prlimit.',
+            )
+          : new NetworkShareError('failed', 'spawn'),
+      );
     });
     child.on('close', (_code, exitSignal) => {
       signal?.removeEventListener('abort', abort);
