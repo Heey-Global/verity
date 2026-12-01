@@ -13,7 +13,8 @@ export function installSessionProjectAudit(
   app: FastifyInstance,
   ctx: Pick<ServerContext, 'deps' | 'monitor'>,
 ): void {
-  app.addHook('onReady', async () => {
+  // In the background: a count is a report, not a precondition for serving.
+  const countSessionsWithoutProject = async (): Promise<void> => {
     try {
       const sessions = await ctx.deps.eventStore.listSessions();
       const count = sessions.filter(
@@ -29,5 +30,9 @@ export function installSessionProjectAudit(
       // A count is a report, not a precondition: startup goes on without it.
       app.log.warn({ err }, 'could not count sessions without a project');
     }
+  };
+  app.addHook('onReady', (done) => {
+    void countSessionsWithoutProject();
+    done();
   });
 }

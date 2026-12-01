@@ -1,6 +1,6 @@
 import Fastify from 'fastify';
 import type { SessionRecord } from '@verity/store';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { createServerMonitor } from './metrics/server-monitor.js';
 import type { ServerContext } from './server-context.js';
 import { installSessionProjectAudit } from './session-project-audit.js';
@@ -29,7 +29,9 @@ it('counts sessions without a project other than Verity Control into the report'
   } as unknown as Pick<ServerContext, 'deps' | 'monitor'>);
   await app.ready();
   try {
-    expect(monitor.report('hashed').dataQuality).toEqual({ sessionsWithoutProject: 2 });
+    await vi.waitFor(() =>
+      expect(monitor.report('hashed').dataQuality).toEqual({ sessionsWithoutProject: 2 }),
+    );
   } finally {
     monitor.close();
     await app.close();

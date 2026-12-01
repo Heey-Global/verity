@@ -77,7 +77,13 @@ it('creates sessions only with a project, Verity Control aside', () => {
         // A declaration names its parameter: `createSession(session: …)`.
         if (/^[A-Za-z_$][\w$]*\s*:/u.test(text.slice(open))) continue;
         const literal = text[open] === '{' ? literalAt(text, open) : undefined;
-        if (literal !== undefined && /\bprojectId\b/u.test(literal)) continue;
+        // Naming the field is not enough: `projectId: null` is no project.
+        if (
+          literal !== undefined &&
+          /\bprojectId\b/u.test(literal) &&
+          !/\bprojectId\s*:\s*(?:null|undefined)\b/u.test(literal)
+        )
+          continue;
         const line = text.slice(0, match.index).split('\n').length;
         found.set(path, [...(found.get(path) ?? []), `${path}:${line}`]);
       }
