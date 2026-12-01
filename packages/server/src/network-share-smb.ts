@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 
 export const NETWORK_SHARE_MAX_FILE_BYTES = 10_000_000;
+const NETWORK_SHARE_MAX_DOWNLOAD_BYTES = 100_000_000;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const STATUS = /\b(NT_STATUS_[A-Z0-9_]+)\b/;
 
@@ -80,8 +81,9 @@ export class NetworkShareError extends Error {
     readonly code: NetworkShareErrorCode,
     /** The raw NT status, for logs only; never shown to agents. */
     readonly status?: string,
+    message = MESSAGES[code],
   ) {
-    super(MESSAGES[code]);
+    super(message);
     this.name = 'NetworkShareError';
   }
 
@@ -156,8 +158,10 @@ async function runBatch(
   options: SmbClientOptions,
   configDir: string,
   /** A local download to keep under the file limit while it is written. */
-  download?: string,
+  download?: { path: string; maxBytes: number },
+  signal?: AbortSignal,
 ): Promise<string[]> {
+  signal?.throwIfAborted();
   const mark = `.verity-mark-${randomUUID()}`;
   const input = commands
     .map((command, index) => `${command}\nallinfo "\\${mark}-${index}"\n`)
@@ -192,6 +196,8 @@ async function runBatch(
       reject(new NetworkShareError('failed', 'spawn'));
       return;
     }
+    const abort = () => child.kill('SIGKILL');
+    signal?.addEventListener('abort', abort, { once: true });
     let text = '';
     let timedOut = false;
     let tooLarge = false;
@@ -205,9 +211,9 @@ async function runBatch(
       download === undefined
         ? undefined
         : setInterval(() => {
-            void stat(download)
+            void stat(download.path)
               .then((info) => {
-                if (info.size <= NETWORK_SHARE_MAX_FILE_BYTES) return;
+                if (info.size <= download.maxBytes) return;
                 tooLarge = true;
                 child.kill('SIGKILL');
               })
@@ -218,11 +224,13 @@ async function runBatch(
       text += chunk;
     });
     child.on('error', () => {
+      signal?.removeEventListener('abort', abort);
       clearTimeout(timer);
       clearInterval(watchdog);
       reject(new NetworkShareError('failed', 'spawn'));
     });
     child.on('close', () => {
+      signal?.removeEventListener('abort', abort);
       clearTimeout(timer);
       clearInterval(watchdog);
       resolve({ output: text, timedOut, tooLarge });
@@ -230,6 +238,7 @@ async function runBatch(
     child.stdin.on('error', () => undefined);
     child.stdin.end(`${input}quit\n`);
   });
+  signal?.throwIfAborted();
   const outputs: string[] = [];
   let current: string[] = [];
   for (const line of output.split('\n')) {
@@ -310,7 +319,13 @@ export function parseInfo(output: string): { kind: 'folder' | 'file'; size: numb
   return { kind, size };
 }
 
-type Run = (target: SmbTarget, commands: readonly string[], download?: string) => Promise<string[]>;
+type Run = (
+  target: SmbTarget,
+  commands: readonly string[],
+  download?: string,
+  maxBytes?: number,
+  signal?: AbortSignal,
+) => Promise<string[]>;
 
 /**
  * Recovery for a change that moves a file aside under the hidden `previous`
@@ -401,12 +416,7 @@ async function moveAsideMatching(
 export class SmbClient {
   constructor(private readonly options: SmbClientOptions = {}) {}
 
-  private async batches<T>(
-    work: (
-      run: (target: SmbTarget, commands: readonly string[], download?: string) => Promise<string[]>,
-      dir: string,
-    ) => Promise<T>,
-  ): Promise<T> {
+  private async batches<T>(work: (run: Run, dir: string) => Promise<T>): Promise<T> {
     const dir = await mkdtemp(join(tmpdir(), 'verity-smb-'));
     try {
       // A configuration of our own: no system smb.conf may weaken the encryption demand.
@@ -414,7 +424,20 @@ export class SmbClient {
         mode: 0o600,
       });
       return await work(
-        (target, commands, download) => runBatch(target, commands, this.options, dir, download),
+        (target, commands, download, maxBytes = NETWORK_SHARE_MAX_FILE_BYTES, signal) =>
+          runBatch(
+            target,
+            commands,
+            this.options,
+            dir,
+            download === undefined
+              ? undefined
+              : {
+                  path: download,
+                  maxBytes,
+                },
+            signal,
+          ),
         dir,
       );
     } finally {
@@ -458,6 +481,35 @@ export class SmbClient {
         throw new NetworkShareError('too_large');
       const content = await readFile(local);
       return { content, version: contentVersion(content) };
+    });
+  }
+
+  /** Downloads into a server-owned staging file without buffering its contents. */
+  async download(
+    target: SmbTarget,
+    path: string,
+    local: string,
+    signal?: AbortSignal,
+  ): Promise<number> {
+    const limit = NETWORK_SHARE_MAX_DOWNLOAD_BYTES;
+    const tooLarge = () =>
+      new NetworkShareError('too_large', undefined, 'Downloads are limited to 100 MB.');
+    return this.batches(async (run) => {
+      const info = parseInfo(
+        succeeded((await run(target, [`allinfo ${remote(path)}`], undefined, limit, signal))[0]),
+      );
+      if (info.kind !== 'file') throw new NetworkShareError('not_a_file');
+      if (info.size > limit) throw tooLarge();
+      try {
+        succeeded((await run(target, [`get ${remote(path)} "${local}"`], local, limit, signal))[0]);
+      } catch (error) {
+        if (error instanceof NetworkShareError && error.code === 'too_large') throw tooLarge();
+        throw error;
+      }
+      const { size } = await stat(local);
+      if (size > limit) throw tooLarge();
+      if (size !== info.size) throw new NetworkShareError('failed');
+      return size;
     });
   }
 
@@ -668,4 +720,5 @@ export type NetworkShareClient = Pick<
   | 'rename'
   | 'deleteFile'
   | 'deleteFolder'
->;
+> &
+  Partial<Pick<SmbClient, 'download'>>;

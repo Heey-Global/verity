@@ -1,3 +1,7 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { EventStore, createSecretCipher } from '@verity/store';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -137,6 +141,52 @@ describe('network share access per person', () => {
     await expect(
       as(user('cleo')).authorize(call({ action: 'list', folderId })),
     ).rejects.toBeInstanceOf(ControlPlaneSessionAuthorityError);
+  });
+
+  it('downloads under a read-only grant without requesting approval', async () => {
+    const worktree = await mkdtemp(join(tmpdir(), 'verity-share-member-'));
+    try {
+      await store.createSession({
+        sessionId: 's-download',
+        projectId: 'p1',
+        worktree,
+        model: 't',
+      });
+      const request = {
+        ...call({
+          action: 'download',
+          folderId,
+          path: 'episode.mp3',
+          workspacePath: 'episode.mp3',
+        }),
+        sessionId: 's-download',
+      };
+      const bytes = Buffer.from([0xff, 0x00, 0xfe]);
+      const download = vi.fn<NonNullable<NetworkShareClient['download']>>(
+        async (_target, _path, local) => {
+          await writeFile(local, bytes);
+          return bytes.length;
+        },
+      );
+      const reader = createNetworkShareTool({
+        store,
+        client: { ...client(), download },
+        actor: async () => user('ben'),
+      });
+      await expect(reader.standing(request)).resolves.toBe(true);
+      await expect(reader.snapshot(request)).resolves.toBeUndefined();
+      await expect(as(user('cleo')).invoke(request)).rejects.toBeInstanceOf(
+        ControlPlaneSessionAuthorityError,
+      );
+      await expect(as({ kind: 'nobody' }).standing(request)).rejects.toBeInstanceOf(
+        ControlPlaneSessionAuthorityError,
+      );
+      await expect(reader.invoke(request)).resolves.toEqual({ path: 'episode.mp3', size: 3 });
+      expect(download.mock.calls[0]?.[1]).toBe('Projects/Briefs/episode.mp3');
+      expect(await readFile(join(worktree, 'episode.mp3'))).toEqual(bytes);
+    } finally {
+      await rm(worktree, { recursive: true, force: true });
+    }
   });
 
   it('ends access at once when a level or the right to edit is taken away', async () => {

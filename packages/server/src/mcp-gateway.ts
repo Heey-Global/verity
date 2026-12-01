@@ -313,6 +313,7 @@ export interface McpGatewayDeps {
       /** Content the operator edited on that card, as returned by {@link approvedEdits}. */
       approvedEdits?: unknown;
       authorizationSnapshot?: string;
+      signal?: AbortSignal;
       toolName: GatewayToolName;
       request: unknown;
     },
@@ -1307,6 +1308,14 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
           ...(secretTool ? { executionClaimId: brokeredExecutionClaimId(baseInvocationId) } : {}),
           ...(approvedEdits === undefined ? {} : { approvedEdits }),
           ...(authorizationSnapshot === undefined ? {} : { authorizationSnapshot }),
+          ...(toolName === 'verity_network_shares' && (signal || transport)
+            ? {
+                signal: AbortSignal.any([
+                  ...(signal ? [signal] : []),
+                  ...(transport ? [transport.signal] : []),
+                ]),
+              }
+            : {}),
           toolName: toolName,
           request: request.data,
         });

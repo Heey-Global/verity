@@ -17,6 +17,8 @@ import {
   type NetworkShareLevelOf,
 } from './network-share-access.js';
 
+import { downloadToWorktree } from './network-share-download.js';
+
 export { SIGN_IN_PAUSE_MS } from './network-share-operations.js';
 import {
   createNetworkShareOperations,
@@ -104,7 +106,13 @@ function firstCharacters(text: string, count: number): string {
 
 type NetworkShareLogAction = 'create' | 'update' | 'create_folder' | 'rename' | 'move' | 'delete';
 
-type Input = { projectId: string; sessionId: string; turnId: string; request: unknown };
+type Input = {
+  projectId: string;
+  sessionId: string;
+  turnId: string;
+  request: unknown;
+  signal?: AbortSignal;
+};
 
 type Resolved = { request: NetworkShareRequest } & Partial<ResolvedNetworkShareItem>;
 
@@ -357,6 +365,23 @@ export function createNetworkShareTool(deps: {
             encoding: decoded === undefined ? 'base64' : 'utf8',
             content: decoded ?? file.content.toString('base64'),
           };
+        }
+        case 'download': {
+          const session = await deps.store.getSession(input.sessionId);
+          if (session?.projectId !== input.projectId)
+            throw new ControlPlaneSessionAuthorityError('session project changed');
+          const download = deps.client.download?.bind(deps.client);
+          if (!download)
+            throw new ControlPlaneSessionToolError('Network share downloads are unavailable.');
+          return downloadToWorktree(
+            session.worktree,
+            request.workspacePath,
+            (local) =>
+              run(input, 'read', folder, (target) =>
+                download(target, sharePath, local, input.signal),
+              ),
+            input.signal,
+          );
         }
         case 'create':
         case 'update': {
