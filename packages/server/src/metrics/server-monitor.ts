@@ -24,6 +24,8 @@ export interface ServerMonitor {
   report(sessionIds: 'hashed' | 'raw'): DiagnosticReport;
   /** Records the startup count of sessions outside a project other than Verity Control. */
   noteSessionsWithoutProject(count: number): void;
+  /** Records how many sessions without a project startup gave to Verity Control. */
+  noteSessionsAdoptedIntoControl(count: number): void;
   /** Stops the event-loop sampler and outbound observation; the server is shutting down. */
   close(): void;
 }
@@ -56,6 +58,7 @@ export function createServerMonitor(options: {
   sampler.setActive(control.measuring);
   outbound.setActive(control.measuring);
   let sessionsWithoutProject: number | null = null;
+  let sessionsAdoptedIntoControl: number | null = null;
   return {
     metrics,
     control,
@@ -67,13 +70,16 @@ export function createServerMonitor(options: {
     noteSessionsWithoutProject: (count) => {
       sessionsWithoutProject = count;
     },
+    noteSessionsAdoptedIntoControl: (count) => {
+      sessionsAdoptedIntoControl = count;
+    },
     report: (sessionIds) =>
       buildDiagnosticReport({
         metrics,
         monitoring: control.state(),
         resources: sampler.sample(),
         server: { version: options.version, startedAt },
-        dataQuality: { sessionsWithoutProject },
+        dataQuality: { sessionsWithoutProject, sessionsAdoptedIntoControl },
         now: now(),
         sessionIds,
       }),
