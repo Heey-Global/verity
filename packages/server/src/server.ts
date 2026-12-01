@@ -1,4 +1,5 @@
 import { installOverviewEvents } from './live/overview-events.js';
+import { installSessionProjectAudit } from './session-project-audit.js';
 import { installProjectEvents } from './live/project-events.js';
 import { createPrEvents } from './live/pr-events.js';
 import { installSummaryEvents } from './live/summary-events.js';
@@ -181,6 +182,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   };
   registerLiveSessionHints(app, ctx);
   installOverviewEvents(app, ctx);
+  installSessionProjectAudit(app, ctx);
   installProjectEvents(app, ctx);
   const { pushRouter, pushFirePoints, wikiMaintenanceSessions, unsubscribePushFirePoints } =
     createServerPushRuntime(app, ctx, { describePushSessionById });

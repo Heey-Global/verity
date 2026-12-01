@@ -136,24 +136,11 @@ export function registerSessionCreateRoute(
     let effectiveModel = body.model;
     // Models come from the accounts that serve this person's own turns.
     const viewer = request.localUserId ?? legacyAdministratorId;
-    if (
-      body.project === undefined &&
-      body.projectId === undefined &&
-      body.model?.startsWith('verity/')
-    ) {
+    // Every session belongs to a project. The one exception, Verity Control
+    // outside advanced mode, is created by its own route.
+    if (body.project === undefined && body.projectId === undefined) {
       reply.code(400);
-      return { error: 'OpenCode sessions require a project sandbox' };
-    }
-    // A session outside a project runs on the instance, which is the
-    // administrator's.
-    if (
-      body.project === undefined &&
-      body.projectId === undefined &&
-      deps.mayStartIn !== undefined &&
-      (await deps.mayStartIn(viewer, null)) !== 'allow'
-    ) {
-      reply.code(403);
-      return { error: 'Sessions outside a project are for the administrator.' };
+      return { error: 'Sessions need a project' };
     }
     if (body.project !== undefined || body.projectId !== undefined) {
       if (

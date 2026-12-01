@@ -21,6 +21,7 @@ Settings › Diagnostics › Server monitoring, visible to administrators:
 | Section        | Content                                                                                                          |
 | -------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `server`       | Version, start time, uptime, Node.js version                                                                     |
+| `dataQuality` | Records that break a product rule, counted once at startup: `sessionsWithoutProject`, the sessions outside a project other than Verity Control (`null` until counted). Nothing deletes them; an administrator deletes them in the app |
 | `monitoring`   | Measurement and detail-mode state, and the period the counters cover                                             |
 | `availability` | Requests, 4xx and 5xx counts, latency p50/p95/p99/max, the slowest routes                                        |
 | `traffic`      | Bytes per client, top routes by bytes per client, top sessions by bytes (hashed), live WebSocket use per client  |

@@ -10,7 +10,6 @@ import {
 import { createSealableSecretCipher, type ProjectRecord } from '@verity/store';
 import {
   chmodSync,
-  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -20,7 +19,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAuthTokenRegistry } from './auth.js';
 import {
   createCachedProjectTokenMint,
@@ -37,7 +36,6 @@ import {
   dequeue,
   dispatchTurn,
   isBusy,
-  port,
   recover,
   repeatedVerityInstructions,
   runBackendHandoff,
@@ -2161,12 +2159,76 @@ describe('POST /sessions/:id/queue/:itemId/cancel (retract, #80)', () => {
   });
 });
 
+/**
+ * A server whose sessions start in the active project `p-spawn`. Its worktrees come
+ * from a fake that records every branch; `serverWorktrees` is the server's own
+ * provisioner, which no session may reach.
+ */
+async function projectSpawnServer(deps: Partial<Parameters<typeof buildServer>[0]> = {}) {
+  await ctx.store.upsertProject({
+    id: 'p-spawn',
+    owner: 'heey-global',
+    repo: 'spawn',
+    containerName: 'dev-heey-global-spawn',
+    state: 'active',
+  });
+  const added: string[] = [];
+  const removed: string[] = [];
+  const worktrees = {
+    add: vi.fn(async (branch: string) => {
+      added.push(branch);
+      return `/wt/${branch.replace(/\//g, '-')}`;
+    }),
+    remove: vi.fn(async (worktreePath: string) => {
+      removed.push(worktreePath);
+    }),
+  };
+  const serverWorktrees = { add: vi.fn(async () => '/wt/outside'), remove: vi.fn() };
+  const server = buildServer({
+    eventStore: ctx.store,
+    bus,
+    conductor,
+    provisioner: { provision: vi.fn() },
+    projectCloneRoot: '/data/dev',
+    projectBackend: (_project, selected) => selected,
+    projectWorktrees: () => worktrees,
+    worktrees: serverWorktrees,
+    ...deps,
+  });
+  return { server, worktrees, serverWorktrees, added, removed };
+}
+const inProject = { projectId: 'p-spawn' } as const;
+
 describe('POST /sessions', () => {
-  it('provisions a worktree, creates a visible session, and answers 201 without starting an LLM', async () => {
-    const res = await app.inject({
+  let spawn: Awaited<ReturnType<typeof projectSpawnServer>>;
+  beforeEach(async () => {
+    spawn = await projectSpawnServer();
+  });
+  afterEach(async () => {
+    await spawn.server.close();
+  });
+
+  // A create naming no project used to start in the server's own repository: an
+  // app that dropped the project would silently have its agent edit Verity itself.
+  it('refuses a session without a project', async () => {
+    const res = await spawn.server.inject({
       method: 'POST',
       url: '/sessions',
-      payload: { prompt: 'build the thing', model: 'claude-opus-4-8' },
+      payload: { prompt: 'go' },
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: 'Sessions need a project' });
+    expect(await ctx.store.listSessions()).toEqual([]);
+    expect(spawn.worktrees.add).not.toHaveBeenCalled();
+    expect(spawn.serverWorktrees.add).not.toHaveBeenCalled();
+  });
+
+  it('provisions a worktree, creates a visible session, and answers 201 without starting an LLM', async () => {
+    const res = await spawn.server.inject({
+      method: 'POST',
+      url: '/sessions',
+      payload: { ...inProject, prompt: 'build the thing', model: 'claude-opus-4-8' },
     });
 
     expect(res.statusCode).toBe(201);
@@ -2174,18 +2236,19 @@ describe('POST /sessions', () => {
     expect(sessionId.length).toBeGreaterThan(0);
     expect(startSession).not.toHaveBeenCalled();
     const session = await ctx.store.getSession(sessionId);
-    expect(session).toMatchObject({
-      sessionId,
-      model: 'claude-opus-4-8',
-    });
-    expect(session?.worktree.startsWith(worktreeRoot)).toBe(true);
-    expect(existsSync(session?.worktree ?? '')).toBe(true);
+    expect(session).toMatchObject({ sessionId, model: 'claude-opus-4-8', projectId: 'p-spawn' });
+    expect(spawn.worktrees.add).toHaveBeenCalledOnce();
+    expect(session?.worktree).toBe(await spawn.worktrees.add.mock.results[0]?.value);
   });
 
   it('creates the session under a client-minted id, so the app can open it first', async () => {
     const sessionId = '3f1c2b7e-9d4a-4c8e-8b1f-2a6d5e4c7b90';
 
-    const res = await app.inject({ method: 'POST', url: '/sessions', payload: { sessionId } });
+    const res = await spawn.server.inject({
+      method: 'POST',
+      url: '/sessions',
+      payload: { ...inProject, sessionId },
+    });
 
     expect(res.statusCode).toBe(201);
     expect(res.json()).toEqual({ sessionId });
@@ -2204,18 +2267,25 @@ describe('POST /sessions', () => {
 
   it('answers a repeated create with the existing session instead of a second worktree', async () => {
     const sessionId = '5a2e4d1b-7c39-4f6a-9e08-3b1c5d7a2f44';
-    const first = await app.inject({ method: 'POST', url: '/sessions', payload: { sessionId } });
+    const create = () =>
+      spawn.server.inject({
+        method: 'POST',
+        url: '/sessions',
+        payload: { ...inProject, sessionId },
+      });
+    const first = await create();
     expect(first.statusCode).toBe(201);
     const worktree = (await ctx.store.getSession(sessionId))?.worktree;
 
     // The app re-issues the same create — a reconnect, a re-mounted screen, or a
     // client timeout on the slow spawn.
-    const second = await app.inject({ method: 'POST', url: '/sessions', payload: { sessionId } });
+    const second = await create();
 
     expect(second.statusCode).toBe(200);
     expect(second.json()).toEqual({ sessionId, existing: true });
     // Same session, same worktree: nothing was provisioned twice.
     expect((await ctx.store.getSession(sessionId))?.worktree).toBe(worktree);
+    expect(spawn.worktrees.add).toHaveBeenCalledOnce();
     expect((await ctx.store.listSessions()).filter((s) => s.sessionId === sessionId)).toHaveLength(
       1,
     );
@@ -2223,10 +2293,11 @@ describe('POST /sessions', () => {
 
   it('collapses two concurrent creates of one id into a single session', async () => {
     const sessionId = 'b7d6c4a2-1e58-4f3b-8a90-6c2d4e1f5b73';
+    const payload = { ...inProject, sessionId };
 
     const [first, second] = await Promise.all([
-      app.inject({ method: 'POST', url: '/sessions', payload: { sessionId } }),
-      app.inject({ method: 'POST', url: '/sessions', payload: { sessionId } }),
+      spawn.server.inject({ method: 'POST', url: '/sessions', payload }),
+      spawn.server.inject({ method: 'POST', url: '/sessions', payload }),
     ]);
 
     expect([first.statusCode, second.statusCode].sort()).toEqual([200, 201]);
@@ -2262,12 +2333,13 @@ describe('POST /sessions', () => {
       }
       return real(id);
     });
-    const worktreesBefore = readdirSync(worktreeRoot).length;
+    await spawn.server.listen({ port: 0, host: '127.0.0.1' });
+    const { port } = spawn.server.server.address() as { port: number };
     const create = (): Promise<Response> =>
       fetch(`http://127.0.0.1:${String(port)}/sessions`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ sessionId }),
+        body: JSON.stringify({ ...inProject, sessionId }),
       });
 
     try {
@@ -2281,18 +2353,15 @@ describe('POST /sessions', () => {
       expect(answers).toContainEqual({ sessionId, existing: true });
       // Survived its own retry: the session is still there, on one worktree.
       expect(await real(sessionId)).toMatchObject({ sessionId });
-      expect(readdirSync(worktreeRoot).length).toBe(worktreesBefore + 1);
+      expect(spawn.worktrees.add).toHaveBeenCalledOnce();
+      expect(spawn.worktrees.remove).not.toHaveBeenCalled();
     } finally {
       getSession.mockRestore();
     }
   });
 
   it('creates an empty session body without starting an LLM', async () => {
-    const res = await app.inject({
-      method: 'POST',
-      url: '/sessions',
-      payload: {},
-    });
+    const res = await spawn.server.inject({ method: 'POST', url: '/sessions', payload: inProject });
 
     expect(res.statusCode).toBe(201);
     expect(startSession).not.toHaveBeenCalled();
@@ -2305,22 +2374,22 @@ describe('POST /sessions', () => {
       claudeCodeOauthCredentialsJson: null,
       codexAuthJson: '{"tokens":{"access_token":"codex"}}',
     });
-    const codexOnly = buildServer({
-      eventStore: ctx.store,
-      bus,
-      conductor,
-      spawnWorktreeRoot: worktreeRoot,
+    const codexOnly = await projectSpawnServer({
       listModels: () =>
         Promise.resolve(['codex/default', 'codex/gpt-5.6-sol', 'codex/gpt-5.6-terra']),
     });
     try {
-      const res = await codexOnly.inject({ method: 'POST', url: '/sessions', payload: {} });
+      const res = await codexOnly.server.inject({
+        method: 'POST',
+        url: '/sessions',
+        payload: inProject,
+      });
 
       expect(res.statusCode).toBe(201);
       const { sessionId }: { sessionId: string } = res.json();
       expect((await ctx.store.getSession(sessionId))?.model).toBe('codex/gpt-5.6-sol');
     } finally {
-      await codexOnly.close();
+      await codexOnly.server.close();
     }
   });
 
@@ -2329,23 +2398,23 @@ describe('POST /sessions', () => {
       claudeCodeOauthCredentialsJson: null,
       codexAuthJson: '{"tokens":{"access_token":"codex"}}',
     });
-    const codexOnly = buildServer({
-      eventStore: ctx.store,
-      bus,
-      conductor,
-      spawnWorktreeRoot: worktreeRoot,
+    const codexOnly = await projectSpawnServer({
       listModels: () => Promise.reject(new Error('catalog unavailable')),
     });
     try {
-      const models = await codexOnly.inject({ method: 'GET', url: '/models' });
+      const models = await codexOnly.server.inject({ method: 'GET', url: '/models' });
       expect(models.json()).toEqual({ models: [] });
 
-      const res = await codexOnly.inject({ method: 'POST', url: '/sessions', payload: {} });
+      const res = await codexOnly.server.inject({
+        method: 'POST',
+        url: '/sessions',
+        payload: inProject,
+      });
       expect(res.statusCode).toBe(201);
       const { sessionId }: { sessionId: string } = res.json();
       expect((await ctx.store.getSession(sessionId))?.model).toBe('codex/default');
     } finally {
-      await codexOnly.close();
+      await codexOnly.server.close();
     }
   });
 
@@ -2354,34 +2423,32 @@ describe('POST /sessions', () => {
       claudeCodeOauthCredentialsJson: '{"claudeAiOauth":{"accessToken":"claude"}}',
       codexAuthJson: '{"tokens":{"access_token":"codex"}}',
     });
-    await ctx.store.createSession({
-      sessionId: 'previous-codex-session',
-      worktree: '/wt/previous-codex-session',
-      model: 'codex/gpt-5.6-terra',
-    });
-    await ctx.store.setSessionModel('previous-codex-session', 'codex/gpt-5.6-sol');
-    const bothProviders = buildServer({
-      eventStore: ctx.store,
-      bus,
-      conductor,
-      spawnWorktreeRoot: worktreeRoot,
+    const bothProviders = await projectSpawnServer({
       listModels: () => Promise.resolve(['codex/gpt-5.6-sol', 'codex/gpt-5.6-terra']),
     });
+    const create = (payload: Record<string, unknown>) =>
+      bothProviders.server.inject({ method: 'POST', url: '/sessions', payload });
     try {
-      const res = await bothProviders.inject({ method: 'POST', url: '/sessions', payload: {} });
+      const previous = await create({ ...inProject, model: 'codex/gpt-5.6-terra' });
+      // Switched after it started: the model a session started with is what is reused.
+      await ctx.store.setSessionModel(
+        previous.json<{ sessionId: string }>().sessionId,
+        'codex/gpt-5.6-sol',
+      );
+      const res = await create(inProject);
       expect(res.statusCode).toBe(201);
       const { sessionId }: { sessionId: string } = res.json();
       expect((await ctx.store.getSession(sessionId))?.model).toBe('codex/gpt-5.6-terra');
     } finally {
-      await bothProviders.close();
+      await bothProviders.server.close();
     }
   });
 
   it('persists the create name as the session display name (trimmed)', async () => {
-    const res = await app.inject({
+    const res = await spawn.server.inject({
       method: 'POST',
       url: '/sessions',
-      payload: { name: '  Add settings  ' },
+      payload: { ...inProject, name: '  Add settings  ' },
     });
     expect(res.statusCode).toBe(201);
     const { sessionId }: { sessionId: string } = res.json();
@@ -2389,39 +2456,49 @@ describe('POST /sessions', () => {
   });
 
   it('allocates a distinct worktree per call', async () => {
-    const first = await app.inject({ method: 'POST', url: '/sessions', payload: { prompt: 'a' } });
-    const second = await app.inject({ method: 'POST', url: '/sessions', payload: { prompt: 'b' } });
+    const create = (prompt: string) =>
+      spawn.server.inject({ method: 'POST', url: '/sessions', payload: { ...inProject, prompt } });
+    const first = await create('a');
+    const second = await create('b');
     const firstBody: { sessionId: string } = first.json();
     const secondBody: { sessionId: string } = second.json();
     const w1 = (await ctx.store.getSession(firstBody.sessionId))?.worktree;
     const w2 = (await ctx.store.getSession(secondBody.sessionId))?.worktree;
+    expect(w1).toBeDefined();
     expect(w1).not.toBe(w2);
   });
 
   it('accepts a whitespace-only create prompt without starting an LLM', async () => {
-    const res = await app.inject({ method: 'POST', url: '/sessions', payload: { prompt: '   ' } });
+    const res = await spawn.server.inject({
+      method: 'POST',
+      url: '/sessions',
+      payload: { ...inProject, prompt: '   ' },
+    });
     expect(res.statusCode).toBe(201);
     expect(startSession).not.toHaveBeenCalled();
   });
 
-  it('returns a sanitized 500 when the worktree root cannot be created', async () => {
+  it("returns a sanitized 500 when the project's worktree root cannot be created", async () => {
     const aFile = join(worktreeRoot, 'a-file');
     writeFileSync(aFile, 'x'); // mkdir under a FILE → ENOTDIR
     const badApp = buildServer({
       eventStore: ctx.store,
       bus,
       conductor,
-      spawnWorktreeRoot: join(aFile, 'under-a-file'),
+      provisioner: { provision: vi.fn() },
+      projectCloneRoot: join(aFile, 'under-a-file'),
+      projectBackend: (_project, selected) => selected,
     });
     try {
       const res = await badApp.inject({
         method: 'POST',
         url: '/sessions',
-        payload: { prompt: 'go' },
+        payload: { ...inProject, prompt: 'go' },
       });
       expect(res.statusCode).toBe(500);
       expect(res.json()).toEqual({ error: 'internal error' });
       expect(startSession).not.toHaveBeenCalled(); // mkdir failed before session create
+      expect(await ctx.store.listSessions()).toEqual([]);
     } finally {
       await badApp.close();
     }
@@ -2429,218 +2506,134 @@ describe('POST /sessions', () => {
 });
 
 describe('POST /sessions (injected worktree provisioner)', () => {
-  function fake() {
-    const added: string[] = [];
-    const removed: string[] = [];
-    const provisioner = {
-      add: vi.fn(async (branch: string) => {
-        added.push(branch);
-        return `/wt/${branch.replace(/\//g, '-')}`;
-      }),
-      remove: vi.fn(async (worktreePath: string) => {
-        removed.push(worktreePath);
-      }),
-    };
-    return { added, removed, provisioner };
-  }
+  let f: Awaited<ReturnType<typeof projectSpawnServer>>;
+  beforeEach(async () => {
+    f = await projectSpawnServer();
+  });
+  afterEach(async () => {
+    await f.server.close();
+  });
+  const create = (payload: Record<string, unknown>) =>
+    f.server.inject({ method: 'POST', url: '/sessions', payload: { ...inProject, ...payload } });
 
   it('provisions via the provisioner, seeds the branch from `name`, and starts in that path', async () => {
-    const f = fake();
-    const a = buildServer({ eventStore: ctx.store, bus, conductor, worktrees: f.provisioner });
-    try {
-      const res = await a.inject({
-        method: 'POST',
-        url: '/sessions',
-        payload: { prompt: 'do it', name: 'Add Settings!' },
-      });
-      expect(res.statusCode).toBe(201);
-      const { sessionId }: { sessionId: string } = res.json();
-      expect(f.added[0]).toMatch(/^agent\/add-settings-[0-9a-f]{8}$/); // slugified name + short id
-      expect((await ctx.store.getSession(sessionId))?.worktree).toBe(
-        `/wt/${f.added[0]!.replace(/\//g, '-')}`,
-      );
-      expect(startSession).not.toHaveBeenCalled();
-      expect(f.removed).toEqual([]); // kept on success
-    } finally {
-      await a.close();
-    }
+    const res = await create({ prompt: 'do it', name: 'Add Settings!' });
+    expect(res.statusCode).toBe(201);
+    const { sessionId }: { sessionId: string } = res.json();
+    expect(f.added[0]).toMatch(/^agent\/add-settings-[0-9a-f]{8}$/); // slugified name + short id
+    expect((await ctx.store.getSession(sessionId))?.worktree).toBe(
+      `/wt/${f.added[0]!.replace(/\//g, '-')}`,
+    );
+    expect(startSession).not.toHaveBeenCalled();
+    expect(f.removed).toEqual([]); // kept on success
   });
 
   it('generates a name-less branch when no name is given', async () => {
-    const f = fake();
-    const a = buildServer({ eventStore: ctx.store, bus, conductor, worktrees: f.provisioner });
-    try {
-      await a.inject({ method: 'POST', url: '/sessions', payload: { prompt: 'go' } });
-      expect(f.added[0]).toMatch(/^agent\/[0-9a-f]{8}$/);
-    } finally {
-      await a.close();
-    }
+    await create({ prompt: 'go' });
+    expect(f.added[0]).toMatch(/^agent\/[0-9a-f]{8}$/);
   });
 
-  it('accepts raw empty JSON bodies sent by mobile/web clients', async () => {
-    const f = fake();
-    const a = buildServer({ eventStore: ctx.store, bus, conductor, worktrees: f.provisioner });
-    try {
-      const res = await a.inject({
-        method: 'POST',
-        url: '/sessions',
-        headers: { 'content-type': 'application/json' },
-        payload: '{}',
-      });
+  it('accepts raw JSON bodies sent by mobile/web clients', async () => {
+    const res = await f.server.inject({
+      method: 'POST',
+      url: '/sessions',
+      headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify(inProject),
+    });
 
-      expect(res.statusCode).toBe(201);
-      const { sessionId }: { sessionId: string } = res.json();
-      expect(await ctx.store.getSession(sessionId)).toMatchObject({ sessionId });
-      expect(startSession).not.toHaveBeenCalled();
-    } finally {
-      await a.close();
-    }
+    expect(res.statusCode).toBe(201);
+    const { sessionId }: { sessionId: string } = res.json();
+    expect(await ctx.store.getSession(sessionId)).toMatchObject({ sessionId });
+    expect(startSession).not.toHaveBeenCalled();
   });
 
   it('surfaces an empty base repository without starting a session', async () => {
-    const f = fake();
-    f.provisioner.add.mockRejectedValueOnce(new RepositoryHasNoCommitsError());
-    const a = buildServer({ eventStore: ctx.store, bus, conductor, worktrees: f.provisioner });
-    try {
-      const res = await a.inject({ method: 'POST', url: '/sessions', payload: { prompt: 'go' } });
-      expect(res.statusCode).toBe(409);
-      expect(res.json()).toEqual({
-        error:
-          'repository has no commits yet; initialize its default branch before starting a session',
-      });
-      expect(startSession).not.toHaveBeenCalled();
-    } finally {
-      await a.close();
-    }
+    f.worktrees.add.mockRejectedValueOnce(new RepositoryHasNoCommitsError());
+    const res = await create({ prompt: 'go' });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toEqual({
+      error:
+        'repository has no commits yet; initialize its default branch before starting a session',
+    });
+    expect(startSession).not.toHaveBeenCalled();
   });
 
   it('names a spawn-from-issue branch feat/<issue>-<slug> so the header shows Issue #N (#137)', async () => {
-    const f = fake();
-    const a = buildServer({ eventStore: ctx.store, bus, conductor, worktrees: f.provisioner });
-    try {
-      const res = await a.inject({
-        method: 'POST',
-        url: '/sessions',
-        payload: { prompt: 'work on it', name: 'Add Settings!', issue: 137 },
-      });
-      expect(res.statusCode).toBe(201);
-      // feat/<issue>-<slug>-<shortid> — the leading `feat/137-` is what the client's
-      // parseBranchIssue reads to show `Issue #137`.
-      expect(f.added[0]).toMatch(/^feat\/137-add-settings-[0-9a-f]{8}$/);
-    } finally {
-      await a.close();
-    }
+    const res = await create({ prompt: 'work on it', name: 'Add Settings!', issue: 137 });
+    expect(res.statusCode).toBe(201);
+    // feat/<issue>-<slug>-<shortid> — the leading `feat/137-` is what the client's
+    // parseBranchIssue reads to show `Issue #137`.
+    expect(f.added[0]).toMatch(/^feat\/137-add-settings-[0-9a-f]{8}$/);
   });
 
   it('names a spawn-from-issue branch feat/<issue>-<shortid> when no name is given (#137)', async () => {
-    const f = fake();
-    const a = buildServer({ eventStore: ctx.store, bus, conductor, worktrees: f.provisioner });
-    try {
-      await a.inject({
-        method: 'POST',
-        url: '/sessions',
-        payload: { prompt: 'go', issue: 42 },
-      });
-      expect(f.added[0]).toMatch(/^feat\/42-[0-9a-f]{8}$/);
-    } finally {
-      await a.close();
-    }
+    await create({ prompt: 'go', issue: 42 });
+    expect(f.added[0]).toMatch(/^feat\/42-[0-9a-f]{8}$/);
   });
 
   it('rejects a non-positive / non-integer issue with 400', async () => {
-    const f = fake();
-    const a = buildServer({ eventStore: ctx.store, bus, conductor, worktrees: f.provisioner });
-    try {
-      for (const issue of [0, -1, 1.5]) {
-        const res = await a.inject({
-          method: 'POST',
-          url: '/sessions',
-          payload: { prompt: 'go', issue },
-        });
-        expect(res.statusCode).toBe(400);
-      }
-      expect(f.added).toEqual([]); // no worktree provisioned for a rejected spawn
-    } finally {
-      await a.close();
+    for (const issue of [0, -1, 1.5]) {
+      const res = await create({ prompt: 'go', issue });
+      expect(res.statusCode).toBe(400);
     }
+    expect(f.added).toEqual([]); // no worktree provisioned for a rejected spawn
   });
 
   it('maps a provisioner.add failure to a sanitized 500 without starting', async () => {
-    const f = fake();
-    f.provisioner.add.mockRejectedValueOnce(new Error('fatal: worktree add failed'));
-    const a = buildServer({ eventStore: ctx.store, bus, conductor, worktrees: f.provisioner });
-    try {
-      const res = await a.inject({ method: 'POST', url: '/sessions', payload: { prompt: 'go' } });
-      expect(res.statusCode).toBe(500);
-      expect(res.json()).toEqual({ error: 'internal error' });
-      expect(startSession).not.toHaveBeenCalled();
-    } finally {
-      await a.close();
-    }
+    f.worktrees.add.mockRejectedValueOnce(new Error('fatal: worktree add failed'));
+    const res = await create({ prompt: 'go' });
+    expect(res.statusCode).toBe(500);
+    expect(res.json()).toEqual({ error: 'internal error' });
+    expect(startSession).not.toHaveBeenCalled();
   });
 
   it('removes an unowned allocated worktree when persisting the session fails', async () => {
-    const f = fake();
-    const a = buildServer({ eventStore: ctx.store, bus, conductor, worktrees: f.provisioner });
-    const create = vi
+    const createSession = vi
       .spyOn(ctx.store, 'createSession')
       .mockRejectedValueOnce(new Error('database unavailable'));
     try {
-      const res = await a.inject({ method: 'POST', url: '/sessions', payload: { prompt: 'go' } });
+      const res = await create({ prompt: 'go' });
       expect(res.statusCode).toBe(500);
-      expect(f.provisioner.remove).toHaveBeenCalledOnce();
+      expect(f.worktrees.remove).toHaveBeenCalledOnce();
       expect(startSession).not.toHaveBeenCalled();
     } finally {
-      create.mockRestore();
-      await a.close();
+      createSession.mockRestore();
     }
   });
 
   it('preserves an existing session worktree when a colliding session row cannot be created', async () => {
-    const f = fake();
     await ctx.store.createSession({ sessionId: 'existing', worktree: '/wt/collision', model: 'm' });
-    f.provisioner.add.mockImplementationOnce(async (branch: string) => {
+    f.worktrees.add.mockImplementationOnce(async (branch: string) => {
       f.added.push(branch);
       return '/wt/collision';
     });
-    const a = buildServer({ eventStore: ctx.store, bus, conductor, worktrees: f.provisioner });
-    try {
-      const res = await a.inject({ method: 'POST', url: '/sessions', payload: { prompt: 'go' } });
-      expect(res.statusCode).toBe(500);
-      expect(res.json()).toEqual({ error: 'internal error' });
-      expect(f.removed).toEqual([]);
-      expect(await ctx.store.getSession('existing')).toBeDefined();
-      expect(startSession).not.toHaveBeenCalled();
-    } finally {
-      await a.close();
-    }
+    const res = await create({ prompt: 'go' });
+    expect(res.statusCode).toBe(500);
+    expect(res.json()).toEqual({ error: 'internal error' });
+    expect(f.removed).toEqual([]);
+    expect(await ctx.store.getSession('existing')).toBeDefined();
+    expect(startSession).not.toHaveBeenCalled();
   });
 
   it("ignores a legacy target:'workspace' — every spawn is isolated, never /work (#105)", async () => {
-    const f = fake();
-    const a = buildServer({
-      eventStore: ctx.store,
-      bus,
-      conductor,
-      worktrees: f.provisioner,
-      workspaceDir: '/work', // configured (delete guard), but no spawn may resolve to it
-    });
+    // Configured (delete guard), but no spawn may resolve to it.
+    const a = await projectSpawnServer({ workspaceDir: '/work' });
     try {
-      const res = await a.inject({
+      const res = await a.server.inject({
         method: 'POST',
         url: '/sessions',
         // `target` is no longer in the schema — a legacy client sending it is
         // stripped by zod, and the spawn still provisions its own worktree.
-        payload: { prompt: 'edit the app', target: 'workspace' },
+        payload: { ...inProject, prompt: 'edit the app', target: 'workspace' },
       });
       expect(res.statusCode).toBe(201);
-      expect(f.added).toHaveLength(1); // a fresh isolated worktree WAS provisioned
+      expect(a.added).toHaveLength(1); // a fresh isolated worktree WAS provisioned
       const { sessionId }: { sessionId: string } = res.json();
       const worktree = (await ctx.store.getSession(sessionId))?.worktree;
       expect(worktree).not.toBe('/work'); // never the shared repo root
-      expect(worktree).toBe(`/wt/${f.added[0]!.replace(/\//g, '-')}`);
+      expect(worktree).toBe(`/wt/${a.added[0]!.replace(/\//g, '-')}`);
     } finally {
-      await a.close();
+      await a.server.close();
     }
   });
 });
@@ -3281,8 +3274,8 @@ describe('POST /sessions with project field (#174)', () => {
   });
 
   // A member sees only the sessions of projects they can read, and may start one
-  // only where they can work; sessions outside any project are the
-  // administrator's.
+  // only where they can work; a legacy session outside any project stays hidden,
+  // and nobody may start a new one there.
   it("lists and starts sessions only within a member's projects", async () => {
     for (const id of ['p-mine', 'p-other']) {
       await ctx.store.upsertProject({
@@ -3351,7 +3344,8 @@ describe('POST /sessions with project field (#174)', () => {
       });
       expect(elsewhere.statusCode).toBe(404);
       const outside = await asReader.inject({ method: 'POST', url: '/sessions', payload: {} });
-      expect(outside.statusCode).toBe(403);
+      expect(outside.statusCode).toBe(400);
+      expect(outside.json()).toEqual({ error: 'Sessions need a project' });
     } finally {
       await asReader.close();
     }
