@@ -227,6 +227,10 @@ describe('project network share folders', () => {
     expect(await screen.findByText('Read & write')).toBeTruthy();
     fireEvent.press(screen.getByText('Briefs'));
     await screen.findByText('Owners & admins');
+    // Without a width, the radio group in the wrapping answer row collapses its labels.
+    expect(screen.getByLabelText('Access for Owners & admins')).toHaveStyle({
+      width: '100%',
+    });
     // Rows in order: owners, Anna, Ben; each with No access, Read only, Read & write.
     fireEvent.press(screen.getAllByText('Read only')[0]!);
     await waitFor(() =>
