@@ -71,6 +71,7 @@ export function FilterChips<T extends string>({
                 style={[
                   styles.label,
                   compact ? styles.compactLabel : null,
+                  fill ? styles.fillLabel : null,
                   selected ? styles.labelSelected : null,
                 ]}
               >
@@ -116,8 +117,9 @@ export function FilterChips<T extends string>({
 const styles = StyleSheet.create((theme) => ({
   row: { gap: theme.spacing.sm, paddingVertical: theme.spacing.xxs },
   wrap: { flexDirection: 'row', flexWrap: 'wrap' },
-  fill: { flexDirection: 'row' },
+  fill: { flexDirection: 'row', width: '100%' },
   fillChip: { flex: 1, alignItems: 'center', paddingHorizontal: theme.spacing.xs },
+  fillLabel: { textAlign: 'center' },
   disabled: { opacity: 0.5 },
   compact: { paddingHorizontal: theme.spacing.sm },
   compactLabel: { ...theme.typography.bodySmall },
