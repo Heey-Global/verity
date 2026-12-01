@@ -17,7 +17,12 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getVerityBaseUrl } from '../lib/client';
 import { liveConnectionFor, useLiveHints } from '../lib/liveConnection';
-import { overviewFollows, useOverviewStore, useOverviewTopics } from '../lib/overviewTopics';
+import {
+  onOverviewFollowsChanged,
+  overviewFollows,
+  useOverviewStore,
+  useOverviewTopics,
+} from '../lib/overviewTopics';
 
 export interface UseSessionList extends SessionListState {
   /** Force an immediate reload (e.g. pull-to-refresh / retry button). `silent`
@@ -176,6 +181,9 @@ export function useSessionList(client: VerityClient): UseSessionList {
     [client, model, coverageRechecks],
   );
   useEffect(() => coverageRechecks.run(), [coverageRechecks, state.sessions]);
+  // The overview taking or releasing a session's topic changes coverage too,
+  // while the connection may keep following it for an open session screen.
+  useEffect(() => onOverviewFollowsChanged(() => coverageRechecks.run()), [coverageRechecks]);
 
   // Focus only gates background requests; React state would redraw the entire
   // overview and embedded transcript during each navigation transition.

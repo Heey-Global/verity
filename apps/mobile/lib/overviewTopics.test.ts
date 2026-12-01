@@ -1,7 +1,12 @@
 import type { DomainEvent, LiveTopicSink, ProjectRecord } from '@verity/mobile';
 import { act, render, renderHook } from '@testing-library/react-native';
 import { createElement } from 'react';
-import { overviewFollows, useOverviewStore, useOverviewTopics } from './overviewTopics';
+import {
+  onOverviewFollowsChanged,
+  overviewFollows,
+  useOverviewStore,
+  useOverviewTopics,
+} from './overviewTopics';
 
 const mockSinks = new Map<string, LiveTopicSink>();
 const mockUnsubscribed: string[] = [];
@@ -118,6 +123,27 @@ describe('useOverviewTopics', () => {
     expect(overviewFollows('https://core.example', 'session:s0')).toBe(true);
     expect(overviewFollows('https://core.example', 'session:s9')).toBe(false);
     expect(overviewFollows('https://other.example', 'session:s0')).toBe(false);
+  });
+
+  // The connection may keep a session topic for an open session screen while
+  // the overview takes or releases it; only this tells the list to re-check.
+  it('tells listeners when the overview takes or releases a topic', () => {
+    const changed = jest.fn();
+    const stop = onOverviewFollowsChanged(changed);
+    const { unmount } = renderHook(() =>
+      useOverviewTopics(
+        'https://core.example',
+        [],
+        () => undefined,
+        () => undefined,
+        ['control'],
+      ),
+    );
+    expect(changed).toHaveBeenCalledTimes(1);
+    unmount();
+    expect(changed).toHaveBeenCalledTimes(2);
+    expect(overviewFollows('https://core.example', 'session:control')).toBe(false);
+    stop();
   });
 
   it('shares one subscription and one gate between views of the same project', () => {

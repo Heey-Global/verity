@@ -14,6 +14,15 @@ const MAX_PROJECT_TOPICS = 48;
  * one Verity Control session; the rest of the 64 stay for open sessions. */
 const MAX_SESSION_TOPICS = 8;
 
+/** Views whose coverage depends on which topics the overview holds. A hub can
+ * take or release a topic the connection keeps following for another screen,
+ * so the connection's own topic changes do not tell them. */
+const followChanges = new Set<() => void>();
+
+function followsChanged(): void {
+  for (const listener of [...followChanges]) listener();
+}
+
 interface OverviewListener {
   /** Topic names: `project:<id>`, and `session:<id>` for listed sessions
    * without a project. */
@@ -137,6 +146,7 @@ class OverviewHub {
     entry.gate = undefined;
     entry.reserved = undefined;
     entry.session = undefined;
+    followsChanged();
     return true;
   }
 
@@ -179,6 +189,7 @@ class OverviewHub {
       topic,
       this.sinkFor(topic, entry.gate),
     );
+    followsChanged();
   }
 
   private sinkFor(topic: string, gate: RevisionGate): LiveTopicSink {
@@ -304,10 +315,19 @@ function subscribeAccount(listener: () => void): () => void {
  * not take it; only the overview's own subscription feeds the lists.
  */
 export function overviewFollows(baseUrl: string, topic: string): boolean {
-  for (const [scope, hub] of hubs) {
-    if ((JSON.parse(scope) as [string, unknown])[0] === baseUrl && hub.follows(topic)) return true;
-  }
-  return false;
+  return hubs.get(hubScope(baseUrl, taskAccountScope()))?.follows(topic) === true;
+}
+
+/** Calls `listener` whenever an overview hub takes or releases a topic. */
+export function onOverviewFollowsChanged(listener: () => void): () => void {
+  followChanges.add(listener);
+  return () => {
+    followChanges.delete(listener);
+  };
+}
+
+function hubScope(baseUrl: string, account: string | null): string {
+  return JSON.stringify([baseUrl, account]);
 }
 
 /** Attach a view to the hub of this server and the signed-in account; another
@@ -317,7 +337,7 @@ function attachToHub(
   account: string | null,
   listener: OverviewListener,
 ): () => void {
-  const scope = JSON.stringify([baseUrl, account]);
+  const scope = hubScope(baseUrl, account);
   let hub = hubs.get(scope);
   if (hub === undefined) {
     hub = new OverviewHub(baseUrl, storeFor(scope));
