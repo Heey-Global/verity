@@ -236,6 +236,8 @@ import type { ProjectRelayActivation, ProjectRelayBinding } from './project-rela
 import { selectedOpenCodeModels } from './opencode-model-selection.js';
 import { PROJECT_RUNSC_RUNTIME } from './gvisor-runtime-config.js';
 import { carriesCurrentSeccompProfile, sandboxSeccompFor } from './project-sandbox-seccomp.js';
+import { readSupervisorStackHealth } from './runner-supervisor-probes.js';
+import { sandboxSeccompState } from './sandbox-seccomp-state.js';
 import { requestRunnerSupervisor } from '@verity/session';
 import {
   relayHostEntries,
@@ -1126,6 +1128,8 @@ export interface ProvisionerOptions {
   supervisorReachable?: ((runtimePath: string) => Promise<void>) | undefined;
   /** Read-only stack probe; undefined means a retained older Runner lacks this operation. */
   supervisorStackHealth?: ((runtimePath: string) => Promise<boolean | undefined>) | undefined;
+  /** The Runner's script isolation verdict (`sandbox-seccomp-state.ts`). Tests inject this. */
+  supervisorScriptIsolation?: ((runtimePath: string) => Promise<boolean | undefined>) | undefined;
   /** Resolvers written into a gVisor Sandbox's resolv.conf instead of its relay, which
    *  otherwise answers for it: Docker's embedded resolver is unreachable from gVisor's
    *  netstack (`gvisor-project-network.ts`). */
@@ -1694,22 +1698,6 @@ function devcontainerFailureHint(output: string): string | undefined {
     );
   }
   return undefined;
-}
-
-async function readSupervisorStackHealth(runtimePath: string): Promise<boolean | undefined> {
-  const socketPath = join(runtimePath, 'supervisor.sock');
-  try {
-    const response = await requestRunnerSupervisor(socketPath, { kind: 'stack-health' }, 2_000);
-    return response.stackHealthVersion === 1 ? response.healthy === true : undefined;
-  } catch (error) {
-    // Old images keep their existing recovery path at a bounded cadence. Transport
-    // errors must still cause repair rather than being mistaken for compatibility.
-    if (error instanceof Error && /unknown supervisor request/u.test(error.message)) {
-      await requestRunnerSupervisor(socketPath, { kind: 'status' }, 2_000);
-      return undefined;
-    }
-    return false;
-  }
 }
 
 const SUPERVISOR_REACHABLE_TIMEOUT_MS = 10_000;
@@ -3977,7 +3965,7 @@ export class ProvisionerImpl implements Provisioner {
         containerGenerationOf(inspect),
       ),
       considerEnvDrift: this.opts.recreateEnvDriftedSandboxes !== false,
-      requireCurrentSeccompProfile: true,
+      seccompProfile: await sandboxSeccompState(this.opts, inspect, `runners/${project.id}`),
     };
     const classification = classifyProjectContainer(input);
     if (classification === 'orphaned') this.disconnectedSandboxes.add(project.id);
@@ -5025,7 +5013,7 @@ export class ProvisionerImpl implements Provisioner {
         inspect?.running === true &&
         inspect.labels?.[PROJECT_ID_LABEL] === projectId &&
         inspect.labels[SANDBOX_PERSON_LABEL] === sandboxPersonTag(userId) &&
-        carriesCurrentSeccompProfile(inspect) &&
+        (await sandboxSeccompState(this.opts, inspect, run.identity.runnerDir)) !== 'broken' &&
         this.opts.projectRelay.isHealthy !== undefined
       ) {
         const generation = inspect.labels[CONTAINER_GENERATION_LABEL];

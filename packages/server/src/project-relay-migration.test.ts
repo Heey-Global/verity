@@ -13,10 +13,7 @@ import {
   envDriftIsSoleReason,
   type ProjectContainerClass,
 } from './project-relay-migration.js';
-import {
-  SANDBOX_SECCOMP_PROFILE_ID,
-  SANDBOX_SECCOMP_PROFILE_LABEL,
-} from './project-sandbox-seccomp.js';
+import type { SeccompProfileState } from './sandbox-seccomp-state.js';
 
 const PROJECT_ID = 'heey-global-verity';
 const PROJECT_NETWORK = 'verity-proj-heey-global-verity';
@@ -187,48 +184,37 @@ describe('classifyProjectContainer', () => {
   });
 
   describe('seccomp profile', () => {
-    const classifyGvisor = (labels: Record<string, string>, runtime = 'runsc-project') =>
-      classifyProjectContainer({
-        inspect: inspect({
-          ...MIGRATED_SANDBOX,
-          runtime,
-          labels: { ...MIGRATED_SANDBOX.labels, ...labels },
-        }),
-        projectId: PROJECT_ID,
-        projectNetwork: PROJECT_NETWORK,
-        requireCurrentSeccompProfile: true,
-      });
-
-    // A gVisor Sandbox created before the profile cannot start an agent, and only a
-    // recreate changes a container's profile. Reported `migrated`, it would stay broken.
-    it('reports legacy for a gVisor sandbox created without the current profile', () => {
-      expect(classifyGvisor({})).toBe('legacy');
-      expect(classifyGvisor({ [SANDBOX_SECCOMP_PROFILE_LABEL]: 'older-profile' })).toBe('legacy');
+    const input = (seccompProfile: SeccompProfileState, env?: readonly string[]) => ({
+      inspect: inspect({ ...MIGRATED_SANDBOX, ...(env ? { env: [...env] } : {}) }),
+      projectId: PROJECT_ID,
+      projectNetwork: PROJECT_NETWORK,
+      seccompProfile,
     });
 
-    it('keeps a gVisor sandbox carrying the current profile migrated', () => {
-      expect(classifyGvisor({ [SANDBOX_SECCOMP_PROFILE_LABEL]: SANDBOX_SECCOMP_PROFILE_ID })).toBe(
+    // A Sandbox created under a profile that refuses script isolation cannot start an
+    // agent. As drift it could wait out the budget or be reported ready to a busy turn.
+    it('reports a broken profile legacy, even with drift recreates switched off', () => {
+      expect(classifyProjectContainer(input('broken'))).toBe('legacy');
+      expect(classifyProjectContainer({ ...input('broken'), considerEnvDrift: false })).toBe(
+        'legacy',
+      );
+      expect(envDriftIsSoleReason(input('broken'))).toBe(false);
+    });
+
+    // A Sandbox that still works under its older profile must not be rebuilt with the
+    // whole fleet in one tick: it is drift, under the per-tick cap and the kill switch.
+    it('treats a stale but working profile as drift', () => {
+      expect(classifyProjectContainer(input('stale'))).toBe('legacy');
+      expect(envDriftIsSoleReason(input('stale'))).toBe(true);
+      expect(classifyProjectContainer({ ...input('stale'), considerEnvDrift: false })).toBe(
         'migrated',
       );
     });
 
-    it('leaves runc sandboxes, which keep Docker’s default, out of it', () => {
-      expect(classifyGvisor({}, 'runc')).toBe('migrated');
-    });
-
-    it('does not make profile drift look like env drift', () => {
-      expect(
-        envDriftIsSoleReason({
-          inspect: inspect({
-            ...MIGRATED_SANDBOX,
-            runtime: 'runsc-project',
-            env: [...CLAUDE_ERA_ENV],
-          }),
-          projectId: PROJECT_ID,
-          projectNetwork: PROJECT_NETWORK,
-          requireCurrentSeccompProfile: true,
-        }),
-      ).toBe(false);
+    it('keeps a sandbox carrying the current profile migrated', () => {
+      expect(classifyProjectContainer(input('current'))).toBe('migrated');
+      expect(classifyProjectContainer(input('current', CURRENT_ERA_ENV))).toBe('migrated');
+      expect(envDriftIsSoleReason(input('current', CLAUDE_ERA_ENV))).toBe(true);
     });
   });
 
