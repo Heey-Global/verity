@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { LatencyHistogram } from './latency-histogram.js';
 import {
   MAX_EXTERNAL_SERIES,
+  MAX_GITHUB_ENDPOINT_ROWS,
   MAX_HTTP_SERIES,
   MAX_LIVE_CLIENTS,
   MAX_SESSIONS,
@@ -95,6 +96,27 @@ describe('ServerMetrics', () => {
         rateLimit: null,
       });
     expect(metrics.external.size).toBe(MAX_EXTERNAL_SERIES + 1);
+  });
+
+  // Endpoint kinds multiply GitHub rows; kept apart and bounded on their own,
+  // they cannot push another target's causes into the overflow series.
+  it('bounds GitHub endpoint rows apart from the outbound series', () => {
+    const metrics = new ServerMetrics();
+    for (let index = 0; index < MAX_GITHUB_ENDPOINT_ROWS + 10; index += 1)
+      metrics.recordExternal({
+        target: 'github',
+        cause: `github:reader-${index % 50}`,
+        method: 'GET',
+        status: index % 2 === 0 ? 304 : 200,
+        durationMs: 5,
+        duplicate: false,
+        rateLimit: null,
+        endpoint: `kind-${index}`,
+      });
+    expect(metrics.githubEndpoints.size).toBe(MAX_GITHUB_ENDPOINT_ROWS + 10);
+    expect([...metrics.githubEndpoints.values()].at(-1)?.cause).toBe(OVERFLOW_ROUTE);
+    // The series still name each of the 50 causes, one series apiece.
+    expect(metrics.external.size).toBe(50);
   });
 
   it('caps live connections per client label', () => {

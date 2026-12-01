@@ -16,6 +16,8 @@ export const MAX_SLOW_REQUESTS = 50;
 export const MAX_LIVE_CLIENTS = 50;
 export const MAX_EXTERNAL_SERIES = 500;
 export const OVERFLOW_ROUTE = '(other)';
+/** GitHub cause and endpoint-kind rows kept; past it new causes fold. */
+export const MAX_GITHUB_ENDPOINT_ROWS = 200;
 /** Past a cap, every new key lands in this one series, whatever its labels. */
 const OVERFLOW_CLIENT = '(other)';
 
@@ -85,14 +87,20 @@ export interface ExternalSeries {
   cause: string;
   method: string;
   statusClass: string;
-  /** GitHub endpoint kind, a closed set; absent for other targets. */
-  endpoint?: string | undefined;
   calls: number;
   failed: number;
   duplicates: number;
   /** Answered 304: a revalidation GitHub does not count against its rate limit. */
   notModified: number;
   latency: LatencyHistogram;
+}
+
+export interface GitHubEndpointRow {
+  cause: string;
+  endpoint: string;
+  calls: number;
+  /** Answered 304, which GitHub does not count against its rate limit. */
+  notModified: number;
 }
 
 export interface RateLimitSeen {
@@ -106,6 +114,9 @@ export class ServerMetrics {
   readonly sessions = new Map<string, SessionTraffic>();
   readonly live = new Map<string, LiveSeries>();
   readonly external = new Map<string, ExternalSeries>();
+  /** GitHub calls per cause and endpoint kind, kept apart from the series so
+   * the endpoint fan-out cannot push other targets' causes past their cap. */
+  readonly githubEndpoints = new Map<string, GitHubEndpointRow>();
   /** The last rate-limit headers each target returned. */
   readonly rateLimits = new Map<ExternalTarget, RateLimitSeen>();
   /** Detail mode only: the slowest requests, slowest first. */
@@ -122,6 +133,7 @@ export class ServerMetrics {
     this.sessions.clear();
     this.live.clear();
     this.external.clear();
+    this.githubEndpoints.clear();
     this.rateLimits.clear();
     this.slowRequests = [];
     this.droppedSessions = 0;
@@ -215,15 +227,13 @@ export class ServerMetrics {
       observation.status === 0 ? 'failed' : `${Math.floor(observation.status / 100)}xx`;
     let cause = observation.cause;
     let method = observation.method;
-    let endpoint = observation.endpoint;
-    let key = `${observation.target} ${cause} ${method} ${statusClass} ${endpoint ?? ''}`;
+    let key = `${observation.target} ${cause} ${method} ${statusClass}`;
     // Targets and status classes are closed sets; past the cap the cause and
     // method fold, so the overflow stays one series per target and status.
     if (!this.external.has(key) && this.external.size >= MAX_EXTERNAL_SERIES) {
       cause = OVERFLOW_ROUTE;
       method = '*';
-      endpoint = undefined;
-      key = `${observation.target} ${cause} ${method} ${statusClass} `;
+      key = `${observation.target} ${cause} ${method} ${statusClass}`;
     }
     let series = this.external.get(key);
     if (series === undefined) {
@@ -232,7 +242,6 @@ export class ServerMetrics {
         cause,
         method,
         statusClass,
-        ...(endpoint === undefined ? {} : { endpoint }),
         calls: 0,
         failed: 0,
         duplicates: 0,
@@ -245,6 +254,7 @@ export class ServerMetrics {
     if (observation.status === 0 || observation.status >= 500 || observation.status === 429)
       series.failed += 1;
     if (observation.duplicate) series.duplicates += 1;
+    if (observation.endpoint !== undefined) this.recordGitHubEndpoint(observation);
     if (observation.status === 304) series.notModified += 1;
     series.latency.observe(observation.durationMs);
     if (observation.rateLimit !== null)
@@ -252,6 +262,27 @@ export class ServerMetrics {
         ...observation.rateLimit,
         at: this.now().toISOString(),
       });
+  }
+
+  private recordGitHubEndpoint(observation: ExternalObservation): void {
+    const endpoint = observation.endpoint ?? 'other';
+    let key = `${observation.cause} ${endpoint}`;
+    let row = this.githubEndpoints.get(key);
+    if (row === undefined && this.githubEndpoints.size >= MAX_GITHUB_ENDPOINT_ROWS) {
+      key = `${OVERFLOW_ROUTE} ${endpoint}`;
+      row = this.githubEndpoints.get(key);
+    }
+    if (row === undefined) {
+      row = {
+        cause: key.startsWith(`${OVERFLOW_ROUTE} `) ? OVERFLOW_ROUTE : observation.cause,
+        endpoint,
+        calls: 0,
+        notModified: 0,
+      };
+      this.githubEndpoints.set(key, row);
+    }
+    row.calls += 1;
+    if (observation.status === 304) row.notModified += 1;
   }
 
   private liveSeries(label: string): LiveSeries {
