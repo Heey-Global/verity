@@ -269,8 +269,14 @@ describe('repair supervision', () => {
     // The superseded failure is now the most recently touched row; deciding by it
     // filed every later green push as a fresh case and wrote "fixed" again.
     await repairs.supersede('a', 'pr:42', 'sha2');
+    await repairs.projectQA.reconcile('a');
     await repairs.observePassing('a', 'pr:42', 'sha3', '{}');
     expect((await repairs.incidents('a')).map((i) => i.revision).sort()).toEqual(['sha1', 'sha2']);
+    // The case failing again and a green push superseding that failure still fixes it.
+    await repairs.observe('a', 'pr:42', 'sha4', '{}');
+    await repairs.supersede('a', 'pr:42', 'sha5');
+    await repairs.observePassing('a', 'pr:42', 'sha5', '{}');
+    expect((await repairs.incidents('a')).map((i) => i.revision)).toContain('sha5');
   });
   it('does not dispatch when consent is revoked during session creation', async () => {
     await ctx.store.repairs.configure('a', 'user', 'automatic');
