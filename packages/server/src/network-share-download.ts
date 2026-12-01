@@ -97,19 +97,22 @@ export async function downloadToWorktree(
       basename(worktreeParent) === '.verity-sessions'
         ? dirname(dirname(worktreeParent))
         : worktreeParent;
-    await reapStaleStaging(stagingParent);
     // Downloads need no approval, so neither a looping agent nor parallel calls
     // may fill the volume other sessions and projects share. Each running
-    // download claims a full-size slot until it finishes.
+    // download claims a full-size slot, before any await, so calls started
+    // together still count each other.
+    downloadsInFlight += 1;
+    claimed = true;
+    const slots = downloadsInFlight;
+    await reapStaleStaging(stagingParent);
     const { bavail, bsize } = await statfs(stagingParent, { bigint: true });
-    const needed =
-      DOWNLOAD_FREE_SPACE_RESERVE + (downloadsInFlight + 1) * NETWORK_SHARE_MAX_DOWNLOAD_BYTES;
-    if (bavail * bsize < BigInt(needed))
+    if (
+      bavail * bsize <
+      BigInt(DOWNLOAD_FREE_SPACE_RESERVE + slots * NETWORK_SHARE_MAX_DOWNLOAD_BYTES)
+    )
       throw new ControlPlaneSessionToolError(
         'The server is low on disk space for downloads. Try again later or ask an administrator.',
       );
-    downloadsInFlight += 1;
-    claimed = true;
     const staging = await mkdtemp(join(stagingParent, STAGING_PREFIX));
     try {
       const handle = await open(join(staging, 'payload'), 'wx', 0o644);

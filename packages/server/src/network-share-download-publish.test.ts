@@ -7,11 +7,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const hooks = vi.hoisted(() => ({
   beforeLink: undefined as (() => Promise<void>) | undefined,
   freeBlocks: undefined as bigint | undefined,
+  /** Holds each free-space check until this many calls are waiting in it. */
+  statfsBarrier: undefined as { waiting: number; size: number; release?: () => void } | undefined,
 }));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   const statfs = (async (path: string, options?: { bigint?: boolean }) => {
+    const barrier = hooks.statfsBarrier;
+    if (barrier) {
+      barrier.waiting += 1;
+      if (barrier.waiting >= barrier.size) barrier.release?.();
+      else await new Promise<void>((resolve) => (barrier.release = resolve));
+    }
     const real = await actual.statfs(path, { bigint: true });
     const result = { ...real, bavail: hooks.freeBlocks ?? 1n << 40n, bsize: 4096n };
     return options?.bigint ? result : real;
@@ -45,6 +53,7 @@ describe('network share download publication', () => {
   afterEach(async () => {
     hooks.beforeLink = undefined;
     hooks.freeBlocks = undefined;
+    hooks.statfsBarrier = undefined;
     await rm(base, { recursive: true, force: true });
   });
 
@@ -113,6 +122,24 @@ describe('network share download publication', () => {
     );
     release();
     await expect(first).resolves.toEqual({ path: 'one.mp3', size: 4 });
+  });
+
+  it('counts downloads started together against the reserve', async () => {
+    // Both calls passing their free-space check before either claims a slot
+    // lets parallel calls share one reserve.
+    const workspace = join(base, 'session');
+    await mkdir(workspace);
+    hooks.freeBlocks = BigInt(Math.ceil((2_000_000_000 + 150_000_000) / 4096));
+    hooks.statfsBarrier = { waiting: 0, size: 2 };
+    const write = async (file: string) => {
+      await writeFile(file, 'data');
+      return 4;
+    };
+    const results = await Promise.allSettled([
+      downloadToWorktree(workspace, 'one.mp3', write),
+      downloadToWorktree(workspace, 'two.mp3', write),
+    ]);
+    expect(results.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected']);
   });
 
   it('finishes a download before the MCP proxy abandons the tool call', async () => {
