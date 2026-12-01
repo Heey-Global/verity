@@ -357,6 +357,16 @@ describe('useBranches live updates', () => {
     await advance(0);
   });
 
+  it('shows the open primary PR when the repository list omits it', async () => {
+    const snapshot = { ...branches(), pullRequests: [] };
+    const client = {
+      getBranches: jest.fn().mockResolvedValue(snapshot),
+    } as unknown as VerityClient;
+    const { result } = renderHook(() => useBranches(client, 's'));
+    await advance(0);
+    expect(result.current.pullRequests).toEqual([snapshot.pullRequest]);
+  });
+
   it('updates cached merge state immediately while revalidation is pending', async () => {
     const slow = deferred<BranchList>();
     const client = {
