@@ -66,10 +66,17 @@ export async function downloadToWorktree(
   // redirect writes. smbclient opens the server's file descriptor from a separate process.
   const parentFd = `/proc/${process.pid}/fd/${parent.fd}`;
   const pinnedTarget = join(parentFd, workspacePath);
-  // Canonicalise through the opened descriptor, so a symlinked ancestor of the
-  // session directory (a linked data volume, for example) does not refuse
-  // every download.
+  // Code runners mount the whole project clone, so `.verity-sessions` and the
+  // session directory are agent-writable and may have been swapped for
+  // symlinks. Only directories above that mount are trusted to be resolved:
+  // the expected root is their canonical path plus the literal names below.
+  // Standalone sessions mount only the workspace, so its parent is trusted.
+  const configured = resolve(worktree);
+  const sessions = dirname(configured);
+  const codeRunnerLayout = basename(sessions) === '.verity-sessions';
+  const trustedAncestor = codeRunnerLayout ? dirname(sessions) : sessions;
   let root = '';
+  let stagingParent = '';
   const verifyParent = async () => {
     if ((await realpath(parentFd)) !== root || (await realpath(worktree)) !== root)
       throw new ControlPlaneSessionToolError('workspacePath must stay inside the workspace.');
@@ -81,7 +88,13 @@ export async function downloadToWorktree(
     );
   let claimed = false;
   try {
-    root = await realpath(parentFd);
+    const trusted = await realpath(trustedAncestor);
+    root = codeRunnerLayout
+      ? join(trusted, '.verity-sessions', basename(configured))
+      : join(trusted, basename(configured));
+    // Stage above the runner's mount, where the agent cannot see the bytes
+    // before the final grant check.
+    stagingParent = codeRunnerLayout ? dirname(trusted) : trusted;
     await verifyParent();
     await lstat(pinnedTarget).then(
       () => {
@@ -92,13 +105,6 @@ export async function downloadToWorktree(
       },
     );
     signal?.throwIfAborted();
-    const worktreeParent = dirname(root);
-    // Code runners mount the project clone, which contains .verity-sessions.
-    // Stage above that clone, or alongside the workspace for standalone sessions.
-    const stagingParent =
-      basename(worktreeParent) === '.verity-sessions'
-        ? dirname(dirname(worktreeParent))
-        : worktreeParent;
     // Downloads need no approval, so neither a looping agent nor parallel calls
     // may fill the volume other sessions and projects share. Each running
     // download claims a full-size slot, before any await, so calls started

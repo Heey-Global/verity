@@ -166,6 +166,22 @@ describe('network share downloads to a session workspace', () => {
     expect(await readdir(join(real, 'session'))).toEqual(['episode.mp3']);
   });
 
+  it('rejects a code runner workspace reached through a swapped .verity-sessions', async () => {
+    // The agent can write inside its project mount: a symlinked .verity-sessions
+    // would move both the trusted root and the staging spool to its choosing.
+    const project = join(workspace, 'project');
+    const decoy = join(project, 'decoy');
+    await mkdir(join(decoy, 'session'), { recursive: true });
+    await symlink(decoy, join(project, '.verity-sessions'));
+    const download = vi.fn();
+    await expect(
+      downloadToWorktree(join(project, '.verity-sessions', 'session'), 'episode.mp3', download),
+    ).rejects.toThrow('inside the workspace');
+    expect(download).not.toHaveBeenCalled();
+    expect(await readdir(decoy)).toEqual(['session']);
+    expect(await readdir(join(decoy, 'session'))).toEqual([]);
+  });
+
   it('removes staging spools a crashed server left behind, but not recent ones', async () => {
     const checkout = join(workspace, 'session');
     await mkdir(checkout);
