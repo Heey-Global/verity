@@ -193,7 +193,15 @@ async function runBatch(
       child = spawn(
         hardLimit ? 'prlimit' : binary,
         hardLimit
-          ? [`--fsize=${download.maxBytes}:${download.maxBytes}`, '--', binary, ...args]
+          ? [
+              `--fsize=${download.maxBytes}:${download.maxBytes}`,
+              // SIGXFSZ dumps core by default, and smbclient's memory holds the
+              // share password; no core file may carry it to disk.
+              '--core=0:0',
+              '--',
+              binary,
+              ...args,
+            ]
           : args,
         {
           env: {
