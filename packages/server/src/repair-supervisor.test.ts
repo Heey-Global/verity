@@ -162,6 +162,9 @@ describe('repair supervision', () => {
       checks: { completed: 1, total: 1, successful: 1, failed: 0, pending: 0 },
     };
     await supervisor.sweep();
+    const incidents = await ctx.store.repairs.incidents('a');
+    expect(incidents.find((i) => i.revision === 'sha1')?.state).toBe('superseded');
+    expect(incidents.find((i) => i.revision === 'sha2')?.state).toBe('resolved');
     const owned = async () => (await ctx.store.repairs.projectQA.repairSessions('a'))[0];
     expect(await owned()).toMatchObject({ session_id: session, owned: true, archived: false });
     await sql`update qa_issues set updated_at = now() - interval '3 days'`.execute(ctx.db);
@@ -178,6 +181,21 @@ describe('repair supervision', () => {
     expect(h.deps.spawn).toHaveBeenCalledTimes(1);
     expect(vi.mocked(h.deps.dispatch).mock.calls.at(-1)?.[0]).toBe(session);
     expect(await owned()).toMatchObject({ session_id: session, archived: false });
+  });
+  it("counts repair sessions from before cases kept one session as QA's own", async () => {
+    await ctx.store.repairs.configure('a', 'user', 'automatic');
+    const h = harness();
+    await h.supervisor.sweep();
+    const [session] = vi.mocked(h.deps.spawn).mock.calls[0]!.slice(1);
+    // Earlier releases started one such session per try and recorded no case for it.
+    await sql`delete from qa_case_sessions`.execute(ctx.db);
+    await sql`update sessions set name = 'QA · CI repair' where session_id = ${session}`.execute(
+      ctx.db,
+    );
+    expect((await ctx.store.repairs.projectQA.repairSessions('a'))[0]).toMatchObject({
+      session_id: session,
+      owned: true,
+    });
   });
   it('respects active project sessions and revoked grants', async () => {
     await ctx.store.repairs.configure('a', 'user', 'automatic');

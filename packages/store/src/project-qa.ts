@@ -521,6 +521,8 @@ export class ProjectQAStore {
    * Sessions QA started or sent repairs to in this project. `owned` marks the
    * repair sessions QA created for a case, as opposed to a session that owns its
    * pull request and got a repair from QA; `archived` one whose case is settled.
+   * Repair sessions from before cases kept one session carry the fixed name QA
+   * gave each of them and count as QA's own too.
    */
   async repairSessions(
     projectId: string,
@@ -531,7 +533,7 @@ export class ProjectQAStore {
         issue_id: string | null;
         owned: boolean;
         archived: boolean;
-      }>`select r.session_id, coalesce(c.issue_id, r.issue_id) as issue_id, c.session_id is not null as owned, c.archived_at is not null as archived from (select distinct on (a.session_id) a.session_id, i.issue_id from repair_attempts a join repair_incidents i on i.id = a.incident_id where i.project_id = ${projectId} and a.automation_marker is null order by a.session_id, a.started_at desc) r left join qa_case_sessions c on c.session_id = r.session_id union select c.session_id, c.issue_id, true, c.archived_at is not null from qa_case_sessions c where c.project_id = ${projectId} and not exists (select 1 from repair_attempts a join repair_incidents i on i.id = a.incident_id where a.session_id = c.session_id and i.project_id = ${projectId} and a.automation_marker is null)`.execute(
+      }>`select r.session_id, coalesce(c.issue_id, r.issue_id) as issue_id, (c.session_id is not null or exists (select 1 from sessions s where s.session_id = r.session_id and s.name = ${LEGACY_REPAIR_SESSION_NAME})) as owned, c.archived_at is not null as archived from (select distinct on (a.session_id) a.session_id, i.issue_id from repair_attempts a join repair_incidents i on i.id = a.incident_id where i.project_id = ${projectId} and a.automation_marker is null order by a.session_id, a.started_at desc) r left join qa_case_sessions c on c.session_id = r.session_id union select c.session_id, c.issue_id, true, c.archived_at is not null from qa_case_sessions c where c.project_id = ${projectId} and not exists (select 1 from repair_attempts a join repair_incidents i on i.id = a.incident_id where a.session_id = c.session_id and i.project_id = ${projectId} and a.automation_marker is null)`.execute(
         this.db,
       )
     ).rows;
@@ -555,7 +557,9 @@ export class ProjectQAStore {
     // case keeps that case, and the repair it is part of goes on either way.
     await sql`insert into qa_case_sessions (issue_id, project_id, session_id) select ${issueId}, ${projectId}, ${sessionId} where not exists (select 1 from qa_case_sessions o where o.session_id = ${sessionId} and o.issue_id <> ${issueId}) on conflict (issue_id) do update set session_id = excluded.session_id, archived_at = null`
       .execute(this.db)
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        if ((error as { code?: unknown }).code !== '23505') throw error;
+      });
   }
 
   /**
@@ -571,3 +575,6 @@ export class ProjectQAStore {
     );
   }
 }
+
+/** The name QA gave every repair session before a case kept one session of its own. */
+const LEGACY_REPAIR_SESSION_NAME = 'QA · CI repair';
