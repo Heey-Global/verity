@@ -285,6 +285,24 @@ it.each([
   expect(Object.keys(facadeImplementations(`class EventStore { ${getter} }`))).toEqual(expected);
 });
 
+it('accepts only direct transaction-aware database wiring', () => {
+  const imported = "import { egressDestinationDb } from './egress-destination-mutation.js';";
+  const getter = 'private get db() { return egressDestinationDb(this.rootDb); }';
+  const inspect = (body: string, imports = imported) =>
+    Object.keys(facadeImplementations(`${imports} class EventStore { ${body} }`));
+
+  expect(inspect(getter)).toEqual([]);
+  expect(inspect(getter, '')).toEqual(['db']);
+  expect(
+    inspect(getter, imported.replace('./egress-destination-mutation.js', './other.js')),
+  ).toEqual(['db']);
+  expect(inspect(getter.replace('egressDestinationDb(this.rootDb)', 'this.rootDb'))).toEqual([
+    'db',
+  ]);
+  expect(inspect(getter.replace('this.rootDb', 'readRootDb()'))).toEqual(['db']);
+  expect(inspect(getter.replace('private', 'private static'))).toEqual(['db']);
+});
+
 it('allows event write wiring and rejects callbacks that change forwarded arguments', () => {
   const source = `class EventStore {
     private readonly eventWriteStore = new EventWriteStore({
