@@ -257,7 +257,12 @@ if (joined.includes('/git/ref/heads/main')) {
   process.stdout.write(JSON.stringify({object:{sha:moved ? 'f'.repeat(40) : process.env.RECONCILE_HEAD}}));
 } else if (joined.includes('/pulls?state=open') && joined.includes('automation')) {
   const rows = fixture.otaProposal ? [{user:{login:fixture.otaProposal==='untrusted'?'unknown[bot]':'github-actions[bot]'},base:{ref:'main'},head:{ref:'automation/promote-mobile-ota-1.32.0',sha:process.env.RECONCILE_HEAD}}] : [];
-  process.stdout.write(JSON.stringify([rows]));
+  // Like gh, apply the caller's --jq projection to the page and print strings raw.
+  const filter = args[args.indexOf('--jq') + 1];
+  if (!args.includes('--jq')) throw new Error('proposal listing must project fields: ' + joined);
+  const result = require('node:child_process').spawnSync('jq', ['-r', filter], { input: JSON.stringify(rows), encoding: 'utf8' });
+  if (result.status !== 0) throw new Error(result.stderr);
+  process.stdout.write(result.stdout);
 } else if (joined.includes('/contents/apps/mobile/ota-promotion.json?')) {
   const candidate = {schema:1,runtime:'1.32.0',version:'1.32.2',tag:'mobile-v1.32.2',commit:fixture.otaProposal==='stale'?'a'.repeat(40):process.env.RECONCILE_HEAD,group:'a'.repeat(36)};
   process.stdout.write(JSON.stringify({content:Buffer.from(JSON.stringify(candidate)).toString('base64')}));
