@@ -5,7 +5,6 @@ import {
   mkdtemp,
   readdir,
   readlink,
-  rename,
   rm,
   stat,
   symlink,
@@ -116,22 +115,17 @@ describe('network share downloads to a session workspace', () => {
     expect(await readdir(share.root)).toEqual([]);
   });
 
-  it('publishes the pinned file without deleting a replacement staging directory', async () => {
-    const target = join(workspace, 'episode.mp3');
-    const unrelated = join(workspace, 'unrelated');
-    await mkdir(unrelated);
-    await writeFile(join(unrelated, 'keep'), 'keep');
-    let replaced: string | undefined;
+  it('keeps the staged bytes outside the mounted workspace until publication', async () => {
+    let stagedPath: string | undefined;
     await downloadToWorktree(workspace, 'episode.mp3', async (file) => {
       await writeFile(file, 'data');
-      replaced = dirname(await readlink(file));
-      await rename(replaced, join(workspace, 'moved'));
-      await rename(unrelated, replaced);
+      stagedPath = await readlink(file);
+      expect(dirname(dirname(stagedPath))).toBe(dirname(workspace));
+      expect(await readdir(workspace)).toEqual([]);
       return 4;
     });
-    expect(await hash(target)).toEqual([createHash('sha256').update('data').digest()]);
-    expect(await readdir(replaced!)).toEqual(['keep']);
-    expect(await readdir(join(workspace, 'moved'))).toEqual([]);
+    await expect(stat(stagedPath!)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await readdir(workspace)).toEqual(['episode.mp3']);
   });
 
   it('refuses destinations in movable workspace subdirectories', async () => {

@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
-import { lstat, mkdtemp, open, realpath, rmdir, unlink } from 'node:fs/promises';
+import { lstat, mkdtemp, open, realpath, rm } from 'node:fs/promises';
 import { promisify } from 'node:util';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { assertProjectTransportAuthority } from './project-transport-authority.js';
 import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
@@ -55,15 +55,11 @@ export async function downloadToWorktree(
       },
     );
     signal?.throwIfAborted();
-    const staging = await mkdtemp(join(parentFd, '.verity-download-'));
-    const stagingDirectory = await open(
-      staging,
-      constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
-    );
-    const pinnedStaging = `/proc/self/fd/${stagingDirectory.fd}`;
-    const file = join(pinnedStaging, 'payload');
+    // Stage alongside the worktree on the same filesystem, outside the
+    // runner mount. The runner must not see the bytes before the final grant check.
+    const staging = await mkdtemp(join(dirname(root), '.verity-download-'));
     try {
-      const handle = await open(file, 'wx', 0o644);
+      const handle = await open(join(staging, 'payload'), 'wx', 0o644);
       try {
         const pinnedFile = `/proc/${process.pid}/fd/${handle.fd}`;
         const size = await download(pinnedFile);
@@ -87,24 +83,10 @@ export async function downloadToWorktree(
         }
         return { path: workspacePath, size };
       } finally {
-        try {
-          const original = await handle.stat();
-          const current = await lstat(file).catch(() => undefined);
-          if (current?.dev === original.dev && current.ino === original.ino)
-            await unlink(file).catch(() => undefined);
-        } finally {
-          await handle.close();
-        }
+        await handle.close();
       }
     } finally {
-      try {
-        const opened = await stagingDirectory.stat();
-        const current = await lstat(staging).catch(() => undefined);
-        if (current?.dev === opened.dev && current.ino === opened.ino)
-          await rmdir(staging).catch(() => undefined);
-      } finally {
-        await stagingDirectory.close();
-      }
+      await rm(staging, { recursive: true, force: true }).catch(() => undefined);
     }
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
