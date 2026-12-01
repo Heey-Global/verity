@@ -10,10 +10,11 @@ import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
 
 const exec = promisify(execFile);
 const STAGING_PREFIX = '.verity-download-';
+/** Running downloads, each holding a full-size slot against the disk reserve. */
+let downloadsInFlight = 0;
 /** Space that must stay free on the data volume after a full-size download. */
 const DOWNLOAD_FREE_SPACE_RESERVE = 2_000_000_000;
 /** Longer than any download may run, so only spools of a crashed server match. */
-let downloadsInFlight = 0;
 const STALE_STAGING_MS = 6 * 60 * 60 * 1000;
 
 /** Removes spools a server crash left behind; they can hold up to 100 MB each. */
@@ -47,7 +48,7 @@ export async function downloadToWorktree(
 
   // An empty or relative worktree would resolve against the server's own
   // working directory and publish the download there.
-  if (!isAbsolute(worktree))
+  if (typeof worktree !== 'string' || !isAbsolute(worktree))
     throw new ControlPlaneSessionToolError('This session has no workspace for downloads.');
   await assertProjectTransportAuthority();
   // O_NOFOLLOW refuses a symlink substituted for the checkout itself, so it

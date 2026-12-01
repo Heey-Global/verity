@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import {
   assertProjectTransportAuthority,
   projectTransportFetch,
+  projectTransportSignal,
   withProjectTransportAuthority,
 } from './project-transport-authority.js';
 
@@ -157,3 +158,50 @@ it.each(['retire', 'timeout'])(
     expect(execute).not.toHaveBeenCalled();
   },
 );
+
+it('keeps a committed result only when cancellation arrives after the write', async () => {
+  // A download that was already published must not be reported as failed (the
+  // agent would retry into "already exists"); every other result still aborts.
+  const authority = (signal: AbortSignal) => ({
+    projectId: 'project-a',
+    userId: SANDBOX_USER,
+    projectDefault: true,
+    containerGeneration: 'current',
+    signal,
+    authorize: async () => {},
+  });
+  const committed = new AbortController();
+  await expect(
+    withProjectTransportAuthority(
+      authority(committed.signal),
+      async () => {
+        committed.abort();
+        return 'published';
+      },
+      { committedResult: true },
+    ),
+  ).resolves.toBe('published');
+
+  const uncommitted = new AbortController();
+  await expect(
+    withProjectTransportAuthority(authority(uncommitted.signal), async () => {
+      uncommitted.abort();
+      return 'published';
+    }),
+  ).rejects.toThrow();
+
+  // Cancellation before publication still stops the download: the tool checks
+  // the scoped signal itself right before linking.
+  const early = new AbortController();
+  await expect(
+    withProjectTransportAuthority(
+      authority(early.signal),
+      async () => {
+        early.abort();
+        projectTransportSignal(new AbortController().signal).throwIfAborted();
+        return 'published';
+      },
+      { committedResult: true },
+    ),
+  ).rejects.toThrow();
+});
