@@ -314,16 +314,17 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
     (jsonText) => this.putTextBlob(jsonText),
   );
 
-  private eventWriteStore: EventWriteStore | undefined;
+  private readonly eventWriteStore = new EventWriteStore({
+    currentDb: () => this.db,
+    isSessionDeleting: (id) => this.isSessionDeleting(id),
+    externalizeToolResult: (event) => this.externalizeToolResult(event),
+    enqueuePersistedMessageEvent: (id, seq, at, event) =>
+      this.enqueuePersistedMessageEvent(id, seq, at, event),
+    scheduleMessageProjection: () => this.scheduleMessageProjection(),
+  });
+
   protected get eventWrites(): EventWriteStore {
-    return (this.eventWriteStore ??= new EventWriteStore({
-      currentDb: () => this.db,
-      isSessionDeleting: (id) => this.isSessionDeleting(id),
-      externalizeToolResult: (event) => this.externalizeToolResult(event),
-      enqueuePersistedMessageEvent: (id, seq, at, event) =>
-        this.enqueuePersistedMessageEvent(id, seq, at, event),
-      scheduleMessageProjection: () => this.scheduleMessageProjection(),
-    }));
+    return this.eventWriteStore;
   }
 
   private enqueuePersistedMessageEvent(

@@ -257,6 +257,33 @@ it.each(['', 'static readonly '])(
   },
 );
 
+it('allows event write wiring and rejects callbacks that change forwarded arguments', () => {
+  const source = `class EventStore {
+    private readonly eventWriteStore = new EventWriteStore({
+      currentDb: () => this.db,
+      isSessionDeleting: (id) => this.isSessionDeleting(id),
+      externalizeToolResult: (event) => this.externalizeToolResult(event),
+      enqueuePersistedMessageEvent: (id, seq, at, event) =>
+        this.enqueuePersistedMessageEvent(id, seq, at, event),
+      scheduleMessageProjection: () => this.scheduleMessageProjection(),
+    });
+    protected get eventWrites() { return this.eventWriteStore; }
+  }`;
+  expect(facadeImplementations(source)).toEqual({});
+  expect(
+    Object.keys(
+      facadeImplementations(source.replace('(id, seq, at, event),', '(id, at, seq, event),')),
+    ),
+  ).toEqual(['eventWriteStore']);
+  expect(
+    Object.keys(
+      facadeImplementations(
+        source.replace('return this.eventWriteStore;', 'return createStore();'),
+      ),
+    ),
+  ).toEqual(['eventWrites']);
+});
+
 it('allows plan implementation to use the existing append and projection stores', () => {
   const source = (store: string, projection: string) =>
     'class EventStore { plan = new ' +

@@ -6,7 +6,13 @@ import { createTestDb } from './testing.js';
 it('schedules projection through an overridden prototype method after event persistence', async () => {
   const ctx = await createTestDb();
   try {
+    const readEventWrites = vi.fn();
     class CustomStore extends EventStore {
+      protected override get eventWrites() {
+        readEventWrites();
+        return super.eventWrites;
+      }
+
       override scheduleMessageProjection(): void {}
     }
     const store = new CustomStore(ctx.db);
@@ -15,6 +21,7 @@ it('schedules projection through an overridden prototype method after event pers
       worktree: '/wt/write',
       model: 'claude-opus-4-8',
     });
+    readEventWrites.mockClear();
     const schedule = vi.spyOn(store, 'scheduleMessageProjection');
     await store.ingestRunnerFrame('write-callback', {
       protocolVersion: RUNNER_FRAME_PROTOCOL_VERSION,
@@ -24,6 +31,7 @@ it('schedules projection through an overridden prototype method after event pers
       payloadHash: 'frame-hash',
       event: { t: 'text', delta: 'persisted' },
     });
+    expect(readEventWrites).toHaveBeenCalled();
     expect(schedule).toHaveBeenCalled();
     expect(await store.getEvents('write-callback')).toContainEqual({
       t: 'text',
