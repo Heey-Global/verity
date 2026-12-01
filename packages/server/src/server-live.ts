@@ -1,5 +1,5 @@
 import websocketPlugin, { type WebSocket } from '@fastify/websocket';
-import { LIVE_TICKET_PROTOCOL_PREFIX } from '@verity/events';
+import { LIVE_TICKET_PROTOCOL_PREFIX, type LiveResource } from '@verity/events';
 import type { FastifyInstance } from 'fastify';
 import { randomBytes } from 'node:crypto';
 import {
@@ -68,6 +68,54 @@ export function createLiveTickets(deps: Pick<ServerDeps, 'authRegistry'>) {
 }
 
 /**
+ * How the live observer reads a watched resource: the same HTTP route a device
+ * would call, with the device's credential, so the route stays the
+ * authorization boundary. The observer only compares answers, so it asks for
+ * the task list's digest and revalidates every other read with the tag of the
+ * last answer, which a conditional route (`/sessions`, `/projects`) answers
+ * with an empty 304 while nothing changed.
+ */
+export function liveResourceReader(
+  app: FastifyInstance,
+  deps: Pick<ServerDeps, 'authRegistry'>,
+  identity: { credential?: string | undefined },
+) {
+  return async (
+    target: LiveResource,
+    validator?: string,
+  ): Promise<{ statusCode: number; body: string; etag?: string | undefined }> => {
+    if (
+      deps.authRegistry?.isEnabled() === true &&
+      (!identity.credential || !deps.authRegistry.verify(identity.credential))
+    )
+      return { statusCode: 401, body: '' };
+    let url = target.path;
+    const [path, query] = url.split(/\?(.*)/su);
+    if (path === '/tasks') {
+      // The observer only compares reads; the digest spares it the list.
+      const params = new URLSearchParams(query);
+      params.set('view', 'digest');
+      url = `/tasks?${params.toString()}`;
+    }
+    const response = await app.inject({
+      method: 'GET',
+      url,
+      headers: {
+        ...(identity.credential ? { authorization: `Bearer ${identity.credential}` } : {}),
+        ...(target.ownerToken ? { 'x-meeting-owner-token': target.ownerToken } : {}),
+        ...(validator ? { 'if-none-match': validator } : {}),
+      },
+    });
+    const etag = response.headers.etag;
+    return {
+      statusCode: response.statusCode,
+      body: response.body,
+      etag: typeof etag === 'string' ? etag : undefined,
+    };
+  };
+}
+
+/**
  * The live hub that multiplexes session streams, overview hints and resource
  * watches over the app-wide WebSocket. Closed with the server.
  */
@@ -98,30 +146,7 @@ export function createServerLiveHub(
       resources.watch(
         identity.userId ?? '',
         resource,
-        async (target) => {
-          if (
-            deps.authRegistry?.isEnabled() === true &&
-            (!identity.credential || !deps.authRegistry.verify(identity.credential))
-          )
-            return { statusCode: 401, body: '' };
-          let url = target.path;
-          const [path, query] = url.split(/\?(.*)/su);
-          if (path === '/tasks') {
-            // The observer only compares reads; the digest spares it the list.
-            const params = new URLSearchParams(query);
-            params.set('view', 'digest');
-            url = `/tasks?${params.toString()}`;
-          }
-          const response = await app.inject({
-            method: 'GET',
-            url,
-            headers: {
-              ...(identity.credential ? { authorization: `Bearer ${identity.credential}` } : {}),
-              ...(target.ownerToken ? { 'x-meeting-owner-token': target.ownerToken } : {}),
-            },
-          });
-          return { statusCode: response.statusCode, body: response.body };
-        },
+        liveResourceReader(app, deps, identity),
         changed,
       ),
     bus: deps.bus,
