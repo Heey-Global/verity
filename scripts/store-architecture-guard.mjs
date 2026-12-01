@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import ts from 'typescript';
 import {
   isCurrentDatabaseWiring,
+  isStoreConstructorWiring,
   isStoreGetterWiring,
   isStoreWiring,
 } from './store-architecture-wiring.mjs';
@@ -165,6 +166,7 @@ export function facadeImplementations(
         (isStoreWiring(initializer, member) ||
           isStoreGetterWiring(expression, member) ||
           isCurrentDatabaseWiring(expression, member) ||
+          (compatibilityBase && isStoreConstructorWiring(member)) ||
           (name === 'eventWrites' &&
             ts.isGetAccessorDeclaration(member) &&
             member.modifiers?.length === 1 &&
