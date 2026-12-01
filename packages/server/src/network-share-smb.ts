@@ -206,6 +206,8 @@ async function runBatch(
         {
           env: {
             PATH: process.env.PATH,
+            // smbclient reads path names and prints listings in a UTF-8 locale.
+            LC_ALL: 'C.UTF-8',
             ...options.env,
             USER: target.username,
             PASSWD: target.password.toString('utf8'),

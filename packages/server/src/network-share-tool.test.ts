@@ -137,17 +137,49 @@ describe('network share agent tool', () => {
 
   // Normalization must reject `..` before the path is joined to the grant;
   // a resolved path would let `Briefs/../Secret` pass as inside `Briefs`.
-  it.each(['../Secret/a.md', 'a/../../x', '..\\Other\\a.md', 'a.md:stream'])(
-    'keeps %j inside the folder',
-    async (path) => {
-      const { client } = fakeClient();
-      const tool = createNetworkShareTool({ store, client });
-      const folderId = await grant('read-write');
-      await expect(tool.authorize(input({ action: 'read', folderId, path }))).rejects.toThrow(
-        ControlPlaneSessionToolError,
-      );
-    },
-  );
+  it.each([
+    '../Secret/a.md',
+    'a/../../x',
+    '..\\Other\\a.md',
+    'a.md:stream',
+    '|%EF%80%A2/../../Secret/a.md',
+    '|bad%zz',
+  ])('keeps %j inside the folder', async (path) => {
+    const { client } = fakeClient();
+    const tool = createNetworkShareTool({ store, client });
+    const folderId = await grant('read-write');
+    await expect(tool.authorize(input({ action: 'read', folderId, path }))).rejects.toThrow(
+      ControlPlaneSessionToolError,
+    );
+  });
+
+  it('round-trips an escaped listing path through a nested folder', async () => {
+    const { client, calls } = fakeClient();
+    const tool = createNetworkShareTool({ store, client });
+    const folderId = await grant('read-write');
+    const folder = 'Music\uF022';
+    const name = 'Track %20\uF025.mp3';
+    vi.mocked(client.list).mockResolvedValueOnce([{ name, kind: 'file', size: 5 }]);
+
+    const listing = await tool.invoke(input({ action: 'list', folderId, path: folder }));
+    const path = '|Music%EF%80%A2/Track %2520%EF%80%A5.mp3';
+    expect(listing).toEqual({ path: folder, entries: [{ path, name, kind: 'file', size: 5 }] });
+    await tool.invoke(input({ action: 'read', folderId, path }));
+    expect(calls.at(-1)).toMatchObject({ op: 'read', path: `Projects/Briefs/${folder}/${name}` });
+
+    const rename = input({ action: 'rename', folderId, path, kind: 'file', newName: 'Track.mp3' });
+    await tool.invoke({
+      ...rename,
+      approvedByCard: true,
+      authorizationSnapshot: (await tool.snapshot(rename))!,
+    });
+    expect(client.rename).toHaveBeenCalledWith(
+      expect.anything(),
+      'file',
+      `Projects/Briefs/${folder}/${name}`,
+      `Projects/Briefs/${folder}/Track.mp3`,
+    );
+  });
 
   it('reads files relative to the folder, as text or base64', async () => {
     const { client, calls } = fakeClient();

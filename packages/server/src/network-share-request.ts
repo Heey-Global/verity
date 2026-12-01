@@ -3,9 +3,27 @@
 import { z } from 'zod';
 
 const folderId = z.string().min(1).max(200);
-const path = z.string().max(1024);
+// The decoded path still has to fit normalizeNetworkSharePath.
+const maxSharePathLength = 1024;
+// A BMP private-use character takes nine ASCII characters when percent-encoded.
+const path = z.string().max(1 + 9 * maxSharePathLength);
+const privateUse = /[\uE000-\uF8FF]/u;
+
+export function escapedNetworkSharePath(path: string): string | undefined {
+  if (path.length > maxSharePathLength || !privateUse.test(path)) return undefined;
+  // A raw SMB path cannot start with a pipe. Escape percent signs as well
+  // so an existing filename containing e.g. "%20" keeps those exact bytes.
+  return '|' + path.replace(/[%\uE000-\uF8FF]/gu, encodeURIComponent);
+}
+
+export function decodeNetworkSharePath(path: string): string {
+  if (!path.startsWith('|')) return path;
+  const decoded = decodeURIComponent(path.slice(1));
+  if (escapedNetworkSharePath(decoded) !== path) throw new URIError('Invalid escaped share path');
+  return decoded;
+}
 /** A file inside the folder: never empty, which would name the folder itself. */
-const file = z.string().min(1).max(1024);
+const file = path.min(1);
 const kind = z.enum(['file', 'folder']);
 const content = {
   // Agent tool requests are capped at 2 MiB, so a larger content never arrives.
@@ -17,7 +35,14 @@ export const networkShareRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('folders') }).strict(),
   z.object({ action: z.literal('list'), folderId, path: path.optional() }).strict(),
   z.object({ action: z.literal('read'), folderId, path: file }).strict(),
-  z.object({ action: z.literal('download'), folderId, path: file, workspacePath: file }).strict(),
+  z
+    .object({
+      action: z.literal('download'),
+      folderId,
+      path: file,
+      workspacePath: z.string().min(1).max(1024),
+    })
+    .strict(),
   z.object({ action: z.literal('create'), folderId, path: file, ...content }).strict(),
   z
     .object({
@@ -64,7 +89,8 @@ export const NETWORK_SHARE_TOOL_DESCRIPTION =
   'Work with folders on network shares (SMB, for example a NAS) that this project was granted. ' +
   'Call folders first to get each folderId and whether it is read-only or read-write for the person you work for: access is set per person, so folders and levels can differ between turns of different people. ' +
   'Paths are relative to the granted folder, use / as separator and cannot leave it. ' +
-  'list shows the folders and files in a path; read returns a file as utf8 text when it is valid UTF-8, otherwise base64, with its version. ' +
+  'list shows the folders and files in a path. Copy an entry’s path verbatim when present; otherwise join the listing’s path and the entry’s name with /, or just use the name if the listing’s path is empty. ' +
+  'read returns a file as utf8 text when it is valid UTF-8, otherwise base64, with its version. ' +
   'download saves a file up to 100 MB to a new workspacePath filename in the workspace root and returns its path and size. Read access is sufficient. ' +
   'create writes a new file and fails if the name exists; it never replaces a file. ' +
   'update replaces a file and needs the version from the latest read as expectedVersion; it requires user approval and fails with a conflict if the file changed in the meantime, in which case read it again. ' +

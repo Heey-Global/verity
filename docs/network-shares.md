@@ -103,7 +103,11 @@ Agents in Claude and Codex sessions use these tools:
 
 - `verity_share_folders`: the folders the person a turn runs for may use, with
   their level.
-- `verity_share_list`: folders and files inside a granted folder.
+- `verity_share_list`: folders and files inside a granted folder. If a name or
+  its parent folder contains private-use Unicode characters, the entry also
+  includes an escaped `path` relative to the granted folder. Copy that value
+  verbatim into subsequent calls. Some SMB servers use these characters to
+  represent punctuation in filenames created on macOS.
 - `verity_share_read`: a file's content, as text when it is valid UTF-8 and as
   base64 otherwise, with its version.
 - `verity_share_create`: a new file. It fails if the name already exists and
