@@ -27,7 +27,7 @@ export interface ReportInput {
   resources: ProcessResources;
   server: { version: string; startedAt: Date };
   /** Records that break a product rule, counted once at startup; null until then. */
-  dataQuality: { sessionsWithoutProject: number | null };
+  dataQuality: { sessionsWithoutProject: number | null; sessionsAdoptedIntoControl: number | null };
   now: Date;
   /** `hashed` for anything that leaves the server; `raw` only for Verity Control. */
   sessionIds: 'hashed' | 'raw';

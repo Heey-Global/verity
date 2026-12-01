@@ -165,6 +165,34 @@ export class SessionMoveStore {
     });
   }
 
+  /**
+   * Gives sessions that have no project to `projectId` and returns the ids it
+   * changed. A session that gained a project meanwhile keeps it, so running
+   * this again changes nothing. Unlike {@link setSessionProject} it removes
+   * no session links (a session without a project cannot have any).
+   */
+  async adoptIntoProject(sessionIds: readonly string[], projectId: string): Promise<string[]> {
+    if (sessionIds.length === 0) return [];
+    return await this.db.transaction().execute(async (tx) => {
+      const project = await tx
+        .selectFrom('projects')
+        .select('hidden_at')
+        .forShare()
+        .where('id', '=', projectId)
+        .executeTakeFirst();
+      if (project === undefined || project.hidden_at != null)
+        throw new DeletedProjectError(projectId);
+      const rows = await tx
+        .updateTable('sessions')
+        .set({ project_id: projectId })
+        .where('session_id', 'in', [...sessionIds])
+        .where('project_id', 'is', null)
+        .returning('session_id')
+        .execute();
+      return rows.map((row) => row.session_id);
+    });
+  }
+
   async commit(
     sessionId: string,
     operationId: string,

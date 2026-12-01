@@ -8,8 +8,9 @@ import {
   requestCredential,
   wsOriginAllowed,
 } from './auth.js';
+import type { EventStore } from '@verity/store';
 import type { DomainEventBus } from './live/domain-events.js';
-import { LiveHub } from './live/live-hub.js';
+import { LiveHub, type LiveOverviewScope } from './live/live-hub.js';
 import { ResourceObserver } from './live/resource-observer.js';
 import { subscribeAgentProcessLogging } from './agent-process-logging.js';
 import { authorizePairedRoute } from './paired-route-policy.js';
@@ -116,6 +117,25 @@ export function liveResourceReader(
 }
 
 /**
+ * Whose sessions a person's live overview hints cover: the same sessions
+ * `GET /sessions` lists them. An administrator lists every session, those of
+ * the Verity Control project included, which no membership grants; hinting
+ * only their readable projects left Verity Control sessions without live
+ * updates on an administrator's devices.
+ */
+export async function liveOverviewScope(
+  store: Pick<EventStore, 'listReadableProjectIds' | 'isActiveAdministrator'>,
+  userId: string | undefined,
+): Promise<LiveOverviewScope> {
+  if (userId === undefined || (await store.isActiveAdministrator(userId))) return { all: true };
+  return {
+    all: false,
+    projectIds: new Set(await store.listReadableProjectIds(userId)),
+    unassigned: false,
+  };
+}
+
+/**
  * The live hub that multiplexes session streams, overview hints and resource
  * watches over the app-wide WebSocket. Closed with the server.
  */
@@ -167,14 +187,7 @@ export function createServerLiveHub(
         (await authorizePairedRoute(deps.eventStore, userId, 'GET', '/sessions/:id', {
           id: session.sessionId,
         })) === 'allow',
-      overviewScope: async (userId) => {
-        if (userId === undefined) return { all: true };
-        const [projectIds, administrator] = await Promise.all([
-          deps.eventStore.listReadableProjectIds(userId),
-          deps.eventStore.isActiveAdministrator(userId),
-        ]);
-        return { all: false, projectIds: new Set(projectIds), unassigned: administrator };
-      },
+      overviewScope: (userId) => liveOverviewScope(deps.eventStore, userId),
       isActiveUser: (userId) => deps.eventStore.isActiveLocalUser(userId),
     },
     logger: app.log,
