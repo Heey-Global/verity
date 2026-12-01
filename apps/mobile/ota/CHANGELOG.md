@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.97.8](https://github.com/Heey-Global/verity/compare/mobile-v1.97.7...mobile-v1.97.8) (2026-12-01)
+
+
+### Bug Fixes
+
+* **mobile:** show network share access button labels ([#3155](https://github.com/Heey-Global/verity/issues/3155)) ([78dbc01](https://github.com/Heey-Global/verity/commit/78dbc01a5b2c1df503f540f257ff94c8e8aba001))
+
 ## [1.97.7](https://github.com/Heey-Global/verity/compare/mobile-v1.97.6...mobile-v1.97.7) (2026-12-01)
 
 
