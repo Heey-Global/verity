@@ -67,11 +67,12 @@ function fakeSmbclient(): void {
       if (!fs.existsSync(target)) missing();
       else if (fs.statSync(target).isDirectory()) say('attributes:  (10)');
       else say(`attributes:  (80)\nstream: [::$DATA], ${fs.statSync(target).size} bytes`);
+      // Grow after reporting the size, in this unlimited probe process, so the
+      // following transfer meets a source larger than the probe promised.
+      for (const fault of faults) if ('growTo' in fault) fs.truncateSync(target, fault.growTo);
     } else if (command === 'put') fs.copyFileSync(args[0]!, local(args[1]!));
     else if (command === 'get') {
       const source = local(args[0]!);
-      // `faults` holds only this command's entries, so `growTo` honours `at`.
-      for (const fault of faults) if ('growTo' in fault) fs.truncateSync(source, fault.growTo);
       if (fs.existsSync(source)) fs.copyFileSync(source, args[1]!);
       else missing();
     } else if (command === 'rename') {

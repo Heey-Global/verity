@@ -72,7 +72,7 @@ describe('network share downloads to a session workspace', () => {
 
   it('does not publish an SMB file that grows during the transfer', async () => {
     await writeFile(join(share.root, 'episode.mp3'), 'episode');
-    const client = share.client([{ at: 2, growTo: 100_000_001 }]);
+    const client = share.client([{ at: 1, growTo: 100_000_001 }]);
     let stagedSize: number | undefined;
     await expect(
       downloadToWorktree(workspace, 'episode.mp3', async (file) => {
