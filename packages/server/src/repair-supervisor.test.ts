@@ -1,3 +1,4 @@
+import { sql } from 'kysely';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import {
@@ -66,6 +67,14 @@ function harness() {
     dispatch: vi.fn<RepairSupervisorDeps['dispatch']>(
       async (sessionId, prompt, dispatchId, validate) => {
         if (!(await validate())) return false;
+        // Like the conductor's dispatch when idle: a turn the test reports as ended
+        // no longer holds the session.
+        if (await deps.terminated(sessionId, dispatchId))
+          await ctx.db
+            .updateTable('running_turns')
+            .set({ settled: true })
+            .where('session_id', '=', sessionId)
+            .execute();
         return !!(await ctx.store.admitBackgroundDispatch(dispatchId, sessionId, {
           t: 'prompt',
           text: prompt,
@@ -129,6 +138,46 @@ describe('repair supervision', () => {
     await ctx.store.repairs.projectQA.decide('a', issues[0]!.id, 'another_round');
     for (let n = 0; n < 4; n++) await supervisor.sweep();
     expect(h.deps.dispatch).toHaveBeenCalledTimes(3);
+  });
+  it('repairs a case in one session named after it, across tries and later failures', async () => {
+    await ctx.store.repairs.configure('a', 'user', 'automatic');
+    const h = harness();
+    vi.mocked(h.deps.terminated).mockResolvedValue(true);
+    const supervisor = createRepairSupervisor(h.deps);
+    // Two tries on the failing head: each used to start a session of its own.
+    for (let n = 0; n < 6; n++) await supervisor.sweep();
+    expect(h.deps.dispatch).toHaveBeenCalledTimes(2);
+    expect(h.deps.spawn).toHaveBeenCalledTimes(1);
+    expect(h.deps.spawn).toHaveBeenCalledWith('a', expect.any(String), 'QA · Update');
+    const [session] = vi.mocked(h.deps.spawn).mock.calls[0]!.slice(1);
+    expect(new Set(vi.mocked(h.deps.dispatch).mock.calls.map((call) => call[0]))).toEqual(
+      new Set([session]),
+    );
+    // Green on a new head resolves the case; two days later its session is archived.
+    h.observation.statuses[0]!.status = {
+      ...h.observation.statuses[0]!.status,
+      headSha: 'sha2',
+      pipeline: 'success',
+      mergeState: 'clean',
+      checks: { completed: 1, total: 1, successful: 1, failed: 0, pending: 0 },
+    };
+    await supervisor.sweep();
+    const owned = async () => (await ctx.store.repairs.projectQA.repairSessions('a'))[0];
+    expect(await owned()).toMatchObject({ session_id: session, owned: true, archived: false });
+    await sql`update qa_issues set updated_at = now() - interval '3 days'`.execute(ctx.db);
+    await supervisor.sweep();
+    expect(await owned()).toMatchObject({ session_id: session, archived: true });
+    // The case fails again: the archived session takes the repair, nothing new starts.
+    h.observation.statuses[0]!.status = {
+      ...h.observation.statuses[0]!.status,
+      headSha: 'sha3',
+      pipeline: 'failure',
+      checks: { completed: 1, total: 1, successful: 0, failed: 1, pending: 0 },
+    };
+    await supervisor.sweep();
+    expect(h.deps.spawn).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(h.deps.dispatch).mock.calls.at(-1)?.[0]).toBe(session);
+    expect(await owned()).toMatchObject({ session_id: session, archived: false });
   });
   it('respects active project sessions and revoked grants', async () => {
     await ctx.store.repairs.configure('a', 'user', 'automatic');

@@ -77,10 +77,20 @@ interface QAActivityTable {
   detail: string | null;
 }
 
-/** Repair supervision and per-project QA (migrations 0172 ff., 0234, 0248). */
+/** The repair session of a QA case (migration 0250). */
+interface QACaseSessionsTable {
+  issue_id: string;
+  project_id: string;
+  session_id: string;
+  created_at: Generated<Date>;
+  archived_at: Date | null;
+}
+
+/** Repair supervision and per-project QA (migrations 0172 ff., 0234, 0248, 0250). */
 export interface ProjectQADatabase {
   project_roles: ProjectRolesTable;
   qa_activity: QAActivityTable;
+  qa_case_sessions: QACaseSessionsTable;
   qa_issues: QAIssuesTable;
   repair_incidents: RepairIncidentsTable;
   qa_coordinator: QACoordinatorTable;

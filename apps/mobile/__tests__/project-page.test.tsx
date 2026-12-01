@@ -297,6 +297,30 @@ describe('project page', () => {
     expect(screen.getByRole('tab', { name: 'Now · 1' })).toBeTruthy();
   });
 
+  it('lists a QA case session only while it waits for the user', async () => {
+    const client = clientWith([]);
+    const props = { client, onOpenSession: jest.fn(), onChanged: jest.fn() };
+    const repair = session('QA · Update glob', { status: 'running' });
+    const hidden = new Set([repair.sessionId]);
+    // QA starting a session per failing check flooded Now and All with sessions the
+    // user never started; their case on the QA page is where they belong.
+    const view = render(
+      <ProjectWork {...props} sessions={[repair, running]} hiddenSessions={hidden} />,
+    );
+    await act(async () => undefined);
+    expect(within(screen.getByTestId('work-active')).getByText('login')).toBeTruthy();
+    expect(screen.queryByText('QA · Update glob')).toBeNull();
+    fireEvent.press(screen.getByRole('tab', { name: 'All' }));
+    expect(screen.queryByText('QA · Update glob')).toBeNull();
+    expect(screen.queryByRole('tab', { name: /From QA/ })).toBeNull();
+    fireEvent.press(screen.getByRole('tab', { name: /^Now/ }));
+    const asking = { ...question, sessionId: repair.sessionId, name: 'QA · Update glob' };
+    view.rerender(<ProjectWork {...props} sessions={[asking, running]} hiddenSessions={hidden} />);
+    expect(
+      within(screen.getByTestId('work-needs-you')).getByText('Which validation library?'),
+    ).toBeTruthy();
+  });
+
   it('keeps a read answer in Now until explicit refresh', async () => {
     const unread = session('read-me', { eventCount: 5, lastSeenEventCount: 3 });
     const client = clientWith([unread]);

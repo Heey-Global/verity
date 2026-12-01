@@ -133,6 +133,10 @@ export function ProjectQAIssueView({
               qa.setState(await client.projectQA.decide(projectId, issue.id, decision));
             }}
             onOpenSession={onOpenSession}
+            archived={
+              qa.state.repairSessions.find((row) => row.session_id === issue.sessionId)
+                ?.archived === true
+            }
           />
         </ScrollView>
       )}

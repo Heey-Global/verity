@@ -102,7 +102,7 @@ const state = (issues: QAIssue[]): ProjectQAState => ({
       detail: null,
     },
   ],
-  repairSessions: [{ session_id: 'repair', issue_id: 'issue-88' }],
+  repairSessions: [{ session_id: 'repair', issue_id: 'issue-88', owned: true, archived: false }],
 });
 
 describe('QA row', () => {
@@ -183,12 +183,12 @@ describe('QA row', () => {
     expect(screen.queryByRole('button', { name: 'Turn on' })).toBeNull();
   });
 
-  it('filters the sessions QA worked in', () => {
-    const session = { sessionId: 'repair', favorite: false } as never;
-    const other = { sessionId: 'other', favorite: false } as never;
+  it('keeps the sessions QA works its cases in out of All and favorites', () => {
+    const session = { sessionId: 'repair', favorite: true } as never;
+    const other = { sessionId: 'other', favorite: true } as never;
     const qa = new Set(['repair']);
-    expect(workFilter(session, 'qa', qa)).toBe(true);
-    expect(workFilter(other, 'qa', qa)).toBe(false);
+    expect(workFilter(session, 'all', qa)).toBe(false);
+    expect(workFilter(session, 'favorites', qa)).toBe(false);
     expect(workFilter(other, 'all', qa)).toBe(true);
   });
 });

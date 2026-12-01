@@ -517,17 +517,57 @@ export class ProjectQAStore {
     );
   }
 
-  /** Sessions QA started or sent repairs to in this project, newest first. */
+  /**
+   * Sessions QA started or sent repairs to in this project. `owned` marks the
+   * repair sessions QA created for a case, as opposed to a session that owns its
+   * pull request and got a repair from QA; `archived` one whose case is settled.
+   */
   async repairSessions(
     projectId: string,
-  ): Promise<{ session_id: string; issue_id: string | null }[]> {
+  ): Promise<{ session_id: string; issue_id: string | null; owned: boolean; archived: boolean }[]> {
     return (
       await sql<{
         session_id: string;
         issue_id: string | null;
-      }>`select distinct on (a.session_id) a.session_id, i.issue_id from repair_attempts a join repair_incidents i on i.id = a.incident_id where i.project_id = ${projectId} and a.automation_marker is null order by a.session_id, a.started_at desc`.execute(
+        owned: boolean;
+        archived: boolean;
+      }>`select r.session_id, coalesce(c.issue_id, r.issue_id) as issue_id, c.session_id is not null as owned, c.archived_at is not null as archived from (select distinct on (a.session_id) a.session_id, i.issue_id from repair_attempts a join repair_incidents i on i.id = a.incident_id where i.project_id = ${projectId} and a.automation_marker is null order by a.session_id, a.started_at desc) r left join qa_case_sessions c on c.session_id = r.session_id union select c.session_id, c.issue_id, true, c.archived_at is not null from qa_case_sessions c where c.project_id = ${projectId} and not exists (select 1 from repair_attempts a join repair_incidents i on i.id = a.incident_id where a.session_id = c.session_id and i.project_id = ${projectId} and a.automation_marker is null)`.execute(
         this.db,
       )
     ).rows;
+  }
+
+  /** The session a case is repaired in, if QA created one for it. */
+  async caseSession(issueId: string): Promise<string | undefined> {
+    return (
+      await sql<{
+        session_id: string;
+      }>`select session_id from qa_case_sessions where issue_id = ${issueId}`.execute(this.db)
+    ).rows[0]?.session_id;
+  }
+
+  /**
+   * Makes `sessionId` the repair session of the case, taking it out of the
+   * archive when the case failed again. A session belongs to one case only.
+   */
+  async bindCaseSession(projectId: string, issueId: string, sessionId: string): Promise<void> {
+    // Bookkeeping for the list and the archive: a session already bound to another
+    // case keeps that case, and the repair it is part of goes on either way.
+    await sql`insert into qa_case_sessions (issue_id, project_id, session_id) select ${issueId}, ${projectId}, ${sessionId} where not exists (select 1 from qa_case_sessions o where o.session_id = ${sessionId} and o.issue_id <> ${issueId}) on conflict (issue_id) do update set session_id = excluded.session_id, archived_at = null`
+      .execute(this.db)
+      .catch(() => undefined);
+  }
+
+  /**
+   * Archives the repair sessions of cases resolved for two days, and takes the
+   * session of a case that is open again back out of the archive.
+   */
+  async archiveCaseSessions(projectId: string): Promise<void> {
+    await sql`update qa_case_sessions c set archived_at = now() from qa_issues q where c.project_id = ${projectId} and c.archived_at is null and q.id = c.issue_id and q.state = 'resolved' and q.updated_at < now() - interval '2 days'`.execute(
+      this.db,
+    );
+    await sql`update qa_case_sessions c set archived_at = null from qa_issues q where c.project_id = ${projectId} and c.archived_at is not null and q.id = c.issue_id and q.state <> 'resolved'`.execute(
+      this.db,
+    );
   }
 }
