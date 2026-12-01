@@ -1,0 +1,129 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
+
+import type { ContainerSpec } from './docker.js';
+import { createGhTokenCapabilityRegistry } from './github-token-broker.js';
+import {
+  projectSandboxSeccompProfileJson,
+  SANDBOX_SECCOMP_PROFILE_ID,
+  SANDBOX_SECCOMP_PROFILE_LABEL,
+} from './project-sandbox-seccomp.js';
+import { createProvisioner, fakeDocker, fakeGit } from './provisioner.test-helper.js';
+import { projectNetworkName } from './sandbox-identity.js';
+
+let ctx: TestDb;
+
+beforeAll(async () => {
+  ctx = await createTestDb();
+});
+
+afterAll(async () => {
+  await ctx.close();
+});
+
+beforeEach(async () => {
+  await truncateAll(ctx.db);
+});
+
+async function provisionedSpec(
+  sandboxRuntime: 'runsc-project' | undefined,
+): Promise<ContainerSpec> {
+  const root = mkdtempSync(join(tmpdir(), 'verity-seccomp-clone-'));
+  const secretRoot = mkdtempSync(join(tmpdir(), 'verity-seccomp-secret-'));
+  try {
+    const id = randomUUID();
+    await ctx.store.upsertProject({
+      id,
+      owner: 'example-org',
+      repo: 'example-repo',
+      containerName: 'dev-example-org-example-repo',
+      state: 'absent',
+    });
+    const { runner: git } = fakeGit([{ match: /\bclone\b/ }, { match: /remote set-url/ }]);
+    const { client: docker, calls } = fakeDocker({
+      // The relay, as Docker reports it on the project network.
+      inspectContainer: vi.fn(async (name: string) => ({
+        id: name,
+        running: true,
+        networks: { [projectNetworkName(id)]: { ipAddress: '172.30.0.2' } },
+      })),
+    });
+    const capabilities = createGhTokenCapabilityRegistry(ctx.db);
+    const provisioner = createProvisioner({
+      store: ctx.store,
+      db: ctx.db,
+      docker,
+      defaultImageRef: 'default',
+      hostCloneRoot: root,
+      gitSecretRoot: secretRoot,
+      dataVolumeRoot: root,
+      ghTokenCapabilities: capabilities,
+      ...(sandboxRuntime !== undefined
+        ? { sandboxRuntime, verifySandboxRuntime: async () => {} }
+        : {}),
+      projectRelay: {
+        async start(binding) {
+          return {
+            identity: {
+              projectId: binding.projectId,
+              userId: binding.userId,
+              projectDefault: binding.projectDefault,
+              containerGeneration: binding.containerGeneration,
+            },
+            signingCapability: 'test-signing-capability',
+            githubCapability: await capabilities.issue({
+              projectId: binding.projectId,
+              userId: binding.userId,
+              forgeConnectionId: null,
+              owner: 'example-org',
+              repo: 'example-repo',
+              containerGeneration: binding.containerGeneration,
+            }),
+          };
+        },
+        async stop() {},
+        brokerUrl: () => 'http://relay:8080',
+        claudeGatewayUrl: () => 'https://relay:8443',
+      },
+      projectTokenMint: async () => 'server-side-token',
+      git,
+      isDirectory: () => false,
+    });
+    await provisioner.provision(id);
+    const spec = calls
+      .filter((call) => call.method === 'createContainer')
+      .map((call) => call.payload as ContainerSpec)
+      .at(-1);
+    expect(spec).toBeDefined();
+    return spec!;
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(secretRoot, { recursive: true, force: true });
+  }
+}
+
+describe('project Sandbox seccomp profile', () => {
+  // Without it, runsc (release-20261123.1 and later) enforces Docker's default inside
+  // the Sandbox and no agent can start: the script sandbox helper's unshare is refused.
+  it('creates a gVisor Sandbox with the Verity profile and records which one', async () => {
+    const spec = await provisionedSpec('runsc-project');
+    expect(spec.runtime).toBe('runsc-project');
+    expect(spec.securityOpt).toEqual([
+      'no-new-privileges=true',
+      `seccomp=${projectSandboxSeccompProfileJson()}`,
+    ]);
+    expect(spec.labels?.[SANDBOX_SECCOMP_PROFILE_LABEL]).toBe(SANDBOX_SECCOMP_PROFILE_ID);
+  });
+
+  it('leaves a runc Sandbox on Docker’s default profile', async () => {
+    const spec = await provisionedSpec(undefined);
+    expect(spec.runtime).toBeUndefined();
+    expect(spec.securityOpt).toEqual(['no-new-privileges=true']);
+    expect(spec.labels).not.toHaveProperty(SANDBOX_SECCOMP_PROFILE_LABEL);
+  });
+});

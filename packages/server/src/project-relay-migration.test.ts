@@ -13,6 +13,7 @@ import {
   envDriftIsSoleReason,
   type ProjectContainerClass,
 } from './project-relay-migration.js';
+import { SANDBOX_SECCOMP_PROFILE_LABEL } from './project-sandbox-seccomp.js';
 
 const PROJECT_ID = 'heey-global-verity';
 const PROJECT_NETWORK = 'verity-proj-heey-global-verity';
@@ -180,6 +181,50 @@ describe('classifyProjectContainer', () => {
     expect(classify({ networks: { [PROJECT_NETWORK]: {} } }, false)).toBe('foreign');
     expect(classify({ labels: { [PROJECT_ID_LABEL]: PROJECT_ID } }, false)).toBe('legacy');
     expect(classify(null, false)).toBe('absent');
+  });
+
+  describe('seccomp profile', () => {
+    const classifyGvisor = (labels: Record<string, string>, runtime = 'runsc-project') =>
+      classifyProjectContainer({
+        inspect: inspect({
+          ...MIGRATED_SANDBOX,
+          runtime,
+          labels: { ...MIGRATED_SANDBOX.labels, ...labels },
+        }),
+        projectId: PROJECT_ID,
+        projectNetwork: PROJECT_NETWORK,
+        seccompProfileId: 'profile-2',
+      });
+
+    // A gVisor Sandbox created before the profile cannot start an agent, and only a
+    // recreate changes a container's profile. Reported `migrated`, it would stay broken.
+    it('reports legacy for a gVisor sandbox created without the current profile', () => {
+      expect(classifyGvisor({})).toBe('legacy');
+      expect(classifyGvisor({ [SANDBOX_SECCOMP_PROFILE_LABEL]: 'profile-1' })).toBe('legacy');
+    });
+
+    it('keeps a gVisor sandbox carrying the current profile migrated', () => {
+      expect(classifyGvisor({ [SANDBOX_SECCOMP_PROFILE_LABEL]: 'profile-2' })).toBe('migrated');
+    });
+
+    it('leaves runc sandboxes, which keep Docker’s default, out of it', () => {
+      expect(classifyGvisor({}, 'runc')).toBe('migrated');
+    });
+
+    it('does not make profile drift look like env drift', () => {
+      expect(
+        envDriftIsSoleReason({
+          inspect: inspect({
+            ...MIGRATED_SANDBOX,
+            runtime: 'runsc-project',
+            env: [...CLAUDE_ERA_ENV],
+          }),
+          projectId: PROJECT_ID,
+          projectNetwork: PROJECT_NETWORK,
+          seccompProfileId: 'profile-2',
+        }),
+      ).toBe(false);
+    });
   });
 
   it('reports legacy when a migrated sandbox predates env it now needs', () => {

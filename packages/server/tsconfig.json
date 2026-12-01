@@ -3,7 +3,8 @@
   "compilerOptions": {
     "rootDir": "src",
     "outDir": "dist",
-    "types": ["node"]
+    "types": ["node"],
+    "resolveJsonModule": true
   },
   "references": [
     {
@@ -25,5 +26,5 @@
       "path": "../project-relay"
     }
   ],
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts", "src/seccomp/*.json"]
 }

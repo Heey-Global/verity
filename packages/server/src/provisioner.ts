@@ -235,6 +235,7 @@ import type { GitHubInstallationTokenMint, GitHubProjectTokenMint } from './gith
 import type { ProjectRelayActivation, ProjectRelayBinding } from './project-relay-lifecycle.js';
 import { selectedOpenCodeModels } from './opencode-model-selection.js';
 import { PROJECT_RUNSC_RUNTIME } from './gvisor-runtime-config.js';
+import { SANDBOX_SECCOMP_PROFILE_ID, sandboxSeccompFor } from './project-sandbox-seccomp.js';
 import { requestRunnerSupervisor } from '@verity/session';
 import {
   relayHostEntries,
@@ -3975,6 +3976,7 @@ export class ProvisionerImpl implements Provisioner {
         containerGenerationOf(inspect),
       ),
       considerEnvDrift: this.opts.recreateEnvDriftedSandboxes !== false,
+      seccompProfileId: SANDBOX_SECCOMP_PROFILE_ID,
     };
     const classification = classifyProjectContainer(input);
     if (classification === 'orphaned') this.disconnectedSandboxes.add(project.id);
@@ -7033,6 +7035,8 @@ export class ProvisionerImpl implements Provisioner {
         ...(signingBrokerTokenDigest !== undefined
           ? { [SIGNING_BROKER_TOKEN_HASH_LABEL]: signingBrokerTokenDigest }
           : {}),
+        // Which seccomp profile it carries, so the reconciler can recreate a stale one.
+        ...sandboxSeccompFor(sandboxRuntime).labels,
       },
       env: [
         `CLAUDE_CONFIG_DIR=${claudeConfigDir}`,
@@ -7049,23 +7053,13 @@ export class ProvisionerImpl implements Provisioner {
           : []),
         ...(devcontainerOwnsNodeModules ? [`${NODE_MODULES_INSTALL_ENV}=0`] : []),
         // Claude Code: ask it to skip its own bubblewrap bash sandbox since THIS
-        // container already is the sandbox. NOTE: in practice this hint is not
-        // honored reliably — wherever `bwrap` is on PATH, Claude spawns it before
-        // every command anyway. It is kept as a harmless best effort (honored by
-        // some versions), never as the mechanism; the seccomp + AppArmor
-        // relaxation on securityOpt below is what actually makes bwrap survive.
-        //
-        // The baked verity-sandbox image deliberately ships NO bubblewrap —
-        // features/verity-sandbox-toolkit/install.sh installs none — so on the
-        // default image nothing spawns it at all. Do not "fix" a bwrap warning by
-        // adding the package: that would switch ON an inner sandbox that is
-        // redundant with this container and is documented in
-        // to break sessions — it either fails the unprivileged user-namespace
-        // clone or loses the injected
-        // /etc/resolv.conf, taking DNS with it. Only a project whose own
-        // devcontainer installs bubblewrap gets the inner sandbox, and it is the
-        // securityOpt relaxation below that keeps the first of those two from
-        // happening there.
+        // container already is the sandbox. The hint is not honored reliably —
+        // wherever `bwrap` is on PATH, Claude spawns it anyway — so it is a best
+        // effort, never the mechanism. The baked verity-sandbox image ships NO
+        // bubblewrap (features/verity-sandbox-toolkit/install.sh installs none); do
+        // not "fix" a bwrap warning by adding it. The Sandbox's seccomp profile
+        // refuses the namespace clone bwrap starts with, and an inner sandbox loses
+        // the injected /etc/resolv.conf, taking DNS with it.
         //
         // Codex needs no env hint: codex-acp starts turns with
         // sandbox 'danger-full-access', so Codex never spawns
@@ -7139,12 +7133,14 @@ export class ProvisionerImpl implements Provisioner {
         : this.opts.sandboxCapAdd?.length
           ? { capAdd: this.opts.sandboxCapAdd }
           : {}),
-      // Keep Docker's default seccomp and AppArmor confinement. The managed image
-      // does not ship bubblewrap, and weakening both host-kernel boundaries for a
-      // devcontainer that happens to install it is the wrong default for adversarial
-      // agent workloads. Such a devcontainer must be adapted to the outer sandbox.
-      securityOpt:
-        this.opts.sandboxAllowPrivilegeEscalation === true ? [] : ['no-new-privileges=true'],
+      // Keep Docker's default AppArmor confinement and, under runc, its default
+      // seccomp profile: weakening host-kernel boundaries is the wrong default for
+      // adversarial agent workloads. Under gVisor the profile adds exactly the
+      // namespace calls verity-script-sandbox needs (project-sandbox-seccomp.ts).
+      securityOpt: [
+        ...(this.opts.sandboxAllowPrivilegeEscalation === true ? [] : ['no-new-privileges=true']),
+        ...sandboxSeccompFor(sandboxRuntime).securityOpt,
+      ],
       pidsLimit: this.opts.sandboxPidsLimit ?? DEFAULT_SANDBOX_PIDS_LIMIT,
       memoryBytes: sandboxMemoryBytes,
       memoryReservationBytes,
