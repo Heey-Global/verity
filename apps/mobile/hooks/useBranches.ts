@@ -633,7 +633,8 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
     pullRequests:
       shownPr !== null &&
       (shownRows === undefined ||
-        (shownPr.phase === 'open' && !shownRows?.some((row) => row.repository.isDefault)))
+        (shownPr.phase === 'open' &&
+          !shownRows?.some((row) => row.repository.isDefault && row.number === shownPr.number)))
         ? [shownPr, ...(shownRows ?? [])]
         : (shownRows ?? []),
     owner,

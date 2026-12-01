@@ -357,15 +357,46 @@ describe('useBranches live updates', () => {
     await advance(0);
   });
 
-  it('shows the open primary PR when the repository list omits it', async () => {
-    const snapshot = { ...branches(), pullRequests: [] };
-    const client = {
-      getBranches: jest.fn().mockResolvedValue(snapshot),
-    } as unknown as VerityClient;
-    const { result } = renderHook(() => useBranches(client, 's'));
-    await advance(0);
-    expect(result.current.pullRequests).toEqual([snapshot.pullRequest]);
-  });
+  it.each([false, true])(
+    'shows an omitted open primary PR (with other rows: %s)',
+    async (otherRows) => {
+      const snapshot = branches();
+      const primary = snapshot.pullRequest!;
+      const rows = otherRows
+        ? [
+            {
+              ...primary,
+              number: 41,
+              url: 'https://github.com/example/repo/pull/41',
+              repository: {
+                id: 'main',
+                name: 'repo',
+                owner: 'example',
+                repo: 'repo',
+                isDefault: true,
+              },
+            },
+            {
+              ...primary,
+              url: 'https://github.com/example/api/pull/42',
+              repository: {
+                id: 'api',
+                name: 'api',
+                owner: 'example',
+                repo: 'api',
+                isDefault: false,
+              },
+            },
+          ]
+        : [];
+      const client = {
+        getBranches: jest.fn().mockResolvedValue({ ...snapshot, pullRequests: rows }),
+      } as unknown as VerityClient;
+      const { result } = renderHook(() => useBranches(client, 's'));
+      await advance(0);
+      expect(result.current.pullRequests).toEqual([primary, ...rows]);
+    },
+  );
 
   it('updates cached merge state immediately while revalidation is pending', async () => {
     const slow = deferred<BranchList>();
