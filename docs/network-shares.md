@@ -196,7 +196,7 @@ write; file contents and credentials are never logged.
 ## Server installation
 
 Agents with a read grant can use the network share tool's `download` action
-to save a file of up to 100 MB using a new filename in the session workspace
+to save a file of up to 100 MB, transferred within four minutes, using a new filename in the session workspace
 root. The tool returns the relative filename and byte count. It does not show
 an additional approval prompt.
 

@@ -114,4 +114,12 @@ describe('network share download publication', () => {
     release();
     await expect(first).resolves.toEqual({ path: 'one.mp3', size: 4 });
   });
+
+  it('finishes a download before the MCP proxy abandons the tool call', async () => {
+    // A transfer outliving the proxy is reported to the agent as failed while
+    // the file still lands; its retry then hits "already exists".
+    const { DEFAULT_TIMEOUT_MS, DOWNLOAD_TIMEOUT_MS } = await import('./network-share-smb.js');
+    const { INTERNAL_MCP_TIMEOUT_MS } = await import('./self-update/managed-gateway.js');
+    expect(DEFAULT_TIMEOUT_MS + DOWNLOAD_TIMEOUT_MS).toBeLessThan(INTERNAL_MCP_TIMEOUT_MS);
+  });
 });

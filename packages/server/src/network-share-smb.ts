@@ -11,9 +11,12 @@ import type { Readable, Writable } from 'node:stream';
 
 export const NETWORK_SHARE_MAX_FILE_BYTES = 10_000_000;
 export const NETWORK_SHARE_MAX_DOWNLOAD_BYTES = 100_000_000;
-const DEFAULT_TIMEOUT_MS = 30_000;
-// 100 MB at roughly 200 kB/s, so slow VPN links to a NAS still complete.
-const DOWNLOAD_TIMEOUT_MS = 600_000;
+export const DEFAULT_TIMEOUT_MS = 30_000;
+// The agent's tool call travels through the internal MCP proxy, which gives up
+// after INTERNAL_MCP_TIMEOUT_MS. The size probe and the transfer together must
+// finish first, or the agent sees a failure for a file that still arrives.
+// 4 minutes carry 100 MB at about 420 kB/s.
+export const DOWNLOAD_TIMEOUT_MS = 240_000;
 const STATUS = /\b(NT_STATUS_[A-Z0-9_]+)\b/;
 
 export interface SmbTarget {

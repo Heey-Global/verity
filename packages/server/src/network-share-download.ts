@@ -40,7 +40,7 @@ export async function downloadToWorktree(
     workspacePath.includes('/') ||
     workspacePath.includes('\\') ||
     workspacePath.includes('\0') ||
-    ['', '.', '..', '.git'].includes(workspacePath.toLowerCase())
+    ['', '.', '..', '.git', '.verity-sessions'].includes(workspacePath.toLowerCase())
   )
     throw new ControlPlaneSessionToolError(
       'workspacePath must be a filename in the workspace root.',
