@@ -57,6 +57,7 @@ import { cleanupTurnImageAttachments, materializeFileAttachments } from './file-
 import { buildHandoffPromptWithStoredResults } from './handoff.js';
 import { isNoSessionInitFailure } from './ingest.js';
 import { withMeetingContext } from './meeting-context.js';
+import { queryWithBackend } from './conductor-query.js';
 import { ConductorAutoTitle } from './conductor-auto-title.js';
 import { buildVisibleMediaRepairEvent } from './visible-media-repair.js';
 import { brokeredGrantTarget, brokeredGrantToolName } from './brokered-grants.js';
@@ -1850,74 +1851,18 @@ export class Conductor {
     });
   }
 
-  /** Run a meta-query through a backend's native one-shot support when available,
-   * otherwise through a transient supervised turn. The latter restores ACP-only
-   * Claude auto-title/refinement without spawning `claude -p` in the Server. */
-  private async queryWithBackend(
+  private queryWithBackend(
     backend: Backend,
-    input: {
-      prompt: string;
-      cwd: string;
-      model?: string | undefined;
-      signal?: AbortSignal | undefined;
-      toolless?: boolean | undefined;
-      attachments?: readonly AttachmentUpload[] | undefined;
-    },
-    context: { sessionId: string | null; projectId: string | null; worktree: string },
+    input: Parameters<typeof queryWithBackend>[3],
+    context: Parameters<typeof queryWithBackend>[4],
   ): Promise<string | undefined> {
-    const attachments = input.attachments ?? [];
-    // Native one-shots take a prompt string only; answering an image request
-    // without the image would return a confident, invented transcript.
-    if (backend.query !== undefined && attachments.length === 0 && input.toolless !== true) {
-      const direct = await backend.query({
-        prompt: input.prompt,
-        cwd: input.cwd,
-        ...(input.model !== undefined ? { model: input.model } : {}),
-        ...(input.signal !== undefined ? { signal: input.signal } : {}),
-        ...(this.deps.spawner !== undefined ? { spawner: this.deps.spawner } : {}),
-        ...(this.deps.command !== undefined ? { command: this.deps.command } : {}),
-        ...(this.deps.env !== undefined ? { env: this.deps.env } : {}),
-      });
-      if (direct !== undefined) return direct;
-    }
-    if (backend.runnerSupervisorBackend === undefined || this.deps.runner === undefined) {
-      return undefined;
-    }
-    const chunks: string[] = [];
-    const turnId = randomUUID();
-    try {
-      const runner = await this.runnerFor(backend, {
-        ...context,
-        ephemeralEventSink: (event) => {
-          if (event.t === 'text' && event.parentToolId === undefined) chunks.push(event.delta);
-        },
-      });
-      const turn = runner.startTurn(
-        {
-          store: this.deps.store,
-          worktree: input.cwd,
-          cwd: input.cwd,
-          prompt: input.prompt,
-          turnId,
-          startCommandId: randomUUID(),
-          storeSessionId: `query-${turnId}`,
-          permissionMode: 'dontAsk',
-          // Untrusted content must not gain project tools through a meta-query.
-          ...(attachments.length > 0 || input.toolless === true
-            ? { attachments, toolless: true }
-            : {}),
-          ...(input.model !== undefined ? { model: input.model } : {}),
-          ...(input.signal !== undefined ? { signal: input.signal } : {}),
-        },
-        {},
-      );
-      const result = await turn.result;
-      if (result.exitCode !== 0 || result.aborted) return undefined;
-    } catch {
-      return undefined;
-    }
-    const text = chunks.join('').trim();
-    return text.length === 0 ? undefined : text;
+    return queryWithBackend(
+      this.deps,
+      (selected, runnerContext) => this.runnerFor(selected, runnerContext),
+      backend,
+      input,
+      context,
+    );
   }
 
   /**
