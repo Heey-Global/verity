@@ -50,14 +50,16 @@ async function audit() {
     monitor,
     resources: { invalidate: (path: string) => invalidated.push(path) },
   } as unknown as Pick<ServerContext, 'deps' | 'monitor' | 'resources'>);
-  await app.ready();
-  await vi.waitFor(() =>
-    expect(monitor.report('hashed').dataQuality.sessionsWithoutProject).not.toBeNull(),
-  );
-  const report = monitor.report('hashed').dataQuality;
-  monitor.close();
-  await app.close();
-  return { report, invalidated };
+  try {
+    await app.ready();
+    await vi.waitFor(() =>
+      expect(monitor.report('hashed').dataQuality.sessionsWithoutProject).not.toBeNull(),
+    );
+    return { report: monitor.report('hashed').dataQuality, invalidated };
+  } finally {
+    monitor.close();
+    await app.close();
+  }
 }
 
 const projectOf = async (id: string) => (await ctx.store.getSession(id))?.projectId;

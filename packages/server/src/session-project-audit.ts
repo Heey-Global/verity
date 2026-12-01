@@ -30,11 +30,14 @@ export function installSessionProjectAudit(
         (await veritySettingsStore(eventStore).getVeritySettingsRaw())?.advancedModeEnabled ===
         true;
       if (advanced) {
-        const control = await ensureControlPlaneProject(eventStore);
-        const adopted = await eventStore.sessionMoves.adoptIntoProject(
-          projectless.map((session) => session.sessionId),
-          control.id,
-        );
+        // Only touches the project when there is something to move.
+        const adopted =
+          projectless.length === 0
+            ? []
+            : await eventStore.sessionMoves.adoptIntoProject(
+                projectless.map((session) => session.sessionId),
+                (await ensureControlPlaneProject(eventStore)).id,
+              );
         ctx.monitor.noteSessionsAdoptedIntoControl(adopted.length);
         if (adopted.length > 0) {
           app.log.info(
