@@ -1,5 +1,156 @@
 import ts from 'typescript';
 
+/** @param {ts.Node} member */
+export function isStoreConstructorWiring(member) {
+  if (
+    !ts.isConstructorDeclaration(member) ||
+    member.modifiers?.length ||
+    member.parameters.length !== 2 ||
+    !member.body
+  ) {
+    return false;
+  }
+
+  const [rootDb, cipher] = member.parameters;
+  if (!isPrivateReadonlyParameter(rootDb, 'rootDb') || rootDb.initializer) return false;
+  if (!isPrivateReadonlyParameter(cipher, 'cipher')) return false;
+  const fallback = cipher.initializer;
+  if (
+    !fallback ||
+    !ts.isCallExpression(fallback) ||
+    !ts.isIdentifier(fallback.expression) ||
+    fallback.expression.text !== 'createPassthroughCipher' ||
+    ts.isOptionalChain(fallback) ||
+    fallback.arguments.length !== 0 ||
+    fallback.typeArguments?.length
+  ) {
+    return false;
+  }
+
+  /** @type {Map<string, string>} */
+  const fields = new Map();
+  for (const field of member.parent.members) {
+    if (
+      ts.isPropertyDeclaration(field) &&
+      ts.isIdentifier(field.name) &&
+      !field.initializer &&
+      !field.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword) &&
+      field.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ReadonlyKeyword) &&
+      field.type &&
+      ts.isTypeReferenceNode(field.type) &&
+      ts.isIdentifier(field.type.typeName) &&
+      field.type.typeName.text.endsWith('Store')
+    ) {
+      fields.set(field.name.text, field.type.typeName.text);
+    }
+  }
+
+  const [base, ...assignments] = member.body.statements;
+  return (
+    base &&
+    ts.isExpressionStatement(base) &&
+    ts.isCallExpression(base.expression) &&
+    base.expression.expression.kind === ts.SyntaxKind.SuperKeyword &&
+    base.expression.arguments.length === 0 &&
+    !base.expression.typeArguments?.length &&
+    assignments.every((statement) => isConstructorStoreAssignment(statement, fields)) &&
+    fields.size === 0
+  );
+}
+
+/** @param {ts.ParameterDeclaration} parameter @param {string} name */
+function isPrivateReadonlyParameter(parameter, name) {
+  return (
+    ts.isIdentifier(parameter.name) &&
+    parameter.name.text === name &&
+    !parameter.dotDotDotToken &&
+    !parameter.questionToken &&
+    parameter.modifiers?.length === 2 &&
+    parameter.modifiers[0].kind === ts.SyntaxKind.PrivateKeyword &&
+    parameter.modifiers[1].kind === ts.SyntaxKind.ReadonlyKeyword
+  );
+}
+
+/** @param {ts.Statement} statement @param {Map<string, string>} fields */
+function isConstructorStoreAssignment(statement, fields) {
+  if (!ts.isExpressionStatement(statement) || !ts.isBinaryExpression(statement.expression)) {
+    return false;
+  }
+  const { left, operatorToken, right } = statement.expression;
+  if (
+    operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+    !ts.isPropertyAccessExpression(left) ||
+    left.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+    !ts.isNewExpression(right) ||
+    !ts.isIdentifier(right.expression) ||
+    !right.expression.text.endsWith('Store') ||
+    right.typeArguments?.length ||
+    !right.arguments?.length
+  ) {
+    return false;
+  }
+
+  const [database, cipher, callback, legacyToken] = right.arguments;
+  const store = right.expression.text;
+  if (fields.get(left.name.text) !== store) return false;
+  fields.delete(left.name.text);
+  const currentDb =
+    ts.isArrowFunction(database) &&
+    !database.modifiers?.length &&
+    database.parameters.length === 0 &&
+    isThisProperty(database.body, 'db');
+  const useCurrentDb = store === 'ClaudeEgressIdentityStore' || store === 'VeritySettingsStore';
+  if (useCurrentDb ? !currentDb : !ts.isIdentifier(database) || database.text !== 'rootDb') {
+    return false;
+  }
+  if (store === 'VeritySettingsStore') {
+    return (
+      right.arguments.length === 4 &&
+      isIdentifierNamed(cipher, 'cipher') &&
+      isConstructorCallback(callback, 'egressDestinationMutation', 1) &&
+      isConstructorCallback(legacyToken, 'setLegacyToken', 2, 'dopplerConnections')
+    );
+  }
+  if (store === 'IntegrationStore' || store === 'ProjectSettingsStore') {
+    return (
+      right.arguments.length === 3 &&
+      isIdentifierNamed(cipher, 'cipher') &&
+      (store === 'IntegrationStore'
+        ? isConstructorCallback(callback, 'egressDestinationMutation', 2)
+        : isConstructorCallback(callback, 'getProject', 1))
+    );
+  }
+  const requiresCipher =
+    store === 'ClaudeEgressIdentityStore' ||
+    store === 'LiveMeetingStore' ||
+    store === 'TaskStore' ||
+    store === 'SchedulingStore';
+  return (
+    (!requiresCipher && right.arguments.length === 1) ||
+    (right.arguments.length === 2 && isIdentifierNamed(cipher, 'cipher'))
+  );
+}
+
+/** @param {ts.Expression | undefined} expression @param {string} name */
+function isIdentifierNamed(expression, name) {
+  return expression && ts.isIdentifier(expression) && expression.text === name;
+}
+
+/**
+ * @param {ts.Expression | undefined} expression
+ * @param {string} method
+ * @param {number} arity
+ * @param {string} [receiver]
+ */
+function isConstructorCallback(expression, method, arity, receiver) {
+  return (
+    expression &&
+    ts.isArrowFunction(expression) &&
+    !expression.modifiers?.length &&
+    isForwardingCallback(expression, method, arity, receiver)
+  );
+}
+
 /** @param {ts.Expression | undefined} expression @param {ts.Node} member */
 export function isCurrentDatabaseWiring(expression, member) {
   return (
@@ -252,15 +403,17 @@ export function isStoreWiring(initializer, member) {
   });
 }
 
-/** @param {ts.ArrowFunction} callback @param {string} method @param {number} arity */
-function isForwardingCallback(callback, method, arity) {
+/** @param {ts.ArrowFunction} callback @param {string} method @param {number} arity @param {string} [receiver] */
+function isForwardingCallback(callback, method, arity, receiver) {
   const { body, parameters } = callback;
   return (
     parameters.length === arity &&
     ts.isCallExpression(body) &&
     !ts.isOptionalChain(body) &&
     ts.isPropertyAccessExpression(body.expression) &&
-    body.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+    (receiver
+      ? isThisProperty(body.expression.expression, receiver)
+      : body.expression.expression.kind === ts.SyntaxKind.ThisKeyword) &&
     body.expression.name.text === method &&
     body.arguments.length === arity &&
     parameters.every((parameter, index) => {

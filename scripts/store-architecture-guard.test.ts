@@ -416,6 +416,57 @@ it.each([
   );
 });
 
+it('accepts a constructor that only wires stores', () => {
+  const source = `
+    import { SessionAutomationCompatibility } from './session-automation-compatibility.js';
+    class EventStore extends SessionAutomationCompatibility {
+      private readonly tasks: TaskStore;
+      private readonly scheduling: SchedulingStore;
+      private readonly sessions: SessionAutomationStore;
+      private readonly veritySettings: VeritySettingsStore;
+      constructor(
+        private readonly rootDb: Kysely<Database>,
+        private readonly cipher: SecretCipher = createPassthroughCipher(),
+      ) {
+        super();
+        this.tasks = new TaskStore(rootDb, cipher);
+        this.scheduling = new SchedulingStore(rootDb, cipher);
+        this.sessions = new SessionAutomationStore(rootDb);
+        this.veritySettings = new VeritySettingsStore(
+          () => this.db,
+          cipher,
+          (action) => this.egressDestinationMutation(action),
+          (token, transaction) => this.dopplerConnections.setLegacyToken(token, transaction),
+        );
+      }
+    }
+  `;
+  expect(facadeImplementations(source)).toEqual({});
+  for (const [before, after] of [
+    ['super();', 'super(); register();'],
+    [
+      'readonly sessions: SessionAutomationStore;',
+      'readonly sessions: SessionAutomationStore = new SessionAutomationStore();',
+    ],
+    ['this.sessions =', 'this.unknown ='],
+    ['this.sessions = new SessionAutomationStore(rootDb);', ''],
+    ['super();', 'super(); this.sessions = new SessionAutomationStore(rootDb);'],
+    ['super();', 'super(rootDb);'],
+    ['new TaskStore(rootDb, cipher)', 'new TaskStore(rootDb)'],
+    ['new SchedulingStore(rootDb, cipher)', 'new SchedulingStore(rootDb)'],
+    ['createPassthroughCipher()', 'createPassthroughCipher(loadKey())'],
+    ['new SessionAutomationStore(rootDb)', 'new SessionAutomationStore(resolveDb(rootDb))'],
+    ['() => this.db', '() => this.rootDb'],
+    ['this.egressDestinationMutation(action)', 'this.egressDestinationMutation(wrap(action))'],
+    ['(token, transaction),', '(transaction, token),'],
+    ['this.dopplerConnections.setLegacyToken', 'this.otherStore.setLegacyToken'],
+  ]) {
+    expect(Object.keys(facadeImplementations(source.replace(before, after)))).toEqual([
+      'constructor',
+    ]);
+  }
+});
+
 it('requires removal of a retired constructor exception', () => {
   expect(compareImplementations({}, { constructor: 'previous fingerprint' })).toEqual([
     'Remove retired facade exception: constructor',
