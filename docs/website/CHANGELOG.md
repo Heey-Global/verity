@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.9.1](https://github.com/Heey-Global/verity/compare/website-v2.9.0...website-v2.9.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **website:** enable Umami campaign attribution on production hosts ([#3136](https://github.com/Heey-Global/verity/issues/3136)) ([bf1c034](https://github.com/Heey-Global/verity/commit/bf1c034f1b6e501fccfd829bc421818dca5f3cc6))
+
 ## [2.9.0](https://github.com/Heey-Global/verity/compare/website-v2.8.2...website-v2.9.0) (2026-11-30)
 
 
