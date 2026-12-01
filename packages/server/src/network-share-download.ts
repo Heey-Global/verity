@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { constants, realpathSync } from 'node:fs';
-import { lstat, mkdtemp, open, realpath, rm, unlink } from 'node:fs/promises';
+import { lstat, mkdtemp, open, readdir, realpath, rm, unlink } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { basename, dirname, join, resolve } from 'node:path';
 
@@ -8,6 +8,21 @@ import { assertProjectTransportAuthority } from './project-transport-authority.j
 import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
 
 const exec = promisify(execFile);
+const STAGING_PREFIX = '.verity-download-';
+/** Longer than any download may run, so only spools of a crashed server match. */
+const STALE_STAGING_MS = 6 * 60 * 60 * 1000;
+
+/** Removes spools a server crash left behind; they can hold up to 100 MB each. */
+async function reapStaleStaging(directory: string, now = Date.now()): Promise<void> {
+  const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !entry.name.startsWith(STAGING_PREFIX)) continue;
+    const path = join(directory, entry.name);
+    const info = await lstat(path).catch(() => undefined);
+    if (info && now - info.mtimeMs > STALE_STAGING_MS)
+      await rm(path, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
 
 export async function downloadToWorktree(
   worktree: string,
@@ -27,11 +42,10 @@ export async function downloadToWorktree(
     );
 
   await assertProjectTransportAuthority();
-  const root = resolve(worktree);
-  // Open the configured path before resolving it so a symlink substituted for
-  // the checkout cannot become the trusted root.
+  // O_NOFOLLOW refuses a symlink substituted for the checkout itself, so it
+  // cannot become the trusted root.
   const parent = await open(
-    root,
+    resolve(worktree),
     constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
   ).catch(() => undefined);
   if (!parent)
@@ -41,6 +55,13 @@ export async function downloadToWorktree(
   // redirect writes. smbclient opens the server's file descriptor from a separate process.
   const parentFd = `/proc/${process.pid}/fd/${parent.fd}`;
   const pinnedTarget = join(parentFd, workspacePath);
+  // Canonicalise through the opened descriptor, so a symlinked ancestor of the
+  // session directory (a linked data volume, for example) does not refuse
+  // every download.
+  const root = await realpath(parentFd).catch(async (error: unknown) => {
+    await parent.close();
+    throw error;
+  });
   const verifyParent = async () => {
     if ((await realpath(parentFd)) !== root || (await realpath(worktree)) !== root)
       throw new ControlPlaneSessionToolError('workspacePath must stay inside the workspace.');
@@ -68,7 +89,8 @@ export async function downloadToWorktree(
       basename(worktreeParent) === '.verity-sessions'
         ? dirname(dirname(worktreeParent))
         : worktreeParent;
-    const staging = await mkdtemp(join(stagingParent, '.verity-download-'));
+    await reapStaleStaging(stagingParent);
+    const staging = await mkdtemp(join(stagingParent, STAGING_PREFIX));
     try {
       const handle = await open(join(staging, 'payload'), 'wx', 0o644);
       try {
@@ -91,6 +113,10 @@ export async function downloadToWorktree(
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code === 'ENOENT')
             throw new ControlPlaneSessionToolError('Publishing a download requires GNU ln.');
+          if (/Invalid cross-device link/u.test(String((error as { stderr?: unknown }).stderr)))
+            throw new ControlPlaneSessionToolError(
+              'Downloads need the session workspace and its parent directory on one filesystem.',
+            );
           if (await lstat(pinnedTarget).catch(() => undefined))
             throw new ControlPlaneSessionToolError('workspacePath already exists.');
           throw new ControlPlaneSessionToolError(

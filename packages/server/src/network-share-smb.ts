@@ -159,7 +159,7 @@ async function runBatch(
   options: SmbClientOptions,
   configDir: string,
   /** A local download to keep under the file limit while it is written. */
-  download?: { path: string; maxBytes: number },
+  download?: { path: string; maxBytes: number; hardLimit?: boolean },
   signal?: AbortSignal,
 ): Promise<string[]> {
   signal?.throwIfAborted();
@@ -182,7 +182,7 @@ async function runBatch(
   }>((resolve, reject) => {
     let child: ChildProcessByStdio<Writable, null, Readable>;
     const binary = options.binary ?? 'smbclient';
-    const hardLimit = download?.maxBytes === NETWORK_SHARE_MAX_DOWNLOAD_BYTES;
+    const hardLimit = download?.hardLimit === true;
     try {
       child = spawn(
         hardLimit ? 'prlimit' : binary,
@@ -345,6 +345,8 @@ type Run = (
   download?: string,
   maxBytes?: number,
   signal?: AbortSignal,
+  /** Also cap the written file size in the kernel (RLIMIT_FSIZE via prlimit). */
+  hardLimit?: boolean,
 ) => Promise<string[]>;
 
 /**
@@ -444,7 +446,7 @@ export class SmbClient {
         mode: 0o600,
       });
       return await work(
-        (target, commands, download, maxBytes = NETWORK_SHARE_MAX_FILE_BYTES, signal) =>
+        (target, commands, download, maxBytes = NETWORK_SHARE_MAX_FILE_BYTES, signal, hardLimit) =>
           runBatch(
             target,
             commands,
@@ -455,6 +457,7 @@ export class SmbClient {
               : {
                   path: download,
                   maxBytes,
+                  hardLimit,
                 },
             signal,
           ),
@@ -521,7 +524,9 @@ export class SmbClient {
       if (info.kind !== 'file') throw new NetworkShareError('not_a_file');
       if (info.size > limit) throw tooLarge();
       try {
-        succeeded((await run(target, [`get ${remote(path)} "${local}"`], local, limit, signal))[0]);
+        succeeded(
+          (await run(target, [`get ${remote(path)} "${local}"`], local, limit, signal, true))[0],
+        );
       } catch (error) {
         if (error instanceof NetworkShareError && error.code === 'too_large') throw tooLarge();
         throw error;

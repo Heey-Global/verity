@@ -9,6 +9,7 @@ import {
   stat,
   symlink,
   truncate,
+  utimes,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -139,6 +140,39 @@ describe('network share downloads to a session workspace', () => {
       'workspace directory',
     );
     expect(download).not.toHaveBeenCalled();
+  });
+
+  it('accepts a workspace reached through a symlinked ancestor', async () => {
+    // A symlinked data volume above the sessions must not refuse every download.
+    const real = join(workspace, 'real');
+    await mkdir(join(real, 'session'), { recursive: true });
+    await symlink(real, join(workspace, 'linked'));
+    await expect(
+      downloadToWorktree(join(workspace, 'linked', 'session'), 'episode.mp3', async (file) => {
+        await writeFile(file, 'data');
+        return 4;
+      }),
+    ).resolves.toEqual({ path: 'episode.mp3', size: 4 });
+    expect(await readdir(join(real, 'session'))).toEqual(['episode.mp3']);
+  });
+
+  it('removes staging spools a crashed server left behind, but not recent ones', async () => {
+    const checkout = join(workspace, 'session');
+    await mkdir(checkout);
+    const stale = join(workspace, '.verity-download-stale');
+    const recent = join(workspace, '.verity-download-recent');
+    await mkdir(stale);
+    await mkdir(recent);
+    await writeFile(join(stale, 'payload'), 'old');
+    const old = new Date(Date.now() - 7 * 60 * 60 * 1000);
+    await utimes(stale, old, old);
+    await downloadToWorktree(checkout, 'episode.mp3', async (file) => {
+      await writeFile(file, 'data');
+      return 4;
+    });
+    const left = await readdir(workspace);
+    expect(left).toContain('.verity-download-recent');
+    expect(left).not.toContain('.verity-download-stale');
   });
 
   it('refuses destinations in movable workspace subdirectories', async () => {

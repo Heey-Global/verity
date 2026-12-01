@@ -201,7 +201,9 @@ root. The tool returns the relative filename and byte count. It does not show
 an additional approval prompt.
 
 For agent downloads outside the Verity server image, the Linux host also needs
-procfs, GNU coreutils (`ln`), and util-linux (`prlimit`).
+procfs, GNU coreutils (`ln`), and util-linux (`prlimit`). Downloads are
+staged next to the project directory and then hard-linked into the workspace,
+so both must be on the same filesystem and mount.
 
 The Verity server image includes Samba's `smbclient`, which carries out every
 SMB operation. When running the server outside the image, install `smbclient`
