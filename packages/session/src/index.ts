@@ -128,6 +128,7 @@ export {
   type TrustedCliDispatchStage,
   type TrustedCliBrokerFailurePhase,
 } from './runner-supervisor-client.js';
+export { missingSecurityBoundaryMessage } from './runner-security-boundaries.js';
 export {
   FileTailRunnerClient,
   runnerFrameIngestEnvelope,

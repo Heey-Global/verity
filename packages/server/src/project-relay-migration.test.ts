@@ -13,7 +13,10 @@ import {
   envDriftIsSoleReason,
   type ProjectContainerClass,
 } from './project-relay-migration.js';
-import { SANDBOX_SECCOMP_PROFILE_LABEL } from './project-sandbox-seccomp.js';
+import {
+  SANDBOX_SECCOMP_PROFILE_ID,
+  SANDBOX_SECCOMP_PROFILE_LABEL,
+} from './project-sandbox-seccomp.js';
 
 const PROJECT_ID = 'heey-global-verity';
 const PROJECT_NETWORK = 'verity-proj-heey-global-verity';
@@ -193,18 +196,20 @@ describe('classifyProjectContainer', () => {
         }),
         projectId: PROJECT_ID,
         projectNetwork: PROJECT_NETWORK,
-        seccompProfileId: 'profile-2',
+        requireCurrentSeccompProfile: true,
       });
 
     // A gVisor Sandbox created before the profile cannot start an agent, and only a
     // recreate changes a container's profile. Reported `migrated`, it would stay broken.
     it('reports legacy for a gVisor sandbox created without the current profile', () => {
       expect(classifyGvisor({})).toBe('legacy');
-      expect(classifyGvisor({ [SANDBOX_SECCOMP_PROFILE_LABEL]: 'profile-1' })).toBe('legacy');
+      expect(classifyGvisor({ [SANDBOX_SECCOMP_PROFILE_LABEL]: 'older-profile' })).toBe('legacy');
     });
 
     it('keeps a gVisor sandbox carrying the current profile migrated', () => {
-      expect(classifyGvisor({ [SANDBOX_SECCOMP_PROFILE_LABEL]: 'profile-2' })).toBe('migrated');
+      expect(classifyGvisor({ [SANDBOX_SECCOMP_PROFILE_LABEL]: SANDBOX_SECCOMP_PROFILE_ID })).toBe(
+        'migrated',
+      );
     });
 
     it('leaves runc sandboxes, which keep Docker’s default, out of it', () => {
@@ -221,7 +226,7 @@ describe('classifyProjectContainer', () => {
           }),
           projectId: PROJECT_ID,
           projectNetwork: PROJECT_NETWORK,
-          seccompProfileId: 'profile-2',
+          requireCurrentSeccompProfile: true,
         }),
       ).toBe(false);
     });

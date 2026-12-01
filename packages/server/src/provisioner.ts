@@ -235,7 +235,7 @@ import type { GitHubInstallationTokenMint, GitHubProjectTokenMint } from './gith
 import type { ProjectRelayActivation, ProjectRelayBinding } from './project-relay-lifecycle.js';
 import { selectedOpenCodeModels } from './opencode-model-selection.js';
 import { PROJECT_RUNSC_RUNTIME } from './gvisor-runtime-config.js';
-import { SANDBOX_SECCOMP_PROFILE_ID, sandboxSeccompFor } from './project-sandbox-seccomp.js';
+import { carriesCurrentSeccompProfile, sandboxSeccompFor } from './project-sandbox-seccomp.js';
 import { requestRunnerSupervisor } from '@verity/session';
 import {
   relayHostEntries,
@@ -3976,7 +3976,7 @@ export class ProvisionerImpl implements Provisioner {
         containerGenerationOf(inspect),
       ),
       considerEnvDrift: this.opts.recreateEnvDriftedSandboxes !== false,
-      seccompProfileId: SANDBOX_SECCOMP_PROFILE_ID,
+      requireCurrentSeccompProfile: true,
     };
     const classification = classifyProjectContainer(input);
     if (classification === 'orphaned') this.disconnectedSandboxes.add(project.id);
@@ -5024,6 +5024,7 @@ export class ProvisionerImpl implements Provisioner {
         inspect?.running === true &&
         inspect.labels?.[PROJECT_ID_LABEL] === projectId &&
         inspect.labels[SANDBOX_PERSON_LABEL] === sandboxPersonTag(userId) &&
+        carriesCurrentSeccompProfile(inspect) &&
         this.opts.projectRelay.isHealthy !== undefined
       ) {
         const generation = inspect.labels[CONTAINER_GENERATION_LABEL];
@@ -7133,8 +7134,7 @@ export class ProvisionerImpl implements Provisioner {
         : this.opts.sandboxCapAdd?.length
           ? { capAdd: this.opts.sandboxCapAdd }
           : {}),
-      // Keep Docker's default AppArmor confinement and, under runc, its default
-      // seccomp profile: weakening host-kernel boundaries is the wrong default for
+      // Keep Docker's default AppArmor and, under runc, seccomp confinement for
       // adversarial agent workloads. Under gVisor the profile adds exactly the
       // namespace calls verity-script-sandbox needs (project-sandbox-seccomp.ts).
       securityOpt: [

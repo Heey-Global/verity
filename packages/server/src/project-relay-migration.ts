@@ -1,6 +1,5 @@
 import type { ContainerInspect } from './docker.js';
-import { PROJECT_RUNSC_RUNTIME } from './gvisor-runtime-config.js';
-import { SANDBOX_SECCOMP_PROFILE_LABEL } from './project-sandbox-seccomp.js';
+import { carriesCurrentSeccompProfile } from './project-sandbox-seccomp.js';
 
 /**
  * Stage 5 (Temporary Public Previews spike §7.5): migrate existing shared-network
@@ -246,12 +245,11 @@ export interface ClassifyProjectContainerInput {
    *  sandboxes with the emergency switch flipped. A switch one caller can forget is
    *  not an emergency switch. */
   considerEnvDrift?: boolean | undefined;
-  /** The seccomp profile identity a `runsc-project` Sandbox must carry in
-   *  {@link SANDBOX_SECCOMP_PROFILE_LABEL}. A Sandbox created without it, or with an
+  /** Whether a `runsc-project` Sandbox must carry the current seccomp profile
+   *  ({@link carriesCurrentSeccompProfile}). A Sandbox created without it, or with an
    *  older one, cannot start an agent once runsc enforces the profile, and nothing
-   *  short of a recreate changes a container's profile. `undefined` leaves the
-   *  profile out of the classification. */
-  seccompProfileId?: string | undefined;
+   *  short of a recreate changes a container's profile. Off by default. */
+  requireCurrentSeccompProfile?: boolean | undefined;
 }
 
 /**
@@ -296,11 +294,7 @@ export function classifyProjectContainer(
     if (relayHealthy === false) return 'orphaned';
     // Structurally migrated, but created without the profile its runtime needs. The
     // recreate writes the current label, so the next classification is `migrated`.
-    if (
-      input.seccompProfileId !== undefined &&
-      inspect.runtime === PROJECT_RUNSC_RUNTIME &&
-      labels[SANDBOX_SECCOMP_PROFILE_LABEL] !== input.seccompProfileId
-    )
+    if (input.requireCurrentSeccompProfile === true && !carriesCurrentSeccompProfile(inspect))
       return 'legacy';
     // Structurally migrated, but built before env it now needs. `legacy` rather than
     // `orphaned` on purpose: such a sandbox still reaches its broker and still signs

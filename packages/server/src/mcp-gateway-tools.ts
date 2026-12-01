@@ -1,6 +1,10 @@
 import { brokeredExecutionClaimId } from './brokered-http-consumption.js';
 import { parseBrokeredDopplerBinding } from './brokered-doppler-binding.js';
-import { requestRunnerSupervisor, runSupervisorTrustedCli } from '@verity/session';
+import {
+  missingSecurityBoundaryMessage,
+  requestRunnerSupervisor,
+  runSupervisorTrustedCli,
+} from '@verity/session';
 import { join } from 'node:path';
 
 import type { TrustedCliOutputStore } from './trusted-cli-output.js';
@@ -269,10 +273,12 @@ export function createTrustedCliPreflight(options: {
   return async ({ projectId, toolName, request }) => {
     if (toolName === 'verity_start_planning') {
       const status = await requestStatus(join(options.runnerRoot, projectId, 'supervisor.sock'));
-      if (status['managedAgentConfig'] !== true || status['planningIsolation'] !== true)
-        throw new ControlPlaneSessionToolError(
-          'Planning requires the updated agent filesystem boundary; recreate the Sandbox with the updated toolkit.',
-        );
+      const missing = missingSecurityBoundaryMessage(status, {
+        persistentSessionHomes: false,
+        planning: true,
+      });
+      if (missing !== undefined)
+        throw new ControlPlaneSessionToolError(`Planning is unavailable: ${missing}.`);
       return;
     }
     if (toolName !== 'verity_secret_run') return;

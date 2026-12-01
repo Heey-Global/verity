@@ -108,3 +108,19 @@ export function sandboxSeccompFor(runtime: string | undefined): {
     labels: { [SANDBOX_SECCOMP_PROFILE_LABEL]: SANDBOX_SECCOMP_PROFILE_ID },
   };
 }
+
+/**
+ * Can this container start an agent as far as its seccomp profile goes? A `runsc-project`
+ * container must carry the current profile's label; anything else keeps Docker's default and
+ * needs none. Every path that reuses an existing Sandbox asks this, so a Sandbox created before
+ * the profile existed or changed is recreated rather than kept.
+ */
+export function carriesCurrentSeccompProfile(container: {
+  runtime?: string | undefined;
+  labels?: Record<string, string> | undefined;
+}): boolean {
+  return (
+    container.runtime !== PROJECT_RUNSC_RUNTIME ||
+    container.labels?.[SANDBOX_SECCOMP_PROFILE_LABEL] === SANDBOX_SECCOMP_PROFILE_ID
+  );
+}

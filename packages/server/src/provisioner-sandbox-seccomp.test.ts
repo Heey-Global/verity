@@ -126,4 +126,102 @@ describe('project Sandbox seccomp profile', () => {
     expect(spec.securityOpt).toEqual(['no-new-privileges=true']);
     expect(spec.labels).not.toHaveProperty(SANDBOX_SECCOMP_PROFILE_LABEL);
   });
+
+  // A person's own sandbox is reused while its relay is healthy, outside the
+  // reconciler. One created before the profile would keep failing every turn.
+  it.each([
+    ['recreates', false],
+    ['keeps', true],
+  ] as const)('%s a running personal gVisor sandbox by its profile label', async (_, current) => {
+    const root = mkdtempSync(join(tmpdir(), 'verity-seccomp-personal-'));
+    try {
+      const id = randomUUID();
+      await ctx.store.upsertProject({
+        id,
+        owner: 'example-org',
+        repo: 'example-repo',
+        containerName: 'dev-example-org-example-repo',
+        state: 'absent',
+      });
+      await ctx.db
+        .insertInto('users')
+        .values({ id: 'lena', role: 'member', status: 'active' })
+        .onConflict((conflict) => conflict.column('id').doNothing())
+        .execute();
+      const { runner: git } = fakeGit([{ match: /\bclone\b/ }, { match: /remote set-url/ }]);
+      const created = new Map<string, ContainerSpec>();
+      const { client: docker, calls } = fakeDocker({
+        createContainer: vi.fn(async (spec: ContainerSpec) => {
+          calls.push({ method: 'createContainer', payload: spec });
+          created.set(spec.name, spec);
+          return { id: spec.name, warnings: [] };
+        }),
+        inspectContainer: vi.fn(async (container: string) => {
+          const labels = { ...(created.get(container)?.labels ?? {}) };
+          if (!current) delete labels[SANDBOX_SECCOMP_PROFILE_LABEL];
+          return {
+            id: container,
+            running: true,
+            runtime: 'runsc-project',
+            labels,
+            // The relay, on whichever sandbox network it serves.
+            networks: Object.fromEntries(
+              [projectNetworkName(id), ...calls.filter((c) => c.method === 'ensureNetwork')]
+                .map((entry) => (typeof entry === 'string' ? entry : (entry.payload as string)))
+                .map((name) => [name, { ipAddress: '172.30.0.2' }]),
+            ),
+          };
+        }),
+      });
+      const capabilities = createGhTokenCapabilityRegistry(ctx.db);
+      const provisioner = createProvisioner({
+        store: ctx.store,
+        db: ctx.db,
+        docker,
+        defaultImageRef: 'default',
+        hostCloneRoot: root,
+        gitSecretRoot: join(root, 'secrets'),
+        dataVolumeRoot: root,
+        ghTokenCapabilities: capabilities,
+        sandboxRuntime: 'runsc-project',
+        verifySandboxRuntime: async () => {},
+        projectRelay: {
+          async start(binding) {
+            return {
+              identity: {
+                projectId: binding.projectId,
+                userId: binding.userId,
+                projectDefault: binding.projectDefault,
+                containerGeneration: binding.containerGeneration,
+              },
+              signingCapability: 'test-signing-capability',
+              githubCapability: await capabilities.issue({
+                projectId: binding.projectId,
+                userId: binding.userId,
+                forgeConnectionId: null,
+                owner: 'example-org',
+                repo: 'example-repo',
+                containerGeneration: binding.containerGeneration,
+              }),
+            };
+          },
+          async stop() {},
+          isHealthy: async () => true,
+          brokerUrl: () => 'http://relay:8080',
+          claudeGatewayUrl: () => 'https://relay:8443',
+        },
+        projectTokenMint: async () => 'server-side-token',
+        git,
+        isDirectory: () => false,
+      });
+      await provisioner.provision(id);
+      await provisioner.ensurePersonalSandbox(id, 'lena');
+      const before = calls.length;
+      await provisioner.ensurePersonalSandbox(id, 'lena');
+      const rebuilt = calls.slice(before).some((call) => call.method === 'createContainer');
+      expect(rebuilt).toBe(!current);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
