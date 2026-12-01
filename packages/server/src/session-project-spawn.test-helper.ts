@@ -1,13 +1,26 @@
-import { vi } from 'vitest';
+import { vi, type Mock } from 'vitest';
 import { bus, conductor, ctx } from './server-fixture.test-helper.js';
 import { buildServer } from './server.js';
+
+export interface ProjectSpawnServer {
+  server: ReturnType<typeof buildServer>;
+  worktrees: {
+    add: Mock<(branch: string) => Promise<string>>;
+    remove: Mock<(worktreePath: string) => Promise<void>>;
+  };
+  serverWorktrees: { add: Mock<() => Promise<string>>; remove: Mock };
+  added: string[];
+  removed: string[];
+}
 
 /**
  * A server whose sessions start in the active project `p-spawn`. Its worktrees come
  * from a fake that records every branch; `serverWorktrees` is the server's own
  * provisioner, which no session may reach.
  */
-export async function projectSpawnServer(deps: Partial<Parameters<typeof buildServer>[0]> = {}) {
+export async function projectSpawnServer(
+  deps: Partial<Parameters<typeof buildServer>[0]> = {},
+): Promise<ProjectSpawnServer> {
   await ctx.store.upsertProject({
     id: 'p-spawn',
     owner: 'heey-global',
