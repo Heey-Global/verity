@@ -65,7 +65,11 @@ jobs:
           grep -Fq 'src="https://stats.heey.global/script.js"' "$page"
           grep -Fq 'data-website-id="31aa03d9-2d80-4289-ac0b-6e8dce6a748e"' "$page"
           grep -Fq 'data-do-not-track="true"' "$page"
-          grep -Fq 'data-exclude-search="true"' "$page"
+          grep -Fq 'data-domains="verity.build,www.verity.build"' "$page"
+          if grep -Fq 'data-exclude-search=' "$page"; then
+            echo 'Umami requires URL query parameters for campaign attribution' >&2
+            exit 1
+          fi
           grep -Fq 'data-exclude-hash="true"' "$page"
           ! grep -Eqi 'fonts\.(googleapis|gstatic)\.com' "$page"
           if grep -Eq 'fakeSubmit|you are on the list' "$page"; then
