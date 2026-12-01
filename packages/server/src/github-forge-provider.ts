@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { ForgeObservationError, observationFailure } from './forge-observation-error.js';
 import type { ProjectRecord } from '@verity/store';
 import type { GitOutput } from './branches.js';
@@ -69,6 +70,14 @@ const GITHUB_RUNS_PAGE_SIZE = 30;
 /** Pages of open pull requests `openPullHeads` reads before calling the list
  * incomplete. */
 const GITHUB_OPEN_HEAD_PAGES = 3;
+const DAY_MS = 86_400_000;
+
+/** The lower bound of the workflow runs discovery reads: seven days back,
+ * rounded down to the day. A bound that moved with every read made each URL
+ * new, so GitHub could never answer it with a free 304. */
+function runsSince(now: number): string {
+  return new Date(Math.floor((now - 7 * DAY_MS) / DAY_MS) * DAY_MS).toISOString().slice(0, 10);
+}
 
 /**
  * The GitHub App-backed {@link ForgeProvider}. It owns the per-checkout PR services
@@ -94,6 +103,34 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
   // about four URLs, so 4096 entries keep validators for roughly 1000 active
   // branches; beyond that the oldest validators fall back to full requests.
   const responseCache = createGitHubResponseCache(4096);
+  /**
+   * A discovery read that revalidates its last answer. QA monitoring and the
+   * session sweep list the same pages every few minutes; GitHub answers an
+   * unchanged page with 304, which does not count against the installation's
+   * rate limit, where an unconditional read always does. `body` is absent
+   * when the read failed; `response` then carries the status to judge it by.
+   */
+  const discoveryRead = async (
+    url: string,
+    token: string,
+  ): Promise<{ response: HttpResponse; body?: unknown }> => {
+    const key = `${createHash('sha256').update(token).digest('base64url')}\0${url}`;
+    const cached = responseCache.get(key);
+    const response = await discoveryFetch(url, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+        ...(cached === undefined ? {} : { 'If-None-Match': cached.etag }),
+      },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (response.status === 304 && cached !== undefined) return { response, body: cached.body };
+    if (!response.ok) return { response };
+    const body: unknown = await response.json();
+    const etag = response.headers?.get('etag');
+    if (etag !== undefined && etag !== null && etag !== '') responseCache.set(key, { etag, body });
+    return { response, body };
+  };
   // Share cooldowns between session worktrees of the SAME repository without
   // pausing unrelated projects that may use a different GitHub installation.
   const prFailureCooldowns = new GitHubPollCache<string, GitHubPollingCooldown>(
@@ -145,14 +182,11 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
       if (!token) return null;
       const heads = new Set<string>();
       for (let page = 1; page <= GITHUB_OPEN_HEAD_PAGES; page += 1) {
-        const response = await discoveryFetch(
+        const { response, body: rows } = await discoveryRead(
           `https://api.github.com/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}/pulls?state=open&per_page=${GITHUB_DISCOVERY_PAGE_SIZE}&page=${page}`,
-          {
-            headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
-            signal: AbortSignal.timeout(10_000),
-          },
+          token,
         );
-        if (!response.ok) {
+        if (rows === undefined) {
           // A limit pauses discovery and PR reads of the repository alike, as
           // a discovery page hitting it does; the listing must not keep asking.
           const { limited, until } = discoveryLimit(response);
@@ -162,7 +196,6 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
           }
           return null;
         }
-        const rows: unknown = await response.json();
         if (!Array.isArray(rows)) return null;
         type Row = {
           head?: { ref?: string; repo?: { id?: number } | null };
@@ -196,14 +229,11 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
           throw new ForgeObservationError('credentials', path.split('?')[0] || 'repository');
         if (Date.now() < (discoveryFailureCooldowns.get(key) ?? 0))
           throw new ForgeObservationError('rate-limit', 'discovery-backoff');
-        const response = await discoveryFetch(
+        const { response, body } = await discoveryRead(
           `https://api.github.com/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}/${path}`,
-          {
-            headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
-            signal: AbortSignal.timeout(10_000),
-          },
+          token,
         );
-        if (!response.ok) {
+        if (body === undefined) {
           const { limited: rateLimited, until } = discoveryLimit(response);
           if (rateLimited) discoveryFailureCooldowns.set(key, until);
           // Discovery uses a different token and additional endpoints (Actions).
@@ -222,7 +252,7 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
             rateLimited ? new Date(until).toISOString() : undefined,
           );
         }
-        return response.json();
+        return body;
       };
       const errors: NonNullable<import('./forge-provider.js').ForgeDiscoveryPage['errors']> = [];
       const repository = (await read('').catch((error) => {
@@ -242,7 +272,7 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
         head: { ref: string; sha: string; repo?: { full_name?: string } };
       }[];
       const body = (await read(
-        `actions/runs?created=${encodeURIComponent('>=' + new Date(Date.now() - 7 * 86400_000).toISOString())}&per_page=${GITHUB_RUNS_PAGE_SIZE}&page=${page}`,
+        `actions/runs?created=${encodeURIComponent('>=' + runsSince(Date.now()))}&per_page=${GITHUB_RUNS_PAGE_SIZE}&page=${page}`,
       ).catch((error) => {
         errors.push(observationFailure(error, 'actions/runs'));
         return { workflow_runs: [] };

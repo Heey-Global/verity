@@ -340,6 +340,36 @@ describe('server monitoring', () => {
     }
   });
 
+  // GitHub does not charge a 304 against its rate limit. Without the count a
+  // cause that revalidates looks as expensive as one that reads in full, and a
+  // change that turns full reads into revalidations shows no effect at all.
+  it('reports per target and cause how many calls were answered not modified', () => {
+    const monitor = createServerMonitor({ store: undefined, version: '9.9.9' });
+    for (const [cause, status] of [
+      ['github:discovery', 304],
+      ['github:discovery', 304],
+      ['github:discovery', 200],
+      ['github:other', 301],
+    ] as const)
+      monitor.metrics.recordExternal({
+        target: 'github',
+        cause,
+        method: 'GET',
+        status,
+        durationMs: 5,
+        duplicate: false,
+        rateLimit: null,
+      });
+    const { externalCalls } = monitor.report('hashed');
+    expect(externalCalls.byTarget).toEqual([
+      expect.objectContaining({ target: 'github', calls: 4, notModified: 2 }),
+    ]);
+    expect(externalCalls.topCauses).toEqual([
+      expect.objectContaining({ cause: 'github:discovery', calls: 3, notModified: 2 }),
+      expect.objectContaining({ cause: 'github:other', calls: 1, notModified: 0 }),
+    ]);
+  });
+
   it('accepts only the offered detail durations', async () => {
     const { app } = await serve();
     const response = await app.inject({

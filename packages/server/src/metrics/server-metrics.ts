@@ -88,6 +88,8 @@ export interface ExternalSeries {
   calls: number;
   failed: number;
   duplicates: number;
+  /** Answered 304: a revalidation GitHub does not count against its rate limit. */
+  notModified: number;
   latency: LatencyHistogram;
 }
 
@@ -229,6 +231,7 @@ export class ServerMetrics {
         calls: 0,
         failed: 0,
         duplicates: 0,
+        notModified: 0,
         latency: new LatencyHistogram(),
       };
       this.external.set(key, series);
@@ -237,6 +240,7 @@ export class ServerMetrics {
     if (observation.status === 0 || observation.status >= 500 || observation.status === 429)
       series.failed += 1;
     if (observation.duplicate) series.duplicates += 1;
+    if (observation.status === 304) series.notModified += 1;
     series.latency.observe(observation.durationMs);
     if (observation.rateLimit !== null)
       this.rateLimits.set(observation.target, {
