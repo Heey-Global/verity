@@ -343,6 +343,23 @@ describe('session.summary', () => {
     w.close();
   });
 
+  // Verity Control has no project. The session list follows it on its own
+  // topic and stops watching `/sessions` then; a row that did not arrive there
+  // would leave the list showing a stale status of that session.
+  it('publishes the row of a session without a project on its own topic', async () => {
+    const w = setup([summary({ projectId: null })]);
+    (
+      w.ctx.deps.eventStore as unknown as { getSession: (id: string) => Promise<unknown> }
+    ).getSession = async (id: string) => ({ sessionId: id, projectId: null });
+    w.record('session:s1');
+    w.record('project:p1');
+    w.event();
+    w.advance(300);
+    await vi.waitFor(() => expect(w.published).toHaveLength(1));
+    expect(w.published[0]).toMatchObject({ topic: 'session:s1', event: { t: 'session.summary' } });
+    w.close();
+  });
+
   // Home skips its read for every status or transcript hint of a followed
   // project; the hint of a plain agent event must therefore bring a row too.
   it('publishes for an agent event the live hub hints', async () => {

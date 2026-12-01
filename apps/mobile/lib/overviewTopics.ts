@@ -9,9 +9,24 @@ import { taskAccountScope } from './tasksStore';
  * within the connection's 64. A project past the cap waits for a free topic,
  * and one the server ends with `limit` keeps following live hints and reads. */
 const MAX_PROJECT_TOPICS = 48;
+/** Session topics the overview follows at most: the sessions it lists without
+ * a project, whose changes reach only their own topic. Normally that is the
+ * one Verity Control session; the rest of the 64 stay for open sessions. */
+const MAX_SESSION_TOPICS = 8;
+
+/** Views whose coverage depends on which topics the overview holds. A hub can
+ * take or release a topic the connection keeps following for another screen,
+ * so the connection's own topic changes do not tell them. */
+const followChanges = new Set<() => void>();
+
+function followsChanged(): void {
+  for (const listener of [...followChanges]) listener();
+}
 
 interface OverviewListener {
-  readonly projects: ReadonlySet<string>;
+  /** Topic names: `project:<id>`, and `session:<id>` for listed sessions
+   * without a project. */
+  readonly topics: ReadonlySet<string>;
   readonly handlers: { current: { onEvent(event: DomainEvent): void; onResync(): void } };
   resyncQueued: boolean;
   disposed: boolean;
@@ -34,6 +49,8 @@ interface TopicEntry {
   gate?: RevisionGate;
   /** Live through the reserve rather than the shared part. */
   reserved?: boolean;
+  /** A session topic, counted against {@link MAX_SESSION_TOPICS}. */
+  session?: boolean;
 }
 
 /**
@@ -48,6 +65,7 @@ class OverviewHub {
   /** Live topics within the share every view may use, and from the reserve. */
   private sharedLive = 0;
   private reservedLive = 0;
+  private sessionLive = 0;
 
   constructor(
     private readonly baseUrl: string,
@@ -58,12 +76,18 @@ class OverviewHub {
     return this.listeners.size === 0;
   }
 
+  /** Whether the hub itself holds `topic` live, so its events reach the views. */
+  follows(topic: string): boolean {
+    return this.topics.get(topic)?.detach !== undefined;
+  }
+
   attach(listener: OverviewListener): () => void {
     this.listeners.add(listener);
-    const focused = listener.projects.size <= FOCUSED_VIEW_PROJECTS;
+    const projects = [...listener.topics].filter((topic) => topic.startsWith('project:'));
+    const focused = projects.length <= FOCUSED_VIEW_PROJECTS;
     let joinedLive = false;
-    for (const projectId of listener.projects) {
-      if (this.want(projectId, focused)) joinedLive = true;
+    for (const topic of listener.topics) {
+      if (this.want(topic, focused)) joinedLive = true;
     }
     // The server answers a new subscription with `resync`, which makes a view
     // read its snapshot once the stream is live. A view joining a topic that is
@@ -75,36 +99,36 @@ class OverviewHub {
       // Free all of the view's topics first, so none of them is promoted only
       // to be released again a moment later.
       let freed = false;
-      for (const projectId of listener.projects) {
-        if (this.release(projectId, focused)) freed = true;
+      for (const topic of listener.topics) {
+        if (this.release(topic, focused)) freed = true;
       }
       if (freed) this.promoteWaiting();
     };
   }
 
-  /** Count one more view of the project; true when its topic was already live. */
-  private want(projectId: string, focused: boolean): boolean {
-    let entry = this.topics.get(projectId);
+  /** Count one more view of the topic; true when it was already live. */
+  private want(topic: string, focused: boolean): boolean {
+    let entry = this.topics.get(topic);
     const wasLive = entry?.detach !== undefined;
     if (entry === undefined) {
       entry = { count: 0, focused: 0 };
-      this.topics.set(projectId, entry);
+      this.topics.set(topic, entry);
     }
     entry.count += 1;
     if (focused) entry.focused += 1;
     // A project waiting for Home may now use the reserve.
-    if (!wasLive) this.subscribeIfRoom(projectId, entry);
+    if (!wasLive) this.subscribeIfRoom(topic, entry);
     return wasLive;
   }
 
   /** Count one view less; true when this freed a live topic. */
-  private release(projectId: string, focused: boolean): boolean {
-    const entry = this.topics.get(projectId);
+  private release(topic: string, focused: boolean): boolean {
+    const entry = this.topics.get(topic);
     if (entry === undefined) return false;
     entry.count -= 1;
     if (focused) entry.focused -= 1;
     if (entry.count === 0) {
-      this.topics.delete(projectId);
+      this.topics.delete(topic);
       return this.unsubscribe(entry);
     }
     // A topic the reserve gave a page goes back once only Home shows it; Home
@@ -115,11 +139,14 @@ class OverviewHub {
   private unsubscribe(entry: TopicEntry): boolean {
     if (entry.detach === undefined) return false;
     entry.detach();
-    if (entry.reserved === true) this.reservedLive -= 1;
+    if (entry.session === true) this.sessionLive -= 1;
+    else if (entry.reserved === true) this.reservedLive -= 1;
     else this.sharedLive -= 1;
     entry.detach = undefined;
     entry.gate = undefined;
     entry.reserved = undefined;
+    entry.session = undefined;
+    followsChanged();
     return true;
   }
 
@@ -134,17 +161,21 @@ class OverviewHub {
       this.sharedLive += 1;
     }
     const waiting = [...this.topics].filter(([, entry]) => entry.detach === undefined);
-    for (const [projectId, entry] of waiting) {
-      if (entry.focused > 0) this.subscribeIfRoom(projectId, entry);
+    for (const [topic, entry] of waiting) {
+      if (entry.focused > 0 || topic.startsWith('session:')) this.subscribeIfRoom(topic, entry);
     }
-    for (const [projectId, entry] of waiting) {
+    for (const [topic, entry] of waiting) {
       if (this.sharedLive >= SHARED_TOPICS) break;
-      if (entry.detach === undefined) this.subscribeIfRoom(projectId, entry);
+      if (entry.detach === undefined) this.subscribeIfRoom(topic, entry);
     }
   }
 
-  private subscribeIfRoom(projectId: string, entry: TopicEntry): void {
-    if (this.sharedLive < SHARED_TOPICS) {
+  private subscribeIfRoom(topic: string, entry: TopicEntry): void {
+    if (topic.startsWith('session:')) {
+      if (this.sessionLive >= MAX_SESSION_TOPICS) return;
+      this.sessionLive += 1;
+      entry.session = true;
+    } else if (this.sharedLive < SHARED_TOPICS) {
       this.sharedLive += 1;
       entry.reserved = false;
     } else if (entry.focused > 0 && this.reservedLive < FOCUSED_RESERVE) {
@@ -155,23 +186,23 @@ class OverviewHub {
     }
     entry.gate = new RevisionGate();
     entry.detach = liveConnectionFor(this.baseUrl).subscribeTopic(
-      `project:${projectId}`,
-      this.sinkFor(projectId, entry.gate),
+      topic,
+      this.sinkFor(topic, entry.gate),
     );
+    followsChanged();
   }
 
-  private sinkFor(projectId: string, gate: RevisionGate): LiveTopicSink {
+  private sinkFor(topic: string, gate: RevisionGate): LiveTopicSink {
     return {
       event: (event) => {
         if (!gate.accept(event)) return;
         this.store.applyEvent(event);
-        for (const listener of this.interestedIn(projectId))
-          listener.handlers.current.onEvent(event);
+        for (const listener of this.interestedIn(topic)) listener.handlers.current.onEvent(event);
       },
       resync: () => {
         gate.reset();
         this.store.resync();
-        for (const listener of this.interestedIn(projectId)) this.queueResync(listener);
+        for (const listener of this.interestedIn(topic)) this.queueResync(listener);
       },
     };
   }
@@ -188,8 +219,8 @@ class OverviewHub {
     });
   }
 
-  private interestedIn(projectId: string): OverviewListener[] {
-    return [...this.listeners].filter((listener) => listener.projects.has(projectId));
+  private interestedIn(topic: string): OverviewListener[] {
+    return [...this.listeners].filter((listener) => listener.topics.has(topic));
   }
 }
 
@@ -278,6 +309,27 @@ function subscribeAccount(listener: () => void): () => void {
   };
 }
 
+/**
+ * Whether the overview follows `topic` on this server. The connection may
+ * follow a session topic for an open session screen while the overview could
+ * not take it; only the overview's own subscription feeds the lists.
+ */
+export function overviewFollows(baseUrl: string, topic: string): boolean {
+  return hubs.get(hubScope(baseUrl, taskAccountScope()))?.follows(topic) === true;
+}
+
+/** Calls `listener` whenever an overview hub takes or releases a topic. */
+export function onOverviewFollowsChanged(listener: () => void): () => void {
+  followChanges.add(listener);
+  return () => {
+    followChanges.delete(listener);
+  };
+}
+
+function hubScope(baseUrl: string, account: string | null): string {
+  return JSON.stringify([baseUrl, account]);
+}
+
 /** Attach a view to the hub of this server and the signed-in account; another
  * account or server starts from an empty store. */
 function attachToHub(
@@ -285,7 +337,7 @@ function attachToHub(
   account: string | null,
   listener: OverviewListener,
 ): () => void {
-  const scope = JSON.stringify([baseUrl, account]);
+  const scope = hubScope(baseUrl, account);
   let hub = hubs.get(scope);
   if (hub === undefined) {
     hub = new OverviewHub(baseUrl, storeFor(scope));
@@ -320,16 +372,25 @@ export function useOverviewTopics(
   projectIds: readonly string[],
   onEvent: (event: DomainEvent) => void,
   onResync: () => void,
+  /** Listed sessions without a project: their changes reach only their own topic. */
+  sessionIds: readonly string[] = [],
 ): void {
   const handlers = useRef({ onEvent, onResync });
   handlers.current = { onEvent, onResync };
-  const key = [...new Set(projectIds)].sort().join('\n');
+  const key = [
+    ...new Set([
+      ...projectIds.map((id) => `project:${id}`),
+      ...sessionIds.map((id) => `session:${id}`),
+    ]),
+  ]
+    .sort()
+    .join('\n');
   // A view that stays mounted across a sign-in moves to the new account's store.
   const account = useSyncExternalStore(subscribeAccount, taskAccountScope, taskAccountScope);
   useEffect(() => {
     if (baseUrl === null || key === '') return undefined;
     return attachToHub(baseUrl, account, {
-      projects: new Set(key.split('\n')),
+      topics: new Set(key.split('\n')),
       handlers,
       resyncQueued: false,
       disposed: false,

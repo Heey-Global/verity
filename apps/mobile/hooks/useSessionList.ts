@@ -17,7 +17,12 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getVerityBaseUrl } from '../lib/client';
 import { liveConnectionFor, useLiveHints } from '../lib/liveConnection';
-import { useOverviewStore, useOverviewTopics } from '../lib/overviewTopics';
+import {
+  onOverviewFollowsChanged,
+  overviewFollows,
+  useOverviewStore,
+  useOverviewTopics,
+} from '../lib/overviewTopics';
 
 export interface UseSessionList extends SessionListState {
   /** Force an immediate reload (e.g. pull-to-refresh / retry button). `silent`
@@ -109,9 +114,14 @@ export function useSessionList(client: VerityClient): UseSessionList {
   );
   useLiveHints(getVerityBaseUrl(), onHints);
   // Answered requests and questions leave every view at once, even while Home
-  // is not on screen (ADR 0033). Project-less sessions still follow hints.
+  // is not on screen (ADR 0033). A session without a project — Verity Control
+  // outside advanced mode — announces its changes only on its own topic.
   const projectIds = useMemo(
     () => state.sessions.flatMap((session) => (session.projectId ? [session.projectId] : [])),
+    [state.sessions],
+  );
+  const projectlessIds = useMemo(
+    () => state.sessions.flatMap((session) => (session.projectId ? [] : [session.sessionId])),
     [state.sessions],
   );
   useOverviewTopics(
@@ -119,6 +129,7 @@ export function useSessionList(client: VerityClient): UseSessionList {
     projectIds,
     (event) => model.applyDomainEvent(event),
     () => model.applyHints([]),
+    projectlessIds,
   );
   // The server's own conditions reach an administrator as they change (ADR
   // 0033). For anyone else the server ends the topic, as the list read
@@ -144,24 +155,35 @@ export function useSessionList(client: VerityClient): UseSessionList {
         (path) => path.split('?')[0] === '/sessions' || path === '/provider-limits',
         [],
         // Every listed session's row, requests, questions and pull request
-        // arrive on its project's topic (ADR 0033), and sessions entering or
-        // leaving the list follow hints. A session without a project announces
-        // its pull request and branch only on its own topic, and a project
-        // past the topic limit is not followed: the list keeps watching then.
+        // arrive on its project's topic (ADR 0033), or on its own topic for a
+        // session without a project, and sessions entering or leaving the list
+        // follow hints. A topic past the limit is not followed: the list keeps
+        // watching then, and the server keeps rebuilding the list for it.
         {
           coverageChanged: coverageRechecks.register,
           covered: (path, connection) =>
             path === '/sessions' &&
             connection.topicsSupported &&
-            model.state.sessions.every(
-              (session) =>
-                !!session.projectId && connection.followsTopic(`project:${session.projectId}`),
-            ),
+            model.state.sessions.every((session) => {
+              if (session.projectId) return connection.followsTopic(`project:${session.projectId}`);
+              // An open session screen follows this topic too, but only the
+              // overview's own subscription feeds the list.
+              const topic = `session:${session.sessionId}`;
+              const baseUrl = getVerityBaseUrl();
+              return (
+                connection.followsTopic(topic) &&
+                baseUrl !== null &&
+                overviewFollows(baseUrl, topic)
+              );
+            }),
         },
       ),
     [client, model, coverageRechecks],
   );
   useEffect(() => coverageRechecks.run(), [coverageRechecks, state.sessions]);
+  // The overview taking or releasing a session's topic changes coverage too,
+  // while the connection may keep following it for an open session screen.
+  useEffect(() => onOverviewFollowsChanged(() => coverageRechecks.run()), [coverageRechecks]);
 
   // Focus only gates background requests; React state would redraw the entire
   // overview and embedded transcript during each navigation transition.
