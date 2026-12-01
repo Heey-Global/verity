@@ -537,6 +537,11 @@ export class SmbClient {
         );
       } catch (error) {
         if (error instanceof NetworkShareError && error.code === 'too_large') throw tooLarge();
+        // smbclient may handle SIGXFSZ and exit after EFBIG instead of being
+        // killed by it; a staged file at the cap still means the source grew.
+        const staged = await stat(local).catch(() => undefined);
+        if (error instanceof NetworkShareError && staged !== undefined && staged.size >= limit)
+          throw tooLarge();
         throw error;
       }
       const { size } = await stat(local);
