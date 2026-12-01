@@ -1,5 +1,42 @@
 import ts from 'typescript';
 
+/** @param {ts.Expression | undefined} expression @param {ts.Node} member */
+export function isCurrentDatabaseWiring(expression, member) {
+  return (
+    ts.isGetAccessorDeclaration(member) &&
+    ts.isIdentifier(member.name) &&
+    member.name.text === 'db' &&
+    member.modifiers?.length === 1 &&
+    member.modifiers[0].kind === ts.SyntaxKind.PrivateKeyword &&
+    expression &&
+    ts.isCallExpression(expression) &&
+    !ts.isOptionalChain(expression) &&
+    !expression.typeArguments?.length &&
+    ts.isIdentifier(expression.expression) &&
+    expression.expression.text === 'egressDestinationDb' &&
+    expression.arguments.length === 1 &&
+    isThisProperty(expression.arguments[0], 'rootDb') &&
+    member
+      .getSourceFile()
+      .statements.some(
+        (statement) =>
+          ts.isImportDeclaration(statement) &&
+          ts.isStringLiteral(statement.moduleSpecifier) &&
+          statement.moduleSpecifier.text === './egress-destination-mutation.js' &&
+          statement.importClause &&
+          !statement.importClause.isTypeOnly &&
+          statement.importClause.namedBindings &&
+          ts.isNamedImports(statement.importClause.namedBindings) &&
+          statement.importClause.namedBindings.elements.some(
+            (element) =>
+              !element.isTypeOnly &&
+              !element.propertyName &&
+              element.name.text === 'egressDestinationDb',
+          ),
+      )
+  );
+}
+
 /** A getter constructs a fresh store bound to the database active at access time.
  * @param {ts.Expression | undefined} expression
  * @param {ts.Node} member
