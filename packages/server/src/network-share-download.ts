@@ -76,7 +76,7 @@ export async function downloadToWorktree(
   const codeRunnerLayout = basename(sessions) === '.verity-sessions';
   const trustedAncestor = codeRunnerLayout ? dirname(sessions) : sessions;
   let root = '';
-  let stagingParent = '';
+  let stagingParent: string;
   const verifyParent = async () => {
     if ((await realpath(parentFd)) !== root || (await realpath(worktree)) !== root)
       throw new ControlPlaneSessionToolError('workspacePath must stay inside the workspace.');
@@ -187,7 +187,7 @@ export async function downloadToWorktree(
     if (code === 'EEXIST') throw new ControlPlaneSessionToolError('workspacePath already exists.');
     if (code === 'ENOSPC' || code === 'EDQUOT')
       throw new ControlPlaneSessionToolError(
-        'The workspace has insufficient space for the download.',
+        'The server has insufficient disk space for the download.',
       );
     // Raw filesystem errors carry host paths; agents get a stable message instead.
     if (typeof code === 'string' && typeof (error as NodeJS.ErrnoException).syscall === 'string')

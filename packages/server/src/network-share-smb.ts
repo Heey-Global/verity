@@ -165,7 +165,7 @@ async function runBatch(
   options: SmbClientOptions,
   configDir: string,
   /** A local download to keep under the file limit while it is written. */
-  download?: { path: string; maxBytes: number; hardLimit?: boolean },
+  download?: { path: string; maxBytes: number; hardLimit?: boolean | undefined },
   signal?: AbortSignal,
 ): Promise<string[]> {
   signal?.throwIfAborted();
@@ -263,6 +263,11 @@ async function runBatch(
       signal?.removeEventListener('abort', abort);
       clearTimeout(timer);
       clearInterval(watchdog);
+      // Under prlimit, a missing smbclient is reported by prlimit, not as ENOENT.
+      if (hardLimit && /^prlimit: failed to execute/mu.test(text)) {
+        reject(new NetworkShareError('failed', 'spawn'));
+        return;
+      }
       resolve({ output: text, timedOut, tooLarge: tooLarge || exitSignal === 'SIGXFSZ' });
     });
     child.stdin.on('error', () => undefined);
@@ -553,7 +558,12 @@ export class SmbClient {
       }
       const { size } = await stat(local);
       if (size > limit) throw tooLarge();
-      if (size !== info.size) throw new NetworkShareError('failed');
+      if (size !== info.size)
+        throw new NetworkShareError(
+          'failed',
+          undefined,
+          'The file changed on the share during the download; try again once it is complete.',
+        );
       return size;
     });
   }
