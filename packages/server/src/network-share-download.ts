@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
-import { lstat, mkdtemp, open, realpath, rm } from 'node:fs/promises';
+import { lstat, mkdtemp, open, realpath, rmdir, unlink } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { dirname, isAbsolute, join, win32 } from 'node:path';
 
@@ -56,8 +56,13 @@ export async function downloadToWorktree(
     );
     signal?.throwIfAborted();
     const staging = await mkdtemp(join(parentFd, '.verity-download-'));
+    const stagingDirectory = await open(
+      staging,
+      constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+    );
+    const pinnedStaging = `/proc/self/fd/${stagingDirectory.fd}`;
+    const file = join(pinnedStaging, 'payload');
     try {
-      const file = join(staging, 'payload');
       const handle = await open(file, 'wx', 0o644);
       try {
         const pinnedFile = `/proc/${process.pid}/fd/${handle.fd}`;
@@ -78,12 +83,34 @@ export async function downloadToWorktree(
             'The download could not be published in the workspace.',
           );
         }
+        try {
+          await verifyParent();
+        } catch (error) {
+          const published = await lstat(pinnedTarget).catch(() => undefined);
+          const downloaded = await handle.stat();
+          if (published?.dev === downloaded.dev && published.ino === downloaded.ino)
+            await unlink(pinnedTarget);
+          throw error;
+        }
         return { path: workspacePath, size };
       } finally {
-        await handle.close();
+        try {
+          const original = await handle.stat();
+          const current = await lstat(file).catch(() => undefined);
+          if (current?.dev === original.dev && current.ino === original.ino) await unlink(file);
+        } finally {
+          await handle.close();
+        }
       }
     } finally {
-      await rm(staging, { recursive: true, force: true });
+      try {
+        const opened = await stagingDirectory.stat();
+        const current = await lstat(staging).catch(() => undefined);
+        if (current?.dev === opened.dev && current.ino === opened.ino)
+          await rmdir(staging).catch(() => undefined);
+      } finally {
+        await stagingDirectory.close();
+      }
     }
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import {
+  mkdir,
   mkdtemp,
   readdir,
   readlink,
@@ -12,7 +13,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { downloadToWorktree } from './network-share-download.js';
@@ -115,17 +116,36 @@ describe('network share downloads to a session workspace', () => {
     expect(await readdir(share.root)).toEqual([]);
   });
 
-  it('publishes the pinned file even if its staging name is replaced', async () => {
+  it('publishes the pinned file without deleting a replacement staging directory', async () => {
     const target = join(workspace, 'episode.mp3');
+    const unrelated = join(workspace, 'unrelated');
+    await mkdir(unrelated);
+    await writeFile(join(unrelated, 'keep'), 'keep');
+    let replaced: string | undefined;
     await downloadToWorktree(workspace, 'episode.mp3', async (file) => {
       await writeFile(file, 'data');
-      const stagingName = await readlink(file);
-      await rename(stagingName, `${stagingName}.original`);
-      await writeFile(stagingName, 'fake');
+      replaced = dirname(await readlink(file));
+      await rename(replaced, join(workspace, 'moved'));
+      await rename(unrelated, replaced);
       return 4;
     });
     expect(await hash(target)).toEqual([createHash('sha256').update('data').digest()]);
-    expect(await readdir(workspace)).toEqual(['episode.mp3']);
+    expect(await readdir(replaced!)).toEqual(['keep']);
+    expect(await readdir(join(workspace, 'moved'))).toEqual([]);
+  });
+
+  it('refuses publication when the destination directory moves during transfer', async () => {
+    const directory = join(workspace, 'destination');
+    await mkdir(directory);
+    const moved = join(share.root, 'outside');
+    await expect(
+      downloadToWorktree(workspace, 'destination/episode.mp3', async (file) => {
+        await writeFile(file, 'data');
+        await rename(directory, moved);
+        return 4;
+      }),
+    ).rejects.toThrow('inside the workspace');
+    expect(await readdir(moved)).toEqual([]);
   });
 
   it('keeps a file created at the destination during transfer', async () => {

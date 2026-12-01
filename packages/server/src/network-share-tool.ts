@@ -18,6 +18,7 @@ import {
 } from './network-share-access.js';
 
 import { downloadToWorktree } from './network-share-download.js';
+import { projectTransportSignal } from './project-transport-authority.js';
 
 export { SIGN_IN_PAUSE_MS } from './network-share-operations.js';
 import {
@@ -373,14 +374,13 @@ export function createNetworkShareTool(deps: {
           const download = deps.client.download?.bind(deps.client);
           if (!download)
             throw new ControlPlaneSessionToolError('Network share downloads are unavailable.');
+          const signal = projectTransportSignal(input.signal ?? new AbortController().signal);
           return downloadToWorktree(
             session.worktree,
             request.workspacePath,
             (local) =>
-              run(input, 'read', folder, (target) =>
-                download(target, sharePath, local, input.signal),
-              ),
-            input.signal,
+              run(input, 'read', folder, (target) => download(target, sharePath, local, signal)),
+            signal,
           );
         }
         case 'create':
