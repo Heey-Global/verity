@@ -61,7 +61,7 @@ separately by `TRADEMARKS.md`.
 | CC0-1.0 | 2 |
 | ISC | 65 |
 | LGPL-3.0-or-later | 10 |
-| MIT | 1054 |
+| MIT | 1055 |
 | MIT AND Apache-2.0 | 1 |
 | MIT AND OFL-1.1 | 1 |
 | MPL-2.0 | 12 |
@@ -1064,6 +1064,7 @@ separately by `TRADEMARKS.md`.
 | parse-json | MIT | [source](https://www.npmjs.com/package/parse-json) |
 | parse-png | MIT | [source](https://www.npmjs.com/package/parse-png) |
 | parse-srcset | MIT | [source](https://www.npmjs.com/package/parse-srcset) |
+| parse-standard-args | MIT | [source](https://www.npmjs.com/package/parse-standard-args) |
 | parse5 | MIT | [source](https://www.npmjs.com/package/parse5) |
 | parseurl | MIT | [source](https://www.npmjs.com/package/parseurl) |
 | path-exists | MIT | [source](https://www.npmjs.com/package/path-exists) |
