@@ -213,6 +213,8 @@ async function runBatch(
     }
     const abort = () => child.kill('SIGKILL');
     signal?.addEventListener('abort', abort, { once: true });
+    // A listener added to an already aborted signal never fires.
+    if (signal?.aborted) abort();
     let text = '';
     let timedOut = false;
     let tooLarge = false;

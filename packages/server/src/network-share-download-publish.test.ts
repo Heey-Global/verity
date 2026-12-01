@@ -34,10 +34,11 @@ vi.mock('node:child_process', async (importOriginal) => {
   const execFile = ((...args: Parameters<typeof ExecFile>) => {
     const callback = args[args.length - 1] as (error: Error | null) => void;
     const run = () => (actual.execFile as (...a: unknown[]) => unknown)(...args);
-    const hook = hooks.beforeLink;
-    hooks.beforeLink = undefined;
-    if (args[0] === 'ln' && hook) void hook().then(run, callback);
-    else run();
+    const hook = args[0] === 'ln' ? hooks.beforeLink : undefined;
+    if (hook) {
+      hooks.beforeLink = undefined;
+      void hook().then(run, callback);
+    } else run();
   }) as typeof ExecFile;
   return { ...actual, execFile };
 });

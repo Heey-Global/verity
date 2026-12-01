@@ -15,6 +15,8 @@ let downloadsInFlight = 0;
 /** Space that must stay free on the data volume after a full-size download. */
 const DOWNLOAD_FREE_SPACE_RESERVE = 2_000_000_000;
 /** Longer than any download may run, so only spools of a crashed server match. */
+/** A hard link is one metadata operation; anything slower is a hung volume. */
+const LINK_TIMEOUT_MS = 10_000;
 const STALE_STAGING_MS = 6 * 60 * 60 * 1000;
 
 /** Removes spools a server crash left behind; they can hold up to 100 MB each. */
@@ -104,7 +106,8 @@ export async function downloadToWorktree(
     downloadsInFlight += 1;
     claimed = true;
     const slots = downloadsInFlight;
-    await reapStaleStaging(stagingParent);
+    // In the background: a slow sweep must not eat into the tool call's deadline.
+    void reapStaleStaging(stagingParent).catch(() => undefined);
     const { bavail, bsize } = await statfs(stagingParent, { bigint: true });
     if (
       bavail * bsize <
@@ -135,6 +138,7 @@ export async function downloadToWorktree(
           // LC_ALL=C keeps the cross-device message below independent of the locale.
           await exec('ln', ['-LT', '--', pinnedFile, pinnedTarget], {
             env: { ...process.env, LC_ALL: 'C' },
+            timeout: LINK_TIMEOUT_MS,
           });
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code === 'ENOENT')

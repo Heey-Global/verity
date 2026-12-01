@@ -180,9 +180,11 @@ describe('network share downloads to a session workspace', () => {
       await writeFile(file, 'data');
       return 4;
     });
-    const left = await readdir(workspace);
-    expect(left).toContain('.verity-download-recent');
-    expect(left).not.toContain('.verity-download-stale');
+    // The sweep runs in the background so it cannot delay the tool call.
+    await vi.waitFor(async () =>
+      expect(await readdir(workspace)).not.toContain('.verity-download-stale'),
+    );
+    expect(await readdir(workspace)).toContain('.verity-download-recent');
   });
 
   it('refuses a session without an absolute workspace', async () => {
