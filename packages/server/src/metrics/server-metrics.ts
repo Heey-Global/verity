@@ -268,14 +268,17 @@ export class ServerMetrics {
     const endpoint = observation.endpoint ?? 'other';
     let key = `${observation.cause} ${endpoint}`;
     let row = this.githubEndpoints.get(key);
+    let cause = observation.cause;
+    // Past the cap everything new folds into one row, whatever it names.
     if (row === undefined && this.githubEndpoints.size >= MAX_GITHUB_ENDPOINT_ROWS) {
-      key = `${OVERFLOW_ROUTE} ${endpoint}`;
+      cause = OVERFLOW_ROUTE;
+      key = OVERFLOW_ROUTE;
       row = this.githubEndpoints.get(key);
     }
     if (row === undefined) {
       row = {
-        cause: key.startsWith(`${OVERFLOW_ROUTE} `) ? OVERFLOW_ROUTE : observation.cause,
-        endpoint,
+        cause,
+        endpoint: cause === OVERFLOW_ROUTE ? OVERFLOW_ROUTE : endpoint,
         calls: 0,
         notModified: 0,
       };

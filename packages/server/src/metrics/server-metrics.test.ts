@@ -113,8 +113,11 @@ describe('ServerMetrics', () => {
         rateLimit: null,
         endpoint: `kind-${index}`,
       });
-    expect(metrics.githubEndpoints.size).toBe(MAX_GITHUB_ENDPOINT_ROWS + 10);
-    expect([...metrics.githubEndpoints.values()].at(-1)?.cause).toBe(OVERFLOW_ROUTE);
+    expect(metrics.githubEndpoints.size).toBe(MAX_GITHUB_ENDPOINT_ROWS + 1);
+    expect([...metrics.githubEndpoints.values()].at(-1)).toMatchObject({
+      cause: OVERFLOW_ROUTE,
+      calls: 10,
+    });
     // The series still name each of the 50 causes, one series apiece.
     expect(metrics.external.size).toBe(50);
   });
