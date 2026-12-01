@@ -11,6 +11,16 @@ import type { NetworkShareClient } from './network-share-smb.js';
 import { createNetworkShareTool, createServerNetworkShareTool } from './network-share-tool.js';
 import { ControlPlaneSessionAuthorityError } from './session-handoff-tool.js';
 
+// Keep the free-space reserve independent of the disk the tests run on.
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  const statfs = (async (path: string, options?: { bigint?: boolean }) => {
+    const real = await actual.statfs(path, { bigint: true });
+    return options?.bigint ? { ...real, bavail: 1n << 40n, bsize: 4096n } : real;
+  }) as typeof actual.statfs;
+  return { ...actual, statfs };
+});
+
 const ADMIN = '00000000-0000-4000-8000-000000000001';
 let ctx: TestDb;
 let store: EventStore;

@@ -13,6 +13,7 @@ const STAGING_PREFIX = '.verity-download-';
 /** Space that must stay free on the data volume after a full-size download. */
 const DOWNLOAD_FREE_SPACE_RESERVE = 2_000_000_000;
 /** Longer than any download may run, so only spools of a crashed server match. */
+let downloadsInFlight = 0;
 const STALE_STAGING_MS = 6 * 60 * 60 * 1000;
 
 /** Removes spools a server crash left behind; they can hold up to 100 MB each. */
@@ -75,6 +76,7 @@ export async function downloadToWorktree(
       () => true,
       () => false,
     );
+  let claimed = false;
   try {
     root = await realpath(parentFd);
     await verifyParent();
@@ -95,13 +97,18 @@ export async function downloadToWorktree(
         ? dirname(dirname(worktreeParent))
         : worktreeParent;
     await reapStaleStaging(stagingParent);
-    // Downloads need no approval, so a looping agent must not be able to fill
-    // the volume other sessions and projects share.
+    // Downloads need no approval, so neither a looping agent nor parallel calls
+    // may fill the volume other sessions and projects share. Each running
+    // download claims a full-size slot until it finishes.
     const { bavail, bsize } = await statfs(stagingParent, { bigint: true });
-    if (bavail * bsize < BigInt(DOWNLOAD_FREE_SPACE_RESERVE + NETWORK_SHARE_MAX_DOWNLOAD_BYTES))
+    const needed =
+      DOWNLOAD_FREE_SPACE_RESERVE + (downloadsInFlight + 1) * NETWORK_SHARE_MAX_DOWNLOAD_BYTES;
+    if (bavail * bsize < BigInt(needed))
       throw new ControlPlaneSessionToolError(
-        'The server is low on disk space; free space in the workspace before downloading more.',
+        'The server is low on disk space for downloads. Try again later or ask an administrator.',
       );
+    downloadsInFlight += 1;
+    claimed = true;
     const staging = await mkdtemp(join(stagingParent, STAGING_PREFIX));
     try {
       const handle = await open(join(staging, 'payload'), 'wx', 0o644);
@@ -170,6 +177,7 @@ export async function downloadToWorktree(
       );
     throw error;
   } finally {
+    if (claimed) downloadsInFlight -= 1;
     await parent.close();
   }
 }

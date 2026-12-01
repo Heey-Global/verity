@@ -13,7 +13,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   const statfs = (async (path: string, options?: { bigint?: boolean }) => {
     const real = await actual.statfs(path, { bigint: true });
-    const result = hooks.freeBlocks === undefined ? real : { ...real, bavail: hooks.freeBlocks };
+    const result = { ...real, bavail: hooks.freeBlocks ?? 1n << 40n, bsize: 4096n };
     return options?.bigint ? result : real;
   }) as typeof actual.statfs;
   return { ...actual, statfs };
@@ -93,5 +93,25 @@ describe('network share download publication', () => {
     );
     expect(download).not.toHaveBeenCalled();
     expect(await readdir(base)).toEqual(['session']);
+  });
+
+  it('counts running downloads against the reserve', async () => {
+    // Parallel calls each saw the same free space before; one slot short of a
+    // second full-size download must refuse the second call.
+    const workspace = join(base, 'session');
+    await mkdir(workspace);
+    hooks.freeBlocks = BigInt(Math.ceil((2_000_000_000 + 150_000_000) / 4096));
+    let release!: () => void;
+    const first = downloadToWorktree(workspace, 'one.mp3', async (file) => {
+      await new Promise<void>((resolve) => (release = resolve));
+      await writeFile(file, 'data');
+      return 4;
+    });
+    await vi.waitFor(() => expect(release).toBeDefined());
+    await expect(downloadToWorktree(workspace, 'two.mp3', vi.fn())).rejects.toThrow(
+      'low on disk space',
+    );
+    release();
+    await expect(first).resolves.toEqual({ path: 'one.mp3', size: 4 });
   });
 });

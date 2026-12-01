@@ -19,6 +19,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { downloadToWorktree } from './network-share-download.js';
 import { createFakeShare, FAKE_TARGET, type FakeShare } from './network-share-smb.test-helper.js';
 
+// Keep the free-space reserve independent of the disk the tests run on.
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  const statfs = (async (path: string, options?: { bigint?: boolean }) => {
+    const real = await actual.statfs(path, { bigint: true });
+    return options?.bigint ? { ...real, bavail: 1n << 40n, bsize: 4096n } : real;
+  }) as typeof actual.statfs;
+  return { ...actual, statfs };
+});
+
 const hash = (path: string) => createReadStream(path).pipe(createHash('sha256')).toArray();
 
 describe('network share downloads to a session workspace', () => {
