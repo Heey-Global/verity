@@ -49,6 +49,8 @@ export function projectTransportSignal(timeout: AbortSignal): AbortSignal {
 export async function withProjectTransportAuthority<T>(
   authority: ProjectTransportAuthority,
   execute: () => Promise<T>,
+  /** A successful atomic write remains committed if cancellation arrives after publication. */
+  options?: { committedResult?: boolean },
 ): Promise<T> {
   const abort = new AbortController();
   const scoped = { ...authority, signal: AbortSignal.any([authority.signal, abort.signal]) };
@@ -72,7 +74,7 @@ export async function withProjectTransportAuthority<T>(
     return await authorityScope.run(scoped, async () => {
       await assertProjectTransportAuthority();
       const result = await execute();
-      scoped.signal.throwIfAborted();
+      if (!options?.committedResult) scoped.signal.throwIfAborted();
       return result;
     });
   } finally {

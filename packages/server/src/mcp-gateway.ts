@@ -1341,6 +1341,11 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
                 },
               },
               execute,
+              {
+                committedResult:
+                  toolName === 'verity_network_shares' &&
+                  (request.data as { action?: string }).action === 'download',
+              },
             );
     } catch (error) {
       if (error instanceof DopplerSecretResolutionError) {
