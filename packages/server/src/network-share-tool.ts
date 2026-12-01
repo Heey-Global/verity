@@ -3,6 +3,7 @@
 // folder stops working for running sessions with their next call.
 import type { EventStore, ProjectNetworkShareFolderRecord } from '@verity/store';
 import {
+  escapedNetworkSharePath,
   networkShareNeedsApproval,
   networkShareRequestSchema,
   type NetworkShareRequest,
@@ -352,7 +353,15 @@ export function createNetworkShareTool(deps: {
           const entries = await run(input, 'read', folder, (target) =>
             deps.client.list(target, sharePath),
           );
-          return { path: relative(sharePath), entries };
+          return {
+            path: relative(sharePath),
+            entries: entries.map((entry) => {
+              const path = escapedNetworkSharePath(
+                [relative(sharePath), entry.name].filter(Boolean).join('/'),
+              );
+              return path === undefined ? entry : { ...entry, path };
+            }),
+          };
         }
         case 'read': {
           const file = await run(input, 'read', folder, (target) =>

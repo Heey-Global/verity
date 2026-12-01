@@ -85,6 +85,20 @@ describe.skipIf(!config)('SmbClient against Samba', () => {
     );
   });
 
+  it('reads a file using the private-use characters returned by list', async () => {
+    const name = 'Track\uF022 question\uF025.mp3';
+    const folder = `${base}/Other`;
+    writeFileSync(local('Other', name), 'audio');
+    try {
+      const entries = await client.list(target(), folder);
+      expect(entries).toEqual([{ name, kind: 'file', size: 5 }]);
+      const file = await client.read(target(), `${folder}/${entries[0]!.name}`);
+      expect(file.content.toString()).toBe('audio');
+    } finally {
+      rmSync(local('Other', name), { force: true });
+    }
+  });
+
   it('lists folders and reads files', async () => {
     expect(await client.list(target(), base)).toEqual([
       { name: 'Briefs', kind: 'folder', size: 0 },

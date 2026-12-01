@@ -14,7 +14,11 @@ import {
 import { createHash } from 'node:crypto';
 
 import { networkShareLevelAllows, type NetworkShareLevelOf } from './network-share-access.js';
-import { networkShareIsMutation, type NetworkShareRequest } from './network-share-request.js';
+import {
+  decodeNetworkSharePath,
+  networkShareIsMutation,
+  type NetworkShareRequest,
+} from './network-share-request.js';
 import { withNetworkShareTarget } from './network-share-routes.js';
 import { NetworkShareError, type NetworkShareClient, type SmbTarget } from './network-share-smb.js';
 
@@ -58,10 +62,15 @@ const NOT_AVAILABLE =
   'This folder is not available to you (anymore). Call folders for the current list.';
 
 /** A path relative to a granted folder, normalized; an unusable one is an invalid request. */
-function networkShareRelativePath(path: string): string {
+function networkShareRelativePath(path: string, escaped = false): string {
   try {
-    return normalizeNetworkSharePath(path);
+    return normalizeNetworkSharePath(escaped ? decodeNetworkSharePath(path) : path);
   } catch (error) {
+    if (error instanceof URIError)
+      throw new NetworkShareRefusal(
+        'invalid',
+        'Copy the escaped path exactly as returned by list.',
+      );
     if (error instanceof InvalidNetworkSharePathError)
       throw new NetworkShareRefusal('invalid', error.message);
     throw error;
@@ -109,7 +118,7 @@ export function createNetworkShareOperations(deps: {
     const levelOf = await levelsFor();
     if (!networkShareLevelAllows(levelOf(folder), 'read'))
       throw new NetworkShareRefusal('unavailable', NOT_AVAILABLE);
-    const relative = networkShareRelativePath(request.path ?? '');
+    const relative = networkShareRelativePath(request.path ?? '', true);
     const sharePath = [folder.path, relative].filter(Boolean).join('/');
     // Normalization already refuses `..`; this keeps the boundary explicit.
     if (!networkSharePathWithin(folder.path, sharePath))
@@ -162,7 +171,7 @@ export function createNetworkShareOperations(deps: {
           'invalid',
           'Files can only be moved between folders on the same network share.',
         );
-      const to = networkShareRelativePath(request.toPath);
+      const to = networkShareRelativePath(request.toPath, true);
       if (to === '')
         throw new NetworkShareRefusal('invalid', 'toPath names the new place of the item.');
       destination = { folder: target, sharePath: [target.path, to].filter(Boolean).join('/') };

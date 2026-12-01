@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { networkShareCommitsResult } from './network-share-request.js';
+import {
+  decodeNetworkSharePath,
+  escapedNetworkSharePath,
+  networkShareCommitsResult,
+} from './network-share-request.js';
 
 describe('network share results that survive late cancellation', () => {
   it('keeps only a published download', () => {
@@ -14,4 +18,10 @@ describe('network share results that survive late cancellation', () => {
     expect(networkShareCommitsResult('verity_network_shares', null)).toBe(false);
     expect(networkShareCommitsResult('verity_network_shares', undefined)).toBe(false);
   });
+});
+
+it('only advertises escaped paths within the decoded length limit', () => {
+  const maxLength = ('\uF022'.repeat(255) + '/').repeat(4);
+  expect(decodeNetworkSharePath(escapedNetworkSharePath(maxLength)!)).toBe(maxLength);
+  expect(escapedNetworkSharePath(maxLength + 'a')).toBeUndefined();
 });
