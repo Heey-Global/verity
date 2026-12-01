@@ -260,6 +260,18 @@ describe('repair supervision', () => {
     expect(later.filter((kind) => kind === 'failed')).toHaveLength(1);
     expect(later.filter((kind) => kind === 'fixed')).toHaveLength(1);
   });
+  it('files no new failure for a green push after a fix on a new head', async () => {
+    const repairs = ctx.store.repairs;
+    await repairs.observe('a', 'pr:42', 'sha1', '{}');
+    await repairs.observePassing('a', 'pr:42', 'sha2', '{}');
+    const fixed = (await repairs.incidents('a')).find((i) => i.revision === 'sha2')!;
+    await repairs.resolve(fixed.id, 'sha2');
+    // The superseded failure is now the most recently touched row; deciding by it
+    // filed every later green push as a fresh case and wrote "fixed" again.
+    await repairs.supersede('a', 'pr:42', 'sha2');
+    await repairs.observePassing('a', 'pr:42', 'sha3', '{}');
+    expect((await repairs.incidents('a')).map((i) => i.revision).sort()).toEqual(['sha1', 'sha2']);
+  });
   it('does not dispatch when consent is revoked during session creation', async () => {
     await ctx.store.repairs.configure('a', 'user', 'automatic');
     const h = harness();

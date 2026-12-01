@@ -322,8 +322,9 @@ export class RepairSupervisionStore {
    * incident and never records a failure: the sweep sees the same green check every
    * two minutes, and reopening on each sweep wrote "failed" and "green again" for a
    * pull request that never failed again. It files the green revision only while the
-   * resource's most recent incident is still unresolved (open, or superseded by this
-   * push), so a later green push after a resolved failure files nothing.
+   * resource's most recent incident that a push did not supersede is still unresolved,
+   * so a later green push after a resolved failure files nothing, whichever older
+   * revision was superseded last.
    */
   async observePassing(
     projectId: string,
@@ -333,7 +334,7 @@ export class RepairSupervisionStore {
   ): Promise<void> {
     await sql`insert into repair_incidents (id, project_id, resource, revision, evidence)
       select ${randomUUID()}, ${projectId}, ${resource}, ${revision}, ${evidence}
-      where (select state from repair_incidents where project_id = ${projectId} and resource = ${resource} order by updated_at desc limit 1) is distinct from 'resolved'
+      where (select state from repair_incidents where project_id = ${projectId} and resource = ${resource} and state <> 'superseded' order by updated_at desc limit 1) is distinct from 'resolved'
         and exists (select 1 from repair_incidents where project_id = ${projectId} and resource = ${resource})
       on conflict (project_id, resource, revision) do update set evidence = excluded.evidence`.execute(
       this.db,
