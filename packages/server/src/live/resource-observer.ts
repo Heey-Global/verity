@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto';
 import { liveResourceInterval, type LiveResource } from '@verity/events';
 
-type Reader = (resource: LiveResource) => Promise<{ statusCode: number; body: string }>;
+/** Reads a resource. `validator` is the tag of the last answer read in full;
+ * a route that supports it answers 304 with no body when nothing changed, and
+ * `etag` carries the tag of a full answer. */
+type Reader = (
+  resource: LiveResource,
+  validator?: string,
+) => Promise<{ statusCode: number; body: string; etag?: string | undefined }>;
 /** `pr-status`: a pull request status changed; `pr-read`: a pull request read
  * finished, and its answer is the change. */
 type InvalidationSource = 'pr-status' | 'pr-read';
@@ -10,6 +16,10 @@ type Entry = {
   resource: LiveResource;
   listeners: Set<Listener>;
   digest?: string;
+  /** The tag of the answer `digest` was taken from. */
+  etag?: string | undefined;
+  /** Whether that answer showed provisioning, which a 304 cannot show again. */
+  provisioning?: boolean;
   authorized?: boolean;
   running: boolean;
   pending: boolean;
@@ -140,12 +150,24 @@ export class ResourceObserver {
     entry.running = true;
     try {
       const listener = entry.listeners.values().next().value!;
-      const result = await listener.read(entry.resource);
+      // The overview lists run to hundreds of kilobytes; revalidating spares
+      // copying and hashing an answer that is the one compared last time.
+      const baseline = entry.digest;
+      const validator = baseline === undefined ? undefined : entry.etag;
+      const answer = await listener.read(entry.resource, validator);
       if (this.closed || entry.listeners.size === 0) return;
-      const digest = createHash('sha256')
-        .update(String(result.statusCode))
-        .update(result.body)
-        .digest('hex');
+      // Unchanged only against the answer the tag was sent for.
+      const unchanged =
+        answer.statusCode === 304 && validator !== undefined && entry.digest === baseline;
+      if (answer.statusCode === 304 && !unchanged) {
+        // A 304 for another answer says nothing about this one: read again.
+        entry.pending = true;
+        return;
+      }
+      const result = unchanged ? { ...answer, statusCode: 200 } : answer;
+      const digest = unchanged
+        ? baseline!
+        : createHash('sha256').update(String(result.statusCode)).update(result.body).digest('hex');
       if (result.statusCode >= 200 && result.statusCode < 300) {
         for (const current of entry.listeners) {
           // A write can land between the screen's read and subscription. The
@@ -162,12 +184,17 @@ export class ResourceObserver {
         for (const current of entry.listeners) current.changed();
       }
       entry.authorized = result.statusCode >= 200 && result.statusCode < 300;
-      if (!entry.pending) entry.digest = digest;
       // Provisioning needs prompt observation even with the list cache enabled.
-      const provisioning =
-        /"(?:lifecycleState|state)":"(?:cloning|container_starting|sleeping_starting|waking)"/u.test(
-          result.body,
-        );
+      const provisioning = unchanged
+        ? entry.provisioning === true
+        : /"(?:lifecycleState|state)":"(?:cloning|container_starting|sleeping_starting|waking)"/u.test(
+            result.body,
+          );
+      if (!entry.pending && !unchanged) {
+        entry.digest = digest;
+        entry.etag = entry.authorized ? answer.etag : undefined;
+        entry.provisioning = provisioning;
+      }
       entry.next = Date.now() + (provisioning ? 2_000 : liveResourceInterval(entry.resource.path)!);
     } catch {
       // The next backend observation retries; a transient read must not drop a
