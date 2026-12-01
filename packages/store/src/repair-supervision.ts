@@ -316,6 +316,40 @@ export class RepairSupervisionStore {
       })().catch(() => undefined);
     return incident;
   }
+  /**
+   * A passing check on `revision`, so the caller can resolve a failure there and
+   * reset its repair budget. Unlike {@link observe} it never reopens a resolved
+   * incident and never records a failure: the sweep sees the same green check every
+   * two minutes, and reopening on each sweep wrote "failed" and "green again" for a
+   * pull request that never failed again. It files the green revision only while the
+   * resource's most recent incident is still unresolved (open, or superseded by this
+   * push), so a later green push after a resolved failure files nothing.
+   */
+  async observePassing(
+    projectId: string,
+    resource: string,
+    revision: string,
+    evidence: string,
+  ): Promise<void> {
+    await sql`insert into repair_incidents (id, project_id, resource, revision, evidence)
+      select ${randomUUID()}, ${projectId}, ${resource}, ${revision}, ${evidence}
+      where (select state from repair_incidents where project_id = ${projectId} and resource = ${resource} order by updated_at desc limit 1) is distinct from 'resolved'
+        and exists (select 1 from repair_incidents where project_id = ${projectId} and resource = ${resource})
+      on conflict (project_id, resource, revision) do update set evidence = excluded.evidence`.execute(
+      this.db,
+    );
+    // Only a green revision still waiting to resolve joins its issue; filing is
+    // informational and never fails the sweep that observed the check.
+    const unfiled = (
+      await sql<{
+        id: string;
+      }>`select id from repair_incidents where project_id = ${projectId} and resource = ${resource} and revision = ${revision} and issue_id is null and state not in ('resolved', 'superseded')`.execute(
+        this.db,
+      )
+    ).rows[0];
+    if (unfiled)
+      await this.projectQA.file(projectId, unfiled.id, resource, revision).catch(() => undefined);
+  }
   async dispatchReceipt(id: string): Promise<
     | {
         session_id: string;

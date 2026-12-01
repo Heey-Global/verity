@@ -250,8 +250,7 @@ export function createRepairSupervisor(deps: RepairSupervisorDeps) {
               status.checks.failed === 0 &&
               status.checks.successful === status.checks.total
             ) {
-              if ((await store.incidents(project.id)).some((i) => i.resource === resource))
-                await store.observe(project.id, resource, sha, evidence);
+              await store.observePassing(project.id, resource, sha, evidence);
               for (const incident of await store.incidents(project.id))
                 if (incident.resource === resource && incident.revision === sha)
                   await store.resolve(incident.id, sha);
@@ -286,13 +285,8 @@ export function createRepairSupervisor(deps: RepairSupervisorDeps) {
                 run.sha,
                 JSON.stringify({ ...run, observedAt: new Date().toISOString() }),
               );
-            if (
-              run.conclusion === 'success' &&
-              (await store.incidents(project.id)).some(
-                (i) => i.resource === `workflow:${run.workflow}`,
-              )
-            )
-              await store.observe(
+            if (run.conclusion === 'success')
+              await store.observePassing(
                 project.id,
                 `workflow:${run.workflow}`,
                 run.sha,
