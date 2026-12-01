@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
+import { isStoreWiring } from './store-architecture-wiring.mjs';
 import { serverImportViolations } from './server-import-guard.mjs';
 const FACADE = 'packages/store/src/store.ts';
 const SESSION_MOVE_COMPATIBILITY = 'packages/store/src/session-move-compatibility.ts';
@@ -157,7 +158,16 @@ export function facadeImplementations(
       (member.parent === facade &&
         !decorators?.length &&
         !computedName &&
-        isStoreWiring(initializer, member))
+        (isStoreWiring(initializer, member) ||
+          (name === 'eventWrites' &&
+            ts.isGetAccessorDeclaration(member) &&
+            member.modifiers?.length === 1 &&
+            member.modifiers[0].kind === ts.SyntaxKind.ProtectedKeyword &&
+            expression &&
+            ts.isPropertyAccessExpression(expression) &&
+            !ts.isOptionalChain(expression) &&
+            expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+            expression.name.text === 'eventWriteStore')))
     ) {
       continue;
     }
@@ -184,21 +194,6 @@ export function facadeImplementations(
         );
       }
     }
-    if (member.parent === facade && name === 'eventWrites' && ts.isGetAccessorDeclaration(member)) {
-      const modifiers = member.modifiers?.map((modifier) =>
-        modifier.kind === ts.SyntaxKind.ProtectedKeyword
-          ? ts.factory.createModifier(ts.SyntaxKind.PrivateKeyword)
-          : modifier,
-      );
-      fingerprintMember = ts.factory.updateGetAccessorDeclaration(
-        member,
-        modifiers,
-        member.name,
-        member.parameters,
-        member.type,
-        member.body,
-      );
-    }
     const syntax = ts
       .createPrinter({ removeComments: true })
       .printNode(ts.EmitHint.Unspecified, fingerprintMember, source);
@@ -208,140 +203,6 @@ export function facadeImplementations(
     });
   }
   return debt;
-}
-
-/** @param {ts.Expression | undefined} initializer @param {ts.Node} member */
-function isStoreWiring(initializer, member) {
-  if (
-    !initializer ||
-    !ts.isNewExpression(initializer) ||
-    !ts.isIdentifier(initializer.expression)
-  ) {
-    return false;
-  }
-  const storeName = initializer.expression.text;
-  if (storeName === 'ProjectChangeFeed' || storeName === 'MessageProjectionStore') {
-    if (
-      !ts.isPropertyDeclaration(member) ||
-      !member.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ReadonlyKeyword) ||
-      member.modifiers.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword)
-    )
-      return false;
-    if (initializer.arguments?.length !== (storeName === 'ProjectChangeFeed' ? 0 : 3)) return false;
-    if (storeName === 'ProjectChangeFeed') return true;
-  }
-  if (!storeName.endsWith('Store')) return false;
-  return (initializer.arguments ?? []).every((argument, index) => {
-    if (storeName === 'ProjectLifecycleStore' && index === 2) {
-      return (
-        ts.isPropertyAccessExpression(argument) &&
-        argument.expression.kind === ts.SyntaxKind.ThisKeyword &&
-        argument.name.text === 'projectChanges'
-      );
-    }
-    if (!ts.isArrowFunction(argument)) return false;
-    if (storeName === 'EgressDestinationStore' && index !== 1) {
-      return (
-        argument.parameters.length === 0 &&
-        (index === 0
-          ? ts.isPropertyAccessExpression(argument.body) &&
-            argument.body.expression.kind === ts.SyntaxKind.ThisKeyword &&
-            argument.body.name.text === 'rootDb'
-          : index === 2 &&
-            ts.isCallExpression(argument.body) &&
-            !ts.isOptionalChain(argument.body) &&
-            argument.body.arguments.length === 0 &&
-            ts.isPropertyAccessExpression(argument.body.expression) &&
-            argument.body.expression.name.text === 'readEgressDestinations' &&
-            ts.isPropertyAccessExpression(argument.body.expression.expression) &&
-            argument.body.expression.expression.name.text === 'veritySettings' &&
-            argument.body.expression.expression.expression.kind === ts.SyntaxKind.ThisKeyword)
-      );
-    }
-    if (storeName === 'AttachmentStore') {
-      if (index === 1) return isForwardingCallback(argument, 'putAttachment', 2);
-      if (index === 2) return isForwardingCallback(argument, 'putTextBlob', 1);
-    }
-    if (storeName === 'MessageProjectionStore') {
-      if (argument.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword))
-        return false;
-      if (index === 1) return isForwardingCallback(argument, 'listSessions', 0);
-      if (index === 2) return isForwardingCallback(argument, 'scheduleMessageProjection', 0);
-    }
-    if (storeName === 'TurnRecordStore') {
-      if (index === 1) return isForwardingCallback(argument, 'isSessionDeleting', 1);
-      if (index === 2) return isForwardingCallback(argument, 'listRunningTurns', 0);
-      if (index === 3) return isForwardingCallback(argument, 'promptInitiatorAt', 2);
-    }
-    if (index === 2 && storeName === 'HttpMcpConnectionStore')
-      return isForwardingCallback(argument, 'egressDestinationMutation', 1);
-    if (index === 2 && storeName === 'PreviewShareStore') {
-      return isForwardingCallback(argument, 'getPublicPreviewShare', 1);
-    }
-    if (storeName === 'ProjectLifecycleStore') {
-      if (index === 1) return isForwardingCallback(argument, 'getProject', 1);
-      if (index === 3) return isForwardingCallback(argument, 'listProjects', 0);
-      if (index === 4) return isForwardingCallback(argument, 'listProjectsByOwnerRepo', 3);
-    }
-    if (index === 1 && storeName === 'ProjectRepositoryStore') {
-      return isForwardingCallback(argument, 'getProject', 1);
-    }
-    if (index === 1 && storeName === 'EventHistoryStore') {
-      return isForwardingCallback(argument, 'getEventsBeforeSeq', 3);
-    }
-    if (index === 2 && storeName === 'EventHistoryStore') {
-      return isForwardingCallback(argument, 'getEventsAfter', 2);
-    }
-    if (storeName === 'GoogleConnectionStore' && index >= 2) {
-      const method = [
-        'getSession',
-        'getProjectGoogleConnection',
-        'getSessionGmailConnection',
-        'getSessionCalendarConnection',
-        'getSessionContactsConnection',
-      ][index - 2];
-      return method !== undefined && isForwardingCallback(argument, method, index === 2 ? 1 : 2);
-    }
-    return (
-      argument.parameters.length === 0 &&
-      ts.isPropertyAccessExpression(argument.body) &&
-      argument.body.expression.kind === ts.SyntaxKind.ThisKeyword &&
-      (argument.body.name.text === 'db' ||
-        ((storeName === 'GoogleWorkspaceStore' || storeName === 'GoogleConnectionStore') &&
-          argument.body.name.text === 'googleAccounts') ||
-        (argument.body.name.text === 'cipher' &&
-          /^(AttendeeState|NetworkShare|HttpMcpConnection|PreviewShare)Store$/.test(storeName)) ||
-        (storeName === 'ProjectTeamStore' &&
-          ['cipher', 'projectChanges'].includes(argument.body.name.text)) ||
-        (storeName === 'PlanImplementationStore' &&
-          ['cipher', 'eventWrites', 'messageProjection'].includes(argument.body.name.text)))
-    );
-  });
-}
-
-/** @param {ts.ArrowFunction} callback @param {string} method @param {number} arity */
-function isForwardingCallback(callback, method, arity) {
-  const { body, parameters } = callback;
-  return (
-    parameters.length === arity &&
-    ts.isCallExpression(body) &&
-    !ts.isOptionalChain(body) &&
-    ts.isPropertyAccessExpression(body.expression) &&
-    body.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
-    body.expression.name.text === method &&
-    body.arguments.length === arity &&
-    parameters.every((parameter, index) => {
-      const argument = body.arguments[index];
-      return (
-        ts.isIdentifier(parameter.name) &&
-        !parameter.initializer &&
-        !parameter.dotDotDotToken &&
-        argument &&
-        ts.isIdentifier(argument) &&
-        argument.text === parameter.name.text
-      );
-    })
-  );
 }
 
 /** @param {Record<string, string>} actual @param {Record<string, string>} allowed */

@@ -1,7 +1,6 @@
 {
   "methods": {
     "db": "8a8f0754 089fc4d8 76c841ec edca4508 d6ca2860 fd4ae85c 6105ea8b 5a97a00f",
-    "eventWrites": "bd000f81 451cadfe 98d4947d 15c90673 42d7e4e0 c64e6e18 b7347726 6b9e7bf4",
     "constructor": "83a90758 775a1855 03e0656c 3b9ae587 cffcb084 08faf722 6257e2e5 9a87168e",
     "forgeConnections": "c8c7328f 35ad260a b50d3722 b6ee89b9 0b23b56d e662ae3b f9c27922 fa82bc50",
     "userProviderConnections": "6a0540c2 3979717a 87c67625 0ac56796 c398919c 6271c19f 109bcce3 935556cd",
