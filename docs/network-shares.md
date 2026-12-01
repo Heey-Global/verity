@@ -202,10 +202,12 @@ write; file contents and credentials are never logged.
 
 For agent downloads outside the Verity server image, the Linux host also needs
 procfs, GNU coreutils (`ln`), and util-linux (`prlimit`). Downloads are
-staged next to the project directory and then hard-linked into the workspace,
-so both must be on the same filesystem and mount, and the server needs write
-access to the directory above the project. A download is refused while less
-than about 2 GB would remain free on that volume.
+staged outside what the agent can see and then hard-linked into the workspace:
+next to the project directory when sessions live in the project's
+`.verity-sessions` directory, otherwise next to the session workspace. The
+staging directory and the workspace must be on the same filesystem and mount,
+and the server needs write access to the staging directory. A download is
+refused while less than about 2 GB would remain free on that volume.
 
 The Verity server image includes Samba's `smbclient`, which carries out every
 SMB operation. When running the server outside the image, install `smbclient`
