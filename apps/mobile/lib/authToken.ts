@@ -1,6 +1,7 @@
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as SecureStore from 'expo-secure-store';
 import { CryptoDigestAlgorithm, digestStringAsync } from 'expo-crypto';
+import { forgetStoredImages } from './storedImages';
 
 // Per-device API bearer token for the control-plane auth gate (audit C1). The
 // token is minted server-side when the operator proves the master password
@@ -474,6 +475,8 @@ export async function clearStoredAuthState(baseUrl: string): Promise<void> {
   for (const storedKey of [key, idKey, preferenceKey, passwordKey, LEGACY_TOKEN_KEY]) {
     if (storedKey !== null) await SecureStore.deleteItemAsync(storedKey);
   }
+  // Images of this server's sessions kept on the device go with its credentials.
+  forgetStoredImages(baseUrl);
 }
 
 /** Remove the pre-URL-scoping credential left by older releases. */

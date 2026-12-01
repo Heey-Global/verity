@@ -48,6 +48,11 @@ jest.mock('expo-crypto', () => ({
     [...value].map((character) => character.charCodeAt(0).toString(16).padStart(2, '0')).join(''),
 }));
 
+const mockForgetStoredImages = jest.fn();
+jest.mock('../lib/storedImages', () => ({
+  forgetStoredImages: (baseUrl: string) => mockForgetStoredImages(baseUrl),
+}));
+
 const DOGFOOD = 'http://dev-server:8082';
 const ONBOARDING = 'http://dev-server:8090';
 
@@ -212,6 +217,8 @@ describe('authToken', () => {
 
     expect([...secureStore.keys()].filter((key) => key.startsWith('verity.authToken'))).toEqual([]);
     expect(getAuthToken(DOGFOOD)).toBeNull();
+    // Images of the endpoint's sessions kept on the device go with it.
+    expect(mockForgetStoredImages).toHaveBeenCalledWith(DOGFOOD);
   });
 
   it('clears the legacy global credential without a retained server profile', async () => {

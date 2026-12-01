@@ -6,6 +6,7 @@ import { getAuthToken } from '../lib/authToken';
 import { getVerityBaseUrl } from '../lib/client';
 import { downloadPinnedFile } from '../lib/pinnedTransport';
 import { getServerProfile } from '../lib/serverProfile';
+import { prepareStoredImages, storedImage, storedImageGeneration } from '../lib/storedImages';
 
 // Resolve an attachment to a renderable URI: a stored ref (id) → the server's
 // content-addressed endpoint (expo-image lazy-fetches + disk-caches it); a pending
@@ -28,6 +29,13 @@ function attachmentSource(a: {
   if (a.data !== undefined) return { uri: `data:${a.mediaType};base64,${a.data}` };
   return undefined;
 }
+
+/** A stored attachment's URL ends in the SHA-256 of its bytes. */
+const CONTENT_ADDRESSED = /\/attachments\/([a-f0-9]{64})$/u;
+
+/** Downloads of content-addressed images under way, by the file they fill, so
+ * views showing the same image at once share one download. */
+const pendingImages = new Map<string, Promise<string>>();
 
 /** Resolve stored images through the same native public-key-pinned downloader as
  * API requests. Passing their HTTPS URL directly to expo-image would use its own
@@ -75,6 +83,70 @@ export function usePinnedImageSource(
     }
     let active = true;
     let cachedUri: string | undefined;
+    // A content-addressed image is downloaded once and kept: every later view
+    // of it, after scrolling or reopening a session, reads the stored copy.
+    // Each view used to download it again and delete it when it left.
+    const hash = CONTENT_ADDRESSED.exec(immediate!.uri!)?.[1];
+    if (hash !== undefined) {
+      const stored = storedImage(baseUrl, hash);
+      if (stored.exists) {
+        setSource({ uri: stored.uri });
+        return;
+      }
+      const generation = storedImageGeneration(baseUrl);
+      const pendingKey = `${stored.uri}#${String(generation)}`;
+      let download = pendingImages.get(pendingKey);
+      if (download === undefined) {
+        prepareStoredImages(baseUrl);
+        const partial = new FsFile(
+          Paths.cache,
+          'verity-attachments',
+          `${hash}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+        );
+        const token = getAuthToken(baseUrl);
+        download = downloadPinnedFile({
+          url: immediate!.uri!,
+          destination: partial.uri,
+          tlsPin: endpoint.tlsPin,
+          useRemote: true,
+          ...(token ? { headers: { authorization: `Bearer ${token}` } } : {}),
+        })
+          // Only a complete download takes the stored name.
+          .then(async (uri) => {
+            const file = new FsFile(uri);
+            // The server's images were forgotten while this ran: keep nothing.
+            if (storedImageGeneration(baseUrl) !== generation) {
+              file.delete();
+              throw new Error('Stored images of this server were forgotten.');
+            }
+            if (stored.exists) file.delete();
+            else await file.move(stored);
+            return stored.uri;
+          })
+          .catch((error: unknown) => {
+            try {
+              if (partial.exists) partial.delete();
+            } catch {
+              // Best effort cache cleanup.
+            }
+            throw error;
+          })
+          .finally(() => pendingImages.delete(pendingKey));
+        pendingImages.set(pendingKey, download);
+      }
+      download
+        .then((uri) => {
+          if (active) setSource({ uri });
+        })
+        .catch(() => {
+          if (!active) return;
+          setSource(undefined);
+          onErrorRef.current?.();
+        });
+      return () => {
+        active = false;
+      };
+    }
     const destination = new FsFile(
       Paths.cache,
       'verity-attachments',
