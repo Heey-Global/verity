@@ -10,7 +10,13 @@ import { join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 
 export const NETWORK_SHARE_MAX_FILE_BYTES = 10_000_000;
-const DEFAULT_TIMEOUT_MS = 30_000;
+export const NETWORK_SHARE_MAX_DOWNLOAD_BYTES = 100_000_000;
+export const DEFAULT_TIMEOUT_MS = 30_000;
+// The agent's tool call travels through the internal MCP proxy, which gives up
+// after INTERNAL_MCP_TIMEOUT_MS. The size probe and the transfer together must
+// finish first, or the agent sees a failure for a file that still arrives.
+// 4 minutes carry 100 MB at about 420 kB/s.
+export const DOWNLOAD_TIMEOUT_MS = 240_000;
 const STATUS = /\b(NT_STATUS_[A-Z0-9_]+)\b/;
 
 export interface SmbTarget {
@@ -80,8 +86,9 @@ export class NetworkShareError extends Error {
     readonly code: NetworkShareErrorCode,
     /** The raw NT status, for logs only; never shown to agents. */
     readonly status?: string,
+    message = MESSAGES[code],
   ) {
-    super(MESSAGES[code]);
+    super(message);
     this.name = 'NetworkShareError';
   }
 
@@ -141,6 +148,8 @@ export interface SmbClientOptions {
   /** Extra environment, for library paths of a non-system Samba. */
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
+  /** Timeout for a binary download; separate because transfers run far longer. */
+  downloadTimeoutMs?: number;
 }
 
 /**
@@ -156,8 +165,10 @@ async function runBatch(
   options: SmbClientOptions,
   configDir: string,
   /** A local download to keep under the file limit while it is written. */
-  download?: string,
+  download?: { path: string; maxBytes: number; hardLimit?: boolean | undefined },
+  signal?: AbortSignal,
 ): Promise<string[]> {
+  signal?.throwIfAborted();
   const mark = `.verity-mark-${randomUUID()}`;
   const input = commands
     .map((command, index) => `${command}\nallinfo "\\${mark}-${index}"\n`)
@@ -176,38 +187,63 @@ async function runBatch(
     tooLarge: boolean;
   }>((resolve, reject) => {
     let child: ChildProcessByStdio<Writable, null, Readable>;
+    const binary = options.binary ?? 'smbclient';
+    const hardLimit = download?.hardLimit === true;
     try {
-      child = spawn(options.binary ?? 'smbclient', args, {
-        env: {
-          PATH: process.env.PATH,
-          ...options.env,
-          USER: target.username,
-          PASSWD: target.password.toString('utf8'),
+      child = spawn(
+        hardLimit ? 'prlimit' : binary,
+        hardLimit
+          ? [
+              `--fsize=${download.maxBytes}:${download.maxBytes}`,
+              // SIGXFSZ dumps core by default, and smbclient's memory holds the
+              // share password; no core file may carry it to disk.
+              '--core=0:0',
+              '--',
+              binary,
+              ...args,
+            ]
+          : args,
+        {
+          env: {
+            PATH: process.env.PATH,
+            ...options.env,
+            USER: target.username,
+            PASSWD: target.password.toString('utf8'),
+          },
+          stdio: ['pipe', 'ignore', 'pipe'],
         },
-        stdio: ['pipe', 'ignore', 'pipe'],
-      });
+      );
     } catch {
       // Node names the offending environment value in its message; that
       // value can be the password, so none of it may reach a log.
       reject(new NetworkShareError('failed', 'spawn'));
       return;
     }
+    const abort = () => child.kill('SIGKILL');
+    signal?.addEventListener('abort', abort, { once: true });
+    // A listener added to an already aborted signal never fires.
+    if (signal?.aborted) abort();
     let text = '';
     let timedOut = false;
     let tooLarge = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill('SIGKILL');
-    }, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    const timer = setTimeout(
+      () => {
+        timedOut = true;
+        child.kill('SIGKILL');
+      },
+      hardLimit
+        ? (options.downloadTimeoutMs ?? DOWNLOAD_TIMEOUT_MS)
+        : (options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+    );
     // The size checked before a download is only the server's word; a file
     // that grows meanwhile must not fill the server's disk.
     const watchdog =
       download === undefined
         ? undefined
         : setInterval(() => {
-            void stat(download)
+            void stat(download.path)
               .then((info) => {
-                if (info.size <= NETWORK_SHARE_MAX_FILE_BYTES) return;
+                if (info.size <= download.maxBytes) return;
                 tooLarge = true;
                 child.kill('SIGKILL');
               })
@@ -217,19 +253,35 @@ async function runBatch(
     child.stderr.on('data', (chunk: string) => {
       text += chunk;
     });
-    child.on('error', () => {
+    child.on('error', (error: NodeJS.ErrnoException) => {
+      signal?.removeEventListener('abort', abort);
       clearTimeout(timer);
       clearInterval(watchdog);
-      reject(new NetworkShareError('failed', 'spawn'));
+      reject(
+        hardLimit && error.code === 'ENOENT'
+          ? new NetworkShareError(
+              'failed',
+              'spawn',
+              'Network share downloads require util-linux prlimit.',
+            )
+          : new NetworkShareError('failed', 'spawn'),
+      );
     });
-    child.on('close', () => {
+    child.on('close', (_code, exitSignal) => {
+      signal?.removeEventListener('abort', abort);
       clearTimeout(timer);
       clearInterval(watchdog);
-      resolve({ output: text, timedOut, tooLarge });
+      // Under prlimit, a missing smbclient is reported by prlimit, not as ENOENT.
+      if (hardLimit && /^prlimit: failed to execute/mu.test(text)) {
+        reject(new NetworkShareError('failed', 'spawn'));
+        return;
+      }
+      resolve({ output: text, timedOut, tooLarge: tooLarge || exitSignal === 'SIGXFSZ' });
     });
     child.stdin.on('error', () => undefined);
     child.stdin.end(`${input}quit\n`);
   });
+  signal?.throwIfAborted();
   const outputs: string[] = [];
   let current: string[] = [];
   for (const line of output.split('\n')) {
@@ -310,7 +362,15 @@ export function parseInfo(output: string): { kind: 'folder' | 'file'; size: numb
   return { kind, size };
 }
 
-type Run = (target: SmbTarget, commands: readonly string[], download?: string) => Promise<string[]>;
+type Run = (
+  target: SmbTarget,
+  commands: readonly string[],
+  download?: string,
+  maxBytes?: number,
+  signal?: AbortSignal,
+  /** Also cap the written file size in the kernel (RLIMIT_FSIZE via prlimit). */
+  hardLimit?: boolean,
+) => Promise<string[]>;
 
 /**
  * Recovery for a change that moves a file aside under the hidden `previous`
@@ -401,12 +461,7 @@ async function moveAsideMatching(
 export class SmbClient {
   constructor(private readonly options: SmbClientOptions = {}) {}
 
-  private async batches<T>(
-    work: (
-      run: (target: SmbTarget, commands: readonly string[], download?: string) => Promise<string[]>,
-      dir: string,
-    ) => Promise<T>,
-  ): Promise<T> {
+  private async batches<T>(work: (run: Run, dir: string) => Promise<T>): Promise<T> {
     const dir = await mkdtemp(join(tmpdir(), 'verity-smb-'));
     try {
       // A configuration of our own: no system smb.conf may weaken the encryption demand.
@@ -414,7 +469,21 @@ export class SmbClient {
         mode: 0o600,
       });
       return await work(
-        (target, commands, download) => runBatch(target, commands, this.options, dir, download),
+        (target, commands, download, maxBytes = NETWORK_SHARE_MAX_FILE_BYTES, signal, hardLimit) =>
+          runBatch(
+            target,
+            commands,
+            this.options,
+            dir,
+            download === undefined
+              ? undefined
+              : {
+                  path: download,
+                  maxBytes,
+                  hardLimit,
+                },
+            signal,
+          ),
         dir,
       );
     } finally {
@@ -458,6 +527,52 @@ export class SmbClient {
         throw new NetworkShareError('too_large');
       const content = await readFile(local);
       return { content, version: contentVersion(content) };
+    });
+  }
+
+  /** Downloads into a server-owned staging file without buffering its contents. */
+  async download(
+    target: SmbTarget,
+    path: string,
+    local: string,
+    signal?: AbortSignal,
+  ): Promise<number> {
+    const limit = NETWORK_SHARE_MAX_DOWNLOAD_BYTES;
+    const tooLarge = () =>
+      new NetworkShareError('too_large', undefined, 'Downloads are limited to 100 MB.');
+    return this.batches(async (run) => {
+      const info = parseInfo(
+        succeeded((await run(target, [`allinfo ${remote(path)}`], undefined, limit, signal))[0]),
+      );
+      if (info.kind !== 'file') throw new NetworkShareError('not_a_file');
+      if (info.size > limit) throw tooLarge();
+      try {
+        succeeded(
+          (await run(target, [`get ${remote(path)} "${local}"`], local, limit, signal, true))[0],
+        );
+      } catch (error) {
+        if (error instanceof NetworkShareError && error.code === 'too_large') throw tooLarge();
+        // smbclient may handle SIGXFSZ and exit after EFBIG instead of being
+        // killed by it; a staged file at the cap still means the source grew.
+        const staged = await stat(local).catch(() => undefined);
+        if (
+          error instanceof NetworkShareError &&
+          staged !== undefined &&
+          staged.size >= limit &&
+          info.size < limit
+        )
+          throw tooLarge();
+        throw error;
+      }
+      const { size } = await stat(local);
+      if (size > limit) throw tooLarge();
+      if (size !== info.size)
+        throw new NetworkShareError(
+          'failed',
+          undefined,
+          'The file changed on the share during the download; try again once it is complete.',
+        );
+      return size;
     });
   }
 
@@ -668,4 +783,5 @@ export type NetworkShareClient = Pick<
   | 'rename'
   | 'deleteFile'
   | 'deleteFolder'
->;
+> &
+  Partial<Pick<SmbClient, 'download'>>;

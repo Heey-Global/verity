@@ -114,7 +114,12 @@ export function createNetworkShareOperations(deps: {
     // Normalization already refuses `..`; this keeps the boundary explicit.
     if (!networkSharePathWithin(folder.path, sharePath))
       throw new NetworkShareRefusal('outside', 'The path leaves the shared folder.');
-    if ((request.action === 'read' || networkShareIsMutation(request)) && relative === '')
+    if (
+      (request.action === 'read' ||
+        request.action === 'download' ||
+        networkShareIsMutation(request)) &&
+      relative === ''
+    )
       throw new NetworkShareRefusal(
         'invalid',
         request.action === 'create_folder' || ('kind' in request && request.kind === 'folder')
