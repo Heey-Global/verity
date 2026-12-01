@@ -1,4 +1,4 @@
-import { Directory, File as FsFile, Paths } from 'expo-file-system';
+import { File as FsFile, Paths } from 'expo-file-system';
 import type { ImageSource } from 'expo-image';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -6,6 +6,7 @@ import { getAuthToken } from '../lib/authToken';
 import { getVerityBaseUrl } from '../lib/client';
 import { downloadPinnedFile } from '../lib/pinnedTransport';
 import { getServerProfile } from '../lib/serverProfile';
+import { prepareStoredImages, storedImage } from '../lib/storedImages';
 
 // Resolve an attachment to a renderable URI: a stored ref (id) → the server's
 // content-addressed endpoint (expo-image lazy-fetches + disk-caches it); a pending
@@ -35,17 +36,6 @@ const CONTENT_ADDRESSED = /\/attachments\/([a-f0-9]{64})$/u;
 /** Downloads of content-addressed images under way, by the file they fill, so
  * views showing the same image at once share one download. */
 const pendingImages = new Map<string, Promise<string>>();
-
-/**
- * Where a content-addressed image is kept for good: its bytes never change, so
- * one download serves every later view. Per server, as each has its own store.
- */
-function storedImage(baseUrl: string, hash: string): FsFile {
-  const server = baseUrl.replace(/^https?:\/\//u, '').replace(/[^A-Za-z0-9.-]/g, '_');
-  const directory = new Directory(Paths.cache, 'verity-attachments', server.slice(0, 80));
-  directory.create({ intermediates: true, idempotent: true });
-  return new FsFile(directory, hash);
-}
 
 /** Resolve stored images through the same native public-key-pinned downloader as
  * API requests. Passing their HTTPS URL directly to expo-image would use its own
@@ -105,6 +95,7 @@ export function usePinnedImageSource(
       }
       let download = pendingImages.get(stored.uri);
       if (download === undefined) {
+        prepareStoredImages(baseUrl);
         const partial = new FsFile(
           Paths.cache,
           'verity-attachments',
@@ -124,6 +115,14 @@ export function usePinnedImageSource(
             if (stored.exists) file.delete();
             else await file.move(stored);
             return stored.uri;
+          })
+          .catch((error: unknown) => {
+            try {
+              if (partial.exists) partial.delete();
+            } catch {
+              // Best effort cache cleanup.
+            }
+            throw error;
           })
           .finally(() => pendingImages.delete(stored.uri));
         pendingImages.set(stored.uri, download);

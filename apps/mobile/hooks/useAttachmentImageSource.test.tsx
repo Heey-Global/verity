@@ -1,4 +1,5 @@
 import { renderHook, waitFor } from '@testing-library/react-native';
+import { forgetStoredImages } from '../lib/storedImages';
 import { useAttachmentImageSource, usePinnedImageSource } from './useAttachmentImageSource';
 
 /** Paths of files that exist, as the fake file system sees them. */
@@ -14,6 +15,13 @@ jest.mock('expo-file-system', () => {
       this.uri = join(parts);
     }
     create() {}
+    get exists() {
+      return [...mockFiles].some((path) => path.startsWith(`${this.uri}/`));
+    }
+    delete() {
+      for (const path of [...mockFiles])
+        if (path.startsWith(`${this.uri}/`)) mockFiles.delete(path);
+    }
   }
   class File {
     readonly uri: string;
@@ -77,6 +85,19 @@ describe('content-addressed images over a pinned connection', () => {
     await waitFor(() => expect(one.result.current?.uri).toBeDefined());
     await waitFor(() => expect(two.result.current?.uri).toBe(one.result.current?.uri));
     expect(mockDownload).toHaveBeenCalledTimes(1);
+  });
+
+  // Kept images belong to the server's sessions; forgetting the server's
+  // credentials must not leave them on the device.
+  it('forgets the kept images with the server', async () => {
+    const first = renderHook(() => useAttachmentImageSource(image));
+    await waitFor(() => expect(first.result.current?.uri).toBeDefined());
+    first.unmount();
+    forgetStoredImages('https://core.example');
+    expect(mockFiles.size).toBe(0);
+    const second = renderHook(() => useAttachmentImageSource(image));
+    await waitFor(() => expect(second.result.current?.uri).toBeDefined());
+    expect(mockDownload).toHaveBeenCalledTimes(2);
   });
 
   // Session files change under the same path: they must not be kept.
