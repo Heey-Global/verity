@@ -1,20 +1,20 @@
 {
   "schema": 1,
   "product": "server",
-  "version": "4.106.0",
-  "source": "6965bbf4aef630317e3c8fc0835efa5e8caa8f29",
-  "releasePr": 2940,
+  "version": "4.115.1",
+  "source": "7525859a9fcc5cce9884aa4047d4774698fe1e2e",
+  "releasePr": 3130,
   "images": {
-    "verity-server": "ghcr.io/heey-global/verity/verity-server@sha256:1a20d062877d2fc0c96c0af31cb2a9b0ba79d781c264f4c933ddff21366ea058",
-    "verity-sandbox": "ghcr.io/heey-global/verity/verity-sandbox@sha256:cd2b13c1fe559899699e765088a0d57c093131c6be662dedf2c2cb7b5c6fe3bb",
-    "verity-project-relay": "ghcr.io/heey-global/verity/verity-project-relay@sha256:22ffb0350086193aabe9b32765d76163d0a8e24e067d3f53e31fdfa77af6ddf7",
-    "verity-preview-edge": "ghcr.io/heey-global/verity/verity-preview-edge@sha256:b3f59bb36ffed175b15084512e368a298c2fe434ee4561a1a6c621b952f9f039",
-    "verity-preview-connector": "ghcr.io/heey-global/verity/verity-preview-connector@sha256:add154870fb8a49dbef34c115254929077b02784dcd6181496db5672f708890a",
-    "verity-matrix-connector": "ghcr.io/heey-global/verity/verity-matrix-connector@sha256:3098a25db9280194209df49606852dc773a60cb0ee91c4ade3a4fe50584b0abf",
-    "verity-sandbox-toolkit": "ghcr.io/heey-global/verity/verity-sandbox-toolkit@sha256:d1126d1c01fa6602fb1fd6268a794dc2e8bb0fc8793463b765395d3f3c2b7825"
+    "verity-server": "ghcr.io/heey-global/verity/verity-server@sha256:3dbd6181ce6b80f9f88ef76bbf24cb502d1f52c07b4e35f8d80d647d8b236bd6",
+    "verity-sandbox": "ghcr.io/heey-global/verity/verity-sandbox@sha256:f9b8d0c3317c4cdb568d0be04763cf6d0203359af3717e970caa4a421d961a3e",
+    "verity-project-relay": "ghcr.io/heey-global/verity/verity-project-relay@sha256:fdff653f6ded799dd78299eed582fa79be04aad4f622c4bc0939df9581d32ebd",
+    "verity-preview-edge": "ghcr.io/heey-global/verity/verity-preview-edge@sha256:a886eb64bfadc956db962a9d570e0ac999193413f31feb6467b8d76c34b62534",
+    "verity-preview-connector": "ghcr.io/heey-global/verity/verity-preview-connector@sha256:3065b44ac6e503c30a547bbe9782faabc58d1feff6fb9cfa9e2e8fe075bc0c96",
+    "verity-matrix-connector": "ghcr.io/heey-global/verity/verity-matrix-connector@sha256:263f83058cd8e508730a9acbbc85a9cc9eaff7a666f96a84e22ac25f97573be0",
+    "verity-sandbox-toolkit": "ghcr.io/heey-global/verity/verity-sandbox-toolkit@sha256:4f286825a06bfd0734dfa9cdce6b7eb72088cf18428c59f9155b1c5c5d9863c1"
   },
   "envelopes": {
-    "amd64": "ghcr.io/heey-global/verity/verity-server@sha256:0574b8b04b27303e27f9d2947866651a0e93d3469abce3d7813fa6656ba85f4e",
-    "arm64": "ghcr.io/heey-global/verity/verity-server@sha256:c1742c44cf1511827aaf79ab7f8a6fbac3f43726afd090b35a70194ebecc4cfd"
+    "amd64": "ghcr.io/heey-global/verity/verity-server@sha256:ab683ae34d9e3a35b75e9a27bf8f1ac0c2ed2c5fb8c7df234c2ad0156a4f3f69",
+    "arm64": "ghcr.io/heey-global/verity/verity-server@sha256:3b4c8696e3a800dd9eb36ebbc20f0fca2aab4d414203417a731b66369851160a"
   }
 }
