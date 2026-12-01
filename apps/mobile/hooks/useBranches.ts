@@ -630,11 +630,13 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
     previewable,
     currentPr,
     pullRequest: shownPr,
-    // Keep an open PR actionable while repository rows load. A terminal PR
-    // needs the filtered rows, except on servers without a repository list.
     pullRequests:
-      shownRows ??
-      (shownPr !== null && (shownRows === undefined || shownPr.phase === 'open') ? [shownPr] : []),
+      shownPr !== null &&
+      (shownRows === undefined ||
+        (shownPr.phase === 'open' &&
+          !shownRows?.some((row) => row.repository.isDefault && row.number === shownPr.number)))
+        ? [shownPr, ...(shownRows ?? [])]
+        : (shownRows ?? []),
     owner,
     repo,
     codeHost,
