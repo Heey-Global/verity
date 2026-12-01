@@ -1,5 +1,69 @@
 import ts from 'typescript';
 
+/** A getter constructs a fresh store bound to the database active at access time.
+ * @param {ts.Expression | undefined} expression
+ * @param {ts.Node} member
+ */
+export function isStoreGetterWiring(expression, member) {
+  if (
+    !ts.isGetAccessorDeclaration(member) ||
+    member.modifiers?.length ||
+    !expression ||
+    !ts.isNewExpression(expression) ||
+    !ts.isIdentifier(expression.expression) ||
+    expression.typeArguments?.length ||
+    !member.type ||
+    !ts.isTypeReferenceNode(member.type) ||
+    !ts.isIdentifier(member.type.typeName) ||
+    member.type.typeName.text !== expression.expression.text ||
+    member.type.typeArguments?.length
+  ) {
+    return false;
+  }
+
+  const args = expression.arguments ?? [];
+  if (!isThisProperty(args[0], 'db')) return false;
+  switch (expression.expression.text) {
+    case 'ProjectSandboxStore':
+    case 'ProjectDopplerBindingStore':
+    case 'SessionMoveStore':
+      return args.length === 1;
+    case 'UserProviderConnectionStore':
+    case 'UserDopplerConnectionStore':
+    case 'DopplerConnectionStore':
+    case 'UserGithubAuthorizationStore':
+    case 'UserGitIdentityStore':
+    case 'GoogleAccountStore':
+    case 'CalendarWatchStore':
+      return args.length === 2 && isThisProperty(args[1], 'cipher');
+    case 'ForgeConnectionStore':
+      break;
+    default:
+      return false;
+  }
+
+  const mutation = args[2];
+  return (
+    isThisProperty(args[1], 'cipher') &&
+    args.length === 3 &&
+    mutation &&
+    ts.isArrowFunction(mutation) &&
+    !mutation.modifiers?.length &&
+    isForwardingCallback(mutation, 'egressDestinationMutation', 1)
+  );
+}
+
+/** @param {ts.Expression | undefined} expression @param {string} name */
+function isThisProperty(expression, name) {
+  return (
+    expression &&
+    ts.isPropertyAccessExpression(expression) &&
+    !ts.isOptionalChain(expression) &&
+    expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+    expression.name.text === name
+  );
+}
+
 /** @param {ts.Expression | undefined} initializer @param {ts.Node} member */
 export function isStoreWiring(initializer, member) {
   if (

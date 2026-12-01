@@ -257,6 +257,34 @@ it.each(['', 'static readonly '])(
   },
 );
 
+it.each([
+  ['get store(): SessionMoveStore { return new SessionMoveStore(this.db); }', []],
+  ['get store(): GoogleAccountStore { return new GoogleAccountStore(this.db, this.cipher); }', []],
+  [
+    'get store(): ForgeConnectionStore { return new ForgeConnectionStore(this.db, this.cipher, (action) => this.egressDestinationMutation(action)); }',
+    [],
+  ],
+  [
+    'get store(): ForgeConnectionStore { return new ForgeConnectionStore(this.db, this.cipher); }',
+    ['store'],
+  ],
+  ['get store(): ForgeStore { return new ForgeStore(this.db, this.cipher); }', ['store']],
+  ['static get store(): SessionMoveStore { return new SessionMoveStore(this.db); }', ['store']],
+  ['get store(): SessionMoveStore { touch(); return new SessionMoveStore(this.db); }', ['store']],
+  ['get store(): SessionMoveStore { return new SessionMoveStore(this.rootDb); }', ['store']],
+  [
+    'get store(): SessionMoveStore { return new SessionMoveStore(this.db, createCipher()); }',
+    ['store'],
+  ],
+  ['get store(): SessionMoveStore { return new OtherStore(this.db); }', ['store']],
+  [
+    'get store(): ForgeConnectionStore { return new ForgeConnectionStore(this.db, this.cipher, (action) => this.egressDestinationMutation(wrap(action))); }',
+    ['store'],
+  ],
+])('checks transaction-bound store getter wiring: %s', (getter, expected) => {
+  expect(Object.keys(facadeImplementations(`class EventStore { ${getter} }`))).toEqual(expected);
+});
+
 it('allows event write wiring and rejects callbacks that change forwarded arguments', () => {
   const source = `class EventStore {
     private readonly eventWriteStore = new EventWriteStore({
