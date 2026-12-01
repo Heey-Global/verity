@@ -7,7 +7,8 @@ import { Directory, File, Paths } from 'expo-file-system';
  * server's credentials.
  */
 function serverDirectory(baseUrl: string): Directory {
-  const server = baseUrl.replace(/^https?:\/\//u, '').replace(/[^A-Za-z0-9.-]/g, '_');
+  // The scheme stays in the name: http and https of one host are two servers.
+  const server = baseUrl.replace(/[^A-Za-z0-9.-]/g, '_');
   return new Directory(Paths.cache, 'verity-attachments', server.slice(0, 80));
 }
 
