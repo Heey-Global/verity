@@ -378,18 +378,16 @@ export function createNetworkShareTool(deps: {
           return downloadToWorktree(
             session.worktree,
             request.workspacePath,
-            async (local) => {
-              const size = await run(input, 'read', folder, (target) =>
-                download(target, sharePath, local, signal),
-              );
+            (local) =>
+              run(input, 'read', folder, (target) => download(target, sharePath, local, signal)),
+            signal,
+            async () => {
               const current = await resolve(input);
               if (current.folder?.revision !== folder.revision)
                 throw new ControlPlaneSessionAuthorityError(
                   'Network share access changed during the download.',
                 );
-              return size;
             },
-            signal,
           );
         }
         case 'create':

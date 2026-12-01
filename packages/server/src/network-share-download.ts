@@ -14,6 +14,7 @@ export async function downloadToWorktree(
   workspacePath: string,
   download: (stagingFile: string) => Promise<number>,
   signal?: AbortSignal,
+  authorizePublication?: () => Promise<void>,
 ): Promise<{ path: string; size: number }> {
   if (
     workspacePath.includes('/') ||
@@ -63,10 +64,11 @@ export async function downloadToWorktree(
       try {
         const pinnedFile = `/proc/${process.pid}/fd/${handle.fd}`;
         const size = await download(pinnedFile);
-        await assertProjectTransportAuthority();
         if ((await handle.stat()).size !== size)
           throw new ControlPlaneSessionToolError('The workspace download staging file changed.');
         await verifyParent();
+        await assertProjectTransportAuthority();
+        await authorizePublication?.();
         signal?.throwIfAborted();
         // GNU ln -L uses linkat with AT_SYMLINK_FOLLOW; Node's link would link
         // the procfs symlink instead of the inode pinned by the descriptor.

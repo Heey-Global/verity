@@ -12,6 +12,7 @@ import type { Readable, Writable } from 'node:stream';
 export const NETWORK_SHARE_MAX_FILE_BYTES = 10_000_000;
 const NETWORK_SHARE_MAX_DOWNLOAD_BYTES = 100_000_000;
 const DEFAULT_TIMEOUT_MS = 30_000;
+const DOWNLOAD_TIMEOUT_MS = 120_000;
 const STATUS = /\b(NT_STATUS_[A-Z0-9_]+)\b/;
 
 export interface SmbTarget {
@@ -209,10 +210,13 @@ async function runBatch(
     let text = '';
     let timedOut = false;
     let tooLarge = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill('SIGKILL');
-    }, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    const timer = setTimeout(
+      () => {
+        timedOut = true;
+        child.kill('SIGKILL');
+      },
+      options.timeoutMs ?? (hardLimit ? DOWNLOAD_TIMEOUT_MS : DEFAULT_TIMEOUT_MS),
+    );
     // The size checked before a download is only the server's word; a file
     // that grows meanwhile must not fill the server's disk.
     const watchdog =
