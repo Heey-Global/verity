@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.97.7](https://github.com/Heey-Global/verity/compare/mobile-v1.97.6...mobile-v1.97.7) (2026-12-01)
+
+
+### Bug Fixes
+
+* **deps:** Bump cross-spawn from 7.0.6 to 7.1.2 ([#3131](https://github.com/Heey-Global/verity/issues/3131)) ([be330ce](https://github.com/Heey-Global/verity/commit/be330ce7938e86a9af94ebfa8f6dbe9810eec506))
+* **deps:** update dependency ws to v8.23.1 ([#3125](https://github.com/Heey-Global/verity/issues/3125)) ([fbba056](https://github.com/Heey-Global/verity/commit/fbba0565d212f492d00132c7bfd74e206498819d))
+* **web:** show the app version and server release notes ([#3123](https://github.com/Heey-Global/verity/issues/3123)) ([85bcdeb](https://github.com/Heey-Global/verity/commit/85bcdebc8fa68da629d8310190f661bc423f73ef))
+
+
+### Performance Improvements
+
+* **mobile:** follow sessions without a project on their own topic ([#3148](https://github.com/Heey-Global/verity/issues/3148)) ([5ae636b](https://github.com/Heey-Global/verity/commit/5ae636b5f20e38c2de7dfcdd291c7e71a169b87f))
+
 ## [1.97.6](https://github.com/Heey-Global/verity/compare/mobile-v1.97.5...mobile-v1.97.6) (2026-11-30)
 
 
