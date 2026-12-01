@@ -370,6 +370,31 @@ describe('server monitoring', () => {
     ]);
   });
 
+  // Which GitHub reads spend the quota decides which to make less often: a
+  // cause's check runs and its pull request lists are not the same lever.
+  it('reports GitHub calls per cause and endpoint, most charged first', () => {
+    const monitor = createServerMonitor({ store: undefined, version: '9.9.9' });
+    const call = (cause: string, endpoint: string, status: number) =>
+      monitor.metrics.recordExternal({
+        target: 'github',
+        cause,
+        method: 'GET',
+        status,
+        durationMs: 5,
+        duplicate: false,
+        rateLimit: null,
+        endpoint,
+      });
+    for (const status of [304, 304, 304, 200]) call('github:overview', 'pulls', status);
+    for (const status of [200, 200, 304]) call('github:overview', 'check-runs', status);
+    call('github:sweep', 'pulls', 304);
+    expect(monitor.report('hashed').externalCalls.githubEndpoints).toEqual([
+      { cause: 'github:overview', endpoint: 'check-runs', calls: 3, notModified: 1, charged: 2 },
+      { cause: 'github:overview', endpoint: 'pulls', calls: 4, notModified: 3, charged: 1 },
+      { cause: 'github:sweep', endpoint: 'pulls', calls: 1, notModified: 1, charged: 0 },
+    ]);
+  });
+
   it('accepts only the offered detail durations', async () => {
     const { app } = await serve();
     const response = await app.inject({

@@ -110,7 +110,40 @@ function externalCalls(metrics: ServerMetrics) {
       .map(summary)
       .sort((a, b) => b.calls - a.calls)
       .slice(0, TOP),
+    githubEndpoints: githubEndpoints(metrics),
   };
+}
+
+/**
+ * GitHub calls per cause and endpoint kind, ordered by what they spend of the
+ * rate limit (`calls - notModified`). A cause alone cannot say whether its
+ * quota goes to pull request lists, check runs or commit statuses, and so
+ * which reads to make less often.
+ */
+function githubEndpoints(metrics: ServerMetrics) {
+  const rows = new Map<
+    string,
+    { cause: string; endpoint: string; calls: number; notModified: number; charged: number }
+  >();
+  for (const series of metrics.external.values() as Iterable<ExternalSeries>) {
+    if (series.target !== 'github') continue;
+    const endpoint = series.endpoint ?? 'other';
+    const key = `${series.cause} ${endpoint}`;
+    const row = rows.get(key) ?? {
+      cause: series.cause,
+      endpoint,
+      calls: 0,
+      notModified: 0,
+      charged: 0,
+    };
+    row.calls += series.calls;
+    row.notModified += series.notModified;
+    row.charged = row.calls - row.notModified;
+    rows.set(key, row);
+  }
+  return [...rows.values()]
+    .sort((a, b) => b.charged - a.charged || b.calls - a.calls)
+    .slice(0, TOP);
 }
 
 function rounded(value: number | null): number | null {

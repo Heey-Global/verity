@@ -85,6 +85,8 @@ export interface ExternalSeries {
   cause: string;
   method: string;
   statusClass: string;
+  /** GitHub endpoint kind, a closed set; absent for other targets. */
+  endpoint?: string | undefined;
   calls: number;
   failed: number;
   duplicates: number;
@@ -213,13 +215,15 @@ export class ServerMetrics {
       observation.status === 0 ? 'failed' : `${Math.floor(observation.status / 100)}xx`;
     let cause = observation.cause;
     let method = observation.method;
-    let key = `${observation.target} ${cause} ${method} ${statusClass}`;
+    let endpoint = observation.endpoint;
+    let key = `${observation.target} ${cause} ${method} ${statusClass} ${endpoint ?? ''}`;
     // Targets and status classes are closed sets; past the cap the cause and
     // method fold, so the overflow stays one series per target and status.
     if (!this.external.has(key) && this.external.size >= MAX_EXTERNAL_SERIES) {
       cause = OVERFLOW_ROUTE;
       method = '*';
-      key = `${observation.target} ${cause} ${method} ${statusClass}`;
+      endpoint = undefined;
+      key = `${observation.target} ${cause} ${method} ${statusClass} `;
     }
     let series = this.external.get(key);
     if (series === undefined) {
@@ -228,6 +232,7 @@ export class ServerMetrics {
         cause,
         method,
         statusClass,
+        ...(endpoint === undefined ? {} : { endpoint }),
         calls: 0,
         failed: 0,
         duplicates: 0,

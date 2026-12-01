@@ -1,3 +1,4 @@
+import diagnostics from 'node:diagnostics_channel';
 import { createServer, get, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -5,6 +6,7 @@ import {
   classifyTarget,
   createCause,
   ExternalCallObserver,
+  githubEndpoint,
   runInCause,
   withExternalCause,
   type ExternalObservation,
@@ -135,5 +137,63 @@ describe('ExternalCallObserver', () => {
     observer.setActive(false);
     await (await fetch(`${base}/limited`)).text();
     expect(observed).toEqual([]);
+  });
+});
+
+// A cause alone cannot say whether its GitHub quota goes to pull request
+// lists, check runs or commit statuses, so which reads to make less often.
+// The kind comes from a closed set: no owner, repository, number or hash.
+describe('githubEndpoint', () => {
+  it('names the kind of REST endpoint and nothing that identifies it', () => {
+    const kinds = Object.fromEntries(
+      [
+        '/repos/acme/app/pulls?head=acme:feat&state=all',
+        '/repos/acme/app/pulls/42',
+        '/repos/acme/app/pulls/42/files?page=2',
+        '/repos/acme/app/pulls/42/requested_reviewers',
+        '/repos/acme/app/commits/abc123/check-runs?per_page=100',
+        '/repos/acme/app/commits/abc123/status',
+        '/repos/acme/app/actions/runs?created=%3E%3D2026-11-24',
+        '/repos/acme/app/actions/workflows',
+        '/repos/acme/app',
+        '/repos/acme/app/issues?state=open',
+        '/installation/repositories',
+        '/graphql',
+        '/user',
+      ].map((path) => [path, githubEndpoint(path)]),
+    );
+    expect(Object.values(kinds)).toEqual([
+      'pulls',
+      'pull',
+      'pull/files',
+      'pull/other',
+      'check-runs',
+      'commit-status',
+      'actions-runs',
+      'actions',
+      'repository',
+      'issues',
+      'installation',
+      'graphql',
+      'other',
+    ]);
+    for (const kind of Object.values(kinds)) expect(kind).not.toMatch(/acme|app\b|42|abc123/u);
+  });
+
+  it('labels GitHub calls the observer sees, and only those', () => {
+    const request = { origin: 'https://api.github.com', method: 'GET', path: '/repos/a/b/pulls' };
+    diagnostics.channel('undici:request:create').publish({ request });
+    diagnostics
+      .channel('undici:request:headers')
+      .publish({ request, response: { statusCode: 304, headers: [] } });
+    const other = { origin: 'https://example.com', method: 'GET', path: '/repos/a/b/pulls' };
+    diagnostics.channel('undici:request:create').publish({ request: other });
+    diagnostics
+      .channel('undici:request:headers')
+      .publish({ request: other, response: { statusCode: 200, headers: [] } });
+    expect(observed.map(({ target, endpoint, status }) => ({ target, endpoint, status }))).toEqual([
+      { target: 'github', endpoint: 'pulls', status: 304 },
+      { target: 'other', endpoint: undefined, status: 200 },
+    ]);
   });
 });
