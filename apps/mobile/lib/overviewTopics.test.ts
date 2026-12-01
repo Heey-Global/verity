@@ -76,6 +76,45 @@ describe('useOverviewTopics', () => {
     expect(events).toEqual([answered(2), answered(1)]);
   });
 
+  // Verity Control has no project, so its row and requests reach only its own
+  // topic. Without it the session list cannot stop watching `/sessions`, and
+  // the server rebuilds the whole list every thirty seconds.
+  it('follows listed sessions without a project on their own topic', () => {
+    const events: DomainEvent[] = [];
+    const { unmount } = renderHook(() =>
+      useOverviewTopics(
+        'https://core.example',
+        ['p1'],
+        (e) => events.push(e),
+        () => undefined,
+        ['control'],
+      ),
+    );
+    expect([...mockSinks.keys()].sort()).toEqual(['project:p1', 'session:control']);
+    mockSinks.get('session:control')!.event(answered(3));
+    expect(events).toEqual([answered(3)]);
+    unmount();
+    expect(mockUnsubscribed.sort()).toEqual(['project:p1', 'session:control']);
+  });
+
+  // Session topics share the connection's 64 with open sessions; the overview
+  // takes a few, and the list keeps watching for any it could not follow.
+  it('follows at most eight sessions without a project, leaving project topics their share', () => {
+    const sessions = Array.from({ length: 10 }, (_, index) => `s${index}`);
+    renderHook(() =>
+      useOverviewTopics(
+        'https://core.example',
+        ['p1'],
+        () => undefined,
+        () => undefined,
+        sessions,
+      ),
+    );
+    const subscribed = [...mockSinks.keys()];
+    expect(subscribed.filter((topic) => topic.startsWith('session:'))).toHaveLength(8);
+    expect(subscribed).toContain('project:p1');
+  });
+
   it('shares one subscription and one gate between views of the same project', () => {
     const home: DomainEvent[] = [];
     const page: DomainEvent[] = [];

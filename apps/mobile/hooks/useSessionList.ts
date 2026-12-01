@@ -109,9 +109,14 @@ export function useSessionList(client: VerityClient): UseSessionList {
   );
   useLiveHints(getVerityBaseUrl(), onHints);
   // Answered requests and questions leave every view at once, even while Home
-  // is not on screen (ADR 0033). Project-less sessions still follow hints.
+  // is not on screen (ADR 0033). A session without a project — Verity Control
+  // outside advanced mode — announces its changes only on its own topic.
   const projectIds = useMemo(
     () => state.sessions.flatMap((session) => (session.projectId ? [session.projectId] : [])),
+    [state.sessions],
+  );
+  const projectlessIds = useMemo(
+    () => state.sessions.flatMap((session) => (session.projectId ? [] : [session.sessionId])),
     [state.sessions],
   );
   useOverviewTopics(
@@ -119,6 +124,7 @@ export function useSessionList(client: VerityClient): UseSessionList {
     projectIds,
     (event) => model.applyDomainEvent(event),
     () => model.applyHints([]),
+    projectlessIds,
   );
   // The server's own conditions reach an administrator as they change (ADR
   // 0033). For anyone else the server ends the topic, as the list read
@@ -144,18 +150,19 @@ export function useSessionList(client: VerityClient): UseSessionList {
         (path) => path.split('?')[0] === '/sessions' || path === '/provider-limits',
         [],
         // Every listed session's row, requests, questions and pull request
-        // arrive on its project's topic (ADR 0033), and sessions entering or
-        // leaving the list follow hints. A session without a project announces
-        // its pull request and branch only on its own topic, and a project
-        // past the topic limit is not followed: the list keeps watching then.
+        // arrive on its project's topic (ADR 0033), or on its own topic for a
+        // session without a project, and sessions entering or leaving the list
+        // follow hints. A topic past the limit is not followed: the list keeps
+        // watching then, and the server keeps rebuilding the list for it.
         {
           coverageChanged: coverageRechecks.register,
           covered: (path, connection) =>
             path === '/sessions' &&
             connection.topicsSupported &&
-            model.state.sessions.every(
-              (session) =>
-                !!session.projectId && connection.followsTopic(`project:${session.projectId}`),
+            model.state.sessions.every((session) =>
+              connection.followsTopic(
+                session.projectId ? `project:${session.projectId}` : `session:${session.sessionId}`,
+              ),
             ),
         },
       ),

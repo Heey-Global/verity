@@ -123,7 +123,7 @@ describe('live coverage of the overview views', () => {
     unmount();
   });
 
-  it('the session list is covered only while every listed session has a followed project', () => {
+  it('the session list is covered only while every listed session has a followed topic', () => {
     jest.spyOn(SessionListModel.prototype, 'start').mockImplementation(() => {});
     jest.spyOn(SessionListModel.prototype, 'stop').mockImplementation(() => {});
     let sessions: { sessionId: string; projectId: string | null }[] = [
@@ -141,10 +141,14 @@ describe('live coverage of the overview views', () => {
     expect(covered('/sessions', connection(['project:p1'], false))).toBe(false);
     // Provider limits are no overview event.
     expect(covered('/provider-limits', connection(['project:p1']))).toBe(false);
-    // A session without a project announces its pull request only on its
-    // own topic, which the list does not follow.
+    // A session without a project — Verity Control — announces its row, pull
+    // request and requests only on its own topic. Until the list follows it,
+    // the server rebuilds the whole list every thirty seconds for this view.
     sessions = [...sessions, { sessionId: 's2', projectId: null }];
     expect(covered('/sessions', connection(['project:p1']))).toBe(false);
+    expect(covered('/sessions', connection(['project:p1', 'session:s2']))).toBe(true);
+    // Its own topic does not stand in for a project's.
+    expect(covered('/sessions', connection(['session:s1', 'session:s2']))).toBe(false);
     // Nothing listed: sessions that appear arrive as hints.
     sessions = [];
     expect(covered('/sessions', connection([]))).toBe(true);
