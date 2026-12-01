@@ -70,6 +70,7 @@ function fakeSmbclient(): void {
     } else if (command === 'put') fs.copyFileSync(args[0]!, local(args[1]!));
     else if (command === 'get') {
       const source = local(args[0]!);
+      // `faults` holds only this command's entries, so `growTo` honours `at`.
       for (const fault of faults) if ('growTo' in fault) fs.truncateSync(source, fault.growTo);
       if (fs.existsSync(source)) fs.copyFileSync(source, args[1]!);
       else missing();

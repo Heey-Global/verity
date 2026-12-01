@@ -113,7 +113,10 @@ export async function downloadToWorktree(
         // GNU ln -L uses linkat with AT_SYMLINK_FOLLOW; Node's link would link
         // the procfs symlink instead of the inode pinned by the descriptor.
         try {
-          await exec('ln', ['-LT', '--', pinnedFile, pinnedTarget]);
+          // LC_ALL=C keeps the cross-device message below independent of the locale.
+          await exec('ln', ['-LT', '--', pinnedFile, pinnedTarget], {
+            env: { ...process.env, LC_ALL: 'C' },
+          });
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code === 'ENOENT')
             throw new ControlPlaneSessionToolError('Publishing a download requires GNU ln.');
@@ -151,6 +154,11 @@ export async function downloadToWorktree(
     if (code === 'ENOSPC' || code === 'EDQUOT')
       throw new ControlPlaneSessionToolError(
         'The workspace has insufficient space for the download.',
+      );
+    // Raw filesystem errors carry host paths; agents get a stable message instead.
+    if (typeof code === 'string' && typeof (error as NodeJS.ErrnoException).syscall === 'string')
+      throw new ControlPlaneSessionToolError(
+        `The download could not be prepared on the server (${code}).`,
       );
     throw error;
   } finally {
