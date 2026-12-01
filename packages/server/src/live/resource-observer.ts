@@ -159,6 +159,11 @@ export class ResourceObserver {
       // Unchanged only against the answer the tag was sent for.
       const unchanged =
         answer.statusCode === 304 && validator !== undefined && entry.digest === baseline;
+      if (answer.statusCode === 304 && !unchanged) {
+        // A 304 for another answer says nothing about this one: read again.
+        entry.pending = true;
+        return;
+      }
       const result = unchanged ? { ...answer, statusCode: 200 } : answer;
       const digest = unchanged
         ? baseline!
