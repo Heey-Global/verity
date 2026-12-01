@@ -152,13 +152,16 @@ export class ResourceObserver {
       const listener = entry.listeners.values().next().value!;
       // The overview lists run to hundreds of kilobytes; revalidating spares
       // copying and hashing an answer that is the one compared last time.
-      const validator = entry.digest === undefined ? undefined : entry.etag;
+      const baseline = entry.digest;
+      const validator = baseline === undefined ? undefined : entry.etag;
       const answer = await listener.read(entry.resource, validator);
       if (this.closed || entry.listeners.size === 0) return;
-      const unchanged = answer.statusCode === 304 && validator !== undefined;
+      // Unchanged only against the answer the tag was sent for.
+      const unchanged =
+        answer.statusCode === 304 && validator !== undefined && entry.digest === baseline;
       const result = unchanged ? { ...answer, statusCode: 200 } : answer;
       const digest = unchanged
-        ? entry.digest!
+        ? baseline!
         : createHash('sha256').update(String(result.statusCode)).update(result.body).digest('hex');
       if (result.statusCode >= 200 && result.statusCode < 300) {
         for (const current of entry.listeners) {

@@ -54,6 +54,14 @@ describe('ResourceObserver', () => {
     await vi.advanceTimersByTimeAsync(30_000);
     expect(validators.at(-1)).toBe('"two"');
     expect(changed).toHaveBeenCalledTimes(2);
+    // A device that starts watching while answers are 304 still gets its
+    // first prompt, which covers a write between its read and the watch.
+    const late = vi.fn();
+    observer.watch('alice', { path: '/sessions' }, read, late);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(validators.at(-1)).toBe('"two"');
+    expect(late).toHaveBeenCalledTimes(1);
+    expect(changed).toHaveBeenCalledTimes(2);
   });
 
   // A 304 has no body to find provisioning in; the cadence it set must hold.
