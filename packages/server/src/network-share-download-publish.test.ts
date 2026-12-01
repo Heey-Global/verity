@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const hooks = vi.hoisted(() => ({
   beforeLink: undefined as (() => Promise<void>) | undefined,
   freeBlocks: undefined as bigint | undefined,
+  /** Reports a failure after ln actually linked, as a timeout kill would. */
+  failAfterLink: false,
   /** Holds each free-space check until this many calls are waiting in it. */
   statfsBarrier: undefined as { waiting: number; size: number; release?: () => void } | undefined,
 }));
@@ -34,6 +36,14 @@ vi.mock('node:child_process', async (importOriginal) => {
   const execFile = ((...args: Parameters<typeof ExecFile>) => {
     const callback = args[args.length - 1] as (error: Error | null) => void;
     const run = () => (actual.execFile as (...a: unknown[]) => unknown)(...args);
+    if (args[0] === 'ln' && hooks.failAfterLink) {
+      hooks.failAfterLink = false;
+      const [file, options] = args.slice(1) as [readonly string[], object];
+      (actual.execFile as (...a: unknown[]) => unknown)('ln', file, options, () =>
+        callback(Object.assign(new Error('Command failed: ln'), { killed: true })),
+      );
+      return;
+    }
     const hook = args[0] === 'ln' ? hooks.beforeLink : undefined;
     if (hook) {
       hooks.beforeLink = undefined;
@@ -54,6 +64,7 @@ describe('network share download publication', () => {
   afterEach(async () => {
     hooks.beforeLink = undefined;
     hooks.freeBlocks = undefined;
+    hooks.failAfterLink = false;
     hooks.statfsBarrier = undefined;
     await rm(base, { recursive: true, force: true });
   });
@@ -143,6 +154,21 @@ describe('network share download publication', () => {
     expect(results.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected']);
   });
 
+  it('reports success when ln fails after it already linked our file', async () => {
+    // Reading our own published inode as "already exists" makes the agent retry
+    // into the same error for a file that did arrive.
+    const workspace = join(base, 'session');
+    await mkdir(workspace);
+    hooks.failAfterLink = true;
+    await expect(
+      downloadToWorktree(workspace, 'episode.mp3', async (file) => {
+        await writeFile(file, 'data');
+        return 4;
+      }),
+    ).resolves.toEqual({ path: 'episode.mp3', size: 4 });
+    expect(await readdir(workspace)).toEqual(['episode.mp3']);
+  });
+
   it('finishes a download before the MCP proxy abandons the tool call', async () => {
     // A transfer outliving the proxy is reported to the agent as failed while
     // the file still lands; its retry then hits "already exists".
@@ -150,6 +176,11 @@ describe('network share download publication', () => {
     // never retry, and a paused sign-in refuses at once instead of waiting.
     const { DEFAULT_TIMEOUT_MS, DOWNLOAD_TIMEOUT_MS } = await import('./network-share-smb.js');
     const { INTERNAL_MCP_TIMEOUT_MS } = await import('./self-update/managed-gateway.js');
-    expect(DEFAULT_TIMEOUT_MS + DOWNLOAD_TIMEOUT_MS).toBeLessThan(INTERNAL_MCP_TIMEOUT_MS);
+    const { LINK_TIMEOUT_MS } = await import('./network-share-download.js');
+    // A margin for the grant re-check, staging and the gateway itself.
+    const overhead = 15_000;
+    expect(DEFAULT_TIMEOUT_MS + DOWNLOAD_TIMEOUT_MS + LINK_TIMEOUT_MS + overhead).toBeLessThan(
+      INTERNAL_MCP_TIMEOUT_MS,
+    );
   });
 });

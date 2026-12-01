@@ -14,9 +14,9 @@ const STAGING_PREFIX = '.verity-download-';
 let downloadsInFlight = 0;
 /** Space that must stay free on the data volume after a full-size download. */
 const DOWNLOAD_FREE_SPACE_RESERVE = 2_000_000_000;
-/** Longer than any download may run, so only spools of a crashed server match. */
 /** A hard link is one metadata operation; anything slower is a hung volume. */
-const LINK_TIMEOUT_MS = 10_000;
+export const LINK_TIMEOUT_MS = 10_000;
+/** Longer than any download may run, so only spools of a crashed server match. */
 const STALE_STAGING_MS = 6 * 60 * 60 * 1000;
 
 /** Removes spools a server crash left behind; they can hold up to 100 MB each. */
@@ -147,11 +147,16 @@ export async function downloadToWorktree(
             throw new ControlPlaneSessionToolError(
               'Downloads need the session workspace and its parent directory on one filesystem.',
             );
-          if (await lstat(pinnedTarget).catch(() => undefined))
-            throw new ControlPlaneSessionToolError('workspacePath already exists.');
-          throw new ControlPlaneSessionToolError(
-            'The download could not be published in the workspace.',
-          );
+          const existing = await lstat(pinnedTarget).catch(() => undefined);
+          const downloaded = await handle.stat();
+          // ln can fail or be killed after linkat succeeded; then the file there
+          // is ours and the download is published, not a conflict.
+          if (existing?.dev !== downloaded.dev || existing.ino !== downloaded.ino) {
+            if (existing) throw new ControlPlaneSessionToolError('workspacePath already exists.');
+            throw new ControlPlaneSessionToolError(
+              'The download could not be published in the workspace.',
+            );
+          }
         }
         // The pinned descriptor keeps the link inside the verified directory
         // inode, but a rename between the check above and linkat could move that
