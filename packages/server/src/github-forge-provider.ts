@@ -73,10 +73,66 @@ const GITHUB_OPEN_HEAD_PAGES = 3;
 const DAY_MS = 86_400_000;
 
 /** The lower bound of the workflow runs discovery reads: seven days back,
- * rounded down to the day. A bound that moved with every read made each URL
- * new, so GitHub could never answer it with a free 304. */
+ * rounded down to the day, so the window spans seven to eight days. A bound
+ * that moved with every read made each URL new, so GitHub could never answer
+ * it with a free 304. */
 function runsSince(now: number): string {
   return new Date(Math.floor((now - 7 * DAY_MS) / DAY_MS) * DAY_MS).toISOString().slice(0, 10);
+}
+
+type Json = Record<string, unknown> | null | undefined;
+const field = (value: unknown): Json =>
+  typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : undefined;
+
+/**
+ * The fields discovery reads of each page. A validator keeps its answer for
+ * reuse on 304, and whole pages of pull requests and runs run to hundreds of
+ * kilobytes; a malformed page becomes a shape the callers reject as before.
+ */
+function discoveryProjection(path: string): (body: unknown) => unknown {
+  if (path.startsWith('pulls?'))
+    return (body) =>
+      Array.isArray(body)
+        ? body.map((value) => {
+            const row = field(value);
+            const head = field(row?.head);
+            const headRepo = head?.repo === null ? null : field(head?.repo);
+            const baseRepo = field(field(row?.base)?.repo);
+            return {
+              number: row?.number,
+              title: row?.title,
+              html_url: row?.html_url,
+              user: row?.user === null ? null : { login: field(row?.user)?.login },
+              head: head && {
+                ref: head.ref,
+                sha: head.sha,
+                repo: headRepo && { id: headRepo.id, full_name: headRepo.full_name },
+              },
+              base: { repo: baseRepo && { id: baseRepo.id } },
+            };
+          })
+        : null;
+  if (path.startsWith('actions/runs?'))
+    return (body) => {
+      const runs = field(body)?.workflow_runs;
+      if (!Array.isArray(runs)) return {};
+      return {
+        workflow_runs: runs.map((value) => {
+          const run = field(value);
+          return {
+            id: run?.id,
+            workflow_id: run?.workflow_id,
+            head_sha: run?.head_sha,
+            head_branch: run?.head_branch,
+            event: run?.event,
+            head_repository: { full_name: field(run?.head_repository)?.full_name },
+            conclusion: run?.conclusion,
+            html_url: run?.html_url,
+          };
+        }),
+      };
+    };
+  return (body) => ({ default_branch: field(body)?.default_branch ?? null });
 }
 
 /**
@@ -103,19 +159,26 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
   // about four URLs, so 4096 entries keep validators for roughly 1000 active
   // branches; beyond that the oldest validators fall back to full requests.
   const responseCache = createGitHubResponseCache(4096);
+  // Discovery keeps its own validators: its pages must not evict the PR
+  // readers' ones, and a credential that rotates leaves its entries behind
+  // until they age out of this bound.
+  const discoveryResponses = createGitHubResponseCache(512);
   /**
    * A discovery read that revalidates its last answer. QA monitoring and the
    * session sweep list the same pages every few minutes; GitHub answers an
    * unchanged page with 304, which does not count against the installation's
    * rate limit, where an unconditional read always does. `body` is absent
    * when the read failed; `response` then carries the status to judge it by.
+   * Validators are per credential, as for the PR readers: what one token may
+   * see is not evidence for another.
    */
   const discoveryRead = async (
     url: string,
     token: string,
+    project: (body: unknown) => unknown,
   ): Promise<{ response: HttpResponse; body?: unknown }> => {
     const key = `${createHash('sha256').update(token).digest('base64url')}\0${url}`;
-    const cached = responseCache.get(key);
+    const cached = discoveryResponses.get(key);
     const response = await discoveryFetch(url, {
       headers: {
         Authorization: `Bearer ${token}`,
@@ -124,11 +187,14 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
       },
       signal: AbortSignal.timeout(10_000),
     });
-    if (response.status === 304 && cached !== undefined) return { response, body: cached.body };
+    // A copy: callers must not be able to change the answer kept for the next 304.
+    if (response.status === 304 && cached !== undefined)
+      return { response, body: structuredClone(cached.body) };
     if (!response.ok) return { response };
-    const body: unknown = await response.json();
+    const body = project(await response.json());
     const etag = response.headers?.get('etag');
-    if (etag !== undefined && etag !== null && etag !== '') responseCache.set(key, { etag, body });
+    if (etag !== undefined && etag !== null && etag !== '')
+      discoveryResponses.set(key, { etag, body: structuredClone(body) });
     return { response, body };
   };
   // Share cooldowns between session worktrees of the SAME repository without
@@ -185,6 +251,7 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
         const { response, body: rows } = await discoveryRead(
           `https://api.github.com/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}/pulls?state=open&per_page=${GITHUB_DISCOVERY_PAGE_SIZE}&page=${page}`,
           token,
+          discoveryProjection('pulls?'),
         );
         if (rows === undefined) {
           // A limit pauses discovery and PR reads of the repository alike, as
@@ -232,6 +299,7 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
         const { response, body } = await discoveryRead(
           `https://api.github.com/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}/${path}`,
           token,
+          discoveryProjection(path),
         );
         if (body === undefined) {
           const { limited: rateLimited, until } = discoveryLimit(response);
