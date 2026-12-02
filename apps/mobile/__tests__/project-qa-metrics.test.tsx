@@ -128,7 +128,7 @@ it('names why the numbers could not be read and reads them again', async () => {
 it('names the last collection while QA does not watch', async () => {
   setSearchParams({ id: 'p' });
   mockCreateVerityClient.mockReturnValue(
-    client({ ...metrics, collectedAt: '2026-11-27T05:00:00Z' }, state({ mode: 'paused' })),
+    client({ ...metrics, collectedAt: '2026-11-27T12:00:00Z' }, state({ mode: 'paused' })),
   );
   render(<ProjectQAScreen />);
   expect(await screen.findByText(/only while it watches\. Last collected Nov 27\./u)).toBeTruthy();
