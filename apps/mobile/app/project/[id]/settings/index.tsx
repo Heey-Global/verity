@@ -385,17 +385,20 @@ function ProjectSettingsIndexView({
 
       <SettingsGroup title="Defaults">
         <SettingsListPanel>
-          <SettingsNavRow
-            icon="cpu"
-            title="Agents"
-            subtitle={
-              access.administrator
-                ? allowedAgentsSummary(detail.settings?.allowedAgents)
-                : 'Your default model'
-            }
-            value={defaultModel !== null ? modelDisplayName(defaultModel) : 'Automatic'}
-            onPress={() => to('/project/[id]/settings/model')}
-          />
+          {/* The model list answers 403 to someone who may not start sessions. */}
+          {access.execute ? (
+            <SettingsNavRow
+              icon="cpu"
+              title="Agents"
+              subtitle={
+                access.administrator
+                  ? allowedAgentsSummary(detail.settings?.allowedAgents)
+                  : 'Your default model'
+              }
+              value={defaultModel !== null ? modelDisplayName(defaultModel) : 'Automatic'}
+              onPress={() => to('/project/[id]/settings/model')}
+            />
+          ) : null}
           <SettingsNavRow
             icon="layout"
             title="Design"

@@ -213,6 +213,12 @@ describe('project settings index — destinations', () => {
       { canExecute: true, canCode: true, canManage: false },
       { shown: ['Doppler', 'GitHub account', 'Vulnerability scan'], hidden: [] },
     ],
+    [
+      // The model list answers 403 to someone who may not start sessions.
+      'who only reads',
+      { canExecute: false, canCode: false, canManage: false },
+      { shown: ['Instructions'], hidden: ['Agents', 'Doppler', 'Vulnerability scan'] },
+    ],
   ])('shows a member %s only what they may use', async (_case, rights, rows) => {
     const detail = makeDetail();
     mockCreateVerityClient.mockReturnValue(
@@ -226,7 +232,8 @@ describe('project settings index — destinations', () => {
     for (const title of [...rows.hidden, 'Sandbox', 'GitHub repository'])
       expect(screen.queryByLabelText(rowLabel(title))).toBeNull();
     expect(screen.queryByRole('button', { name: 'Delete project' })).toBeNull();
-    expect(screen.getByText('Your default model')).toBeOnTheScreen();
+    if (rows.shown.includes('Agents'))
+      expect(screen.getByText('Your default model')).toBeOnTheScreen();
   });
 
   it('keeps Delete for the member who created the project', async () => {

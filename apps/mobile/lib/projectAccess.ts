@@ -7,6 +7,8 @@ import type { ProjectDetail } from '@verity/mobile';
 export interface ProjectAccess {
   /** Instance administration: sandbox, allowed agents, design, connections. */
   administrator: boolean;
+  /** Execute: starting sessions, and with that a default model. */
+  execute: boolean;
   /** Code: Doppler, the person's own GitHub account, vulnerability findings. */
   code: boolean;
   /** Manage: the team, repositories, Assistant and QA. */
@@ -18,6 +20,7 @@ export interface ProjectAccess {
 export function projectAccess(viewer: ProjectDetail['viewer']): ProjectAccess {
   return {
     administrator: viewer?.isAdministrator ?? true,
+    execute: viewer?.canExecute ?? true,
     code: viewer?.canCode ?? true,
     manage: viewer?.canManage ?? true,
     remove: viewer?.canDelete ?? true,

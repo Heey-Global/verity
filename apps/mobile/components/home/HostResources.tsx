@@ -130,7 +130,7 @@ export function HostResources({
  * One reading with the history collected so far, drawn as the Home card:
  * collapsed, a single row with the three figures; expanded, a meter each.
  */
-function HostResourcesCard({
+export function HostResourcesCard({
   resources,
   history,
   expanded,
