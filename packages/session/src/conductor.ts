@@ -1,3 +1,4 @@
+import { ConductorTurnMarkers } from './conductor-turn-markers.js';
 import { buildRunOpts, buildStartOpts } from './conductor-run-options.js';
 import {
   assignedTasksPrompt,
@@ -984,7 +985,17 @@ export class Conductor {
   private readonly autoResumeAttempts: number;
   private readonly autoResumeDelayMs: number;
 
+  private readonly turnMarkers: ConductorTurnMarkers;
+
   constructor(private readonly deps: ConductorDeps) {
+    this.turnMarkers = new ConductorTurnMarkers({
+      store: deps.store,
+      settlementTimeoutMs: RUNNER_CANCEL_GRACE_MS,
+      isDeleting: (sessionId) => this.deletingSessions.has(sessionId),
+      currentMarker: (sessionId) => this.turns.get(sessionId),
+      reportError: (sessionId, error) => this.reportTurnError(sessionId, error),
+    });
+
     this.autoTitle = new ConductorAutoTitle({
       store: this.deps.store,
       configuration: () => this.deps.autoTitle,
@@ -1340,7 +1351,7 @@ export class Conductor {
     const turnId = randomUUID();
     const startCommandId = randomUUID();
     handle.markerTurnId = turnId;
-    await this.bindTurnIdentity(sessionId, turnId, startCommandId);
+    await this.turnMarkers.bindTurnIdentity(sessionId, turnId, startCommandId);
     runOpts.turnId = turnId;
     handle.cleanupImages = () => cleanupTurnImageAttachments(runOpts.cwd, turnId);
     runOpts.startCommandId = startCommandId;
@@ -1545,7 +1556,10 @@ export class Conductor {
         this.executeBackendTurn(sessionId, await promptFor(resumeId), session, opts, resumeId),
       clearBackendState: () => this.clearBackendSessionState(sessionId, backendKey),
       markRetryRunning: async () =>
-        this.markTurnRunning(sessionId, await this.deps.store.latestEventSeq(sessionId)),
+        this.turnMarkers.markTurnRunning(
+          sessionId,
+          await this.deps.store.latestEventSeq(sessionId),
+        ),
       persistBackendState: (backendSessionId) =>
         this.persistBackendSessionState(sessionId, backendKey, backendSessionId),
     });
@@ -2507,7 +2521,7 @@ export class Conductor {
       // its marker — there is nothing of its own to clear, and an unscoped delete
       // could only ever hit a successor's row, so skip entirely.
       if (evidenceSaved && handle.markerSeq !== undefined)
-        void this.clearRunningTurn(sessionId, handle.markerSeq, handle.markerId);
+        void this.turnMarkers.clearRunningTurn(sessionId, handle.markerSeq, handle.markerId);
       const hadQueued = (this.queues.get(sessionId)?.length ?? 0) > 0;
       this.drainNext(sessionId);
       this.maybeAutoTitle(sessionId);
@@ -2565,7 +2579,7 @@ export class Conductor {
     } catch (error) {
       this.reportTurnError(sessionId, error);
     } finally {
-      await this.clearRunningTurn(sessionId, marker?.promptSeq);
+      await this.turnMarkers.clearRunningTurn(sessionId, marker?.promptSeq);
       this.releaseInFlight(sessionId);
       const hadQueued = (this.queues.get(sessionId)?.length ?? 0) > 0;
       this.drainNext(sessionId);
@@ -3026,7 +3040,7 @@ export class Conductor {
       // if we crash mid-turn, recovery finds this marker + a non-terminal tail and
       // SETTLES the turn (interrupted) instead of re-inferring un-run work. `sinceSeq`
       // is the prompt event's seq — the recovery anchor for the terminal-tail check.
-      await this.markTurnRunning(sessionId, sinceSeq);
+      await this.turnMarkers.markTurnRunning(sessionId, sinceSeq);
       const result = await this.runBackendTurnWithResumeRecovery(sessionId, prompt, session, opts);
       sendHandle.terminalResultReceived = true;
       // `result.aborted` (set by the runner at kill time) — NOT the live
@@ -3036,7 +3050,7 @@ export class Conductor {
         await this.repairVisibleMediaOutput(sessionId, prompt, sinceSeq);
         await this.ensureTerminalMarker(sessionId, sinceSeq, result);
       }
-      await this.confirmTurnSettled(sessionId, sendHandle);
+      await this.turnMarkers.confirmTurnSettled(sessionId, sendHandle);
       return result;
     } finally {
       this.turns.delete(sessionId);
@@ -3050,7 +3064,8 @@ export class Conductor {
         sendHandle.terminalResultReceived,
         sendHandle,
       );
-      if (evidenceSaved) await this.clearRunningTurn(sessionId, markerSeq, sendHandle.markerId);
+      if (evidenceSaved)
+        await this.turnMarkers.clearRunningTurn(sessionId, markerSeq, sendHandle.markerId);
       this.maybeAutoTitle(sessionId);
     }
   }
@@ -3406,7 +3421,8 @@ export class Conductor {
       // Durable in-flight marker (lifecycle Phase 1) — see {@link sendTurn}. Written
       // before the backend runs so a mid-turn crash is settled by recovery, not
       // re-inferred from the tail; cleared in the `finally` below.
-      if (launchOpts.admittedSeq === undefined) await this.markTurnRunning(sessionId, sinceSeq);
+      if (launchOpts.admittedSeq === undefined)
+        await this.turnMarkers.markTurnRunning(sessionId, sinceSeq);
       const result = await this.runBackendTurnWithResumeRecovery(sessionId, prompt, session, opts);
       handle.terminalResultReceived = true;
       // Operator-cancelled (#79): append the terminal `interrupted` marker (best
@@ -3432,7 +3448,7 @@ export class Conductor {
         await this.emitInterrupted(sessionId).catch((error: unknown) => {
           this.reportTurnError(sessionId, error);
         });
-        await this.confirmTurnSettled(sessionId, handle);
+        await this.turnMarkers.confirmTurnSettled(sessionId, handle);
       } else {
         await this.repairVisibleMediaOutput(sessionId, prompt, sinceSeq).catch((error: unknown) => {
           this.reportTurnError(sessionId, error);
@@ -3464,7 +3480,7 @@ export class Conductor {
             this.reportTurnError(sessionId, error);
           });
         }
-        if (autoResumed !== true) await this.confirmTurnSettled(sessionId, handle);
+        if (autoResumed !== true) await this.turnMarkers.confirmTurnSettled(sessionId, handle);
       }
     })()
       .finally(async () => {
@@ -3499,7 +3515,8 @@ export class Conductor {
         // already have written one). Fire-and-forget: the settling terminal event was
         // awaited above, so the marker+terminal ordering holds without blocking the lock
         // release — releasing inFlight synchronously keeps `isBusy` accurate on settle.
-        if (evidenceSaved) void this.clearRunningTurn(sessionId, markerSeq, handle.markerId);
+        if (evidenceSaved)
+          void this.turnMarkers.clearRunningTurn(sessionId, markerSeq, handle.markerId);
         // Snapshot the queue BEFORE draining: drainNext is async and won't have re-set
         // `inFlight` yet, so a deferred-action flush must gate on this, not `inFlight`.
         const hadQueued = (this.queues.get(sessionId)?.length ?? 0) > 0;
@@ -4651,7 +4668,11 @@ export class Conductor {
           handle,
         );
         if (evidenceSaved)
-          void this.clearRunningTurn(marker.sessionId, marker.promptSeq, marker.markerId);
+          void this.turnMarkers.clearRunningTurn(
+            marker.sessionId,
+            marker.promptSeq,
+            marker.markerId,
+          );
         this.drainNext(marker.sessionId);
       }
     }
@@ -4933,9 +4954,9 @@ export class Conductor {
                 const seq = await this.deps.store.latestEventSeq(publicSessionId);
                 markerSeq = seq;
                 handle.markerSeq = seq;
-                await this.markTurnRunning(publicSessionId, seq);
+                await this.turnMarkers.markTurnRunning(publicSessionId, seq);
                 handle.markerTurnId = turnId;
-                await this.bindTurnIdentity(publicSessionId, turnId, startCommandId);
+                await this.turnMarkers.bindTurnIdentity(publicSessionId, turnId, startCommandId);
               })
               .then(async () => {
                 // Scoped to the person whose account and sandbox minted the thread.
@@ -5116,18 +5137,18 @@ export class Conductor {
                 this.reportTurnError(id, error);
               }
             }
-            await this.confirmTurnSettled(id, handle);
+            await this.turnMarkers.confirmTurnSettled(id, handle);
             const evidenceSaved = await this.recordDeletionTermination(
               id,
               handle.terminalResultReceived,
               handle,
             );
             if (evidenceSaved)
-              await this.clearRunningTurn(id, markerSeq, handle.markerId).catch(
-                (clearError: unknown) => {
+              await this.turnMarkers
+                .clearRunningTurn(id, markerSeq, handle.markerId)
+                .catch((clearError: unknown) => {
                   this.reportTurnError(id, clearError);
-                },
-              );
+                });
             this.turns.delete(id);
             this.clearPermissions(id);
 
@@ -5159,11 +5180,11 @@ export class Conductor {
               handle,
             );
             if (evidenceSaved)
-              await this.clearRunningTurn(id, markerSeq, handle.markerId).catch(
-                (clearError: unknown) => {
+              await this.turnMarkers
+                .clearRunningTurn(id, markerSeq, handle.markerId)
+                .catch((clearError: unknown) => {
                   this.reportTurnError(id, clearError);
-                },
-              );
+                });
             this.turns.delete(id);
             this.clearPermissions(id);
 
@@ -5307,94 +5328,6 @@ export class Conductor {
     const event = { t: 'interrupted' as const };
     const { seq, ts } = await this.deps.store.appendEvent(sessionId, event);
     this.deps.bus?.publish(sessionId, { seq, ts, event });
-  }
-
-  private async confirmTurnSettled(sessionId: string, handle: SessionTurnHandle): Promise<void> {
-    if (handle.markerSeq === undefined || handle.markerId === undefined) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        this.deps.store.confirmTurnSettled(
-          sessionId,
-          handle.markerSeq,
-          handle.markerId,
-          handle.markerTurnId ?? null,
-        ),
-        new Promise<never>((_resolve, reject) => {
-          timer = setTimeout(
-            () => reject(new Error('turn settlement proof timed out')),
-            RUNNER_CANCEL_GRACE_MS,
-          );
-        }),
-      ]);
-    } catch (error) {
-      // Do not trade Stop responsiveness for database availability. With no proof,
-      // background admission remains closed until the existing recovery settles it.
-      this.reportTurnError(sessionId, error);
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
-    }
-  }
-
-  /**
-   * Best-effort durable "a turn is in flight" marker (lifecycle Phase 1). Written
-   * before the backend runs so a mid-turn crash is settled by {@link recover}
-   * rather than re-inferred from the event tail. A write failure only degrades to
-   * the pre-Phase-1 behavior (a crash badges `running` until the next turn), so it
-   * must never fail the turn — swallowed + logged.
-   */
-  private async markTurnRunning(sessionId: string, promptSeq: number): Promise<void> {
-    if (this.deletingSessions.has(sessionId)) return;
-    try {
-      const handle = this.turns.get(sessionId);
-      const markerId = randomUUID();
-      if (handle) {
-        handle.markerSeq = promptSeq;
-        handle.markerId = markerId;
-        handle.markerTurnId = undefined;
-      }
-      await this.deps.store.markTurnRunning({ sessionId, promptSeq, markerId });
-    } catch (error) {
-      this.reportTurnError(sessionId, error);
-    }
-  }
-
-  /**
-   * Best-effort bind of the Server-allocated turn identity onto the in-flight
-   * marker (ADR 0006 Stage 4, D2), so recovery can discover the turn on the Sandbox
-   * supervisor and repeat its idempotent StartTurn. Swallowed + logged like
-   * {@link markTurnRunning}: a bind failure only degrades Stage 4 recovery back to
-   * settle-from-tail — it must never fail the turn. The marker row already exists
-   * (the caller's `markTurnRunning` ran first); a missing row makes this a no-op.
-   */
-  private async bindTurnIdentity(
-    sessionId: string,
-    turnId: string,
-    startCommandId: string,
-  ): Promise<void> {
-    try {
-      await this.deps.store.bindTurnIdentity(sessionId, { turnId, startCommandId });
-    } catch (error) {
-      this.reportTurnError(sessionId, error);
-    }
-  }
-
-  /**
-   * Best-effort clear of the in-flight marker once a turn settles. Swallows so a
-   * failed clear can neither mask the turn result nor block the lock release; a
-   * stale marker self-heals (recovery finds its tail already terminal and just
-   * drops it).
-   */
-  private async clearRunningTurn(
-    sessionId: string,
-    promptSeq?: number,
-    markerId?: string | null,
-  ): Promise<void> {
-    try {
-      await this.deps.store.clearRunningTurn(sessionId, promptSeq, markerId);
-    } catch (error) {
-      this.reportTurnError(sessionId, error);
-    }
   }
 
   /**
