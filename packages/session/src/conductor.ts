@@ -2,6 +2,8 @@ import { ConductorTurnMarkers } from './conductor-turn-markers.js';
 import { buildRunOpts, buildStartOpts } from './conductor-run-options.js';
 import {
   assignedTasksPrompt,
+  codeHostForSession,
+  codeHostForSpawn,
   mockupReviewSection,
   projectKnowledgePrompt,
   projectMemoryPrompt,
@@ -22,7 +24,6 @@ import {
   type Attachment,
   type AttachmentUpload,
 } from '@verity/events';
-import { isLocalProject } from '@verity/store';
 import { PLANNING_PERMISSION_MODE } from './runner.js';
 
 /** Additional Claude restrictions alongside the backend-specific Verity tool boundary. */
@@ -1257,7 +1258,9 @@ export class Conductor {
     const includeRuntimePrompt = resumeSessionId === undefined;
     // Only a fresh context carries the runtime prompt, so a resumed turn has
     // nothing to tailor and skips the project read entirely.
-    const codeHost = includeRuntimePrompt ? await this.codeHostForSession(session) : 'github';
+    const codeHost = includeRuntimePrompt
+      ? await codeHostForSession(this.deps.store, session)
+      : 'github';
     const planning = session.planning === 'active';
     this.runningPlanning.set(sessionId, planning);
     const builtRunOpts = buildRunOpts(this.deps, {
@@ -4898,7 +4901,7 @@ export class Conductor {
     try {
       if (await this.deps.store.isWorktreeBeingDeleted(opts.worktree))
         throw new SessionBusyError(opts.sessionId ?? opts.worktree);
-      codeHost = await this.codeHostForSpawn(opts.sessionId);
+      codeHost = await codeHostForSpawn(this.deps.store, opts.sessionId);
       if (opts.sessionId !== undefined && this.deletingSessions.has(opts.sessionId))
         throw new SessionBusyError(opts.sessionId);
     } catch (error) {
@@ -5006,7 +5009,7 @@ export class Conductor {
             const context = await this.deps.agentContext?.(session, opts.initiatedBy);
             if (context) this.agentContexts.set(session.sessionId, context);
             if (context?.compact) {
-              const host = await this.codeHostForSession(session);
+              const host = await codeHostForSession(this.deps.store, session);
               runOpts.appendSystemPrompt = (runOpts.appendSystemPrompt ?? '').replace(
                 turnSystemPrompt(host),
                 turnSystemPrompt(host, true),
@@ -5542,34 +5545,5 @@ export class Conductor {
     } catch {
       return undefined;
     }
-  }
-
-  /** Whether this session's project was created without a GitHub repository, so
-   *  the turn prompt must drop its remote-bound directives. Control-plane and
-   *  legacy sessions carry no project row to classify and keep the GitHub-shaped
-   *  posture every session had before this existed.
-   *
-   *  A store failure is NOT swallowed. The classification is installed once per
-   *  backend context and then lives for the whole conversation, so guessing
-   *  through a transient error would durably seed a remote-less project with the
-   *  very push/PR guidance this exists to remove. Failing the turn is also what
-   *  the adjacent {@link projectMemoryPrompt} read already does on the same
-   *  fresh-context path, so a down store fails it either way. */
-  private async codeHostForSession(session: SessionRecord): Promise<TurnCodeHost> {
-    if (session.projectId === null) return 'github';
-    const project = await this.deps.store.getProject(session.projectId);
-    if (project === undefined) return 'github';
-    if (project.kind === 'control_plane') return 'documents';
-    if (isLocalProject(project)) return 'local';
-    return project.kind === 'forgejo' ? 'forgejo' : 'github';
-  }
-
-  /** {@link codeHostForSession} for the spawn path, which is handed an id
-   *  rather than a record. An unknown id is not an error here: `startSession`
-   *  accepts a spawn whose session the backend still has to mint. */
-  private async codeHostForSpawn(sessionId: string | undefined): Promise<TurnCodeHost> {
-    if (sessionId === undefined) return 'github';
-    const session = await this.deps.store.getSession(sessionId);
-    return session === undefined ? 'github' : await this.codeHostForSession(session);
   }
 }
