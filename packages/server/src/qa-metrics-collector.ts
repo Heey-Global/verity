@@ -9,6 +9,8 @@ const DAY = 24 * HOUR;
 export const QA_METRICS_BACKFILL_MS = 56 * DAY;
 /** Detail reads per project and attempt; the rest follow an hour later. */
 const DETAIL_BUDGET = 200;
+/** Timer slack: a tick an hour after the last attempt must find the project due. */
+const SLACK = 5 * 60_000;
 /** A run still unfinished after this long no longer holds the cursor back. */
 const STUCK_AFTER = 2 * DAY;
 
@@ -40,22 +42,26 @@ export function createQAMetricsCollector(deps: {
 
   const due = (state: QAMetricsState | undefined) => {
     if (!state) return true;
-    if (state.attemptedAt && now() - Date.parse(state.attemptedAt) < HOUR) return false;
-    return !state.collectedAt || now() - Date.parse(state.collectedAt) >= DAY;
+    if (state.attemptedAt && now() - Date.parse(state.attemptedAt) < HOUR - SLACK) return false;
+    return !state.collectedAt || now() - Date.parse(state.collectedAt) >= DAY - SLACK;
   };
 
-  async function collect(project: ProjectRecord, state: QAMetricsState | undefined) {
+  /** `started` is the tick's start: attempts are timed by when they were due, not when they ended. */
+  async function collect(
+    project: ProjectRecord,
+    state: QAMetricsState | undefined,
+    started: number,
+  ) {
     const metrics = deps.store.qaMetrics;
     const source = await deps.source(project);
     if (!source) {
       await metrics.attempted(project.id, {
-        at: new Date(now()).toISOString(),
+        at: new Date(started).toISOString(),
         error: 'unsupported',
         complete: false,
       });
       return;
     }
-    const started = now();
     const floor = started - QA_METRICS_BACKFILL_MS;
     const since = new Date(
       Math.max(floor, Date.parse(state?.runsSince ?? '') || floor),
@@ -64,7 +70,12 @@ export function createQAMetricsCollector(deps: {
       Math.max(floor, Date.parse(state?.mergesSince ?? '') || floor),
     ).toISOString();
     const defaultBranch = await source.defaultBranch();
-    const runs = await source.runs(since);
+    const { runs, complete: listed } = await source.runs(since);
+    if (!listed)
+      deps.log.warn(
+        { projectId: project.id, since },
+        'QA metrics: the forge did not list every run',
+      );
     const merges = await source.merges(mergesSince);
     const workflows = await source.workflows();
     // The next listing starts at the oldest run still running, else the newest seen.
@@ -99,9 +110,10 @@ export function createQAMetricsCollector(deps: {
       await metrics.detail(project.id, run, await source.details(run));
     }
     const complete = !(await metrics.undetailed(project.id, 1)).length;
+    // Runs the forge would not list are gone for good; the gap stays visible.
     await metrics.attempted(project.id, {
-      at: new Date(now()).toISOString(),
-      error: null,
+      at: new Date(started).toISOString(),
+      error: listed ? null : 'limited:runs',
       complete,
     });
   }
@@ -111,6 +123,7 @@ export function createQAMetricsCollector(deps: {
     running = true;
     try {
       if (!(await deps.enabled())) return;
+      const started = now();
       for (const mandate of await deps.store.repairs.mandates()) {
         if (stopped) break;
         // A paused or switched-off QA does not watch, so it does not measure either.
@@ -127,13 +140,13 @@ export function createQAMetricsCollector(deps: {
         if (!(await deps.authorized(mandate.sponsor_user_id, project.id))) continue;
         if (await Promise.resolve(deps.deferred?.(project.id)).catch(() => false)) continue;
         try {
-          await collect(project, state);
+          await collect(project, state, started);
         } catch (error) {
           const failure = observationFailure(error, 'qa-metrics');
           deps.log.warn({ projectId: project.id, failure }, 'QA metrics collection failed');
           await deps.store.qaMetrics
             .attempted(project.id, {
-              at: new Date(now()).toISOString(),
+              at: new Date(started).toISOString(),
               error: `${failure.category}:${failure.step}`,
               complete: false,
             })

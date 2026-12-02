@@ -51,7 +51,8 @@ describe('GitHub QA metrics source', () => {
         workflow_runs: wide ? [] : [apiRun(Math.round(from! / 1000))],
       };
     });
-    const runs = await source.runs('2026-11-30T12:00:00Z');
+    const { runs, complete } = await source.runs('2026-11-30T12:00:00Z');
+    expect(complete).toBe(true);
     expect(
       calls.every((call) => call.startsWith('actions/runs?per_page=100&page=1&created=')),
     ).toBe(true);
@@ -68,6 +69,13 @@ describe('GitHub QA metrics source', () => {
     });
   });
 
+  it('says when an hour holds more runs than one search returns', async () => {
+    const { source } = github(() => ({ total_count: 1500, workflow_runs: [apiRun(1)] }));
+    const { runs, complete } = await source.runs('2026-12-02T11:30:00Z');
+    expect(runs).toHaveLength(1);
+    expect(complete).toBe(false);
+  });
+
   it('lists a rerun without guessing its first result', async () => {
     const { source } = github(() => ({
       total_count: 2,
@@ -76,7 +84,7 @@ describe('GitHub QA metrics source', () => {
         apiRun(2, { status: 'in_progress', conclusion: null }),
       ],
     }));
-    const runs = await source.runs('2026-12-01T00:00:00Z');
+    const { runs } = await source.runs('2026-12-01T00:00:00Z');
     expect(
       runs.map((run) => [run.attempt, run.firstConclusion, run.status, run.completedAt]),
     ).toEqual([
@@ -100,7 +108,9 @@ describe('GitHub QA metrics source', () => {
     const [run] = await github(() => ({
       total_count: 1,
       workflow_runs: [apiRun(1, { run_attempt: 2 })],
-    })).source.runs('2026-12-01T00:00:00Z');
+    }))
+      .source.runs('2026-12-01T00:00:00Z')
+      .then((listed) => listed.runs);
     expect(await source.details(run!)).toEqual({
       firstConclusion: 'failure',
       failedJobs: ['Lint'],
@@ -186,6 +196,27 @@ describe('GitHub QA metrics source', () => {
       },
     ]);
     expect(calls.filter((call) => call.startsWith('contents/'))).toHaveLength(2);
+  });
+
+  it('does not count deleted, missing or oversized workflow files as releases', async () => {
+    const { source, calls } = github((path) =>
+      path.startsWith('actions/workflows')
+        ? {
+            workflows: [
+              { id: 1, name: 'Old', path: '.github/workflows/old.yml', state: 'deleted' },
+              { id: 2, name: 'Branch only', path: '.github/workflows/branch.yml', state: 'active' },
+              { id: 3, name: 'Huge', path: '.github/workflows/huge.yml', state: 'active' },
+            ],
+          }
+        : path.endsWith('branch.yml')
+          ? new Response('{}', { status: 404 })
+          : { content: '', encoding: 'none' },
+    );
+    expect((await source.workflows()).map((w) => [w.workflowId, w.releaseTrigger])).toEqual([
+      ['2', false],
+      ['3', false],
+    ]);
+    expect(calls.some((call) => call.includes('old.yml'))).toBe(false);
   });
 
   it('fails a refused or rate-limited read instead of storing it incomplete', async () => {

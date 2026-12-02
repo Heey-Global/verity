@@ -64,8 +64,19 @@ describe('QA metrics store', () => {
     await observe([run()]);
     // Forgejo reports the rerun under the same run id with its final result.
     await observe([run({ conclusion: 'success', firstConclusion: 'success', needsDetail: false })]);
+    await metrics().detail(
+      'p',
+      { runId: '1', attempt: 1 },
+      {
+        firstConclusion: 'failure',
+        failedJobs: ['lint'],
+      },
+    );
+    await observe([run({ conclusion: 'success', firstConclusion: 'success', needsDetail: false })]);
     const { runs } = await metrics().read('p', new Date(at(24)));
-    expect(runs.map((r) => [r.conclusion, r.firstConclusion])).toEqual([['success', 'failure']]);
+    expect(runs.map((r) => [r.conclusion, r.firstConclusion, r.failedJobs])).toEqual([
+      ['success', 'failure', ['lint']],
+    ]);
   });
 
   it('reads a run in detail again once its attempt changed, and not before', async () => {
@@ -104,6 +115,8 @@ describe('QA metrics store', () => {
       runs: [run({ runId: 'old', createdAt: at(91 * 24) }), run({ runId: 'new' })],
       merges: [
         { number: 1, mergedAt: at(91 * 24), sha: null },
+        { number: 2, mergedAt: at(1), sha: 'def' },
+        // Listed twice when it was updated between two pages.
         { number: 2, mergedAt: at(1), sha: 'def' },
       ],
       workflows: [

@@ -12,8 +12,11 @@ export interface QAMetricsSource {
   /** False when the forge overwrites a run that is run again (Forgejo). */
   readonly attemptsKnown: boolean;
   defaultBranch(): Promise<string | null>;
-  /** Runs created at or after `since`, newest first or in any order. */
-  runs(since: string): Promise<QAMetricsListedRun[]>;
+  /**
+   * Runs created at or after `since`, in any order. `complete` is false when
+   * the forge would not list them all; the missing runs are not read later.
+   */
+  runs(since: string): Promise<{ runs: QAMetricsListedRun[]; complete: boolean }>;
   /**
    * The first attempt's result and the jobs that failed; `null` fields when the
    * forge does not say. Read only for finished runs that were run again or failed.

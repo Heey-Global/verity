@@ -178,17 +178,20 @@ export class QAMetricsStore {
               completed_at: (eb) => eb.ref('excluded.completed_at'),
               // A forge that overwrites reruns only ever shows the first result once.
               first_conclusion: sql`coalesce(qa_ci_runs.first_conclusion, excluded.first_conclusion)`,
-              failed_jobs: sql`case when ${unchanged} then coalesce(qa_ci_runs.failed_jobs, excluded.failed_jobs) else excluded.failed_jobs end`,
+              // The same attempt keeps the jobs that failed, even after Forgejo reruns it in place.
+              failed_jobs: sql`case when qa_ci_runs.attempt = excluded.attempt then coalesce(qa_ci_runs.failed_jobs, excluded.failed_jobs) else excluded.failed_jobs end`,
               detailed: sql`case when ${unchanged} then qa_ci_runs.detailed or excluded.detailed else excluded.detailed end`,
             }),
           )
           .execute();
       }
-      for (let i = 0; i < observed.merges.length; i += 200)
+      // A pull request updated while it was listed can appear on two pages.
+      const merges = [...new Map(observed.merges.map((merge) => [merge.number, merge])).values()];
+      for (let i = 0; i < merges.length; i += 200)
         await trx
           .insertInto('qa_merges')
           .values(
-            observed.merges.slice(i, i + 200).map((merge) => ({
+            merges.slice(i, i + 200).map((merge) => ({
               project_id: projectId,
               number: merge.number,
               merged_at: new Date(merge.mergedAt),

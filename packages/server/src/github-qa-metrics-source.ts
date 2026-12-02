@@ -68,7 +68,7 @@ export function createGitHubQAMetricsSource(
   return (ref: ForgeRepoRef, now: () => number = Date.now): QAMetricsSource => {
     const base = `https://api.github.com/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}/`;
     let token: Promise<string | undefined> | undefined;
-    const read = async (path: string): Promise<unknown> => {
+    const read = async (path: string, optional = false): Promise<unknown> => {
       const credential = await (token ??= mint(ref));
       if (!credential) throw new ForgeObservationError('credentials', 'token');
       const response = await fetcher(base + path, {
@@ -81,6 +81,7 @@ export function createGitHubQAMetricsSource(
       });
       if (!response.ok) {
         await response.body?.cancel();
+        if (optional && response.status === 404) return null;
         const limited =
           response.status === 429 ||
           (response.status === 403 &&
@@ -111,9 +112,12 @@ export function createGitHubQAMetricsSource(
             )}`,
           ),
         );
+    let complete = true;
     /** GitHub's run search stops at 1,000 results; a fuller window is split. */
     const window = async (from: number, to: number): Promise<QAMetricsListedRun[]> => {
       const first = await runPage(from, to, 1);
+      // An hour with more runs than one search returns stays incomplete.
+      if (first.total_count > SEARCH_LIMIT && to - from <= 3_600_000) complete = false;
       if (first.total_count > SEARCH_LIMIT && to - from > 3_600_000) {
         const middle = from + Math.floor((to - from) / 2);
         return [...(await window(from, middle)), ...(await window(middle + 1, to))];
@@ -137,12 +141,13 @@ export function createGitHubQAMetricsSource(
           .default_branch;
       },
       async runs(since) {
+        complete = true;
         const runs = new Map<string, QAMetricsListedRun>();
         const end = now();
         for (let from = Date.parse(since); from <= end; from += 7 * DAY)
           for (const run of await window(from, Math.min(end, from + 7 * DAY - 1)))
             runs.set(run.runId, run);
-        return [...runs.values()];
+        return { runs: [...runs.values()], complete };
       },
       async details(run) {
         const firstConclusion =
@@ -198,25 +203,36 @@ export function createGitHubQAMetricsSource(
         const listed = z
           .object({
             workflows: z.array(
-              z.object({ id: z.number(), name: z.string().max(2048), path: z.string().max(2048) }),
+              z.object({
+                id: z.number(),
+                name: z.string().max(2048),
+                path: z.string().max(2048),
+                state: z.string().max(200).nullish(),
+              }),
             ),
           })
           .parse(await read('actions/workflows?per_page=100')).workflows;
         const workflows: QAMetricsWorkflow[] = [];
-        for (const workflow of listed.slice(0, 50)) {
+        // A deleted workflow no longer runs; it neither counts nor has a file to read.
+        for (const workflow of listed.filter((w) => w.state !== 'deleted').slice(0, 50)) {
           // Dynamic workflows (code scanning, Dependabot) have no file to read.
           let releaseTrigger = false;
           if (/^\.github\/workflows\/[^/]+\.ya?ml$/u.test(workflow.path)) {
             const file = z
-              .object({ content: z.string(), encoding: z.literal('base64') })
+              .object({ content: z.string().nullish(), encoding: z.string().nullish() })
+              .nullable()
               .parse(
                 await read(
                   `contents/${workflow.path.split('/').map(encodeURIComponent).join('/')}`,
+                  true,
                 ),
               );
-            releaseTrigger = scanWorkflow(
-              Buffer.from(file.content, 'base64').toString('utf8'),
-            ).releaseTrigger;
+            // A file missing from the default branch, or too large to be sent
+            // inline, does not count as a release workflow by its trigger.
+            releaseTrigger =
+              file?.encoding === 'base64' && file.content
+                ? scanWorkflow(Buffer.from(file.content, 'base64').toString('utf8')).releaseTrigger
+                : false;
           }
           workflows.push({
             workflowId: String(workflow.id),

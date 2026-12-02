@@ -54,7 +54,7 @@ function fakeSource(runs: () => QAMetricsListedRun[]) {
   const source = {
     attemptsKnown: true,
     defaultBranch: vi.fn(() => Promise.resolve('main')),
-    runs: vi.fn<QAMetricsSource['runs']>(() => Promise.resolve(runs())),
+    runs: vi.fn<QAMetricsSource['runs']>(() => Promise.resolve({ runs: runs(), complete: true })),
     details: vi.fn((run: QAMetricsListedRun) =>
       Promise.resolve({ firstConclusion: 'failure', failedJobs: [`Lint of ${run.runId}`] }),
     ),
@@ -140,6 +140,29 @@ describe('QA metrics collector', () => {
       failedJobs: ['Lint of rerun'],
     });
     expect((await ctx.store.qaMetrics.state('b'))?.error).toBe('unsupported');
+  });
+
+  it('times an attempt by its tick, so a slow collection is retried an hour later', async () => {
+    const failing = fakeSource(() => []);
+    failing.runs.mockImplementation(() => {
+      clock += 20 * 60_000;
+      return Promise.reject(new ForgeObservationError('timeout', 'actions/runs'));
+    });
+    const run = collector(() => failing);
+    await run.tick();
+    clock = Date.parse('2026-12-02T13:00:00Z');
+    await run.tick();
+    expect(failing.runs).toHaveBeenCalledTimes(4);
+  });
+
+  it('keeps a gap in the run listing visible', async () => {
+    const source = fakeSource(() => [listed({})]);
+    source.runs.mockResolvedValue({ runs: [listed({})], complete: false });
+    await collector(() => source).tick();
+    expect(await ctx.store.qaMetrics.state('a')).toMatchObject({
+      error: 'limited:runs',
+      collectedAt: iso(),
+    });
   });
 
   it('records a failing project and still collects the others', async () => {

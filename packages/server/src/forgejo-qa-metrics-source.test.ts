@@ -41,10 +41,18 @@ describe('Forgejo QA metrics source', () => {
     const { source, calls } = forgejo((path) => ({
       workflow_runs: page(Number(/page=(\d+)/u.exec(path)![1])),
     }));
-    const runs = await source.runs('2026-11-30T00:00:00Z');
+    const { runs, complete } = await source.runs('2026-11-30T00:00:00Z');
     expect(runs).toHaveLength(50);
+    expect(complete).toBe(true);
     expect(calls).toHaveLength(2);
     expect(source.attemptsKnown).toBe(false);
+  });
+
+  it('says when more runs remain than it pages through', async () => {
+    const { source } = forgejo(() => ({
+      workflow_runs: Array.from({ length: 50 }, (_, i) => apiRun(i, '2026-12-01T10:00:00Z')),
+    }));
+    expect((await source.runs('2026-11-30T00:00:00Z')).complete).toBe(false);
   });
 
   it('maps statuses, pull requests and the zero time Forgejo writes for unstarted runs', async () => {
@@ -63,7 +71,7 @@ describe('Forgejo QA metrics source', () => {
         }),
       ],
     }));
-    const [failed, waiting] = await source.runs('2026-12-01T00:00:00Z');
+    const [failed, waiting] = (await source.runs('2026-12-01T00:00:00Z')).runs;
     expect(failed).toMatchObject({
       pullRequests: [12],
       branch: 'fix',
@@ -85,7 +93,7 @@ describe('Forgejo QA metrics source', () => {
       await forgejo(() => ({
         workflow_runs: [apiRun(7, '2026-12-01T10:00:00Z', { status: 'failure' })],
       })).source.runs('2026-12-01T00:00:00Z')
-    )[0]!;
+    ).runs[0]!;
     const listing = forgejo(() => ({
       jobs: [
         { name: 'lint', status: 'failure' },

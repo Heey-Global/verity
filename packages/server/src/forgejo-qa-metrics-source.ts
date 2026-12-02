@@ -104,6 +104,7 @@ export function createForgejoQAMetricsSource(
     },
     async runs(since) {
       const runs = new Map<string, QAMetricsListedRun>();
+      let complete = false;
       for (let page = 1; page <= 100; page++) {
         const body = z
           .object({ workflow_runs: z.array(runSchema).nullish() })
@@ -117,10 +118,12 @@ export function createForgejoQAMetricsSource(
         if (
           listed.length < 50 ||
           (oldest && Date.parse(when(oldest.created) ?? '') < Date.parse(since))
-        )
+        ) {
+          complete = true;
           break;
+        }
       }
-      return [...runs.values()];
+      return { runs: [...runs.values()], complete };
     },
     async details(run) {
       if (!FAILED_CONCLUSIONS.includes(run.conclusion ?? ''))
