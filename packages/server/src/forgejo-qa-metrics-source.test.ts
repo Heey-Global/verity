@@ -48,6 +48,15 @@ describe('Forgejo QA metrics source', () => {
     expect(source.attemptsKnown).toBe(false);
   });
 
+  it('keeps paging past short pages from an instance with a lower page cap', async () => {
+    const { source, calls } = forgejo((path) => {
+      const page = Number(/page=(\d+)/u.exec(path)![1]);
+      return { workflow_runs: page <= 3 ? [apiRun(page, '2026-12-01T10:00:00Z')] : [] };
+    });
+    const { runs, complete } = await source.runs('2026-11-30T00:00:00Z');
+    expect([runs.length, complete, calls.length]).toEqual([3, true, 4]);
+  });
+
   it('says when more runs remain than it pages through', async () => {
     const { source } = forgejo(() => ({
       workflow_runs: Array.from({ length: 50 }, (_, i) => apiRun(i, '2026-12-01T10:00:00Z')),

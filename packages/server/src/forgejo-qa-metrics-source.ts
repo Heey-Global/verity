@@ -117,8 +117,9 @@ export function createForgejoQAMetricsSource(
           if (run && Date.parse(run.createdAt) >= Date.parse(since)) runs.set(run.runId, run);
         }
         const oldest = listed.at(-1);
+        // An instance may cap pages below 50: only an empty page ends the list.
         if (
-          listed.length < 50 ||
+          !listed.length ||
           (oldest && Date.parse(when(oldest.created) ?? '') < Date.parse(since))
         ) {
           complete = true;
@@ -180,7 +181,7 @@ export function createForgejoQAMetricsSource(
         }
         const oldest = pulls.at(-1);
         if (
-          pulls.length < 50 ||
+          !pulls.length ||
           (oldest && Date.parse(when(oldest.updated_at) ?? '') < Date.parse(since))
         ) {
           complete = true;
