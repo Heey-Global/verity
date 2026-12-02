@@ -47,11 +47,22 @@ function report(overrides: Partial<SessionProcessReport> = {}): SessionProcessRe
 }
 
 describe('session process reports', () => {
-  it('is written once: a later end never replaces the first', async () => {
+  it('is written once: a later end never replaces a merge or close', async () => {
     expect(await reports().write(report())).toBe(true);
+    expect(await reports().write(report({ outcome: 'closed', turns: 9 }))).toBe(false);
     expect(await reports().write(report({ outcome: 'deleted', turns: 9 }))).toBe(false);
-    expect(await reports().has('s')).toBe(true);
+    expect(await reports().settled('s')).toBe(true);
     expect(await reports().list('p', new Date(0))).toEqual([report({ idleSeconds: 120 })]);
+  });
+
+  it('lets the real end replace a report from a deletion that did not go through', async () => {
+    expect(await reports().write(report({ outcome: 'deleted', prNumber: null }))).toBe(true);
+    expect(await reports().settled('s')).toBe(false);
+    expect(await reports().write(report({ outcome: 'deleted', turns: 9 }))).toBe(false);
+    expect(await reports().write(report({ outcome: 'merged' }))).toBe(true);
+    expect((await reports().list('p', new Date(0))).map((r) => [r.outcome, r.prNumber])).toEqual([
+      ['merged', 7],
+    ]);
   });
 
   it('outlives its session but not its project', async () => {
@@ -66,6 +77,9 @@ describe('session process reports', () => {
     await reports().write(report({ sessionId: 'old', endedAt: daysAgo(91) }));
     await reports().write(report());
     expect((await reports().list('p', new Date(0))).map((r) => r.sessionId)).toEqual(['s']);
+    await reports().prune();
+    const { rows } = await sql`select session_id from session_process_reports`.execute(ctx.db);
+    expect(rows).toEqual([{ session_id: 's' }]);
   });
 
   it('reads turn boundaries only, in order, and nothing once the session is gone', async () => {

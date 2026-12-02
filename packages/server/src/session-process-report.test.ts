@@ -137,7 +137,7 @@ describe('writing a process report', () => {
     for (const [sessionId, projectId] of [
       ['s', 'p'],
       ['l', 'local'],
-    ])
+    ] as const)
       await ctx.store.createSession({
         sessionId,
         projectId,
@@ -178,7 +178,19 @@ describe('writing a process report', () => {
     expect(
       await writeSessionProcessReport(ctx.store, { sessionId: 'x', projectId: null }, end),
     ).toBe(false);
-    expect(await ctx.store.processReports.has('l')).toBe(false);
+    expect(await ctx.store.processReports.list('local', new Date(0))).toEqual([]);
+  });
+
+  it('writes nothing for an end retention would drop at once', async () => {
+    const end = {
+      outcome: 'merged' as const,
+      prNumber: 7,
+      at: new Date(Date.now() - 91 * 86_400_000).toISOString(),
+    };
+    expect(
+      await writeSessionProcessReport(ctx.store, { sessionId: 's', projectId: 'p' }, end),
+    ).toBe(false);
+    expect(await ctx.store.processReports.settled('s')).toBe(false);
   });
 
   it('ends a deleted session with the pull request its default repository recorded', async () => {

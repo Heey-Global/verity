@@ -368,8 +368,10 @@ project without a model (decision 9af64707). It contains only times and counts,
 never conversation content. The report is written the first time the session's
 pull request is seen merged or closed. A session deleted before that gets its
 report immediately before deletion, with the pull request its default
-repository recorded. A session has one report, and a later end never replaces
-it. Reports belong to the project rather than the session, so they outlive the
+repository recorded. A merged or closed report is final; a report from a
+deletion that did not go through is replaced when the pull request later merges
+or closes. A pull request without an end time from the forge, or one that ended
+more than 90 days ago, gets no report. Reports belong to the project rather than the session, so they outlive the
 session's deletion; they are kept for 90 days. Only sessions of GitHub and
 Forgejo projects get one, and only the pull request in the project's default
 repository counts.

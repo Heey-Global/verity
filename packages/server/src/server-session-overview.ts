@@ -645,11 +645,12 @@ export function createServerSessionOverview({
           app.log,
         );
       // The session's work ended: its numbers-only process report is written once.
-      if (status?.phase === 'merged' || status?.phase === 'closed')
+      // Without the forge's end time there is no honest end to report.
+      if ((status?.phase === 'merged' || status?.phase === 'closed') && status.completedAt)
         void writeSessionProcessReport(deps.eventStore, session, {
           outcome: status.phase,
           prNumber: status.number,
-          at: status.completedAt ?? new Date().toISOString(),
+          at: status.completedAt,
         }).catch((error: unknown) => app.log.warn({ error }, 'Process report failed'));
       // Cache completion is not an HTTP mutation; without this the overview waits
       // for a later observation even though the opened session already knows the PR.

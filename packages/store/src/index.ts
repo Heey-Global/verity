@@ -303,6 +303,7 @@ export {
   type QAMetricsWorkflow,
 } from './qa-metrics.js';
 export {
+  PROCESS_REPORT_KEEP_DAYS,
   SessionProcessReportStore,
   type ProcessFailureKind,
   type SessionProcessReport,

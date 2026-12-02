@@ -2,7 +2,7 @@ import { sql, type Kysely } from 'kysely';
 import type { Database } from './schema.js';
 
 /** How long a process report is kept. */
-const KEEP_DAYS = 90;
+export const PROCESS_REPORT_KEEP_DAYS = 90;
 
 /** CI failure kinds, from the names of the jobs that failed. */
 export type ProcessFailureKind = 'lint' | 'test' | 'build' | 'other';
@@ -47,10 +47,11 @@ const iso = (value: Date | string) => new Date(value).toISOString();
 export class SessionProcessReportStore {
   constructor(private readonly db: Kysely<Database>) {}
 
-  async has(sessionId: string): Promise<boolean> {
+  /** The session already has a report a later end cannot replace: merged or closed. */
+  async settled(sessionId: string): Promise<boolean> {
     return (
       (
-        await sql`select 1 from session_process_reports where session_id = ${sessionId}`.execute(
+        await sql`select 1 from session_process_reports where session_id = ${sessionId} and outcome <> 'deleted'`.execute(
           this.db,
         )
       ).rows.length > 0
@@ -87,7 +88,12 @@ export class SessionProcessReportStore {
     };
   }
 
-  /** Stores a report unless the session already has one; true when this call wrote it. */
+  /**
+   * Stores a report unless the session already has one. A `deleted` report is
+   * written before the deletion commits; if the session survives and its pull
+   * request later merges or closes, that real end replaces it. A merged or
+   * closed report is final. True when this call wrote the report.
+   */
   async write(report: SessionProcessReport): Promise<boolean> {
     const written =
       await sql`insert into session_process_reports (session_id, project_id, outcome, pr_number,
@@ -98,10 +104,20 @@ export class SessionProcessReportStore {
         ${new Date(report.endedAt)}, ${report.turns}, ${Math.round(report.idleSeconds)}, ${report.ciRuns},
         ${report.ciFailures}, ${JSON.stringify(report.failureKinds)}::jsonb, ${report.reworkRounds},
         ${report.ciWaitSeconds === null ? null : Math.round(report.ciWaitSeconds)})
-      on conflict (session_id) do nothing returning session_id`.execute(this.db);
-    await sql`delete from session_process_reports where project_id = ${report.projectId}
-      and ended_at < now() - make_interval(days => ${KEEP_DAYS})`.execute(this.db);
+      on conflict (session_id) do update set outcome = excluded.outcome, pr_number = excluded.pr_number,
+        pr_opened_at = excluded.pr_opened_at, ended_at = excluded.ended_at, turns = excluded.turns,
+        idle_seconds = excluded.idle_seconds, ci_runs = excluded.ci_runs, ci_failures = excluded.ci_failures,
+        failure_kinds = excluded.failure_kinds, rework_rounds = excluded.rework_rounds,
+        ci_wait_seconds = excluded.ci_wait_seconds, created_at = now()
+      where session_process_reports.outcome = 'deleted' and excluded.outcome <> 'deleted'
+      returning session_id`.execute(this.db);
     return written.rows.length > 0;
+  }
+
+  /** Drops every project's reports older than {@link PROCESS_REPORT_KEEP_DAYS}. */
+  async prune(): Promise<void> {
+    await sql`delete from session_process_reports
+      where ended_at < now() - make_interval(days => ${PROCESS_REPORT_KEEP_DAYS})`.execute(this.db);
   }
 
   /** A project's reports of sessions that ended at or after `since`, oldest first. */
@@ -122,7 +138,8 @@ export class SessionProcessReportStore {
         failure_kinds: Record<ProcessFailureKind, number> | string;
         rework_rounds: number;
         ci_wait_seconds: number | null;
-      }>`select * from session_process_reports where project_id = ${projectId} and ended_at >= ${since} order by ended_at`.execute(
+      }>`select * from session_process_reports where project_id = ${projectId} and ended_at >= ${since}
+        and ended_at >= now() - make_interval(days => ${PROCESS_REPORT_KEEP_DAYS}) order by ended_at`.execute(
         this.db,
       )
     ).rows;

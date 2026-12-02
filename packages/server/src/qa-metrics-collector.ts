@@ -25,7 +25,7 @@ const STUCK_AFTER = 7 * DAY;
  * the other projects.
  */
 export function createQAMetricsCollector(deps: {
-  store: Pick<EventStore, 'qaMetrics' | 'getProject'> & {
+  store: Pick<EventStore, 'qaMetrics' | 'processReports' | 'getProject'> & {
     repairs: Pick<EventStore['repairs'], 'mandates'>;
   };
   /** QA is switched on in the system settings. */
@@ -165,6 +165,7 @@ export function createQAMetricsCollector(deps: {
     try {
       // Retention holds for every project, including those QA no longer watches.
       await deps.store.qaMetrics.prune();
+      await deps.store.processReports.prune();
       if (!(await deps.enabled())) return;
       const started = now();
       for (const mandate of await deps.store.repairs.mandates()) {

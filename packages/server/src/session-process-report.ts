@@ -1,9 +1,10 @@
-import type {
-  EventStore,
-  ProcessFailureKind,
-  QAMetricsRun,
-  SessionProcessReport,
-  SessionTurnEvent,
+import {
+  PROCESS_REPORT_KEEP_DAYS,
+  type EventStore,
+  type ProcessFailureKind,
+  type QAMetricsRun,
+  type SessionProcessReport,
+  type SessionTurnEvent,
 } from '@verity/store';
 import { FAILED_CONCLUSIONS } from './qa-metrics-source.js';
 
@@ -106,16 +107,19 @@ export function computeProcessReport(input: {
 }
 
 /**
- * Writes a session's process report once: the first end seen wins, later ones
- * (a cache refilled after a restart, the deletion of a merged session) do
- * nothing. Only sessions of GitHub and Forgejo projects get one.
+ * Writes a session's process report once: the first merge or close seen wins,
+ * later ones (a cache refilled after a restart, the deletion of a merged
+ * session) do nothing; a report from a deletion that did not go through is
+ * replaced by the real end. Only sessions of GitHub and Forgejo projects get one.
  */
 export async function writeSessionProcessReport(
   store: Pick<EventStore, 'getProject' | 'processReports' | 'qaMetrics'>,
   session: { sessionId: string; projectId: string | null },
   end: SessionEnd,
 ): Promise<boolean> {
-  if (session.projectId === null || (await store.processReports.has(session.sessionId)))
+  // An end older than retention would be pruned as soon as it was written.
+  if (Date.now() - Date.parse(end.at) > PROCESS_REPORT_KEEP_DAYS * 86_400_000) return false;
+  if (session.projectId === null || (await store.processReports.settled(session.sessionId)))
     return false;
   const project = await store.getProject(session.projectId);
   if (!project || !['github', 'forgejo'].includes(project.kind ?? 'github')) return false;
