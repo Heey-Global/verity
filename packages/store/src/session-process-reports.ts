@@ -89,10 +89,10 @@ export class SessionProcessReportStore {
   }
 
   /**
-   * Stores a report unless the session already has one. A `deleted` report is
-   * written before the deletion commits; if the session survives and its pull
-   * request later merges or closes, that real end replaces it. A merged or
-   * closed report is final. True when this call wrote the report.
+   * Stores a report unless the session already has a final one. A `deleted`
+   * report is written before the deletion commits; if the session survives, its
+   * later end replaces it: a merge or close, or the deletion that goes through.
+   * A merged or closed report is final. True when this call wrote the report.
    */
   async write(report: SessionProcessReport): Promise<boolean> {
     const written =
@@ -109,7 +109,7 @@ export class SessionProcessReportStore {
         idle_seconds = excluded.idle_seconds, ci_runs = excluded.ci_runs, ci_failures = excluded.ci_failures,
         failure_kinds = excluded.failure_kinds, rework_rounds = excluded.rework_rounds,
         ci_wait_seconds = excluded.ci_wait_seconds, created_at = now()
-      where session_process_reports.outcome = 'deleted' and excluded.outcome <> 'deleted'
+      where session_process_reports.outcome = 'deleted'
       returning session_id`.execute(this.db);
     return written.rows.length > 0;
   }

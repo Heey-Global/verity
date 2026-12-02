@@ -58,7 +58,8 @@ describe('session process reports', () => {
   it('lets the real end replace a report from a deletion that did not go through', async () => {
     expect(await reports().write(report({ outcome: 'deleted', prNumber: null }))).toBe(true);
     expect(await reports().settled('s')).toBe(false);
-    expect(await reports().write(report({ outcome: 'deleted', turns: 9 }))).toBe(false);
+    // A later deletion attempt counts what happened until then.
+    expect(await reports().write(report({ outcome: 'deleted', turns: 9 }))).toBe(true);
     expect(await reports().write(report({ outcome: 'merged' }))).toBe(true);
     expect((await reports().list('p', new Date(0))).map((r) => [r.outcome, r.prNumber])).toEqual([
       ['merged', 7],
