@@ -383,7 +383,8 @@ title; a log list keeps them dense and scannable.
   number with nothing to measure shows `–` and says why in its basis, never a zero.
 - A `WeekLine` draws weekly values oldest first as an `action` line over a faint
   `action` wash, scaled between its lowest and highest week; the current week is a
-  `text` dot at its end. A week without data breaks the line. On a number's own page it
+  `text` dot at its end. A week without data breaks the line; a week alone between such
+  gaps is an `action` dot. On a number's own page it
   is the full chart: `border` guide lines with their values in `Footnote`, a dot per
   week, and the first and last week named below.
 - `ShareBar` shows a share of a whole as one thin `textMuted` fill on a `neutral` tint of

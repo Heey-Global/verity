@@ -122,7 +122,12 @@ function tile(key: QAMetricKey, metrics: QAMetrics): QAMetricTileView {
   const kind = KINDS[key];
   const metric = metrics[key];
   if (metric.comparison === 'unavailable')
-    return { key, label: kind.label, value: '–', basis: 'No release workflow found' };
+    return {
+      key,
+      label: kind.label,
+      value: '–',
+      basis: kind.release ? 'No release workflow found' : 'Not available',
+    };
   const week = metric.weeks.at(-1);
   const weeks = metric.weeks.map((w) => w.value);
   const shown = weeks.some((value) => value !== null) ? { weeks } : {};
@@ -155,7 +160,9 @@ export function qaMetricTiles(metrics: QAMetrics): QAMetricTileView[] {
 
 function summary(key: QAMetricKey, kind: Kind, metric: QAMetric): string {
   if (metric.comparison === 'unavailable')
-    return 'No workflow of this project looks like a release, so there is nothing to measure.';
+    return kind.release
+      ? 'No workflow of this project looks like a release, so there is nothing to measure.'
+      : 'There is nothing to measure yet.';
   const week = metric.weeks.at(-1);
   if (!week || week.value === null) return `No ${kind.unit[1]} finished this week yet.`;
   const value = format(kind, week.value);

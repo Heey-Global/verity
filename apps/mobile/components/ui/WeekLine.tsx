@@ -26,7 +26,8 @@ function curve(points: readonly Point[]): string {
  * A run of weekly values as a line over a faint `action` wash
  * (docs/design-system.md § 5.5e), scaled between its lowest and highest week so
  * the trend reads; the current week is the `text` dot at its end. A week
- * without data breaks the line instead of drawing a value nobody measured.
+ * without data breaks the line instead of drawing a value nobody measured; a
+ * week alone between such gaps is an `action` dot.
  * With `axis` it is the full chart: guide lines with their values, a dot per
  * week and the first and last week named.
  */
@@ -117,6 +118,21 @@ export function WeekLine({
                   </Fragment>
                 );
               })}
+              {/* A week between gaps has no line to sit on; the full chart dots every week anyway. */}
+              {axis
+                ? null
+                : runs
+                    .filter((points) => points.length === 1 && points[0] !== last)
+                    .map(([point]) => (
+                      <Circle
+                        key={point!.x}
+                        cx={point!.x}
+                        cy={point!.y}
+                        r={3}
+                        fill={theme.colors.action}
+                        testID="week-line-alone"
+                      />
+                    ))}
               {axis
                 ? runs
                     .flat()
@@ -137,6 +153,7 @@ export function WeekLine({
                   cx={last.x}
                   cy={last.y}
                   r={axis ? 5 : 4}
+                  testID="week-line-current"
                   fill={theme.colors.text}
                   stroke={theme.colors.surface}
                   strokeWidth={2}
