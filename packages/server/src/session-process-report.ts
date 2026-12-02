@@ -94,7 +94,7 @@ export function computeProcessReport(input: {
 }
 
 /** A report's CI part: what can be completed once runs from before the end are collected. */
-export type ProcessCi = Pick<
+type ProcessCi = Pick<
   SessionProcessReport,
   | 'prOpenedAt'
   | 'ciAsOf'
@@ -106,7 +106,7 @@ export type ProcessCi = Pick<
 >;
 
 /** CI numbers from a pull request's stored runs; all zero and unknown without a collection. */
-export function ciNumbers(input: { runs: QAMetricsRun[]; asOf: string } | null): ProcessCi {
+function ciNumbers(input: { runs: QAMetricsRun[]; asOf: string } | null): ProcessCi {
   const runs = input?.runs ?? [];
   const failed = (run: QAMetricsRun) =>
     FAILED_CONCLUSIONS.includes(run.firstConclusion ?? '') ||
