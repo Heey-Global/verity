@@ -99,7 +99,15 @@ export function startServerPush(app: FastifyInstance, ctx: ServerContext) {
           // reports no operation, so without this the notifier would announce a
           // release while that release is being installed.
           readOperation: () => updateController.readOperation(),
-          notify: (notification) => pushSender.send(notification),
+          // An update is the administrators' to install, so only their devices hear
+          // of it; an untargeted send would reach every member's phone as well.
+          notify: async (notification) =>
+            pushSender.send(
+              notification,
+              await deps.eventStore.listDevicePushTokensForUsers(
+                await deps.eventStore.listActiveAdministratorIds(),
+              ),
+            ),
           statePath: notifierStatePath,
           log: (message, error) =>
             error === undefined ? app.log.info(message) : app.log.warn({ err: error }, message),

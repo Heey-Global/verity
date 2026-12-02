@@ -28,6 +28,13 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
     routeScopeKey('POST', '/projects/:id/deprovision'),
     { kind: 'project_creator', parameter: 'id' },
   ],
+  // Every session shows the QA approval card, so anyone who can read the session
+  // may ask; the handler lists proposals only to people with Code, the right that
+  // decides them (ADR 0023 §1), and an empty list to everyone else.
+  [
+    routeScopeKey('GET', '/sessions/:id/qa-approvals'),
+    { kind: 'session', parameter: 'id', permission: 'read' },
+  ],
   [
     routeScopeKey('GET', '/sessions/:id/secret-approvals'),
     { kind: 'session', parameter: 'id', permission: 'read' },
@@ -811,6 +818,17 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
 ]);
 
 const activeUserRoutes = new Set([
+  // A device registers only its own push token: the handler refuses any id but
+  // the authenticated device's. What it is then sent is targeted per user.
+  routeScopeKey('POST', '/devices/:id/push-token'),
+  // Whether public sharing is available on this server; nothing per project.
+  routeScopeKey('GET', '/preview-capabilities'),
+  // A share is named by its own id; the handler resolves its project and needs
+  // execute there, the right that started it.
+  routeScopeKey('DELETE', '/local-shares/:shareId'),
+  routeScopeKey('DELETE', '/public-shares/:shareId'),
+  // Results are limited to the projects the person may read inside the handler.
+  routeScopeKey('GET', '/search/messages'),
   routeScopeKey('GET', '/project-inquiries/pending'),
   // Personal context is bound to the authenticated identity inside the handlers.
   routeScopeKey('GET', '/me/context'),
@@ -890,7 +908,6 @@ export const ADMINISTRATOR_ONLY_RESOURCE_ROUTES: ReadonlySet<string> = new Set([
   routeScopeKey('POST', '/sessions/:id/project'),
   routeScopeKey('GET', '/sessions/:id/links'),
   routeScopeKey('GET', '/sessions/:id/linked-message-approvals'),
-  routeScopeKey('GET', '/sessions/:id/qa-approvals'),
   routeScopeKey('GET', '/sessions/:id/diagnostics'),
   routeScopeKey('POST', '/sessions/:id/debug/scroll'),
   routeScopeKey('POST', '/sessions/:id/google-drive/import'),

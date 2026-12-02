@@ -4,6 +4,7 @@ import {
   isMeetingRequestConfirmed,
   meetingAudioRequestText,
   meetingTranscriptionReadiness,
+  meetingUploadReadiness,
   pendingUploadActionAfterBackendChoice,
   shouldShowLocalMeetingUpload,
 } from './meetingUploads';
@@ -85,5 +86,31 @@ describe('meeting transcription backend readiness', () => {
     expect(pendingUploadActionAfterBackendChoice('local', false)).toBe('resume');
     expect(pendingUploadActionAfterBackendChoice('external', true)).toBe('resume');
     expect(pendingUploadActionAfterBackendChoice('external', false)).toBe('configure-external');
+  });
+});
+
+describe('meetingUploadReadiness', () => {
+  const status = jest.fn(async () => ({
+    transcribeBackendMode: 'local' as const,
+    transcribeLocalAvailable: true,
+  }));
+  const client = {
+    getMeetingTranscriptionBackendStatus: status,
+  } as unknown as Parameters<typeof meetingUploadReadiness>[0];
+
+  beforeEach(() => status.mockClear());
+
+  it('lets a member upload without the administrator-only backend check', async () => {
+    // The check is refused to members, so running it would fail every member upload.
+    await expect(meetingUploadReadiness(client, false)).resolves.toEqual({ state: 'ready' });
+    expect(status).not.toHaveBeenCalled();
+  });
+
+  it.each([true, undefined])('checks the backend when administrator is %s', async (role) => {
+    await expect(meetingUploadReadiness(client, role)).resolves.toEqual({
+      state: 'ready',
+      mode: 'local',
+    });
+    expect(status).toHaveBeenCalledTimes(1);
   });
 });

@@ -312,10 +312,11 @@ import {
   type GoogleService,
 } from '../../lib/sessionGoogleAccess';
 import { fileNameFromPath } from '../../lib/fileSelection';
+import { useIsAdministrator } from '../../lib/useIsAdministrator';
 import {
   claimPendingMeetingUpload,
   meetingAudioRequestText,
-  meetingTranscriptionReadiness,
+  meetingUploadReadiness,
   pendingUploadActionAfterBackendChoice,
   restorePendingMeetingUpload,
   shouldShowLocalMeetingUpload,
@@ -604,6 +605,7 @@ export const SessionChat = memo(function SessionChat({
     markSessionSwitch(switchTiming, 'session-screen-react-commit');
     return () => markSessionSwitch(switchTiming, 'session-screen-cleanup');
   }, [switchTiming]);
+  const administrator = useIsAdministrator();
   const insets = useSafeAreaInsets();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const { theme } = useUnistyles();
@@ -2821,8 +2823,7 @@ export const SessionChat = memo(function SessionChat({
       let clearLocalImmediately = false;
       let scheduleLocalFallbackClear = false;
       try {
-        const settings = await client.getMeetingTranscriptionBackendStatus();
-        const readiness = meetingTranscriptionReadiness(settings);
+        const readiness = await meetingUploadReadiness(client, administrator);
         if (readiness.state === 'choose') {
           const choose = (mode: 'local' | 'external') => {
             void client
@@ -2933,7 +2934,7 @@ export const SessionChat = memo(function SessionChat({
         }
       }
     })();
-  }, [client, sessionId]);
+  }, [administrator, client, sessionId]);
   uploadMeetingAudioRef.current = uploadMeetingAudio;
   useEffect(() => {
     if (!MEETING_AUDIO_ENABLED) return;
@@ -3002,18 +3003,15 @@ export const SessionChat = memo(function SessionChat({
         await resumePending();
         return;
       }
-      let status: Awaited<ReturnType<typeof client.getMeetingTranscriptionBackendStatus>>;
-      try {
-        status = await client.getMeetingTranscriptionBackendStatus();
-      } catch (error) {
+      const readiness = await meetingUploadReadiness(client, administrator).catch((error) => {
         restorePendingMeetingUpload(sessionId, { ...pending, transcriptUploaded: false });
         Alert.alert(
           'Could not check transcription backend',
           error instanceof Error ? error.message : String(error),
         );
-        return;
-      }
-      const readiness = meetingTranscriptionReadiness(status);
+        return null;
+      });
+      if (readiness === null) return;
       if (readiness.state === 'ready') {
         await resumePending();
         return;
@@ -3070,7 +3068,7 @@ export const SessionChat = memo(function SessionChat({
         );
       }
     })();
-  }, [client, sessionId]);
+  }, [administrator, client, sessionId]);
   const runPendingPick = useCallback(() => {
     const pick = pendingPickRef.current;
     pendingPickRef.current = null;

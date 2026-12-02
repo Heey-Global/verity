@@ -10,6 +10,7 @@ import {
   PreviewShareNotFoundError,
   PreviewShareUpstreamError,
 } from './preview-share-manager.js';
+import { mayStopPreviewShare } from './preview-share-access.js';
 
 const createBody = z
   .object({
@@ -206,6 +207,15 @@ export function registerPreviewShareRoutes(
       return { error: 'public previews are not configured' };
     }
     const { shareId } = shareParams.parse(request.params);
+    const share = await deps.eventStore.getPublicPreviewShare(shareId);
+    if (share === undefined) {
+      reply.code(404);
+      return { error: 'public preview share not found' };
+    }
+    if (!(await mayStopPreviewShare(deps.eventStore, request, share.projectId))) {
+      reply.code(403);
+      return { error: 'forbidden' };
+    }
     if (!(await deps.manager.stop(shareId))) {
       reply.code(404);
       return { error: 'public preview share not found' };
