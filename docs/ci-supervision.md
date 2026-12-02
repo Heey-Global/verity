@@ -9,7 +9,7 @@ project's Roles group and its own page. The row shows one of three states —
 #85 · try 1 of 2") or "All clear" after a fresh, complete check — or "Check
 access", "Paused" and "Off". The page is one page without tabs: a status card
 with the sources read and a Chat button, the issues that need the user with
-their answers in place, and "What QA did". On wide screens it opens in the
+their answers in place, the cases "In progress" and their "History". On wide screens it opens in the
 column beside the project. QA is off by default for new and
 upgraded installations. When switched on, coding projects without a saved choice
 start in "Repair within mandate"; a project switches QA off, to "Observe and
@@ -144,12 +144,17 @@ push to everyone who may act in the project. The answers are "Try again"
 (one more try), "Take over" (QA stops repairing this issue) and "Later" (QA
 waits for a new revision). Routine progress sends no push.
 
-"What QA did" lists QA's steps for the last 30 days, newest first: a failure it
-saw (and whether its own session or QA handles it), a repair QA started with its
-try, a check that turned green again, a stop that waits for the user and the
-user's answer. Entries name pull requests by their title as the forge reported
-it; titles and authors are untrusted forge text. Sessions repairing their own
-pull requests are their work and do not appear as QA repairs.
+The page lists cases, not steps: a check that failed and passed again several
+times is one case with one row. "In progress" shows each open case with the
+phase it is in (Failed, Repairing, Checking, Green) and who repairs it — QA with
+its try, or the session that owns the pull request. "History" shows the cases
+settled in the last 30 days, newest first, with how each ended: fixed and how
+long it took, taken over by the user, or put off until the pull request
+changes. A case's page lists its own steps under "What happened": the failure
+QA saw, the repairs it started, the check that turned green again, a stop that
+waits for the user and the user's answer, as far as QA's recent steps reach.
+Cases name pull requests by their title as the forge reported it; titles and
+authors are untrusted forge text.
 
 The Chat button always opens QA's chat. When QA has not reviewed the project
 yet, opening the chat creates QA's session (members who may work with the agent

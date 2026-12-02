@@ -359,6 +359,17 @@ title; a log list keeps them dense and scannable.
   resource (icon and share in `BodySmall`) and a chevron; tapping it opens the meters
   below the row, and the history keeps being collected while it is closed.
 
+### 5.5d Phase bar
+
+- Where something stands among a short, fixed run of phases (`PhaseBar`), such as a QA
+  case going from `Failed` through `Repairing` and `Checking` to `Green`: one thin
+  segment per phase across the full width, its name in `Footnote` below.
+- Phases passed are `textMuted`, the current one `action` with its name in `text`, and
+  phases ahead a `border` line with `faint` names. It is a state, never an action, and is
+  announced as "Phase 2 of 4: Repairing".
+- In a list it sits in the row's `answers` slot, under title and subtitle; keep the
+  phase names to one short word each so four fit beside each other on a phone.
+
 ### 5.6 Sheet
 
 - One bottom-sheet component for every overlay that slides up.

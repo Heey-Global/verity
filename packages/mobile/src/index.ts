@@ -860,6 +860,14 @@ export {
   type QARowView,
 } from './ui/qaRole.js';
 export {
+  QA_CASE_PHASES,
+  QA_HISTORY_DAYS,
+  qaHistory,
+  qaInProgress,
+  type QAHistoryView,
+  type QAInProgressView,
+} from './ui/qaCases.js';
+export {
   mockupBarView,
   mockupProgress,
   mockupRoundView,

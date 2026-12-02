@@ -106,6 +106,32 @@ describe('QA issues', () => {
     ).toBe(one.issue_id ?? (await repairs().incidents('a')).find((i) => i.id === one.id)?.issue_id);
   });
 
+  it('keeps resolved issues for the 30 days the QA history shows', async () => {
+    for (const n of [1, 2])
+      await repairs().observe('a', `pr:${String(n)}`, `sha${String(n)}`, '{}');
+    // The QA page's history reaches back 30 days; an issue dropped earlier
+    // would vanish from it while its activity is still kept.
+    await sql`update qa_issues set state = 'resolved', updated_at = now() - interval '29 days' where key = 'pr:1'`.execute(
+      ctx.db,
+    );
+    await sql`update qa_issues set state = 'resolved', updated_at = now() - interval '31 days' where key = 'pr:2'`.execute(
+      ctx.db,
+    );
+    expect((await qa().issues('a')).map((i) => i.key)).toEqual(['pr:1']);
+  });
+
+  it('never lets a long history push an open issue out of the list', async () => {
+    await repairs().observe('a', 'pr:1', 'sha1', '{}');
+    await sql`update qa_issues set updated_at = now() - interval '1 day'`.execute(ctx.db);
+    // More recently settled issues than the list holds, all newer than the open one.
+    await sql`insert into qa_issues (id, project_id, key, state, updated_at)
+      select 'old-' || n, 'a', 'pr:' || (1000 + n), case when n % 2 = 0 then 'resolved' else 'taken_over' end, now() - make_interval(mins => n)
+      from generate_series(1, 210) n`.execute(ctx.db);
+    const issues = await qa().issues('a');
+    expect(issues).toHaveLength(200);
+    expect(issues[0]?.key).toBe('pr:1');
+  });
+
   it('never groups over a user decision or into two running repairs', async () => {
     await repairs().configure('a', 'admin', 'automatic');
     const one = await repairs().observe('a', 'pr:1', 'sha1', '{}');

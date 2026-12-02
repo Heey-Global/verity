@@ -198,26 +198,38 @@ describe('QA row', () => {
 });
 
 describe('QA page', () => {
-  it('shows what waits for the user and what QA did, and opens an issue and the chat', async () => {
+  it('shows what waits for the user, the cases in progress and their history, and opens an issue and the chat', async () => {
     setSearchParams({ id: 'p' });
     mockCreateVerityClient.mockReturnValue({
       getProject: jest.fn().mockRejectedValue(new Error('offline')),
       projectQA: {
-        state: jest
-          .fn()
-          .mockResolvedValue(
-            state([
-              issue(),
-              issue({ id: 'running', key: 'pr:91', state: 'open', repairing: true, roundsUsed: 1 }),
-            ]),
-          ),
+        state: jest.fn().mockResolvedValue(
+          state([
+            issue(),
+            issue({
+              id: 'running',
+              key: 'pr:91',
+              title: 'Login flow',
+              state: 'open',
+              repairing: true,
+              roundsUsed: 1,
+            }),
+            issue({ id: 'done', key: 'pr:90', title: 'Bump glob', state: 'resolved' }),
+          ]),
+        ),
       },
     } as unknown as VerityClient);
     render(<ProjectQAScreen />);
     expect(await screen.findByText('Needs you · 1')).toBeTruthy();
-    expect(screen.getByText('What QA did')).toBeTruthy();
-    expect(screen.getByText('PR #91 “Login flow” failed')).toBeTruthy();
-    expect(screen.getByText(/“Login” is fixing it, QA watches$/)).toBeTruthy();
+    // One row per case with the phase it is in, not one row per step QA took.
+    expect(screen.getByText('In progress · 1')).toBeTruthy();
+    expect(screen.getByText('Login flow')).toBeTruthy();
+    expect(screen.getByText('PR #91 · typecheck · QA repairs, try 1 of 2')).toBeTruthy();
+    expect(screen.getByLabelText('Phase 2 of 4: Repairing')).toBeTruthy();
+    expect(screen.queryByText('PR #91 “Login flow” failed')).toBeNull();
+    expect(screen.getByText('History · last 30 days')).toBeTruthy();
+    expect(screen.getByText('1 case · 1 fixed')).toBeTruthy();
+    expect(screen.getByText('Bump glob')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
     fireEvent.press(screen.getByText('PR #88 “Update sigstore to v5”'));
     expect(mockPush).toHaveBeenCalledWith({
@@ -242,7 +254,8 @@ describe('QA page', () => {
       },
     } as unknown as VerityClient);
     render(<ProjectQAScreen />);
-    expect(await screen.findByText(/^Nothing yet\./)).toBeTruthy();
+    expect(await screen.findByText(/^No cases yet\./)).toBeTruthy();
+    expect(screen.queryByText(/^In progress/)).toBeNull();
     await act(async () => {
       fireEvent.press(screen.getByText('Chat'));
     });
@@ -262,6 +275,10 @@ describe('QA page', () => {
       await screen.findByText('QA tried and it still fails. sigstore v5 changed its signing API.'),
     ).toBeTruthy();
     expect(screen.getAllByText('2 of 2 tries').length).toBeGreaterThan(0);
+    // The case's own steps, from QA's activity, replace the summary timeline.
+    expect(screen.getByText('What happened')).toBeTruthy();
+    expect(screen.getByText('PR #88 “Update sigstore to v5” needs you')).toBeTruthy();
+    expect(screen.queryByText('PR #91 “Login flow” failed')).toBeNull();
     expect(screen.getByText('9c03e1f')).toBeTruthy();
     await act(async () => {
       fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
@@ -292,7 +309,7 @@ describe('QA beside the project on a wide screen', () => {
     expect(await screen.findByTestId('project-qa-issue')).toBeTruthy();
     expect(mockPush).not.toHaveBeenCalled();
     fireEvent.press(screen.getByLabelText('Back to QA'));
-    expect(await screen.findByText('What QA did')).toBeTruthy();
+    expect(await screen.findByText('History · last 30 days')).toBeTruthy();
     fireEvent.press(screen.getByText('Chat'));
     expect(onOpenSession).toHaveBeenCalledWith('qa-session');
     fireEvent.press(screen.getByLabelText('Close QA'));
