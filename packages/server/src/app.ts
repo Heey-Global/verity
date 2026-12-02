@@ -2,6 +2,7 @@ import { createServerMonitor } from './metrics/server-monitor.js';
 import type { MonitoringSettingsStore } from './metrics/monitoring-control.js';
 import { SERVER_VERSION } from './server-support.js';
 import type { QAAnalysisDeps } from './qa-analysis-tool.js';
+import type { QAMetricsSource } from './qa-metrics-source.js';
 import type { ProjectPullRequestBackend } from './project-pull-requests.js';
 import type { RepairDiscovery } from './repair-supervisor.js';
 import type { TeamAvailability } from './uplink-feature-state.js';
@@ -247,6 +248,8 @@ export interface ControlPlaneDeps {
     number: number,
   ) => Promise<{ state: 'open' | 'closed' | 'merged' } | null>;
   qaAnalysisRead?: QAAnalysisDeps['read'];
+  /** QA's metrics source for a project's forge; absent when no forge can be read. */
+  qaMetricsSource?: (project: ProjectRecord) => Promise<QAMetricsSource | undefined>;
   repairDiscovery?: (project: ProjectRecord, page: number) => Promise<RepairDiscovery>;
   /** Open pull requests of a project's repositories, with merge, for its Repositories page. */
   projectPullRequests?: ProjectPullRequestBackend;
@@ -583,6 +586,7 @@ export function buildControlPlane(deps: ControlPlaneDeps): FastifyInstance {
     ...(deps.githubDiagnostics !== undefined ? { githubDiagnostics: deps.githubDiagnostics } : {}),
     ...(deps.repairPullRequest ? { repairPullRequest: deps.repairPullRequest } : {}),
     ...(deps.qaAnalysisRead !== undefined ? { qaAnalysisRead: deps.qaAnalysisRead } : {}),
+    ...(deps.qaMetricsSource !== undefined ? { qaMetricsSource: deps.qaMetricsSource } : {}),
     ...(deps.repairDiscovery !== undefined ? { repairDiscovery: deps.repairDiscovery } : {}),
     ...(deps.projectPullRequests !== undefined
       ? { projectPullRequests: deps.projectPullRequests }

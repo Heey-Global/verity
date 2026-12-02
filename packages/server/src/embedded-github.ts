@@ -8,6 +8,7 @@ import { resolveInstallationListToken } from './embedded-support.js';
 import { createGitHubForgeProvider } from './github-forge-provider.js';
 import { reconcileGitHubRepository } from './github-repository-rename.js';
 import { createGitHubQAAnalysis } from './github-qa-analysis.js';
+import { createGitHubQAMetricsSource } from './github-qa-metrics-source.js';
 import { createGitHubRateBudget, trackGitHubFetch } from './github-rate-budget.js';
 import {
   createGitHubAppInstallationTokenMint,
@@ -170,6 +171,23 @@ export function createEmbeddedGitHub(
     },
     trackGitHubFetch(rateBudget, 'qa-analysis', fetch),
   );
+  // QA's daily metrics read runs, merged pull requests and workflow files.
+  const githubQAMetrics = createGitHubQAMetricsSource(
+    config.githubProjectTokenMint ??
+      createCachedProjectTokenMint(
+        createGitHubAppProjectTokenMint({
+          ...baseMintOpts,
+          permissions: {
+            metadata: 'read',
+            actions: 'read',
+            contents: 'read',
+            pull_requests: 'read',
+          },
+        }),
+        { authorityKey: githubAppAuthorityKey },
+      ),
+    trackGitHubFetch(rateBudget, 'discovery', fetch),
+  );
   const issuesTokenMint = createGitHubAppProjectTokenMint({
     ...baseMintOpts,
     permissions: { metadata: 'read', issues: 'read' },
@@ -221,6 +239,7 @@ export function createEmbeddedGitHub(
     projectTokenMint,
     cachedProjectTokenMint,
     githubQAAnalysis,
+    githubQAMetrics,
     githubForge,
   };
 }

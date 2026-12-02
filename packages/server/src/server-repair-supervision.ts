@@ -12,6 +12,12 @@ import type { PrRepairTurns } from './server-pr-repair.js';
 
 type SessionOverview = ReturnType<typeof createServerSessionOverview>;
 
+/** QA is switched on in the system settings by an administrator who still is one. */
+export async function qaSwitchedOn(store: ServerContext['deps']['eventStore']): Promise<boolean> {
+  const state = await store.repairs.qa();
+  return state.enabled && !!state.sponsor && (await store.isActiveAdministrator(state.sponsor));
+}
+
 /** Closures `buildServer` still owns that repair supervision depends on. */
 export interface RepairSupervisionWiring {
   canExecuteAs: (userId: string | null | undefined, projectId: string | null) => Promise<boolean>;
@@ -41,14 +47,7 @@ export function installRepairSupervision(
     preparingRepairDispatches,
   } = wiring;
   if (deps.repairDiscovery) {
-    const qaEnabled = async () => {
-      const state = await deps.eventStore.repairs.qa();
-      return (
-        state.enabled &&
-        !!state.sponsor &&
-        (await deps.eventStore.isActiveAdministrator(state.sponsor))
-      );
-    };
+    const qaEnabled = () => qaSwitchedOn(deps.eventStore);
     const preparingDispatches = preparingRepairDispatches;
     const supervisor = createRepairSupervisor({
       preparingDispatches,

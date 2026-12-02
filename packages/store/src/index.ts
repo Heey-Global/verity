@@ -294,6 +294,14 @@ export {
   type QAState,
 } from './repair-supervision.js';
 
+export {
+  QA_METRICS_KEEP_DAYS,
+  QAMetricsStore,
+  type QAMetricsMerge,
+  type QAMetricsRun,
+  type QAMetricsState,
+  type QAMetricsWorkflow,
+} from './qa-metrics.js';
 export { QAAssignmentStore, type QAAssignment, type QAAssignmentState } from './qa-assignments.js';
 export {
   ProjectQAStore,

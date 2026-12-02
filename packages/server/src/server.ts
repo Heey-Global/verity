@@ -63,6 +63,7 @@ import { installPeople, peopleDirectQueries, sharedProjectPeople } from './serve
 import { installProjectPullRequests } from './server-project-pull-requests.js';
 import { createPrRepairTurns } from './server-pr-repair.js';
 import { installRepairSupervision, installRepairRoutes } from './server-repair-supervision.js';
+import { installQAMetrics } from './server-qa-metrics.js';
 import { installSessionRoutes } from './server-session-routes.js';
 import { installAssistant } from './server-assistant.js';
 import {
@@ -514,6 +515,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     repairTerminated,
     preparingRepairDispatches,
   });
+  installQAMetrics(app, ctx, { canExecuteAs });
 
   installOnboarding(app, ctx, { spawn: sessionCreate.spawn });
 

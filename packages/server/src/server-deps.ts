@@ -1,4 +1,5 @@
 import type { QAAnalysisDeps } from './qa-analysis-tool.js';
+import type { QAMetricsSource } from './qa-metrics-source.js';
 import type { NetworkShareClient } from './network-share-smb.js';
 import type { DependencyCapacity } from './dependency-capacity.js';
 import type { ProjectPullRequestBackend } from './project-pull-requests.js';
@@ -343,6 +344,8 @@ export interface ServerDeps {
     number: number,
   ) => Promise<{ state: 'open' | 'closed' | 'merged' } | null>;
   qaAnalysisRead?: QAAnalysisDeps['read'];
+  /** QA's metrics source for a project's forge; absent when no forge can be read. */
+  qaMetricsSource?: (project: ProjectRecord) => Promise<QAMetricsSource | undefined>;
   repairDiscovery?: (project: ProjectRecord, page: number) => Promise<RepairDiscovery>;
   /** Open pull requests of a project's repositories, with merge, for its Repositories page. */
   projectPullRequests?: ProjectPullRequestBackend;

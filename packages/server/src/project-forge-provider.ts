@@ -45,3 +45,19 @@ export async function projectForgeProvider(
   cache.set(key, { version, provider });
   return provider;
 }
+
+/** A Forgejo project's API transport, for reads no forge provider offers. */
+export async function projectForgejoTransport(
+  store: EventStore,
+  project: Pick<ProjectRecord, 'kind' | 'forgeConnectionId'>,
+): Promise<ForgejoTransport | undefined> {
+  if (project.kind !== 'forgejo' || !project.forgeConnectionId) return undefined;
+  const connection = await store.forgeConnections.get(project.forgeConnectionId);
+  if (!connection || connection.provider !== 'forgejo') return undefined;
+  return new ForgejoTransport(
+    connection.baseUrl,
+    async () =>
+      (await store.forgeConnections.credentials(connection.id))?.personalToken ?? undefined,
+    connection.customCaPem,
+  );
+}
