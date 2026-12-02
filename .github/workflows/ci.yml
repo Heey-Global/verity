@@ -561,7 +561,7 @@ jobs:
                   ;;
                 # Plus the screens whose labels packages/mobile suites check.
                 packages/mobile/*|apps/mobile/app/settings/index.tsx|apps/mobile/app/settings/services/index.tsx|apps/mobile/app/project/\[id\]/settings/*)
-                  case $file in */src/api.ts) contract_test=true;; esac
+                  case $file in */src/api.ts|packages/mobile/src/knowledge-api.ts|packages/mobile/src/session-file-schemas.ts|packages/mobile/src/api-error.ts) contract_test=true;; esac
                   lint=true
                   typecheck=true
                   mobile=true
