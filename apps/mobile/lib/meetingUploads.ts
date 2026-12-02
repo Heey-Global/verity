@@ -33,7 +33,8 @@ export async function meetingUploadReadiness(
     return meetingTranscriptionReadiness(await client.getMeetingTranscriptionBackendStatus());
   } catch (error) {
     // The role was not known yet and the server refused the check: this is a member.
-    if (error instanceof VerityApiError && error.status === 403) return { state: 'ready' };
+    if (administrator === undefined && error instanceof VerityApiError && error.status === 403)
+      return { state: 'ready' };
     throw error;
   }
 }
