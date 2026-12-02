@@ -1,13 +1,17 @@
 import {
+  QA_CASE_PHASES,
   QA_DECISION_LABELS,
+  QA_HISTORY_DAYS,
   qaActivityView,
+  qaHistory,
+  qaInProgress,
   qaIssueLabel,
   qaIssueTitle,
   qaStopReason,
   qaWhen,
   type ProjectQAState,
   type QAActivity,
-  type QAActivityView,
+  type QAInProgressView,
   type QAIssue,
   type QAIssueDecision,
   type QARowView,
@@ -22,6 +26,7 @@ import {
   Card,
   CardHead,
   Group,
+  PhaseBar,
   Row,
   SectionHeader,
   StatusDot,
@@ -186,62 +191,89 @@ function issueIcon(key: string): IconName {
   return key.startsWith('pr:') ? 'git-pull-request' : 'activity';
 }
 
-const ACTIVITY_ICON: Record<QAActivityView['icon'], IconName> = {
+const CASE_ICON: Record<QAInProgressView['icon'], IconName> = {
   'pull-request': 'git-pull-request',
   workflow: 'activity',
-  fixed: 'check-circle',
-  'needs-you': 'alert-circle',
-  decided: 'corner-down-right',
 };
 
-/** The steps shown before "Show more". */
-const ACTIVITY_SHOWN = 8;
+/** The cases QA or a session is working on, one row each however often their checks flipped. */
+export function QAInProgress({
+  issues,
+  onOpenIssue,
+}: {
+  issues: readonly QAIssue[];
+  onOpenIssue: (issueId: string) => void;
+}) {
+  const cases = qaInProgress(issues);
+  if (!cases.length) return null;
+  return (
+    <View>
+      <SectionHeader title={`In progress · ${String(cases.length)}`} />
+      <Group>
+        {cases.map((view) => (
+          <Row
+            key={view.id}
+            title={view.title}
+            subtitle={view.subtitle}
+            leading={{ icon: CASE_ICON[view.icon] }}
+            answers={<PhaseBar phases={QA_CASE_PHASES} current={view.phase} />}
+            navigates
+            onPress={() => onOpenIssue(view.id)}
+          />
+        ))}
+      </Group>
+    </View>
+  );
+}
 
-/** What QA did, newest first, in plain words; a step opens its issue. */
-export function QAActivityList({
-  activity,
+/** The settled cases shown before "Show more". */
+const HISTORY_SHOWN = 5;
+
+/** How the cases of the last 30 days ended, newest first; a case opens its page. */
+export function QAHistory({
+  issues,
   onOpenIssue,
   now = Date.now(),
 }: {
-  activity: readonly QAActivity[];
+  issues: readonly QAIssue[];
   onOpenIssue: (issueId: string) => void;
   now?: number;
 }) {
   const [all, setAll] = useState(false);
-  const shown = all ? activity : activity.slice(0, ACTIVITY_SHOWN);
+  const { cases, summary } = qaHistory(issues, now);
+  const shown = all ? cases : cases.slice(0, HISTORY_SHOWN);
   return (
     <View>
-      <SectionHeader title="What QA did" />
-      {activity.length === 0 ? (
+      <SectionHeader title={`History · last ${String(QA_HISTORY_DAYS)} days`} />
+      {cases.length === 0 ? (
         <Text variant="bodySmall" tone="muted" style={styles.empty}>
-          Nothing yet. QA lists here what it sees and does when a pull request or CI run fails.
+          No cases yet. When a pull request or CI run fails, QA lists here how each case ended.
         </Text>
       ) : (
-        <Group>
-          {shown.map((entry) => {
-            const view = qaActivityView(entry, now);
-            const issueId = entry.issueId;
-            return (
+        <>
+          <Text variant="bodySmall" tone="muted" style={styles.summary}>
+            {summary}
+          </Text>
+          <Group>
+            {shown.map((view) => (
               <Row
-                key={entry.id}
+                key={view.id}
                 title={view.title}
                 subtitle={view.subtitle}
-                leading={{
-                  icon: ACTIVITY_ICON[view.icon],
-                  ...(view.intent === 'unknown' ? { quiet: true } : { intent: view.intent }),
-                }}
-                {...(issueId ? { navigates: true, onPress: () => onOpenIssue(issueId) } : {})}
+                leading={{ dot: view.intent }}
+                navigates
+                onPress={() => onOpenIssue(view.id)}
               />
-            );
-          })}
-          {!all && activity.length > ACTIVITY_SHOWN ? (
-            <Row
-              title={`Show ${String(activity.length - ACTIVITY_SHOWN)} more`}
-              leading={{ icon: 'chevron-down', quiet: true }}
-              onPress={() => setAll(true)}
-            />
-          ) : null}
-        </Group>
+            ))}
+            {!all && cases.length > HISTORY_SHOWN ? (
+              <Row
+                title={`Show ${String(cases.length - HISTORY_SHOWN)} more`}
+                leading={{ icon: 'chevron-down', quiet: true }}
+                onPress={() => setAll(true)}
+              />
+            ) : null}
+          </Group>
+        </>
       )}
     </View>
   );
@@ -255,6 +287,8 @@ export function QAIssueDetail({
   onDecide,
   onOpenSession,
   archived = false,
+  activity = [],
+  now = Date.now(),
 }: {
   issue: QAIssue;
   projectName: string;
@@ -263,6 +297,9 @@ export function QAIssueDetail({
   onOpenSession: (sessionId: string) => void;
   /** The case's repair session is archived: settled for two days, kept for its history. */
   archived?: boolean;
+  /** QA's recent steps; those of this case replace the summary timeline. */
+  activity?: readonly QAActivity[];
+  now?: number;
 }) {
   const [pending, setPending] = useState<QAIssueDecision>();
   const decide = (decision: QAIssueDecision) => {
@@ -315,6 +352,11 @@ export function QAIssueDetail({
     },
   ];
   const title = qaIssueTitle(issue.key, issue.title);
+  // What happened, oldest first, as far as QA's recent steps reach.
+  const happened = activity
+    .filter((entry) => entry.issueId === issue.id)
+    .reverse()
+    .map((entry) => ({ id: entry.id, ...qaActivityView(entry, now) }));
   return (
     <>
       <Card stacked divided attention={stopped}>
@@ -354,16 +396,25 @@ export function QAIssueDetail({
           </View>
         ) : null}
       </Card>
-      <SectionHeader title="Timeline" />
+      <SectionHeader title={happened.length ? 'What happened' : 'Timeline'} />
       <Group>
-        {steps.map((step) => (
-          <Row
-            key={step.title}
-            title={step.title}
-            subtitle={step.subtitle}
-            leading={{ dot: step.intent }}
-          />
-        ))}
+        {happened.length
+          ? happened.map((step) => (
+              <Row
+                key={step.id}
+                title={step.title}
+                subtitle={step.subtitle}
+                leading={{ dot: step.intent }}
+              />
+            ))
+          : steps.map((step) => (
+              <Row
+                key={step.title}
+                title={step.title}
+                subtitle={step.subtitle}
+                leading={{ dot: step.intent }}
+              />
+            ))}
       </Group>
       <SectionHeader title="Evidence" />
       <Group>
@@ -409,4 +460,5 @@ const styles = StyleSheet.create((theme) => ({
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm },
   stack: { gap: theme.spacing.sm },
   empty: { marginTop: theme.spacing.md },
+  summary: { marginBottom: theme.spacing.sm },
 }));

@@ -106,6 +106,20 @@ describe('QA issues', () => {
     ).toBe(one.issue_id ?? (await repairs().incidents('a')).find((i) => i.id === one.id)?.issue_id);
   });
 
+  it('keeps resolved issues for the 30 days the QA history shows', async () => {
+    for (const n of [1, 2])
+      await repairs().observe('a', `pr:${String(n)}`, `sha${String(n)}`, '{}');
+    // The QA page's history reaches back 30 days; an issue dropped earlier
+    // would vanish from it while its activity is still kept.
+    await sql`update qa_issues set state = 'resolved', updated_at = now() - interval '29 days' where key = 'pr:1'`.execute(
+      ctx.db,
+    );
+    await sql`update qa_issues set state = 'resolved', updated_at = now() - interval '31 days' where key = 'pr:2'`.execute(
+      ctx.db,
+    );
+    expect((await qa().issues('a')).map((i) => i.key)).toEqual(['pr:1']);
+  });
+
   it('never groups over a user decision or into two running repairs', async () => {
     await repairs().configure('a', 'admin', 'automatic');
     const one = await repairs().observe('a', 'pr:1', 'sha1', '{}');

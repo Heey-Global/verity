@@ -182,7 +182,7 @@ export class ProjectQAStore {
 
   async issues(projectId: string): Promise<QAIssue[]> {
     return (
-      await sql<QAIssue>`select * from qa_issues where project_id = ${projectId} and (state <> 'resolved' or updated_at > now() - interval '7 days') order by updated_at desc limit 200`.execute(
+      await sql<QAIssue>`select * from qa_issues where project_id = ${projectId} and (state <> 'resolved' or updated_at > now() - interval '30 days') order by updated_at desc limit 200`.execute(
         this.db,
       )
     ).rows;

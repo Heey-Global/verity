@@ -8,7 +8,8 @@ import { useProjectQA } from '../../lib/useProjectQA';
 import { FileSheetHeader, HeaderIconButton } from '../files/FileSheetHeader';
 import { Button, Text } from '../ui';
 import {
-  QAActivityList,
+  QAHistory,
+  QAInProgress,
   QAIssueDetail,
   QANeedsYou,
   QAStatusCard,
@@ -87,7 +88,8 @@ export function ProjectQAView({
             }}
             onOpen={(issue) => onOpenIssue(issue.id)}
           />
-          <QAActivityList activity={state.activity} onOpenIssue={onOpenIssue} />
+          <QAInProgress issues={state.issues} onOpenIssue={onOpenIssue} />
+          <QAHistory issues={state.issues} onOpenIssue={onOpenIssue} />
         </ScrollView>
       )}
     </View>
@@ -137,6 +139,7 @@ export function ProjectQAIssueView({
               qa.state.repairSessions.find((row) => row.session_id === issue.sessionId)
                 ?.archived === true
             }
+            activity={qa.state.activity}
           />
         </ScrollView>
       )}

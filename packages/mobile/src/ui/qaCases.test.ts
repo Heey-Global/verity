@@ -1,0 +1,121 @@
+import { describe, expect, it } from 'vitest';
+
+import type { QAIssue } from '../project-qa-api.js';
+import {
+  QA_CASE_PHASES,
+  QA_HISTORY_DAYS,
+  qaDay,
+  qaDuration,
+  qaHistory,
+  qaHistoryView,
+  qaInProgress,
+  qaInProgressView,
+} from './qaCases.js';
+
+const NOW = Date.parse('2026-11-21T12:00:00');
+const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
+const issue = (over: Partial<QAIssue> = {}): QAIssue => ({
+  id: 'i1',
+  key: 'pr:3147',
+  title: 'Update glob to 14.0.6',
+  author: null,
+  state: 'open',
+  reason: null,
+  detail: null,
+  revision: 'abc',
+  failing: 'Lint',
+  incidents: 1,
+  roundsUsed: 0,
+  roundsAllowed: 2,
+  repairing: false,
+  sessionId: null,
+  sessionName: null,
+  originSessionId: null,
+  detectedAt: ago(40),
+  updatedAt: ago(10),
+  ...over,
+});
+const phase = (over: Partial<QAIssue>) => QA_CASE_PHASES[qaInProgressView(issue(over)).phase];
+
+describe('cases in progress', () => {
+  it('names the phase from who works on the case and whether a try has ended', () => {
+    expect(phase({})).toBe('Failed');
+    expect(phase({ repairing: true, roundsUsed: 1 })).toBe('Repairing');
+    // The session that owns the pull request repairs it before QA ever tries.
+    expect(phase({ originSessionId: 's' })).toBe('Repairing');
+    expect(phase({ roundsUsed: 1 })).toBe('Checking');
+  });
+
+  it('says who repairs and which try it is', () => {
+    expect(qaInProgressView(issue({ repairing: true, roundsUsed: 1 })).subtitle).toBe(
+      'PR #3147 · Lint · QA repairs, try 1 of 2',
+    );
+    expect(
+      qaInProgressView(issue({ repairing: true, roundsUsed: 0, originSessionId: 's' })).subtitle,
+    ).toBe('PR #3147 · Lint · its session repairs, try 1 of 2');
+    expect(qaInProgressView(issue({ title: null, failing: null })).subtitle).toBe(
+      'waiting for a repair',
+    );
+    expect(qaInProgressView(issue({ title: null })).title).toBe('PR #3147');
+  });
+
+  it('lists only open cases, newest failure first', () => {
+    const cases = qaInProgress([
+      issue({ id: 'old', detectedAt: ago(90) }),
+      issue({ id: 'stopped', state: 'needs_you' }),
+      issue({ id: 'done', state: 'resolved' }),
+      issue({ id: 'new', detectedAt: ago(5) }),
+    ]);
+    expect(cases.map((row) => row.id)).toEqual(['new', 'old']);
+  });
+});
+
+describe('case history', () => {
+  it('tells how a fixed case ended and how long it took', () => {
+    expect(
+      qaHistoryView(
+        issue({ state: 'resolved', roundsUsed: 1, detectedAt: ago(39), updatedAt: ago(10) }),
+        NOW,
+      ),
+    ).toMatchObject({ intent: 'ready', subtitle: 'Today · fixed in 29 min · QA repair, 1 try' });
+    // A check that failed on several pushes is still one case.
+    expect(
+      qaHistoryView(issue({ state: 'resolved', incidents: 4, originSessionId: 's' }), NOW).subtitle,
+    ).toBe('Today · failed on 4 revisions · fixed in 30 min · by its session');
+    expect(
+      qaHistoryView(issue({ state: 'taken_over', roundsUsed: 2, updatedAt: ago(26 * 60) }), NOW),
+    ).toMatchObject({
+      intent: 'needsSetup',
+      subtitle: 'Yesterday · stopped after 2 tries · you took over',
+    });
+    expect(qaHistoryView(issue({ state: 'deferred' }), NOW).intent).toBe('unknown');
+  });
+
+  it('keeps settled cases of the history window only, newest first, and counts the fixed', () => {
+    const window = QA_HISTORY_DAYS * 24 * 60;
+    const { cases, summary } = qaHistory(
+      [
+        issue({ id: 'older', state: 'resolved', updatedAt: ago(60) }),
+        issue({ id: 'open' }),
+        issue({ id: 'expired', state: 'resolved', updatedAt: ago(window + 1) }),
+        issue({ id: 'took', state: 'taken_over', updatedAt: ago(5) }),
+        issue({ id: 'newer', state: 'resolved', updatedAt: ago(20) }),
+      ],
+      NOW,
+    );
+    expect(cases.map((row) => row.id)).toEqual(['took', 'newer', 'older']);
+    expect(summary).toBe('3 cases · 2 fixed');
+  });
+});
+
+describe('durations and days', () => {
+  it('reads like a person would say it', () => {
+    expect(qaDuration(20_000)).toBe('under a minute');
+    expect(qaDuration(29 * 60_000)).toBe('29 min');
+    expect(qaDuration(125 * 60_000)).toBe('2h 5m');
+    expect(qaDuration(120 * 60_000)).toBe('2h');
+    expect(qaDuration(3 * 24 * 3_600_000)).toBe('3 days');
+    expect(qaDay(ago(60), NOW)).toBe('Today');
+    expect(qaDay(ago(20 * 24 * 60), NOW)).toBe('Nov 1');
+  });
+});
