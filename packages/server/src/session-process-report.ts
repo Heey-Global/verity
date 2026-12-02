@@ -212,8 +212,9 @@ async function collectedCi(
   endedAt: string,
 ): Promise<{ runs: QAMetricsRun[]; asOf: string } | null> {
   const state = await store.qaMetrics.state(projectId);
-  // A collection with gaps is no complete account of the runs until then, and a
-  // failed run whose jobs are unread would be filed under "other" for good.
+  // A collection with gaps is no complete account of the runs until then; a run
+  // still going has no result yet, and a failed run whose jobs are unread would
+  // be filed under "other" for good.
   const pending = prNumber !== null && (await store.qaMetrics.detailPending(projectId, prNumber));
   const asOf = pending || state?.error?.startsWith('limited:') ? null : state?.collectedAt;
   if (!asOf) return null;

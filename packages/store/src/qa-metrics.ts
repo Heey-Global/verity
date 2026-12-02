@@ -289,11 +289,11 @@ export class QAMetricsStore {
     );
   }
 
-  /** A pull request has a finished run whose first result or failed jobs are still unread. */
+  /** A pull request has a run still going, or a finished one whose details are unread. */
   async detailPending(projectId: string, number: number): Promise<boolean> {
     return (
       (
-        await sql`select 1 from qa_ci_runs where project_id = ${projectId} and status = 'completed' and not detailed
+        await sql`select 1 from qa_ci_runs where project_id = ${projectId} and (status = 'pending' or not detailed)
           and pull_requests @> ${JSON.stringify([number])}::jsonb limit 1`.execute(this.db)
       ).rows.length > 0
     );

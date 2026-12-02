@@ -249,7 +249,9 @@ describe('writing a process report', () => {
   });
 
   it('leaves CI open while a failed run of the pull request has unread jobs', async () => {
-    await ctx.store.qaMetrics.attempted('p', { at: t(0), error: null, complete: true });
+    // Collected after the merge: only unfinished runs can keep the report open.
+    const collected = new Date(Date.now() + 60_000).toISOString();
+    await ctx.store.qaMetrics.attempted('p', { at: collected, error: null, complete: true });
     await ctx.store.qaMetrics.record('p', {
       defaultBranch: 'main',
       attemptsKnown: true,
@@ -257,6 +259,18 @@ describe('writing a process report', () => {
         {
           ...run({ conclusion: 'failure', firstConclusion: 'failure', failedJobs: null }),
           needsDetail: true,
+        },
+        // Still running when collected: its result is not known yet.
+        {
+          ...run({
+            runId: 'running',
+            sha: 'b',
+            status: 'pending',
+            conclusion: null,
+            firstConclusion: null,
+            completedAt: null,
+          }),
+          needsDetail: false,
         },
         // Another pull request's backlog does not hold this one back.
         { ...run({ pullRequests: [8], conclusion: 'failure' }), needsDetail: true },
@@ -277,9 +291,21 @@ describe('writing a process report', () => {
       firstConclusion: 'failure',
       failedJobs: ['Unit tests'],
     });
+    // The failed run's jobs are read, but another run is still going.
+    await refreshProcessReportCi(ctx.store, 'p');
+    expect((await ctx.store.processReports.awaitingCi('p')).map((r) => r.sessionId)).toEqual(['s']);
+    // The next collection sees the run finished.
+    await ctx.store.qaMetrics.record('p', {
+      defaultBranch: 'main',
+      attemptsKnown: true,
+      runs: [{ ...run({ runId: 'running', sha: 'b' }), needsDetail: false }],
+      merges: [],
+      runsSince: t(0),
+      mergesSince: t(0),
+    });
     await refreshProcessReportCi(ctx.store, 'p');
     expect((await ctx.store.processReports.list('p', new Date(0)))[0]).toMatchObject({
-      ciAsOf: t(0),
+      ciAsOf: collected,
       failureKinds: { lint: 0, test: 1, build: 0, other: 0 },
     });
   });
