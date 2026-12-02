@@ -76,6 +76,9 @@ const KINDS: Record<QAMetricKey, Kind> = {
   },
 };
 
+/** A number's name, as its tile and its own page carry it. */
+export const qaMetricLabel = (key: QAMetricKey): string => KINDS[key].label;
+
 const count = (n: number, [one, many]: [string, string]) => `${String(n)} ${n === 1 ? one : many}`;
 
 /** "45s", "8m 24s", "2h 5m", "3d 4h": a duration measured in seconds. */

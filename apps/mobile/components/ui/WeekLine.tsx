@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react';
+import { Fragment, useId, useState } from 'react';
 import { View } from 'react-native';
 import Svg, { Circle, Defs, Line, LinearGradient, Path, Stop } from 'react-native-svg';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
@@ -44,6 +44,8 @@ export function WeekLine({
 }) {
   const { theme } = useUnistyles();
   const [width, setWidth] = useState(0);
+  // Gradient ids are document-wide on the web, and several lines show at once.
+  const wash = `week-line-wash-${useId().replace(/[^a-zA-Z0-9_-]/gu, '')}`;
   const height = axis ? 132 : 40;
   const pad = 6;
   const measured = weeks.filter((week): week is number => week !== null);
@@ -78,7 +80,7 @@ export function WeekLine({
           {width > 0 ? (
             <Svg width={width} height={height}>
               <Defs>
-                <LinearGradient id="wash" x1="0" y1="0" x2="0" y2="1">
+                <LinearGradient id={wash} x1="0" y1="0" x2="0" y2="1">
                   <Stop offset="0" stopColor={theme.colors.action} stopOpacity={0.28} />
                   <Stop offset="1" stopColor={theme.colors.action} stopOpacity={0} />
                 </LinearGradient>
@@ -105,7 +107,7 @@ export function WeekLine({
                   <Fragment key={d}>
                     <Path
                       d={`${d} L${end.x.toFixed(1)} ${height} L${first.x.toFixed(1)} ${height} Z`}
-                      fill="url(#wash)"
+                      fill={`url(#${wash})`}
                     />
                     <Path
                       d={d}

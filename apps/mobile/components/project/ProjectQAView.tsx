@@ -1,4 +1,10 @@
-import { projectTitle, qaRowView, type QAMetricKey, type VerityClient } from '@verity/mobile';
+import {
+  projectTitle,
+  qaMetricLabel,
+  qaRowView,
+  type QAMetricKey,
+  type VerityClient,
+} from '@verity/mobile';
 import { useState, type ReactNode } from 'react';
 import { ActivityIndicator, Alert, RefreshControl, ScrollView, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
@@ -16,7 +22,7 @@ import {
   QAStatusCard,
   qaIssueScreenTitle,
 } from './ProjectQAPage';
-import { QAMetricDetail, QAThisWeek, qaMetricTitle } from './ProjectQAMetrics';
+import { QAMetricDetail, QAThisWeek } from './ProjectQAMetrics';
 
 /**
  * A project's QA as one page (docs/ci-supervision.md): what QA does now with
@@ -183,7 +189,7 @@ export function ProjectQAMetricView({
   const metrics = useQAMetrics(client, projectId);
   return (
     <View style={styles.root} testID="project-qa-metric">
-      {header?.(qaMetricTitle(metric))}
+      {header?.(qaMetricLabel(metric))}
       {metrics.data === undefined ? (
         <Pending error={metrics.error} onRetry={metrics.reload} />
       ) : (

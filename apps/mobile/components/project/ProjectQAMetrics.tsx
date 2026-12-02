@@ -1,6 +1,7 @@
 import {
   QA_METRIC_KEYS,
   qaMetricDetail,
+  qaMetricLabel,
   qaMetricTiles,
   type ProjectQAMetrics,
   type QAMetricKey,
@@ -21,16 +22,6 @@ import {
   Text,
   WeekLine,
 } from '../ui';
-
-const TITLES: Record<QAMetricKey, string> = {
-  ciDuration: 'CI duration',
-  greenFirstTry: 'Green on first try',
-  releaseDuration: 'Release duration',
-  mergeToRelease: 'Merge to release',
-};
-
-/** A number's page title, the same name its tile carries. */
-export const qaMetricTitle = (key: QAMetricKey) => TITLES[key];
 
 export const isQAMetricKey = (value: unknown): value is QAMetricKey =>
   (QA_METRIC_KEYS as readonly unknown[]).includes(value);

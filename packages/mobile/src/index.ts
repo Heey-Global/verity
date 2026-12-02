@@ -873,6 +873,7 @@ export {
 export {
   QA_METRIC_KEYS,
   qaMetricDetail,
+  qaMetricLabel,
   qaMetricSeconds,
   qaMetricTiles,
   type QAMetricDetailView,
