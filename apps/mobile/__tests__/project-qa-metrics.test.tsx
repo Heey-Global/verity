@@ -125,6 +125,20 @@ it('names why the numbers could not be read and reads them again', async () => {
   expect(await screen.findByText('This week · against last week')).toBeTruthy();
 });
 
+it('words an answer it cannot read instead of listing schema issues', async () => {
+  setSearchParams({ id: 'p' });
+  const drift = Object.assign(new Error('[{"code":"invalid_type"}]'), { name: 'ZodError' });
+  mockCreateVerityClient.mockReturnValue({
+    getProject: jest.fn().mockRejectedValue(new Error('offline')),
+    projectQA: {
+      state: jest.fn().mockResolvedValue(state()),
+      metrics: jest.fn().mockRejectedValue(drift),
+    },
+  } as unknown as VerityClient);
+  render(<ProjectQAScreen />);
+  expect(await screen.findByText(/^Could not read the weekly numbers\./u)).toBeTruthy();
+});
+
 it('names the last collection while QA does not watch', async () => {
   setSearchParams({ id: 'p' });
   mockCreateVerityClient.mockReturnValue(
