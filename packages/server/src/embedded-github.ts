@@ -186,7 +186,7 @@ export function createEmbeddedGitHub(
         }),
         { authorityKey: githubAppAuthorityKey },
       ),
-    trackGitHubFetch(rateBudget, 'qa-analysis', fetch),
+    trackGitHubFetch(rateBudget, 'discovery', fetch),
   );
   const issuesTokenMint = createGitHubAppProjectTokenMint({
     ...baseMintOpts,
