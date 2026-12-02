@@ -3,6 +3,7 @@ import {
   qaMetricLabel,
   qaRowView,
   type QAMetricKey,
+  type QAMode,
   type VerityClient,
 } from '@verity/mobile';
 import { useState, type ReactNode } from 'react';
@@ -23,6 +24,17 @@ import {
   qaIssueScreenTitle,
 } from './ProjectQAPage';
 import { QAMetricDetail, QAThisWeek } from './ProjectQAMetrics';
+
+/**
+ * Whether QA's daily collection runs in a mode (docs/ci-supervision.md:
+ * "whose QA watches (not off or paused)"). A new mode must take a side here.
+ */
+const QA_COLLECTS: Record<QAMode, boolean> = {
+  off: false,
+  paused: false,
+  monitor: true,
+  automatic: true,
+};
 
 /**
  * A project's QA as one page (docs/ci-supervision.md): what QA does now with
@@ -110,9 +122,7 @@ export function ProjectQAView({
             error={metrics.error}
             onRetry={() => void metrics.reload()}
             watching={
-              state.enabled &&
-              state.coding &&
-              (state.mode === 'monitor' || state.mode === 'automatic')
+              state.enabled && state.coding && state.mode !== null && QA_COLLECTS[state.mode]
             }
             onOpenMetric={onOpenMetric}
           />

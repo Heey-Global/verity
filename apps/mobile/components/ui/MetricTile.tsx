@@ -75,7 +75,7 @@ export function MetricTile({
   );
 }
 
-/** Tiles side by side: two on a phone, four across a wide column. */
+/** Tiles side by side, wrapping: as many as fit at 150 points each, two on a phone. */
 export function MetricTiles({ children }: { children: ReactNode }) {
   return <View style={styles.tiles}>{children}</View>;
 }

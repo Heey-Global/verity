@@ -375,8 +375,8 @@ title; a log list keeps them dense and scannable.
 - One measured number of a week (`MetricTile`), such as QA's CI duration: its name in
   `Label`, the value in `Display`, what it stands on in `Footnote` (`Median of 48 PR
   revisions`), the change against last week as a `StatusDot` and the recent weeks as a
-  `WeekLine`. Tiles sit side by side in `MetricTiles`, two on a phone and four across a
-  wide column. A tile that opens the number's own page is one button announcing name,
+  `WeekLine`. Tiles sit side by side in `MetricTiles` and wrap at 150 points each, so a
+  phone shows two to a row. A tile that opens the number's own page is one button announcing name,
   value, basis and change; pressed, it takes the 6 % neutral tint.
 - The change is `ready` when it is an improvement, `needsSetup` when it is not, and
   `unknown` when it carries no verdict (`First week`, `Too few runs`, `No change`). A
