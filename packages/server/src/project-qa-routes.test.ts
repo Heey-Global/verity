@@ -316,6 +316,12 @@ it('shows readers the weekly numbers once a collection stored runs', async () =>
       merges: [],
       workflows: [
         { workflowId: 'ci', name: 'CI', path: '.github/workflows/ci.yml', releaseTrigger: false },
+        {
+          workflowId: 'ship',
+          name: 'Ship',
+          path: '.github/workflows/ship.yml',
+          releaseTrigger: true,
+        },
       ],
       runsSince: at(60),
       mergesSince: at(60),
@@ -333,7 +339,11 @@ it('shows readers the weekly numbers once a collection stored runs', async () =>
     const measured = (metric: QAMetric) => metric.weeks.filter((week) => week.count);
     expect(measured(body.metrics!.ciDuration)).toEqual([expect.objectContaining({ value: 360 })]);
     expect(measured(body.metrics!.greenFirstTry)).toEqual([expect.objectContaining({ value: 1 })]);
-    expect(body.metrics!.releaseDuration.comparison).toBe('unavailable');
+    // A release workflow without a release yet: nothing measured, not unavailable.
+    expect(body.metrics!.releaseDuration.comparison).toBe('first-week');
+    expect(body.metrics!.releaseWorkflows).toEqual([
+      { workflowId: 'ship', name: 'Ship', detectedBy: 'trigger' },
+    ]);
     // The app parses this answer strictly (packages/mobile/src/project-qa-api.ts):
     // a renamed field there leaves the QA page without numbers, not this test red.
     for (const key of [
