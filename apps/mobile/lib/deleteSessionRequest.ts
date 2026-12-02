@@ -37,8 +37,9 @@ export function deleteSessionRequest(
   };
 }
 
-/** The same confirmation for a listed session; a running one that would not
- *  stop is offered a forced delete. */
+/** The same confirmation for a listed session, from Home's rename sheet or a
+ *  row's swipe or context menu. Deleting drops history and the worktree; a
+ *  running session that would not stop is offered a forced delete. */
 export function deleteSummaryRequest(
   session: SessionSummary,
   remove: (sessionId: string, opts?: { force?: boolean; wiki?: boolean }) => Promise<void>,

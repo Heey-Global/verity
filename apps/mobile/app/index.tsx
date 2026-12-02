@@ -1874,10 +1874,6 @@ const ProjectGroup = memo(function ProjectGroup({
   );
 });
 
-// Delete is destructive + irreversible (drops history, removes the worktree), so
-// it is confirmed first, with the offer to keep a project session for its Wiki.
-// Used from the rename modal (opened by a row long-press, closed before asking)
-// and from the row's swipe/context-menu action.
 function isVerityControlPlaneProject(project: ProjectRecord): boolean {
   return project.kind === 'control_plane';
 }

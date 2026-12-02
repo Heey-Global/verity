@@ -264,8 +264,8 @@ class LiveConnection {
     cursor: number;
     event: DomainEvent;
   }): TopicVerdict | Promise<TopicVerdict> {
-    if (record.event.t === 'session.summary') return this.summaryAsSeen(record.event);
-    if (record.topic !== PROJECTS_COLLECTION_TOPIC) return true;
+    if (record.topic !== PROJECTS_COLLECTION_TOPIC)
+      return record.event.t === 'session.summary' ? this.summaryAsSeen(record.event) : true;
     const { event } = record;
     if (event.t !== 'project.listed' && event.t !== 'project.unlisted') return false;
     const { userId } = this.identity;
