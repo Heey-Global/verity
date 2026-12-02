@@ -1,0 +1,198 @@
+import type { QAMetricsRun, SessionTurnEvent } from '@verity/store';
+import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  computeProcessReport,
+  deletionEnd,
+  failureKind,
+  writeSessionProcessReport,
+} from './session-process-report.js';
+
+const t = (minute: number) => new Date(Date.UTC(2026, 11, 1, 10, minute)).toISOString();
+const event = (type: SessionTurnEvent['type'], minute: number, steered = false) => ({
+  type,
+  at: t(minute),
+  steered,
+});
+
+let ids = 0;
+function run(overrides: Partial<QAMetricsRun>): QAMetricsRun {
+  return {
+    runId: String(++ids),
+    workflowId: 'ci',
+    event: 'pull_request',
+    branch: 'feature',
+    sha: 'a',
+    pullRequests: [7],
+    attempt: 1,
+    status: 'completed',
+    conclusion: 'success',
+    firstConclusion: 'success',
+    createdAt: t(20),
+    startedAt: t(20),
+    completedAt: t(30),
+    failedJobs: [],
+    ...overrides,
+  };
+}
+
+const compute = (
+  events: SessionTurnEvent[],
+  runs: QAMetricsRun[],
+  end: Partial<Parameters<typeof computeProcessReport>[0]['end']> = {},
+) =>
+  computeProcessReport({
+    sessionId: 's',
+    projectId: 'p',
+    startedAt: t(0),
+    events,
+    runs,
+    end: { outcome: 'merged', prNumber: 7, at: t(100), ...end },
+  });
+
+describe('process report numbers', () => {
+  it('counts turns and the idle time between them, steered prompts inside their turn', () => {
+    const events = [
+      event('prompt', 1),
+      event('prompt', 3, true),
+      event('result', 10),
+      event('prompt', 40),
+      event('error', 45),
+    ];
+    // 10 → 40 between turns, and 45 → 100 until the merge someone waited for.
+    expect(compute(events, [])).toMatchObject({ turns: 2, idleSeconds: (30 + 55) * 60 });
+    // A deletion weeks later says nothing about waiting.
+    expect(compute(events, [], { outcome: 'deleted' }).idleSeconds).toBe(30 * 60);
+  });
+
+  it('counts CI failures by kind, rework rounds and the wait per revision', () => {
+    const runs = [
+      run({ sha: 'a', createdAt: t(12), startedAt: t(12), completedAt: t(20) }),
+      run({
+        sha: 'a',
+        workflowId: 'mobile',
+        startedAt: t(14),
+        completedAt: t(25),
+        conclusion: 'failure',
+        firstConclusion: 'failure',
+        failedJobs: ['ESLint', 'Unit tests'],
+      }),
+      // A rerun that passed still failed first.
+      run({
+        sha: 'b',
+        attempt: 2,
+        firstConclusion: 'timed_out',
+        failedJobs: null,
+        startedAt: t(50),
+        completedAt: t(60),
+      }),
+      // Still running: this revision has no end yet.
+      run({ sha: 'c', status: 'pending', conclusion: null, completedAt: null }),
+    ];
+    expect(compute([], runs)).toMatchObject({
+      prOpenedAt: t(12),
+      ciRuns: 4,
+      ciFailures: 2,
+      failureKinds: { lint: 1, test: 1, build: 0, other: 1 },
+      reworkRounds: 2,
+      ciWaitSeconds: (13 + 10) * 60,
+    });
+    expect(compute([], [])).toMatchObject({ prOpenedAt: null, ciRuns: 0, ciWaitSeconds: null });
+  });
+
+  it.each([
+    ['Lint', 'lint'],
+    ['prettier --check', 'lint'],
+    ['Server tests (2/4)', 'test'],
+    ['Typecheck', 'build'],
+    ['Docker image', 'build'],
+    ['Deploy preview', 'other'],
+  ])('%s is a %s failure', (name, kind) => {
+    expect(failureKind(name)).toBe(kind);
+  });
+});
+
+describe('writing a process report', () => {
+  let ctx: TestDb;
+  beforeAll(async () => {
+    ctx = await createTestDb();
+  });
+  afterAll(async () => {
+    await ctx.close();
+  });
+  beforeEach(async () => {
+    await truncateAll(ctx.db);
+    for (const [id, kind] of [
+      ['p', 'github'],
+      ['local', 'local'],
+    ] as const)
+      await ctx.store.upsertProject({
+        id,
+        owner: 'team',
+        repo: id,
+        containerName: id,
+        state: 'active',
+        kind,
+      });
+    for (const [sessionId, projectId] of [
+      ['s', 'p'],
+      ['l', 'local'],
+    ])
+      await ctx.store.createSession({
+        sessionId,
+        projectId,
+        worktree: `/tmp/${sessionId}`,
+        model: 'm',
+      });
+  });
+
+  it('writes once per session, from the stored runs of its pull request', async () => {
+    await ctx.store.qaMetrics.record('p', {
+      defaultBranch: 'main',
+      attemptsKnown: true,
+      runs: [{ ...run({ pullRequests: [7] }), needsDetail: false }],
+      merges: [],
+      runsSince: t(0),
+      mergesSince: t(0),
+    });
+    const end = { outcome: 'merged' as const, prNumber: 7, at: t(100) };
+    expect(
+      await writeSessionProcessReport(ctx.store, { sessionId: 's', projectId: 'p' }, end),
+    ).toBe(true);
+    expect(
+      await writeSessionProcessReport(
+        ctx.store,
+        { sessionId: 's', projectId: 'p' },
+        { outcome: 'deleted', prNumber: null, at: t(200) },
+      ),
+    ).toBe(false);
+    const [stored] = await ctx.store.processReports.list('p', new Date(0));
+    expect(stored).toMatchObject({ outcome: 'merged', prNumber: 7, ciRuns: 1 });
+  });
+
+  it('skips sessions without a coding project', async () => {
+    const end = { outcome: 'deleted' as const, prNumber: null, at: t(100) };
+    expect(
+      await writeSessionProcessReport(ctx.store, { sessionId: 'l', projectId: 'local' }, end),
+    ).toBe(false);
+    expect(
+      await writeSessionProcessReport(ctx.store, { sessionId: 'x', projectId: null }, end),
+    ).toBe(false);
+    expect(await ctx.store.processReports.has('l')).toBe(false);
+  });
+
+  it('ends a deleted session with the pull request its default repository recorded', async () => {
+    const end = await deletionEnd(
+      {
+        listSessionRepositoryWorkspaces: () =>
+          Promise.resolve([
+            { repositoryId: 'other', pullRequest: { number: 3 } },
+            { repositoryId: 'default:p', pullRequest: { number: 9, url: 'u' } },
+          ] as never),
+      },
+      { sessionId: 's', projectId: 'p' },
+      Date.parse(t(5)),
+    );
+    expect(end).toEqual({ outcome: 'deleted', prNumber: 9, at: t(5) });
+  });
+});

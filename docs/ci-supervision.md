@@ -361,6 +361,37 @@ matches, both release numbers are unavailable. The trigger scan reads the `on:`
 block line by line, not as full YAML; a file it cannot read does not count as
 a release workflow by its trigger.
 
+## Session process reports
+
+When a session's work ends, Verity writes a small process report for its
+project without a model (decision 9af64707). It contains only times and counts,
+never conversation content. The report is written the first time the session's
+pull request is seen merged or closed. A session deleted before that gets its
+report immediately before deletion, with the pull request its default
+repository recorded. A session has one report, and a later end never replaces
+it. Reports belong to the project rather than the session, so they outlive the
+session's deletion; they are kept for 90 days. Only sessions of GitHub and
+Forgejo projects get one, and only the pull request in the project's default
+repository counts.
+
+A report holds:
+
+- **When the session started and when it ended.**
+- **When the pull request opened**, taken as its first CI run. Forges report no
+  opening time with a pull request's status.
+- **Turns**, and the **idle time** between the end of one turn and the start of
+  the next. A prompt steered into a running turn does not start a new one. A
+  merge or close after the last turn adds the time until then, which is usually
+  waiting for review. A deletion does not add this time. Verity does not record
+  who started a turn, so idle time stands in for waiting for the user.
+- **CI runs and failures** of the pull request, from the weekly metrics'
+  stored runs. Failures are grouped by kind (lint, tests, build, other) from
+  the names of the jobs that failed. A rerun counts as a failure when its
+  first attempt failed.
+- **Rework rounds**: how many revisions CI ran on after the first.
+- **CI wait**: the sum, over finished revisions, of the time from first run
+  start to last run end.
+
 ## One-time repair handoff from QA chat
 
 An explicit request to repair a PR can use `resolve_repair` and `request_repair`

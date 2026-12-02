@@ -18,3 +18,33 @@ it('confirms a repeated delete of an already deleted session instead of 404', as
     await a.close();
   }
 });
+
+// Deleting a session removes its event log; the numbers-only process report has
+// to be written before that or never (decision 9af64707).
+it('leaves a process report when a coding session is deleted before its pull request ended', async () => {
+  const a = buildServer({ eventStore: ctx.store, bus, conductor });
+  await ctx.store.upsertProject({
+    id: 'p-report',
+    owner: 'team',
+    repo: 'report',
+    containerName: 'report',
+    state: 'active',
+  });
+  await ctx.store.createSession({
+    sessionId: 's-report',
+    worktree: '/wt/s-report',
+    model: 'm',
+    projectId: 'p-report',
+  });
+  await ctx.store.appendEvent('s-report', { t: 'prompt', text: 'never kept' });
+  isBusy.mockReturnValue(false);
+  try {
+    expect((await a.inject({ method: 'DELETE', url: '/sessions/s-report' })).statusCode).toBe(200);
+    expect(await ctx.store.getSession('s-report')).toBeUndefined();
+    expect(await ctx.store.processReports.list('p-report', new Date(0))).toEqual([
+      expect.objectContaining({ sessionId: 's-report', outcome: 'deleted', turns: 1 }),
+    ]);
+  } finally {
+    await a.close();
+  }
+});

@@ -135,7 +135,26 @@ interface QAMetricsStateTable {
   error: string | null;
 }
 
-/** Repair supervision and per-project QA (migrations 0172 ff., 0234, 0248, 0250, 0251). */
+/** A session's numbers-only process report (migration 0252). */
+interface SessionProcessReportsTable {
+  session_id: string;
+  project_id: string;
+  outcome: 'merged' | 'closed' | 'deleted';
+  pr_number: number | null;
+  session_started_at: Date;
+  pr_opened_at: Date | null;
+  ended_at: Date;
+  turns: number;
+  idle_seconds: number;
+  ci_runs: number;
+  ci_failures: number;
+  failure_kinds: ColumnType<Record<string, number>, string, string>;
+  rework_rounds: number;
+  ci_wait_seconds: number | null;
+  created_at: Generated<Date>;
+}
+
+/** Repair supervision and per-project QA (migrations 0172 ff., 0234, 0248, 0250, 0251, 0252). */
 export interface ProjectQADatabase {
   project_roles: ProjectRolesTable;
   qa_activity: QAActivityTable;
@@ -144,6 +163,7 @@ export interface ProjectQADatabase {
   qa_merges: QAMergesTable;
   qa_metrics_state: QAMetricsStateTable;
   qa_workflows: QAWorkflowsTable;
+  session_process_reports: SessionProcessReportsTable;
   qa_issues: QAIssuesTable;
   repair_incidents: RepairIncidentsTable;
   qa_coordinator: QACoordinatorTable;

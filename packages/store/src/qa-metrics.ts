@@ -289,6 +289,15 @@ export class QAMetricsStore {
     );
   }
 
+  /** The runs a pull request triggered, oldest first. */
+  async pullRequestRuns(projectId: string, number: number): Promise<QAMetricsRun[]> {
+    return (
+      await sql<RunRow>`select * from qa_ci_runs where project_id = ${projectId} and pull_requests @> ${JSON.stringify([number])}::jsonb order by created_at`.execute(
+        this.db,
+      )
+    ).rows.map(fromRow);
+  }
+
   /** Everything a project's weekly numbers are computed from, since `since`. */
   async read(
     projectId: string,

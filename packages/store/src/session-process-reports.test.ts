@@ -1,0 +1,89 @@
+import { sql } from 'kysely';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { SessionProcessReport } from './session-process-reports.js';
+import { createTestDb, truncateAll, type TestDb } from './testing.js';
+
+let ctx: TestDb;
+beforeAll(async () => {
+  ctx = await createTestDb();
+});
+afterAll(async () => {
+  await ctx.close();
+});
+beforeEach(async () => {
+  await truncateAll(ctx.db);
+  await ctx.store.upsertProject({
+    id: 'p',
+    owner: 'team',
+    repo: 'p',
+    containerName: 'p',
+    state: 'active',
+  });
+  await ctx.store.createSession({ sessionId: 's', projectId: 'p', worktree: '/tmp/s', model: 'm' });
+});
+
+const reports = () => ctx.store.processReports;
+const now = Date.now();
+const daysAgo = (days: number) => new Date(now - days * 86_400_000).toISOString();
+
+function report(overrides: Partial<SessionProcessReport> = {}): SessionProcessReport {
+  return {
+    sessionId: 's',
+    projectId: 'p',
+    outcome: 'merged',
+    prNumber: 7,
+    sessionStartedAt: daysAgo(2),
+    prOpenedAt: daysAgo(1),
+    endedAt: daysAgo(0.5),
+    turns: 3,
+    idleSeconds: 120.4,
+    ciRuns: 4,
+    ciFailures: 1,
+    failureKinds: { lint: 1, test: 0, build: 0, other: 0 },
+    reworkRounds: 1,
+    ciWaitSeconds: 600,
+    ...overrides,
+  };
+}
+
+describe('session process reports', () => {
+  it('is written once: a later end never replaces the first', async () => {
+    expect(await reports().write(report())).toBe(true);
+    expect(await reports().write(report({ outcome: 'deleted', turns: 9 }))).toBe(false);
+    expect(await reports().has('s')).toBe(true);
+    expect(await reports().list('p', new Date(0))).toEqual([report({ idleSeconds: 120 })]);
+  });
+
+  it('outlives its session but not its project', async () => {
+    await reports().write(report());
+    await sql`delete from sessions where session_id = 's'`.execute(ctx.db);
+    expect(await reports().list('p', new Date(0))).toHaveLength(1);
+    await sql`delete from projects where id = 'p'`.execute(ctx.db);
+    expect(await reports().list('p', new Date(0))).toEqual([]);
+  });
+
+  it('keeps 90 days of reports', async () => {
+    await reports().write(report({ sessionId: 'old', endedAt: daysAgo(91) }));
+    await reports().write(report());
+    expect((await reports().list('p', new Date(0))).map((r) => r.sessionId)).toEqual(['s']);
+  });
+
+  it('reads turn boundaries only, in order, and nothing once the session is gone', async () => {
+    await ctx.store.appendEvent('s', { t: 'prompt', text: 'secret question' });
+    await ctx.store.appendEvent('s', { t: 'prompt', text: 'also this', steered: true });
+    await ctx.store.appendEvent('s', {
+      t: 'result',
+      usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheCreationTokens: 0 },
+      stopReason: 'end_turn',
+    } as never);
+    const timeline = await reports().timeline('s');
+    expect(timeline?.events.map((e) => [e.type, e.steered])).toEqual([
+      ['prompt', false],
+      ['prompt', true],
+      ['result', false],
+    ]);
+    // Only times and kinds leave the event log, never the prompt text.
+    expect(JSON.stringify(timeline)).not.toContain('secret');
+    expect(await reports().timeline('missing')).toBeUndefined();
+  });
+});

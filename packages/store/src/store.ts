@@ -136,6 +136,7 @@ import { AssistantStore } from './assistant.js';
 import { SchedulingStore } from './scheduling.js';
 import { QAAssignmentStore } from './qa-assignments.js';
 import { QAMetricsStore } from './qa-metrics.js';
+import { SessionProcessReportStore } from './session-process-reports.js';
 import { RepairSupervisionStore } from './repair-supervision.js';
 import { ProjectEgressStore } from './project-egress.js';
 import { VulnerabilityScanStore } from './vulnerability-scan.js';
@@ -371,6 +372,7 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
     this.repairs = new RepairSupervisionStore(rootDb);
     this.qaAssignments = new QAAssignmentStore(rootDb);
     this.qaMetrics = new QAMetricsStore(rootDb);
+    this.processReports = new SessionProcessReportStore(rootDb);
     this.assistant = new AssistantStore(rootDb);
     this.projectInquiries = new ProjectInquiryStore(rootDb);
     this.sessionCoordination = new SessionCoordinationStore(rootDb);
@@ -414,6 +416,8 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
   readonly qaAssignments: QAAssignmentStore;
   /** Raw CI observations behind QA's weekly numbers. */
   readonly qaMetrics: QAMetricsStore;
+  /** Numbers-only reports of finished sessions. */
+  readonly processReports: SessionProcessReportStore;
   readonly assistant: AssistantStore;
   readonly projectInquiries: ProjectInquiryStore;
   readonly sessionCoordination: SessionCoordinationStore;

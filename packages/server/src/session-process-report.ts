@@ -1,0 +1,160 @@
+import type {
+  EventStore,
+  ProcessFailureKind,
+  QAMetricsRun,
+  SessionProcessReport,
+  SessionTurnEvent,
+} from '@verity/store';
+import { FAILED_CONCLUSIONS } from './qa-metrics-source.js';
+
+/** How a session ended, as far as its process report is concerned. */
+export interface SessionEnd {
+  outcome: SessionProcessReport['outcome'];
+  prNumber: number | null;
+  /** When it ended: the merge or close time, or now for a deletion. */
+  at: string;
+}
+
+/** A failed job's kind by its name; a name that says nothing counts as other. */
+export function failureKind(job: string): ProcessFailureKind {
+  const name = job.toLowerCase();
+  if (/lint|format|prettier|eslint|style/u.test(name)) return 'lint';
+  if (/test|spec|jest|vitest|e2e/u.test(name)) return 'test';
+  if (/build|compile|tsc|typecheck|bundle|docker|image/u.test(name)) return 'build';
+  return 'other';
+}
+
+/**
+ * A session's numbers at its end (decision 9af64707). Only times and counts:
+ * turns from the event log's prompt and result boundaries, CI from the pull
+ * request's stored runs. Nothing from the conversation is read or kept.
+ */
+export function computeProcessReport(input: {
+  sessionId: string;
+  projectId: string;
+  end: SessionEnd;
+  startedAt: string;
+  events: SessionTurnEvent[];
+  runs: QAMetricsRun[];
+}): SessionProcessReport {
+  const endedAt = Date.parse(input.end.at);
+  // Turns: a prompt that is not steered into a running turn starts one; a result or error ends it.
+  const turns: { start: number; end: number | null }[] = [];
+  for (const event of input.events) {
+    const at = Date.parse(event.at);
+    const open = turns.at(-1);
+    if (event.type === 'prompt') {
+      if (!event.steered && (!open || open.end !== null)) turns.push({ start: at, end: null });
+    } else if (open && open.end === null) open.end = at;
+  }
+  let idle = 0;
+  for (let i = 1; i < turns.length; i++) {
+    const gap = Math.min(turns[i]!.start, endedAt) - (turns[i - 1]!.end ?? turns[i]!.start);
+    if (gap > 0) idle += gap;
+  }
+  // A merge or close after the last turn waited for someone's review; a deletion
+  // may come weeks later and says nothing about waiting.
+  const last = turns.at(-1)?.end;
+  if (input.end.outcome !== 'deleted' && last !== null && last !== undefined && endedAt > last)
+    idle += endedAt - last;
+
+  const failed = (run: QAMetricsRun) =>
+    FAILED_CONCLUSIONS.includes(run.firstConclusion ?? '') ||
+    FAILED_CONCLUSIONS.includes(run.conclusion ?? '');
+  const failureKinds: Record<ProcessFailureKind, number> = { lint: 0, test: 0, build: 0, other: 0 };
+  for (const run of input.runs.filter(failed)) {
+    const kinds = new Set((run.failedJobs ?? []).map(failureKind));
+    if (!kinds.size) kinds.add('other');
+    for (const kind of kinds) failureKinds[kind] += 1;
+  }
+  const revisions = new Map<string, QAMetricsRun[]>();
+  for (const run of input.runs) revisions.set(run.sha, [...(revisions.get(run.sha) ?? []), run]);
+  let ciWait: number | null = null;
+  for (const runs of revisions.values()) {
+    // A revision with a run still going has no end to measure yet.
+    if (runs.some((run) => run.status !== 'completed')) continue;
+    const ran = runs.filter(
+      (run) =>
+        !['cancelled', 'skipped'].includes(run.conclusion ?? '') &&
+        run.startedAt &&
+        run.completedAt,
+    );
+    if (!ran.length) continue;
+    const start = Math.min(...ran.map((run) => Date.parse(run.startedAt!)));
+    const end = Math.max(...ran.map((run) => Date.parse(run.completedAt!)));
+    if (end >= start) ciWait = (ciWait ?? 0) + (end - start) / 1000;
+  }
+  const opened = input.runs.length
+    ? new Date(Math.min(...input.runs.map((run) => Date.parse(run.createdAt)))).toISOString()
+    : null;
+  return {
+    sessionId: input.sessionId,
+    projectId: input.projectId,
+    outcome: input.end.outcome,
+    prNumber: input.end.prNumber,
+    sessionStartedAt: input.startedAt,
+    prOpenedAt: opened,
+    endedAt: new Date(endedAt).toISOString(),
+    turns: turns.length,
+    idleSeconds: idle / 1000,
+    ciRuns: input.runs.length,
+    ciFailures: input.runs.filter(failed).length,
+    failureKinds,
+    reworkRounds: Math.max(0, revisions.size - 1),
+    ciWaitSeconds: ciWait,
+  };
+}
+
+/**
+ * Writes a session's process report once: the first end seen wins, later ones
+ * (a cache refilled after a restart, the deletion of a merged session) do
+ * nothing. Only sessions of GitHub and Forgejo projects get one.
+ */
+export async function writeSessionProcessReport(
+  store: Pick<EventStore, 'getProject' | 'processReports' | 'qaMetrics'>,
+  session: { sessionId: string; projectId: string | null },
+  end: SessionEnd,
+): Promise<boolean> {
+  if (session.projectId === null || (await store.processReports.has(session.sessionId)))
+    return false;
+  const project = await store.getProject(session.projectId);
+  if (!project || !['github', 'forgejo'].includes(project.kind ?? 'github')) return false;
+  const timeline = await store.processReports.timeline(session.sessionId);
+  if (!timeline) return false;
+  const runs =
+    end.prNumber === null ? [] : await store.qaMetrics.pullRequestRuns(project.id, end.prNumber);
+  return store.processReports.write(
+    computeProcessReport({
+      sessionId: session.sessionId,
+      projectId: project.id,
+      end,
+      startedAt: timeline.startedAt,
+      events: timeline.events,
+      runs,
+    }),
+  );
+}
+
+/**
+ * How a session ends when it is deleted before its pull request was seen
+ * merged or closed: with the pull request its default repository recorded.
+ */
+export async function deletionEnd(
+  store: Pick<EventStore, 'listSessionRepositoryWorkspaces'>,
+  session: { sessionId: string; projectId: string | null },
+  now = Date.now(),
+): Promise<SessionEnd> {
+  const workspaces =
+    session.projectId === null
+      ? []
+      : await store.listSessionRepositoryWorkspaces(session.sessionId);
+  const recorded = workspaces.find(
+    (workspace) => workspace.repositoryId === `default:${session.projectId ?? ''}`,
+  )?.pullRequest as { number?: unknown } | null | undefined;
+  const number = recorded?.number;
+  return {
+    outcome: 'deleted',
+    prNumber: typeof number === 'number' && Number.isInteger(number) ? number : null,
+    at: new Date(now).toISOString(),
+  };
+}
