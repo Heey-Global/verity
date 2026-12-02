@@ -25131,6 +25131,13 @@ function validBase64(text) {
   return !/[^A-Za-z0-9+/]/.test(unpadded);
 }
 var validContent = (value) => value.encoding === "base64" ? validBase64(value.content) : fitsUtf8Limit(value.content);
+var fileUploadRequestSchema = import_zod8.z.object({
+  action: import_zod8.z.literal("upload"),
+  name,
+  mimeType: import_zod8.z.string().min(1).max(255).regex(/^[^\r\n]+$/),
+  folderId: id.optional(),
+  ...content
+}).strict().refine(validContent, "Content must be valid base64 or at most 10 MB of UTF-8");
 var fileOperationRequestSchema = import_zod8.z.discriminatedUnion("action", [
   import_zod8.z.object({ action: import_zod8.z.literal("capabilities") }).strict(),
   import_zod8.z.object({
@@ -25144,13 +25151,7 @@ var fileOperationRequestSchema = import_zod8.z.discriminatedUnion("action", [
     pageToken: import_zod8.z.string().min(1).max(4096).optional()
   }).strict(),
   identified(import_zod8.z.object({ action: import_zod8.z.literal("read"), ...target }).strict()),
-  import_zod8.z.object({
-    action: import_zod8.z.literal("upload"),
-    name,
-    mimeType: import_zod8.z.string().min(1).max(255).regex(/^[^\r\n]+$/),
-    folderId: id.optional(),
-    ...content
-  }).strict().refine(validContent, "Content must be valid base64 or at most 10 MB of UTF-8"),
+  fileUploadRequestSchema,
   import_zod8.z.object({ action: import_zod8.z.literal("create_folder"), name, folderId: id.optional() }).strict(),
   import_zod8.z.object({
     action: import_zod8.z.literal("overwrite"),
