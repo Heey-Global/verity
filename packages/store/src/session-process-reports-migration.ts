@@ -19,6 +19,7 @@ export const sessionProcessReportsMigration: Migration = {
       ended_at timestamptz not null,
       turns integer not null,
       idle_seconds integer not null,
+      ci_observed boolean not null,
       ci_runs integer not null,
       ci_failures integer not null,
       failure_kinds jsonb not null,

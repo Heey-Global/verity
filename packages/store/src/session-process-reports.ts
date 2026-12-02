@@ -21,6 +21,8 @@ export interface SessionProcessReport {
   turns: number;
   /** Time between a turn's end and the next turn's start: mostly waiting for the user. */
   idleSeconds: number;
+  /** QA's metrics collected the project's CI; without it the CI numbers are zero, not facts. */
+  ciObserved: boolean;
   ciRuns: number;
   ciFailures: number;
   failureKinds: Record<ProcessFailureKind, number>;
@@ -97,16 +99,16 @@ export class SessionProcessReportStore {
   async write(report: SessionProcessReport): Promise<boolean> {
     const written =
       await sql`insert into session_process_reports (session_id, project_id, outcome, pr_number,
-        session_started_at, pr_opened_at, ended_at, turns, idle_seconds, ci_runs, ci_failures,
+        session_started_at, pr_opened_at, ended_at, turns, idle_seconds, ci_observed, ci_runs, ci_failures,
         failure_kinds, rework_rounds, ci_wait_seconds)
       values (${report.sessionId}, ${report.projectId}, ${report.outcome}, ${report.prNumber},
         ${new Date(report.sessionStartedAt)}, ${report.prOpenedAt === null ? null : new Date(report.prOpenedAt)},
-        ${new Date(report.endedAt)}, ${report.turns}, ${Math.round(report.idleSeconds)}, ${report.ciRuns},
+        ${new Date(report.endedAt)}, ${report.turns}, ${Math.round(report.idleSeconds)}, ${report.ciObserved}, ${report.ciRuns},
         ${report.ciFailures}, ${JSON.stringify(report.failureKinds)}::jsonb, ${report.reworkRounds},
         ${report.ciWaitSeconds === null ? null : Math.round(report.ciWaitSeconds)})
       on conflict (session_id) do update set outcome = excluded.outcome, pr_number = excluded.pr_number,
         pr_opened_at = excluded.pr_opened_at, ended_at = excluded.ended_at, turns = excluded.turns,
-        idle_seconds = excluded.idle_seconds, ci_runs = excluded.ci_runs, ci_failures = excluded.ci_failures,
+        idle_seconds = excluded.idle_seconds, ci_observed = excluded.ci_observed, ci_runs = excluded.ci_runs, ci_failures = excluded.ci_failures,
         failure_kinds = excluded.failure_kinds, rework_rounds = excluded.rework_rounds,
         ci_wait_seconds = excluded.ci_wait_seconds, created_at = now()
       where session_process_reports.outcome = 'deleted'
@@ -133,6 +135,7 @@ export class SessionProcessReportStore {
         ended_at: Date | string;
         turns: number;
         idle_seconds: number;
+        ci_observed: boolean;
         ci_runs: number;
         ci_failures: number;
         failure_kinds: Record<ProcessFailureKind, number> | string;
@@ -153,6 +156,7 @@ export class SessionProcessReportStore {
       endedAt: iso(row.ended_at),
       turns: row.turns,
       idleSeconds: row.idle_seconds,
+      ciObserved: row.ci_observed,
       ciRuns: row.ci_runs,
       ciFailures: row.ci_failures,
       failureKinds:

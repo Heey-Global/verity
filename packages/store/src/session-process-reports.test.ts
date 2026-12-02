@@ -37,6 +37,7 @@ function report(overrides: Partial<SessionProcessReport> = {}): SessionProcessRe
     endedAt: daysAgo(0.5),
     turns: 3,
     idleSeconds: 120.4,
+    ciObserved: true,
     ciRuns: 4,
     ciFailures: 1,
     failureKinds: { lint: 1, test: 0, build: 0, other: 0 },

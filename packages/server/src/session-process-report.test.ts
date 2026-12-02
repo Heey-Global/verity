@@ -38,7 +38,7 @@ function run(overrides: Partial<QAMetricsRun>): QAMetricsRun {
 
 const compute = (
   events: SessionTurnEvent[],
-  runs: QAMetricsRun[],
+  runs: QAMetricsRun[] | null,
   end: Partial<Parameters<typeof computeProcessReport>[0]['end']> = {},
 ) =>
   computeProcessReport({
@@ -61,6 +61,11 @@ describe('process report numbers', () => {
     ];
     // 10 → 40 between turns, and 45 → 100 until the merge someone waited for.
     expect(compute(events, [])).toMatchObject({ turns: 2, idleSeconds: (30 + 55) * 60 });
+    // Written late, the report does not count turns after the merge.
+    expect(compute([...events, event('prompt', 120), event('result', 125)], [])).toMatchObject({
+      turns: 2,
+      idleSeconds: (30 + 55) * 60,
+    });
     // A deletion weeks later says nothing about waiting.
     expect(compute(events, [], { outcome: 'deleted' }).idleSeconds).toBe(30 * 60);
   });
@@ -98,6 +103,9 @@ describe('process report numbers', () => {
       ciWaitSeconds: (13 + 10) * 60,
     });
     expect(compute([], [])).toMatchObject({ prOpenedAt: null, ciRuns: 0, ciWaitSeconds: null });
+    // Not collected is not the same as no CI.
+    expect(compute([], null)).toMatchObject({ ciObserved: false, ciRuns: 0 });
+    expect(compute([], [])).toMatchObject({ ciObserved: true });
   });
 
   it.each([
@@ -147,6 +155,7 @@ describe('writing a process report', () => {
   });
 
   it('writes once per session, from the stored runs of its pull request', async () => {
+    await ctx.store.qaMetrics.attempted('p', { at: t(0), error: null, complete: true });
     await ctx.store.qaMetrics.record('p', {
       defaultBranch: 'main',
       attemptsKnown: true,
@@ -167,7 +176,7 @@ describe('writing a process report', () => {
       ),
     ).toBe(false);
     const [stored] = await ctx.store.processReports.list('p', new Date(0));
-    expect(stored).toMatchObject({ outcome: 'merged', prNumber: 7, ciRuns: 1 });
+    expect(stored).toMatchObject({ outcome: 'merged', prNumber: 7, ciObserved: true, ciRuns: 1 });
   });
 
   it('skips sessions without a coding project', async () => {

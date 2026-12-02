@@ -384,12 +384,14 @@ A report holds:
 - **Turns**, and the **idle time** between the end of one turn and the start of
   the next. A prompt steered into a running turn does not start a new one. A
   merge or close after the last turn adds the time until then, which is usually
-  waiting for review. A deletion does not add this time. Verity does not record
+  waiting for review. A deletion does not add this time, and turns after the
+  end do not count when the report is written late. Verity does not record
   who started a turn, so idle time stands in for waiting for the user.
 - **CI runs and failures** of the pull request, from the weekly metrics'
   stored runs. Failures are grouped by kind (lint, tests, build, other) from
   the names of the jobs that failed. A rerun counts as a failure when its
-  first attempt failed.
+  first attempt failed. When QA's metrics have never collected the project,
+  `ciObserved` is false and the CI numbers are zero because they are unknown.
 - **Rework rounds**: how many revisions CI ran on after the first.
 - **CI wait**: the sum, over finished revisions, of the time from first run
   start to last run end.

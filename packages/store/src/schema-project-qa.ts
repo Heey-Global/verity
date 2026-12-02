@@ -146,6 +146,7 @@ interface SessionProcessReportsTable {
   ended_at: Date;
   turns: number;
   idle_seconds: number;
+  ci_observed: boolean;
   ci_runs: number;
   ci_failures: number;
   failure_kinds: ColumnType<Record<string, number>, string, string>;

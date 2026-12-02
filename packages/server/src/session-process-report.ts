@@ -36,13 +36,17 @@ export function computeProcessReport(input: {
   end: SessionEnd;
   startedAt: string;
   events: SessionTurnEvent[];
-  runs: QAMetricsRun[];
+  /** The pull request's stored runs; `null` when QA's metrics never collected the project. */
+  runs: QAMetricsRun[] | null;
 }): SessionProcessReport {
   const endedAt = Date.parse(input.end.at);
+  const runs = input.runs ?? [];
   // Turns: a prompt that is not steered into a running turn starts one; a result or error ends it.
   const turns: { start: number; end: number | null }[] = [];
   for (const event of input.events) {
     const at = Date.parse(event.at);
+    // A report written late does not count work done after the end.
+    if (at > endedAt) break;
     const open = turns.at(-1);
     if (event.type === 'prompt') {
       if (!event.steered && (!open || open.end !== null)) turns.push({ start: at, end: null });
@@ -63,18 +67,18 @@ export function computeProcessReport(input: {
     FAILED_CONCLUSIONS.includes(run.firstConclusion ?? '') ||
     FAILED_CONCLUSIONS.includes(run.conclusion ?? '');
   const failureKinds: Record<ProcessFailureKind, number> = { lint: 0, test: 0, build: 0, other: 0 };
-  for (const run of input.runs.filter(failed)) {
+  for (const run of runs.filter(failed)) {
     const kinds = new Set((run.failedJobs ?? []).map(failureKind));
     if (!kinds.size) kinds.add('other');
     for (const kind of kinds) failureKinds[kind] += 1;
   }
   const revisions = new Map<string, QAMetricsRun[]>();
-  for (const run of input.runs) revisions.set(run.sha, [...(revisions.get(run.sha) ?? []), run]);
+  for (const run of runs) revisions.set(run.sha, [...(revisions.get(run.sha) ?? []), run]);
   let ciWait: number | null = null;
-  for (const runs of revisions.values()) {
+  for (const revision of revisions.values()) {
     // A revision with a run still going has no end to measure yet.
-    if (runs.some((run) => run.status !== 'completed')) continue;
-    const ran = runs.filter(
+    if (revision.some((run) => run.status !== 'completed')) continue;
+    const ran = revision.filter(
       (run) =>
         !['cancelled', 'skipped'].includes(run.conclusion ?? '') &&
         run.startedAt &&
@@ -85,8 +89,8 @@ export function computeProcessReport(input: {
     const end = Math.max(...ran.map((run) => Date.parse(run.completedAt!)));
     if (end >= start) ciWait = (ciWait ?? 0) + (end - start) / 1000;
   }
-  const opened = input.runs.length
-    ? new Date(Math.min(...input.runs.map((run) => Date.parse(run.createdAt)))).toISOString()
+  const opened = runs.length
+    ? new Date(Math.min(...runs.map((run) => Date.parse(run.createdAt)))).toISOString()
     : null;
   return {
     sessionId: input.sessionId,
@@ -98,8 +102,9 @@ export function computeProcessReport(input: {
     endedAt: new Date(endedAt).toISOString(),
     turns: turns.length,
     idleSeconds: idle / 1000,
-    ciRuns: input.runs.length,
-    ciFailures: input.runs.filter(failed).length,
+    ciObserved: input.runs !== null,
+    ciRuns: runs.length,
+    ciFailures: runs.filter(failed).length,
     failureKinds,
     reworkRounds: Math.max(0, revisions.size - 1),
     ciWaitSeconds: ciWait,
@@ -125,8 +130,13 @@ export async function writeSessionProcessReport(
   if (!project || !['github', 'forgejo'].includes(project.kind ?? 'github')) return false;
   const timeline = await store.processReports.timeline(session.sessionId);
   if (!timeline) return false;
-  const runs =
-    end.prNumber === null ? [] : await store.qaMetrics.pullRequestRuns(project.id, end.prNumber);
+  // Without a metrics collection for the project, its CI is unknown, not absent.
+  const observed = (await store.qaMetrics.state(project.id))?.collectedAt != null;
+  const runs = !observed
+    ? null
+    : end.prNumber === null
+      ? []
+      : await store.qaMetrics.pullRequestRuns(project.id, end.prNumber);
   return store.processReports.write(
     computeProcessReport({
       sessionId: session.sessionId,
