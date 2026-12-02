@@ -387,7 +387,8 @@ window. The rules:
   It costs those runs' time; it is solved when fewer than one in ten fail on it.
 - **The slowest workflow**, when a pull request revision waits at least five
   minutes (median, over at least five revisions) and one workflow takes at
-  least half of that. The goal is a fifth less wait, to the minute below; the
+  least half of that; as for CI duration, a revision with a rerun is left
+  out. The goal is a fifth less wait, to the minute below; the
   cost is that difference for every revision.
 - **Runs that needed another attempt**, at least three, on forges that keep
   attempts. Each further attempt costs the run's time again; solved below three
@@ -400,7 +401,7 @@ window. The rules:
 Suggestions under a minute are dropped; the rest are ranked by their cost. Each
 states its evidence, when it counts as solved and its estimated cost, and
 offers "Create task". The task's text carries the evidence, what to look at and
-the goal. Its id is derived from the project, the rule and the week, so
+the goal. Its id is derived from the user, the project, the rule and the week, so
 creating it twice keeps one task and the page shows "Task created". QA changes
 neither instructions nor CI itself; that happens through the task and a pull
 request the user reviews.

@@ -26,18 +26,15 @@ export interface QATimeLostSuggestion {
   goal: string;
   /** Estimated time it costs over the window, in seconds. */
   savedSeconds: number;
-  /** The same id for the same project, rule and week: creating it twice is one task. */
-  taskId: string;
   task: { title: string; detail: string };
 }
 
-const minutes = (seconds: number) => Math.round(seconds / 60);
 /** "45s", "8m 24s", "1h 10m": the wording the QA page uses. */
 function duration(seconds: number): string {
   const total = Math.round(Math.max(0, seconds));
   if (total < 60) return `${String(total)}s`;
   if (total < 3600) return `${String(Math.floor(total / 60))}m ${String(total % 60)}s`;
-  return `${String(Math.floor(total / 3600))}h ${String(minutes(total % 3600))}m`;
+  return `${String(Math.floor(total / 3600))}h ${String(Math.floor((total % 3600) / 60))}m`;
 }
 const plural = (n: number, one: string, many: string) => `${String(n)} ${n === 1 ? one : many}`;
 
@@ -53,10 +50,19 @@ function weekOf(time: number): string {
   return new Date(day.getTime() - ((day.getUTCDay() + 6) % 7) * DAY).toISOString().slice(0, 10);
 }
 
-/** A UUID-shaped id from the project, rule and week, accepted by the task routes. */
-export function qaTimeLostTaskId(projectId: string, key: string, now: number): string {
+/**
+ * A suggestion's task id: UUID-shaped as the task routes require, and the same
+ * for one user, project, rule and week, so creating it twice keeps one task.
+ * Task ids are global, so the user is part of it: two members each get their own.
+ */
+export function qaTimeLostTaskId(
+  ownerUserId: string,
+  projectId: string,
+  key: string,
+  now: number,
+): string {
   const hex = createHash('sha256')
-    .update(`qa-time-lost\n${projectId}\n${key}\n${weekOf(now)}`)
+    .update(`qa-time-lost\n${ownerUserId}\n${projectId}\n${key}\n${weekOf(now)}`)
     .digest('hex');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
@@ -91,12 +97,11 @@ interface Input {
 
 function suggestion(
   input: Input,
-  found: Omit<QATimeLostSuggestion, 'taskId' | 'task'> & { look: string; taskTitle: string },
+  found: Omit<QATimeLostSuggestion, 'task'> & { look: string; taskTitle: string },
 ): QATimeLostSuggestion {
   const { look, taskTitle, ...rest } = found;
   return {
     ...rest,
-    taskId: qaTimeLostTaskId(input.projectId, found.key, input.now),
     task: {
       title: taskTitle,
       detail: [
@@ -160,8 +165,12 @@ function slowWorkflow(input: Input, pullRequestRuns: QAMetricsRun[]): QATimeLost
       run.startedAt &&
       run.completedAt,
   );
+  // A rerun reports only its latest attempt's times, not what the revision
+  // waited: such revisions are left out, as CI duration leaves them out.
+  const rerun = new Set(pullRequestRuns.filter((run) => run.attempt > 1).map((run) => run.sha));
   const revisions = new Map<string, QAMetricsRun[]>();
-  for (const run of timed) revisions.set(run.sha, [...(revisions.get(run.sha) ?? []), run]);
+  for (const run of timed.filter((r) => !rerun.has(r.sha)))
+    revisions.set(run.sha, [...(revisions.get(run.sha) ?? []), run]);
   const waits = [...revisions.values()].map(
     (runs) =>
       (Math.max(...runs.map((run) => Date.parse(run.completedAt!))) -
@@ -172,7 +181,7 @@ function slowWorkflow(input: Input, pullRequestRuns: QAMetricsRun[]): QATimeLost
   // Under five minutes, or on a handful of revisions, there is little to win.
   if (wait === null || wait < 300 || waits.length < 5) return [];
   const byWorkflow = new Map<string, number[]>();
-  for (const run of timed)
+  for (const run of [...revisions.values()].flat())
     byWorkflow.set(run.workflowId, [...(byWorkflow.get(run.workflowId) ?? []), elapsed(run)]);
   const [top] = [...byWorkflow]
     .map(([workflowId, values]) => ({

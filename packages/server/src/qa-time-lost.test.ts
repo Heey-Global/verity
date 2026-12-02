@@ -81,6 +81,10 @@ describe('where time is lost', () => {
       failed(['Prettier'], { seconds: 600 }),
     ];
     const [lint, ...rest] = compute(runs)!;
+    expect(
+      compute([run(), ...Array.from({ length: 3 }, () => failed(['Lint'], { seconds: 2399 }))])![0]!
+        .evidence,
+    ).toBe('3 of 4 PR runs · 1h 59m of CI');
     expect(lint).toMatchObject({
       key: 'first-run-lint',
       title: 'Lint fails on the first run',
@@ -118,6 +122,17 @@ describe('where time is lost', () => {
     });
     // A quick CI has nothing to win.
     expect(compute(runs.map((r) => ({ ...r, completedAt: r.startedAt })))).toEqual([]);
+  });
+
+  it('leaves a revision with a rerun out of the wait, as CI duration does', () => {
+    const runs = Array.from({ length: 6 }, (_, i) =>
+      run({ sha: `rev${String(i)}`, workflowId: 'mobile', seconds: 504 }),
+    );
+    expect(compute(runs)!.map((found) => found.key)).toEqual(['slow-workflow:mobile']);
+    // Four revisions left after two reruns: too few to judge.
+    runs[0] = { ...runs[0]!, attempt: 2 };
+    runs[1] = { ...runs[1]!, attempt: 2 };
+    expect(compute(runs, { attemptsKnown: false })).toEqual([]);
   });
 
   it('counts runs that needed another attempt, only where the forge keeps attempts', () => {
@@ -168,13 +183,15 @@ describe('where time is lost', () => {
 });
 
 describe('suggestion task ids', () => {
-  it('stay the same through a week and change with the next one', () => {
-    const id = qaTimeLostTaskId('p', 'rework', NOW);
+  it('stay the same through a week for one user, and differ for anything else', () => {
+    const id = qaTimeLostTaskId('alice', 'p', 'rework', NOW);
     // The task routes take UUID-shaped ids only.
     expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/u);
-    expect(qaTimeLostTaskId('p', 'rework', NOW + 2 * 86_400_000)).toBe(id);
-    expect(qaTimeLostTaskId('p', 'rework', NOW + 7 * 86_400_000)).not.toBe(id);
-    expect(qaTimeLostTaskId('q', 'rework', NOW)).not.toBe(id);
-    expect(qaTimeLostTaskId('p', 'reruns', NOW)).not.toBe(id);
+    expect(qaTimeLostTaskId('alice', 'p', 'rework', NOW + 2 * 86_400_000)).toBe(id);
+    expect(qaTimeLostTaskId('alice', 'p', 'rework', NOW + 7 * 86_400_000)).not.toBe(id);
+    // Task ids are global: a second member must not reach the first one's task.
+    expect(qaTimeLostTaskId('bob', 'p', 'rework', NOW)).not.toBe(id);
+    expect(qaTimeLostTaskId('alice', 'q', 'rework', NOW)).not.toBe(id);
+    expect(qaTimeLostTaskId('alice', 'p', 'reruns', NOW)).not.toBe(id);
   });
 });
