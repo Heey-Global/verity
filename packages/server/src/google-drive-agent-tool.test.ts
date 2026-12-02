@@ -10,7 +10,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createGoogleDriveAgentTool, type GoogleDriveAgentApi } from './google-drive-agent-tool.js';
@@ -543,6 +543,13 @@ it('does not persist a Workspace assignment when its folder access disappears du
 });
 
 describe('Google Drive workspace transfer', () => {
+  async function createWorkspace() {
+    // Socket tests need a short TMPDIR, which can be a tiny tmpfs in sandboxes.
+    const parent = resolve('.cache/drive-transfer-tests');
+    await mkdir(parent, { recursive: true });
+    return mkdtemp(join(parent, 'session-'));
+  }
+
   const mimeType = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
   const file = { id: 'deck', name: 'deck.pptx', mimeType, parents: ['root'], version: 'v1' };
   const upload = (sourcePath: string) => ({
@@ -563,7 +570,7 @@ describe('Google Drive workspace transfer', () => {
     ['empty payload', () => Buffer.alloc(0)],
   ] as const)('round-trips %s without content in the tool results', async (_label, load) => {
     const payload = await load();
-    const worktree = await mkdtemp(join(tmpdir(), 'drive-workspace-'));
+    const worktree = await createWorkspace();
     try {
       const { tool, create, download } = setup({ deck: file }, worktree);
       await writeFile(join(worktree, 'source.pptx'), payload);
@@ -593,7 +600,7 @@ describe('Google Drive workspace transfer', () => {
   });
 
   it('refuses traversal, links, oversized files, and concurrent replacement', async () => {
-    const worktree = await mkdtemp(join(tmpdir(), 'drive-workspace-'));
+    const worktree = await createWorkspace();
     try {
       const { tool, download, create } = setup({ deck: file }, worktree);
       await writeFile(join(worktree, 'large'), '');
@@ -627,7 +634,7 @@ describe('Google Drive workspace transfer', () => {
   });
 
   it('leaves no destination when workspace write authorization is revoked before publication', async () => {
-    const worktree = await mkdtemp(join(tmpdir(), 'drive-workspace-'));
+    const worktree = await createWorkspace();
     try {
       const mayWrite = vi
         .fn(async () => true)
@@ -643,7 +650,7 @@ describe('Google Drive workspace transfer', () => {
   });
 
   it('refuses to publish if transport is cancelled during the final workspace permission lookup', async () => {
-    const worktree = await mkdtemp(join(tmpdir(), 'drive-workspace-'));
+    const worktree = await createWorkspace();
     const caller = new AbortController();
     try {
       const mayWrite = vi
@@ -676,7 +683,7 @@ describe('Google Drive workspace transfer', () => {
   });
 
   it('checks Drive ancestry, read-only Drive access and workspace write authorization', async () => {
-    const worktree = await mkdtemp(join(tmpdir(), 'drive-workspace-'));
+    const worktree = await createWorkspace();
     try {
       const outside = { ...file, id: 'elsewhere', parents: [] };
       const { tool, eventStore, download, create } = setup(
