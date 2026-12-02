@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.10.0](https://github.com/Heey-Global/verity/compare/website-v2.9.1...website-v2.10.0) (2026-12-02)
+
+
+### Features
+
+* show invited members only what their project rights allow ([#3181](https://github.com/Heey-Global/verity/issues/3181)) ([d0284c1](https://github.com/Heey-Global/verity/commit/d0284c128a6553029fd32cbb890e705facbd10bb))
+
 ## [2.9.1](https://github.com/Heey-Global/verity/compare/website-v2.9.0...website-v2.9.1) (2026-12-01)
 
 
