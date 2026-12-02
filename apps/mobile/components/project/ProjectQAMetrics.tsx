@@ -29,7 +29,8 @@ export const isQAMetricKey = (value: unknown): value is QAMetricKey =>
  * The QA page's "This week" (docs/ci-supervision.md § Weekly development
  * metrics): four numbers against last week, each opening its own page. Before
  * QA's first collection it says when the numbers come, and only while QA
- * watches; a project QA never collected shows nothing.
+ * watches; a project QA never collected shows nothing. While QA does not
+ * watch, the numbers stay with the day they were last collected.
  */
 export function QAThisWeek({
   data,
@@ -88,6 +89,13 @@ export function QAThisWeek({
           />
         ))}
       </MetricTiles>
+      {watching || !data.collectedAt ? null : (
+        // Paused or off, QA collects nothing, so an empty week is not a quiet one.
+        <Text variant="bodySmall" tone="muted">
+          QA collects these numbers only while it watches. Last collected{' '}
+          {new Date(data.collectedAt).toLocaleDateString('en', { month: 'short', day: 'numeric' })}.
+        </Text>
+      )}
     </>
   );
 }

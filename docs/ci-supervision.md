@@ -361,7 +361,8 @@ week", "Too few runs" (or revisions, or merges) and "No change" carry no verdict
 measure shows "–" and says why. Each tile opens the number's own page: the
 eight weeks as a chart, the first-try share per workflow, the release workflows
 found, and how the number is counted. Before the first collection the section
-says when the numbers come, and only while QA watches.
+says when the numbers come, and only while QA watches. While QA is paused or
+off, the section names the day of the last collection.
 
 Release workflows are detected without a setting (decision 6da661f4). QA reads
 each workflow file and counts those a tag push or a `release` event starts.
