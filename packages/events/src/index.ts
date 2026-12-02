@@ -204,7 +204,7 @@ export {
 
 export { selectedOpenCodeModels } from './opencode-model-selection.js';
 
-export { fileOperationRequestSchema } from './file-operations.js';
+export { fileOperationRequestSchema, fileUploadRequestSchema } from './file-operations.js';
 
 export {
   LIVE_ALERT_KINDS,

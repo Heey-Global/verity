@@ -1,0 +1,137 @@
+import { constants, realpathSync } from 'node:fs';
+import { link, lstat, mkdtemp, open, realpath, rmdir, unlink } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { GOOGLE_DRIVE_TRANSFER_MAX_BYTES } from './google-drive-request.js';
+import { hiddenSessionFileNames, openKnowledgeFileSlot } from './session-files.js';
+
+export function checkDriveTransferSize(size: number): void {
+  if (size > GOOGLE_DRIVE_TRANSFER_MAX_BYTES)
+    throw new Error('Google Drive workspace transfers are limited to 10 MB per file');
+}
+
+async function openWorkspaceSlot(worktree: string, path: string) {
+  const segments = path.split('/');
+  if (
+    /^[A-Za-z]:|[\\\0]/.test(path) ||
+    segments.some(
+      (segment) =>
+        !segment ||
+        segment === '.' ||
+        segment === '..' ||
+        hiddenSessionFileNames('worktree', '').includes(segment),
+    )
+  ) {
+    throw new Error('Expected a relative workspace file path without traversal or managed names');
+  }
+  if (!isAbsolute(worktree)) throw new Error('The session has no available workspace');
+  const workspaceParent = dirname(worktree);
+  const parentName = basename(workspaceParent);
+  // Runner-owned session directories can themselves be replaced by symlinks.
+  const managed = ['.verity-sessions', '.verity-document-sessions'].includes(parentName);
+  const trusted = await realpath(managed ? dirname(workspaceParent) : workspaceParent);
+  const expectedRoot = join(trusted, ...(managed ? [parentName] : []), basename(worktree));
+  const slot = await openKnowledgeFileSlot({ root: 'worktree', dir: expectedRoot }, path);
+  try {
+    const expectedParent = resolve(expectedRoot, dirname(path));
+    const verify = () => {
+      if (realpathSync(slot.directoryPath) !== expectedParent)
+        throw new Error('Workspace file paths must stay inside the session workspace');
+    };
+    verify();
+    return { ...slot, verify };
+  } catch (error) {
+    await slot.close();
+    throw error;
+  }
+}
+
+export async function readDriveWorkspaceFile(worktree: string, path: string): Promise<Buffer> {
+  const slot = await openWorkspaceSlot(worktree, path);
+  try {
+    const file = await open(
+      join(slot.directoryPath, slot.name),
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      const stats = await file.stat();
+      if (!stats.isFile()) throw new Error('Drive upload source must be a regular file');
+      checkDriveTransferSize(stats.size);
+      const buffer = Buffer.allocUnsafe(stats.size + 1);
+      let offset = 0;
+      while (offset < buffer.length) {
+        const { bytesRead } = await file.read(buffer, offset, buffer.length - offset, offset);
+        if (bytesRead === 0) break;
+        offset += bytesRead;
+      }
+      checkDriveTransferSize(offset);
+      if (offset !== stats.size || (await file.stat()).mtimeMs !== stats.mtimeMs)
+        throw new Error('Workspace file changed during upload; retry with a stable file');
+      slot.verify();
+      return buffer.subarray(0, offset);
+    } finally {
+      await file.close();
+    }
+  } finally {
+    await slot.close();
+  }
+}
+
+export async function saveDriveWorkspaceFile(
+  worktree: string,
+  path: string,
+  bytes: Uint8Array,
+  authorizePublication: () => Promise<void>,
+): Promise<string> {
+  checkDriveTransferSize(bytes.byteLength);
+  const slot = await openWorkspaceSlot(worktree, path);
+  try {
+    const staging = await mkdtemp(join(slot.directoryPath, '.verity-drive-'));
+    try {
+      const directory = await open(
+        staging,
+        constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+      );
+      try {
+        const temporary = `/proc/self/fd/${directory.fd}/download`;
+        const file = await open(
+          temporary,
+          constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
+          0o644,
+        );
+        try {
+          try {
+            await file.writeFile(bytes);
+          } finally {
+            await file.close();
+          }
+          await authorizePublication();
+          const target = join(slot.directoryPath, slot.name);
+          const staged = await lstat(temporary);
+          slot.verify();
+          // Linking publishes the complete file and atomically refuses every existing target.
+          await link(temporary, target);
+          try {
+            slot.verify();
+          } catch (error) {
+            const published = await lstat(target).catch(() => undefined);
+            if (published?.dev === staged.dev && published.ino === staged.ino) await unlink(target);
+            throw error;
+          }
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'EEXIST')
+            throw new Error('Workspace download destination already exists', { cause: error });
+          throw error;
+        } finally {
+          await unlink(temporary);
+        }
+      } finally {
+        await directory.close();
+      }
+    } finally {
+      await rmdir(staging);
+    }
+    return slot.rel;
+  } finally {
+    await slot.close();
+  }
+}

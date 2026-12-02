@@ -23,6 +23,7 @@ The agent's `verity_google_drive` tool supports:
 - `list`, `search`, `read`: browse and read only the linked folder and descendants.
 - `upload`, `create_folder`: create regular files or folders without replacing an
   existing file. Drive permits multiple files with the same name.
+- `download`: save a regular file by Drive ID directly to the calling session workspace.
 - `overwrite`: replace regular file bytes. Native Workspace files cannot be
   overwritten; edit their contents using the dedicated tools.
 - `rename`, `move`: change a file or folder inside the linked tree. Both source
@@ -33,6 +34,22 @@ The agent's `verity_google_drive` tool supports:
 
 The linked root cannot be renamed, moved, overwritten, or trashed. Shortcuts
 are not followed to grant access outside the linked tree.
+
+### Transfer files through the session workspace
+
+Use `verity_drive_upload` with `name`, `mimeType`, and `sourcePath` to send
+a local file. For example, `sourcePath: "output/deck.pptx"` reads that
+file from the calling session workspace. The inline `content` and `encoding`
+arguments remain available for existing calls.
+
+Use `verity_drive_download` with `fileId` and
+`destinationPath: "output/deck.pptx"` to save a regular Drive file. The
+destination directory must already exist and the destination file must be new.
+Both paths are relative to the session workspace. Workspace transfers have a
+10 MB (10,000,000 byte) limit per file and return metadata. Download also
+returns the relative path. The file bytes travel directly through Verity and
+retain their original format. Downloads are available with read-only Drive
+access and follow the session's workspace write permissions.
 
 ## Approval and conflicts
 

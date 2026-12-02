@@ -17,10 +17,18 @@ import type {
   GoogleWorkspaceToolStore,
 } from './google-workspace-tool-types.js';
 import {
+  GOOGLE_DRIVE_TRANSFER_MAX_BYTES,
   googleDriveRequestSchema,
   googleDriveIsMutation,
   googleDriveNeedsApproval,
 } from './google-drive-request.js';
+
+import { assertProjectTransportAuthority } from './project-transport-authority.js';
+import {
+  checkDriveTransferSize,
+  readDriveWorkspaceFile,
+  saveDriveWorkspaceFile,
+} from './google-drive-workspace-files.js';
 
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const NATIVE_EXPORTS: Record<string, { mimeType: string; text: boolean }> = {
@@ -44,7 +52,9 @@ interface GoogleDriveAgentToolStore extends Pick<
   getVeritySettings?(): Promise<
     { googleDriveAccountEmail: string | null; googleDriveRefreshToken: string | null } | undefined
   >;
-  getSession(sessionId: string): Promise<{ projectId: string | null } | undefined>;
+  getSession(
+    sessionId: string,
+  ): Promise<{ projectId: string | null; worktree?: string } | undefined>;
   getProjectSettings(projectId: string): Promise<ProjectSettingsRecord | undefined>;
   setSessionWorkspaceFile(input: {
     accountId?: string | null;
@@ -67,7 +77,11 @@ export interface GoogleDriveAgentApi {
     pageToken?: string;
     pageSize?: number;
   }): Promise<DriveFileList>;
-  download(token: string, fileId: string, opts?: { expectedVersion?: string }): Promise<Uint8Array>;
+  download(
+    token: string,
+    fileId: string,
+    opts?: { expectedVersion?: string; maxDownloadBytes?: number },
+  ): Promise<Uint8Array>;
   mutate: typeof mutateDriveFile;
   export(token: string, fileId: string, mimeType: string): Promise<Uint8Array>;
   create(
@@ -81,6 +95,11 @@ export interface GoogleDriveAgentToolDeps {
   eventStore: GoogleDriveAgentToolStore;
   googleAccessToken: (accountId?: string) => Promise<string | undefined>;
   drive?: GoogleDriveAgentApi;
+  mayWriteWorkspace?: (input: {
+    projectId: string;
+    userId?: string;
+    worktree: string;
+  }) => Promise<boolean>;
 }
 
 async function isWithinFolder(
@@ -238,6 +257,7 @@ export function createGoogleDriveAgentTool(deps: GoogleDriveAgentToolDeps): {
             ? []
             : await deps.eventStore.googleAccounts.list(userId)
           ).map(({ id, email, displayName }) => ({ id, email, displayName })),
+          maxWorkspaceTransferBytes: GOOGLE_DRIVE_TRANSFER_MAX_BYTES,
           instructions:
             'Select folderLinkId for subsequent operations. Each folder has its own account and access mode.',
         };
@@ -263,10 +283,17 @@ export function createGoogleDriveAgentTool(deps: GoogleDriveAgentToolDeps): {
         throw new Error('This project has read-only Google Drive access');
       if (googleDriveNeedsApproval(request) && input.approvedByCard !== true)
         throw new Error('This Drive change requires explicit approval');
+      const usesWorkspace =
+        request.action === 'download' ||
+        (request.action === 'upload' && request.sourcePath !== undefined);
+      const worktree = session.worktree;
+      if (usesWorkspace && !worktree) throw new Error('The session has no available workspace');
       const recheck = async () => {
         const callingSession = await deps.eventStore.getSession(input.sessionId);
         if (callingSession?.projectId !== input.projectId)
           throw new Error('The calling session changed projects during this operation');
+        if (usesWorkspace && callingSession.worktree !== worktree)
+          throw new Error('The calling session changed workspaces during this operation');
         const currentAuthority = deps.eventStore.googleAccounts
           ? await resolveGoogleDriveAuthority(
               { googleAccounts: deps.eventStore.googleAccounts },
@@ -345,6 +372,7 @@ export function createGoogleDriveAgentTool(deps: GoogleDriveAgentToolDeps): {
           recursiveFolderTrash: true,
           nativeContentOverwrite: false,
           maxWriteBytes: 10_000_000,
+          maxWorkspaceTransferBytes: GOOGLE_DRIVE_TRANSFER_MAX_BYTES,
         };
       if (request.action === 'list') {
         const folder =
@@ -394,14 +422,21 @@ export function createGoogleDriveAgentTool(deps: GoogleDriveAgentToolDeps): {
           request.mimeType.trim().startsWith('application/vnd.google-apps.')
         )
           throw new Error('Use dedicated Workspace tools for native document contents');
+        let bytes: Buffer | undefined;
+        if (request.action === 'upload') {
+          if (request.sourcePath === undefined) {
+            bytes = Buffer.from(request.content!, request.encoding ?? 'utf8');
+          } else {
+            await recheck();
+            bytes = await readDriveWorkspaceFile(worktree!, request.sourcePath);
+          }
+        }
         return perform(() =>
           drive.create(token, {
             name: request.name.trim(),
             mimeType: request.action === 'create_folder' ? FOLDER_MIME : request.mimeType.trim(),
             parentId: folder.id,
-            ...(request.action === 'upload'
-              ? { bytes: Buffer.from(request.content, request.encoding ?? 'utf8') }
-              : {}),
+            ...(bytes === undefined ? {} : { bytes }),
           }),
         );
       }
@@ -497,6 +532,54 @@ export function createGoogleDriveAgentTool(deps: GoogleDriveAgentToolDeps): {
           revisionId: null,
         });
         return { file, kind, selected: true };
+      }
+      if (request.action === 'download') {
+        if (!worktree) throw new Error('The session has no available workspace');
+        const checkWorkspaceWrite = async () => {
+          const userId = await turnUser(input);
+          if (
+            !(await deps.mayWriteWorkspace?.({
+              projectId: input.projectId,
+              worktree,
+              ...(userId === undefined ? {} : { userId }),
+            }))
+          )
+            throw new Error('Changing code files needs permission to work with code');
+        };
+        await checkWorkspaceWrite();
+        const snapshot = await resolveProjectDriveFile({
+          drive,
+          token,
+          rootId,
+          fileId: request.fileId,
+        });
+        if (snapshot.mimeType.startsWith('application/vnd.google-apps.'))
+          throw new Error('Workspace downloads require a regular Google Drive file');
+        if (snapshot.size !== undefined) checkDriveTransferSize(Number(snapshot.size));
+        await recheck();
+        const bytes = await drive.download(token, snapshot.id, {
+          ...(snapshot.version ? { expectedVersion: snapshot.version } : {}),
+          maxDownloadBytes: GOOGLE_DRIVE_TRANSFER_MAX_BYTES,
+        });
+        if (snapshot.size !== undefined && bytes.byteLength !== Number(snapshot.size))
+          throw new Error('Google Drive returned an incomplete file');
+        const path = await saveDriveWorkspaceFile(
+          worktree,
+          request.destinationPath,
+          bytes,
+          async () => {
+            await recheck();
+            await checkWorkspaceWrite();
+            const current = await drive.get(token, snapshot.id);
+            if (!(await isWithinFolder(drive, token, current, rootId)))
+              throw new Error('Google Drive file is outside the linked project folder');
+            if (current.version !== snapshot.version)
+              throw new Error('The Drive file changed; read it again before retrying');
+            await recheck();
+            await assertProjectTransportAuthority();
+          },
+        );
+        return { file: snapshot, path, size: bytes.byteLength };
       }
       const file = await resolveProjectDriveFile({
         drive,

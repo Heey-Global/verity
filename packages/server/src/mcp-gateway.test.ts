@@ -1376,3 +1376,40 @@ it('advertises and approves account-only Drive URL reads without linked folders'
     }),
   );
 });
+
+it('advertises and dispatches Drive workspace upload and download tools', async () => {
+  const { gateway, invokeTool } = harness({
+    capabilityVersion: 2,
+    servedTools: ['verity_google_drive'],
+  });
+  const listed = await gateway.handle({
+    projectId: 'p1',
+    token: 'session-token',
+    body: { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+  });
+  expect((listed.body as { result: { tools: { name: string }[] } }).result.tools).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ name: 'verity_drive_upload' }),
+      expect.objectContaining({ name: 'verity_drive_download' }),
+    ]),
+  );
+  for (const [action, args] of [
+    [
+      'upload',
+      { sourcePath: 'deck.pptx', name: 'deck.pptx', mimeType: 'application/octet-stream' },
+    ],
+    ['download', { fileId: 'deck', destinationPath: 'copy.pptx' }],
+  ] as const) {
+    await gateway.handle({
+      projectId: 'p1',
+      token: 'session-token',
+      body: call(args, `verity_drive_${action}`),
+    });
+    expect(invokeTool).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toolName: 'verity_google_drive',
+        request: { action, ...args },
+      }),
+    );
+  }
+});
