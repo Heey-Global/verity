@@ -54,7 +54,7 @@ import { BACKGROUND_HOLD_MAX_MS, BACKGROUND_HOLD_TASK_ID } from './background-wo
 import { brokeredGrantChannel, type Backend, type BrokeredGrantChannel } from './backend.js';
 import { isCodexModel } from './codex-model.js';
 import { cleanupTurnImageAttachments, materializeFileAttachments } from './file-attachments.js';
-import { buildHandoffPromptWithStoredResults } from './handoff.js';
+import { createHandoffPromptResolver } from './conductor-handoff.js';
 import {
   runWithBackendResumeRecovery,
   type BackendTurnAttempt,
@@ -1137,44 +1137,6 @@ export class Conductor {
   }
 
   /**
-   * Prepend a serialized transcript of the history the target backend HASN'T SEEN to
-   * `prompt`, so it continues with context across a backend boundary (see
-   * {@link buildHandoffPromptWithStoredResults}). `sinceSeq` is the active backend's recorded context
-   * cursor (`session_backend_state.context_seq`): the events it already carries in
-   * its native thread are excluded. `sinceSeq = 0` (a cold backend, no thread)
-   * serializes the full history. The current turn's prompt was just persisted as the
-   * trailing `prompt` event, so it's always dropped from the history. Returns `prompt`
-   * unchanged when the gap holds no prior conversation (a genuinely fresh session, or
-   * a same-backend resume whose thread is already current).
-   */
-  private async withHandoffContext(
-    sessionId: string,
-    prompt: string,
-    sinceSeq = 0,
-  ): Promise<string> {
-    const events =
-      sinceSeq > 0
-        ? (await this.deps.store.getEventsAfter(sessionId, sinceSeq)).map((e) => e.event)
-        : await this.deps.store.getEvents(sessionId);
-    let lastPrompt = -1;
-    for (let i = events.length - 1; i >= 0; i--) {
-      if (events[i]?.t === 'prompt') {
-        lastPrompt = i;
-        break;
-      }
-    }
-    const priorEvents = lastPrompt >= 0 ? events.slice(0, lastPrompt) : events;
-    return buildHandoffPromptWithStoredResults(
-      priorEvents,
-      prompt,
-      (id, maxBytes) => this.deps.store.getAttachment(id, maxBytes),
-      {
-        workspaceChanged: (await this.deps.store.getSessionMoveNotice(sessionId)) !== undefined,
-      },
-    );
-  }
-
-  /**
    * True only when this session was SPAWNED on Claude — determined by the FIRST
    * `session` event (the origin backend), NOT the current `session.model` (which the
    * operator may have just switched). Used to decide whether Claude may implicitly
@@ -1573,32 +1535,12 @@ export class Conductor {
       ? undefined
       : (backendState?.backendSessionId ??
         (canResumeCanonicalClaudeSession ? sessionId : undefined));
-    // Two handoff needs, both served by prepending a serialized transcript of the
-    // history the target backend hasn't seen (see {@link withHandoffContext}):
-    //   • COLD start (`resumeId === undefined`, e.g. a first Claude→Codex switch):
-    //     the backend has no native thread → serialize the FULL prior history.
-    //   • STALE resume (`resumeId` set but the backend's `context_seq` lags): a
-    //     switch to another backend AND BACK. The native thread still holds context
-    //     up to `context_seq`, but every turn run on the OTHER backend since is
-    //     missing from it — serialize just that GAP. Without this, switching back to
-    //     a backend silently drops everything learned while away (the model-switch
-    //     context-loss bug). When the thread IS current the gap is empty and
-    //     `buildHandoffPrompt` returns the prompt unchanged (the hot path).
-    // A native resume with NO recorded cursor (`backendState === undefined`, the
-    // claude→own-id fallback) resumes the canonical session transcript, which already
-    // holds the full history — send the prompt plain, no handoff. Each variant is
-    // computed lazily once and reused across a codex resume-retry.
-    let coldPrompt: string | undefined;
-    let gapPrompt: string | undefined;
-    const promptFor = async (resumeId: string | undefined): Promise<string> => {
-      if (resumeId === undefined) {
-        coldPrompt ??= await this.withHandoffContext(sessionId, prompt);
-        return coldPrompt;
-      }
-      if (backendState === undefined) return prompt;
-      gapPrompt ??= await this.withHandoffContext(sessionId, prompt, backendState.contextSeq);
-      return gapPrompt;
-    };
+    const promptFor = createHandoffPromptResolver(
+      this.deps.store,
+      sessionId,
+      prompt,
+      backendState?.contextSeq,
+    );
     return runWithBackendResumeRecovery({
       sessionId,
       backendKind,
