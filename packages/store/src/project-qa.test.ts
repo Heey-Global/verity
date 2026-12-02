@@ -120,6 +120,18 @@ describe('QA issues', () => {
     expect((await qa().issues('a')).map((i) => i.key)).toEqual(['pr:1']);
   });
 
+  it('never lets a long history push an open issue out of the list', async () => {
+    await repairs().observe('a', 'pr:1', 'sha1', '{}');
+    await sql`update qa_issues set updated_at = now() - interval '1 day'`.execute(ctx.db);
+    // More recently resolved issues than the list holds, all newer than the open one.
+    await sql`insert into qa_issues (id, project_id, key, state, updated_at)
+      select 'old-' || n, 'a', 'pr:' || (1000 + n), 'resolved', now() - make_interval(mins => n)
+      from generate_series(1, 210) n`.execute(ctx.db);
+    const issues = await qa().issues('a');
+    expect(issues).toHaveLength(200);
+    expect(issues[0]?.key).toBe('pr:1');
+  });
+
   it('never groups over a user decision or into two running repairs', async () => {
     await repairs().configure('a', 'admin', 'automatic');
     const one = await repairs().observe('a', 'pr:1', 'sha1', '{}');

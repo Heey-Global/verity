@@ -102,7 +102,7 @@ export function qaHistoryView(issue: QAIssue, now = Date.now()): QAHistoryView {
     const by =
       issue.roundsUsed > 0
         ? issue.originSessionId
-          ? `its session, ${tries}`
+          ? `by its session, ${tries}`
           : `QA repair, ${tries}`
         : issue.originSessionId
           ? 'by its session'
