@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.98.2](https://github.com/Heey-Global/verity/compare/mobile-v1.98.1...mobile-v1.98.2) (2026-12-02)
+
+
+### Features
+
+* **qa:** name where CI time is lost, with a task for each ([#3187](https://github.com/Heey-Global/verity/issues/3187)) ([d0ba572](https://github.com/Heey-Global/verity/commit/d0ba5727604c86434b5f902ce92bcddf64833f43))
+
 ## [1.98.1](https://github.com/Heey-Global/verity/compare/mobile-v1.98.0...mobile-v1.98.1) (2026-12-02)
 
 
