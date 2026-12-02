@@ -123,9 +123,9 @@ describe('QA issues', () => {
   it('never lets a long history push an open issue out of the list', async () => {
     await repairs().observe('a', 'pr:1', 'sha1', '{}');
     await sql`update qa_issues set updated_at = now() - interval '1 day'`.execute(ctx.db);
-    // More recently resolved issues than the list holds, all newer than the open one.
+    // More recently settled issues than the list holds, all newer than the open one.
     await sql`insert into qa_issues (id, project_id, key, state, updated_at)
-      select 'old-' || n, 'a', 'pr:' || (1000 + n), 'resolved', now() - make_interval(mins => n)
+      select 'old-' || n, 'a', 'pr:' || (1000 + n), case when n % 2 = 0 then 'resolved' else 'taken_over' end, now() - make_interval(mins => n)
       from generate_series(1, 210) n`.execute(ctx.db);
     const issues = await qa().issues('a');
     expect(issues).toHaveLength(200);
