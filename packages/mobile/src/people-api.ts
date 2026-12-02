@@ -28,6 +28,11 @@ export const projectViewerSchema = z.object({
   canExecute: z.boolean().optional(),
   canCode: z.boolean().optional(),
   canManage: z.boolean(),
+  /** Whether the person administers the instance. Absent from older servers. */
+  isAdministrator: z.boolean().optional(),
+  /** Whether the person may delete the project: its creator or an
+   *  administrator. Absent from older servers. */
+  canDelete: z.boolean().optional(),
 });
 
 /** A project's team (ADR 0023 §1): members and open invitations. */
@@ -129,6 +134,23 @@ export type TeamJoined = z.infer<typeof teamJoinedSchema>;
 /** The client's own request, which these calls go through. */
 type Request = (path: string, init: TransportRequestInit) => Promise<Response>;
 
+/** The signed-in person (`GET /me/profile`). */
+const myProfileSchema = z.object({
+  userId: z.string(),
+  role: z.string(),
+  displayName: z.string().nullable(),
+});
+export type MyProfile = z.infer<typeof myProfileSchema>;
+
+/** The signed-in person's own GitHub account (ADR 0023 §3). */
+const myGitHubSchema = z.object({
+  /** Whether the administrator gave Verity the App's OAuth client. */
+  configured: z.boolean(),
+  connected: z.boolean(),
+  login: z.string().nullable(),
+});
+export type MyGitHub = z.infer<typeof myGitHubSchema>;
+
 /** The team and personal connection calls, bound to the client's `request`. */
 export function peopleClient(request: Request) {
   return {
@@ -212,6 +234,41 @@ export function peopleClient(request: Request) {
         `/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(userId)}`,
         { method: 'DELETE' },
       );
+    },
+
+    /** The signed-in person and their role on the instance. */
+    myProfile: async (): Promise<MyProfile> => {
+      const res = await request('/me/profile', { method: 'GET' });
+      return myProfileSchema.parse(await res.json());
+    },
+
+    /** The signed-in person's own GitHub account. */
+    myGitHub: async (): Promise<MyGitHub> => {
+      const res = await request('/me/github', { method: 'GET' });
+      return myGitHubSchema.parse(await res.json());
+    },
+
+    /** Starts GitHub's sign-in for the signed-in person; open the returned URL. */
+    authorizeMyGitHub: async (): Promise<{ authorizeUrl: string }> => {
+      const res = await request('/me/github/authorize', { method: 'POST' });
+      return z.object({ authorizeUrl: z.string().url() }).parse(await res.json());
+    },
+
+    /** Hands GitHub's `code` and `state` back to the server after the sign-in. */
+    completeMyGitHub: async (input: {
+      code: string;
+      state: string;
+    }): Promise<{ login: string }> => {
+      const res = await request('/me/github/authorize/complete', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      return z.object({ login: z.string() }).parse(await res.json());
+    },
+
+    disconnectMyGitHub: async (): Promise<void> => {
+      await request('/me/github', { method: 'DELETE' });
     },
 
     /** The signed-in person's own provider accounts; never any credential. */

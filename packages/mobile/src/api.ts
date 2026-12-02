@@ -643,12 +643,12 @@ export const projectRecordSchema = z.object({
   // metadata writers do not bump it, so dropped-request recovery can prove a
   // recreate completed even when it missed the transitional state entirely.
   stateChangedAt: z.string().datetime().optional(),
-  // Latest published GitHub release for the overview version badge. All optional
-  // + nullable: any of them is null when GitHub isn't configured / the repo has
-  // no releases / the lookup hasn't resolved yet, and `optional` tolerates a
-  // producer that predates these fields. Today only `latestReleaseTag` is
-  // rendered; the rest are carried for a follow-up detail view / link-out.
+  // Latest GitHub release for the overview version badge. All optional + nullable:
+  // null when GitHub isn't configured, the repo has no releases or the lookup is
+  // pending; `optional` tolerates older producers. Only `latestReleaseTag` is
+  // rendered; the rest are carried for a later detail view or link-out.
   qaSummary: projectQASummarySchema.optional(),
+  viewerCanCode: z.literal(false).optional(), // the person lacks Code here (ADR 0023 §1)
   vulnerabilitySummary: z
     .object({
       maintenance: z.number().optional(),

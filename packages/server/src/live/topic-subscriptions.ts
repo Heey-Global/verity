@@ -1,5 +1,6 @@
 import {
   LIVE_MAX_TOPIC_SUBSCRIPTIONS,
+  type DomainEvent,
   type DomainTopic,
   type LiveServerFrame,
   type TopicEndedReason,
@@ -11,6 +12,10 @@ const DRAIN_CHECK_MS = 250;
 /** Records one topic may hold waiting for its filter. Beyond it the client
  * reads its snapshot instead: a filter that hangs must not grow server memory. */
 const MAX_PENDING_RECORDS = 256;
+
+/** A filter's answer: send the record, withhold it, or send this connection
+ *  its own version of the event (a field it may not read left out). */
+export type TopicVerdict = boolean | { event: DomainEvent };
 
 interface Subscription {
   cancelled: boolean;
@@ -39,7 +44,7 @@ export interface TopicSubscriptionsOptions {
   /** Whether this connection receives a record of a topic it holds: a
    * collection topic carries entities each subscriber may or may not read.
    * May answer asynchronously; records stay in order either way. */
-  filter?: ((record: DomainRecord) => boolean | Promise<boolean>) | undefined;
+  filter?: ((record: DomainRecord) => TopicVerdict | Promise<TopicVerdict>) | undefined;
   logger?: { warn(obj: object, msg: string): void } | undefined;
 }
 
@@ -109,7 +114,7 @@ export class TopicSubscriptions {
       this.send(sub, record);
       return;
     }
-    const decide = (): boolean | Promise<boolean> => {
+    const decide = (): TopicVerdict | Promise<TopicVerdict> => {
       try {
         return filter(record);
       } catch (error) {
@@ -119,8 +124,8 @@ export class TopicSubscriptions {
     };
     if (sub.pending === 0) {
       const verdict = decide();
-      if (typeof verdict === 'boolean') {
-        if (verdict) this.send(sub, record);
+      if (!(verdict instanceof Promise)) {
+        this.sendAllowed(sub, record, verdict);
         return;
       }
       this.enqueue(sub, record, () => verdict);
@@ -133,7 +138,7 @@ export class TopicSubscriptions {
   private enqueue(
     sub: Subscription,
     record: DomainRecord,
-    decide: () => boolean | Promise<boolean>,
+    decide: () => TopicVerdict | Promise<TopicVerdict>,
   ): void {
     if (sub.pending >= MAX_PENDING_RECORDS) {
       // At once, not only once drained: a filter that hangs for good would
@@ -148,7 +153,7 @@ export class TopicSubscriptions {
     sub.pending += 1;
     sub.queue = (sub.queue ?? Promise.resolve())
       .then(async () => {
-        let allowed = false;
+        let allowed: TopicVerdict = false;
         try {
           allowed = await decide();
         } catch (error) {
@@ -157,7 +162,7 @@ export class TopicSubscriptions {
         // A failing send must not reject the queue: every later record of
         // the topic waits on it.
         try {
-          if (allowed) this.send(sub, record);
+          this.sendAllowed(sub, record, allowed);
         } catch (error) {
           this.opts.logger?.warn(
             { err: error, topic: record.topic },
@@ -177,6 +182,11 @@ export class TopicSubscriptions {
           }
         }
       });
+  }
+
+  private sendAllowed(sub: Subscription, record: DomainRecord, verdict: TopicVerdict): void {
+    if (verdict === false) return;
+    this.send(sub, verdict === true ? record : { ...record, event: verdict.event });
   }
 
   /** Withheld, not sent: a record the connection may not read stays unsent.

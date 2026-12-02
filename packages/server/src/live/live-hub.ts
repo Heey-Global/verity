@@ -19,7 +19,7 @@ import {
 } from '@verity/events';
 import type { SequencedEvent } from '@verity/store';
 import type { DomainEventBus } from './domain-events.js';
-import { TopicSubscriptions } from './topic-subscriptions.js';
+import { TopicSubscriptions, type TopicVerdict } from './topic-subscriptions.js';
 
 /** Session changes that no event records (a turn starting or stopping, an
  * automatic name), from the conductor to the live hub. The two are built in
@@ -88,6 +88,8 @@ export interface LiveHubDeps {
     overviewScope(userId: string | undefined): Promise<LiveOverviewScope>;
     /** False once the user is disabled or removed; the connection closes. */
     isActiveUser?(userId: string): Promise<boolean>;
+    /** Whether the user may work with the project's code (ADR 0023 §1). */
+    holdsCode?(userId: string, projectId: string | null): Promise<boolean>;
   };
   logger?: { warn(obj: object, msg: string): void } | undefined;
   replayPageSize?: number;
@@ -223,6 +225,34 @@ class LiveConnection {
   }
 
   /**
+   * A session row as this person may see it: vulnerable packages are the
+   * code's business (ADR 0023 §1), so a member without Code is not told a
+   * session found new ones, as `GET /sessions` leaves the signal out for them.
+   */
+  private summaryAsSeen(
+    event: Extract<DomainEvent, { t: 'session.summary' }>,
+  ): TopicVerdict | Promise<TopicVerdict> {
+    const { userId } = this.identity;
+    const { access } = this.hub.deps;
+    const attention = event.patch.attention;
+    if (userId === undefined || access.holdsCode === undefined || !Array.isArray(attention))
+      return true;
+    const isFinding = (signal: unknown) =>
+      (signal as { code?: unknown } | null)?.code === 'vulnerability_new';
+    if (!attention.some(isFinding)) return true;
+    return (async () => {
+      const session = await this.hub.deps.store.getSession(event.sessionId);
+      if ((await access.holdsCode?.(userId, session?.projectId ?? null)) !== false) return true;
+      const left = attention.filter((signal) => !isFinding(signal));
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars -- destructure-omit
+      const { attention: omitted, ...patch } = event.patch;
+      return {
+        event: { ...event, patch: left.length > 0 ? { ...patch, attention: left } : patch },
+      };
+    })();
+  }
+
+  /**
    * Whether this connection receives a record. A project topic was authorized
    * as a whole; the project collection carries every project, and each
    * subscriber receives only those its overview would list. A project leaving
@@ -233,8 +263,9 @@ class LiveConnection {
     topic: DomainTopic;
     cursor: number;
     event: DomainEvent;
-  }): boolean | Promise<boolean> {
-    if (record.topic !== PROJECTS_COLLECTION_TOPIC) return true;
+  }): TopicVerdict | Promise<TopicVerdict> {
+    if (record.topic !== PROJECTS_COLLECTION_TOPIC)
+      return record.event.t === 'session.summary' ? this.summaryAsSeen(record.event) : true;
     const { event } = record;
     if (event.t !== 'project.listed' && event.t !== 'project.unlisted') return false;
     const { userId } = this.identity;

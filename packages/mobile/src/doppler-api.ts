@@ -39,7 +39,8 @@ export type DopplerConnectionUsage = z.infer<typeof dopplerConnectionUsageSchema
 export const projectDopplerBindingSchema = z.object({
   id: z.string(),
   connectionId: z.string(),
-  connectionLabel: z.string(),
+  /** The administrator's name for the connection; absent for members. */
+  connectionLabel: z.string().optional(),
   dopplerProject: z.string(),
   dopplerConfig: z.string(),
   isDefault: z.boolean(),

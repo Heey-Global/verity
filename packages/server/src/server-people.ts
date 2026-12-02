@@ -318,6 +318,8 @@ export function installPeople(
     store: deps.eventStore,
     listNames: (input) => listDopplerProjectSecretNames(input),
     isSealed: () => deps.secretCipher?.isSealed() === true,
+    isAdministrator: async (userId) =>
+      userId == null || (await deps.eventStore.isActiveAdministrator(userId)),
   });
   registerGitHubUserRoutes(app, {
     authorization:

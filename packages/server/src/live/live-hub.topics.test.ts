@@ -89,6 +89,8 @@ function world({ topics = true, now }: { topics?: boolean; now?: () => number } 
               // root administers the server and reads no project.
               unassigned: userId === 'root',
             },
+      // bob may work with code; alice only reads.
+      holdsCode: async (userId) => userId === 'bob',
     },
     domainEvents,
     ...(now === undefined ? {} : { now }),
@@ -180,6 +182,39 @@ describe('LiveHub domain-event topics', () => {
         ['server:other', 'forbidden'],
       ]),
     );
+    w.hub.close();
+  });
+
+  // Findings are the code's business (ADR 0023 §1). The row is published once
+  // for every viewer, so without this a reader would hear of new vulnerable
+  // packages over the live channel that `GET /sessions` leaves out for them.
+  it('tells only Code holders that a session found new vulnerable packages', async () => {
+    const w = world();
+    const alice = w.connect('alice');
+    const bob = w.connect('bob');
+    for (const socket of [alice, bob])
+      await socket.client({ k: 'topics.sub', topics: [{ topic: 'session:s1' }] });
+    const finding = { code: 'vulnerability_new', message: '2 new vulnerable packages' };
+    const other = { code: 'sandbox_disconnected', message: 'Sandbox disconnected' };
+    const summary = (attention: object[]): DomainEvent => ({
+      t: 'session.summary',
+      sessionId: 's1',
+      rev: 1,
+      patch: { name: 'Fix', attention },
+    });
+    w.bus!.publish('session:s1', summary([finding, other]));
+    w.bus!.publish('session:s1', summary([finding]));
+    const patches = (socket: FakeSocket) =>
+      vi.waitFor(() => {
+        const sent = socket.of('domain').map(({ event }) => (event as { patch: object }).patch);
+        expect(sent).toHaveLength(2);
+        return sent;
+      });
+    expect(await patches(bob)).toEqual([
+      { name: 'Fix', attention: [finding, other] },
+      { name: 'Fix', attention: [finding] },
+    ]);
+    expect(await patches(alice)).toEqual([{ name: 'Fix', attention: [other] }, { name: 'Fix' }]);
     w.hub.close();
   });
 

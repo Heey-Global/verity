@@ -268,6 +268,10 @@ export function installSessionReads(
       (await deps.eventStore.getSession(id))
         ? sessionGoogleStatus(deps.eventStore, id, viewer)
         : undefined,
+    mayExecuteInProject: async (viewer, projectId) =>
+      deps.authRegistry?.isEnabled() !== true ||
+      (await deps.eventStore.isActiveAdministrator(viewer)) ||
+      deps.eventStore.hasProjectPermission(viewer, projectId, 'execute'),
     listModels: async (projectId, viewer) => {
       const available = await availableModels({ viewer });
       if (projectId === undefined) return available;

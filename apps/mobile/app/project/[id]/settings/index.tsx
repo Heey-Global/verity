@@ -32,6 +32,8 @@ import { createVerityClient } from '../../../../lib/client';
 import { designLevelLabel } from '../../../../lib/designLevels';
 import { useDeleteProject } from '../../../../lib/projectDelete';
 import { useNewDesignChoice } from '../../../../lib/homePreferences';
+import { projectAccess } from '../../../../lib/projectAccess';
+import { MyGitHubRow } from '../../../../components/settings/MyGitHub';
 import { useProjectConnections } from '../../../../lib/useProjectConnections';
 import { projectIdParam, useProjectDetail } from '../../../../lib/useProjectDetail';
 import { Button, useTextPrompt } from '../../../../components/ui';
@@ -119,6 +121,8 @@ function ProjectSettingsIndexView({
   }
 
   const { project } = detail;
+  // Only what this person may use; the routes check again (ADR 0023 §1).
+  const access = projectAccess(detail.viewer);
   const defaultModel = detail.settings?.defaultModel ?? null;
   const badge = projectBadge(project);
   const sandboxIntent: StatusPillIntent = badge.pulsing
@@ -220,7 +224,7 @@ function ProjectSettingsIndexView({
       </SettingsGroup>
       <SettingsGroup title="Connectors">
         <SettingsListPanel>
-          {project.kind === 'local' && (available.github || available.forgejo) ? (
+          {access.manage && project.kind === 'local' && (available.github || available.forgejo) ? (
             <SettingsNavRow
               icon="link"
               title="Connect repository"
@@ -235,7 +239,7 @@ function ProjectSettingsIndexView({
               onPress={() => to('/project/[id]/settings/repository')}
             />
           ) : null}
-          {project.kind === 'github' || project.kind === 'forgejo' ? (
+          {access.manage && (project.kind === 'github' || project.kind === 'forgejo') ? (
             <SettingsNavRow
               icon={{
                 element: <CodeHostIcon provider={project.kind} color={theme.colors.action} />,
@@ -251,7 +255,10 @@ function ProjectSettingsIndexView({
               onPress={() => to('/project/[id]/settings/repository')}
             />
           ) : null}
-          {available.doppler ? (
+          {!access.administrator && access.code && project.kind === 'github' ? (
+            <MyGitHubRow client={client} />
+          ) : null}
+          {available.doppler && access.code ? (
             <SettingsNavRow
               icon="key"
               title="Doppler"
@@ -345,7 +352,7 @@ function ProjectSettingsIndexView({
         </SettingsListPanel>
       </SettingsGroup>
 
-      {project.kind === 'github' || project.kind === 'forgejo' ? (
+      {access.code && (project.kind === 'github' || project.kind === 'forgejo') ? (
         <SettingsGroup title="Security">
           <SettingsListPanel>
             <SettingsNavRow
@@ -362,27 +369,36 @@ function ProjectSettingsIndexView({
           </SettingsListPanel>
         </SettingsGroup>
       ) : null}
-      <SettingsGroup title="Sandbox">
-        <SettingsListPanel>
-          <SettingsNavRow
-            icon="server"
-            title="Sandbox"
-            subtitle="Isolated container, updates, rebuild"
-            status={{ intent: sandboxIntent, label: badge.label }}
-            onPress={() => to('/project/[id]/settings/sandbox')}
-          />
-        </SettingsListPanel>
-      </SettingsGroup>
+      {access.administrator ? (
+        <SettingsGroup title="Sandbox">
+          <SettingsListPanel>
+            <SettingsNavRow
+              icon="server"
+              title="Sandbox"
+              subtitle="Isolated container, updates, rebuild"
+              status={{ intent: sandboxIntent, label: badge.label }}
+              onPress={() => to('/project/[id]/settings/sandbox')}
+            />
+          </SettingsListPanel>
+        </SettingsGroup>
+      ) : null}
 
       <SettingsGroup title="Defaults">
         <SettingsListPanel>
-          <SettingsNavRow
-            icon="cpu"
-            title="Agents"
-            subtitle={allowedAgentsSummary(detail.settings?.allowedAgents)}
-            value={defaultModel !== null ? modelDisplayName(defaultModel) : 'Automatic'}
-            onPress={() => to('/project/[id]/settings/model')}
-          />
+          {/* The model list answers 403 to someone who may not start sessions. */}
+          {access.execute ? (
+            <SettingsNavRow
+              icon="cpu"
+              title="Agents"
+              subtitle={
+                access.administrator
+                  ? allowedAgentsSummary(detail.settings?.allowedAgents)
+                  : 'Your default model'
+              }
+              value={defaultModel !== null ? modelDisplayName(defaultModel) : 'Automatic'}
+              onPress={() => to('/project/[id]/settings/model')}
+            />
+          ) : null}
           <SettingsNavRow
             icon="layout"
             title="Design"
@@ -393,20 +409,22 @@ function ProjectSettingsIndexView({
         </SettingsListPanel>
       </SettingsGroup>
 
-      <View style={styles.settingsGroup}>
-        <View style={styles.selfStart}>
-          <Button
-            label="Delete project"
-            variant="destructive"
-            loading={deleting}
-            onPress={() => remove(project)}
-          />
+      {access.remove ? (
+        <View style={styles.settingsGroup}>
+          <View style={styles.selfStart}>
+            <Button
+              label="Delete project"
+              variant="destructive"
+              loading={deleting}
+              onPress={() => remove(project)}
+            />
+          </View>
+          <Text style={styles.footnote}>
+            Removes the project from Verity, stops its secure workspace, and deletes the local clone
+            and the project's sessions.
+          </Text>
         </View>
-        <Text style={styles.footnote}>
-          Removes the project from Verity, stops its secure workspace, and deletes the local clone
-          and the project's sessions.
-        </Text>
-      </View>
+      ) : null}
       {textPrompt.dialog}
     </SettingsScaffold>
   );

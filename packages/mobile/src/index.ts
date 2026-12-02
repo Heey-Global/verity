@@ -956,6 +956,8 @@ export {
   type ProjectInvitation as TeamInvitation,
   type ProjectMember,
   type ProjectTeam,
+  type MyGitHub,
+  type MyProfile,
 } from './api.js';
 export {
   CONNECTION_RETRY_DELAYS,

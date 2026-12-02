@@ -122,6 +122,26 @@ leave the changes in the session for a member with Code. Allowing a secret or
 network permission prompt likewise requires Code; denying one stays with
 execute.
 
+**What each part of a project needs.** Routes enforce these rights, and the
+app leaves out what a person may not use instead of offering an action that
+ends in "forbidden":
+
+| Area                                                        | Needs                        |
+| ----------------------------------------------------------- | ---------------------------- |
+| Project list, sessions, context, own default model          | Read; turns need execute     |
+| Model list for a project (`GET /models?projectId=`)         | Execute                      |
+| Doppler bindings, the person's own GitHub account           | Code                         |
+| Vulnerability findings, ignore list, session finding signal | Code; ignore/restore manage  |
+| Repository list and changes, team, Assistant, QA            | Manage                       |
+| Deleting the project                                        | Creator or administrator     |
+| Verity Control, sandbox, allowed agents, design, new project | Administrator               |
+
+A member sees which Doppler config a project reads, never the label of the
+administrator's connection behind it, and connects a token of their own. The
+project detail reports `isAdministrator` and `canDelete` beside the project
+rights, and the project list marks projects where the person lacks Code with
+`viewerCanCode: false`.
+
 **Network share folders are set per person.** A network share folder granted
 to a project has one level for its owners (creator, managers and instance
 administrators) and one for each other member with execute: no access, read

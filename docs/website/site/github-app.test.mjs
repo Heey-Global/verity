@@ -101,7 +101,7 @@ test('the claimed callback is bound to the signed Verity app at image build time
   assert.deepEqual([...association.applinks.details[0].appIDs].sort(), appIds);
   assert.deepEqual(
     association.applinks.details[0].components.map((component) => component['/']),
-    ['/github/app/callback', '/mcp/oauth/callback'],
+    ['/github/app/callback', '/github/user/callback', '/mcp/oauth/callback'],
   );
   // ASWebAuthenticationSession refuses an HTTPS callback before showing its
   // sheet unless the app is also authorized under `webcredentials`.

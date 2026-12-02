@@ -52,7 +52,9 @@ async function server(
         isActiveLocalUser: async () => true,
         isActiveAdministrator: async (id) => id === 'admin',
         hasProjectPermission: async (userId, _projectId, permission) =>
-          userId === 'manager' || (userId === 'reader' && permission === 'read'),
+          userId === 'manager' ||
+          (userId === 'reader' && permission === 'read') ||
+          (userId === 'coder' && permission !== 'manage'),
         getSession: async () => undefined,
       },
       request.localUserId!,
@@ -83,7 +85,11 @@ async function server(
       token in readable ? { ok: true } : { ok: false, error: 'Doppler rejected the token' },
     dopplerWorkplace: async (token) => ({ slug: `wp-${token.slice(6)}`, name: null }),
   });
-  installDopplerBindings(app, { store, listNames });
+  installDopplerBindings(app, {
+    store,
+    listNames,
+    isAdministrator: async (id) => id === 'admin',
+  });
   return app;
 }
 
@@ -525,7 +531,7 @@ describe('project Doppler bindings (ADR 0031)', () => {
 
   // Members see what their project reads from; changing it reads Doppler with the
   // administrator's token, so it stays theirs.
-  it('lets members read the bindings and only administrators change them', async () => {
+  it('lets members with Code read the bindings and only administrators change them', async () => {
     const app = await server();
     const platform = await addConnection(app, 'Platform', 'dp.sa.platform');
     const added = await call(app, 'admin', 'POST', '/projects/p1/doppler/bindings', {
@@ -533,9 +539,21 @@ describe('project Doppler bindings (ADR 0031)', () => {
       dopplerProject: 'portal',
       dopplerConfig: 'prd',
     });
+    // Secrets serve the code; a member who cannot work with it has no use for them.
     expect((await call(app, 'reader', 'GET', '/projects/p1/doppler/bindings')).statusCode).toBe(
-      200,
+      403,
     );
+    // The connection is the administrator's own Doppler access: a member learns
+    // which config the project reads, never whose connection serves it.
+    const seen = await call(app, 'coder', 'GET', '/projects/p1/doppler/bindings');
+    expect(seen.statusCode).toBe(200);
+    expect(seen.json().bindings).toEqual([
+      expect.objectContaining({ reference: 'portal/prd', isDefault: true }),
+    ]);
+    expect(seen.json().bindings[0]).not.toHaveProperty('connectionLabel');
+    expect(
+      (await call(app, 'admin', 'GET', '/projects/p1/doppler/bindings')).json().bindings[0],
+    ).toMatchObject({ connectionLabel: 'Platform' });
     expect(
       (
         await call(app, 'manager', 'POST', '/projects/p1/doppler/bindings', {

@@ -61,6 +61,37 @@ const login = {
   message: null,
 };
 
+describe('personal account calls', () => {
+  it('reads the signed-in profile and manages its GitHub connection', async () => {
+    const profile = { userId: 'lena', role: 'member', displayName: 'Lena' };
+    const github = { configured: true, connected: true, login: 'lena' };
+    const authorization = { authorizeUrl: 'https://github.com/login/oauth/authorize' };
+    const callback = { code: 'oauth-code', state: 'oauth-state' };
+    const { client, calls } = clientAnswering(
+      profile,
+      github,
+      authorization,
+      { login: 'lena' },
+      undefined,
+    );
+
+    await expect(client.people.myProfile()).resolves.toEqual(profile);
+    await expect(client.people.myGitHub()).resolves.toEqual(github);
+    await expect(client.people.authorizeMyGitHub()).resolves.toEqual(authorization);
+    await expect(client.people.completeMyGitHub(callback)).resolves.toEqual({ login: 'lena' });
+    await client.people.disconnectMyGitHub();
+
+    expect(calls.map((call) => `${call.init?.method} ${call.url}`)).toEqual([
+      'GET http://host/me/profile',
+      'GET http://host/me/github',
+      'POST http://host/me/github/authorize',
+      'POST http://host/me/github/authorize/complete',
+      'DELETE http://host/me/github',
+    ]);
+    expect(body(calls[3])).toEqual(callback);
+  });
+});
+
 describe('project team calls', () => {
   // The calls `VerityClient` carries from people-api.ts must keep reaching the
   // project's own team routes, escaping every id they put into the path.

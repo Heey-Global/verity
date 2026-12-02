@@ -18,6 +18,7 @@ import { homeVerityEntrySpec } from './home-verity-entry';
 import { fileExplorerSpec } from './file-explorer';
 import { instructionSourcesSpec } from './instruction-sources';
 import { mcpOAuthDetectionSpec } from './mcp-oauth-detection';
+import { memberAccessSpec } from './member-access';
 import { mockupReviewSpec } from './mockup-review';
 import { networkSharesSpec } from './network-shares';
 import { meetingRecoverySpec } from './meeting-recovery';
@@ -53,6 +54,7 @@ export const MOCKUP_SPECS: readonly MockupSpec[] = [
   networkSharesSpec,
   homeAnswersSpec,
   homeVerityEntrySpec,
+  memberAccessSpec,
   mockupReviewSpec,
   meetingRecoverySpec,
   instructionSourcesSpec,

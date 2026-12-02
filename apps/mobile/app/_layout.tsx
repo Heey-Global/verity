@@ -27,6 +27,7 @@ import { KeyCommands } from '../components/KeyCommands';
 import { LiveConnectionLifecycle } from '../components/LiveConnectionLifecycle';
 import { WindowControlsProbe } from '../components/WindowControls';
 import { useServerUpdateNotice } from '../lib/serverUpdateBadge';
+import { useIsAdministrator } from '../lib/useIsAdministrator';
 import {
   serverUpdateBannerFor,
   useServerUpdateBannerDismissal,
@@ -399,6 +400,8 @@ function AppHeader({
   // header — so the screen tells the hook whether to poll at all rather than
   // filtering its answer afterwards.
   const pendingServerUpdate = useServerUpdateNotice(isHome);
+  // Only administrators create projects; a member's tap would only be refused.
+  const administrator = useIsAdministrator(isHome);
   const bannerDismissal = useServerUpdateBannerDismissal(
     pendingServerUpdate?.baseUrl ?? null,
     pendingServerUpdate?.version ?? null,
@@ -431,17 +434,19 @@ function AppHeader({
                   <Icon name="more-horizontal" size={19} color={theme.colors.textMuted} />
                 </Pressable>
               </Link>
-              <Link href="/new-project" accessibilityLabel="New project" asChild>
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.headerIconButton,
-                    pressed ? styles.headerPressed : null,
-                  ]}
-                  accessibilityRole="button"
-                >
-                  <Icon name="folder-plus" size={20} color={theme.colors.signature} />
-                </Pressable>
-              </Link>
+              {administrator === true ? (
+                <Link href="/new-project" accessibilityLabel="New project" asChild>
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.headerIconButton,
+                      pressed ? styles.headerPressed : null,
+                    ]}
+                    accessibilityRole="button"
+                  >
+                    <Icon name="folder-plus" size={20} color={theme.colors.signature} />
+                  </Pressable>
+                </Link>
+              ) : null}
             </>
           ) : null}
           {/* Never on the overview: home is the root of every path through the

@@ -15,6 +15,9 @@ export interface SessionReadRouteDeps {
   /** Every usable model, narrowed to a project's allowed agents when one is named. */
   /** Narrowed to the accounts that serve `viewer`'s own turns. */
   listModels: (projectId: string | undefined, viewer: string) => Promise<unknown>;
+  /** Whether `viewer` may run turns in the project. The route is open to every
+   *  active user; naming a project must not reveal another one's agent rule. */
+  mayExecuteInProject?: (viewer: string, projectId: string) => Promise<boolean>;
   /** The session as `viewer` sees it: read mark and dismissed Home items are theirs. */
   getSession: (sessionId: string, viewer: string) => Promise<unknown>;
   getGoogleStatus?: (sessionId: string, viewer: string | undefined) => Promise<unknown>;
@@ -22,9 +25,16 @@ export interface SessionReadRouteDeps {
 
 /** Registers model discovery and the lightweight session-detail read. */
 export function registerSessionReadRoutes(app: FastifyInstance, deps: SessionReadRouteDeps): void {
-  app.get('/models', async (request): Promise<unknown> => {
+  app.get('/models', async (request, reply): Promise<unknown> => {
     const { projectId } = modelsQuery.parse(request.query);
-    return deps.listModels(projectId, viewerId(request));
+    const viewer = viewerId(request);
+    if (
+      projectId !== undefined &&
+      deps.mayExecuteInProject !== undefined &&
+      !(await deps.mayExecuteInProject(viewer, projectId))
+    )
+      return reply.code(403).send({ error: 'forbidden' });
+    return deps.listModels(projectId, viewer);
   });
 
   if (deps.getGoogleStatus)

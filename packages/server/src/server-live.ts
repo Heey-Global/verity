@@ -14,6 +14,7 @@ import { LiveHub, type LiveOverviewScope } from './live/live-hub.js';
 import { ResourceObserver } from './live/resource-observer.js';
 import { subscribeAgentProcessLogging } from './agent-process-logging.js';
 import { authorizePairedRoute } from './paired-route-policy.js';
+import { holdsCode } from './session-request-addressees.js';
 import type { ServerContext, ServerLifecycle } from './server-context.js';
 import type { ServerDeps } from './server-deps.js';
 import type { TrafficLedger } from './traffic-ledger.js';
@@ -189,6 +190,7 @@ export function createServerLiveHub(
         })) === 'allow',
       overviewScope: (userId) => liveOverviewScope(deps.eventStore, userId),
       isActiveUser: (userId) => deps.eventStore.isActiveLocalUser(userId),
+      holdsCode: (userId, projectId) => holdsCode(deps.eventStore, userId, projectId),
     },
     logger: app.log,
   });

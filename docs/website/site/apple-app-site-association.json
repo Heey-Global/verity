@@ -5,6 +5,7 @@
         "appIDs": ["__APPLE_TEAM_ID__.build.verity.app", "__APPLE_TEAM_ID__.build.verity.app.staging"],
         "components": [
           { "/": "/github/app/callback", "comment": "GitHub App manifest callbacks" },
+          { "/": "/github/user/callback", "comment": "Personal GitHub sign-in callbacks" },
           { "/": "/mcp/oauth/callback", "comment": "Remote MCP OAuth callbacks" }
         ]
       }

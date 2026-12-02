@@ -442,3 +442,32 @@ it('requires Code, not only execute, to add changes to the project code', async 
     ),
   ).toBe('allow');
 });
+
+it('keeps project rules and the repository list with managers', async () => {
+  const store: PairedRoutePolicyStore = {
+    isActiveLocalUser: async () => true,
+    isActiveAdministrator: async () => false,
+    hasProjectPermission: async (userId, _projectId, permission) =>
+      userId === 'manager' || permission !== 'manage',
+    getSession: async () => undefined,
+  };
+  // A member who may run turns would otherwise switch the Assistant on or off
+  // for everyone, and read which repositories the project manages.
+  for (const [method, route] of [
+    ['PUT', '/projects/:id/assistant'],
+    ['GET', '/projects/:id/repositories'],
+  ] as const) {
+    expect(await authorizePairedRoute(store, 'member', method, route, { id: 'p' })).toBe(
+      'forbidden',
+    );
+    expect(await authorizePairedRoute(store, 'manager', method, route, { id: 'p' })).toBe('allow');
+  }
+  // A session still lists its own repositories for anyone who can read it.
+  expect(pairedRoutePolicy('GET', '/sessions/:id/repositories')).toMatchObject({
+    permission: 'read',
+  });
+});
+
+it('lets every active user list models; the handler checks a named project', () => {
+  expect(pairedRoutePolicy('GET', '/models')).toEqual({ kind: 'active_user' });
+});

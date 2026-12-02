@@ -252,13 +252,44 @@ export function installProjects(
       deps.authRegistry?.isEnabled() !== true ||
       (await deps.eventStore.isActiveAdministrator(viewer))
     )
-      return { canExecute: true, canCode: true, canManage: true };
-    const [canExecute, canCode, canManage] = await Promise.all(
-      (['execute', 'code', 'manage'] as const).map((permission) =>
+      return {
+        canExecute: true,
+        canCode: true,
+        canManage: true,
+        isAdministrator: true,
+        canDelete: true,
+      };
+    const [canExecute, canCode, canManage, canRead] = await Promise.all(
+      (['execute', 'code', 'manage', 'read'] as const).map((permission) =>
         deps.eventStore.hasProjectPermission(viewer, projectId, permission),
       ),
     );
-    return { canExecute: canExecute!, canCode: canCode!, canManage: canManage! };
+    // As `DELETE /projects/:id` decides: its creator while still a member.
+    const canDelete = canRead! && (await deps.eventStore.isProjectCreator(viewer, projectId));
+    return {
+      canExecute: canExecute!,
+      canCode: canCode!,
+      canManage: canManage!,
+      isAdministrator: false,
+      canDelete,
+    };
+  };
+  // Vulnerable packages are the code's business (ADR 0023 §1); a member without
+  // Code does not see a project's findings, and the app leaves out what needs
+  // Code. Without accounts, or for an administrator, every project keeps them.
+  const withoutForeignFindings = async (
+    userId: string | null,
+    projects: PublicProjectRecord[],
+  ): Promise<PublicProjectRecord[]> => {
+    if (userId === null || (await deps.eventStore.isActiveAdministrator(userId))) return projects;
+    return Promise.all(
+      projects.map(async (project) => {
+        if (await deps.eventStore.hasProjectPermission(userId, project.id, 'code')) return project;
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars -- destructure-omit
+        const { vulnerabilitySummary, ...rest } = project;
+        return { ...rest, viewerCanCode: false as const };
+      }),
+    );
   };
   // Fold state and dismissed Home items belong to the person asking, never to the
   // project row, so one member folding a group leaves everyone else's open.
@@ -321,8 +352,13 @@ export function installProjects(
     return ensureControlPlaneProject(deps.eventStore);
   };
 
-  const projectsForOverview = async (projects: ProjectRecord[]): Promise<ProjectRecord[]> => {
+  /** Verity Control is the instance's own project: only administrators see it. */
+  const projectsForOverview = async (
+    projects: ProjectRecord[],
+    administrator: boolean,
+  ): Promise<ProjectRecord[]> => {
     const withoutControl = projects.filter((project) => !isControlPlaneProject(project));
+    if (!administrator) return withoutControl;
     if (!(await measureLatencyPhase('project_settings', advancedModeEnabled)))
       return withoutControl;
     return [
@@ -353,15 +389,21 @@ export function installProjects(
                 deps.eventStore.listReadableProjectIds(userId),
               ),
             );
+      const administrator =
+        userId === null || (await deps.eventStore.isActiveAdministrator(userId));
       return measureLatencyPhase('project_overview', async () =>
         projectsAsSeenBy(
           viewer,
-          await publicProjects(
-            await projectsForOverview(
-              projects.filter(
-                (project) =>
-                  appearsInProjectOverview(project) &&
-                  (readableIds === null || readableIds.has(project.id)),
+          await withoutForeignFindings(
+            userId,
+            await publicProjects(
+              await projectsForOverview(
+                projects.filter(
+                  (project) =>
+                    appearsInProjectOverview(project) &&
+                    (readableIds === null || readableIds.has(project.id)),
+                ),
+                administrator,
               ),
             ),
           ),
@@ -373,7 +415,10 @@ export function installProjects(
       deps.invalidateProjectList?.();
       return projectsAsSeenBy(
         viewer,
-        await publicProjects(await projectsForOverview(reordered.filter(appearsInProjectOverview))),
+        // Reordering is an administrator's route.
+        await publicProjects(
+          await projectsForOverview(reordered.filter(appearsInProjectOverview), true),
+        ),
       );
     },
     forgejoEnabled: deps.forgejoEnabled === true,
@@ -416,7 +461,10 @@ export function installProjects(
           ? (await deps.eventStore.repairs.projectQA.summaries([id])).get(id)
           : undefined,
       };
-      const [seen] = await projectsAsSeenBy(viewer, [presented]);
+      const [seen] = await projectsAsSeenBy(
+        viewer,
+        await withoutForeignFindings(localUserId ?? null, [presented]),
+      );
       return {
         project: seen ?? presented,
         settings:

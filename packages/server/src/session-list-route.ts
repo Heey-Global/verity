@@ -195,21 +195,43 @@ export function registerSessionListRoute(
         },
       };
     };
+    // Vulnerable packages are the code's business (ADR 0023 §1): a member
+    // without Code is not told a session found new ones.
+    const codeRights = new Map<string | null, Promise<boolean>>();
+    const visibleAttention = async (
+      projectId: string | null,
+      attention: AttentionSignal[] | undefined,
+    ): Promise<AttentionSignal[] | undefined> => {
+      const rights = deps.requestAddressing?.store;
+      if (attention === undefined || localUserId == null || rights === undefined) return attention;
+      if (!attention.some((signal) => signal.code === 'vulnerability_new')) return attention;
+      let held = codeRights.get(projectId);
+      if (held === undefined) {
+        held = holdsCode(rights, viewer, projectId).catch(() => false);
+        codeRights.set(projectId, held);
+      }
+      if (await held) return attention;
+      const left = attention.filter((signal) => signal.code !== 'vulnerability_new');
+      return left.length > 0 ? left : undefined;
+    };
     const summaries = await Promise.all(
       shared.map(
         async ({
           planningPlan,
           // eslint-disable-next-line @typescript-eslint/no-unused-vars -- destructure-omit
           requestInitiator,
+          attention: signals,
           ...summary
         }): Promise<SessionSummary> => {
           const view = views.get(summary.sessionId);
+          const attention = await visibleAttention(summary.projectId ?? null, signals);
           return {
             ...summary,
             ...planningPresented({ planning: summary.planning, planningPlan }),
             lastSeenEventCount: view?.lastSeenEventCount ?? null,
             inboxDismissed: view?.inboxDismissed ?? [],
             ...(await submissionFor(summary)),
+            ...(attention !== undefined ? { attention } : {}),
             ...(personal === undefined
               ? {}
               : await addressedTo(

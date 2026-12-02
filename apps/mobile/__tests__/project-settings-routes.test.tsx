@@ -197,6 +197,66 @@ describe('project settings index — destinations', () => {
     expect(screen.getByText('Codex only')).toBeOnTheScreen();
   });
 
+  // What an invited member sees (ADR 0023 §1). Each row left out leads to a
+  // route the server refuses them; showing it only ends in "forbidden".
+  it.each([
+    [
+      'without Code',
+      { canExecute: true, canCode: false, canManage: false },
+      {
+        shown: ['Instructions', 'Agents'],
+        hidden: ['Doppler', 'GitHub account', 'Vulnerability scan'],
+      },
+    ],
+    [
+      'with Code',
+      { canExecute: true, canCode: true, canManage: false },
+      { shown: ['Doppler', 'GitHub account', 'Vulnerability scan'], hidden: [] },
+    ],
+    [
+      // The model list answers 403 to someone who may not start sessions.
+      'who only reads',
+      { canExecute: false, canCode: false, canManage: false },
+      { shown: ['Instructions'], hidden: ['Agents', 'Doppler', 'Vulnerability scan'] },
+    ],
+  ])('shows a member %s only what they may use', async (_case, rights, rows) => {
+    const detail = makeDetail();
+    mockCreateVerityClient.mockReturnValue(
+      makeClient({
+        detail: { ...detail, viewer: { ...rights, isAdministrator: false, canDelete: false } },
+      }),
+    );
+    render(<ProjectSettingsIndexScreen />);
+    for (const title of rows.shown)
+      expect(await screen.findByLabelText(rowLabel(title))).toBeOnTheScreen();
+    for (const title of [...rows.hidden, 'Sandbox', 'GitHub repository'])
+      expect(screen.queryByLabelText(rowLabel(title))).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete project' })).toBeNull();
+    if (rows.shown.includes('Agents'))
+      expect(screen.getByText('Your default model')).toBeOnTheScreen();
+  });
+
+  it('keeps Delete for the member who created the project', async () => {
+    const detail = makeDetail();
+    mockCreateVerityClient.mockReturnValue(
+      makeClient({
+        detail: {
+          ...detail,
+          viewer: {
+            canExecute: true,
+            canCode: true,
+            canManage: true,
+            isAdministrator: false,
+            canDelete: true,
+          },
+        },
+      }),
+    );
+    render(<ProjectSettingsIndexScreen />);
+    expect(await screen.findByRole('button', { name: 'Delete project' })).toBeOnTheScreen();
+    expect(screen.queryByLabelText(rowLabel('Sandbox'))).toBeNull();
+  });
+
   it('keeps the repository connection action for local projects', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient({ detail: makeDetail({ kind: 'local' }) }));
     render(<ProjectSettingsIndexScreen />);
