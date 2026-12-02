@@ -119,7 +119,12 @@ export function qaHistoryView(issue: QAIssue, now = Date.now()): QAHistoryView {
   return {
     ...view,
     intent: 'unknown',
-    subtitle: join(day, 'put off until the pull request changes'),
+    subtitle: join(
+      day,
+      issue.key.startsWith('pr:')
+        ? 'put off until the pull request changes'
+        : 'put off until the next revision',
+    ),
   };
 }
 

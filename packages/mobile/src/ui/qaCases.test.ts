@@ -89,6 +89,9 @@ describe('case history', () => {
       subtitle: 'Yesterday · stopped after 2 tries · you took over',
     });
     expect(qaHistoryView(issue({ state: 'deferred' }), NOW).intent).toBe('unknown');
+    expect(qaHistoryView(issue({ state: 'deferred', key: 'workflow:ci' }), NOW).subtitle).toBe(
+      'Today · put off until the next revision',
+    );
   });
 
   it('keeps settled cases of the history window only, newest first, and counts the fixed', () => {
