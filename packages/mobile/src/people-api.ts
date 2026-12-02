@@ -134,7 +134,6 @@ export type TeamJoined = z.infer<typeof teamJoinedSchema>;
 /** The client's own request, which these calls go through. */
 type Request = (path: string, init: TransportRequestInit) => Promise<Response>;
 
-/** The team and personal connection calls, bound to the client's `request`. */
 /** The signed-in person (`GET /me/profile`). */
 export const myProfileSchema = z.object({
   userId: z.string(),
@@ -152,6 +151,7 @@ export const myGitHubSchema = z.object({
 });
 export type MyGitHub = z.infer<typeof myGitHubSchema>;
 
+/** The team and personal connection calls, bound to the client's `request`. */
 export function peopleClient(request: Request) {
   return {
     teamJoinCapabilities: async (): Promise<{ completion: 1 }> => {

@@ -255,7 +255,7 @@ function ProjectSettingsIndexView({
               onPress={() => to('/project/[id]/settings/repository')}
             />
           ) : null}
-          {!access.manage && access.code && project.kind === 'github' ? (
+          {!access.administrator && access.code && project.kind === 'github' ? (
             <MyGitHubRow client={client} />
           ) : null}
           {available.doppler && access.code ? (

@@ -7,6 +7,7 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { Button, Text } from '../../../components/ui';
 import { createVerityClient } from '../../../lib/client';
+import { isConnectingMyGitHub } from '../../../lib/myGitHub';
 
 function one(value: string | string[] | undefined): string {
   return typeof value === 'string' ? value : '';
@@ -23,6 +24,12 @@ export default function GitHubUserCallback() {
     const state = one(params.state);
     const key = `${state}:${code}`;
     if (handled.current.has(key)) return;
+    // The sign-in sheet received the same URL and completes it; a second use
+    // of the one-time code would only fail.
+    if (isConnectingMyGitHub()) {
+      router.replace('/settings/github-account');
+      return;
+    }
     const client = createVerityClient();
     if (client === null || code.length === 0 || state.length === 0) {
       setError('The GitHub sign-in is incomplete. Return to Verity and connect again.');

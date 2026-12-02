@@ -28,17 +28,31 @@ export function myGitHubCallback(value: string): { code: string; state: string }
   return { code, state };
 }
 
+let connecting = false;
+
+/** Whether `connectMyGitHub` is waiting for GitHub. iOS may then open the app
+ *  at the callback route as well as hand the URL to the sign-in sheet; the
+ *  route must leave the one-time code to the sheet, or the second use fails. */
+export function isConnectingMyGitHub(): boolean {
+  return connecting;
+}
+
 /**
  * Runs GitHub's sign-in for the signed-in person. Resolves with the connected
  * login, or `undefined` when the person closed the sheet.
  */
 export async function connectMyGitHub(client: VerityClient): Promise<string | undefined> {
-  const { authorizeUrl } = await client.people.authorizeMyGitHub();
-  const result = await WebBrowser.openAuthSessionAsync(authorizeUrl, GITHUB_USER_CALLBACK_URL, {
-    preferUniversalLinks: true,
-  });
-  if (result.type !== 'success') return undefined;
-  const callback = myGitHubCallback(result.url);
-  if (callback === undefined) throw new Error('GitHub returned an invalid sign-in response.');
-  return (await client.people.completeMyGitHub(callback)).login;
+  connecting = true;
+  try {
+    const { authorizeUrl } = await client.people.authorizeMyGitHub();
+    const result = await WebBrowser.openAuthSessionAsync(authorizeUrl, GITHUB_USER_CALLBACK_URL, {
+      preferUniversalLinks: true,
+    });
+    if (result.type !== 'success') return undefined;
+    const callback = myGitHubCallback(result.url);
+    if (callback === undefined) throw new Error('GitHub returned an invalid sign-in response.');
+    return (await client.people.completeMyGitHub(callback)).login;
+  } finally {
+    connecting = false;
+  }
 }

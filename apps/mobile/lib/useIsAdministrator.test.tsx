@@ -22,8 +22,16 @@ it.each([
 ])('reads %s', async (_case, answer, expected) => {
   mockMyProfile.mockImplementation(answer);
   const { result } = renderHook(() => useIsAdministrator());
-  expect(result.current).toBeUndefined();
   await waitFor(() => expect(result.current).toBe(expected));
+});
+
+it('keeps the last answer while it asks again, so the header does not flicker', async () => {
+  mockMyProfile.mockResolvedValue({ role: 'administrator' });
+  const first = renderHook(() => useIsAdministrator());
+  await waitFor(() => expect(first.result.current).toBe(true));
+  mockMyProfile.mockReturnValue(new Promise(() => undefined));
+  const again = renderHook(() => useIsAdministrator());
+  expect(again.result.current).toBe(true);
 });
 
 it('asks nothing while disabled', () => {

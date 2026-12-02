@@ -15,28 +15,33 @@ import { useServerRevision } from './serverSwitch';
  * own controls. The server still refuses what a member may not do.
  * `enabled: false` asks nothing and stays `undefined`.
  */
+// The last answer per server, so Home keeps its header while it asks again.
+let known: { server: string; administrator: boolean } | undefined;
+
 export function useIsAdministrator(enabled = true): boolean | undefined {
-  const [administrator, setAdministrator] = useState<boolean>();
   const demo = useDemoRevision();
-  const server = useServerRevision();
+  const server = `${useServerRevision()}:${demo}`;
+  const remembered = () => (enabled && known?.server === server ? known.administrator : undefined);
+  const [administrator, setAdministrator] = useState<boolean | undefined>(remembered);
   useEffect(() => {
     let active = true;
-    setAdministrator(undefined);
+    setAdministrator(remembered());
     if (!enabled) return;
     const client = createVerityClient();
     if (client === null) return;
     client.people
       .myProfile()
       .then((profile) => {
-        if (active) setAdministrator(profile.role === 'administrator');
+        known = { server, administrator: profile.role === 'administrator' };
+        if (active) setAdministrator(known.administrator);
       })
-      .catch((error: unknown) => {
-        if (!active) return;
-        setAdministrator(true);
+      .catch(() => {
+        if (active) setAdministrator(true);
       });
     return () => {
       active = false;
     };
-  }, [demo, server, enabled]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `remembered` reads these
+  }, [server, enabled]);
   return administrator;
 }
