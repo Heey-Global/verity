@@ -1,19 +1,14 @@
 {
   "schema": 1,
-  "version": "1.98.1",
+  "version": "1.98.2",
   "runtime": "1.98.0",
   "channel": "production",
-  "commit": "48a710ca208f567768471a0ab107479f183984ed",
-  "tag": "mobile-v1.98.1",
-  "branch": "staging-mobile-v1.98.1-48a710ca208f567768471a0ab107479f183984ed",
-  "baseline": "mobile-v1.98.0",
-  "group": "f2091cbf-31d3-43a0-93da-e0c744595967",
+  "commit": "ffe743ebd755884717a80f10e5633cde58a105e4",
+  "tag": "mobile-v1.98.2",
+  "branch": "staging-mobile-v1.98.2-ffe743ebd755884717a80f10e5633cde58a105e4",
+  "baseline": "mobile-v1.98.1",
+  "group": "f59554d6-a174-46d5-b943-ad195da23415",
   "notes": [
-    "show the weekly numbers on the QA page (#3183)",
-    "show invited members only what their project rights allow (#3181)",
-    "transfer binary files through session workspaces (#3178)",
-    "list cases in progress and their history instead of QA's steps (#3175)",
-    "repair each case in one session named after it (#3173)",
-    "keep the open pull request visible in chat (#3160)"
+    "name where CI time is lost, with a task for each (#3187)"
   ]
 }
