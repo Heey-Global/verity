@@ -626,6 +626,9 @@ describe('Google Drive workspace transfer', () => {
       expect(results.find((result) => result.status === 'rejected')).toMatchObject({
         reason: { message: 'Workspace download destination already exists' },
       });
+      download.mockClear();
+      await expect(tool.invoke(downloadTo('target'))).rejects.toThrow('already exists');
+      expect(download).not.toHaveBeenCalled();
       expect(await readFile(join(worktree, 'target'), 'utf8')).toBe('hello');
       expect((await readdir(worktree)).sort()).toEqual(['escape', 'hard-link', 'large', 'target']);
     } finally {

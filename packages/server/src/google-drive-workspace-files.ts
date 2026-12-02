@@ -1,4 +1,4 @@
-import { chmodSync, constants, linkSync, realpathSync } from 'node:fs';
+import { chmodSync, constants, linkSync, lstatSync, realpathSync } from 'node:fs';
 import { mkdtemp, open, realpath, rm, statfs, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { GOOGLE_DRIVE_TRANSFER_MAX_BYTES } from './google-drive-request.js';
@@ -7,6 +7,8 @@ import { hiddenSessionFileNames, openKnowledgeFileSlot } from './session-files.j
 
 // Match the reserve used by network-share downloads on the shared data volume.
 const DOWNLOAD_FREE_SPACE_RESERVE = 2_000_000_000n;
+const DOWNLOAD_RESERVATION = BigInt(GOOGLE_DRIVE_TRANSFER_MAX_BYTES);
+const MAX_RESERVED_DOWNLOAD_BYTES = 4n * DOWNLOAD_RESERVATION;
 let reservedDownloadBytes = 0n;
 
 export function checkDriveTransferSize(size: number): void {
@@ -87,53 +89,61 @@ export async function readDriveWorkspaceFile(worktree: string, path: string): Pr
 export async function saveDriveWorkspaceFile(
   worktree: string,
   path: string,
-  bytes: Uint8Array,
+  download: () => Promise<Uint8Array>,
   authorizePublication: () => Promise<void>,
   signal: AbortSignal,
-): Promise<string> {
-  checkDriveTransferSize(bytes.byteLength);
+): Promise<{ path: string; size: number }> {
   const slot = await openWorkspaceSlot(worktree, path);
-  const reservation = BigInt(bytes.byteLength);
-  reservedDownloadBytes += reservation;
   try {
-    const { bavail, bsize } = await statfs(slot.stagingParent, { bigint: true });
-    if (bavail * bsize < DOWNLOAD_FREE_SPACE_RESERVE + reservedDownloadBytes)
-      throw new Error('The server is low on disk space for downloads');
-    signal.throwIfAborted();
-    void reapStaleStaging(slot.stagingParent).catch(() => undefined);
-    const staging = await mkdtemp(join(slot.stagingParent, WORKSPACE_DOWNLOAD_STAGING_PREFIX));
-    const temporary = join(staging, 'download');
     const target = join(slot.directoryPath, slot.name);
+    if (lstatSync(target, { throwIfNoEntry: false }))
+      throw new Error('Workspace download destination already exists');
+    if (reservedDownloadBytes >= MAX_RESERVED_DOWNLOAD_BYTES)
+      throw new Error('The server is busy with workspace downloads. Try again shortly.');
+    reservedDownloadBytes += DOWNLOAD_RESERVATION;
     try {
-      // The file is unreadable until its directory entry is verified in the workspace.
-      await writeFile(temporary, bytes, { flag: 'wx', mode: 0o000 });
-      await authorizePublication();
-      slot.verify();
+      const { bavail, bsize } = await statfs(slot.stagingParent, { bigint: true });
+      if (bavail * bsize < DOWNLOAD_FREE_SPACE_RESERVE + reservedDownloadBytes)
+        throw new Error('The server is low on disk space for downloads');
       signal.throwIfAborted();
-      // Linking publishes the complete file and atomically refuses every existing target.
+      void reapStaleStaging(slot.stagingParent).catch(() => undefined);
+      const staging = await mkdtemp(join(slot.stagingParent, WORKSPACE_DOWNLOAD_STAGING_PREFIX));
+      const temporary = join(staging, 'download');
       try {
-        linkSync(temporary, target);
-      } catch (error) {
-        const { code } = error as NodeJS.ErrnoException;
-        if (code === 'EEXIST')
-          throw new Error('Workspace download destination already exists', { cause: error });
-        if (code === 'EXDEV')
-          throw new Error('The workspace and its download staging area must share a filesystem', {
-            cause: error,
-          });
-        throw error;
+        const bytes = await download();
+        checkDriveTransferSize(bytes.byteLength);
+        signal.throwIfAborted();
+        // The file is unreadable until its directory entry is verified in the workspace.
+        await writeFile(temporary, bytes, { flag: 'wx', mode: 0o000 });
+        await authorizePublication();
+        slot.verify();
+        signal.throwIfAborted();
+        // Linking publishes the complete file and atomically refuses every existing target.
+        try {
+          linkSync(temporary, target);
+        } catch (error) {
+          const { code } = error as NodeJS.ErrnoException;
+          if (code === 'EEXIST')
+            throw new Error('Workspace download destination already exists', { cause: error });
+          if (code === 'EXDEV')
+            throw new Error('The workspace and its download staging area must share a filesystem', {
+              cause: error,
+            });
+          throw error;
+        }
+        // If the directory moved, keep the linked inode unreadable. Unlinking the
+        // destination pathname here could delete a concurrent writer's replacement.
+        slot.verify();
+        chmodSync(temporary, 0o644);
+        return { path: slot.rel, size: bytes.byteLength };
+      } finally {
+        // Cleanup must not change the result of an already published download.
+        await rm(staging, { recursive: true, force: true }).catch(() => undefined);
       }
-      // If the directory moved, keep the linked inode unreadable. Unlinking the
-      // destination pathname here could delete a concurrent writer's replacement.
-      slot.verify();
-      chmodSync(temporary, 0o644);
-      return slot.rel;
     } finally {
-      // Cleanup must not change the result of an already published download.
-      await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+      reservedDownloadBytes -= DOWNLOAD_RESERVATION;
     }
   } finally {
-    reservedDownloadBytes -= reservation;
     await slot.close();
   }
 }

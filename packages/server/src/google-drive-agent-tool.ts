@@ -559,17 +559,19 @@ export function createGoogleDriveAgentTool(deps: GoogleDriveAgentToolDeps): {
         if (snapshot.mimeType.startsWith('application/vnd.google-apps.'))
           throw new Error('Workspace downloads require a regular Google Drive file');
         if (snapshot.size !== undefined) checkDriveTransferSize(Number(snapshot.size));
-        await recheck();
-        const bytes = await drive.download(token, snapshot.id, {
-          ...(snapshot.version ? { expectedVersion: snapshot.version } : {}),
-          maxDownloadBytes: GOOGLE_DRIVE_TRANSFER_MAX_BYTES,
-        });
-        if (snapshot.size !== undefined && bytes.byteLength !== Number(snapshot.size))
-          throw new Error('Google Drive returned an incomplete file');
-        const path = await saveDriveWorkspaceFile(
+        const saved = await saveDriveWorkspaceFile(
           worktree,
           request.destinationPath,
-          bytes,
+          async () => {
+            await recheck();
+            const bytes = await drive.download(token, snapshot.id, {
+              ...(snapshot.version ? { expectedVersion: snapshot.version } : {}),
+              maxDownloadBytes: GOOGLE_DRIVE_TRANSFER_MAX_BYTES,
+            });
+            if (snapshot.size !== undefined && bytes.byteLength !== Number(snapshot.size))
+              throw new Error('Google Drive returned an incomplete file');
+            return bytes;
+          },
           async () => {
             await recheck();
             const current = await drive.get(token, snapshot.id);
@@ -583,7 +585,7 @@ export function createGoogleDriveAgentTool(deps: GoogleDriveAgentToolDeps): {
           },
           projectTransportSignal(new AbortController().signal),
         );
-        return { file: snapshot, path, size: bytes.byteLength };
+        return { file: snapshot, ...saved };
       }
       const file = await resolveProjectDriveFile({
         drive,
