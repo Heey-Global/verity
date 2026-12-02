@@ -113,8 +113,15 @@ function ProjectServicesView({
   if (section !== undefined && !shown(section)) {
     return (
       <SettingsMessage
-        title="Set up by an administrator"
-        subtitle={`An administrator of this Verity server sets up ${title} for this project.`}
+        {...(section === 'doppler' || section === 'mcp'
+          ? {
+              title: 'Not available to you',
+              subtitle: `Your rights in this project do not include ${title}.`,
+            }
+          : {
+              title: 'Set up by an administrator',
+              subtitle: `An administrator of this Verity server sets up ${title} for this project.`,
+            })}
         screenTitle={title}
       />
     );

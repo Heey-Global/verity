@@ -19,11 +19,14 @@ export function AiAccountRequired({
   onReturn: () => void;
 }) {
   const shown = useRef(false);
+  // Held in a ref so a new callback identity is not mistaken for a return.
+  const returned = useRef(onReturn);
+  returned.current = onReturn;
   useFocusEffect(
     useCallback(() => {
-      if (shown.current) onReturn();
+      if (shown.current) returned.current();
       shown.current = true;
-    }, [onReturn]),
+    }, []),
   );
   return (
     <View style={styles.wrap}>

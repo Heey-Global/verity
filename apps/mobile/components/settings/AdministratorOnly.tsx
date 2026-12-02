@@ -1,10 +1,11 @@
 // Instance-wide connectors are an administrator's to set up; the server refuses
 // everyone else. A member can still arrive here, through an older link or a
 // screen that offered the way in, and then reads why rather than "forbidden".
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 
+import { createVerityClient } from '../../lib/client';
 import { useIsAdministrator } from '../../lib/useIsAdministrator';
 import { SettingsMessage } from './SettingsChrome';
 import { settingsStyles as styles } from './settingsStyles';
@@ -20,7 +21,10 @@ export function AdministratorOnly({
   children: ReactNode;
 }) {
   const { theme } = useUnistyles();
-  const administrator = useIsAdministrator();
+  // Without a server there is no role to ask; the screen says "Not connected".
+  const connected = useMemo(() => createVerityClient() !== null, []);
+  const administrator = useIsAdministrator(connected);
+  if (!connected) return <>{children}</>;
   if (administrator === undefined) {
     // Rendering the screen before the role is known would fire its requests and
     // show their refusals for a moment.
