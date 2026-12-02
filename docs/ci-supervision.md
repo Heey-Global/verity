@@ -402,7 +402,7 @@ Suggestions under a minute are dropped; the rest are ranked by their cost. Each
 states its evidence, when it counts as solved and its estimated cost, and
 offers "Create task". The task's text carries the evidence, what to look at and
 the goal. Its id is derived from the user, the project, the rule and the week, so
-creating it twice keeps one task and the page shows "Task created". QA changes
+creating it twice keeps one task and the page shows "Task created". Because the evidence spans seven days, an open task from the week before also counts as created. QA changes
 neither instructions nor CI itself; that happens through the task and a pull
 request the user reviews.
 

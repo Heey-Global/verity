@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  OPEN_TASK_STATUSES,
   qaEvidenceTitle,
   type EventStore,
   type ProjectPermission,
@@ -11,6 +12,8 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { projectQAMetrics } from './qa-metrics-weeks.js';
 import { qaTimeLostTaskId } from './qa-time-lost.js';
+
+const WEEK_MS = 7 * 86_400_000;
 import { ownerId } from './tasks-routes.js';
 
 /** A source counts as fresh for this long after QA last read it (sweeps run every 2 min). */
@@ -277,15 +280,22 @@ export function registerProjectQARoutes(
     return {
       ...answer,
       // The task id is fixed per user, rule and week, so "Create task" shows once.
+      // The evidence spans seven days, so last week's task still counts while open.
       timeLost:
         answer.timeLost &&
         (await Promise.all(
           answer.timeLost.map(async (found) => {
             const taskId = qaTimeLostTaskId(owner, id, found.key, now);
+            const [current, previous] = await Promise.all([
+              store.tasks.get(taskId, owner),
+              store.tasks.get(qaTimeLostTaskId(owner, id, found.key, now - WEEK_MS), owner),
+            ]);
             return {
               ...found,
               taskId,
-              taskCreated: (await store.tasks.get(taskId, owner)) !== undefined,
+              taskCreated:
+                current !== undefined ||
+                (previous !== undefined && OPEN_TASK_STATUSES.includes(previous.status)),
             };
           }),
         )),

@@ -4,6 +4,7 @@ import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import type { ProjectPermission } from '@verity/store';
 import { registerProjectQAChatRoute, registerProjectQARoutes } from './project-qa-routes.js';
 import type { ProjectQAMetrics, QAMetric } from './qa-metrics-weeks.js';
+import { qaTimeLostTaskId } from './qa-time-lost.js';
 import { registerRepairRoutes } from './repair-routes.js';
 
 let ctx: TestDb;
@@ -422,6 +423,19 @@ it('names where time is lost and whether its task was already created', async ()
       title: 'Make CI runs pass on their first attempt',
     });
     expect((await read())[0]).toMatchObject({ key: 'reruns', taskCreated: true });
+    await ctx.store.tasks.delete(found!.taskId, 'user');
+    // Last week's task still covers this week's evidence while it is open, not once done.
+    const lastWeek = qaTimeLostTaskId('user', 'a', 'reruns', Date.now() - 7 * 86_400_000);
+    await ctx.store.tasks.upsert({
+      id: lastWeek,
+      ownerUserId: 'user',
+      projectId: 'a',
+      origin: 'user',
+      title: 'Make CI runs pass on their first attempt',
+    });
+    expect((await read())[0]).toMatchObject({ taskId: found!.taskId, taskCreated: true });
+    await ctx.store.tasks.patch(lastWeek, 'user', { status: 'done' });
+    expect((await read())[0]).toMatchObject({ taskCreated: false });
   } finally {
     await reader.server.close();
   }
