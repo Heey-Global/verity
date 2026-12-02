@@ -223,6 +223,16 @@ describe('writing a process report', () => {
     expect(await ctx.store.processReports.awaitingCi('p')).toEqual([]);
   });
 
+  it('leaves CI open when the latest collection had gaps', async () => {
+    await ctx.store.qaMetrics.attempted('p', { at: t(0), error: 'limited:runs', complete: true });
+    const end = { outcome: 'merged' as const, prNumber: 7, at: new Date().toISOString() };
+    await writeSessionProcessReport(ctx.store, { sessionId: 's', projectId: 'p' }, end);
+    expect((await ctx.store.processReports.list('p', new Date(0)))[0]).toMatchObject({
+      ciAsOf: null,
+    });
+    expect((await ctx.store.processReports.awaitingCi('p')).map((r) => r.sessionId)).toEqual(['s']);
+  });
+
   it('skips sessions without a coding project', async () => {
     const end = { outcome: 'deleted' as const, prNumber: null, at: t(100) };
     expect(

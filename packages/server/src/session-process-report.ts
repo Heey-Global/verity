@@ -204,7 +204,9 @@ async function collectedCi(
   prNumber: number | null,
   endedAt: string,
 ): Promise<{ runs: QAMetricsRun[]; asOf: string } | null> {
-  const asOf = (await store.qaMetrics.state(projectId))?.collectedAt;
+  const state = await store.qaMetrics.state(projectId);
+  // A collection with gaps is no complete account of the runs until then.
+  const asOf = state?.error?.startsWith('limited:') ? null : state?.collectedAt;
   if (!asOf) return null;
   const runs = prNumber === null ? [] : await store.qaMetrics.pullRequestRuns(projectId, prNumber);
   // Like turns, CI counts until the end: a pull request left open after a deletion goes on.
