@@ -1,5 +1,5 @@
-import { constants, realpathSync } from 'node:fs';
-import { link, lstat, mkdtemp, open, realpath, rm, unlink, writeFile } from 'node:fs/promises';
+import { chmodSync, constants, linkSync, lstatSync, realpathSync, unlinkSync } from 'node:fs';
+import { mkdtemp, open, realpath, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { GOOGLE_DRIVE_TRANSFER_MAX_BYTES } from './google-drive-request.js';
 import { hiddenSessionFileNames, openKnowledgeFileSlot } from './session-files.js';
@@ -92,13 +92,14 @@ export async function saveDriveWorkspaceFile(
     const temporary = join(staging, 'download');
     const target = join(slot.directoryPath, slot.name);
     try {
-      await writeFile(temporary, bytes, { flag: 'wx', mode: 0o644 });
-      const staged = await lstat(temporary);
+      // The file is unreadable until its directory entry is verified in the workspace.
+      await writeFile(temporary, bytes, { flag: 'wx', mode: 0o000 });
+      const staged = lstatSync(temporary);
       await authorizePublication();
       slot.verify();
       // Linking publishes the complete file and atomically refuses every existing target.
       try {
-        await link(temporary, target);
+        linkSync(temporary, target);
       } catch (error) {
         const { code } = error as NodeJS.ErrnoException;
         if (code === 'EEXIST')
@@ -111,9 +112,10 @@ export async function saveDriveWorkspaceFile(
       }
       try {
         slot.verify();
+        chmodSync(temporary, 0o644);
       } catch (error) {
-        const published = await lstat(target).catch(() => undefined);
-        if (published?.dev === staged.dev && published.ino === staged.ino) await unlink(target);
+        const published = lstatSync(target, { throwIfNoEntry: false });
+        if (published?.dev === staged.dev && published.ino === staged.ino) unlinkSync(target);
         throw error;
       }
       return slot.rel;

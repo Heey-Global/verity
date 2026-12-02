@@ -569,7 +569,6 @@ export function createGoogleDriveAgentTool(deps: GoogleDriveAgentToolDeps): {
           bytes,
           async () => {
             await recheck();
-            await checkWorkspaceWrite();
             const current = await drive.get(token, snapshot.id);
             if (!(await isWithinFolder(drive, token, current, rootId)))
               throw new Error('Google Drive file is outside the linked project folder');
@@ -577,6 +576,7 @@ export function createGoogleDriveAgentTool(deps: GoogleDriveAgentToolDeps): {
               throw new Error('The Drive file changed; read it again before retrying');
             await recheck();
             await assertProjectTransportAuthority();
+            await checkWorkspaceWrite();
           },
         );
         return { file: snapshot, path, size: bytes.byteLength };
