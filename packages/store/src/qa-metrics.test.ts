@@ -62,16 +62,15 @@ const observe = (runs: ReturnType<typeof run>[], extra: { workflows?: never[] } 
 describe('QA metrics store', () => {
   it('keeps the first result when a forge overwrites a rerun', async () => {
     await observe([run()]);
-    // Forgejo reports the rerun under the same run id with its final result.
-    await observe([run({ conclusion: 'success', firstConclusion: 'success', needsDetail: false })]);
     await metrics().detail(
       'p',
-      { runId: '1', attempt: 1 },
+      { runId: '1', attempt: 1, status: 'completed', conclusion: 'failure' },
       {
         firstConclusion: 'failure',
         failedJobs: ['lint'],
       },
     );
+    // Forgejo reports the rerun under the same run id with its final result.
     await observe([run({ conclusion: 'success', firstConclusion: 'success', needsDetail: false })]);
     const { runs } = await metrics().read('p', new Date(at(24)));
     expect(runs.map((r) => [r.conclusion, r.firstConclusion, r.failedJobs])).toEqual([
@@ -83,7 +82,7 @@ describe('QA metrics store', () => {
     await observe([run()]);
     await metrics().detail(
       'p',
-      { runId: '1', attempt: 1 },
+      { runId: '1', attempt: 1, status: 'completed', conclusion: 'failure' },
       {
         firstConclusion: 'failure',
         failedJobs: ['Lint'],
@@ -99,13 +98,29 @@ describe('QA metrics store', () => {
     // A detail read of the attempt before must not settle the newer one.
     await metrics().detail(
       'p',
-      { runId: '1', attempt: 1 },
+      { runId: '1', attempt: 1, status: 'completed', conclusion: 'failure' },
       {
         firstConclusion: 'failure',
         failedJobs: [],
       },
     );
     expect(await metrics().undetailed('p', 10)).toHaveLength(1);
+  });
+
+  it('does not settle a Forgejo run rerun in place while its details were read', async () => {
+    await observe([run()]);
+    const [read] = await metrics().undetailed('p', 10);
+    // Meanwhile Forgejo reran it under the same attempt, and it is running again.
+    await observe([run({ status: 'pending', conclusion: null, needsDetail: false })]);
+    await metrics().detail('p', read!, { firstConclusion: 'failure', failedJobs: ['Old'] });
+    await observe([run({ conclusion: 'failure' })]);
+    expect((await metrics().undetailed('p', 10)).map((r) => r.failedJobs)).toEqual([null]);
+  });
+
+  it('stores a run listed twice in one collection once', async () => {
+    await observe([run(), run({ conclusion: 'success', firstConclusion: 'success' })]);
+    const { runs } = await metrics().read('p', new Date(0));
+    expect(runs.map((r) => r.conclusion)).toEqual(['success']);
   });
 
   it('prunes observations older than 90 days and replaces the workflows', async () => {

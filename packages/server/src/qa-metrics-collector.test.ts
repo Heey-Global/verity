@@ -98,10 +98,11 @@ describe('QA metrics collector', () => {
     expect(source.runs).toHaveBeenCalledTimes(2);
     clock += 3_600_000;
     await run.tick();
-    // The next day starts at the newest run seen, not eight weeks back.
+    // The next day reaches back three days, not eight weeks: forges keep a
+    // rerun's creation time, so a run rerun later is only seen this way.
     expect(source.runs.mock.calls.slice(2).map(([since]) => since)).toEqual([
-      new Date(Date.parse('2026-12-02T11:00:00Z')).toISOString(),
-      new Date(Date.parse('2026-12-02T11:00:00Z')).toISOString(),
+      iso(-3 * 86_400_000),
+      iso(-3 * 86_400_000),
     ]);
   });
 
@@ -182,7 +183,7 @@ describe('QA metrics collector', () => {
     const source = fakeSource(() => runs);
     source.details.mockImplementation((run) =>
       run.runId === 'bad'
-        ? Promise.reject(new ForgeObservationError('invalid-response', 'jobs'))
+        ? Promise.reject(new SyntaxError('Unexpected token'))
         : Promise.resolve({ firstConclusion: 'failure', failedJobs: ['Lint'] }),
     );
     await collector((id) => (id === 'a' ? source : undefined)).tick();

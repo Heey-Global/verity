@@ -60,7 +60,10 @@ export function scanWorkflow(text: string): { name: string | null; releaseTrigge
     if (!on) continue;
     const inline = on[1]!.trim();
     if (inline) {
-      releaseTrigger ||= /\brelease\b/u.test(inline) || /\btags\s*:/u.test(inline);
+      // `release` as an event name, not as part of a branch pattern like `release/*`.
+      releaseTrigger ||=
+        /(?:^|[[{,\s])["']?release["']?\s*(?:[:,\]}]|$)/u.test(inline) ||
+        /\btags\s*:/u.test(inline);
       continue;
     }
     let child: number | undefined;

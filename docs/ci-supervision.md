@@ -291,8 +291,10 @@ read, so a change to how a number is counted needs no backfill. Observations
 are kept for 90 days.
 
 The first collection reaches back eight weeks. Later ones list runs from the
-oldest run still in progress, or else from the newest run already seen, and
-merges from a day before the previous collection. Runs that have been in
+oldest run still in progress, or else from the newest run already seen, but at
+least three days back: forges keep a rerun's creation time, so this is how a
+run rerun later is seen again. Merges are listed
+from a day before the previous collection. Runs that have been in
 progress for more than two days stop holding the cursor back. Detail reads are
 limited to finished runs that were run again (to learn the first attempt's
 result) or failed (to name the failed jobs). There are at most 200 of them per

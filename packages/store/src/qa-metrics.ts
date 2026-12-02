@@ -69,6 +69,9 @@ interface RunRow {
   failed_jobs: string[] | string | null;
 }
 
+/** At most 20 job names of 200 characters: forge text never grows a row unbounded. */
+const boundJobs = (names: string[]) => names.slice(0, 20).map((name) => name.slice(0, 200));
+
 const json = <T>(value: T | string): T =>
   typeof value === 'string' ? (JSON.parse(value) as T) : value;
 
@@ -140,8 +143,10 @@ export class QAMetricsStore {
     },
   ): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
-      for (let i = 0; i < observed.runs.length; i += 200) {
-        const rows = observed.runs.slice(i, i + 200).map((run) => ({
+      // One row per run: a listing that shifted between pages can repeat one.
+      const runs = [...new Map(observed.runs.map((run) => [run.runId, run])).values()];
+      for (let i = 0; i < runs.length; i += 200) {
+        const rows = runs.slice(i, i + 200).map((run) => ({
           project_id: projectId,
           run_id: run.runId,
           workflow_id: run.workflowId,
@@ -156,7 +161,7 @@ export class QAMetricsStore {
           created_at: new Date(run.createdAt),
           started_at: run.startedAt === null ? null : new Date(run.startedAt),
           completed_at: run.completedAt === null ? null : new Date(run.completedAt),
-          failed_jobs: run.failedJobs === null ? null : JSON.stringify(run.failedJobs),
+          failed_jobs: run.failedJobs === null ? null : JSON.stringify(boundJobs(run.failedJobs)),
           detailed: !run.needsDetail,
         }));
         const unchanged = sql<boolean>`qa_ci_runs.attempt = excluded.attempt and qa_ci_runs.status = excluded.status and qa_ci_runs.conclusion is not distinct from excluded.conclusion`;
@@ -245,16 +250,22 @@ export class QAMetricsStore {
     ).rows.map(fromRow);
   }
 
-  /** Records what a run's detail read found; ignored when the run changed meanwhile. */
+  /**
+   * Records what a run's detail read found. Ignored when the run changed since
+   * it was read: Forgejo reruns in place under the same attempt, so its status
+   * and result tell a new execution apart. Job names already known are kept.
+   */
   async detail(
     projectId: string,
-    run: Pick<QAMetricsRun, 'runId' | 'attempt'>,
+    run: Pick<QAMetricsRun, 'runId' | 'attempt' | 'status' | 'conclusion'>,
     found: { firstConclusion: string | null; failedJobs: string[] | null },
   ): Promise<void> {
+    const jobs = found.failedJobs === null ? null : JSON.stringify(boundJobs(found.failedJobs));
     await sql`update qa_ci_runs set detailed = true,
         first_conclusion = coalesce(first_conclusion, ${found.firstConclusion}),
-        failed_jobs = ${found.failedJobs === null ? null : JSON.stringify(found.failedJobs.slice(0, 20).map((name) => name.slice(0, 200)))}::jsonb
-      where project_id = ${projectId} and run_id = ${run.runId} and attempt = ${run.attempt}`.execute(
+        failed_jobs = coalesce(failed_jobs, ${jobs}::jsonb)
+      where project_id = ${projectId} and run_id = ${run.runId} and attempt = ${run.attempt}
+        and status = ${run.status} and conclusion is not distinct from ${run.conclusion} and not detailed`.execute(
       this.db,
     );
   }

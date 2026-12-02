@@ -57,7 +57,7 @@ function toListedRun(run: z.infer<typeof runSchema>): QAMetricsListedRun {
 
 /**
  * QA's metrics source for a GitHub repository. Every read uses a token minted
- * for that read; responses are size-limited and validated, and a refused or
+ * for that read; responses over 5 MB are refused, every response is validated, and a refused or
  * rate-limited read fails the whole collection so it is retried later rather
  * than stored incomplete.
  */

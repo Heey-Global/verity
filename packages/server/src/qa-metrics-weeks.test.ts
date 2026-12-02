@@ -15,6 +15,8 @@ describe('workflow trigger scan', () => {
     ['on:\n  push:\n    tags-ignore: ["*"]\n    branches: [main]', false],
     ['on:\n  pull_request:\n    tags: x\n  push:\n    branches: [main]', false],
     ['on: [push, pull_request]  # release notes later', false],
+    ['on: { push: { branches: [release/*] } }', false],
+    ["on: [push, 'release']", true],
     ['jobs:\n  release:\n    runs-on: ubuntu-latest', false],
   ])('%j → release trigger %s', (text, expected) => {
     expect(scanWorkflow(`name: Example\n${text}\n`).releaseTrigger).toBe(expected);

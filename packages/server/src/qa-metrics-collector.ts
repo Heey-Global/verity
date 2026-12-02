@@ -9,6 +9,8 @@ const DAY = 24 * HOUR;
 export const QA_METRICS_BACKFILL_MS = 56 * DAY;
 /** Detail reads per project and attempt; the rest follow an hour later. */
 const DETAIL_BUDGET = 200;
+/** Forges keep a rerun's creation time; listing reaches back this far to see reruns. */
+const RERUN_LOOKBACK = 3 * DAY;
 /** Timer slack: a tick an hour after the last attempt must find the project due. */
 const SLACK = 5 * 60_000;
 /** A run still unfinished after this long no longer holds the cursor back. */
@@ -92,7 +94,10 @@ export function createQAMetricsCollector(deps: {
     }
     const floor = started - QA_METRICS_BACKFILL_MS;
     const since = new Date(
-      Math.max(floor, Date.parse(state?.runsSince ?? '') || floor),
+      Math.max(
+        floor,
+        Math.min(Date.parse(state?.runsSince ?? '') || floor, started - RERUN_LOOKBACK),
+      ),
     ).toISOString();
     const mergesSince = new Date(
       Math.max(floor, Date.parse(state?.mergesSince ?? '') || floor),
