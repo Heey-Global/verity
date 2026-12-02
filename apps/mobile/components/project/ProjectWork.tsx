@@ -58,12 +58,10 @@ import type { StatusIntent } from '../ui/Status';
 import { useSessionPreviews } from '../../lib/sessionPreviews';
 import { useUnread } from '../../hooks/useUnread';
 
-/** `qa`: the sessions the project's QA started or sent repairs to. */
-export type WorkFilter = 'now' | 'all' | 'favorites' | 'qa';
+export type WorkFilter = 'now' | 'all' | 'favorites';
 
 const EMPTY: Record<Exclude<WorkFilter, 'now'>, string> = {
   all: 'No sessions in this project yet.',
-  qa: 'QA has not worked in any session here.',
   favorites:
     Platform.OS === 'web'
       ? 'No favorites. Right-click a session to add one.'
@@ -118,14 +116,17 @@ function openSandbox(projectId: string) {
 export type NeedsYouEntry = SessionWorkEntry;
 export const nowSections = sessionWorkSections;
 
-/** Which sessions the All and favorites filters keep. */
+/**
+ * Which sessions the All and favorites filters keep. All leaves out the sessions
+ * QA works its cases in; a session the user made a favorite stays one.
+ */
 export function workFilter(
   session: SessionSummary,
   filter: Exclude<WorkFilter, 'now'>,
-  qaSessions?: ReadonlySet<string>,
+  hidden?: ReadonlySet<string>,
 ): boolean {
-  if (filter === 'qa') return qaSessions?.has(session.sessionId) === true;
-  return filter === 'all' || session.favorite === true;
+  if (filter === 'favorites') return session.favorite === true;
+  return hidden?.has(session.sessionId) !== true;
 }
 
 // The tile's phase glyph: git symbols for code, so a pull request's verdict is
@@ -221,6 +222,7 @@ export function ProjectWork({
   feed,
   leadingRows = [],
   qaSessions,
+  hiddenSessions,
   initialFilter = 'now',
   layoutRevision = 0,
   overview = false,
@@ -242,8 +244,11 @@ export function ProjectWork({
   feed?: InboxFeed | undefined;
   /** Rows the page adds at the top of "Needs you", such as severe findings. */
   leadingRows?: readonly ReactElement[];
-  /** Sessions QA started or sent repairs to: marked "From QA" and filterable. */
+  /** Sessions QA started or sent repairs to: marked "From QA". */
   qaSessions?: ReadonlySet<string> | undefined;
+  /** Sessions QA works its cases in: reached through the case on the QA page,
+   *  listed here only while they wait for the user. */
+  hiddenSessions?: ReadonlySet<string> | undefined;
   initialFilter?: WorkFilter;
   /** Home reuses the same list without the project-only toolbar. */
   overview?: boolean;
@@ -265,10 +270,6 @@ export function ProjectWork({
     [serverSessions, removedIds],
   );
   const [filter, setFilter] = useState<WorkFilter>(initialFilter);
-  // The From QA chip disappears once QA has no sessions here; its filter goes with it.
-  useEffect(() => {
-    if (filter === 'qa' && !qaSessions?.size) setFilter('all');
-  }, [filter, qaSessions]);
   // The key, not the item: the sheet follows the live feed, so a question
   // answered elsewhere while it is open closes it instead of offering stale
   // answers to a session that no longer waits.
@@ -322,10 +323,17 @@ export function ProjectWork({
   useEffect(() => {
     if (answeringKey !== null && answering === null) setAnsweringKey(null);
   }, [answeringKey, answering]);
-  const freshNow = useMemo(
-    () => nowSections(sessions, items ?? [], unreadIds, ordered),
-    [sessions, items, unreadIds, ordered],
-  );
+  const freshNow = useMemo(() => {
+    const sections = nowSections(sessions, items ?? [], unreadIds, ordered);
+    if (!hiddenSessions?.size) return sections;
+    // A QA case's session shows up here only when it waits for the user.
+    const shown = (session: SessionSummary) => !hiddenSessions.has(session.sessionId);
+    return {
+      ...sections,
+      active: sections.active.filter(shown),
+      results: sections.results.filter(shown),
+    };
+  }, [sessions, items, unreadIds, ordered, hiddenSessions]);
   // The visible item of each session, so All tags it the way Now does.
   const itemFor = useMemo(() => {
     const map = new Map<string, InboxItem>();
@@ -335,8 +343,10 @@ export function ProjectWork({
   }, [items]);
   const freshListed = useMemo(
     () =>
-      filter === 'now' ? [] : ordered.filter((session) => workFilter(session, filter, qaSessions)),
-    [filter, ordered, qaSessions],
+      filter === 'now'
+        ? []
+        : ordered.filter((session) => workFilter(session, filter, hiddenSessions)),
+    [filter, ordered, hiddenSessions],
   );
   // Store identity and placement only: every row still reads live status/actions.
   const [layout, setLayout] = useState(() => ({
@@ -387,9 +397,7 @@ export function ProjectWork({
   const ids = retain(
     filter === 'favorites'
       ? layout.ids.filter((id) => live.get(id)?.favorite === true)
-      : filter === 'qa'
-        ? layout.ids.filter((id) => qaSessions?.has(id) === true)
-        : layout.ids,
+      : layout.ids.filter((id) => hiddenSessions?.has(id) !== true),
     freshListed.map((s) => s.sessionId),
   );
   if (reset || layout.source !== sessions || layout.nowSource !== freshNow) {
@@ -444,9 +452,6 @@ export function ProjectWork({
     { value: 'now', label: nowCount > 0 ? `Now · ${String(nowCount)}` : 'Now' },
     { value: 'all', label: 'All' },
     { value: 'favorites', label: 'Favorites', icon: 'star' },
-    ...(qaSessions?.size
-      ? [{ value: 'qa' as const, label: `From QA · ${String(qaSessions.size)}` }]
-      : []),
   ];
   const [settings, setSettings] = useState<{
     session: SessionSummary;

@@ -57,8 +57,17 @@ Uncertain execution after a restart retains ownership; a timeout is not proof of
 termination. An unadmitted reservation can be cancelled and retried without losing
 the session's once-per-revision marker or consuming its rounds.
 
-For unassigned resources QA creates a visible ordinary project session, marked
-"From QA" in the project's session list. The brief identifies the observed
+For unassigned resources QA creates an ordinary project session for the case,
+named after it ("QA · Update glob to 14.0.6"). One case has one session: every
+try, and every later failure of the same case, goes back to it while it exists.
+These sessions belong to the case on the QA page; the project's session list
+shows them only while they wait for the user, and QA's own chat likewise. Two
+days after a case is resolved, the case page marks its session as archived; the
+session is neither deleted nor changed, and a new failure of the case clears the
+mark. A repeated try on a standalone workflow starts from the current default
+branch, since the session's earlier branch may already be merged. A session that owns
+its pull request and receives a repair from QA stays in the list, marked "From
+QA". The brief identifies the observed
 revision and requires checking it before editing, respecting active worktrees,
 running verification and preserving review/approval gates. Standalone workflow
 repairs prepare a separate PR rather than writing directly to the default branch.

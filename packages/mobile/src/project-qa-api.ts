@@ -110,7 +110,16 @@ const projectQAStateSchema = z.object({
         return parsed.success ? [parsed.data] : [];
       }),
     ),
-  repairSessions: z.array(z.object({ session_id: z.string(), issue_id: z.string().nullable() })),
+  repairSessions: z.array(
+    z.object({
+      session_id: z.string(),
+      issue_id: z.string().nullable(),
+      /** QA created it for a case, rather than sending a repair to the session that owns its PR. */
+      owned: z.boolean().default(false),
+      /** Its case has been resolved for two days. */
+      archived: z.boolean().default(false),
+    }),
+  ),
 });
 export type ProjectQAState = z.infer<typeof projectQAStateSchema>;
 

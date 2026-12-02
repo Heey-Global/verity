@@ -137,6 +137,15 @@ export function ProjectPage({
     () => new Set(qa.state?.repairSessions.map((row) => row.session_id) ?? []),
     [qa.state],
   );
+  // QA's own sessions (its chat and the session of each case) live on the QA page.
+  // Keyed by content: a QA refresh with the same sessions must not re-sort Now.
+  const qaOwnKey = [
+    ...(qa.state?.repairSessions.filter((row) => row.owned).map((row) => row.session_id) ?? []),
+    ...(qa.state?.sessionId ? [qa.state.sessionId] : []),
+  ]
+    .sort()
+    .join('\n');
+  const qaOwnSessions = useMemo(() => new Set(qaOwnKey ? qaOwnKey.split('\n') : []), [qaOwnKey]);
   const knowledgeScope = useMemo<KnowledgeScope>(
     () => ({ kind: 'project', projectId }),
     [projectId],
@@ -283,6 +292,7 @@ export function ProjectPage({
           client={client}
           projectId={projectId}
           qaSessions={qaSessions}
+          hiddenSessions={qaOwnSessions}
           sessions={detail.sessions}
           layoutRevision={layoutRevision}
           selectedSessionId={selectedSessionId}

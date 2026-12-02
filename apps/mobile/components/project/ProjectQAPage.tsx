@@ -254,12 +254,15 @@ export function QAIssueDetail({
   canDecide,
   onDecide,
   onOpenSession,
+  archived = false,
 }: {
   issue: QAIssue;
   projectName: string;
   canDecide: boolean;
   onDecide: (decision: QAIssueDecision) => Promise<void>;
   onOpenSession: (sessionId: string) => void;
+  /** The case's repair session is archived: settled for two days, kept for its history. */
+  archived?: boolean;
 }) {
   const [pending, setPending] = useState<QAIssueDecision>();
   const decide = (decision: QAIssueDecision) => {
@@ -375,7 +378,9 @@ export function QAIssueDetail({
         {issue.sessionId ? (
           <Row
             title="Session"
-            subtitle={issue.sessionName ?? 'Repair session'}
+            subtitle={[issue.sessionName ?? 'Repair session', archived ? 'archived' : null]
+              .filter(Boolean)
+              .join(' · ')}
             leading={{ icon: 'message-square' }}
             navigates
             onPress={() => onOpenSession(issue.sessionId!)}

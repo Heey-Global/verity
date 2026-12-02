@@ -118,12 +118,9 @@ export function installRepairSupervision(
         return match ? { blocked: true } : { blocked: false };
       },
       terminated: repairTerminated,
-      spawn: async (projectId, sessionId) => {
+      spawn: async (projectId, sessionId, name) => {
         if (await deps.eventStore.getSession(sessionId)) return;
-        const result = await wiring.spawn(
-          { projectId, sessionId, name: 'QA · CI repair' },
-          app.log,
-        );
+        const result = await wiring.spawn({ projectId, sessionId, name }, app.log);
         if (result.statusCode >= 300) throw new Error('Repair session could not be created');
       },
       dispatch: async (sessionId, prompt, dispatchId, validate, sponsorUserId, projectId) => {
