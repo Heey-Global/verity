@@ -58,7 +58,7 @@ function fakeSource(runs: () => QAMetricsListedRun[]) {
     details: vi.fn((run: QAMetricsListedRun) =>
       Promise.resolve({ firstConclusion: 'failure', failedJobs: [`Lint of ${run.runId}`] }),
     ),
-    merges: vi.fn<QAMetricsSource['merges']>(() => Promise.resolve([])),
+    merges: vi.fn<QAMetricsSource['merges']>(() => Promise.resolve({ merges: [], complete: true })),
     workflows: vi.fn(() =>
       Promise.resolve([
         { workflowId: 'ci', name: 'CI', path: '.github/workflows/ci.yml', releaseTrigger: false },
@@ -127,13 +127,22 @@ describe('QA metrics collector', () => {
     expect(source.details).toHaveBeenCalledTimes(200);
     expect(source.details.mock.calls.map(([r]) => r.runId)).not.toContain('green');
     // An unfinished run holds the cursor so it is listed again when it ends.
-    expect((await ctx.store.qaMetrics.state('a'))?.collectedAt).toBeNull();
-    expect((await ctx.store.qaMetrics.state('a'))?.runsSince).toBe(iso(-3_600_000));
+    const collected = iso();
+    expect(await ctx.store.qaMetrics.state('a')).toMatchObject({
+      collectedAt: collected,
+      runsSince: iso(-3_600_000),
+    });
 
+    // An hour later only the leftover detail reads follow; nothing is listed again.
     clock += 3_600_000;
     await run.tick();
     expect(source.details).toHaveBeenCalledTimes(206);
-    expect((await ctx.store.qaMetrics.state('a'))?.collectedAt).toBe(iso());
+    expect(source.runs).toHaveBeenCalledOnce();
+    expect(source.workflows).toHaveBeenCalledOnce();
+    expect((await ctx.store.qaMetrics.state('a'))?.collectedAt).toBe(collected);
+    clock += 3_600_000;
+    await run.tick();
+    expect(source.details).toHaveBeenCalledTimes(206);
     const stored = (await ctx.store.qaMetrics.read('a', new Date(0))).runs;
     expect(stored.find((r) => r.runId === 'rerun')).toMatchObject({
       firstConclusion: 'failure',
@@ -155,14 +164,43 @@ describe('QA metrics collector', () => {
     expect(failing.runs).toHaveBeenCalledTimes(4);
   });
 
-  it('keeps a gap in the run listing visible', async () => {
+  it('keeps a gap in the run or merge listing visible', async () => {
     const source = fakeSource(() => [listed({})]);
     source.runs.mockResolvedValue({ runs: [listed({})], complete: false });
+    source.merges.mockResolvedValue({ merges: [], complete: false });
     await collector(() => source).tick();
     expect(await ctx.store.qaMetrics.state('a')).toMatchObject({
-      error: 'limited:runs',
+      error: 'limited:runs,merges',
       collectedAt: iso(),
     });
+  });
+
+  it('passes over a run it cannot read in detail, but stops at quota limits', async () => {
+    const runs = ['bad', 'next'].map((runId) =>
+      listed({ runId, conclusion: 'failure', firstConclusion: 'failure' }),
+    );
+    const source = fakeSource(() => runs);
+    source.details.mockImplementation((run) =>
+      run.runId === 'bad'
+        ? Promise.reject(new ForgeObservationError('invalid-response', 'jobs'))
+        : Promise.resolve({ firstConclusion: 'failure', failedJobs: ['Lint'] }),
+    );
+    await collector((id) => (id === 'a' ? source : undefined)).tick();
+    expect(await ctx.store.qaMetrics.undetailed('a', 10)).toEqual([]);
+    const stored = (await ctx.store.qaMetrics.read('a', new Date(0))).runs;
+    expect(stored.map((r) => [r.runId, r.failedJobs])).toEqual([
+      ['bad', null],
+      ['next', ['Lint']],
+    ]);
+
+    const limited = fakeSource(() => runs.map((r) => ({ ...r, runId: `${r.runId}-2` })));
+    limited.details.mockRejectedValue(new ForgeObservationError('rate-limit', 'jobs'));
+    // Project b was tried in the tick above; it is due again an hour later.
+    clock += 3_600_000;
+    await collector((id) => (id === 'b' ? limited : undefined)).tick();
+    expect(limited.details).toHaveBeenCalledOnce();
+    expect(await ctx.store.qaMetrics.undetailed('b', 10)).toHaveLength(2);
+    expect((await ctx.store.qaMetrics.state('b'))?.error).toBe('rate-limit:jobs');
   });
 
   it('records a failing project and still collects the others', async () => {

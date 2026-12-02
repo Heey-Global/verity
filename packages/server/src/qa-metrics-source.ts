@@ -19,13 +19,14 @@ export interface QAMetricsSource {
   runs(since: string): Promise<{ runs: QAMetricsListedRun[]; complete: boolean }>;
   /**
    * The first attempt's result and the jobs that failed; `null` fields when the
-   * forge does not say. Read only for finished runs that were run again or failed.
+   * forge does not say, or when the run is gone. Read only for finished runs
+   * that were run again or failed.
    */
   details(
     run: QAMetricsListedRun,
   ): Promise<{ firstConclusion: string | null; failedJobs: string[] | null }>;
-  /** Pull requests merged at or after `since`. */
-  merges(since: string): Promise<QAMetricsMerge[]>;
+  /** Pull requests merged at or after `since`; `complete` as for {@link runs}. */
+  merges(since: string): Promise<{ merges: QAMetricsMerge[]; complete: boolean }>;
   /** The repository's workflows with what starts them. */
   workflows(): Promise<QAMetricsWorkflow[]>;
 }

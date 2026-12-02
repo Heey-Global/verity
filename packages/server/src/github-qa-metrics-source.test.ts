@@ -161,10 +161,31 @@ describe('GitHub QA metrics source', () => {
           ]
         : [],
     );
-    expect(await source.merges('2026-11-30T00:00:00Z')).toEqual([
-      { number: 3, mergedAt: '2026-12-02T08:00:00Z', sha: 'm3' },
-    ]);
+    expect(await source.merges('2026-11-30T00:00:00Z')).toEqual({
+      merges: [{ number: 3, mergedAt: '2026-12-02T08:00:00Z', sha: 'm3' }],
+      complete: true,
+    });
     expect(calls).toHaveLength(1);
+  });
+
+  it('says when merges reach back further than ten pages', async () => {
+    const recent = { updated_at: '2026-12-02T09:00:00Z', merged_at: null };
+    const { source, calls } = github(() =>
+      Array.from({ length: 100 }, (_, i) => ({ number: i + 1, ...recent })),
+    );
+    expect((await source.merges('2026-11-30T00:00:00Z')).complete).toBe(false);
+    expect(calls).toHaveLength(10);
+  });
+
+  it('reports a run deleted since it was listed as having no details', async () => {
+    const { source } = github(() => new Response('{}', { status: 404 }));
+    const run = (
+      await github(() => ({
+        total_count: 1,
+        workflow_runs: [apiRun(1, { run_attempt: 2 })],
+      })).source.runs('2026-12-01T00:00:00Z')
+    ).runs[0]!;
+    expect(await source.details(run)).toEqual({ firstConclusion: null, failedJobs: null });
   });
 
   it('reads triggers from workflow files and skips dynamic workflows', async () => {

@@ -40,26 +40,54 @@ export function createQAMetricsCollector(deps: {
   let running = false;
   let stopped = false;
 
-  const due = (state: QAMetricsState | undefined) => {
-    if (!state) return true;
+  /** `list` reads everything new; `details` only continues the detail reads left over. */
+  const due = (state: QAMetricsState | undefined): 'list' | 'details' | false => {
+    if (!state) return 'list';
     if (state.attemptedAt && now() - Date.parse(state.attemptedAt) < HOUR - SLACK) return false;
-    return !state.collectedAt || now() - Date.parse(state.collectedAt) >= DAY - SLACK;
+    return !state.collectedAt || now() - Date.parse(state.collectedAt) >= DAY - SLACK
+      ? 'list'
+      : 'details';
   };
 
-  /** `started` is the tick's start: attempts are timed by when they were due, not when they ended. */
+  /** Detail reads up to the budget. A run that cannot be read in detail is passed
+   *  over rather than retried forever; quota, access and outages stop the attempt. */
+  async function readDetails(projectId: string, source: QAMetricsSource) {
+    const metrics = deps.store.qaMetrics;
+    for (const run of await metrics.undetailed(projectId, DETAIL_BUDGET)) {
+      if (stopped) break;
+      let found: Awaited<ReturnType<QAMetricsSource['details']>>;
+      try {
+        found = await source.details(run);
+      } catch (error) {
+        if (observationFailure(error).category !== 'invalid-response') throw error;
+        found = { firstConclusion: null, failedJobs: null };
+      }
+      await metrics.detail(projectId, run, found);
+    }
+  }
+
+  /**
+   * `started` is the tick's start: attempts are timed by when they were due,
+   * not when they ended. A listing counts as the day's collection once it is
+   * stored; leftover detail reads follow hourly without listing again.
+   */
   async function collect(
     project: ProjectRecord,
     state: QAMetricsState | undefined,
     started: number,
+    mode: 'list' | 'details',
   ) {
     const metrics = deps.store.qaMetrics;
+    const at = new Date(started).toISOString();
+    if (mode === 'details' && !(await metrics.undetailed(project.id, 1)).length) return;
     const source = await deps.source(project);
     if (!source) {
-      await metrics.attempted(project.id, {
-        at: new Date(started).toISOString(),
-        error: 'unsupported',
-        complete: false,
-      });
+      await metrics.attempted(project.id, { at, error: 'unsupported', complete: false });
+      return;
+    }
+    if (mode === 'details') {
+      await readDetails(project.id, source);
+      await metrics.attempted(project.id, { at, error: state?.error ?? null, complete: false });
       return;
     }
     const floor = started - QA_METRICS_BACKFILL_MS;
@@ -70,14 +98,10 @@ export function createQAMetricsCollector(deps: {
       Math.max(floor, Date.parse(state?.mergesSince ?? '') || floor),
     ).toISOString();
     const defaultBranch = await source.defaultBranch();
-    const { runs, complete: listed } = await source.runs(since);
-    if (!listed)
-      deps.log.warn(
-        { projectId: project.id, since },
-        'QA metrics: the forge did not list every run',
-      );
-    const merges = await source.merges(mergesSince);
+    const listedRuns = await source.runs(since);
+    const listedMerges = await source.merges(mergesSince);
     const workflows = await source.workflows();
+    const runs = listedRuns.runs;
     // The next listing starts at the oldest run still running, else the newest seen.
     const open = runs
       .filter(
@@ -99,23 +123,25 @@ export function createQAMetricsCollector(deps: {
             FAILED_CONCLUSIONS.includes(run.firstConclusion) ||
             FAILED_CONCLUSIONS.includes(run.conclusion ?? '')),
       })),
-      merges,
+      merges: listedMerges.merges,
       workflows,
       runsSince: new Date(runsSince).toISOString(),
       // Merges are listed by update; a day of overlap catches late listings.
       mergesSince: new Date(Math.max(floor, started - DAY)).toISOString(),
     });
-    for (const run of await metrics.undetailed(project.id, DETAIL_BUDGET)) {
-      if (stopped) break;
-      await metrics.detail(project.id, run, await source.details(run));
-    }
-    const complete = !(await metrics.undetailed(project.id, 1)).length;
-    // Runs the forge would not list are gone for good; the gap stays visible.
-    await metrics.attempted(project.id, {
-      at: new Date(started).toISOString(),
-      error: listed ? null : 'limited:runs',
-      complete,
-    });
+    // What the forge would not list is gone for good; the gap stays visible.
+    const gaps = [
+      ...(listedRuns.complete ? [] : ['runs']),
+      ...(listedMerges.complete ? [] : ['merges']),
+    ];
+    if (gaps.length)
+      deps.log.warn(
+        { projectId: project.id, since, gaps },
+        'QA metrics: the forge listing was cut short',
+      );
+    const error = gaps.length ? `limited:${gaps.join(',')}` : null;
+    await metrics.attempted(project.id, { at, error, complete: true });
+    await readDetails(project.id, source);
   }
 
   async function tick(): Promise<void> {
@@ -136,11 +162,12 @@ export function createQAMetricsCollector(deps: {
         )
           continue;
         const state = await deps.store.qaMetrics.state(project.id);
-        if (!due(state)) continue;
+        const mode = due(state);
+        if (!mode) continue;
         if (!(await deps.authorized(mandate.sponsor_user_id, project.id))) continue;
         if (await Promise.resolve(deps.deferred?.(project.id)).catch(() => false)) continue;
         try {
-          await collect(project, state, started);
+          await collect(project, state, started, mode);
         } catch (error) {
           const failure = observationFailure(error, 'qa-metrics');
           deps.log.warn({ projectId: project.id, failure }, 'QA metrics collection failed');

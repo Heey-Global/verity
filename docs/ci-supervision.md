@@ -296,14 +296,18 @@ merges from a day before the previous collection. Runs that have been in
 progress for more than two days stop holding the cursor back. Detail reads are
 limited to finished runs that were run again (to learn the first attempt's
 result) or failed (to name the failed jobs). There are at most 200 of them per
-project and attempt; the rest follow an hour later. A failed collection records
+project and attempt. The listing counts as the day's collection once it is
+stored; the remaining detail reads follow hourly without listing again. A run
+that cannot be read in detail (deleted, or an unexpected response) is passed
+over; quota, access and outages stop the attempt instead. A failed collection records
 its error category and step and is retried after an hour. It never holds up
 another project. Like monitoring, collection yields when background reads
 should spare the GitHub API quota.
 When a forge does not list every run (more than 1,000 in one hour on GitHub,
-or more than 5,000 in a Forgejo collection), the missing runs are not read
-later; the project's collection records `limited:runs` so the gap stays
-visible. Deleted workflows are ignored, and a workflow file that is missing or
+or more than 5,000 in a Forgejo collection) or every merge (more than 1,000
+closed pull requests updated since the last collection), the missing ones are
+not read later; the project's collection records `limited:runs` or
+`limited:merges` so the gap stays visible. Deleted workflows are ignored, and a workflow file that is missing or
 too large to be read inline does not count as a release by its trigger.
 
 GitHub and Forgejo projects are both collected through one source interface:

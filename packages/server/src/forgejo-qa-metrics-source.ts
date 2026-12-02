@@ -162,6 +162,7 @@ export function createForgejoQAMetricsSource(
     },
     async merges(since) {
       const merges: QAMetricsMerge[] = [];
+      let complete = false;
       for (let page = 1; page <= 20; page++) {
         const pulls = z
           .array(pullSchema)
@@ -179,10 +180,12 @@ export function createForgejoQAMetricsSource(
         if (
           pulls.length < 50 ||
           (oldest && Date.parse(when(oldest.updated_at) ?? '') < Date.parse(since))
-        )
+        ) {
+          complete = true;
           break;
+        }
       }
-      return merges;
+      return { merges, complete };
     },
     async workflows() {
       const workflows = new Map<string, QAMetricsWorkflow>();

@@ -150,10 +150,13 @@ export function createGitHubQAMetricsSource(
         return { runs: [...runs.values()], complete };
       },
       async details(run) {
+        const gone = { firstConclusion: null, failedJobs: null };
+        // A run deleted since it was listed has nothing more to tell.
+        const firstAttempt =
+          run.attempt === 1 ? null : await read(`actions/runs/${run.runId}/attempts/1`, true);
+        if (run.attempt > 1 && firstAttempt === null) return gone;
         const firstConclusion =
-          run.attempt === 1
-            ? run.conclusion
-            : runSchema.parse(await read(`actions/runs/${run.runId}/attempts/1`)).conclusion;
+          run.attempt === 1 ? run.conclusion : runSchema.parse(firstAttempt).conclusion;
         // The jobs of the attempt that failed first: what a pull request tripped on.
         const attempt = FAILED_CONCLUSIONS.includes(firstConclusion ?? '')
           ? 1
@@ -161,11 +164,12 @@ export function createGitHubQAMetricsSource(
             ? run.attempt
             : undefined;
         if (attempt === undefined) return { firstConclusion, failedJobs: [] };
-        const jobs = z
-          .object({ jobs: z.array(jobSchema) })
-          .parse(
-            await read(`actions/runs/${run.runId}/attempts/${attempt}/jobs?per_page=100`),
-          ).jobs;
+        const listing = await read(
+          `actions/runs/${run.runId}/attempts/${attempt}/jobs?per_page=100`,
+          true,
+        );
+        if (listing === null) return { firstConclusion, failedJobs: null };
+        const jobs = z.object({ jobs: z.array(jobSchema) }).parse(listing).jobs;
         return {
           firstConclusion,
           failedJobs: [
@@ -179,6 +183,7 @@ export function createGitHubQAMetricsSource(
       },
       async merges(since) {
         const merges: QAMetricsMerge[] = [];
+        let complete = false;
         for (let page = 1; page <= 10; page++) {
           const pulls = z
             .array(pullSchema)
@@ -195,9 +200,12 @@ export function createGitHubQAMetricsSource(
                 sha: pull.merge_commit_sha ?? null,
               });
           // Sorted by update: nothing merged since `since` can follow an older update.
-          if (pulls.length < 100 || Date.parse(pulls.at(-1)!.updated_at) < Date.parse(since)) break;
+          if (pulls.length < 100 || Date.parse(pulls.at(-1)!.updated_at) < Date.parse(since)) {
+            complete = true;
+            break;
+          }
         }
-        return merges;
+        return { merges, complete };
       },
       async workflows() {
         const listed = z
