@@ -79,9 +79,9 @@ describe('session process reports', () => {
     await reports().write(report({ ciAsOf: daysAgo(0.6) }));
     await reports().write(report({ sessionId: 'never', ciAsOf: null, prNumber: null }));
     await reports().write(report({ sessionId: 'done' }));
-    expect(await reports().awaitingCi('p')).toEqual([
-      { sessionId: 'never', prNumber: null },
-      { sessionId: 's', prNumber: 7 },
+    expect((await reports().awaitingCi('p')).map((r) => [r.sessionId, r.prNumber])).toEqual([
+      ['never', null],
+      ['s', 7],
     ]);
     await reports().updateCi('s', {
       prOpenedAt: daysAgo(1),
@@ -92,7 +92,7 @@ describe('session process reports', () => {
       reworkRounds: 2,
       ciWaitSeconds: 900,
     });
-    expect(await reports().awaitingCi('p')).toEqual([{ sessionId: 'never', prNumber: null }]);
+    expect((await reports().awaitingCi('p')).map((r) => r.sessionId)).toEqual(['never']);
     const [stored] = (await reports().list('p', new Date(0))).filter((r) => r.sessionId === 's');
     expect(stored).toMatchObject({ outcome: 'merged', turns: 3, ciRuns: 6, reworkRounds: 2 });
   });

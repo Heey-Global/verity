@@ -123,16 +123,23 @@ export class SessionProcessReportStore {
    * Reports of a project whose CI numbers were taken before the session ended:
    * runs collected later may still belong to them.
    */
-  async awaitingCi(projectId: string): Promise<{ sessionId: string; prNumber: number | null }[]> {
+  async awaitingCi(
+    projectId: string,
+  ): Promise<{ sessionId: string; prNumber: number | null; endedAt: string }[]> {
     return (
       await sql<{
         session_id: string;
         pr_number: number | null;
-      }>`select session_id, pr_number from session_process_reports where project_id = ${projectId}
+        ended_at: Date | string;
+      }>`select session_id, pr_number, ended_at from session_process_reports where project_id = ${projectId}
         and (ci_as_of is null or ci_as_of < ended_at)
         and ended_at >= now() - make_interval(days => ${PROCESS_REPORT_KEEP_DAYS})
         order by ended_at, session_id`.execute(this.db)
-    ).rows.map((row) => ({ sessionId: row.session_id, prNumber: row.pr_number }));
+    ).rows.map((row) => ({
+      sessionId: row.session_id,
+      prNumber: row.pr_number,
+      endedAt: iso(row.ended_at),
+    }));
   }
 
   /** Replaces a report's CI numbers with ones taken from a later collection. */

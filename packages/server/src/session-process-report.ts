@@ -160,7 +160,7 @@ export async function writeSessionProcessReport(
   if (!project || !['github', 'forgejo'].includes(project.kind ?? 'github')) return false;
   const timeline = await store.processReports.timeline(session.sessionId);
   if (!timeline) return false;
-  const ci = await collectedCi(store, project.id, end.prNumber);
+  const ci = await collectedCi(store, project.id, end.prNumber, end.at);
   return store.processReports.write(
     computeProcessReport({
       sessionId: session.sessionId,
@@ -202,13 +202,13 @@ async function collectedCi(
   store: Pick<EventStore, 'qaMetrics'>,
   projectId: string,
   prNumber: number | null,
+  endedAt: string,
 ): Promise<{ runs: QAMetricsRun[]; asOf: string } | null> {
   const asOf = (await store.qaMetrics.state(projectId))?.collectedAt;
   if (!asOf) return null;
-  return {
-    runs: prNumber === null ? [] : await store.qaMetrics.pullRequestRuns(projectId, prNumber),
-    asOf,
-  };
+  const runs = prNumber === null ? [] : await store.qaMetrics.pullRequestRuns(projectId, prNumber);
+  // Like turns, CI counts until the end: a pull request left open after a deletion goes on.
+  return { runs: runs.filter((run) => Date.parse(run.createdAt) <= Date.parse(endedAt)), asOf };
 }
 
 /**
@@ -221,7 +221,7 @@ export async function refreshProcessReportCi(
   projectId: string,
 ): Promise<void> {
   for (const report of await store.processReports.awaitingCi(projectId)) {
-    const ci = await collectedCi(store, projectId, report.prNumber);
+    const ci = await collectedCi(store, projectId, report.prNumber, report.endedAt);
     if (ci) await store.processReports.updateCi(report.sessionId, ciNumbers(ci));
   }
 }

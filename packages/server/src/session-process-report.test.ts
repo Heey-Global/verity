@@ -205,6 +205,8 @@ describe('writing a process report', () => {
           ...run({ createdAt: recent(90), startedAt: recent(90), completedAt: recent(70) }),
           needsDetail: false,
         },
+        // Pushed after the merge: not this session's work.
+        { ...run({ sha: 'later', createdAt: recent(30) }), needsDetail: false },
       ],
       merges: [],
       runsSince: recent(120),
