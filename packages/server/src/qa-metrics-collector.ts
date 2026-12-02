@@ -152,13 +152,15 @@ export function createQAMetricsCollector(deps: {
       })),
       merges: listedMerges.merges,
       workflows,
-      runsSince: new Date(
-        Number.isFinite(runsSince.open) ? runsSince.open : runsSince.newest,
-      ).toISOString(),
+      runsSince: listedRuns.complete
+        ? new Date(
+            Number.isFinite(runsSince.open) ? runsSince.open : runsSince.newest,
+          ).toISOString()
+        : since,
       // Merges are listed by update; a day of overlap catches late listings.
       mergesSince: new Date(Math.max(floor, started - DAY)).toISOString(),
     });
-    // What the forge would not list is gone for good; the gap stays visible.
+    // Keep an incomplete listing visible until the next listing.
     const gaps = [
       ...(listedRuns.complete ? [] : ['runs']),
       ...(listedMerges.complete ? [] : ['merges']),

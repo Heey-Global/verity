@@ -259,14 +259,17 @@ describe('QA metrics collector', () => {
     await earlyReport('merged-early');
     const prRun = listed({ pullRequests: [1] });
     const source = fakeSource(() => [prRun]);
-    source.runs.mockResolvedValueOnce({ runs: [prRun], complete: false });
+    source.runs.mockResolvedValueOnce({ runs: [], complete: false });
+    source.runs.mockImplementation((since) =>
+      Promise.resolve({ runs: prRun.createdAt >= since ? [prRun] : [], complete: true }),
+    );
     const run = collector((id) => (id === 'a' ? source : undefined));
     await run.tick();
     expect((await ctx.store.processReports.list('a', new Date(0)))[0]).toMatchObject({
       ciAsOf: null,
       ciRuns: 0,
     });
-    clock += 24 * 3_600_000;
+    clock += 3 * 24 * 3_600_000;
     await run.tick();
     expect((await ctx.store.processReports.list('a', new Date(0)))[0]).toMatchObject({
       ciAsOf: iso(),
