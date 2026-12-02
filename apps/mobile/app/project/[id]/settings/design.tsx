@@ -13,6 +13,7 @@ import {
 } from '../../../../components/settings/SettingsChrome';
 import { createVerityClient } from '../../../../lib/client';
 import { DESIGN_LEVELS } from '../../../../lib/designLevels';
+import { projectAccess } from '../../../../lib/projectAccess';
 import { projectIdParam, useProjectDetail } from '../../../../lib/useProjectDetail';
 
 export default function ProjectDesignSettingsScreen() {
@@ -39,6 +40,8 @@ function ProjectDesignView({ client, projectId }: { client: VerityClient; projec
   const [pending, setPending] = useState<ProjectDesignLevel | undefined>(undefined);
   const stored = detail?.settings?.designLevel ?? 'on_request';
   const level = pending ?? stored;
+  // The design level is a project setting only an administrator changes.
+  const { administrator } = projectAccess(detail?.viewer);
   const choose = async (next: ProjectDesignLevel) => {
     if (pending !== undefined || next === stored) return;
     setPending(next);
@@ -60,7 +63,9 @@ function ProjectDesignView({ client, projectId }: { client: VerityClient; projec
     >
       <SettingsGroup
         title="Mockups"
-        description="Mockups are shown after you approve a plan and before the agent builds it. You approve or discard each screen and tell the agent in the chat what to change and when to build. The agent builds them from the project's own components where it has them."
+        description={`Mockups are shown after you approve a plan and before the agent builds it. You approve or discard each screen and tell the agent in the chat what to change and when to build. The agent builds them from the project's own components where it has them.${
+          administrator ? '' : ' An administrator sets this for the project.'
+        }`}
       >
         <SettingsListPanel>
           {DESIGN_LEVELS.map((entry) => (
@@ -69,7 +74,7 @@ function ProjectDesignView({ client, projectId }: { client: VerityClient; projec
               title={entry.title}
               subtitle={entry.subtitle}
               selected={detail !== undefined && level === entry.level}
-              disabled={detail === undefined || pending !== undefined}
+              disabled={detail === undefined || pending !== undefined || !administrator}
               onPress={() => void choose(entry.level)}
             />
           ))}

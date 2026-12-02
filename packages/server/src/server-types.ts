@@ -170,6 +170,9 @@ export interface PublicProjectRecord extends Omit<
   latestReleaseUrl: string | null;
   latestReleasePublishedAt: string | null;
   vulnerabilitySummary?: VulnerabilitySummary | undefined;
+  /** `false` when the requesting person lacks Code in this project (ADR 0023
+   *  §1); absent when they hold it, or on an instance without accounts. */
+  viewerCanCode?: false;
   /** The project's QA role at a glance; absent when QA does not watch the project. */
   qaSummary?: ProjectQASummary | undefined;
   sandboxUpdate: SandboxUpdateStatus;

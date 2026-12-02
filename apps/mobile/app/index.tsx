@@ -143,10 +143,11 @@ import { useWidePane } from '../lib/useWidePane';
 import { KnowledgeColumn } from '../components/knowledge/KnowledgeBrowser';
 import { SHARED } from '../components/knowledge/knowledgeScope';
 import { ProjectCard } from '../components/project/ProjectCard';
+import { useIsAdministrator } from '../lib/useIsAdministrator';
 import { toneColor } from '../theme/tokens';
 import { useConfirm } from '../components/ui';
 import { tint } from '../components/ui/tint';
-import { deleteSessionRequest } from '../lib/deleteSessionRequest';
+import { deleteSummaryRequest as deleteRequest } from '../lib/deleteSessionRequest';
 
 export default function SessionsScreen() {
   const client = useMemo(() => createVerityClient(), []);
@@ -176,6 +177,8 @@ function SessionList({ client }: { client: VerityClient }) {
   // so it lives for the whole session with a ready client + bearer.
   usePushNotifications(client, baseUrl);
   const insets = useSafeAreaInsets();
+  // Only administrators create projects; a member is shown what was shared.
+  const administrator = useIsAdministrator();
   const { width } = useWindowDimensions();
   const { wide, sidebarWidth } = sessionLayout(width);
   // A `selected` route param preselects a session into the right pane — this is how
@@ -1030,9 +1033,11 @@ function SessionList({ client }: { client: VerityClient }) {
                   {projectsLoading ? 'Loading projects' : 'Welcome to Verity'}
                 </Text>
                 <Text style={styles.emptySubtitle}>
-                  Add a repository from GitHub or Forgejo, or create a local project to get started.
+                  {administrator === false
+                    ? 'Projects shared with you appear here.'
+                    : 'Add a repository from GitHub or Forgejo, or create a local project to get started.'}
                 </Text>
-                {!projectsLoading ? (
+                {!projectsLoading && administrator === true ? (
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="Add your first project"
@@ -1773,7 +1778,10 @@ const ProjectGroup = memo(function ProjectGroup({
                     )}
                   </Pressable>
                 ) : null}
-                {!controlPlane && group.repo?.owner && group.repo.repo ? (
+                {!controlPlane &&
+                group.project.viewerCanCode !== false &&
+                group.repo?.owner &&
+                group.repo.repo ? (
                   <Pressable
                     style={styles.projectIconButton}
                     accessibilityRole="button"
@@ -1870,45 +1878,6 @@ const ProjectGroup = memo(function ProjectGroup({
 // it is confirmed first, with the offer to keep a project session for its Wiki.
 // Used from the rename modal (opened by a row long-press, closed before asking)
 // and from the row's swipe/context-menu action.
-function deleteRequest(
-  session: SessionSummary,
-  remove: (sessionId: string, opts?: { force?: boolean; wiki?: boolean }) => Promise<void>,
-  afterSheet = false,
-) {
-  const deleteSession = (wiki: boolean, force = false) => {
-    void remove(session.sessionId, { force, wiki }).catch((error: unknown) => {
-      if (error instanceof VerityApiError && error.status === 409 && !force) {
-        Alert.alert(
-          'Session is still running',
-          `Verity could not stop "${sessionLabel(session)}" automatically. Delete it anyway? This permanently removes its history and worktree.`,
-          [
-            { text: 'Cancel', style: 'cancel' },
-            {
-              text: 'Delete anyway',
-              style: 'destructive',
-              onPress: () => deleteSession(wiki, true),
-            },
-          ],
-        );
-        return;
-      }
-      Alert.alert(
-        'Could not delete session',
-        error instanceof Error ? error.message : 'Please try again.',
-      );
-    });
-  };
-  return deleteSessionRequest(
-    {
-      label: sessionLabel(session),
-      projectId: session.projectId ?? null,
-      automation: Boolean(session.automation),
-    },
-    ({ wiki }) => deleteSession(wiki),
-    afterSheet,
-  );
-}
-
 function isVerityControlPlaneProject(project: ProjectRecord): boolean {
   return project.kind === 'control_plane';
 }

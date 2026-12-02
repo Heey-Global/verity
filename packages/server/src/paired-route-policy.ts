@@ -474,15 +474,18 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
     routeScopeKey('POST', '/projects/:id/network-shares/folders/:folderId/delete'),
     { kind: 'project', parameter: 'id', permission: 'execute' },
   ],
-  // Which Doppler configs a project reads from (ADR 0031); members see them next
-  // to their own tokens. Changing them stays with administrators, see below.
+  // Which Doppler configs a project reads from (ADR 0031); members with Code see
+  // them next to their own tokens, without the administrator's connection
+  // label. Changing them stays with administrators, see below.
   [
     routeScopeKey('GET', '/projects/:id/doppler/bindings'),
-    { kind: 'project', parameter: 'id', permission: 'read' },
+    { kind: 'project', parameter: 'id', permission: 'code' },
   ],
+  // Managing the project's repositories; sessions pick theirs through
+  // `/sessions/:id/repositories`.
   [
     routeScopeKey('GET', '/projects/:id/repositories'),
-    { kind: 'project', parameter: 'id', permission: 'read' },
+    { kind: 'project', parameter: 'id', permission: 'manage' },
   ],
   [
     routeScopeKey('GET', '/projects/:id/repository-instructions'),
@@ -635,7 +638,7 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
   ],
   [
     routeScopeKey('PUT', '/projects/:id/assistant'),
-    { kind: 'project', parameter: 'id', permission: 'execute' },
+    { kind: 'project', parameter: 'id', permission: 'manage' },
   ],
   [
     routeScopeKey('POST', '/projects/:id/repairs/approval'),
@@ -695,7 +698,7 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
   ],
   [
     routeScopeKey('GET', '/projects/:id/vulnerability-scan/ignores'),
-    { kind: 'project', parameter: 'id', permission: 'read' },
+    { kind: 'project', parameter: 'id', permission: 'code' },
   ],
   [
     routeScopeKey('POST', '/projects/:id/vulnerability-scan/ignores'),
@@ -707,7 +710,7 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
   ],
   [
     routeScopeKey('GET', '/projects/:id/vulnerability-scan'),
-    { kind: 'project', parameter: 'id', permission: 'read' },
+    { kind: 'project', parameter: 'id', permission: 'code' },
   ],
   [
     routeScopeKey('POST', '/projects/:id/vulnerability-fix'),
@@ -744,7 +747,7 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
   ],
   [
     routeScopeKey('GET', '/sessions/:id/vulnerability-scan'),
-    { kind: 'session', parameter: 'id', permission: 'read' },
+    { kind: 'session', parameter: 'id', permission: 'code' },
   ],
   [routeScopeKey('GET', '/sessions/:id'), { kind: 'session', parameter: 'id', permission: 'read' }],
   [
@@ -826,7 +829,11 @@ const activeUserRoutes = new Set([
   // to is authorized individually, like `GET /sessions/:id`. The WebSocket
   // handshake consumes the ticket, not a paired-device bearer.
   routeScopeKey('POST', '/live/ticket'),
+  // Control is filtered out for everyone but administrators inside the handler.
   routeScopeKey('GET', '/projects'),
+  // Models are narrowed to the person's own accounts inside the handler; with a
+  // `projectId` the handler also checks execute permission in that project.
+  routeScopeKey('GET', '/models'),
   // Sessions are filtered to readable projects inside the handler, and creating
   // one is checked against the target project there.
   routeScopeKey('GET', '/sessions'),

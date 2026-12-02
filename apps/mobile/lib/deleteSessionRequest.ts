@@ -1,3 +1,6 @@
+import { sessionLabel, VerityApiError, type SessionSummary } from '@verity/mobile';
+import { Alert } from 'react-native';
+
 import type { ConfirmRequest } from '../components/ui';
 
 /**
@@ -32,4 +35,45 @@ export function deleteSessionRequest(
       : {}),
     onConfirm: (wiki) => onDelete({ wiki: Boolean(session.projectId) && wiki }),
   };
+}
+
+/** The same confirmation for a listed session; a running one that would not
+ *  stop is offered a forced delete. */
+export function deleteSummaryRequest(
+  session: SessionSummary,
+  remove: (sessionId: string, opts?: { force?: boolean; wiki?: boolean }) => Promise<void>,
+  afterSheet = false,
+) {
+  const deleteSession = (wiki: boolean, force = false) => {
+    void remove(session.sessionId, { force, wiki }).catch((error: unknown) => {
+      if (error instanceof VerityApiError && error.status === 409 && !force) {
+        Alert.alert(
+          'Session is still running',
+          `Verity could not stop "${sessionLabel(session)}" automatically. Delete it anyway? This permanently removes its history and worktree.`,
+          [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Delete anyway',
+              style: 'destructive',
+              onPress: () => deleteSession(wiki, true),
+            },
+          ],
+        );
+        return;
+      }
+      Alert.alert(
+        'Could not delete session',
+        error instanceof Error ? error.message : 'Please try again.',
+      );
+    });
+  };
+  return deleteSessionRequest(
+    {
+      label: sessionLabel(session),
+      projectId: session.projectId ?? null,
+      automation: Boolean(session.automation),
+    },
+    ({ wiki }) => deleteSession(wiki),
+    afterSheet,
+  );
 }

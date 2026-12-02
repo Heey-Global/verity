@@ -381,7 +381,13 @@ export function ProjectDopplerBindings({
     body = (
       <View style={styles.fields}>
         <Text variant="body" tone="muted">
-          {`${binding.connectionLabel} · Doppler project ${binding.dopplerProject} · config ${binding.dopplerConfig}`}
+          {[
+            binding.connectionLabel,
+            `Doppler project ${binding.dopplerProject}`,
+            `config ${binding.dopplerConfig}`,
+          ]
+            .filter((part) => part !== undefined)
+            .join(' · ')}
         </Text>
         {binding.isDefault ? (
           <Text variant="body" tone="muted">
@@ -519,7 +525,9 @@ export function ProjectDopplerBindings({
             <Row
               key={binding.id}
               title={binding.reference}
-              subtitle={binding.connectionLabel}
+              {...(binding.connectionLabel !== undefined
+                ? { subtitle: binding.connectionLabel }
+                : {})}
               leading={{ icon: 'layers' }}
               tag={binding.isDefault ? <StatusTag intent="ready" label="Default" /> : undefined}
               trailing={

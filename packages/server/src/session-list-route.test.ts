@@ -466,3 +466,52 @@ it('leaves every field session.summary carries as summarizeSessions gives it', a
     await app.close();
   }
 });
+
+it('tells only Code holders that a session found new vulnerable packages', async () => {
+  // Findings are the code's business (ADR 0023 §1). The signal comes from a
+  // shared load, so leaving it in would show every reader of the project.
+  const app = Fastify();
+  app.addHook('onRequest', async (request) => {
+    request.localUserId = String(request.headers['x-test-user']);
+  });
+  registerSessionListRoute(app, {
+    store: {
+      listSessions: async () => [],
+      linkedSessionIds: async () => new Set(),
+      sessionSortOrders: async () => new Map(),
+      viewState: { sessionViews: async () => new Map() } as never,
+    },
+    summarizeSessions: async () =>
+      [
+        {
+          sessionId: 'found',
+          projectId: 'p',
+          attention: [
+            { code: 'vulnerability_new', message: '2 new vulnerable packages' },
+            { code: 'sandbox_disconnected', message: 'Sandbox disconnected' },
+          ],
+        },
+      ] as unknown as SessionSummary[],
+    collectAttention: async () => [],
+    prunePrSummaryCache: () => {},
+    pruneBranchCache: () => {},
+    requestAddressing: {
+      store: {
+        sessionPeople: { owners: async () => new Map() } as never,
+        isActiveAdministrator: async () => false,
+        hasProjectPermission: async (user, _project, permission) =>
+          permission !== 'code' || user === 'coder',
+      },
+    },
+  });
+  try {
+    const signals = async (user: string) =>
+      (await app.inject({ url: '/sessions', headers: { 'x-test-user': user } }))
+        .json<SessionSummary[]>()[0]
+        ?.attention?.map((signal) => signal.code);
+    expect(await signals('coder')).toEqual(['vulnerability_new', 'sandbox_disconnected']);
+    expect(await signals('reader')).toEqual(['sandbox_disconnected']);
+  } finally {
+    await app.close();
+  }
+});
