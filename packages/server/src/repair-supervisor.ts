@@ -70,7 +70,7 @@ export interface RepairSupervisorDeps {
 }
 
 /** "QA · Update glob to 14.0.6": the case as people know it, its pull request or workflow. */
-export function caseSessionName(incident: Pick<RepairIncident, 'resource' | 'evidence'>): string {
+function caseSessionName(incident: Pick<RepairIncident, 'resource' | 'evidence'>): string {
   const title =
     qaEvidenceTitle(incident.evidence) ??
     (incident.resource.startsWith('pr:')
