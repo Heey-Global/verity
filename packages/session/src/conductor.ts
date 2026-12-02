@@ -40,12 +40,7 @@ const WIKI_MAINTENANCE_DISALLOWED_TOOLS = [
   'ExitPlanMode',
   'EnterPlanMode',
 ] as const;
-import type {
-  PlanningConsent,
-  QueuedTurnOpts,
-  RunningTurnRecord,
-  SessionRecord,
-} from '@verity/store';
+import type { PlanningConsent, RunningTurnRecord, SessionRecord } from '@verity/store';
 import { monitorNetworkTurn } from './network-approval-monitor.js';
 import { DetachedApprovalLifecycle } from './detached-approval-lifecycle.js';
 import type { DetachedPermissionProvider } from './detached-permissions.js';
@@ -54,6 +49,14 @@ import { BACKGROUND_HOLD_MAX_MS, BACKGROUND_HOLD_TASK_ID } from './background-wo
 import { brokeredGrantChannel, type Backend, type BrokeredGrantChannel } from './backend.js';
 import { isCodexModel } from './codex-model.js';
 import { cleanupTurnImageAttachments, materializeFileAttachments } from './file-attachments.js';
+import {
+  originFields,
+  storeAttachments,
+  toRuntimeOpts,
+  toStorableOpts,
+  type PromptOrigin,
+} from './conductor-queue-options.js';
+export type { PromptOrigin } from './conductor-queue-options.js';
 import { createHandoffPromptResolver } from './conductor-handoff.js';
 import {
   runWithBackendResumeRecovery,
@@ -506,24 +509,6 @@ export interface TurnOptions {
    * stored content-addressed; the persisted `prompt` event references them by id.
    */
   attachments?: readonly AttachmentUpload[] | undefined;
-}
-
-/** Who a prompt came from: a linked peer session, and/or the local user the turn
- * runs for (ADR 0023 §2). Both are durable provenance on the `prompt` event, set
- * by the server and never taken from a request body. */
-export interface PromptOrigin {
-  origin?: 'secret-approval';
-  peer?: { sessionId: string; projectId: string; label: string; message: string };
-  initiatedBy?: { userId: string };
-}
-
-// Omit unset provenance from persisted events.
-function originFields(origin: PromptOrigin): PromptOrigin {
-  return {
-    ...(origin.origin ? { origin: origin.origin } : {}),
-    ...(origin.peer ? { peer: origin.peer } : {}),
-    ...(origin.initiatedBy ? { initiatedBy: origin.initiatedBy } : {}),
-  };
 }
 
 export interface DispatchTurnOptions extends PromptOrigin {
@@ -3018,7 +3003,7 @@ export class Conductor {
       await this.emitPrompt(
         sessionId,
         displayPrompt,
-        await this.storeAttachments(opts.attachments),
+        await storeAttachments(this.deps.store, opts.attachments),
         false,
         origin,
       );
@@ -3216,7 +3201,8 @@ export class Conductor {
       const id = randomUUID();
       let accepted = true;
       const enqueue = (async (): Promise<void> => {
-        const storedOpts = await this.toStorableOpts(
+        const storedOpts = await toStorableOpts(
+          this.deps.store,
           opts,
           displayPrompt === prompt ? undefined : displayPrompt,
           originFields(dispatchOpts),
@@ -3397,7 +3383,7 @@ export class Conductor {
         await this.emitPrompt(
           sessionId,
           displayPrompt,
-          await this.storeAttachments(opts.attachments),
+          await storeAttachments(this.deps.store, opts.attachments),
           false,
           originFields(launchOpts),
         );
@@ -3700,7 +3686,7 @@ export class Conductor {
         // Rehydrate before touching the queue so a row that fails to rehydrate (e.g.
         // a blob-store error reading its attachment) is skipped cleanly — one bad row
         // must NOT strand the whole backlog at startup. Logged + skipped, not fatal.
-        const opts = await this.toRuntimeOpts(row.opts);
+        const opts = await toRuntimeOpts(this.deps.store, row.opts);
         const queue = this.queues.get(row.sessionId) ?? [];
         queue.push({
           id: row.id,
@@ -4683,7 +4669,8 @@ export class Conductor {
         for (const prompt of prompts) {
           queue.push({
             prompt: prompt.text,
-            opts: await this.toRuntimeOpts(
+            opts: await toRuntimeOpts(
+              this.deps.store,
               prompt.attachments !== undefined ? { attachments: prompt.attachments } : {},
             ),
             displayPrompt: prompt.text,
@@ -4786,7 +4773,7 @@ export class Conductor {
         // The lock is now held. Any failure before launchAcceptedTurn takes ownership
         // of the release must release it here, or the session hangs busy forever.
         try {
-          const attachments = await this.storeAttachments(next.opts.attachments);
+          const attachments = await storeAttachments(this.deps.store, next.opts.attachments);
           const text = next.displayPrompt ?? next.prompt;
           const event: AgentEvent =
             attachments && attachments.length > 0
@@ -4918,7 +4905,7 @@ export class Conductor {
             (
               opts.persistPrompt === false
                 ? Promise.resolve()
-                : this.storeAttachments(opts.attachments).then((attachments) =>
+                : storeAttachments(this.deps.store, opts.attachments).then((attachments) =>
                     this.emitPrompt(
                       publicSessionId,
                       opts.prompt,
@@ -5235,91 +5222,6 @@ export class Conductor {
   }
 
   /**
-   * Persist each uploaded image content-addressed in the store and return the
-   * `prompt`-event references (id = the SHA-256 hash). Returns `undefined` for a
-   * turn with no attachments. The heavy base64 is stored once here, NOT inlined
-   * into the event — so opening a session never transfers the image backlog.
-   */
-  private async storeAttachments(
-    uploads?: readonly AttachmentUpload[],
-  ): Promise<Attachment[] | undefined> {
-    if (!uploads || uploads.length === 0) return undefined;
-    return Promise.all(
-      uploads.map(async (u): Promise<Attachment> => {
-        const id = await this.deps.store.putAttachment(u.mediaType, u.data);
-        // Carry `fileName` for file attachments so the transcript can label them and a
-        // rehydrated queued turn can re-materialize them under the right name.
-        return u.kind === 'file'
-          ? { kind: 'file', mediaType: u.mediaType, fileName: u.fileName, id }
-          : { kind: 'image', mediaType: u.mediaType, id };
-      }),
-    );
-  }
-
-  /**
-   * Serialize a turn's options for the durable queue (issue #80): copy the scalar
-   * options verbatim and replace the heavy raw `attachments` uploads with their
-   * content-addressed references (stored once in the blob table), so a queued
-   * screenshot survives a restart without bloating the row. The inverse of
-   * {@link toRuntimeOpts}.
-   */
-  private async toStorableOpts(
-    opts: TurnOptions,
-    displayPrompt?: string,
-    origin: PromptOrigin = {},
-  ): Promise<QueuedTurnOpts> {
-    const attachments = await this.storeAttachments(opts.attachments);
-    return {
-      ...(opts.permissionMode !== undefined ? { permissionMode: opts.permissionMode } : {}),
-      ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
-      ...(opts.model !== undefined ? { model: opts.model } : {}),
-      ...(opts.allowedTools !== undefined ? { allowedTools: [...opts.allowedTools] } : {}),
-      ...(opts.disallowedTools !== undefined ? { disallowedTools: [...opts.disallowedTools] } : {}),
-      ...(attachments !== undefined ? { attachments } : {}),
-      ...(displayPrompt !== undefined ? { displayPrompt } : {}),
-      ...originFields(origin),
-    };
-  }
-
-  /**
-   * Rehydrate a {@link QueuedTurnOpts} read back from the durable queue into runtime
-   * {@link TurnOptions} (issue #80): the inverse of {@link toStorableOpts}. Each
-   * attachment reference is re-read from the content-addressed blob store and
-   * re-encoded as a base64 upload so the recovered turn dispatches exactly like a
-   * freshly-sent one. A ref whose blob is missing is dropped (the turn still runs).
-   */
-  private async toRuntimeOpts(stored: QueuedTurnOpts): Promise<TurnOptions> {
-    let attachments: AttachmentUpload[] | undefined;
-    if (stored.attachments && stored.attachments.length > 0) {
-      const uploads: AttachmentUpload[] = [];
-      for (const ref of stored.attachments) {
-        let data: string | undefined;
-        if (ref.id !== undefined) {
-          const blob = await this.deps.store.getAttachment(ref.id);
-          if (blob) data = blob.bytes.toString('base64');
-        } else if (ref.data !== undefined) {
-          data = ref.data;
-        }
-        if (data === undefined) continue;
-        uploads.push(
-          ref.kind === 'file'
-            ? { kind: 'file', mediaType: ref.mediaType, fileName: ref.fileName, data }
-            : { kind: 'image', mediaType: ref.mediaType, data },
-        );
-      }
-      if (uploads.length > 0) attachments = uploads;
-    }
-    return {
-      ...(stored.permissionMode !== undefined ? { permissionMode: stored.permissionMode } : {}),
-      ...(stored.timeoutMs !== undefined ? { timeoutMs: stored.timeoutMs } : {}),
-      ...(stored.model !== undefined ? { model: stored.model } : {}),
-      ...(stored.allowedTools !== undefined ? { allowedTools: stored.allowedTools } : {}),
-      ...(stored.disallowedTools !== undefined ? { disallowedTools: stored.disallowedTools } : {}),
-      ...(attachments !== undefined ? { attachments } : {}),
-    };
-  }
-
-  /**
    * Persist the operator's prompt as a canonical `prompt` event (so the
    * operator's own message shows in the transcript — claude's stream doesn't
    * echo it) and fan it out to live subscribers.
@@ -5369,7 +5271,7 @@ export class Conductor {
       await this.emitPrompt(
         sessionId,
         prompt,
-        await this.storeAttachments(opts.attachments),
+        await storeAttachments(this.deps.store, opts.attachments),
         true,
         origin,
       );
