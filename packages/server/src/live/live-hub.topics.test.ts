@@ -185,8 +185,6 @@ describe('LiveHub domain-event topics', () => {
     w.hub.close();
   });
 
-  // The project collection carries every project; a subscriber learning of a
-  // project it may not read would learn that the project exists.
   // Findings are the code's business (ADR 0023 §1). The row is published once
   // for every viewer, so without this a reader would hear of new vulnerable
   // packages over the live channel that `GET /sessions` leaves out for them.
@@ -220,6 +218,8 @@ describe('LiveHub domain-event topics', () => {
     w.hub.close();
   });
 
+  // The project collection carries every project; a subscriber learning of a
+  // project it may not read would learn that the project exists.
   it('delivers each project of the collection only to those who may read it', async () => {
     const w = world();
     const alice = w.connect('alice');
