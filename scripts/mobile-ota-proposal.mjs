@@ -45,8 +45,12 @@ export function otaReleasePlan(runtime, releases) {
   };
 }
 
+/** Paginated pull request listings with whole pull request objects outgrew
+ * execFileSync's default 1 MiB, which failed the job with ENOBUFS. */
+const MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
 /** @param {string} command @param {string[]} args */
-const run = (command, args) => execFileSync(command, args, { encoding: 'utf8' }).trim();
+const run = (command, args) =>
+  execFileSync(command, args, { encoding: 'utf8', maxBuffer: MAX_OUTPUT_BYTES }).trim();
 const repository = () => {
   const value = process.env.GITHUB_REPOSITORY ?? '';
   if (!/^[\w.-]+\/[\w.-]+$/u.test(value)) throw new Error('Invalid GITHUB_REPOSITORY');

@@ -168,6 +168,31 @@ describe('repair supervision', () => {
     expect(incidents.find((i) => i.revision === 'sha1')?.state).toBe('superseded');
     expect(incidents.find((i) => i.revision === 'sha2')?.state).toBe('resolved');
   });
+  it('records a failure and its fix once while the checks stay green', async () => {
+    await ctx.store.repairs.configure('a', 'user', 'monitor');
+    const h = harness();
+    await h.supervisor.sweep();
+    const green = {
+      ...h.observation.statuses[0]!.status,
+      pipeline: 'success' as const,
+      mergeState: 'clean' as const,
+      checks: { completed: 1, total: 1, successful: 1, failed: 0, pending: 0 },
+    };
+    h.observation.statuses[0]!.status = green;
+    // Every sweep sees the same green head; each one used to reopen the resolved
+    // incident and write "failed" and "green again" to the QA page.
+    for (let n = 0; n < 4; n++) await h.supervisor.sweep();
+    const kinds = (await ctx.store.repairs.activity('a')).map((step) => step.kind);
+    expect(kinds.filter((kind) => kind === 'failed')).toHaveLength(1);
+    expect(kinds.filter((kind) => kind === 'fixed')).toHaveLength(1);
+    expect((await ctx.store.repairs.incidents('a'))[0]?.state).toBe('resolved');
+    // A later green push after the fix is not a new failure either.
+    h.observation.statuses[0]!.status = { ...green, headSha: 'sha3' };
+    for (let n = 0; n < 2; n++) await h.supervisor.sweep();
+    const later = (await ctx.store.repairs.activity('a')).map((step) => step.kind);
+    expect(later.filter((kind) => kind === 'failed')).toHaveLength(1);
+    expect(later.filter((kind) => kind === 'fixed')).toHaveLength(1);
+  });
   it('does not dispatch when consent is revoked during session creation', async () => {
     await ctx.store.repairs.configure('a', 'user', 'automatic');
     const h = harness();

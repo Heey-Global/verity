@@ -6,6 +6,20 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.117.0](https://github.com/Heey-Global/verity/compare/v4.116.0...v4.117.0) (2026-12-01)
+
+
+### Features
+
+* **metrics:** report GitHub calls per cause and endpoint kind ([#3154](https://github.com/Heey-Global/verity/issues/3154)) ([1e8fba7](https://github.com/Heey-Global/verity/commit/1e8fba729487ab6a9765d50b8f3fc9902ac44afd))
+
+
+### Bug Fixes
+
+* **deps:** update glob override to 14.0.6 ([#3149](https://github.com/Heey-Global/verity/issues/3149)) ([2ea1dad](https://github.com/Heey-Global/verity/commit/2ea1dad3775f0a4ecf7be65523880deb8a87d793))
+* **network-shares:** preserve SMB private-use filenames ([#3156](https://github.com/Heey-Global/verity/issues/3156)) ([7f665c8](https://github.com/Heey-Global/verity/commit/7f665c8ee8d6bf1599b0f104186b75e7706842a1))
+* **server:** give legacy sessions to Verity Control and its topic to administrators ([#3150](https://github.com/Heey-Global/verity/issues/3150)) ([36d0238](https://github.com/Heey-Global/verity/commit/36d02388f1242d3347a22e73a1a9c03104c0ba8d))
+
 ## [4.116.0](https://github.com/Heey-Global/verity/compare/v4.115.1...v4.116.0) (2026-12-01)
 
 

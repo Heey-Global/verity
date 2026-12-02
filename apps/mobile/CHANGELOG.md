@@ -1,5 +1,41 @@
 # Changelog
 
+## [1.98.0](https://github.com/Heey-Global/verity/compare/mobile-v1.97.0...mobile-v1.98.0) (2026-12-01)
+
+
+### Features
+
+* **live:** announce branch changes of open sessions in their session row ([#3022](https://github.com/Heey-Global/verity/issues/3022)) ([b265c2a](https://github.com/Heey-Global/verity/commit/b265c2a8baef386a85367ffeed46445c61200e40))
+* **live:** announce changes that reach the overview only as invalidations ([#3028](https://github.com/Heey-Global/verity/issues/3028)) ([4f05bb9](https://github.com/Heey-Global/verity/commit/4f05bb97e1f19a41542b4fa34a413b421d00785f))
+* **live:** announce server attention to administrators on a server topic ([#3016](https://github.com/Heey-Global/verity/issues/3016)) ([04f6e3c](https://github.com/Heey-Global/verity/commit/04f6e3c65ee7802af54a9bb4c80e094ab6e73c3b))
+* **live:** stop watching overview routes that topics cover live ([#3031](https://github.com/Heey-Global/verity/issues/3031)) ([7118659](https://github.com/Heey-Global/verity/commit/71186595234a7a25aac43b0c45d98e3a5eb0d00f))
+* **mobile:** move the server widget to the end of Home and draw it as meters ([#3048](https://github.com/Heey-Global/verity/issues/3048)) ([294e125](https://github.com/Heey-Global/verity/commit/294e125faa6cfd49cce54c4bb6dae4473604078b))
+* **mobile:** show the project name in the session header ([#3075](https://github.com/Heey-Global/verity/issues/3075)) ([7159797](https://github.com/Heey-Global/verity/commit/7159797c23d35087ee48abb7d143f4f245b10e85))
+* **mockups:** show HTML mockups whole and swipeable like pictures ([#3083](https://github.com/Heey-Global/verity/issues/3083)) ([55923ff](https://github.com/Heey-Global/verity/commit/55923ffd66ef8500e69d8ee7a26619332a14469a))
+* **network-shares:** browse and change network share folders in the session file explorer ([#3118](https://github.com/Heey-Global/verity/issues/3118)) ([af27d69](https://github.com/Heey-Global/verity/commit/af27d694cc13fab81476059c8876dfb9b03c9fb1))
+* **network-shares:** give agents SMB folders granted per project ([#3015](https://github.com/Heey-Global/verity/issues/3015)) ([9e36826](https://github.com/Heey-Global/verity/commit/9e368263b01bd8b2aa829b9dee915ba7eda169c4))
+* **network-shares:** let agents create folders and rename, move and delete items ([#3032](https://github.com/Heey-Global/verity/issues/3032)) ([955aaaf](https://github.com/Heey-Global/verity/commit/955aaafae88e1e8d9872c8d30bcd2a4c9adccbfe))
+* **network-shares:** set network folder access per team member ([#3089](https://github.com/Heey-Global/verity/issues/3089)) ([8fd36cc](https://github.com/Heey-Global/verity/commit/8fd36cc24b83abab376cb1f21e0bc76900d0cbb7))
+* **qa:** show what QA does in plain words, open its chat anytime, and keep QA beside the project on wide screens ([#3084](https://github.com/Heey-Global/verity/issues/3084)) ([59badf8](https://github.com/Heey-Global/verity/commit/59badf897afafa3b9ef971ec16c1b98c380ba487))
+
+
+### Bug Fixes
+
+* **live:** keep the last pull request status while a refresh is out ([#3049](https://github.com/Heey-Global/verity/issues/3049)) ([1ee8695](https://github.com/Heey-Global/verity/commit/1ee8695d0f5501ce89d320e835f2ed5ff67821d3))
+* **mobile:** align server resources with the Home bottom edge ([#3080](https://github.com/Heey-Global/verity/issues/3080)) ([a6723d8](https://github.com/Heey-Global/verity/commit/a6723d89c5417fa8307a748eb905d1f001708311))
+* **mobile:** anchor Home server resources to the bottom ([#3077](https://github.com/Heey-Global/verity/issues/3077)) ([121f358](https://github.com/Heey-Global/verity/commit/121f358b663af3250b06c2d3b4ab72c98b8f6f09))
+* **mobile:** show network share access button labels ([#3155](https://github.com/Heey-Global/verity/issues/3155)) ([78dbc01](https://github.com/Heey-Global/verity/commit/78dbc01a5b2c1df503f540f257ff94c8e8aba001))
+* **network-shares:** treat a new account as a new target and harden the follow-ups ([#3027](https://github.com/Heey-Global/verity/issues/3027)) ([d917906](https://github.com/Heey-Global/verity/commit/d917906a82c34bd1b069baa10c2c470b45a49cd5))
+* **release:** close undeliverable OTA release PRs and surface OTA update status ([#3025](https://github.com/Heey-Global/verity/issues/3025)) ([f336eee](https://github.com/Heey-Global/verity/commit/f336eee52b0dd90384ad20aaf74aa01d21c944d8))
+* **session:** filter completed PRs and align dismiss button ([#3082](https://github.com/Heey-Global/verity/issues/3082)) ([866798c](https://github.com/Heey-Global/verity/commit/866798c99f5ef90a5464213966b3039e36cad3e8))
+* **web:** show the app version and server release notes ([#3123](https://github.com/Heey-Global/verity/issues/3123)) ([85bcdeb](https://github.com/Heey-Global/verity/commit/85bcdebc8fa68da629d8310190f661bc423f73ef))
+
+
+### Performance Improvements
+
+* **mobile:** follow sessions without a project on their own topic ([#3148](https://github.com/Heey-Global/verity/issues/3148)) ([5ae636b](https://github.com/Heey-Global/verity/commit/5ae636b5f20e38c2de7dfcdd291c7e71a169b87f))
+* **mobile:** keep content-addressed images once downloaded over a pinned connection ([#3158](https://github.com/Heey-Global/verity/issues/3158)) ([c8ef782](https://github.com/Heey-Global/verity/commit/c8ef782b80b1d1ef60ad317cc7b0dcfbcad80dad))
+
 ## [1.97.0](https://github.com/Heey-Global/verity/compare/mobile-v1.96.0...mobile-v1.97.0) (2026-11-27)
 
 

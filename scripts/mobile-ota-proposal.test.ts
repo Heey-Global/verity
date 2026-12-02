@@ -667,6 +667,9 @@ it('closes the open OTA release PR when main gains native changes', () => {
 it('lists a release PR history larger than the child output buffer', () => {
   const result = planFixture({ nativeChange: true, history: 100 });
   expect(result.status, result.stderr).toBe(0);
+  expect(result.listings).toEqual([
+    expect.arrayContaining(['--paginate', '--jq', pullListingFilter]),
+  ]);
   expect(result.stdout).toContain('Closed undeliverable Staging OTA release PR #2992.');
 });
 
@@ -749,5 +752,26 @@ it('retries pending label cleanup on a closed unmerged OTA PR', () => {
     expect(calls.some((args) => args.includes('--remove-label'))).toBe(true);
   } finally {
     vi.unstubAllEnvs();
+  }
+});
+
+// Even after projection, the complete paginated output can exceed the
+// default 1 MiB buffer. Pad an empty listing with blank lines to isolate
+// the buffer limit from projection and PR matching.
+it('reads a pull request listing larger than the default output buffer', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'verity-ota-buffer-'));
+  try {
+    mkdirSync(join(cwd, 'bin'));
+    writeFileSync(
+      join(cwd, 'bin/gh'),
+      `#!${process.execPath}\nprocess.stdout.write('\\n'.repeat(2 * 1024 * 1024));\n`,
+    );
+    chmodSync(join(cwd, 'bin/gh'), 0o755);
+    vi.stubEnv('PATH', `${join(cwd, 'bin')}:${process.env.PATH ?? ''}`);
+    vi.stubEnv('GITHUB_REPOSITORY', 'acme/app');
+    expect(hasOtaProductionProposal('runtime', 'mobile-ota-v1.0.0', 'a'.repeat(40))).toBe(false);
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(cwd, { recursive: true, force: true });
   }
 });
