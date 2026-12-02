@@ -62,6 +62,36 @@ const api = (...args) => /** @type {T} */ (captureJson('gh', ['api', ...args]));
 /** @typedef {{number: number, state?: string, merged_at: string | null, merge_commit_sha?: string, base: {ref: string}, head: {ref: string, sha: string}, user?: {login: string}, labels?: Array<{name: string}>}} Pull */
 
 /**
+ * The fields the PR checks read, one compact JSON object per line. Release PRs
+ * are listed with `state=all`, so the full objects grow with every release and
+ * outgrew the 1 MiB output buffer of `execFileSync` (spawnSync ENOBUFS), which
+ * failed planning before any PR was checked. `--slurp` cannot be combined with
+ * `--jq`, so each page is projected and flattened here instead.
+ */
+export const pullListingFilter =
+  '.[] | {number, state, merged_at, base: {ref: .base.ref}, ' +
+  'head: {ref: .head.ref, sha: .head.sha}, user: {login: .user.login}, ' +
+  'labels: [(.labels // [])[] | {name}]} | tojson';
+
+/**
+ * @param {(command: string, args: string[]) => string} execute
+ * @param {string} endpoint
+ * @param {string} invalid
+ * @returns {Pull[]}
+ */
+function listPulls(execute, endpoint, invalid) {
+  const output = execute('gh', ['api', '--paginate', '--jq', pullListingFilter, endpoint]);
+  /** @type {unknown[]} */
+  const pulls = output
+    .split('\n')
+    .filter((line) => line.trim())
+    .map((line) => /** @type {unknown} */ (JSON.parse(line)));
+  if (pulls.some((pull) => typeof pull !== 'object' || pull === null || Array.isArray(pull)))
+    throw new Error(invalid);
+  return /** @type {Pull[]} */ (pulls);
+}
+
+/**
  * @param {string} runtime
  * @param {string} baseline
  * @param {Release[]} releases
@@ -97,24 +127,11 @@ export const otaReleaseBranch = 'release-please--branches--main--components--mob
  */
 export function closeUndeliverableOtaReleasePrs(execute = run) {
   const owner = repository().split('/')[0] ?? '';
-  /** @type {unknown} */
-  const rawPages = JSON.parse(
-    execute('gh', [
-      'api',
-      '--paginate',
-      '--slurp',
-      `repos/${repository()}/pulls?state=all&base=main&head=${encodeURIComponent(`${owner}:${otaReleaseBranch}`)}&per_page=100`,
-    ]),
+  const pulls = listPulls(
+    execute,
+    `repos/${repository()}/pulls?state=all&base=main&head=${encodeURIComponent(`${owner}:${otaReleaseBranch}`)}&per_page=100`,
+    'Invalid OTA release PR listing',
   );
-  if (
-    !Array.isArray(rawPages) ||
-    rawPages.some(
-      (page) =>
-        !Array.isArray(page) || page.some((pull) => typeof pull !== 'object' || pull === null),
-    )
-  )
-    throw new Error('Invalid OTA release PR listing');
-  const pulls = /** @type {Pull[]} */ (rawPages.flat());
   /** @type {number[]} */
   const closed = [];
   for (const pull of pulls) {
@@ -404,19 +421,11 @@ function mergedVersion(runtime) {
  */
 export function hasOtaProductionProposal(runtime, tag, source, execute = run) {
   const branch = `automation/promote-mobile-ota-${runtime}`;
-  /** @type {unknown} */
-  const rawPages = JSON.parse(
-    execute('gh', [
-      'api',
-      '--paginate',
-      '--slurp',
-      `repos/${repository()}/pulls?state=open&base=main&head=${encodeURIComponent(`${repository().split('/')[0]}:${branch}`)}&per_page=100`,
-    ]),
+  const pulls = listPulls(
+    execute,
+    `repos/${repository()}/pulls?state=open&base=main&head=${encodeURIComponent(`${repository().split('/')[0]}:${branch}`)}&per_page=100`,
+    'Invalid OTA Production proposal listing',
   );
-  const pages = /** @type {Pull[][]} */ (rawPages);
-  if (!Array.isArray(pages) || pages.some((page) => !Array.isArray(page)))
-    throw new Error('Invalid OTA Production proposal listing');
-  const pulls = /** @type {Pull[]} */ (pages.flat());
   if (pulls.length > 1) throw new Error('Ambiguous OTA Production proposals');
   const pull = pulls[0];
   if (!pull) return false;

@@ -18,8 +18,36 @@ import {
   otaPlanningBaseline,
   otaSourcePath,
   otaVersionPath,
+  pullListingFilter,
   releasePatchId,
 } from './mobile-ota-proposal.mjs';
+
+/**
+ * What `gh api --paginate --jq <filter>` prints for these pages. Real jq applies
+ * the production filter, so a field the projection drops fails the checks that
+ * read it instead of passing against a hand-written listing.
+ */
+function pullListing(pages: unknown[][]): string {
+  return pages
+    .map((page) => {
+      const result = spawnSync('jq', ['-r', pullListingFilter], {
+        input: JSON.stringify(page),
+        encoding: 'utf8',
+      });
+      if (result.status !== 0) throw new Error(result.stderr || 'jq failed');
+      return result.stdout;
+    })
+    .join('');
+}
+
+/** The tail of a fake `gh`: print `response` as gh would, honouring `--jq` per page. */
+const fakeGhOutput = `const jq=args.indexOf('--jq');
+if (jq < 0) process.stdout.write(JSON.stringify(response));
+else for (const page of response) {
+  const result=require('node:child_process').spawnSync('jq',['-r',args[jq+1]],{input:JSON.stringify(page),encoding:'utf8'});
+  if (result.status !== 0) throw new Error(result.stderr);
+  process.stdout.write(result.stdout);
+}`;
 
 it('allocates patches from the latest staged release even before production catches up', () => {
   expect(
@@ -218,7 +246,7 @@ else if (endpoint.includes('/pulls?')) response=[[${JSON.stringify(pr)}]];
 else if (endpoint.includes('/contents/')) response={content: ${JSON.stringify(Buffer.from(options.reviewedVersion ?? '1.52.4').toString('base64'))}};
 else if (endpoint.endsWith('/pulls/2992')) response={state:'closed',merged_at:null};
 else throw new Error('Unexpected gh invocation: '+args.join(' '));
-process.stdout.write(JSON.stringify(response));
+${fakeGhOutput}
 `;
   const git = `#!${process.execPath}
 const command = process.argv[2];
@@ -504,7 +532,7 @@ it('checks exact Production proposal ownership and candidate at its immutable he
   const check = (pulls: unknown[], artifact = candidate) =>
     hasOtaProductionProposal(runtime, candidate.tag, source, (command, args) => {
       if (command === 'git') return args[0] === 'for-each-ref' ? JSON.stringify(candidate) : source;
-      if (args.some((arg) => arg.includes('/pulls?'))) return JSON.stringify([pulls]);
+      if (args.some((arg) => arg.includes('/pulls?'))) return pullListing([pulls]);
       expect(args.at(-1)).toContain(`?ref=${pull.head.sha}`);
       return JSON.stringify({ content: Buffer.from(JSON.stringify(artifact)).toString('base64') });
     });
@@ -517,7 +545,7 @@ it('checks exact Production proposal ownership and candidate at its immutable he
   vi.unstubAllEnvs();
 });
 
-function planFixture(options: { nativeChange: boolean; author?: string }) {
+function planFixture(options: { nativeChange: boolean; author?: string; history?: number }) {
   const cwd = mkdtempSync(join(tmpdir(), 'verity-ota-plan-'));
   mkdirSync(join(cwd, 'bin'));
   const head = 'a'.repeat(40);
@@ -529,6 +557,14 @@ function planFixture(options: { nativeChange: boolean; author?: string }) {
     head: { ref: 'release-please--branches--main--components--mobile-ota', sha: 'b'.repeat(40) },
     user: { login: options.author ?? 'verity-release-bot-2[bot]' },
   };
+  // Merged release PRs as GitHub lists them: full objects with bodies.
+  const history = Array.from({ length: options.history ?? 0 }, (_, index) => ({
+    ...pull,
+    number: 1000 + index,
+    state: 'closed',
+    merged_at: '2026-11-01T00:00:00Z',
+    body: 'x'.repeat(20_000),
+  }));
   const gh = `#!${process.execPath}
 const fs=require('node:fs');
 const args=process.argv.slice(2);
@@ -538,10 +574,10 @@ let response;
 if (args[0] === 'pr') response={};
 else if (endpoint.endsWith('/git/ref/heads/main')) response={object:{sha:'${head}'}};
 else if (endpoint.includes('/releases?')) response=[[{tag_name:'mobile-v1.96.0',draft:false,prerelease:true},{tag_name:'mobile-v1.96.2',draft:false,prerelease:true}]];
-else if (endpoint.includes('/pulls?state=all')) response=[[${JSON.stringify(pull)}]];
+else if (endpoint.includes('/pulls?state=all')) response=[[${JSON.stringify(pull)}, ...${JSON.stringify(history)}]];
 else if (endpoint.endsWith('/pulls/2992')) response={state:'closed',merged_at:null};
 else throw new Error('Unexpected gh invocation: '+args.join(' '));
-process.stdout.write(JSON.stringify(response));
+${fakeGhOutput}
 `;
   const git = `#!${process.execPath}
 process.stdout.write(process.argv[2] === 'rev-parse' || process.argv[2] === 'rev-list' ? '${head}' : '');
@@ -619,10 +655,22 @@ it('closes the open OTA release PR when main gains native changes', () => {
     [
       'api',
       '--paginate',
-      '--slurp',
+      '--jq',
+      pullListingFilter,
       'repos/example/verity/pulls?state=all&base=main&head=example%3Arelease-please--branches--main--components--mobile-ota&per_page=100',
     ],
   ]);
+});
+
+// Every merged OTA release stays in the state=all listing. Once the full objects
+// passed 1 MiB, execFileSync failed with ENOBUFS before any PR was checked.
+it('lists a release PR history larger than the child output buffer', () => {
+  const result = planFixture({ nativeChange: true, history: 100 });
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.listings).toEqual([
+    expect.arrayContaining(['--paginate', '--jq', pullListingFilter]),
+  ]);
+  expect(result.stdout).toContain('Closed undeliverable Staging OTA release PR #2992.');
 });
 
 it('leaves an OTA release PR it does not own open', () => {
@@ -650,7 +698,7 @@ it.each([false, true])(
       const result = closeUndeliverableOtaReleasePrs((_command, args) => {
         calls.push(args);
         if (args.includes('--paginate'))
-          return JSON.stringify([
+          return pullListing([
             [
               {
                 number: 2992,
@@ -684,7 +732,7 @@ it('retries pending label cleanup on a closed unmerged OTA PR', () => {
     closeUndeliverableOtaReleasePrs((_command, args) => {
       calls.push(args);
       if (args.includes('--paginate'))
-        return JSON.stringify([
+        return pullListing([
           [
             {
               number: 2992,
@@ -707,15 +755,16 @@ it('retries pending label cleanup on a closed unmerged OTA PR', () => {
   }
 });
 
-// The pull request listings come back whole, all pages at once. Past 1 MiB,
-// execFileSync's default buffer, the job failed with ENOBUFS on every run.
+// Even after projection, the complete paginated output can exceed the
+// default 1 MiB buffer. Pad an empty listing with blank lines to isolate
+// the buffer limit from projection and PR matching.
 it('reads a pull request listing larger than the default output buffer', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'verity-ota-buffer-'));
   try {
     mkdirSync(join(cwd, 'bin'));
     writeFileSync(
       join(cwd, 'bin/gh'),
-      `#!${process.execPath}\nprocess.stdout.write('[[]]' + ' '.repeat(2 * 1024 * 1024));\n`,
+      `#!${process.execPath}\nprocess.stdout.write('\\n'.repeat(2 * 1024 * 1024));\n`,
     );
     chmodSync(join(cwd, 'bin/gh'), 0o755);
     vi.stubEnv('PATH', `${join(cwd, 'bin')}:${process.env.PATH ?? ''}`);
