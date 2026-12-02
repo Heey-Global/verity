@@ -22,7 +22,8 @@ export interface AnalysisJob {
   completed_at: string | null;
   html_url: string;
 }
-function distribution(values: number[]) {
+/** Count, mean, median and 95th percentile of durations in seconds. */
+export function distribution(values: number[]) {
   const sorted = [...values].sort((a, b) => a - b);
   const n = sorted.length;
   return {

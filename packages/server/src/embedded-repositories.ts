@@ -3,7 +3,8 @@ import type { EventStore, ProjectRecord } from '@verity/store';
 import type { createEmbeddedGitHub } from './embedded-github.js';
 import { ForgejoTransport } from './forgejo-transport.js';
 import type { ForgeDiscoveryPage, PullRequestStatus } from './forge-provider.js';
-import { projectForgeProvider } from './project-forge-provider.js';
+import { projectForgeProvider, projectForgejoTransport } from './project-forge-provider.js';
+import { createForgejoQAMetricsSource } from './forgejo-qa-metrics-source.js';
 import { withGitHubReader } from './github-rate-budget.js';
 import { createProjectForgeStatusReader } from './project-forge-status.js';
 import type { ProjectPullRequestBackend } from './project-pull-requests.js';
@@ -231,14 +232,28 @@ export function createEmbeddedRepositoryAnalysisBindings(ctx: {
   eventStore: EventStore;
   githubForge: ReturnType<typeof createEmbeddedGitHub>['githubForge'];
   githubQAAnalysis: ReturnType<typeof createEmbeddedGitHub>['githubQAAnalysis'];
+  githubQAMetrics: ReturnType<typeof createEmbeddedGitHub>['githubQAMetrics'];
   readProjectStatus: ReturnType<typeof createEmbeddedRepositoryPullRequests>['readProjectStatus'];
   projectPullRequests: ProjectPullRequestBackend;
 }): Pick<
   ServerDeps,
-  'repairPullRequest' | 'qaAnalysisRead' | 'projectPullRequests' | 'repairDiscovery'
+  | 'repairPullRequest'
+  | 'qaAnalysisRead'
+  | 'qaMetricsSource'
+  | 'projectPullRequests'
+  | 'repairDiscovery'
 > {
   const { eventStore, githubForge, githubQAAnalysis, readProjectStatus, projectPullRequests } = ctx;
   return {
+    qaMetricsSource: async (project) => {
+      if (project.kind === 'forgejo') {
+        const transport = await projectForgejoTransport(eventStore, project);
+        return transport ? createForgejoQAMetricsSource(transport, project) : undefined;
+      }
+      return project.kind === 'github' || project.kind === undefined
+        ? ctx.githubQAMetrics(project)
+        : undefined;
+    },
     repairPullRequest: async (project, number) => {
       const provider = await projectForgeProvider(eventStore, githubForge, project);
       return (await provider?.repositoryOperations(project).findPullRequest({ number })) ?? null;

@@ -86,11 +86,64 @@ interface QACaseSessionsTable {
   archived_at: Date | null;
 }
 
-/** Repair supervision and per-project QA (migrations 0172 ff., 0234, 0248, 0250). */
+/** A workflow run QA's weekly numbers count (migration 0251). */
+interface QACiRunsTable {
+  project_id: string;
+  run_id: string;
+  workflow_id: string;
+  event: string;
+  branch: string | null;
+  sha: string;
+  pull_requests: ColumnType<number[], string, string>;
+  attempt: number;
+  status: 'pending' | 'completed';
+  conclusion: string | null;
+  first_conclusion: string | null;
+  created_at: Date;
+  started_at: Date | null;
+  completed_at: Date | null;
+  failed_jobs: ColumnType<string[] | null, string | null, string | null>;
+  detailed: Generated<boolean>;
+}
+
+/** A merged pull request, for the time from merge to release (migration 0251). */
+interface QAMergesTable {
+  project_id: string;
+  number: number;
+  merged_at: Date;
+  sha: string | null;
+}
+
+/** A repository workflow and whether a tag push or a release starts it (migration 0251). */
+interface QAWorkflowsTable {
+  project_id: string;
+  workflow_id: string;
+  name: string;
+  path: string;
+  release_trigger: Generated<boolean>;
+}
+
+/** How far the daily metrics collection got in a project (migration 0251). */
+interface QAMetricsStateTable {
+  project_id: string;
+  default_branch: string | null;
+  attempts_known: Generated<boolean>;
+  runs_since: Date | null;
+  merges_since: Date | null;
+  collected_at: Date | null;
+  attempted_at: Date | null;
+  error: string | null;
+}
+
+/** Repair supervision and per-project QA (migrations 0172 ff., 0234, 0248, 0250, 0251). */
 export interface ProjectQADatabase {
   project_roles: ProjectRolesTable;
   qa_activity: QAActivityTable;
   qa_case_sessions: QACaseSessionsTable;
+  qa_ci_runs: QACiRunsTable;
+  qa_merges: QAMergesTable;
+  qa_metrics_state: QAMetricsStateTable;
+  qa_workflows: QAWorkflowsTable;
   qa_issues: QAIssuesTable;
   repair_incidents: RepairIncidentsTable;
   qa_coordinator: QACoordinatorTable;

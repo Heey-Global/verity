@@ -280,6 +280,62 @@ API semantics: [GitHub workflow runs](https://docs.github.com/en/rest/actions/wo
 and [workflow jobs](https://docs.github.com/en/rest/actions/workflow-jobs).
 
 
+## Weekly development metrics
+
+QA keeps four weekly numbers for each coding project whose QA watches (not off
+or paused): CI duration, green on first try, release duration and merge to
+release. A collection without a model runs once a day per project. It stores raw
+observations, never finished numbers: workflow runs, merged pull requests and
+the repository's workflows. Weeks and comparisons are computed when they are
+read, so a change to how a number is counted needs no backfill. Observations
+are kept for 90 days.
+
+The first collection reaches back eight weeks. Later ones list runs from the
+oldest run still in progress, or else from the newest run already seen, and
+merges from a day before the previous collection. Runs that have been in
+progress for more than two days stop holding the cursor back. Detail reads are
+limited to finished runs that were run again (to learn the first attempt's
+result) or failed (to name the failed jobs). There are at most 200 of them per
+project and attempt; the rest follow an hour later. A failed collection records
+its error category and step and is retried after an hour. It never holds up
+another project. Like monitoring, collection yields when background reads
+should spare the GitHub API quota.
+
+GitHub and Forgejo projects are both collected through one source interface:
+
+- **GitHub** splits run searches into windows below GitHub's 1,000-result cap
+  and reads a rerun's first attempt explicitly.
+- **Forgejo** keeps no attempt history; a run that is run again replaces the
+  run. Its first result is the result QA first saw it finish with, which on a
+  daily collection is usually the final one; `attemptsKnown` is false for such
+  projects. Where Forgejo does not list a run's jobs, failed jobs stay unknown.
+
+The numbers, counted in the week a value finished (Monday to Sunday, UTC):
+
+- **CI duration**: the median wait of a pull request revision, from the first
+  start to the last end of its pull request runs across all workflows. The
+  forge's run times include queueing. Cancelled and skipped runs do not count,
+  and a revision with a run still in progress is not measured yet.
+- **Green on first try**: the share of finished pull request runs whose first
+  attempt succeeded, also per workflow for the current week. Cancelled, skipped
+  and unknown first attempts are left out.
+- **Release duration**: the median time of successful release workflow runs.
+- **Merge to release**: the median time from a merge to the end of the first
+  successful release run that started after it. Start time stands in for
+  "contains the merge"; QA reads no commit ancestry.
+
+Each week carries its count. The comparison with the week before reads "first
+week" while no earlier week has data, and "too few" while either week has fewer
+than three observations.
+
+Release workflows are detected without a setting (decision 6da661f4). QA reads
+each workflow file and counts those a tag push or a `release` event starts.
+When none is, it counts those whose name or file name contains release,
+publish, docker or image. Several matches count together. When nothing
+matches, both release numbers are unavailable. The trigger scan reads the `on:`
+block line by line, not as full YAML; a file it cannot read does not count as
+a release workflow by its trigger.
+
 ## One-time repair handoff from QA chat
 
 An explicit request to repair a PR can use `resolve_repair` and `request_repair`

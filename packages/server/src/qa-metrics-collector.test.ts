@@ -1,0 +1,170 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
+import { ForgeObservationError } from './forge-observation-error.js';
+import { createQAMetricsCollector, QA_METRICS_BACKFILL_MS } from './qa-metrics-collector.js';
+import type { QAMetricsListedRun, QAMetricsSource } from './qa-metrics-source.js';
+
+let ctx: TestDb;
+beforeAll(async () => {
+  ctx = await createTestDb();
+});
+afterAll(async () => {
+  await ctx.close();
+});
+
+let clock = Date.parse('2026-12-02T12:00:00Z');
+const iso = (offsetMs = 0) => new Date(clock + offsetMs).toISOString();
+
+beforeEach(async () => {
+  await truncateAll(ctx.db);
+  clock = Date.parse('2026-12-02T12:00:00Z');
+  for (const id of ['a', 'b'])
+    await ctx.store.upsertProject({
+      id,
+      owner: 'team',
+      repo: id,
+      containerName: id,
+      state: 'active',
+    });
+  await ctx.store.repairs.configureQA(true, 'admin');
+  await ctx.store.repairs.configure('a', 'admin', 'automatic');
+  await ctx.store.repairs.configure('b', 'admin', 'monitor');
+});
+
+function listed(overrides: Partial<QAMetricsListedRun>): QAMetricsListedRun {
+  return {
+    runId: '1',
+    workflowId: 'ci',
+    event: 'pull_request',
+    branch: 'feature',
+    sha: 'abc',
+    pullRequests: [1],
+    attempt: 1,
+    status: 'completed',
+    conclusion: 'success',
+    firstConclusion: 'success',
+    createdAt: iso(-3_600_000),
+    startedAt: iso(-3_600_000),
+    completedAt: iso(-3_000_000),
+    ...overrides,
+  };
+}
+
+function fakeSource(runs: () => QAMetricsListedRun[]) {
+  const source = {
+    attemptsKnown: true,
+    defaultBranch: vi.fn(() => Promise.resolve('main')),
+    runs: vi.fn<QAMetricsSource['runs']>(() => Promise.resolve(runs())),
+    details: vi.fn((run: QAMetricsListedRun) =>
+      Promise.resolve({ firstConclusion: 'failure', failedJobs: [`Lint of ${run.runId}`] }),
+    ),
+    merges: vi.fn<QAMetricsSource['merges']>(() => Promise.resolve([])),
+    workflows: vi.fn(() =>
+      Promise.resolve([
+        { workflowId: 'ci', name: 'CI', path: '.github/workflows/ci.yml', releaseTrigger: false },
+      ]),
+    ),
+  } satisfies QAMetricsSource;
+  return source;
+}
+
+const collector = (source: (projectId: string) => QAMetricsSource | undefined, extra = {}) =>
+  createQAMetricsCollector({
+    store: ctx.store,
+    enabled: () => Promise.resolve(true),
+    authorized: () => Promise.resolve(true),
+    source: (project) => Promise.resolve(source(project.id)),
+    log: { warn: vi.fn() },
+    now: () => clock,
+    ...extra,
+  });
+
+describe('QA metrics collector', () => {
+  it('collects once a day, reaching back eight weeks the first time', async () => {
+    const source = fakeSource(() => [listed({})]);
+    const run = collector(() => source);
+    await run.tick();
+    expect(source.runs.mock.calls.map(([since]) => since)).toEqual([
+      iso(-QA_METRICS_BACKFILL_MS),
+      iso(-QA_METRICS_BACKFILL_MS),
+    ]);
+    const { runs, workflows, state } = await ctx.store.qaMetrics.read('a', new Date(0));
+    expect(runs.map((r) => r.runId)).toEqual(['1']);
+    expect(workflows.map((w) => w.workflowId)).toEqual(['ci']);
+    expect(state).toMatchObject({ defaultBranch: 'main', runsSince: iso(-3_600_000), error: null });
+
+    clock += 23 * 3_600_000;
+    await run.tick();
+    expect(source.runs).toHaveBeenCalledTimes(2);
+    clock += 3_600_000;
+    await run.tick();
+    // The next day starts at the newest run seen, not eight weeks back.
+    expect(source.runs.mock.calls.slice(2).map(([since]) => since)).toEqual([
+      new Date(Date.parse('2026-12-02T11:00:00Z')).toISOString(),
+      new Date(Date.parse('2026-12-02T11:00:00Z')).toISOString(),
+    ]);
+  });
+
+  it('reads details only for reruns and failures, within a budget, and resumes them', async () => {
+    const many = Array.from({ length: 205 }, (_, i) =>
+      listed({ runId: `f${String(i)}`, conclusion: 'failure', firstConclusion: 'failure' }),
+    );
+    const runs = [
+      listed({ runId: 'green' }),
+      listed({ runId: 'rerun', attempt: 2, firstConclusion: null }),
+      listed({
+        runId: 'open',
+        status: 'pending',
+        conclusion: null,
+        firstConclusion: null,
+        completedAt: null,
+      }),
+      ...many,
+    ];
+    const source = fakeSource(() => runs);
+    const run = collector((id) => (id === 'a' ? source : undefined));
+    await run.tick();
+    expect(source.details).toHaveBeenCalledTimes(200);
+    expect(source.details.mock.calls.map(([r]) => r.runId)).not.toContain('green');
+    // An unfinished run holds the cursor so it is listed again when it ends.
+    expect((await ctx.store.qaMetrics.state('a'))?.collectedAt).toBeNull();
+    expect((await ctx.store.qaMetrics.state('a'))?.runsSince).toBe(iso(-3_600_000));
+
+    clock += 3_600_000;
+    await run.tick();
+    expect(source.details).toHaveBeenCalledTimes(206);
+    expect((await ctx.store.qaMetrics.state('a'))?.collectedAt).toBe(iso());
+    const stored = (await ctx.store.qaMetrics.read('a', new Date(0))).runs;
+    expect(stored.find((r) => r.runId === 'rerun')).toMatchObject({
+      firstConclusion: 'failure',
+      failedJobs: ['Lint of rerun'],
+    });
+    expect((await ctx.store.qaMetrics.state('b'))?.error).toBe('unsupported');
+  });
+
+  it('records a failing project and still collects the others', async () => {
+    const failing = fakeSource(() => []);
+    failing.runs.mockRejectedValue(new ForgeObservationError('rate-limit', 'actions/runs'));
+    const working = fakeSource(() => [listed({})]);
+    const log = { warn: vi.fn() };
+    await collector((id) => (id === 'a' ? failing : working), { log }).tick();
+    expect(await ctx.store.qaMetrics.state('a')).toMatchObject({
+      error: 'rate-limit:actions/runs',
+      collectedAt: null,
+    });
+    expect((await ctx.store.qaMetrics.state('b'))?.collectedAt).toBe(iso());
+    expect(log.warn).toHaveBeenCalledOnce();
+  });
+
+  it('measures nothing while QA is off, paused, deferred or its sponsor lost access', async () => {
+    const source = fakeSource(() => []);
+    await collector(() => source, { enabled: () => Promise.resolve(false) }).tick();
+    await ctx.store.repairs.configure('a', 'admin', 'paused');
+    await ctx.store.repairs.configure('b', 'admin', 'off');
+    await collector(() => source).tick();
+    await ctx.store.repairs.configure('a', 'admin', 'monitor');
+    await collector(() => source, { deferred: () => Promise.resolve(true) }).tick();
+    await collector(() => source, { authorized: () => Promise.resolve(false) }).tick();
+    expect(source.runs).not.toHaveBeenCalled();
+  });
+});

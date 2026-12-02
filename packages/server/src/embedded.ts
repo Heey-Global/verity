@@ -397,8 +397,7 @@ export async function buildEmbeddedServer(
   // through the app — never from deployment env or mounted files. The identity in
   // particular is derived from the GitHub App installation during signing-key
   // onboarding (resolveGitHubAppIdentity), so there is nothing to seed here.
-  // One-time, best-effort heal of admin `gitdir` links git cannot follow (see
-  // healAdminGitdirsAtStartup): a heal failure must never block server boot.
+  // Best-effort heal of admin `gitdir` links git cannot follow; it never blocks boot.
   healAdminGitdirsAtStartup(config.repoDir, config.hostCloneRoot);
   const branches = createEmbeddedBranches(config, eventStore, {
     get projectDocker() {
@@ -418,6 +417,7 @@ export async function buildEmbeddedServer(
     projectTokenMint,
     cachedProjectTokenMint,
     githubQAAnalysis,
+    githubQAMetrics,
     githubForge,
   } = createEmbeddedGitHub(config, eventStore, () => provisioner);
   const forgeRepositoryAccess = createEmbeddedRepositoryAccess(eventStore);
@@ -432,11 +432,10 @@ export async function buildEmbeddedServer(
   const installationService: GitHubInstallationService = {
     listInstallationRepos: () => githubForge.listRepositories(),
   };
-  // GitHub-token broker (security review): the sandbox holds an opaque per-project
-  // capability and redeems it at POST /internal/github/token instead of carrying a
-  // gh-token file. The provisioner issues capabilities into this SAME registry; the
-  // endpoint resolves them and mints a repo-scoped token via the cached mint (so a
-  // frequently-called credential helper doesn't hammer GitHub).
+  // GitHub-token broker (security review): the sandbox holds an opaque per-project capability
+  // and redeems it at POST /internal/github/token instead of carrying a gh-token file. The
+  // provisioner issues capabilities into this SAME registry; the endpoint resolves them and mints
+  // a repo-scoped token via the cached mint, so a frequent credential helper spares GitHub.
   const ghTokenCapabilities = createGhTokenCapabilityRegistry(db);
   const signingCapabilities = createSigningCapabilityRegistry(db);
   const worktrees = createEmbeddedWorktrees(config, githubForge, cachedProjectTokenMint);
@@ -1234,6 +1233,7 @@ export async function buildEmbeddedServer(
       eventStore,
       githubForge,
       githubQAAnalysis,
+      githubQAMetrics,
       readProjectStatus,
       projectPullRequests,
     }),

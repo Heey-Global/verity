@@ -134,6 +134,7 @@ it('reads a monitored pull request again only when its head moves, and says who 
       eventStore,
       githubForge: forge,
       githubQAAnalysis: vi.fn() as never,
+      githubQAMetrics: vi.fn() as never,
       readProjectStatus,
       projectPullRequests,
     });
