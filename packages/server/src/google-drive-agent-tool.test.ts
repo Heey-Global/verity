@@ -1,4 +1,5 @@
 import {
+  link,
   mkdir,
   mkdtemp,
   readFile,
@@ -590,7 +591,7 @@ describe('Google Drive workspace transfer', () => {
     }
   });
 
-  it('refuses traversal, symlinks, oversized files, and concurrent replacement', async () => {
+  it('refuses traversal, links, oversized files, and concurrent replacement', async () => {
     const worktree = await mkdtemp(join(tmpdir(), 'drive-workspace-'));
     try {
       const { tool, download, create } = setup({ deck: file }, worktree);
@@ -600,13 +601,15 @@ describe('Google Drive workspace transfer', () => {
       for (const path of ['../large', '/etc/hosts', 'escape/file'])
         await expect(tool.invoke(upload(path))).rejects.toThrow();
       await expect(tool.invoke(upload('large'))).rejects.toThrow('10 MB');
+      await link(join(worktree, 'large'), join(worktree, 'hard-link'));
+      await expect(tool.invoke(upload('hard-link'))).rejects.toThrow('hard-linked');
       expect(create).not.toHaveBeenCalled();
       await expect(tool.invoke(downloadTo('escape/drive-test.pptx'))).rejects.toThrow();
       download.mockRejectedValueOnce(new Error('interrupted'));
       await expect(tool.invoke(downloadTo('interrupted.pptx'))).rejects.toThrow('interrupted');
       download.mockResolvedValueOnce(new Uint8Array(10_000_001));
       await expect(tool.invoke(downloadTo('oversized.pptx'))).rejects.toThrow('10 MB');
-      expect((await readdir(worktree)).sort()).toEqual(['escape', 'large']);
+      expect((await readdir(worktree)).sort()).toEqual(['escape', 'hard-link', 'large']);
       const results = await Promise.allSettled([
         tool.invoke(downloadTo('target')),
         tool.invoke(downloadTo('target')),
@@ -616,7 +619,7 @@ describe('Google Drive workspace transfer', () => {
         reason: { message: 'Workspace download destination already exists' },
       });
       expect(await readFile(join(worktree, 'target'), 'utf8')).toBe('hello');
-      expect((await readdir(worktree)).sort()).toEqual(['escape', 'large', 'target']);
+      expect((await readdir(worktree)).sort()).toEqual(['escape', 'hard-link', 'large', 'target']);
     } finally {
       await rm(worktree, { recursive: true, force: true });
     }

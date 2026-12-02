@@ -102,3 +102,27 @@ describe('MCP gateway — project transport authority', () => {
     expect(resultOf(response.body).isError).toBe(true);
   });
 });
+
+it('keeps a published Drive download result when cancellation arrives afterward', async () => {
+  const caller = new AbortController();
+  const published = { path: 'copy.pptx', size: 12 };
+  const { gateway } = harness({
+    servedTools: ['verity_google_drive'],
+    invokeTool: async () => {
+      caller.abort(new Error('Tool caller disconnected after publication.'));
+      return published;
+    },
+  });
+  const response = await gateway.handle({
+    projectId: 'p1',
+    token: 'session-token',
+    body: call(
+      { action: 'download', fileId: 'deck', destinationPath: 'copy.pptx' },
+      'verity_google_drive',
+    ),
+    signal: caller.signal,
+    transport: { identity: IDENTITY, signal: new AbortController().signal },
+  });
+  expect(resultOf(response.body).isError).not.toBe(true);
+  expect(JSON.parse(resultOf(response.body).content[0]!.text)).toEqual(published);
+});

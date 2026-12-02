@@ -55,6 +55,7 @@ export async function readDriveWorkspaceFile(worktree: string, path: string): Pr
     try {
       const stats = await file.stat();
       if (!stats.isFile()) throw new Error('Drive upload source must be a regular file');
+      if (stats.nlink !== 1) throw new Error('Drive upload source must not be hard-linked');
       checkDriveTransferSize(stats.size);
       const buffer = Buffer.allocUnsafe(stats.size + 1);
       let offset = 0;
@@ -64,7 +65,8 @@ export async function readDriveWorkspaceFile(worktree: string, path: string): Pr
         offset += bytesRead;
       }
       checkDriveTransferSize(offset);
-      if (offset !== stats.size || (await file.stat()).mtimeMs !== stats.mtimeMs)
+      const current = await file.stat();
+      if (offset !== stats.size || current.nlink !== 1 || current.ctimeMs !== stats.ctimeMs)
         throw new Error('Workspace file changed during upload; retry with a stable file');
       slot.verify();
       return buffer.subarray(0, offset);
