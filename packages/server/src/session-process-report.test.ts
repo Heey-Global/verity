@@ -9,7 +9,9 @@ import {
   writeSessionProcessReport,
 } from './session-process-report.js';
 
-const t = (minute: number) => new Date(Date.UTC(2026, 11, 1, 10, minute)).toISOString();
+// Recent minutes: reports older than retention are not written, so fixed dates would expire.
+const base = Math.floor((Date.now() - 86_400_000) / 60_000) * 60_000;
+const t = (minute: number) => new Date(base + minute * 60_000).toISOString();
 const event = (
   type: SessionTurnEvent['type'],
   minute: number,

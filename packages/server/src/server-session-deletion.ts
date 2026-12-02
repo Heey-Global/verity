@@ -176,7 +176,12 @@ export function installSessionDeletion(
       // Last chance for the session's process report; a merged one already has it.
       await deletionEnd(deps.eventStore, session)
         .then((end) => writeSessionProcessReport(deps.eventStore, session, end))
-        .catch(() => false);
+        .catch((error: unknown) =>
+          app.log.warn(
+            { err: error, sessionId: session.sessionId },
+            'verity: process report failed',
+          ),
+        );
       return {
         session: {
           sessionId: session.sessionId,
