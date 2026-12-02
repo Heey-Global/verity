@@ -115,7 +115,8 @@ export function computeQAMetricWeeks(input: {
 
   // What a pull request waits for: from its revision's first run start to its last run end.
   const revisions = new Map<string, QAMetricsRun[]>();
-  for (const run of pullRequestRuns)
+  // `pull_request_target` runs report the base branch's commit, not the revision's.
+  for (const run of pullRequestRuns.filter((r) => r.event !== 'pull_request_target'))
     revisions.set(run.sha, [...(revisions.get(run.sha) ?? []), run]);
   const ciDuration = buckets();
   for (const runs of revisions.values()) {

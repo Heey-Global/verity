@@ -14,7 +14,7 @@ const RERUN_LOOKBACK = 3 * DAY;
 /** Timer slack: a tick an hour after the last attempt must find the project due. */
 const SLACK = 5 * 60_000;
 /** A run still unfinished after this long no longer holds the cursor back. */
-const STUCK_AFTER = 2 * DAY;
+const STUCK_AFTER = 7 * DAY;
 
 /**
  * Collects the raw observations behind QA's weekly numbers once a day for each
@@ -120,7 +120,11 @@ export function createQAMetricsCollector(deps: {
       .map((run) => Date.parse(run.createdAt));
     const runsSince = open.length
       ? Math.min(...open)
-      : Math.max(Date.parse(since), ...runs.map((run) => Date.parse(run.createdAt)));
+      : Math.max(
+          Date.parse(since),
+          started - RERUN_LOOKBACK,
+          ...runs.map((run) => Date.parse(run.createdAt)),
+        );
     await metrics.record(project.id, {
       defaultBranch,
       attemptsKnown: source.attemptsKnown,

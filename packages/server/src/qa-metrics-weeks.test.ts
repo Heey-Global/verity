@@ -133,6 +133,13 @@ describe('QA metric weeks', () => {
         startedAt: plus(start, -30),
         completedAt: plus(start, 60),
       }),
+      // pull_request_target runs carry the base branch's commit.
+      run({
+        sha: 'r1',
+        event: 'pull_request_target',
+        startedAt: plus(start, -90),
+        completedAt: plus(start, 90),
+      }),
       // A rerun's times are its latest attempt's: the revision's wait is unknown.
       run({ sha: 'r3', attempt: 2 }),
       // A revision still running is not measured yet.

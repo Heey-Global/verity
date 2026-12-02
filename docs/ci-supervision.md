@@ -297,7 +297,7 @@ oldest run still in progress, or else from the newest run already seen, but at
 least three days back: forges keep a rerun's creation time, so this is how a
 run rerun later is seen again. Merges are listed
 from a day before the previous collection. Runs that have been in
-progress for more than two days stop holding the cursor back. Detail reads are
+progress for more than seven days stop holding the cursor back. Detail reads are
 limited to finished runs that were run again (to learn the first attempt's
 result) or failed (to name the failed jobs). There are at most 200 of them per
 project and attempt. The listing counts as the day's collection once it is
@@ -330,7 +330,8 @@ The numbers, counted in the week a value finished (Monday to Sunday, UTC):
 
 - **CI duration**: the median wait of a pull request revision, from the first
   start to the last end of its pull request runs across all workflows. The
-  forge's run times include queueing. Cancelled and skipped runs do not count,
+  forge's run times include queueing. `pull_request_target` runs, which report
+  the base branch's commit, are left out. Cancelled and skipped runs do not count,
   a revision with a run still in progress is not measured yet, and a revision
   with a rerun is left out: a rerun reports only its latest attempt's times.
 - **Green on first try**: the share of finished pull request runs whose first
