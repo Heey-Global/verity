@@ -293,7 +293,9 @@ export class QAMetricsStore {
   async detailPending(projectId: string, number: number, until: Date): Promise<boolean> {
     return (
       (
-        await sql`select 1 from qa_ci_runs where project_id = ${projectId} and (status = 'pending' or not detailed) and created_at <= ${until}
+        await sql`select 1 from qa_ci_runs where project_id = ${projectId} and created_at <= ${until}
+          -- A run stuck as running for a week stops holding anything back, as in collection.
+          and ((status = 'pending' and created_at > now() - interval '7 days') or (status = 'completed' and not detailed))
           and pull_requests @> ${JSON.stringify([number])}::jsonb limit 1`.execute(this.db)
       ).rows.length > 0
     );

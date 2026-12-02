@@ -395,7 +395,8 @@ A report holds:
   first attempt failed. `ciAsOf` says how far the collected runs reached when
   the CI numbers were taken; while it is before the session's end, each later
   collection of the project without gaps completes them once the failed runs'
-  jobs are read, so the last runs before a merge count too. The outcome and times stay as written. When QA's metrics have
+  jobs are read, so the last runs before a merge count too. A run still
+  shown as running after seven days no longer holds a report open. The outcome and times stay as written. When QA's metrics have
   never collected the project, `ciAsOf` is empty and the CI numbers are zero
   because they are unknown.
 - **Rework rounds**: how many revisions CI ran on after the first.
