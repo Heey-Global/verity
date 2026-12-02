@@ -289,6 +289,16 @@ export class QAMetricsStore {
     );
   }
 
+  /** A pull request has a finished run whose first result or failed jobs are still unread. */
+  async detailPending(projectId: string, number: number): Promise<boolean> {
+    return (
+      (
+        await sql`select 1 from qa_ci_runs where project_id = ${projectId} and status = 'completed' and not detailed
+          and pull_requests @> ${JSON.stringify([number])}::jsonb limit 1`.execute(this.db)
+      ).rows.length > 0
+    );
+  }
+
   /** The runs a pull request triggered, oldest first. */
   async pullRequestRuns(projectId: string, number: number): Promise<QAMetricsRun[]> {
     return (

@@ -49,11 +49,11 @@ export function createQAMetricsCollector(deps: {
 
   /**
    * Gives session reports written before their last runs were collected their
-   * CI, once the runs are complete: no listing gap, and every failed run's jobs
-   * read, so failures are not filed under "other" for good.
+   * CI, once the runs are complete: no listing gap here, and per pull request
+   * every failed run's jobs read (see `collectedCi`).
    */
   async function completeReports(projectId: string, gapped: boolean) {
-    if (gapped || (await deps.store.qaMetrics.undetailed(projectId, 1)).length) return;
+    if (gapped) return;
     await refreshProcessReportCi(deps.store, projectId).catch((failure: unknown) =>
       deps.log.warn({ projectId, failure }, 'Process report CI refresh failed'),
     );

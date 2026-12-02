@@ -248,6 +248,42 @@ describe('writing a process report', () => {
     expect((await ctx.store.processReports.awaitingCi('p')).map((r) => r.sessionId)).toEqual(['s']);
   });
 
+  it('leaves CI open while a failed run of the pull request has unread jobs', async () => {
+    await ctx.store.qaMetrics.attempted('p', { at: t(0), error: null, complete: true });
+    await ctx.store.qaMetrics.record('p', {
+      defaultBranch: 'main',
+      attemptsKnown: true,
+      runs: [
+        {
+          ...run({ conclusion: 'failure', firstConclusion: 'failure', failedJobs: null }),
+          needsDetail: true,
+        },
+        // Another pull request's backlog does not hold this one back.
+        { ...run({ pullRequests: [8], conclusion: 'failure' }), needsDetail: true },
+      ],
+      merges: [],
+      runsSince: t(0),
+      mergesSince: t(0),
+    });
+    const end = { outcome: 'merged' as const, prNumber: 7, at: new Date().toISOString() };
+    await writeSessionProcessReport(ctx.store, { sessionId: 's', projectId: 'p' }, end);
+    expect((await ctx.store.processReports.list('p', new Date(0)))[0]).toMatchObject({
+      ciAsOf: null,
+    });
+    const pending = (await ctx.store.qaMetrics.undetailed('p', 10)).find((r) =>
+      r.pullRequests.includes(7),
+    );
+    await ctx.store.qaMetrics.detail('p', pending!, {
+      firstConclusion: 'failure',
+      failedJobs: ['Unit tests'],
+    });
+    await refreshProcessReportCi(ctx.store, 'p');
+    expect((await ctx.store.processReports.list('p', new Date(0)))[0]).toMatchObject({
+      ciAsOf: t(0),
+      failureKinds: { lint: 0, test: 1, build: 0, other: 0 },
+    });
+  });
+
   it('skips sessions without a coding project', async () => {
     const end = { outcome: 'deleted' as const, prNumber: null, at: t(100) };
     expect(
