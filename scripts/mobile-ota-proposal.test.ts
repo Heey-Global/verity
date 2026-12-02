@@ -706,3 +706,23 @@ it('retries pending label cleanup on a closed unmerged OTA PR', () => {
     vi.unstubAllEnvs();
   }
 });
+
+// The pull request listings come back whole, all pages at once. Past 1 MiB,
+// execFileSync's default buffer, the job failed with ENOBUFS on every run.
+it('reads a pull request listing larger than the default output buffer', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'verity-ota-buffer-'));
+  try {
+    mkdirSync(join(cwd, 'bin'));
+    writeFileSync(
+      join(cwd, 'bin/gh'),
+      `#!${process.execPath}\nprocess.stdout.write('[[]]' + ' '.repeat(2 * 1024 * 1024));\n`,
+    );
+    chmodSync(join(cwd, 'bin/gh'), 0o755);
+    vi.stubEnv('PATH', `${join(cwd, 'bin')}:${process.env.PATH ?? ''}`);
+    vi.stubEnv('GITHUB_REPOSITORY', 'acme/app');
+    expect(hasOtaProductionProposal('runtime', 'mobile-ota-v1.0.0', 'a'.repeat(40))).toBe(false);
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
