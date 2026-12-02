@@ -1,3 +1,4 @@
+import { sql } from 'kysely';
 import type { QAMetricsRun, SessionTurnEvent } from '@verity/store';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -178,6 +179,8 @@ describe('writing a process report', () => {
         worktree: `/tmp/${sessionId}`,
         model: 'm',
       });
+    // The sessions started before the pull request ends the tests report.
+    await sql`update sessions set created_at = now() - interval '2 days'`.execute(ctx.db);
   });
 
   it('writes once per session, from the stored runs of its pull request', async () => {
@@ -321,6 +324,17 @@ describe('writing a process report', () => {
       await writeSessionProcessReport(ctx.store, { sessionId: 'x', projectId: null }, end),
     ).toBe(false);
     expect(await ctx.store.processReports.list('local', new Date(0))).toEqual([]);
+  });
+
+  it('writes nothing for a pull request that ended before the session started', async () => {
+    const end = {
+      outcome: 'merged' as const,
+      prNumber: 7,
+      at: new Date(Date.now() - 3 * 86_400_000).toISOString(),
+    };
+    expect(
+      await writeSessionProcessReport(ctx.store, { sessionId: 's', projectId: 'p' }, end),
+    ).toBe(false);
   });
 
   it('writes nothing for an end retention would drop at once', async () => {

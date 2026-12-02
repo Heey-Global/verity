@@ -166,7 +166,8 @@ export async function writeSessionProcessReport(
   const project = await store.getProject(session.projectId);
   if (!project || !['github', 'forgejo'].includes(project.kind ?? 'github')) return false;
   const timeline = await store.processReports.timeline(session.sessionId);
-  if (!timeline) return false;
+  // A pull request that ended before the session started is not its work.
+  if (!timeline || Date.parse(end.at) < Date.parse(timeline.startedAt)) return false;
   const ci = await collectedCi(store, project.id, end.prNumber, end.at);
   return store.processReports.write(
     computeProcessReport({

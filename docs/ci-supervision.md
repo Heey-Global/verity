@@ -371,11 +371,11 @@ immediately before deletion, with the pull request its default repository
 recorded. A merged or closed report is final; a report from a deletion that did
 not go through is replaced by the session's later end: a merge, a close or the
 deletion that goes through. A merge or close without an end time from the forge,
-or one more than 90 days ago, writes no report; deleting such a session still
-leaves one. Reports belong to the project rather than the session, so they
-outlive the session's deletion; they are kept for 90 days. Only sessions of
-GitHub and Forgejo projects get one, and only the pull request in the project's
-default repository counts.
+or one more than 90 days ago or before the session started, writes no report;
+deleting such a session still leaves one. Reports belong to the project rather
+than the session, so they outlive the session's deletion; they are kept for 90
+days. Only sessions of GitHub and Forgejo projects get one, and only the pull
+request in the project's default repository counts.
 
 A report holds:
 

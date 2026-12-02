@@ -1,3 +1,4 @@
+import { sql } from 'kysely';
 import { describe, expect, it, vi } from 'vitest';
 import { branchSvc, bus, conductor, ctx } from './server-fixture.test-helper.js';
 import { buildServer } from './server.js';
@@ -33,6 +34,7 @@ describe('process report from the PR status cache', () => {
       model: 'm',
       projectId: 'p1',
     });
+    await sql`update sessions set created_at = now() - interval '1 day'`.execute(ctx.db);
     branchSvc.current.mockResolvedValue('feat/119-ready');
     const branchPrStatus = vi.fn().mockResolvedValue(status);
     const app = buildServer({
