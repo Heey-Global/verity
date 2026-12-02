@@ -157,10 +157,12 @@ export function createQAMetricsCollector(deps: {
       );
     const error = gaps.length ? `limited:${gaps.join(',')}` : null;
     await metrics.attempted(project.id, { at, error, complete: true });
-    // Session reports written before these runs were collected get their CI now.
-    await refreshProcessReportCi(deps.store, project.id).catch((failure: unknown) =>
-      deps.log.warn({ projectId: project.id, failure }, 'Process report CI refresh failed'),
-    );
+    // Session reports written before these runs were collected get their CI now;
+    // a listing with gaps would make incomplete numbers look final.
+    if (!gaps.length)
+      await refreshProcessReportCi(deps.store, project.id).catch((failure: unknown) =>
+        deps.log.warn({ projectId: project.id, failure }, 'Process report CI refresh failed'),
+      );
     await readDetails(project.id, source);
   }
 

@@ -254,8 +254,18 @@ describe('QA metrics collector', () => {
       reworkRounds: 0,
       ciWaitSeconds: null,
     });
-    const source = fakeSource(() => [listed({ pullRequests: [1] })]);
-    await collector((id) => (id === 'a' ? source : undefined)).tick();
+    const prRun = listed({ pullRequests: [1] });
+    const source = fakeSource(() => [prRun]);
+    // A listing with gaps leaves the report waiting rather than final.
+    source.runs.mockResolvedValueOnce({ runs: [prRun], complete: false });
+    const run = collector((id) => (id === 'a' ? source : undefined));
+    await run.tick();
+    expect((await ctx.store.processReports.list('a', new Date(0)))[0]).toMatchObject({
+      ciAsOf: null,
+      ciRuns: 0,
+    });
+    clock += 24 * 3_600_000;
+    await run.tick();
     expect((await ctx.store.processReports.list('a', new Date(0)))[0]).toMatchObject({
       ciAsOf: iso(),
       ciRuns: 1,
