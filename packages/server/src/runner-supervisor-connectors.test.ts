@@ -10,6 +10,7 @@ import {
   execFileAsync,
   connectorLauncher,
   runAgentSpawnBroker,
+  startConnectorOnFreePort,
 } from './runner-supervisor-feature.test-helper.js';
 
 let runtimeDir: string;
@@ -85,22 +86,19 @@ describe('verity-runner supervisor runtime', () => {
     const nodeOnlyBin = join(runtimeDir, 'node-only-bin');
     await mkdir(nodeOnlyBin);
     await symlink(process.execPath, join(nodeOnlyBin, 'node'));
-    const port = String(43000 + (process.pid % 20000));
     const startEnv = {
       ...env,
       // The interpreter is reachable ONLY via this extra PATH entry, mirroring
       // devcontainer images whose node lives outside the launcher's sanitized
       // /usr/local/bin:/usr/bin:/bin (the nvm Feature layout).
       PATH: `${nodeOnlyBin}:/usr/bin:/bin`,
-      VERITY_CLAUDE_CONNECTOR_PORT: port,
-      VERITY_CLAUDE_CONNECTOR_AUTHORITY: `127.0.0.1:${port}`,
       VERITY_CLAUDE_CONNECTOR_CONTROL_DIR: controlDir,
       VERITY_CLAUDE_CONNECTOR_BIN: resolve(
         'features/verity-sandbox-toolkit/bin/verity-egress-connector.mjs',
       ),
     };
     try {
-      await execFileAsync(connectorLauncher, ['--standalone'], { env: startEnv });
+      const port = await startConnectorOnFreePort(startEnv);
       const ready = await fetch(`http://127.0.0.1:${port}/__verity/ready`);
       expect(((await ready.json()) as { ready?: boolean }).ready).toBe(true);
     } finally {
@@ -122,13 +120,8 @@ describe('verity-runner supervisor runtime', () => {
   it('passes the Codex gateway through the sanitized launch environment', async () => {
     const env = await connectorValidationEnv();
     const controlDir = join(runtimeDir, 'codex-connector-control');
-    // Below the default ephemeral range (32768–60999) so the listener cannot
-    // collide with a socket the test host handed out on its own.
-    const port = String(21000 + (process.pid % 10000));
     const startEnv = {
       ...env,
-      VERITY_CLAUDE_CONNECTOR_PORT: port,
-      VERITY_CLAUDE_CONNECTOR_AUTHORITY: `127.0.0.1:${port}`,
       VERITY_CLAUDE_CONNECTOR_CONTROL_DIR: controlDir,
       VERITY_CLAUDE_CONNECTOR_BIN: resolve(
         'features/verity-sandbox-toolkit/bin/verity-egress-connector.mjs',
@@ -140,7 +133,7 @@ describe('verity-runner supervisor runtime', () => {
       VERITY_CODEX_EGRESS_AUTHORITY: 'codex-gateway.internal:8444',
     };
     try {
-      await execFileAsync(connectorLauncher, ['--standalone'], { env: startEnv });
+      const port = await startConnectorOnFreePort(startEnv);
       const response = await fetch(`http://127.0.0.1:${port}/codex/responses`, {
         method: 'POST',
         body: '{}',
