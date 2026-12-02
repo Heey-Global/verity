@@ -1,5 +1,5 @@
 import { constants, realpathSync } from 'node:fs';
-import { link, lstat, mkdtemp, open, realpath, rmdir, unlink } from 'node:fs/promises';
+import { link, lstat, mkdtemp, open, realpath, rm, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { GOOGLE_DRIVE_TRANSFER_MAX_BYTES } from './google-drive-request.js';
 import { hiddenSessionFileNames, openKnowledgeFileSlot } from './session-files.js';
@@ -38,7 +38,8 @@ async function openWorkspaceSlot(worktree: string, path: string) {
         throw new Error('Workspace file paths must stay inside the session workspace');
     };
     verify();
-    return { ...slot, verify };
+    // A managed runner may write within the project clone, including its session parent.
+    return { ...slot, verify, stagingParent: managed ? dirname(trusted) : trusted };
   } catch (error) {
     await slot.close();
     throw error;
@@ -87,52 +88,39 @@ export async function saveDriveWorkspaceFile(
   checkDriveTransferSize(bytes.byteLength);
   const slot = await openWorkspaceSlot(worktree, path);
   try {
-    const staging = await mkdtemp(join(slot.directoryPath, '.verity-drive-'));
+    const staging = await mkdtemp(join(slot.stagingParent, '.verity-drive-'));
+    const temporary = join(staging, 'download');
+    const target = join(slot.directoryPath, slot.name);
     try {
-      const directory = await open(
-        staging,
-        constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
-      );
+      await writeFile(temporary, bytes, { flag: 'wx', mode: 0o644 });
+      const staged = await lstat(temporary);
+      await authorizePublication();
+      slot.verify();
+      // Linking publishes the complete file and atomically refuses every existing target.
       try {
-        const temporary = `/proc/self/fd/${directory.fd}/download`;
-        const file = await open(
-          temporary,
-          constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
-          0o644,
-        );
-        try {
-          try {
-            await file.writeFile(bytes);
-          } finally {
-            await file.close();
-          }
-          await authorizePublication();
-          const target = join(slot.directoryPath, slot.name);
-          const staged = await lstat(temporary);
-          slot.verify();
-          // Linking publishes the complete file and atomically refuses every existing target.
-          await link(temporary, target);
-          try {
-            slot.verify();
-          } catch (error) {
-            const published = await lstat(target).catch(() => undefined);
-            if (published?.dev === staged.dev && published.ino === staged.ino) await unlink(target);
-            throw error;
-          }
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === 'EEXIST')
-            throw new Error('Workspace download destination already exists', { cause: error });
-          throw error;
-        } finally {
-          await unlink(temporary);
-        }
-      } finally {
-        await directory.close();
+        await link(temporary, target);
+      } catch (error) {
+        const { code } = error as NodeJS.ErrnoException;
+        if (code === 'EEXIST')
+          throw new Error('Workspace download destination already exists', { cause: error });
+        if (code === 'EXDEV')
+          throw new Error('The workspace and its download staging area must share a filesystem', {
+            cause: error,
+          });
+        throw error;
       }
+      try {
+        slot.verify();
+      } catch (error) {
+        const published = await lstat(target).catch(() => undefined);
+        if (published?.dev === staged.dev && published.ino === staged.ino) await unlink(target);
+        throw error;
+      }
+      return slot.rel;
     } finally {
-      await rmdir(staging);
+      // Cleanup must not change the result of an already published download.
+      await rm(staging, { recursive: true, force: true }).catch(() => undefined);
     }
-    return slot.rel;
   } finally {
     await slot.close();
   }
