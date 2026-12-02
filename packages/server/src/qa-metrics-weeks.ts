@@ -119,7 +119,8 @@ export function computeQAMetricWeeks(input: {
     revisions.set(run.sha, [...(revisions.get(run.sha) ?? []), run]);
   const ciDuration = buckets();
   for (const runs of revisions.values()) {
-    if (runs.some((run) => run.status !== 'completed')) continue;
+    // A rerun reports only its latest attempt's times, not what the revision waited.
+    if (runs.some((run) => run.status !== 'completed' || run.attempt > 1)) continue;
     const ran = runs.filter(
       (run) =>
         !['cancelled', 'skipped'].includes(run.conclusion ?? '') &&

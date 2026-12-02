@@ -133,6 +133,8 @@ describe('QA metric weeks', () => {
         startedAt: plus(start, -30),
         completedAt: plus(start, 60),
       }),
+      // A rerun's times are its latest attempt's: the revision's wait is unknown.
+      run({ sha: 'r3', attempt: 2 }),
       // A revision still running is not measured yet.
       run({ sha: 'r2', status: 'pending', completedAt: null, conclusion: null }),
       run({ sha: 'r2' }),

@@ -326,7 +326,8 @@ The numbers, counted in the week a value finished (Monday to Sunday, UTC):
 - **CI duration**: the median wait of a pull request revision, from the first
   start to the last end of its pull request runs across all workflows. The
   forge's run times include queueing. Cancelled and skipped runs do not count,
-  and a revision with a run still in progress is not measured yet.
+  a revision with a run still in progress is not measured yet, and a revision
+  with a rerun is left out: a rerun reports only its latest attempt's times.
 - **Green on first try**: the share of finished pull request runs whose first
   attempt succeeded, also per workflow for the current week. Cancelled, skipped
   and unknown first attempts are left out.

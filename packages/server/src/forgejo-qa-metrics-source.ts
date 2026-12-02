@@ -205,15 +205,21 @@ export function createForgejoQAMetricsSource(
         }
         for (const entry of entries.slice(0, 50)) {
           if (entry.type !== 'file' || !/^[\w.-]+\.ya?ml$/u.test(entry.name)) continue;
+          // A file deleted since the directory was listed is not a release workflow.
+          let content: unknown = null;
+          try {
+            content = await transport.json(
+              `${repo}/contents/${directory}/${encodeURIComponent(entry.name)}`,
+            );
+          } catch (error) {
+            if (!absent(error)) throw error;
+          }
           const file = z
             .object({ content: z.string().nullish(), encoding: z.string().nullish() })
-            .parse(
-              await transport.json(
-                `${repo}/contents/${directory}/${encodeURIComponent(entry.name)}`,
-              ),
-            );
+            .nullable()
+            .parse(content);
           const scanned =
-            file.encoding === 'base64' && file.content
+            file?.encoding === 'base64' && file.content
               ? scanWorkflow(Buffer.from(file.content, 'base64').toString('utf8'))
               : { name: null, releaseTrigger: false };
           workflows.set(entry.name, {

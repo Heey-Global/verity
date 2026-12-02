@@ -172,7 +172,10 @@ export function createGitHubQAMetricsSource(
           true,
         );
         if (listing === null) return { firstConclusion, failedJobs: null };
-        const jobs = z.object({ jobs: z.array(jobSchema) }).parse(listing).jobs;
+        const body = z.object({ total_count: z.number(), jobs: z.array(jobSchema) }).parse(listing);
+        // A matrix of more than 100 jobs: one page cannot say which ones failed.
+        if (body.total_count > body.jobs.length) return { firstConclusion, failedJobs: null };
+        const jobs = body.jobs;
         return {
           firstConclusion,
           failedJobs: [

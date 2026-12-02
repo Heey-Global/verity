@@ -32,6 +32,8 @@ export const qaMetricsMigration: Migration = {
     await sql`create index qa_ci_runs_project_created on qa_ci_runs (project_id, created_at)`.execute(
       db,
     );
+    // Retention prunes every project at once.
+    await sql`create index qa_ci_runs_created on qa_ci_runs (created_at)`.execute(db);
     await sql`create table qa_merges (
       project_id text not null references projects(id) on delete cascade,
       number integer not null,
@@ -39,6 +41,7 @@ export const qaMetricsMigration: Migration = {
       sha text,
       primary key (project_id, number)
     )`.execute(db);
+    await sql`create index qa_merges_merged on qa_merges (merged_at)`.execute(db);
     await sql`create table qa_workflows (
       project_id text not null references projects(id) on delete cascade,
       workflow_id text not null,

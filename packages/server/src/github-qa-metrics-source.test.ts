@@ -100,6 +100,7 @@ describe('GitHub QA metrics source', () => {
       path === 'actions/runs/1/attempts/1'
         ? apiRun(1, { conclusion: 'failure' })
         : {
+            total_count: 3,
             jobs: [
               { name: 'Lint', conclusion: 'failure' },
               { name: 'Lint', conclusion: 'failure' },
@@ -177,6 +178,20 @@ describe('GitHub QA metrics source', () => {
     );
     expect((await source.merges('2026-11-30T00:00:00Z')).complete).toBe(false);
     expect(calls).toHaveLength(10);
+  });
+
+  it('leaves failed jobs unknown when a run has more than one page of them', async () => {
+    const { source } = github(() => ({
+      total_count: 150,
+      jobs: [{ name: 'Lint', conclusion: 'failure' }],
+    }));
+    const run = (
+      await github(() => ({
+        total_count: 1,
+        workflow_runs: [apiRun(1, { conclusion: 'failure' })],
+      })).source.runs('2026-12-01T00:00:00Z')
+    ).runs[0]!;
+    expect(await source.details(run)).toEqual({ firstConclusion: 'failure', failedJobs: null });
   });
 
   it('reports a run deleted since it was listed as having no details', async () => {
