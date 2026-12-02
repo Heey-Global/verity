@@ -49,7 +49,10 @@ export function computeProcessReport(input: {
     if (at > endedAt) break;
     const open = turns.at(-1);
     if (event.type === 'prompt') {
-      if (!event.steered && (!open || open.end !== null)) turns.push({ start: at, end: null });
+      if (event.steered) continue;
+      // A turn cancelled or lost in a crash leaves no result: the next prompt ends it.
+      if (open && open.end === null) open.end = at;
+      turns.push({ start: at, end: null });
     } else if (open && open.end === null) open.end = at;
   }
   let idle = 0;

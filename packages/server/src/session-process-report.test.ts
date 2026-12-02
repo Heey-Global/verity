@@ -66,6 +66,13 @@ describe('process report numbers', () => {
       turns: 2,
       idleSeconds: (30 + 55) * 60,
     });
+    // A turn cancelled without a result ends where the next one starts.
+    expect(
+      compute([event('prompt', 1), event('prompt', 20), event('result', 30)], []),
+    ).toMatchObject({
+      turns: 2,
+      idleSeconds: 70 * 60,
+    });
     // A deletion weeks later says nothing about waiting.
     expect(compute(events, [], { outcome: 'deleted' }).idleSeconds).toBe(30 * 60);
   });
