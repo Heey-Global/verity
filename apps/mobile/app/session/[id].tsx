@@ -26,6 +26,7 @@ import { useConnectionRecovered, useHidesConnectionError } from '../../hooks/use
 import { useSessionGoogleStatus } from '../../hooks/useSessionGoogleStatus';
 import { reportRecordedScrollDiagnostic } from '../../lib/scrollDiagnostics';
 import { ChangeSubmissionBar } from '../../components/session/ChangeSubmissionBar';
+import { AiAccountRequired } from '../../components/session/AiAccountRequired';
 import { LocalMergeBar } from '../../components/session/LocalMergeBar';
 import {
   VulnerabilityFixSheet,
@@ -71,7 +72,7 @@ import {
   type OpenAppLink,
   type OpenLocalFile,
 } from '../../components/chat/MarkdownText';
-import { subscribeLiveRefresh } from '../../lib/liveConnection';
+import { waitForSessionIdle } from '../../lib/waitForSessionIdle';
 import { openTasksPanel } from '../../lib/taskPanelEvents';
 import { ActionMenu } from '../../components/ActionMenu';
 // Session chat screen: the live transcript for one Claude Code session plus the
@@ -375,59 +376,6 @@ const HISTORY_APPEND_SETTLE_FALLBACK_MS = 2000;
 /** Upper bound on the jump cover; the passes themselves finish in about two seconds. */
 const JUMP_FAIL_SAFE_MS = 4000;
 
-async function waitForSessionIdle(client: VerityClient, sessionId: string): Promise<void> {
-  await new Promise<void>((resolve, reject) => {
-    let finished = false;
-    let reading = false;
-    let again = false;
-    let detach = () => {};
-    const timeout = setTimeout(
-      () =>
-        finish(
-          new Error(
-            'The session is still busy. The meeting prompt will retry when this chat opens again.',
-          ),
-        ),
-      120_000,
-    );
-    const finish = (error?: unknown): void => {
-      if (finished) return;
-      finished = true;
-      clearTimeout(timeout);
-      detach();
-      if (error) reject(error);
-      else resolve();
-    };
-    const read = async (): Promise<void> => {
-      if (finished) return;
-      if (reading) {
-        again = true;
-        return;
-      }
-      reading = true;
-      try {
-        const activity = await client.getActivity(sessionId);
-        if (!activity.busy && activity.queued.length === 0) finish();
-      } catch (error) {
-        finish(error);
-      } finally {
-        reading = false;
-        if (again && !finished) {
-          again = false;
-          void read();
-        }
-      }
-    };
-    detach = subscribeLiveRefresh(
-      client,
-      read,
-      (path) => path === `/sessions/${encodeURIComponent(sessionId)}/activity`,
-      [{ path: `/sessions/${encodeURIComponent(sessionId)}/activity` }],
-    );
-    void read();
-  });
-}
-
 interface LocalMeetingUploadActivity {
   id: string;
   fileName: string;
@@ -676,6 +624,7 @@ export const SessionChat = memo(function SessionChat({
     googleStatus,
     people,
     viewerUserId,
+    sendRefusal,
     detailLoaded,
     switchingModel,
     modelSwitchPending,
@@ -4746,6 +4695,8 @@ export const SessionChat = memo(function SessionChat({
         activityAnimating={activityAnimating}
         onStop={onStop}
         dead={dead}
+        sendRefusal={sendRefusal}
+        onRefusalReturn={refreshMetadata}
         voiceState={voice.state}
         voicePreparation={voice.preparation}
         voiceAutoMode={voice.autoMode}
@@ -7271,6 +7222,8 @@ function InputBar({
   hasPlan,
   planning,
   dead,
+  sendRefusal,
+  onRefusalReturn,
   voicePreparation,
   voiceState,
   engineLabel,
@@ -7289,6 +7242,9 @@ function InputBar({
   planning: boolean;
   /** Session can't be resumed (worktree gone) — lock the input, no send/mic. */
   dead: boolean;
+  /** Why the server would refuse this person's message: lock the input and say so. */
+  sendRefusal?: string | undefined;
+  onRefusalReturn: () => void;
   voicePreparation?: string | null;
   /** Current engine/model label shown on the chip in the action row. */
   engineLabel: string;
@@ -7317,23 +7273,28 @@ function InputBar({
       ]}
       onLayout={(e) => onHeightChange(e.nativeEvent.layout.height)}
     >
+      {sendRefusal && !dead ? (
+        <AiAccountRequired reason={sendRefusal} onReturn={onRefusalReturn} />
+      ) : null}
       <Composer
         {...composer}
         keyboardHeight={keyboardHeight}
         voiceState={voiceState}
-        disabled={dead}
+        disabled={dead || sendRefusal !== undefined}
         placeholder={
           dead
             ? 'This session can’t be resumed'
-            : voicePreparation
-              ? 'Preparing microphone…'
-              : voiceState === 'recording'
-                ? 'Listening…'
-                : hasPlan
-                  ? 'Reply to change the plan…'
-                  : planning
-                    ? 'Answer, or add what matters to you…'
-                    : 'Message this agent…'
+            : sendRefusal !== undefined
+              ? 'Connect your AI account to send'
+              : voicePreparation
+                ? 'Preparing microphone…'
+                : voiceState === 'recording'
+                  ? 'Listening…'
+                  : hasPlan
+                    ? 'Reply to change the plan…'
+                    : planning
+                      ? 'Answer, or add what matters to you…'
+                      : 'Message this agent…'
         }
         knowledge={
           knowledgeEnabled

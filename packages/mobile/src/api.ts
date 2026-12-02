@@ -25,6 +25,11 @@ import {
 } from './people-api.js';
 import { projectQAClient, projectQASummarySchema } from './project-qa-api.js';
 import {
+  projectMcpBindingSchema,
+  projectMcpClient,
+  type ProjectMcpBinding,
+} from './project-mcp-api.js';
+import {
   dopplerClient,
   dopplerConfigsResultSchema,
   dopplerProjectsResultSchema,
@@ -495,6 +500,8 @@ export const sessionDetailSchema = sessionSummarySchema.safeExtend({
   people: z.record(z.string(), z.string()).optional(),
   /** The signed-in person, beside `people`. */
   viewerUserId: z.string().optional(),
+  /** Why the server would refuse the signed-in person's message; absent when it would not. */
+  sendRefusal: z.string().optional(),
 });
 export type SessionDetail = z.infer<typeof sessionDetailSchema>;
 
@@ -1157,12 +1164,6 @@ const httpMcpConnectionSchema = z.object({
   oauthScopes: z.string().nullable().default(null),
 });
 export type HttpMcpConnection = z.infer<typeof httpMcpConnectionSchema>;
-const projectMcpBindingSchema = z.object({
-  projectId: z.string(),
-  connectionId: z.string(),
-  enabled: z.boolean(),
-});
-export type ProjectMcpBinding = z.infer<typeof projectMcpBindingSchema>;
 
 // Managed self-update (ADR 0008 D4). The server projects the privileged update
 // journal down to this closed shape; the app must not widen it — an unknown
@@ -2559,6 +2560,7 @@ export class VerityClient {
   // Team and personal connection calls (people-api.ts); set before the fields below.
   readonly people = peopleClient((path, init) => this.request(path, init));
   readonly projectQA = projectQAClient((path, init) => this.request(path, init));
+  readonly projectMcp = projectMcpClient(this.send);
   readonly doppler = dopplerClient((path, init) => this.request(path, init));
   readonly networkShares = networkSharesClient(this.send, this.uploadSend, () => this.baseUrl);
   readonly getHostResources = hostResourcesClient((path, init) => this.request(path, init));
@@ -5167,13 +5169,7 @@ export class VerityClient {
     return z.object({ binding: projectMcpBindingSchema }).parse(await res.json()).binding;
   }
 
-  async listProjectMcpBindings(projectId: string): Promise<ProjectMcpBinding[]> {
-    const res = await this.request(`/projects/${encodeURIComponent(projectId)}/mcp-bindings`, {
-      method: 'GET',
-    });
-    return z.object({ bindings: z.array(projectMcpBindingSchema) }).parse(await res.json())
-      .bindings;
-  }
+  readonly listProjectMcpBindings = (projectId: string) => this.projectMcp.listBindings(projectId);
 
   async createProject(body: CreateProjectRequest): Promise<ProjectRecord> {
     const res = await this.request('/projects', {

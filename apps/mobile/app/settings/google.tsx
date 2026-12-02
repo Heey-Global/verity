@@ -13,8 +13,9 @@ import { createVerityClient } from '../../lib/client';
 import { runGoogleAccountAuth } from '../../lib/googleDrive';
 import { missingGoogleServices } from '../../lib/googleServices';
 import { ConfirmSheet, TextField, Sheet, Button } from '../../components/ui';
+import { AdministratorOnly } from '../../components/settings/AdministratorOnly';
 
-export default function GoogleSettings() {
+function GoogleSettingsEntry() {
   const client = useMemo(() => createVerityClient(), []);
   return client ? (
     <GoogleSettingsContent client={client} />
@@ -209,5 +210,13 @@ function GoogleSettingsContent({ client }: { client: VerityClient }) {
         onCancel={() => setRemoving(null)}
       />
     </SettingsScaffold>
+  );
+}
+
+export default function GoogleSettings() {
+  return (
+    <AdministratorOnly service="Google" screenTitle="Google">
+      <GoogleSettingsEntry />
+    </AdministratorOnly>
   );
 }

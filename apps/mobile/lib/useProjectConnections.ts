@@ -5,6 +5,7 @@ import {
   githubRepositoryAccessReady,
   type ForgeConnection,
   type ProjectDopplerBinding,
+  type ProjectMcpServer,
   type ProjectNetworkShareFolder,
   type VerityClient,
 } from '@verity/mobile';
@@ -34,6 +35,8 @@ export function useProjectConnections(client: VerityClient, projectId: string) {
   /** The project's network share folders; null until read. */
   const [shareFolders, setShareFolders] = useState<ProjectNetworkShareFolder[] | null>(null);
   const [driveFolderNames, setDriveFolderNames] = useState<string[] | null>(null);
+  /** The project's MCP servers the person's own turns may call; null until read. */
+  const [mcpServers, setMcpServers] = useState<ProjectMcpServer[] | null>(null);
   useFocusEffect(
     useCallback(() => {
       let active = true;
@@ -52,6 +55,7 @@ export function useProjectConnections(client: VerityClient, projectId: string) {
         Promise.resolve().then(() => client.doppler.listBindings(projectId)),
         Promise.resolve().then(() => client.networkShares.listConnections()),
         Promise.resolve().then(() => client.networkShares.listProjectFolders(projectId)),
+        Promise.resolve().then(() => client.projectMcp.listServers(projectId)),
       ]).then((results) => {
         if (!active) return;
         const [
@@ -69,7 +73,9 @@ export function useProjectConnections(client: VerityClient, projectId: string) {
           dopplerBound,
           shareConnections,
           sharedFolders,
+          ownMcpServers,
         ] = results;
+        setMcpServers(ownMcpServers.status === 'fulfilled' ? ownMcpServers.value : null);
         setShareFolders(sharedFolders.status === 'fulfilled' ? sharedFolders.value : null);
         setDopplerBindings(dopplerBound.status === 'fulfilled' ? dopplerBound.value : null);
         const forgeList = forge.status === 'fulfilled' ? forge.value : null;
@@ -125,6 +131,7 @@ export function useProjectConnections(client: VerityClient, projectId: string) {
     driveFolderNames,
     shareFolders,
     forgeConnections,
+    mcpServers,
     refresh: useCallback(() => setConnectionRefresh((value) => value + 1), []),
   };
 }

@@ -351,6 +351,11 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
     routeScopeKey('PUT', '/projects/:id/knowledge-grants'),
     { kind: 'project', parameter: 'id', permission: 'manage' },
   ],
+  // The MCP servers the reader's own turns may call there, by name only.
+  [
+    routeScopeKey('GET', '/projects/:id/mcp-servers'),
+    { kind: 'project', parameter: 'id', permission: 'execute' },
+  ],
   [
     routeScopeKey('GET', '/projects/:id/mcp-bindings'),
     { kind: 'project', parameter: 'id', permission: 'manage' },

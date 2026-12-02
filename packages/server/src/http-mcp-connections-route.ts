@@ -10,6 +10,7 @@ import {
   registerMcpOAuthClient,
 } from './http-mcp-oauth-discovery.js';
 import { McpOAuthDiscoveryError } from './http-mcp-oauth-errors.js';
+import { projectHttpMcpServers } from './project-mcp-servers.js';
 import { McpOAuthFlows, NATIVE_MCP_CALLBACK, mcpWebCallback } from './http-mcp-oauth-flows.js';
 
 const connectionParams = z.object({ connectionId: z.string().min(1).max(128) });
@@ -348,6 +349,14 @@ export function registerHttpMcpConnectionRoutes(
     }
     reply.code(204);
     return reply.send();
+  });
+
+  // What the person asking may call in this project, by name: the same servers
+  // their turns list. A member reads it; switching servers stays with whoever
+  // owns them, through the bindings below.
+  app.get('/projects/:id/mcp-servers', async (request) => {
+    const { id } = z.object({ id: z.string().min(1) }).parse(request.params);
+    return { servers: await projectHttpMcpServers(store, id, connectionOwnerId(request)) };
   });
 
   app.get('/projects/:id/mcp-bindings', async (request) => {

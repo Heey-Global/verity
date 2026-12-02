@@ -87,6 +87,8 @@ export type ProjectClientOverrides = {
   listHttpMcpConnections?: jest.Mock;
   listProjectMcpBindings?: jest.Mock;
   setProjectMcpBinding?: jest.Mock;
+  /** The project's MCP servers the person's own turns may call (`client.projectMcp`). */
+  listProjectMcpServers?: jest.Mock;
   /** The signed-in person's own GitHub account (`client.people.myGitHub`). */
   myGitHub?: jest.Mock;
 };
@@ -182,6 +184,9 @@ export function makeClient(opts: ProjectClientOverrides = {}): VerityClient {
     disconnectProjectGoogleDriveFolder: jest.fn(
       notImplemented('disconnectProjectGoogleDriveFolder'),
     ),
+    projectMcp: {
+      listServers: opts.listProjectMcpServers ?? jest.fn().mockResolvedValue([]),
+    },
     people: {
       myGitHub:
         opts.myGitHub ??

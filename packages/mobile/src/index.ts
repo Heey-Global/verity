@@ -427,7 +427,6 @@ export {
   type VeritySettings,
   type VeritySettingsPatch,
   type HttpMcpConnection,
-  type ProjectMcpBinding,
   type MeetingTranscriptionBackendStatus,
   type CreateProjectRequest,
   type ConnectionRepository,
@@ -997,3 +996,9 @@ export {
   type DiagnosticReport,
   type MonitoringState,
 } from './server-monitoring-api.js';
+export {
+  projectMcpBindingSchema,
+  projectMcpServerSchema,
+  type ProjectMcpBinding,
+  type ProjectMcpServer,
+} from './project-mcp-api.js';

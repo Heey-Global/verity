@@ -1,5 +1,5 @@
 import type { EventStore } from '@verity/store';
-import { httpMcpConnectionUsableBy } from '@verity/store';
+import { projectHttpMcpServers } from './project-mcp-servers.js';
 import type { FastifyBaseLogger } from 'fastify';
 import { brokeredGrantTarget, brokeredGrantToolName } from '@verity/session';
 import type { EmbeddedServerConfig } from './embedded-types.js';
@@ -111,23 +111,8 @@ export function createEmbeddedRunnerConductorWiring(
         userId,
       ),
     mcpProxyTokens,
-    listProjectHttpMcpServers: async (projectId, initiatedBy) => {
-      const [bindings, connections] = await Promise.all([
-        eventStore.listProjectMcpBindings(projectId),
-        eventStore.listHttpMcpConnections(),
-      ]);
-      const enabled = new Set(
-        bindings.filter((binding) => binding.enabled).map((binding) => binding.connectionId),
-      );
-      return connections
-        .filter(
-          (connection) =>
-            connection.enabled &&
-            enabled.has(connection.id) &&
-            httpMcpConnectionUsableBy(connection, initiatedBy?.userId),
-        )
-        .map((connection) => ({ id: connection.id, name: connection.name }));
-    },
+    listProjectHttpMcpServers: (projectId, initiatedBy) =>
+      projectHttpMcpServers(eventStore, projectId, initiatedBy?.userId),
     // ADR 0011 D2: a standing grant answers the prompt inside the tail, before
     // it can become an approval card or a push notification.
     autoApprovePermission: async (sessionId, request, channel) => {

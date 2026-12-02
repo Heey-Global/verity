@@ -26,8 +26,9 @@ import {
   StatusTag,
   Text,
 } from '../../../../components/ui';
+import { AdministratorOnly } from '../../../../components/settings/AdministratorOnly';
 
-export default function McpConnectionsScreen() {
+function McpConnectionsScreenContent() {
   const client = useMemo(() => createVerityClient(), []);
   if (!client) {
     return (
@@ -214,5 +215,13 @@ function McpConnectionsView({ client }: { client: VerityClient }) {
         onCancel={() => setRemoving(null)}
       />
     </SettingsScaffold>
+  );
+}
+
+export default function McpConnectionsScreen() {
+  return (
+    <AdministratorOnly service="MCP" screenTitle="MCP connections">
+      <McpConnectionsScreenContent />
+    </AdministratorOnly>
   );
 }

@@ -25,8 +25,9 @@ import {
   TextField,
   ToggleRow,
 } from '../../../../components/ui';
+import { AdministratorOnly } from '../../../../components/settings/AdministratorOnly';
 
-export default function NewMcpConnectionScreen() {
+function NewMcpConnectionScreenContent() {
   const client = useMemo(() => createVerityClient(), []);
   if (!client)
     return (
@@ -373,3 +374,11 @@ function NewMcpConnectionView({ client }: { client: VerityClient }) {
 const styles = StyleSheet.create((theme) => ({
   footerStack: { gap: theme.spacing.sm },
 }));
+
+export default function NewMcpConnectionScreen() {
+  return (
+    <AdministratorOnly service="MCP" screenTitle="MCP connections">
+      <NewMcpConnectionScreenContent />
+    </AdministratorOnly>
+  );
+}

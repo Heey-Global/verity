@@ -6,6 +6,7 @@ import {
   VerityApiError,
   type HttpMcpConnection,
   type ProjectMcpBinding,
+  type ProjectMcpServer,
   type VerityClient,
 } from '@verity/mobile';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -25,7 +26,8 @@ import { ProjectMatrixRooms } from '../../../../components/settings/ProjectMatri
 import { ProjectNetworkShares } from '../../../../components/settings/ProjectNetworkShares';
 import { createVerityClient } from '../../../../lib/client';
 import { projectIdParam, useProjectDetail } from '../../../../lib/useProjectDetail';
-import { Button, Group, HintBox, Text as UiText, ToggleRow } from '../../../../components/ui';
+import { projectAccess } from '../../../../lib/projectAccess';
+import { Button, Group, HintBox, Row, Text as UiText, ToggleRow } from '../../../../components/ui';
 
 export default function ProjectServicesScreen() {
   const { id, section } = useLocalSearchParams<{
@@ -97,9 +99,36 @@ function ProjectServicesView({
       />
     );
   }
+  // What this person may see here (ADR 0023 §1): the sections an administrator
+  // set up on their own accounts stay theirs; Doppler needs Code, and a member
+  // reads the MCP servers their own turns may call without switching them.
+  const access = projectAccess(detail.viewer);
+  const shown = (candidate: NonNullable<typeof section>): boolean =>
+    (section === undefined || section === candidate) &&
+    (candidate === 'doppler'
+      ? access.code
+      : candidate === 'mcp'
+        ? access.administrator || access.execute
+        : access.administrator);
+  if (section !== undefined && !shown(section)) {
+    return (
+      <SettingsMessage
+        {...(section === 'doppler' || section === 'mcp'
+          ? {
+              title: 'Not available to you',
+              subtitle: `Your rights in this project do not include ${title}.`,
+            }
+          : {
+              title: 'Set up by an administrator',
+              subtitle: `An administrator of this Verity server sets up ${title} for this project.`,
+            })}
+        screenTitle={title}
+      />
+    );
+  }
   return (
     <SettingsScaffold title={title} detail state={{ error, saving: false }} onRetry={() => load()}>
-      {section === undefined || section === 'doppler' ? (
+      {shown('doppler') ? (
         <SettingsGroup
           title="Secrets"
           description="The Doppler projects and configs this project reads secrets from. Agents write NAME for the default and project/config/NAME for the others."
@@ -108,13 +137,13 @@ function ProjectServicesView({
         </SettingsGroup>
       ) : null}
 
-      {section === undefined || section === 'drive' ? (
+      {shown('drive') ? (
         <SettingsGroup title="Files">
           <ProjectGoogleDriveFolders client={client} projectId={projectId} />
         </SettingsGroup>
       ) : null}
 
-      {section === undefined || section === 'shares' ? (
+      {shown('shares') ? (
         <ProjectNetworkShares
           key={projectId}
           client={client}
@@ -123,7 +152,7 @@ function ProjectServicesView({
         />
       ) : null}
 
-      {section === undefined || section === 'mcp' ? (
+      {shown('mcp') && access.administrator ? (
         <SettingsGroup
           title="Tools"
           description="Enable only the MCP connections this project may use. Authorization stays on the Verity server."
@@ -131,12 +160,16 @@ function ProjectServicesView({
           <ProjectMcpBindingsSection client={client} projectId={projectId} />
         </SettingsGroup>
       ) : null}
-      {section === undefined || section === 'google' ? (
-        <ProjectGoogleServices client={client} projectId={projectId} />
+      {shown('mcp') && !access.administrator ? (
+        <SettingsGroup
+          title="Tools"
+          description="The MCP servers your agents can use in this project. An administrator chooses them."
+        >
+          <ProjectMcpServerList client={client} projectId={projectId} />
+        </SettingsGroup>
       ) : null}
-      {section === undefined || section === 'matrix' ? (
-        <ProjectMatrixRooms client={client} projectId={projectId} />
-      ) : null}
+      {shown('google') ? <ProjectGoogleServices client={client} projectId={projectId} /> : null}
+      {shown('matrix') ? <ProjectMatrixRooms client={client} projectId={projectId} /> : null}
     </SettingsScaffold>
   );
 }
@@ -231,5 +264,40 @@ function ProjectMcpBindingsSection({
       )}
       {error ? <HintBox title={error.title} message={error.message} /> : null}
     </>
+  );
+}
+
+/** A member's read-only view: the servers their own turns may call here. */
+function ProjectMcpServerList({ client, projectId }: { client: VerityClient; projectId: string }) {
+  const [servers, setServers] = useState<ProjectMcpServer[] | undefined>();
+  const [failed, setFailed] = useState(false);
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      setFailed(false);
+      client.projectMcp
+        .listServers(projectId)
+        .then((next) => {
+          if (active) setServers(next);
+        })
+        .catch(() => {
+          if (active) setFailed(true);
+        });
+      return () => {
+        active = false;
+      };
+    }, [client, projectId]),
+  );
+  if (failed)
+    return <HintBox title="Tools unavailable" message="Could not load the MCP servers." />;
+  if (servers === undefined) return null;
+  if (servers.length === 0)
+    return <UiText variant="subtitle">No MCP servers are available to your agents here.</UiText>;
+  return (
+    <Group>
+      {servers.map((server) => (
+        <Row key={server.id} title={server.name} leading={{ icon: 'tool' }} />
+      ))}
+    </Group>
   );
 }
