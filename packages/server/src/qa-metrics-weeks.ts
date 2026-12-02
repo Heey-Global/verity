@@ -207,7 +207,7 @@ export function computeQAMetricWeeks(input: {
 /** What the QA page shows: the four numbers, or null before a first collection. */
 export interface ProjectQAMetrics {
   collectedAt: string | null;
-  /** The forge did not list every run or merge in some collection. */
+  /** The latest collection could not list every run or merge. */
   limited: boolean;
   metrics: QAMetricWeeks | null;
 }

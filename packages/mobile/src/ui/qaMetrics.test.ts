@@ -120,17 +120,19 @@ describe('a number’s own page', () => {
     expect(view.summary).toBe('38 of 50 PR runs passed on their first attempt this week.');
     expect(view.comparison).toBe('8 points up on last week (68%, 41 PR runs)');
     expect(view.axis).toEqual({ values: ['76%', '65%', '54%'], from: 'Oct 12', to: 'This week' });
-    expect(view.byWorkflow).toEqual([{ name: 'PR checks', figure: '79% · 31 of 39', percent: 79 }]);
+    expect(view.byWorkflow).toEqual([
+      { workflowId: 'ci', name: 'PR checks', figure: '79% · 31 of 39', percent: 79 },
+    ]);
     expect(view.releaseWorkflows).toBeUndefined();
   });
 
   it('explains a forge without attempts, a limited listing and where releases come from', () => {
     const green = qaMetricDetail('greenFirstTry', metrics({ attemptsKnown: false }), true);
     expect(green.counting.join(' ')).toMatch(/first saw it finish with/u);
-    expect(green.counting.join(' ')).toMatch(/did not list every run/u);
+    expect(green.counting.join(' ')).toMatch(/could not list every run/u);
     const release = qaMetricDetail('releaseDuration', metrics());
     expect(release.releaseWorkflows).toEqual([
-      { name: 'Release', detectedBy: 'Started by a tag or release' },
+      { workflowId: 'r', name: 'Release', detectedBy: 'Started by a tag or release' },
     ]);
     expect(release.comparison).toMatch(/^Too few release runs/u);
     const merge = qaMetricDetail('mergeToRelease', metrics());

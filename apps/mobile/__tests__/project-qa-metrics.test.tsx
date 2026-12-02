@@ -109,6 +109,22 @@ describe('This week on the QA page', () => {
   });
 });
 
+it('names why the numbers could not be read and reads them again', async () => {
+  setSearchParams({ id: 'p' });
+  const read = jest
+    .fn()
+    .mockRejectedValueOnce(new Error('Unexpected answer'))
+    .mockResolvedValue(metrics);
+  mockCreateVerityClient.mockReturnValue({
+    getProject: jest.fn().mockRejectedValue(new Error('offline')),
+    projectQA: { state: jest.fn().mockResolvedValue(state()), metrics: read },
+  } as unknown as VerityClient);
+  render(<ProjectQAScreen />);
+  expect(await screen.findByText('Unexpected answer')).toBeTruthy();
+  fireEvent.press(screen.getByRole('button', { name: 'Retry' }));
+  expect(await screen.findByText('This week · against last week')).toBeTruthy();
+});
+
 describe('a weekly number’s own page', () => {
   it('shows the week, the comparison, each workflow and how it is counted', async () => {
     setSearchParams({ id: 'p', metric: 'greenFirstTry' });

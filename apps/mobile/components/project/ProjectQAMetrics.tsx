@@ -9,6 +9,7 @@ import { View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
 import {
+  Button,
   Card,
   Group,
   MetricTile,
@@ -42,14 +43,30 @@ export const isQAMetricKey = (value: unknown): value is QAMetricKey =>
  */
 export function QAThisWeek({
   data,
+  error,
+  onRetry,
   watching,
   onOpenMetric,
 }: {
   data: ProjectQAMetrics | undefined;
+  /** Why the numbers could not be read; shown only while none were. */
+  error: string | undefined;
+  onRetry: () => void;
   watching: boolean;
   onOpenMetric: (key: QAMetricKey) => void;
 }) {
-  if (!data) return null;
+  if (!data)
+    return error ? (
+      <>
+        <SectionHeader title="This week" />
+        <Text variant="bodySmall" tone="muted">
+          {error}
+        </Text>
+        <View style={styles.retry}>
+          <Button label="Retry" variant="secondary" size="compact" onPress={onRetry} />
+        </View>
+      </>
+    ) : null;
   const metrics = data.metrics;
   if (!metrics)
     return watching ? (
@@ -119,7 +136,7 @@ export function QAMetricDetail({ data, metric }: { data: ProjectQAMetrics; metri
           <Group>
             {view.byWorkflow.map((row) => (
               <Row
-                key={row.name}
+                key={row.workflowId}
                 title={row.name}
                 trailing={<Text variant="bodySmall">{row.figure}</Text>}
                 answers={<ShareBar percent={row.percent} />}
@@ -133,7 +150,7 @@ export function QAMetricDetail({ data, metric }: { data: ProjectQAMetrics; metri
           <SectionHeader title="Release workflows" />
           <Group>
             {view.releaseWorkflows.map((row) => (
-              <Row key={row.name} title={row.name} subtitle={row.detectedBy} />
+              <Row key={row.workflowId} title={row.name} subtitle={row.detectedBy} />
             ))}
           </Group>
         </>
@@ -152,4 +169,5 @@ export function QAMetricDetail({ data, metric }: { data: ProjectQAMetrics; metri
 
 const styles = StyleSheet.create((theme) => ({
   stack: { gap: theme.spacing.sm },
+  retry: { flexDirection: 'row' },
 }));

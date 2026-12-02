@@ -334,6 +334,29 @@ it('shows readers the weekly numbers once a collection stored runs', async () =>
     expect(measured(body.metrics!.ciDuration)).toEqual([expect.objectContaining({ value: 360 })]);
     expect(measured(body.metrics!.greenFirstTry)).toEqual([expect.objectContaining({ value: 1 })]);
     expect(body.metrics!.releaseDuration.comparison).toBe('unavailable');
+    // The app parses this answer strictly (packages/mobile/src/project-qa-api.ts):
+    // a renamed field there leaves the QA page without numbers, not this test red.
+    for (const key of [
+      'ciDuration',
+      'greenFirstTry',
+      'releaseDuration',
+      'mergeToRelease',
+    ] as const) {
+      expect(body.metrics![key].weeks).toHaveLength(8);
+      for (const week of body.metrics![key].weeks) {
+        expect(Object.keys(week).sort()).toEqual(['count', 'start', 'value']);
+        expect(week.start).toMatch(/^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/u);
+        expect(week.value === null || typeof week.value === 'number').toBe(true);
+      }
+    }
+    expect(Object.keys(body.metrics!).sort()).toEqual([
+      'attemptsKnown',
+      'ciDuration',
+      'greenFirstTry',
+      'mergeToRelease',
+      'releaseDuration',
+      'releaseWorkflows',
+    ]);
   } finally {
     await reader.server.close();
   }

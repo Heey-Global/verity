@@ -291,7 +291,7 @@ QA keeps four weekly numbers for each coding project whose QA watches (not off
 or paused): CI duration, green on first try, release duration and merge to
 release. The server collects and computes them; `GET /projects/:id/qa/metrics`
 returns them to anyone who may read the project, with `metrics` empty before the
-first collection and `limited` set while a collection had gaps. A collection
+first collection and `limited` set while the latest collection had gaps. A collection
 without a model runs once a day per project. It stores raw
 observations, never finished numbers: workflow runs, merged pull requests and
 the repository's workflows. Weeks and comparisons are computed when they are

@@ -139,7 +139,7 @@ export type QAMetric = z.infer<typeof qaMetricSchema>;
 /** QA's four weekly numbers (docs/ci-supervision.md § Weekly development metrics). */
 const projectQAMetricsSchema = z.object({
   collectedAt: z.string().nullable(),
-  /** The forge did not list every run or merge in some collection. */
+  /** The latest collection could not list every run or merge. */
   limited: z.boolean(),
   metrics: z
     .object({

@@ -34,9 +34,9 @@ export interface QAMetricDetailView extends QAMetricTileView {
   /** The chart's scale, highest first, and its first and last week. */
   axis?: { values: [string, string, string]; from: string; to: string };
   /** Green on first try per workflow this week. */
-  byWorkflow?: { name: string; figure: string; percent: number }[];
+  byWorkflow?: { workflowId: string; name: string; figure: string; percent: number }[];
   /** The release workflows the release numbers come from. */
-  releaseWorkflows?: { name: string; detectedBy: string }[];
+  releaseWorkflows?: { workflowId: string; name: string; detectedBy: string }[];
   /** How the number is counted, in plain words. */
   counting: string[];
 }
@@ -240,7 +240,10 @@ export function qaMetricDetail(
     counting.push(
       'Release workflows are found without a setting: those a tag push or a release starts, or else those named like a release.',
     );
-  if (limited) counting.push('The forge did not list every run or merge, so some may be missing.');
+  if (limited)
+    counting.push(
+      'The latest collection could not list every run or merge, so some may be missing.',
+    );
   return {
     ...view,
     summary: summary(key, kind, metric),
@@ -251,6 +254,7 @@ export function qaMetricDetail(
           byWorkflow: metrics.greenFirstTry.byWorkflow.map((row) => {
             const share = row.eligible ? percent(row.success / row.eligible) : 0;
             return {
+              workflowId: row.workflowId,
               name: row.name,
               figure: `${String(share)}% · ${String(row.success)} of ${String(row.eligible)}`,
               percent: share,
@@ -261,6 +265,7 @@ export function qaMetricDetail(
     ...(kind.release
       ? {
           releaseWorkflows: metrics.releaseWorkflows.map((row) => ({
+            workflowId: row.workflowId,
             name: row.name,
             detectedBy:
               row.detectedBy === 'trigger' ? 'Started by a tag or release' : 'Named like a release',

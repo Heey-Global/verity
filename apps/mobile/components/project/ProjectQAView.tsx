@@ -101,6 +101,8 @@ export function ProjectQAView({
           <QAInProgress issues={state.issues} onOpenIssue={onOpenIssue} />
           <QAThisWeek
             data={metrics.data}
+            error={metrics.error}
+            onRetry={() => void metrics.reload()}
             watching={
               state.enabled &&
               state.coding &&
