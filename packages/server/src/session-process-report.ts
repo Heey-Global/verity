@@ -18,10 +18,11 @@ export interface SessionEnd {
 
 /** A failed job's kind by its name; a name that says nothing counts as other. */
 export function failureKind(job: string): ProcessFailureKind {
+  // Word starts only: "latest" is no test and "freestyle" no lint.
   const name = job.toLowerCase();
-  if (/lint|format|prettier|eslint|style/u.test(name)) return 'lint';
-  if (/test|spec|jest|vitest|e2e/u.test(name)) return 'test';
-  if (/build|compile|tsc|typecheck|bundle|docker|image/u.test(name)) return 'build';
+  if (/\b(?:lint|eslint|prettier|format|style)/u.test(name)) return 'lint';
+  if (/\b(?:test|spec|jest|vitest|e2e)/u.test(name)) return 'test';
+  if (/\b(?:build|compile|tsc|typecheck|bundle|docker|image)/u.test(name)) return 'build';
   return 'other';
 }
 
@@ -36,11 +37,10 @@ export function computeProcessReport(input: {
   end: SessionEnd;
   startedAt: string;
   events: SessionTurnEvent[];
-  /** The pull request's stored runs; `null` when QA's metrics never collected the project. */
-  runs: QAMetricsRun[] | null;
+  /** The pull request's stored runs and how far they reach; `null` when never collected. */
+  ci: { runs: QAMetricsRun[]; asOf: string } | null;
 }): SessionProcessReport {
   const endedAt = Date.parse(input.end.at);
-  const runs = input.runs ?? [];
   // Turns: a prompt that is not steered into a running turn starts one; a result or error ends it.
   const turns: { start: number; end: number | null }[] = [];
   for (const event of input.events) {
@@ -66,6 +66,41 @@ export function computeProcessReport(input: {
   if (input.end.outcome !== 'deleted' && last !== null && last !== undefined && endedAt > last)
     idle += endedAt - last;
 
+  const ci = ciNumbers(input.ci);
+  return {
+    sessionId: input.sessionId,
+    projectId: input.projectId,
+    outcome: input.end.outcome,
+    prNumber: input.end.prNumber,
+    sessionStartedAt: input.startedAt,
+    prOpenedAt: ci.prOpenedAt,
+    endedAt: new Date(endedAt).toISOString(),
+    turns: turns.length,
+    idleSeconds: idle / 1000,
+    ciAsOf: ci.ciAsOf,
+    ciRuns: ci.ciRuns,
+    ciFailures: ci.ciFailures,
+    failureKinds: ci.failureKinds,
+    reworkRounds: ci.reworkRounds,
+    ciWaitSeconds: ci.ciWaitSeconds,
+  };
+}
+
+/** A report's CI part: what can be completed once runs from before the end are collected. */
+export type ProcessCi = Pick<
+  SessionProcessReport,
+  | 'prOpenedAt'
+  | 'ciAsOf'
+  | 'ciRuns'
+  | 'ciFailures'
+  | 'failureKinds'
+  | 'reworkRounds'
+  | 'ciWaitSeconds'
+>;
+
+/** CI numbers from a pull request's stored runs; all zero and unknown without a collection. */
+export function ciNumbers(input: { runs: QAMetricsRun[]; asOf: string } | null): ProcessCi {
+  const runs = input?.runs ?? [];
   const failed = (run: QAMetricsRun) =>
     FAILED_CONCLUSIONS.includes(run.firstConclusion ?? '') ||
     FAILED_CONCLUSIONS.includes(run.conclusion ?? '');
@@ -96,16 +131,8 @@ export function computeProcessReport(input: {
     ? new Date(Math.min(...runs.map((run) => Date.parse(run.createdAt)))).toISOString()
     : null;
   return {
-    sessionId: input.sessionId,
-    projectId: input.projectId,
-    outcome: input.end.outcome,
-    prNumber: input.end.prNumber,
-    sessionStartedAt: input.startedAt,
     prOpenedAt: opened,
-    endedAt: new Date(endedAt).toISOString(),
-    turns: turns.length,
-    idleSeconds: idle / 1000,
-    ciObserved: input.runs !== null,
+    ciAsOf: input?.asOf ?? null,
     ciRuns: runs.length,
     ciFailures: runs.filter(failed).length,
     failureKinds,
@@ -133,13 +160,7 @@ export async function writeSessionProcessReport(
   if (!project || !['github', 'forgejo'].includes(project.kind ?? 'github')) return false;
   const timeline = await store.processReports.timeline(session.sessionId);
   if (!timeline) return false;
-  // Without a metrics collection for the project, its CI is unknown, not absent.
-  const observed = (await store.qaMetrics.state(project.id))?.collectedAt != null;
-  const runs = !observed
-    ? null
-    : end.prNumber === null
-      ? []
-      : await store.qaMetrics.pullRequestRuns(project.id, end.prNumber);
+  const ci = await collectedCi(store, project.id, end.prNumber);
   return store.processReports.write(
     computeProcessReport({
       sessionId: session.sessionId,
@@ -147,7 +168,7 @@ export async function writeSessionProcessReport(
       end,
       startedAt: timeline.startedAt,
       events: timeline.events,
-      runs,
+      ci,
     }),
   );
 }
@@ -174,4 +195,33 @@ export async function deletionEnd(
     prNumber: typeof number === 'number' && Number.isInteger(number) ? number : null,
     at: new Date(now).toISOString(),
   };
+}
+
+/** The runs QA's metrics collected for a pull request; `null` when the project never was. */
+async function collectedCi(
+  store: Pick<EventStore, 'qaMetrics'>,
+  projectId: string,
+  prNumber: number | null,
+): Promise<{ runs: QAMetricsRun[]; asOf: string } | null> {
+  const asOf = (await store.qaMetrics.state(projectId))?.collectedAt;
+  if (!asOf) return null;
+  return {
+    runs: prNumber === null ? [] : await store.qaMetrics.pullRequestRuns(projectId, prNumber),
+    asOf,
+  };
+}
+
+/**
+ * Completes the CI numbers of reports written before the runs up to their end
+ * were collected. Called after each collection of the project; the outcome and
+ * times of a report stay as written.
+ */
+export async function refreshProcessReportCi(
+  store: Pick<EventStore, 'qaMetrics' | 'processReports'>,
+  projectId: string,
+): Promise<void> {
+  for (const report of await store.processReports.awaitingCi(projectId)) {
+    const ci = await collectedCi(store, projectId, report.prNumber);
+    if (ci) await store.processReports.updateCi(report.sessionId, ciNumbers(ci));
+  }
 }

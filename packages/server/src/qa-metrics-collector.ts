@@ -2,6 +2,7 @@ import type { EventStore, ProjectRecord, QAMetricsState } from '@verity/store';
 import { observationFailure } from './forge-observation-error.js';
 import { permitsBackgroundPr } from './pr-background-policy.js';
 import { FAILED_CONCLUSIONS, type QAMetricsSource } from './qa-metrics-source.js';
+import { refreshProcessReportCi } from './session-process-report.js';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -156,6 +157,10 @@ export function createQAMetricsCollector(deps: {
       );
     const error = gaps.length ? `limited:${gaps.join(',')}` : null;
     await metrics.attempted(project.id, { at, error, complete: true });
+    // Session reports written before these runs were collected get their CI now.
+    await refreshProcessReportCi(deps.store, project.id).catch((failure: unknown) =>
+      deps.log.warn({ projectId: project.id, failure }, 'Process report CI refresh failed'),
+    );
     await readDetails(project.id, source);
   }
 

@@ -391,8 +391,12 @@ A report holds:
 - **CI runs and failures** of the pull request, from the weekly metrics'
   stored runs. Failures are grouped by kind (lint, tests, build, other) from
   the names of the jobs that failed. A rerun counts as a failure when its
-  first attempt failed. When QA's metrics have never collected the project,
-  `ciObserved` is false and the CI numbers are zero because they are unknown.
+  first attempt failed. `ciAsOf` says how far the collected runs reached when
+  the CI numbers were taken; while it is before the session's end, each later
+  collection of the project completes them, so the last runs before a merge
+  count too. The outcome and times stay as written. When QA's metrics have
+  never collected the project, `ciAsOf` is empty and the CI numbers are zero
+  because they are unknown.
 - **Rework rounds**: how many revisions CI ran on after the first.
 - **CI wait**: the sum, over finished revisions, of the time from first run
   start to last run end.

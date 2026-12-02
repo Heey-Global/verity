@@ -21,8 +21,11 @@ export interface SessionProcessReport {
   turns: number;
   /** Time between a turn's end and the next turn's start: mostly waiting for the user. */
   idleSeconds: number;
-  /** QA's metrics collected the project's CI; without it the CI numbers are zero, not facts. */
-  ciObserved: boolean;
+  /**
+   * How far QA's metrics had collected the project's CI when the CI numbers were
+   * taken; `null` when never, and the CI numbers are then zero because unknown.
+   */
+  ciAsOf: string | null;
   ciRuns: number;
   ciFailures: number;
   failureKinds: Record<ProcessFailureKind, number>;
@@ -99,21 +102,60 @@ export class SessionProcessReportStore {
   async write(report: SessionProcessReport): Promise<boolean> {
     const written =
       await sql`insert into session_process_reports (session_id, project_id, outcome, pr_number,
-        session_started_at, pr_opened_at, ended_at, turns, idle_seconds, ci_observed, ci_runs, ci_failures,
+        session_started_at, pr_opened_at, ended_at, turns, idle_seconds, ci_as_of, ci_runs, ci_failures,
         failure_kinds, rework_rounds, ci_wait_seconds)
       values (${report.sessionId}, ${report.projectId}, ${report.outcome}, ${report.prNumber},
         ${new Date(report.sessionStartedAt)}, ${report.prOpenedAt === null ? null : new Date(report.prOpenedAt)},
-        ${new Date(report.endedAt)}, ${report.turns}, ${Math.round(report.idleSeconds)}, ${report.ciObserved}, ${report.ciRuns},
+        ${new Date(report.endedAt)}, ${report.turns}, ${Math.round(report.idleSeconds)}, ${report.ciAsOf === null ? null : new Date(report.ciAsOf)}, ${report.ciRuns},
         ${report.ciFailures}, ${JSON.stringify(report.failureKinds)}::jsonb, ${report.reworkRounds},
         ${report.ciWaitSeconds === null ? null : Math.round(report.ciWaitSeconds)})
       on conflict (session_id) do update set outcome = excluded.outcome, pr_number = excluded.pr_number,
         pr_opened_at = excluded.pr_opened_at, ended_at = excluded.ended_at, turns = excluded.turns,
-        idle_seconds = excluded.idle_seconds, ci_observed = excluded.ci_observed, ci_runs = excluded.ci_runs, ci_failures = excluded.ci_failures,
+        idle_seconds = excluded.idle_seconds, ci_as_of = excluded.ci_as_of, ci_runs = excluded.ci_runs, ci_failures = excluded.ci_failures,
         failure_kinds = excluded.failure_kinds, rework_rounds = excluded.rework_rounds,
         ci_wait_seconds = excluded.ci_wait_seconds, created_at = now()
       where session_process_reports.outcome = 'deleted'
       returning session_id`.execute(this.db);
     return written.rows.length > 0;
+  }
+
+  /**
+   * Reports of a project whose CI numbers were taken before the session ended:
+   * runs collected later may still belong to them.
+   */
+  async awaitingCi(projectId: string): Promise<{ sessionId: string; prNumber: number | null }[]> {
+    return (
+      await sql<{
+        session_id: string;
+        pr_number: number | null;
+      }>`select session_id, pr_number from session_process_reports where project_id = ${projectId}
+        and (ci_as_of is null or ci_as_of < ended_at)
+        and ended_at >= now() - make_interval(days => ${PROCESS_REPORT_KEEP_DAYS})
+        order by ended_at, session_id`.execute(this.db)
+    ).rows.map((row) => ({ sessionId: row.session_id, prNumber: row.pr_number }));
+  }
+
+  /** Replaces a report's CI numbers with ones taken from a later collection. */
+  async updateCi(
+    sessionId: string,
+    ci: Pick<
+      SessionProcessReport,
+      | 'prOpenedAt'
+      | 'ciAsOf'
+      | 'ciRuns'
+      | 'ciFailures'
+      | 'failureKinds'
+      | 'reworkRounds'
+      | 'ciWaitSeconds'
+    >,
+  ): Promise<void> {
+    await sql`update session_process_reports set
+        pr_opened_at = ${ci.prOpenedAt === null ? null : new Date(ci.prOpenedAt)},
+        ci_as_of = ${ci.ciAsOf === null ? null : new Date(ci.ciAsOf)},
+        ci_runs = ${ci.ciRuns}, ci_failures = ${ci.ciFailures},
+        failure_kinds = ${JSON.stringify(ci.failureKinds)}::jsonb, rework_rounds = ${ci.reworkRounds},
+        ci_wait_seconds = ${ci.ciWaitSeconds === null ? null : Math.round(ci.ciWaitSeconds)}
+      where session_id = ${sessionId}`.execute(this.db);
   }
 
   /** Drops every project's reports older than {@link PROCESS_REPORT_KEEP_DAYS}. */
@@ -135,7 +177,7 @@ export class SessionProcessReportStore {
         ended_at: Date | string;
         turns: number;
         idle_seconds: number;
-        ci_observed: boolean;
+        ci_as_of: Date | string | null;
         ci_runs: number;
         ci_failures: number;
         failure_kinds: Record<ProcessFailureKind, number> | string;
@@ -156,7 +198,7 @@ export class SessionProcessReportStore {
       endedAt: iso(row.ended_at),
       turns: row.turns,
       idleSeconds: row.idle_seconds,
-      ciObserved: row.ci_observed,
+      ciAsOf: row.ci_as_of === null ? null : iso(row.ci_as_of),
       ciRuns: row.ci_runs,
       ciFailures: row.ci_failures,
       failureKinds:

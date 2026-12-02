@@ -37,7 +37,7 @@ function report(overrides: Partial<SessionProcessReport> = {}): SessionProcessRe
     endedAt: daysAgo(0.5),
     turns: 3,
     idleSeconds: 120.4,
-    ciObserved: true,
+    ciAsOf: daysAgo(0.4),
     ciRuns: 4,
     ciFailures: 1,
     failureKinds: { lint: 1, test: 0, build: 0, other: 0 },
@@ -73,6 +73,28 @@ describe('session process reports', () => {
     expect(await reports().list('p', new Date(0))).toHaveLength(1);
     await sql`delete from projects where id = 'p'`.execute(ctx.db);
     expect(await reports().list('p', new Date(0))).toEqual([]);
+  });
+
+  it('names the reports whose CI was read before their end, and completes them', async () => {
+    await reports().write(report({ ciAsOf: daysAgo(0.6) }));
+    await reports().write(report({ sessionId: 'never', ciAsOf: null, prNumber: null }));
+    await reports().write(report({ sessionId: 'done' }));
+    expect(await reports().awaitingCi('p')).toEqual([
+      { sessionId: 'never', prNumber: null },
+      { sessionId: 's', prNumber: 7 },
+    ]);
+    await reports().updateCi('s', {
+      prOpenedAt: daysAgo(1),
+      ciAsOf: daysAgo(0.1),
+      ciRuns: 6,
+      ciFailures: 2,
+      failureKinds: { lint: 1, test: 1, build: 0, other: 0 },
+      reworkRounds: 2,
+      ciWaitSeconds: 900,
+    });
+    expect(await reports().awaitingCi('p')).toEqual([{ sessionId: 'never', prNumber: null }]);
+    const [stored] = (await reports().list('p', new Date(0))).filter((r) => r.sessionId === 's');
+    expect(stored).toMatchObject({ outcome: 'merged', turns: 3, ciRuns: 6, reworkRounds: 2 });
   });
 
   it('keeps 90 days of reports', async () => {

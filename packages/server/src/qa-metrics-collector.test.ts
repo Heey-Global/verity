@@ -236,6 +236,32 @@ describe('QA metrics collector', () => {
     expect(log.warn).toHaveBeenCalledOnce();
   });
 
+  it('completes the CI of session reports written before the runs were collected', async () => {
+    await ctx.store.processReports.write({
+      sessionId: 'merged-early',
+      projectId: 'a',
+      outcome: 'merged',
+      prNumber: 1,
+      sessionStartedAt: iso(-7_200_000),
+      prOpenedAt: null,
+      endedAt: iso(-1_800_000),
+      turns: 1,
+      idleSeconds: 0,
+      ciAsOf: null,
+      ciRuns: 0,
+      ciFailures: 0,
+      failureKinds: { lint: 0, test: 0, build: 0, other: 0 },
+      reworkRounds: 0,
+      ciWaitSeconds: null,
+    });
+    const source = fakeSource(() => [listed({ pullRequests: [1] })]);
+    await collector((id) => (id === 'a' ? source : undefined)).tick();
+    expect((await ctx.store.processReports.list('a', new Date(0)))[0]).toMatchObject({
+      ciAsOf: iso(),
+      ciRuns: 1,
+    });
+  });
+
   it('measures nothing while QA is off, paused, deferred or its sponsor lost access', async () => {
     const source = fakeSource(() => []);
     await collector(() => source, { enabled: () => Promise.resolve(false) }).tick();

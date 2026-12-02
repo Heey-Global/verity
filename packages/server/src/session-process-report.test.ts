@@ -5,6 +5,7 @@ import {
   computeProcessReport,
   deletionEnd,
   failureKind,
+  refreshProcessReportCi,
   writeSessionProcessReport,
 } from './session-process-report.js';
 
@@ -46,7 +47,7 @@ const compute = (
     projectId: 'p',
     startedAt: t(0),
     events,
-    runs,
+    ci: runs === null ? null : { runs, asOf: t(200) },
     end: { outcome: 'merged', prNumber: 7, at: t(100), ...end },
   });
 
@@ -111,8 +112,8 @@ describe('process report numbers', () => {
     });
     expect(compute([], [])).toMatchObject({ prOpenedAt: null, ciRuns: 0, ciWaitSeconds: null });
     // Not collected is not the same as no CI.
-    expect(compute([], null)).toMatchObject({ ciObserved: false, ciRuns: 0 });
-    expect(compute([], [])).toMatchObject({ ciObserved: true });
+    expect(compute([], null)).toMatchObject({ ciAsOf: null, ciRuns: 0 });
+    expect(compute([], [])).toMatchObject({ ciAsOf: t(200) });
   });
 
   it.each([
@@ -122,6 +123,7 @@ describe('process report numbers', () => {
     ['Typecheck', 'build'],
     ['Docker image', 'build'],
     ['Deploy preview', 'other'],
+    ['Fetch latest schema', 'other'],
   ])('%s is a %s failure', (name, kind) => {
     expect(failureKind(name)).toBe(kind);
   });
@@ -183,7 +185,40 @@ describe('writing a process report', () => {
       ),
     ).toBe(false);
     const [stored] = await ctx.store.processReports.list('p', new Date(0));
-    expect(stored).toMatchObject({ outcome: 'merged', prNumber: 7, ciObserved: true, ciRuns: 1 });
+    expect(stored).toMatchObject({ outcome: 'merged', prNumber: 7, ciAsOf: t(0), ciRuns: 1 });
+  });
+
+  it('completes CI numbers read before the end once later runs are collected', async () => {
+    const now = Date.now();
+    const recent = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString();
+    await ctx.store.qaMetrics.attempted('p', { at: recent(120), error: null, complete: true });
+    const end = { outcome: 'merged' as const, prNumber: 7, at: recent(60) };
+    await writeSessionProcessReport(ctx.store, { sessionId: 's', projectId: 'p' }, end);
+    expect((await ctx.store.processReports.list('p', new Date(0)))[0]).toMatchObject({ ciRuns: 0 });
+
+    // The next collection brings the green run from just before the merge.
+    await ctx.store.qaMetrics.record('p', {
+      defaultBranch: 'main',
+      attemptsKnown: true,
+      runs: [
+        {
+          ...run({ createdAt: recent(90), startedAt: recent(90), completedAt: recent(70) }),
+          needsDetail: false,
+        },
+      ],
+      merges: [],
+      runsSince: recent(120),
+      mergesSince: recent(120),
+    });
+    await ctx.store.qaMetrics.attempted('p', { at: recent(1), error: null, complete: true });
+    await refreshProcessReportCi(ctx.store, 'p');
+    expect((await ctx.store.processReports.list('p', new Date(0)))[0]).toMatchObject({
+      outcome: 'merged',
+      ciRuns: 1,
+      ciAsOf: recent(1),
+      ciWaitSeconds: 20 * 60,
+    });
+    expect(await ctx.store.processReports.awaitingCi('p')).toEqual([]);
   });
 
   it('skips sessions without a coding project', async () => {
