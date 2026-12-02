@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.98.1](https://github.com/Heey-Global/verity/compare/mobile-v1.98.0...mobile-v1.98.1) (2026-12-02)
+
+
+### Features
+
+* **drive:** transfer binary files through session workspaces ([#3178](https://github.com/Heey-Global/verity/issues/3178)) ([e319df9](https://github.com/Heey-Global/verity/commit/e319df979cd61cc8245e0178e1826483638f2af0))
+* **qa:** list cases in progress and their history instead of QA's steps ([#3175](https://github.com/Heey-Global/verity/issues/3175)) ([47e4bde](https://github.com/Heey-Global/verity/commit/47e4bde8d8e203543ccf09f3652bd56ade69b572))
+* **qa:** repair each case in one session named after it ([#3173](https://github.com/Heey-Global/verity/issues/3173)) ([11c42cb](https://github.com/Heey-Global/verity/commit/11c42cb9accc112fd5e897b9a2dbafd69d8732dc))
+* **qa:** show the weekly numbers on the QA page ([#3183](https://github.com/Heey-Global/verity/issues/3183)) ([3e7596d](https://github.com/Heey-Global/verity/commit/3e7596d695bfdb9de64c665651ceb78ff972c2c6))
+* show invited members only what their project rights allow ([#3181](https://github.com/Heey-Global/verity/issues/3181)) ([d0284c1](https://github.com/Heey-Global/verity/commit/d0284c128a6553029fd32cbb890e705facbd10bb))
+
+
+### Bug Fixes
+
+* **deps:** raise the minimatch override past the patched 11.0.8 ([#3164](https://github.com/Heey-Global/verity/issues/3164)) ([a515f97](https://github.com/Heey-Global/verity/commit/a515f970e5aac625772b283249192b6ad6005056))
+* **deps:** update dependency @fastify/compress to v9.3.1 ([#3170](https://github.com/Heey-Global/verity/issues/3170)) ([230b323](https://github.com/Heey-Global/verity/commit/230b3232c16a51e3c664fb29c135f4cb4dee6859))
+* **deps:** update dependency sharp to v0.35.6 ([#3171](https://github.com/Heey-Global/verity/issues/3171)) ([213f808](https://github.com/Heey-Global/verity/commit/213f8080b26e7f6b7638c6999500ea030a0364b8))
+* **session:** keep the open pull request visible in chat ([#3160](https://github.com/Heey-Global/verity/issues/3160)) ([a0e3a54](https://github.com/Heey-Global/verity/commit/a0e3a545656b7c52f8a6bbc95823ce14f50ea3c6))
+
 ## [1.97.8](https://github.com/Heey-Global/verity/compare/mobile-v1.97.7...mobile-v1.97.8) (2026-12-01)
 
 
