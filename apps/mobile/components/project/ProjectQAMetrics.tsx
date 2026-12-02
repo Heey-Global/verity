@@ -1,7 +1,6 @@
 import {
   QA_METRIC_KEYS,
   qaMetricDetail,
-  qaMetricLabel,
   qaMetricTiles,
   type ProjectQAMetrics,
   type QAMetricKey,

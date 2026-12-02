@@ -357,7 +357,7 @@ than three observations.
 The QA page shows them under "This week" as four tiles, each with its basis,
 its change against last week and a line over the eight weeks. A change reads
 as better when a duration got shorter or the first-try share rose; "First
-week", "Too few" and "No change" carry no verdict. A number with nothing to
+week", "Too few runs" (or revisions, or merges) and "No change" carry no verdict. A number with nothing to
 measure shows "–" and says why. Each tile opens the number's own page: the
 eight weeks as a chart, the first-try share per workflow, the release workflows
 found, and how the number is counted. Before the first collection the section
