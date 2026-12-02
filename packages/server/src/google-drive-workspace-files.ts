@@ -1,8 +1,12 @@
 import { chmodSync, constants, linkSync, lstatSync, realpathSync, unlinkSync } from 'node:fs';
-import { mkdtemp, open, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, open, realpath, rm, statfs, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { GOOGLE_DRIVE_TRANSFER_MAX_BYTES } from './google-drive-request.js';
 import { hiddenSessionFileNames, openKnowledgeFileSlot } from './session-files.js';
+
+// Match the reserve used by network-share downloads on the shared data volume.
+const DOWNLOAD_FREE_SPACE_RESERVE = 2_000_000_000n;
+let reservedDownloadBytes = 0n;
 
 export function checkDriveTransferSize(size: number): void {
   if (size > GOOGLE_DRIVE_TRANSFER_MAX_BYTES)
@@ -84,10 +88,17 @@ export async function saveDriveWorkspaceFile(
   path: string,
   bytes: Uint8Array,
   authorizePublication: () => Promise<void>,
+  signal: AbortSignal,
 ): Promise<string> {
   checkDriveTransferSize(bytes.byteLength);
   const slot = await openWorkspaceSlot(worktree, path);
+  const reservation = BigInt(bytes.byteLength);
+  reservedDownloadBytes += reservation;
   try {
+    const { bavail, bsize } = await statfs(slot.stagingParent, { bigint: true });
+    if (bavail * bsize < DOWNLOAD_FREE_SPACE_RESERVE + reservedDownloadBytes)
+      throw new Error('The server is low on disk space for downloads');
+    signal.throwIfAborted();
     const staging = await mkdtemp(join(slot.stagingParent, '.verity-drive-'));
     const temporary = join(staging, 'download');
     const target = join(slot.directoryPath, slot.name);
@@ -97,6 +108,7 @@ export async function saveDriveWorkspaceFile(
       const staged = lstatSync(temporary);
       await authorizePublication();
       slot.verify();
+      signal.throwIfAborted();
       // Linking publishes the complete file and atomically refuses every existing target.
       try {
         linkSync(temporary, target);
@@ -124,6 +136,7 @@ export async function saveDriveWorkspaceFile(
       await rm(staging, { recursive: true, force: true }).catch(() => undefined);
     }
   } finally {
+    reservedDownloadBytes -= reservation;
     await slot.close();
   }
 }

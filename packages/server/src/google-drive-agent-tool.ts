@@ -23,7 +23,10 @@ import {
   googleDriveNeedsApproval,
 } from './google-drive-request.js';
 
-import { assertProjectTransportAuthority } from './project-transport-authority.js';
+import {
+  assertProjectTransportAuthority,
+  projectTransportSignal,
+} from './project-transport-authority.js';
 import {
   checkDriveTransferSize,
   readDriveWorkspaceFile,
@@ -578,6 +581,7 @@ export function createGoogleDriveAgentTool(deps: GoogleDriveAgentToolDeps): {
             await assertProjectTransportAuthority();
             await checkWorkspaceWrite();
           },
+          projectTransportSignal(new AbortController().signal),
         );
         return { file: snapshot, path, size: bytes.byteLength };
       }

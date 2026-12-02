@@ -15,6 +15,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { createGoogleDriveAgentTool, type GoogleDriveAgentApi } from './google-drive-agent-tool.js';
 import { googleDriveRequestSchema, googleDriveIsMutation } from './google-drive-request.js';
+import { withProjectTransportAuthority } from './project-transport-authority.js';
 import { GoogleDriveError, type DriveFile } from './google-drive.js';
 
 const input = { projectId: 'p1', sessionId: 's1', turnId: 't1', invocationId: 'i1' };
@@ -634,6 +635,39 @@ describe('Google Drive workspace transfer', () => {
         .mockResolvedValueOnce(false);
       const { tool, download } = setup({ deck: file }, worktree, mayWrite);
       await expect(tool.invoke(downloadTo('revoked.pptx'))).rejects.toThrow('permission');
+      expect(download).toHaveBeenCalledOnce();
+      expect(await readdir(worktree)).toEqual([]);
+    } finally {
+      await rm(worktree, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses to publish if transport is cancelled during the final workspace permission lookup', async () => {
+    const worktree = await mkdtemp(join(tmpdir(), 'drive-workspace-'));
+    const caller = new AbortController();
+    try {
+      const mayWrite = vi
+        .fn(async () => true)
+        .mockImplementationOnce(async () => true)
+        .mockImplementationOnce(async () => {
+          caller.abort(new Error('caller disconnected'));
+          return true;
+        });
+      const { tool, download } = setup({ deck: file }, worktree, mayWrite);
+      await expect(
+        withProjectTransportAuthority(
+          {
+            projectId: 'p1',
+            userId: 'user',
+            projectDefault: true,
+            containerGeneration: 'generation',
+            signal: caller.signal,
+            authorize: async () => {},
+          },
+          () => tool.invoke(downloadTo('cancelled.pptx')),
+          { committedResult: true },
+        ),
+      ).rejects.toThrow('caller disconnected');
       expect(download).toHaveBeenCalledOnce();
       expect(await readdir(worktree)).toEqual([]);
     } finally {
