@@ -6,6 +6,32 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.118.0](https://github.com/Heey-Global/verity/compare/v4.117.0...v4.118.0) (2026-12-02)
+
+
+### Features
+
+* **drive:** transfer binary files through session workspaces ([#3178](https://github.com/Heey-Global/verity/issues/3178)) ([e319df9](https://github.com/Heey-Global/verity/commit/e319df979cd61cc8245e0178e1826483638f2af0))
+* **qa:** collect weekly CI metrics for GitHub and Forgejo projects ([#3177](https://github.com/Heey-Global/verity/issues/3177)) ([3100310](https://github.com/Heey-Global/verity/commit/3100310a6af3f51c294dc642e11237eb90edb7bb))
+* **qa:** leave a numbers-only process report when a session ends ([#3179](https://github.com/Heey-Global/verity/issues/3179)) ([3777451](https://github.com/Heey-Global/verity/commit/37774519be60fc1fb3989b7fd1e9653e023b1aba))
+* **qa:** list cases in progress and their history instead of QA's steps ([#3175](https://github.com/Heey-Global/verity/issues/3175)) ([47e4bde](https://github.com/Heey-Global/verity/commit/47e4bde8d8e203543ccf09f3652bd56ade69b572))
+* **qa:** repair each case in one session named after it ([#3173](https://github.com/Heey-Global/verity/issues/3173)) ([11c42cb](https://github.com/Heey-Global/verity/commit/11c42cb9accc112fd5e897b9a2dbafd69d8732dc))
+
+
+### Bug Fixes
+
+* **ci:** project OTA release PR listings to fit the child output buffer ([#3161](https://github.com/Heey-Global/verity/issues/3161)) ([b736db9](https://github.com/Heey-Global/verity/commit/b736db9878ca9bc7a3764d1ab7762c4c43cca13a))
+* **deps:** raise the minimatch override past the patched 11.0.8 ([#3164](https://github.com/Heey-Global/verity/issues/3164)) ([a515f97](https://github.com/Heey-Global/verity/commit/a515f970e5aac625772b283249192b6ad6005056))
+* **deps:** update dependency @fastify/compress to v9.3.1 ([#3170](https://github.com/Heey-Global/verity/issues/3170)) ([230b323](https://github.com/Heey-Global/verity/commit/230b3232c16a51e3c664fb29c135f4cb4dee6859))
+* **deps:** update dependency sharp to v0.35.6 ([#3171](https://github.com/Heey-Global/verity/issues/3171)) ([213f808](https://github.com/Heey-Global/verity/commit/213f8080b26e7f6b7638c6999500ea030a0364b8))
+* **qa:** stop a green check from reopening a resolved failure ([#3163](https://github.com/Heey-Global/verity/issues/3163)) ([a3715b3](https://github.com/Heey-Global/verity/commit/a3715b367c3619ecb592021414149185b474f4b7))
+* **release:** read pull request listings past the default output buffer ([#3162](https://github.com/Heey-Global/verity/issues/3162)) ([c72142c](https://github.com/Heey-Global/verity/commit/c72142cf8d1f7a5f460e03c3269a6fb7bef15941))
+
+
+### Performance Improvements
+
+* **server:** read green merged pull requests every half hour in the sweep ([#3174](https://github.com/Heey-Global/verity/issues/3174)) ([e52d99f](https://github.com/Heey-Global/verity/commit/e52d99f5341a23c88a026b9e79321f5909e2ad90))
+
 ## [4.117.0](https://github.com/Heey-Global/verity/compare/v4.116.0...v4.117.0) (2026-12-01)
 
 
