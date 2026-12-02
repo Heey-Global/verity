@@ -95,6 +95,7 @@ function ProjectSettingsIndexView({
     driveFolderNames,
     shareFolders,
     forgeConnections,
+    mcpServers,
     refresh: refreshConnections,
   } = useProjectConnections(client, projectId);
   const [deleting, remove] = useDeleteProject(client, setError);
@@ -144,6 +145,17 @@ function ProjectSettingsIndexView({
       pathname: '/project/[id]/settings/services',
       params: { id: projectId, section },
     });
+  // Whether any Connectors row below appears for this person; an administrator
+  // always has "Add connection". Keep in step with the rows' own conditions.
+  const ownMcpServers = !access.administrator && access.execute ? (mcpServers ?? []) : [];
+  const showsConnectors =
+    access.administrator ||
+    (access.manage &&
+      (project.kind === 'github' ||
+        project.kind === 'forgejo' ||
+        (project.kind === 'local' && (available.github || available.forgejo)))) ||
+    (access.code && (project.kind === 'github' || available.doppler)) ||
+    ownMcpServers.length > 0;
 
   return (
     <SettingsScaffold
@@ -222,135 +234,162 @@ function ProjectSettingsIndexView({
           />
         </SettingsListPanel>
       </SettingsGroup>
-      <SettingsGroup title="Connectors">
-        <SettingsListPanel>
-          {access.manage && project.kind === 'local' && (available.github || available.forgejo) ? (
-            <SettingsNavRow
-              icon="link"
-              title="Connect repository"
-              subtitle={
-                available.github && available.forgejo
-                  ? 'GitHub or Forgejo'
-                  : available.github
-                    ? 'GitHub'
-                    : 'Forgejo'
-              }
-              status={{ intent: 'optional', label: 'Not selected' }}
-              onPress={() => to('/project/[id]/settings/repository')}
-            />
-          ) : null}
-          {access.manage && (project.kind === 'github' || project.kind === 'forgejo') ? (
-            <SettingsNavRow
-              icon={{
-                element: <CodeHostIcon provider={project.kind} color={theme.colors.action} />,
-              }}
-              title={`${providerName(project.kind)} repository`}
-              subtitle={[
-                `${project.owner}/${project.repo}`,
-                codeHostForProject(project, forgeConnections)?.host,
-              ]
-                .filter((part) => part !== undefined && part !== 'github.com')
-                .join(' · ')}
-              status={{ intent: 'ready', label: 'Connected' }}
-              onPress={() => to('/project/[id]/settings/repository')}
-            />
-          ) : null}
-          {!access.administrator && access.code && project.kind === 'github' ? (
-            <MyGitHubRow client={client} />
-          ) : null}
-          {available.doppler && access.code ? (
-            <SettingsNavRow
-              icon="key"
-              title="Doppler"
-              subtitle="Doppler projects and configs this project reads secrets from"
-              status={dopplerStatus(dopplerBindings)}
-              onPress={() => toService('doppler')}
-            />
-          ) : null}
-          {available.drive ? (
-            <SettingsNavRow
-              icon="folder"
-              title="Google Drive"
-              subtitle="Choose the project folders"
-              status={{
-                intent: (
-                  driveFolderNames
-                    ? driveFolderNames.length > 0
-                    : detail.settings?.googleDriveFolderId
-                )
-                  ? 'ready'
-                  : 'optional',
-                label: driveFolderNames
-                  ? driveFolderNames.length
-                    ? driveFolderNames.join(', ')
-                    : 'Not selected'
-                  : (detail.settings?.googleDriveFolderName ?? 'Not selected'),
-              }}
-              onPress={() => toService('drive')}
-            />
-          ) : null}
-          {available.shares ? (
-            <SettingsNavRow
-              icon="hard-drive"
-              title="Network shares"
-              subtitle="Folders on a NAS or file server"
-              status={(() => {
-                // A stale folder no longer reaches agents; it must not read as ready.
-                const current = (shareFolders ?? []).filter((folder) => !folder.stale);
-                return {
-                  intent: current.length ? ('ready' as const) : ('optional' as const),
-                  label: current.length
-                    ? current.map((folder) => folder.name).join(', ')
-                    : 'Not selected',
-                };
-              })()}
-              onPress={() => toService('shares')}
-            />
-          ) : null}
-          {available.google ? (
-            <SettingsNavRow
-              icon="link"
-              title="Google services"
-              subtitle="Gmail, Calendar, and Contacts access"
-              status={{
-                intent: usage.google > 0 ? 'ready' : 'optional',
-                label: `${usage.google} enabled`,
-              }}
-              onPress={() => toService('google')}
-            />
-          ) : null}
-          {available.mcp ? (
-            <SettingsNavRow
-              icon="tool"
-              title="MCP"
-              subtitle="Enable connections for this project"
-              status={{
-                intent: usage.mcp > 0 ? 'ready' : 'optional',
-                label: `${usage.mcp} enabled`,
-              }}
-              onPress={() => toService('mcp')}
-            />
-          ) : null}
-          {available.matrix ? (
-            <SettingsNavRow
-              icon="link"
-              title="Matrix rooms"
-              subtitle="Choose rooms for this project"
-              status={{
-                intent: usage.matrix > 0 ? 'ready' : 'optional',
-                label: `${usage.matrix} connected`,
-              }}
-              onPress={() => toService('matrix')}
-            />
-          ) : null}
-          <SettingsNavRow
-            icon="plus"
-            title="Add connection"
-            subtitle="Discover services in Connectors"
-            onPress={() => router.push('/settings/services')}
-          />
-        </SettingsListPanel>
-      </SettingsGroup>
+      {/* Google, Matrix, network shares and new connections are set up on the
+          administrator's own accounts; a member's turns never reach them. A
+          member sees what runs on their own: their GitHub account, Doppler with
+          their token, and the MCP servers their turns may call. */}
+      {showsConnectors ? (
+        <SettingsGroup
+          title="Connectors"
+          {...(access.administrator
+            ? {}
+            : { description: 'Google, Matrix and network shares are set up by an administrator.' })}
+        >
+          <SettingsListPanel>
+            {access.manage &&
+            project.kind === 'local' &&
+            (available.github || available.forgejo) ? (
+              <SettingsNavRow
+                icon="link"
+                title="Connect repository"
+                subtitle={
+                  available.github && available.forgejo
+                    ? 'GitHub or Forgejo'
+                    : available.github
+                      ? 'GitHub'
+                      : 'Forgejo'
+                }
+                status={{ intent: 'optional', label: 'Not selected' }}
+                onPress={() => to('/project/[id]/settings/repository')}
+              />
+            ) : null}
+            {access.manage && (project.kind === 'github' || project.kind === 'forgejo') ? (
+              <SettingsNavRow
+                icon={{
+                  element: <CodeHostIcon provider={project.kind} color={theme.colors.action} />,
+                }}
+                title={`${providerName(project.kind)} repository`}
+                subtitle={[
+                  `${project.owner}/${project.repo}`,
+                  codeHostForProject(project, forgeConnections)?.host,
+                ]
+                  .filter((part) => part !== undefined && part !== 'github.com')
+                  .join(' · ')}
+                status={{ intent: 'ready', label: 'Connected' }}
+                onPress={() => to('/project/[id]/settings/repository')}
+              />
+            ) : null}
+            {!access.administrator && access.code && project.kind === 'github' ? (
+              <MyGitHubRow client={client} />
+            ) : null}
+            {available.doppler && access.code ? (
+              <SettingsNavRow
+                icon="key"
+                title="Doppler"
+                subtitle="Doppler projects and configs this project reads secrets from"
+                status={dopplerStatus(dopplerBindings)}
+                onPress={() => toService('doppler')}
+              />
+            ) : null}
+            {access.administrator && available.drive ? (
+              <SettingsNavRow
+                icon="folder"
+                title="Google Drive"
+                subtitle="Choose the project folders"
+                status={{
+                  intent: (
+                    driveFolderNames
+                      ? driveFolderNames.length > 0
+                      : detail.settings?.googleDriveFolderId
+                  )
+                    ? 'ready'
+                    : 'optional',
+                  label: driveFolderNames
+                    ? driveFolderNames.length
+                      ? driveFolderNames.join(', ')
+                      : 'Not selected'
+                    : (detail.settings?.googleDriveFolderName ?? 'Not selected'),
+                }}
+                onPress={() => toService('drive')}
+              />
+            ) : null}
+            {access.administrator && available.shares ? (
+              <SettingsNavRow
+                icon="hard-drive"
+                title="Network shares"
+                subtitle="Folders on a NAS or file server"
+                status={(() => {
+                  // A stale folder no longer reaches agents; it must not read as ready.
+                  const current = (shareFolders ?? []).filter((folder) => !folder.stale);
+                  return {
+                    intent: current.length ? ('ready' as const) : ('optional' as const),
+                    label: current.length
+                      ? current.map((folder) => folder.name).join(', ')
+                      : 'Not selected',
+                  };
+                })()}
+                onPress={() => toService('shares')}
+              />
+            ) : null}
+            {access.administrator && available.google ? (
+              <SettingsNavRow
+                icon="link"
+                title="Google services"
+                subtitle="Gmail, Calendar, and Contacts access"
+                status={{
+                  intent: usage.google > 0 ? 'ready' : 'optional',
+                  label: `${usage.google} enabled`,
+                }}
+                onPress={() => toService('google')}
+              />
+            ) : null}
+            {access.administrator && available.mcp ? (
+              <SettingsNavRow
+                icon="tool"
+                title="MCP"
+                subtitle="Enable connections for this project"
+                status={{
+                  intent: usage.mcp > 0 ? 'ready' : 'optional',
+                  label: `${usage.mcp} enabled`,
+                }}
+                onPress={() => toService('mcp')}
+              />
+            ) : null}
+            {ownMcpServers.length > 0 ? (
+              <SettingsNavRow
+                icon="tool"
+                title="MCP"
+                subtitle="Tools your agents can use here"
+                status={{
+                  intent: 'ready',
+                  label: ownMcpServers.map((server) => server.name).join(', '),
+                }}
+                onPress={() => toService('mcp')}
+              />
+            ) : null}
+            {access.administrator && available.matrix ? (
+              <SettingsNavRow
+                icon="link"
+                title="Matrix rooms"
+                subtitle="Choose rooms for this project"
+                status={{
+                  intent: usage.matrix > 0 ? 'ready' : 'optional',
+                  label: `${usage.matrix} connected`,
+                }}
+                onPress={() => toService('matrix')}
+              />
+            ) : null}
+            {access.administrator ? (
+              <SettingsNavRow
+                icon="plus"
+                title="Add connection"
+                subtitle="Discover services in Connectors"
+                onPress={() => router.push('/settings/services')}
+              />
+            ) : null}
+          </SettingsListPanel>
+        </SettingsGroup>
+      ) : null}
 
       {access.code && (project.kind === 'github' || project.kind === 'forgejo') ? (
         <SettingsGroup title="Security">
@@ -383,31 +422,37 @@ function ProjectSettingsIndexView({
         </SettingsGroup>
       ) : null}
 
-      <SettingsGroup title="Defaults">
-        <SettingsListPanel>
-          {/* The model list answers 403 to someone who may not start sessions. */}
-          {access.execute ? (
-            <SettingsNavRow
-              icon="cpu"
-              title="Agents"
-              subtitle={
-                access.administrator
-                  ? allowedAgentsSummary(detail.settings?.allowedAgents)
-                  : 'Your default model'
-              }
-              value={defaultModel !== null ? modelDisplayName(defaultModel) : 'Automatic'}
-              onPress={() => to('/project/[id]/settings/model')}
-            />
-          ) : null}
-          <SettingsNavRow
-            icon="layout"
-            title="Design"
-            subtitle="Mockups before the agent builds"
-            value={designLevelLabel(detail.settings?.designLevel)}
-            onPress={() => to('/project/[id]/settings/design')}
-          />
-        </SettingsListPanel>
-      </SettingsGroup>
+      {access.execute || access.administrator ? (
+        <SettingsGroup title="Defaults">
+          <SettingsListPanel>
+            {/* The model list answers 403 to someone who may not start sessions. */}
+            {access.execute ? (
+              <SettingsNavRow
+                icon="cpu"
+                title="Agents"
+                subtitle={
+                  access.administrator
+                    ? allowedAgentsSummary(detail.settings?.allowedAgents)
+                    : 'Your default model'
+                }
+                value={defaultModel !== null ? modelDisplayName(defaultModel) : 'Automatic'}
+                onPress={() => to('/project/[id]/settings/model')}
+              />
+            ) : null}
+            {/* Only an administrator sets the design level; to anyone else the
+              row would lead to a setting they cannot change. */}
+            {access.administrator ? (
+              <SettingsNavRow
+                icon="layout"
+                title="Design"
+                subtitle="Mockups before the agent builds"
+                value={designLevelLabel(detail.settings?.designLevel)}
+                onPress={() => to('/project/[id]/settings/design')}
+              />
+            ) : null}
+          </SettingsListPanel>
+        </SettingsGroup>
+      ) : null}
 
       {access.remove ? (
         <View style={styles.settingsGroup}>

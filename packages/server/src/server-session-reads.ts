@@ -12,6 +12,7 @@ import { registerMessageSearchRoute } from './message-search-route.js';
 import { filterModelListForProject } from './project-agent-policy.js';
 import type { ServerContext } from './server-context.js';
 import type { peopleDirectQueries, sharedProjectPeople } from './server-people.js';
+import { NO_PERSONAL_MODEL } from './turn-sandbox.js';
 import type { createServerSessionOverview } from './server-session-overview.js';
 import {
   DEFAULT_HISTORY_PAGE,
@@ -241,6 +242,7 @@ export interface SessionReadsWiring {
   availableModels: Parameters<typeof peopleDirectQueries>[1];
   personSessionModel: SharedProjectPeople['personSessionModel'];
   projectPeopleNames: SharedProjectPeople['projectPeopleNames'];
+  personalModelRefusal: SharedProjectPeople['personalModelRefusal'];
 }
 
 /** One session's detail and the models offered for a session. */
@@ -253,6 +255,7 @@ export function installSessionReads(
     availableModels,
     personSessionModel,
     projectPeopleNames,
+    personalModelRefusal,
   }: SessionReadsWiring,
 ): void {
   const { deps, conductor } = ctx;
@@ -325,12 +328,22 @@ export function installSessionReads(
             : projectedStatus;
       const ownModel = await personSessionModel(session, viewer);
       const people = await projectPeopleNames(session.projectId);
+      // What sending would answer, asked before the person types: in a shared
+      // project a turn runs only on its sender's own account (ADR 0023 §3), and
+      // without one the message would be refused only after it was written.
+      const sendRefusal =
+        people === undefined
+          ? undefined
+          : ownModel === undefined
+            ? NO_PERSONAL_MODEL
+            : await personalModelRefusal(session, viewer, ownModel);
       return {
         ...session,
         // In a shared session the composer shows the viewer's own model, and each
         // message can be labelled with its sender's name.
         ...(ownModel === undefined ? {} : { model: ownModel }),
         ...(people === undefined ? {} : { people, viewerUserId: viewer }),
+        ...(sendRefusal === undefined ? {} : { sendRefusal }),
         ...(await deps.eventStore.viewState.sessionView(viewer, id)),
         googleStatus: await sessionGoogleStatus(deps.eventStore, id, viewer ?? undefined),
         status,

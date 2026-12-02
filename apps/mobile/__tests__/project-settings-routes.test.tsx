@@ -198,20 +198,23 @@ describe('project settings index — destinations', () => {
   });
 
   // What an invited member sees (ADR 0023 §1). Each row left out leads to a
-  // route the server refuses them; showing it only ends in "forbidden".
+  // route the server refuses them, or to a connection set up on the
+  // administrator's own accounts that never runs for the member; showing it
+  // only ends in "forbidden". The harness reports Google Drive connected, so
+  // the Drive row is what an administrator would see here.
   it.each([
     [
       'without Code',
       { canExecute: true, canCode: false, canManage: false },
       {
         shown: ['Instructions', 'Agents'],
-        hidden: ['Doppler', 'GitHub account', 'Vulnerability scan'],
+        hidden: ['Doppler', 'GitHub account', 'Vulnerability scan', 'MCP'],
       },
     ],
     [
       'with Code',
       { canExecute: true, canCode: true, canManage: false },
-      { shown: ['Doppler', 'GitHub account', 'Vulnerability scan'], hidden: [] },
+      { shown: ['Doppler', 'GitHub account', 'Vulnerability scan'], hidden: ['MCP'] },
     ],
     [
       // The model list answers 403 to someone who may not start sessions.
@@ -229,11 +232,64 @@ describe('project settings index — destinations', () => {
     render(<ProjectSettingsIndexScreen />);
     for (const title of rows.shown)
       expect(await screen.findByLabelText(rowLabel(title))).toBeOnTheScreen();
-    for (const title of [...rows.hidden, 'Sandbox', 'GitHub repository'])
+    const administrators = ['Sandbox', 'GitHub repository', 'Design', 'Add connection'];
+    const theirConnections = ['Google Drive', 'Network shares', 'Google services', 'Matrix rooms'];
+    for (const title of [...rows.hidden, ...administrators, ...theirConnections])
       expect(screen.queryByLabelText(rowLabel(title))).toBeNull();
     expect(screen.queryByRole('button', { name: 'Delete project' })).toBeNull();
     if (rows.shown.includes('Agents'))
       expect(screen.getByText('Your default model')).toBeOnTheScreen();
+  });
+
+  const memberDetail = (canCode: boolean) => ({
+    ...makeDetail(),
+    viewer: {
+      canExecute: true,
+      canCode,
+      canManage: false,
+      isAdministrator: false,
+      canDelete: false,
+    },
+  });
+
+  it('drops the Connectors group for a member without Code', async () => {
+    mockCreateVerityClient.mockReturnValue(makeClient({ detail: memberDetail(false) }));
+    render(<ProjectSettingsIndexScreen />);
+    expect(await screen.findByLabelText(rowLabel('Agents'))).toBeOnTheScreen();
+    expect(screen.queryByText('Connectors')).toBeNull();
+  });
+
+  // A member reads the MCP servers their own turns may call; the switches stay
+  // with the administrator whose connections they are. Loading the switches
+  // would list the administrator's connections and answer "forbidden".
+  it('lists a member’s own MCP servers read-only', async () => {
+    const listHttpMcpConnections = jest.fn().mockRejectedValue(new Error('forbidden'));
+    mockCreateVerityClient.mockReturnValue(
+      makeClient({
+        detail: memberDetail(false),
+        listProjectMcpServers: jest.fn().mockResolvedValue([{ id: 'docs', name: 'Docs' }]),
+        listHttpMcpConnections,
+      }),
+    );
+    render(<ProjectSettingsIndexScreen />);
+    fireEvent.press(await screen.findByLabelText(rowLabel('MCP')));
+    expect(mockPush).toHaveBeenLastCalledWith({
+      pathname: '/project/[id]/settings/services',
+      params: { id: 'p/1', section: 'mcp' },
+    });
+
+    setSearchParams({ id: 'p/1', section: 'mcp' });
+    render(<ProjectServicesScreen />);
+    expect(await screen.findByText('Docs')).toBeOnTheScreen();
+    expect(screen.queryByRole('switch')).toBeNull();
+    expect(screen.queryByText('Connections unavailable')).toBeNull();
+  });
+
+  it('explains an administrator’s connector to a member instead of loading it', async () => {
+    mockCreateVerityClient.mockReturnValue(makeClient({ detail: memberDetail(true) }));
+    setSearchParams({ id: 'p/1', section: 'matrix' });
+    render(<ProjectServicesScreen />);
+    expect(await screen.findByText('Set up by an administrator')).toBeOnTheScreen();
   });
 
   it('keeps Delete for the member who created the project', async () => {

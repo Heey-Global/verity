@@ -245,6 +245,8 @@ export function makeProject(
 }
 
 export type ClientOverrides = {
+  /** `client.people.myProfile`; by default the signed-in person administers the server. */
+  myProfile?: jest.Mock;
   /** `client.doppler` (ADR 0031); unset methods are not implemented. */
   doppler?: Partial<Record<keyof VerityClient['doppler'], jest.Mock>>;
   /** `client.monitoring` (ADR 0032); by default the server offers no monitoring. */
@@ -394,6 +396,9 @@ export function makeClient(status: SecretStatus, opts: ClientOverrides = {}): Ve
     stopDetailMode: jest.fn(notImplemented('monitoring.stopDetailMode')),
     report: jest.fn(notImplemented('monitoring.report')),
     ...opts.monitoring,
+  };
+  client.people = {
+    myProfile: opts.myProfile ?? jest.fn().mockResolvedValue({ role: 'administrator' }),
   };
   // `null` stands for a server too old to have the endpoint at all — the method
   // is absent, not failing, which is a case the MCP list has to tell apart.

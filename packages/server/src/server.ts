@@ -410,6 +410,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     availableModels,
     personSessionModel,
     projectPeopleNames,
+    personalModelRefusal,
   });
 
   const { directQueryFor, instanceClaudeServes } = peopleDirectQueries(ctx, availableModels);

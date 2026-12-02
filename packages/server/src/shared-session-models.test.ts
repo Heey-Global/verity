@@ -100,4 +100,26 @@ describe("a person's own model in a shared session", () => {
       expect(await ctx.store.userProviderConnections.sessionModel('s-shared', 'lena')).toBeNull();
     });
   });
+
+  // The composer asks the session detail before the person types. If it and the
+  // turn route ever disagree, a member writes a message only to see it refused,
+  // or is told to connect an account they already have.
+  it('tells the session detail what sending would answer', async () => {
+    await asLena(async (server) => {
+      const detail = await server.inject({ method: 'GET', url: '/sessions/s-shared' });
+      const turn = await server.inject({
+        method: 'POST',
+        url: '/sessions/s-shared/turns',
+        payload: { prompt: 'go' },
+      });
+      expect(detail.json<{ sendRefusal?: string }>().sendRefusal).toBe(
+        turn.json<{ error: string }>().error,
+      );
+    });
+    await ctx.store.userProviderConnections.set('lena', 'codex', { credential: '{}' });
+    await asLena(async (server) => {
+      const detail = await server.inject({ method: 'GET', url: '/sessions/s-shared' });
+      expect(detail.json()).not.toHaveProperty('sendRefusal');
+    });
+  });
 });

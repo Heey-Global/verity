@@ -24,6 +24,7 @@ import { settingsStyles as styles } from '../../../components/settings/settingsS
 import { createVerityClient } from '../../../lib/client';
 import { githubActionNeeded, useGithubPermission } from '../../../lib/githubPermission';
 import { useLoadVeritySettings, useVeritySettings } from '../../../lib/settingsStore';
+import { AdministratorOnly } from '../../../components/settings/AdministratorOnly';
 
 type Usage = Awaited<ReturnType<VerityClient['getConnectionUsage']>>;
 
@@ -40,7 +41,7 @@ type Connection = {
   statusIntent?: StatusIntent;
 };
 
-export default function ConnectionsScreen() {
+function ConnectionsScreenContent() {
   const client = useMemo(() => createVerityClient(), []);
   return client ? (
     <ConnectionsView client={client} />
@@ -327,5 +328,13 @@ function ConnectionsView({ client }: { client: VerityClient }) {
         </SettingsPanel>
       ) : null}
     </SettingsScaffold>
+  );
+}
+
+export default function ConnectionsScreen() {
+  return (
+    <AdministratorOnly service="Connectors" screenTitle="Connectors">
+      <ConnectionsScreenContent />
+    </AdministratorOnly>
   );
 }
