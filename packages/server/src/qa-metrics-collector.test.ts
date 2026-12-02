@@ -236,6 +236,60 @@ describe('QA metrics collector', () => {
     expect(log.warn).toHaveBeenCalledOnce();
   });
 
+  const earlyReport = (sessionId: string) =>
+    ctx.store.processReports.write({
+      sessionId,
+      projectId: 'a',
+      outcome: 'merged',
+      prNumber: 1,
+      sessionStartedAt: iso(-7_200_000),
+      prOpenedAt: null,
+      endedAt: iso(-1_800_000),
+      turns: 1,
+      idleSeconds: 0,
+      ciAsOf: null,
+      ciRuns: 0,
+      ciFailures: 0,
+      failureKinds: { lint: 0, test: 0, build: 0, other: 0 },
+      reworkRounds: 0,
+      ciWaitSeconds: null,
+    });
+
+  it('completes report CI only from a listing without gaps', async () => {
+    await earlyReport('merged-early');
+    const prRun = listed({ pullRequests: [1] });
+    const source = fakeSource(() => [prRun]);
+    source.runs.mockResolvedValueOnce({ runs: [], complete: false });
+    source.runs.mockImplementation((since) =>
+      Promise.resolve({ runs: prRun.createdAt >= since ? [prRun] : [], complete: true }),
+    );
+    const run = collector((id) => (id === 'a' ? source : undefined));
+    await run.tick();
+    expect((await ctx.store.processReports.list('a', new Date(0)))[0]).toMatchObject({
+      ciAsOf: null,
+      ciRuns: 0,
+    });
+    clock += 3 * 24 * 3_600_000;
+    await run.tick();
+    expect((await ctx.store.processReports.list('a', new Date(0)))[0]).toMatchObject({
+      ciAsOf: iso(),
+      ciRuns: 1,
+    });
+  });
+
+  it('completes report CI after the failed runs’ jobs are read', async () => {
+    await earlyReport('merged-early');
+    const source = fakeSource(() => [
+      listed({ pullRequests: [1], conclusion: 'failure', firstConclusion: 'failure' }),
+    ]);
+    await collector((id) => (id === 'a' ? source : undefined)).tick();
+    // Read before the jobs, the failure would be filed under "other" for good.
+    expect((await ctx.store.processReports.list('a', new Date(0)))[0]).toMatchObject({
+      ciRuns: 1,
+      failureKinds: { lint: 1, test: 0, build: 0, other: 0 },
+    });
+  });
+
   it('measures nothing while QA is off, paused, deferred or its sponsor lost access', async () => {
     const source = fakeSource(() => []);
     await collector(() => source, { enabled: () => Promise.resolve(false) }).tick();

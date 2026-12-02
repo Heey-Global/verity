@@ -611,7 +611,7 @@ function isSealedStoreRecoveryError(event: AgentEvent | undefined): boolean {
  * beside it. What differs is only how it READS: the status projection badges it
  * `idle` instead of `crashed`, and it fires no crash push.
  */
-const TERMINAL_ERROR_KINDS = new Set([
+export const TERMINAL_ERROR_KINDS: ReadonlySet<string> = new Set([
   'spawn_failed',
   'run_failed',
   'crashed',

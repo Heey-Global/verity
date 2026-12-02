@@ -18,6 +18,7 @@ import { createGitWorktreeProvisioner, type WorktreeProvisioner } from './worktr
 import type { ServerContext } from './server-context.js';
 import { isControlPlaneProject, SESSION_ARTIFACT_PURGE_TIMEOUT_MS } from './server-support.js';
 import type { SessionArtifactPurgeBudget } from './server-types.js';
+import { deletionEnd, writeSessionProcessReport } from './session-process-report.js';
 
 /**
  * The one way to delete a session, shared by every route that removes sessions:
@@ -171,36 +172,47 @@ export function installSessionDeletion(
       // physical cleanup, but must not prevent a durable logical deletion.
       return false;
     },
-    capture: async (session) => ({
-      session: {
-        sessionId: session.sessionId,
-        worktree: session.worktree,
-        projectId: session.projectId,
-        model: session.model,
-      },
-      ...(!deps.queueSessionArtifacts && deps.purgeSessionArtifacts
-        ? {
-            legacyArtifactsRequired: true,
-            artifactBindings: (
-              await deps.eventStore.getSessionBackendStates(session.sessionId)
-            ).map(({ backend, backendSessionId }) => ({ backend, backendSessionId })),
-          }
-        : {}),
-      previewIds: (await deps.eventStore.listLocalPreviewShares())
-        .filter((share) => share.sessionId === session.sessionId)
-        .map((share) => share.id),
-      ...(deps.managedDevServerManager
-        ? { managed: await deps.managedDevServerManager.captureSessionCleanup(session.sessionId) }
-        : {}),
-      ...(await (async () => {
-        const marker = (await deps.eventStore.listRunningTurns()).find(
-          (turn) => turn.sessionId === session.sessionId,
+    capture: async (session) => {
+      // Last chance for the session's process report; a merged one already has it.
+      await deletionEnd(deps.eventStore, session)
+        .then((end) => writeSessionProcessReport(deps.eventStore, session, end))
+        .catch((error: unknown) =>
+          app.log.warn(
+            { err: error, sessionId: session.sessionId },
+            'verity: process report failed',
+          ),
         );
-        return marker?.turnId && marker.startCommandId
-          ? { runnerIdentity: { turnId: marker.turnId, startCommandId: marker.startCommandId } }
-          : {};
-      })()),
-    }),
+      return {
+        session: {
+          sessionId: session.sessionId,
+          worktree: session.worktree,
+          projectId: session.projectId,
+          model: session.model,
+        },
+        ...(!deps.queueSessionArtifacts && deps.purgeSessionArtifacts
+          ? {
+              legacyArtifactsRequired: true,
+              artifactBindings: (
+                await deps.eventStore.getSessionBackendStates(session.sessionId)
+              ).map(({ backend, backendSessionId }) => ({ backend, backendSessionId })),
+            }
+          : {}),
+        previewIds: (await deps.eventStore.listLocalPreviewShares())
+          .filter((share) => share.sessionId === session.sessionId)
+          .map((share) => share.id),
+        ...(deps.managedDevServerManager
+          ? { managed: await deps.managedDevServerManager.captureSessionCleanup(session.sessionId) }
+          : {}),
+        ...(await (async () => {
+          const marker = (await deps.eventStore.listRunningTurns()).find(
+            (turn) => turn.sessionId === session.sessionId,
+          );
+          return marker?.turnId && marker.startCommandId
+            ? { runnerIdentity: { turnId: marker.turnId, startCommandId: marker.startCommandId } }
+            : {};
+        })()),
+      };
+    },
     prepare: async (id) => {
       await deps.queueSessionArtifacts?.(id);
     },

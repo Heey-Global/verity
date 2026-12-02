@@ -2,6 +2,7 @@ import type { EventStore, ProjectRecord, QAMetricsState } from '@verity/store';
 import { observationFailure } from './forge-observation-error.js';
 import { permitsBackgroundPr } from './pr-background-policy.js';
 import { FAILED_CONCLUSIONS, type QAMetricsSource } from './qa-metrics-source.js';
+import { refreshProcessReportCi } from './session-process-report.js';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -25,7 +26,7 @@ const STUCK_AFTER = 7 * DAY;
  * the other projects.
  */
 export function createQAMetricsCollector(deps: {
-  store: Pick<EventStore, 'qaMetrics' | 'getProject'> & {
+  store: Pick<EventStore, 'qaMetrics' | 'processReports' | 'getProject'> & {
     repairs: Pick<EventStore['repairs'], 'mandates'>;
   };
   /** QA is switched on in the system settings. */
@@ -45,6 +46,18 @@ export function createQAMetricsCollector(deps: {
   /** The listing's `limited:` marker, which detail reads must not replace. */
   const listingGap = (state: QAMetricsState | undefined) =>
     state?.error?.startsWith('limited:') ? state.error : null;
+
+  /**
+   * Gives session reports written before their last runs were collected their
+   * CI, once the runs are complete: no listing gap here, and per pull request
+   * every failed run's jobs read (see `collectedCi`).
+   */
+  async function completeReports(projectId: string, gapped: boolean) {
+    if (gapped) return;
+    await refreshProcessReportCi(deps.store, projectId).catch((failure: unknown) =>
+      deps.log.warn({ projectId, failure }, 'Process report CI refresh failed'),
+    );
+  }
 
   /** `list` reads everything new; `details` only continues the detail reads left over. */
   const due = (state: QAMetricsState | undefined): 'list' | 'details' | false => {
@@ -95,6 +108,7 @@ export function createQAMetricsCollector(deps: {
       await readDetails(project.id, source);
       // A listing gap stays visible until the next listing; a past failure is over.
       await metrics.attempted(project.id, { at, error: listingGap(state), complete: false });
+      await completeReports(project.id, listingGap(state) !== null);
       return;
     }
     const floor = started - QA_METRICS_BACKFILL_MS;
@@ -138,13 +152,15 @@ export function createQAMetricsCollector(deps: {
       })),
       merges: listedMerges.merges,
       workflows,
-      runsSince: new Date(
-        Number.isFinite(runsSince.open) ? runsSince.open : runsSince.newest,
-      ).toISOString(),
+      runsSince: listedRuns.complete
+        ? new Date(
+            Number.isFinite(runsSince.open) ? runsSince.open : runsSince.newest,
+          ).toISOString()
+        : since,
       // Merges are listed by update; a day of overlap catches late listings.
       mergesSince: new Date(Math.max(floor, started - DAY)).toISOString(),
     });
-    // What the forge would not list is gone for good; the gap stays visible.
+    // Keep an incomplete listing visible until the next listing.
     const gaps = [
       ...(listedRuns.complete ? [] : ['runs']),
       ...(listedMerges.complete ? [] : ['merges']),
@@ -157,6 +173,7 @@ export function createQAMetricsCollector(deps: {
     const error = gaps.length ? `limited:${gaps.join(',')}` : null;
     await metrics.attempted(project.id, { at, error, complete: true });
     await readDetails(project.id, source);
+    await completeReports(project.id, gaps.length > 0);
   }
 
   async function tick(): Promise<void> {
@@ -164,7 +181,13 @@ export function createQAMetricsCollector(deps: {
     running = true;
     try {
       // Retention holds for every project, including those QA no longer watches.
-      await deps.store.qaMetrics.prune();
+      // Pruning never holds up collection; the next tick tries again.
+      await deps.store.qaMetrics
+        .prune()
+        .catch((error: unknown) => deps.log.warn({ error }, 'QA metrics prune failed'));
+      await deps.store.processReports
+        .prune()
+        .catch((error: unknown) => deps.log.warn({ error }, 'Process report prune failed'));
       if (!(await deps.enabled())) return;
       const started = now();
       for (const mandate of await deps.store.repairs.mandates()) {

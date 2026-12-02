@@ -289,6 +289,27 @@ export class QAMetricsStore {
     );
   }
 
+  /** A pull request has a run created by `until` that is still going or whose details are unread. */
+  async detailPending(projectId: string, number: number, until: Date): Promise<boolean> {
+    return (
+      (
+        await sql`select 1 from qa_ci_runs where project_id = ${projectId} and created_at <= ${until}
+          -- A run stuck as running for a week stops holding anything back, as in collection.
+          and ((status = 'pending' and created_at > now() - interval '7 days') or (status = 'completed' and not detailed))
+          and pull_requests @> ${JSON.stringify([number])}::jsonb limit 1`.execute(this.db)
+      ).rows.length > 0
+    );
+  }
+
+  /** The runs a pull request triggered, oldest first. */
+  async pullRequestRuns(projectId: string, number: number): Promise<QAMetricsRun[]> {
+    return (
+      await sql<RunRow>`select * from qa_ci_runs where project_id = ${projectId} and pull_requests @> ${JSON.stringify([number])}::jsonb order by created_at`.execute(
+        this.db,
+      )
+    ).rows.map(fromRow);
+  }
+
   /** Everything a project's weekly numbers are computed from, since `since`. */
   async read(
     projectId: string,

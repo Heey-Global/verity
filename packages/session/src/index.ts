@@ -44,6 +44,7 @@ export {
   PermissionDecisionInProgressError,
   QueueFullError,
   SessionBusyError,
+  TERMINAL_ERROR_KINDS,
   UnknownSessionError,
   WorktreeMissingError,
   brokeredGrantTarget,

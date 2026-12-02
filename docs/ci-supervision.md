@@ -361,6 +361,48 @@ matches, both release numbers are unavailable. The trigger scan reads the `on:`
 block line by line, not as full YAML; a file it cannot read does not count as
 a release workflow by its trigger.
 
+## Session process reports
+
+When a session's work ends, Verity writes a small process report for its project
+without a model (decision 9af64707). It contains only times and counts, never
+conversation content. The report is written the first time the session's pull
+request is seen merged or closed. A session deleted before that gets its report
+immediately before deletion, with the pull request its default repository
+recorded. A merged or closed report is final; a report from a deletion that did
+not go through is replaced by the session's later end: a merge, a close or the
+deletion that goes through. A merge or close without an end time from the forge,
+or one more than 90 days ago or before the session started, writes no report;
+deleting such a session still leaves one. Reports belong to the project rather
+than the session, so they outlive the session's deletion; they are kept for 90
+days. Only sessions of GitHub and Forgejo projects get one, and only the pull
+request in the project's default repository counts.
+
+A report holds:
+
+- **When the session started and when it ended.**
+- **When the pull request opened**, taken as its first CI run. Forges report no
+  opening time with a pull request's status.
+- **Turns**, and the **idle time** between the end of one turn and the start of
+  the next. A turn ends with its result, an interruption or an error that ends
+  turns; a turn left without one ends at the next prompt. A prompt steered into
+  a running turn does not start a new one. A merge or close after the last turn adds the time until then, which is usually
+  waiting for review. A deletion does not add this time, and turns after the
+  end do not count when the report is written late. Verity does not record
+  who started a turn, so idle time stands in for waiting for the user.
+- **CI runs and failures** of the pull request, from the weekly metrics'
+  stored runs. Failures are grouped by kind (lint, tests, build, other) from
+  the names of the jobs that failed. A rerun counts as a failure when its
+  first attempt failed. `ciAsOf` says how far the collected runs reached when
+  the CI numbers were taken; while it is before the session's end, each later
+  collection of the project without gaps completes them once the failed runs'
+  jobs are read, so the last runs before a merge count too. A run still
+  shown as running after seven days no longer holds a report open. The outcome and times stay as written. When QA's metrics have
+  never collected the project, `ciAsOf` is empty and the CI numbers are zero
+  because they are unknown.
+- **Rework rounds**: how many revisions CI ran on after the first.
+- **CI wait**: the sum, over finished revisions, of the time from first run
+  start to last run end.
+
 ## One-time repair handoff from QA chat
 
 An explicit request to repair a PR can use `resolve_repair` and `request_repair`

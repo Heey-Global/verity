@@ -302,6 +302,13 @@ export {
   type QAMetricsState,
   type QAMetricsWorkflow,
 } from './qa-metrics.js';
+export {
+  PROCESS_REPORT_KEEP_DAYS,
+  SessionProcessReportStore,
+  type ProcessFailureKind,
+  type SessionProcessReport,
+  type SessionTurnEvent,
+} from './session-process-reports.js';
 export { QAAssignmentStore, type QAAssignment, type QAAssignmentState } from './qa-assignments.js';
 export {
   ProjectQAStore,

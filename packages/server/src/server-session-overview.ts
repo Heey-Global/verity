@@ -54,6 +54,7 @@ import {
 } from './server-support.js';
 import type { Conductor } from '@verity/session';
 import { withoutQuerySandbox } from './query-sandbox-policy.js';
+import { writeSessionProcessReport } from './session-process-report.js';
 
 type BranchMetadata = { current: string; switchable: string[]; previewableRaw: string[] };
 
@@ -643,6 +644,14 @@ export function createServerSessionOverview({
           },
           app.log,
         );
+      // The session's work ended: its numbers-only process report is written once.
+      // Without the forge's end time there is no honest end to report.
+      if ((status?.phase === 'merged' || status?.phase === 'closed') && status.completedAt)
+        void writeSessionProcessReport(deps.eventStore, session, {
+          outcome: status.phase,
+          prNumber: status.number,
+          at: status.completedAt,
+        }).catch((error: unknown) => app.log.warn({ error }, 'Process report failed'));
       // Cache completion is not an HTTP mutation; without this the overview waits
       // for a later observation even though the opened session already knows the PR.
       resources.invalidate(
