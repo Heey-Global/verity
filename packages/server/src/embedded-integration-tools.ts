@@ -7,6 +7,7 @@ import { createGoogleContactsTool } from './google-contacts-tool.js';
 import { createGoogleCalendarTool } from './google-calendar-tool.js';
 import { createGmailTool } from './gmail-tool.js';
 import { createGoogleSheetsTool } from './google-sheets-tool.js';
+import { isDocumentWorkspace } from './document-workspace.js';
 import { createGoogleDriveAgentTool } from './google-drive-agent-tool.js';
 
 export function createEmbeddedIntegrationTools(
@@ -32,7 +33,15 @@ export function createEmbeddedIntegrationTools(
   const matrixTool = createMatrixTool({ eventStore });
   const gmailTool = createGmailTool({ eventStore, googleAccessToken });
   const invokeGmail: typeof gmailTool.invoke = (input) => gmailTool.invoke(input);
-  const googleDriveTool = createGoogleDriveAgentTool({ eventStore, googleAccessToken });
+  const googleDriveTool = createGoogleDriveAgentTool({
+    eventStore,
+    googleAccessToken,
+    mayWriteWorkspace: async ({ projectId, worktree, userId }) =>
+      isDocumentWorkspace(worktree) ||
+      (userId !== undefined &&
+        ((await eventStore.isActiveAdministrator(userId)) ||
+          (await eventStore.hasProjectPermission(userId, projectId, 'code')))),
+  });
   const invokeGoogleDrive: typeof googleDriveTool.invoke = (input) => googleDriveTool.invoke(input);
 
   return {

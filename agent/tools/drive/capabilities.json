@@ -24,6 +24,30 @@
     }
   },
   {
+    "name": "verity_drive_upload",
+    "title": "Verity · Drive · Upload",
+    "entryPoint": "tool",
+    "scope": "authenticated-session",
+    "connector": "drive",
+    "skill": null,
+    "compatibility": {
+      "name": "verity_google_drive",
+      "action": "upload"
+    }
+  },
+  {
+    "name": "verity_drive_download",
+    "title": "Verity · Drive · Download",
+    "entryPoint": "tool",
+    "scope": "authenticated-session",
+    "connector": "drive",
+    "skill": null,
+    "compatibility": {
+      "name": "verity_google_drive",
+      "action": "download"
+    }
+  },
+  {
     "name": "verity_drive_capabilities",
     "title": "Verity · Drive · Capabilities",
     "entryPoint": "tool",
@@ -69,18 +93,6 @@
     "compatibility": {
       "name": "verity_google_drive",
       "action": "read"
-    }
-  },
-  {
-    "name": "verity_drive_upload",
-    "title": "Verity · Drive · Upload",
-    "entryPoint": "tool",
-    "scope": "authenticated-session",
-    "connector": "drive",
-    "skill": null,
-    "compatibility": {
-      "name": "verity_google_drive",
-      "action": "upload"
     }
   },
   {

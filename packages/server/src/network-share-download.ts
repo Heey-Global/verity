@@ -9,7 +9,7 @@ import { assertProjectTransportAuthority } from './project-transport-authority.j
 import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
 
 const exec = promisify(execFile);
-const STAGING_PREFIX = '.verity-download-';
+export const WORKSPACE_DOWNLOAD_STAGING_PREFIX = '.verity-download-';
 /** Running downloads, each holding a full-size slot against the disk reserve. */
 let downloadsInFlight = 0;
 /** Space that must stay free on the data volume after a full-size download. */
@@ -20,10 +20,10 @@ export const LINK_TIMEOUT_MS = 10_000;
 const STALE_STAGING_MS = 6 * 60 * 60 * 1000;
 
 /** Removes spools a server crash left behind; they can hold up to 100 MB each. */
-async function reapStaleStaging(directory: string, now = Date.now()): Promise<void> {
+export async function reapStaleStaging(directory: string, now = Date.now()): Promise<void> {
   const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
   for (const entry of entries) {
-    if (!entry.isDirectory() || !entry.name.startsWith(STAGING_PREFIX)) continue;
+    if (!entry.isDirectory() || !entry.name.startsWith(WORKSPACE_DOWNLOAD_STAGING_PREFIX)) continue;
     const path = join(directory, entry.name);
     const info = await lstat(path).catch(() => undefined);
     if (info && now - info.mtimeMs > STALE_STAGING_MS)
@@ -43,7 +43,7 @@ export async function downloadToWorktree(
     workspacePath.includes('\\') ||
     workspacePath.includes('\0') ||
     ['', '.', '..', '.git', '.verity-sessions'].includes(workspacePath.toLowerCase()) ||
-    workspacePath.startsWith(STAGING_PREFIX)
+    workspacePath.startsWith(WORKSPACE_DOWNLOAD_STAGING_PREFIX)
   )
     throw new ControlPlaneSessionToolError(
       'workspacePath must be a filename in the workspace root.',
@@ -123,7 +123,7 @@ export async function downloadToWorktree(
       throw new ControlPlaneSessionToolError(
         'The server is low on disk space for downloads. Try again later or ask an administrator.',
       );
-    const staging = await mkdtemp(join(stagingParent, STAGING_PREFIX));
+    const staging = await mkdtemp(join(stagingParent, WORKSPACE_DOWNLOAD_STAGING_PREFIX));
     try {
       const handle = await open(join(staging, 'payload'), 'wx', 0o644);
       try {

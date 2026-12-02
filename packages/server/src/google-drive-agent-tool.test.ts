@@ -1,15 +1,33 @@
+import {
+  link,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  symlink,
+  truncate,
+  writeFile,
+} from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createGoogleDriveAgentTool, type GoogleDriveAgentApi } from './google-drive-agent-tool.js';
 import { googleDriveRequestSchema, googleDriveIsMutation } from './google-drive-request.js';
+import { withProjectTransportAuthority } from './project-transport-authority.js';
 import { GoogleDriveError, type DriveFile } from './google-drive.js';
 
 const input = { projectId: 'p1', sessionId: 's1', turnId: 't1', invocationId: 'i1' };
 const root = { id: 'root', name: 'Project', mimeType: 'application/vnd.google-apps.folder' };
 
-function setup(files: Record<string, DriveFile> = {}) {
+function setup(
+  files: Record<string, DriveFile> = {},
+  worktree?: string,
+  mayWriteWorkspace: () => Promise<boolean> = async () => true,
+) {
   const all: Record<string, DriveFile> = { root, ...files };
-  const download = vi.fn(async () => new TextEncoder().encode('hello'));
+  const download = vi.fn(async (): Promise<Uint8Array> => new TextEncoder().encode('hello'));
   const exportFile = vi.fn(async () => new TextEncoder().encode('# doc'));
   const create = vi.fn(
     async (_token: string, value: Parameters<GoogleDriveAgentApi['create']>[1]) => ({
@@ -45,7 +63,7 @@ function setup(files: Record<string, DriveFile> = {}) {
     getCompletedGoogleWorkspaceInvocation: vi.fn(
       async (): Promise<{ result: unknown } | undefined> => undefined,
     ),
-    getSession: vi.fn(async () => ({ projectId: 'p1' })),
+    getSession: vi.fn(async () => ({ projectId: 'p1', ...(worktree ? { worktree } : {}) })),
     getProjectSettings: vi.fn(async () => ({ googleDriveFolderId: 'root' }) as never),
     setSessionWorkspaceFile: vi.fn(async () => undefined),
     claimGoogleWorkspaceInvocation: vi.fn(async () => ({ status: 'claimed' as const })),
@@ -55,6 +73,7 @@ function setup(files: Record<string, DriveFile> = {}) {
     eventStore,
     googleAccessToken: async () => 'token',
     drive,
+    mayWriteWorkspace,
   });
   return { tool, drive, eventStore, download, exportFile, create };
 }
@@ -521,4 +540,181 @@ it('does not persist a Workspace assignment when its folder access disappears du
     tool.invoke({ ...input, request: { action: 'select_workspace_file', fileId: 'doc' } }),
   ).rejects.toThrow('access changed');
   expect(eventStore.setSessionWorkspaceFile).not.toHaveBeenCalled();
+});
+
+describe('Google Drive workspace transfer', () => {
+  async function createWorkspace() {
+    // Socket tests need a short TMPDIR, which can be a tiny tmpfs in sandboxes.
+    const parent = resolve('.cache/drive-transfer-tests');
+    await mkdir(parent, { recursive: true });
+    return mkdtemp(join(parent, 'session-'));
+  }
+
+  const mimeType = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+  const file = { id: 'deck', name: 'deck.pptx', mimeType, parents: ['root'], version: 'v1' };
+  const upload = (sourcePath: string) => ({
+    ...input,
+    request: { action: 'upload', sourcePath, name: file.name, mimeType },
+  });
+  const downloadTo = (destinationPath: string) => ({
+    ...input,
+    request: { action: 'download', fileId: file.id, destinationPath },
+  });
+
+  it.each([
+    [
+      'PPTX presentation',
+      async () => readFile(new URL('./fixtures/blank-slide.pptx', import.meta.url)),
+    ],
+    ['non-UTF-8 bytes', () => Buffer.from([0, 0xff, 0xfe, 0x80, 0])],
+    ['empty payload', () => Buffer.alloc(0)],
+  ] as const)('round-trips %s without content in the tool results', async (_label, load) => {
+    const payload = await load();
+    const worktree = await createWorkspace();
+    try {
+      const { tool, create, download } = setup({ deck: file }, worktree);
+      await writeFile(join(worktree, 'source.pptx'), payload);
+      await expect(tool.invoke(upload('source.pptx'))).resolves.toEqual({
+        id: 'new',
+        name: file.name,
+        mimeType,
+        parents: ['root'],
+      });
+      const transmitted = create.mock.calls[0]![1].bytes!;
+      expect(transmitted).toEqual(payload);
+      download.mockResolvedValueOnce(transmitted);
+      await mkdir(join(worktree, 'output'));
+      await expect(tool.invoke(downloadTo('output/copy.pptx'))).resolves.toEqual({
+        file,
+        path: 'output/copy.pptx',
+        size: payload.length,
+      });
+      expect(download).toHaveBeenCalledWith('token', 'deck', {
+        expectedVersion: 'v1',
+        maxDownloadBytes: 10_000_000,
+      });
+      expect(await readFile(join(worktree, 'output/copy.pptx'))).toEqual(payload);
+    } finally {
+      await rm(worktree, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses traversal, links, oversized files, and concurrent replacement', async () => {
+    const worktree = await createWorkspace();
+    try {
+      const { tool, download, create } = setup({ deck: file }, worktree);
+      await writeFile(join(worktree, 'large'), '');
+      await truncate(join(worktree, 'large'), 10_000_001);
+      await symlink(tmpdir(), join(worktree, 'escape'));
+      for (const path of ['../large', '/etc/hosts', 'escape/file'])
+        await expect(tool.invoke(upload(path))).rejects.toThrow();
+      await expect(tool.invoke(upload('large'))).rejects.toThrow('10 MB');
+      await link(join(worktree, 'large'), join(worktree, 'hard-link'));
+      await expect(tool.invoke(upload('hard-link'))).rejects.toThrow('hard-linked');
+      expect(create).not.toHaveBeenCalled();
+      await expect(tool.invoke(downloadTo('escape/drive-test.pptx'))).rejects.toThrow();
+      download.mockRejectedValueOnce(new Error('interrupted'));
+      await expect(tool.invoke(downloadTo('interrupted.pptx'))).rejects.toThrow('interrupted');
+      download.mockResolvedValueOnce(new Uint8Array(10_000_001));
+      await expect(tool.invoke(downloadTo('oversized.pptx'))).rejects.toThrow('10 MB');
+      expect((await readdir(worktree)).sort()).toEqual(['escape', 'hard-link', 'large']);
+      const results = await Promise.allSettled([
+        tool.invoke(downloadTo('target')),
+        tool.invoke(downloadTo('target')),
+      ]);
+      expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+      expect(results.find((result) => result.status === 'rejected')).toMatchObject({
+        reason: { message: 'Workspace download destination already exists' },
+      });
+      download.mockClear();
+      await expect(tool.invoke(downloadTo('target'))).rejects.toThrow('already exists');
+      expect(download).not.toHaveBeenCalled();
+      expect(await readFile(join(worktree, 'target'), 'utf8')).toBe('hello');
+      expect((await readdir(worktree)).sort()).toEqual(['escape', 'hard-link', 'large', 'target']);
+    } finally {
+      await rm(worktree, { recursive: true, force: true });
+    }
+  });
+
+  it('leaves no destination when workspace write authorization is revoked before publication', async () => {
+    const worktree = await createWorkspace();
+    try {
+      const mayWrite = vi
+        .fn(async () => true)
+        .mockResolvedValueOnce(true)
+        .mockResolvedValueOnce(false);
+      const { tool, download } = setup({ deck: file }, worktree, mayWrite);
+      await expect(tool.invoke(downloadTo('revoked.pptx'))).rejects.toThrow('permission');
+      expect(download).toHaveBeenCalledOnce();
+      expect(await readdir(worktree)).toEqual([]);
+    } finally {
+      await rm(worktree, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses to publish if transport is cancelled during the final workspace permission lookup', async () => {
+    const worktree = await createWorkspace();
+    const caller = new AbortController();
+    try {
+      const mayWrite = vi
+        .fn(async () => true)
+        .mockImplementationOnce(async () => true)
+        .mockImplementationOnce(async () => {
+          caller.abort(new Error('caller disconnected'));
+          return true;
+        });
+      const { tool, download } = setup({ deck: file }, worktree, mayWrite);
+      await expect(
+        withProjectTransportAuthority(
+          {
+            projectId: 'p1',
+            userId: 'user',
+            projectDefault: true,
+            containerGeneration: 'generation',
+            signal: caller.signal,
+            authorize: async () => {},
+          },
+          () => tool.invoke(downloadTo('cancelled.pptx')),
+          { committedResult: true },
+        ),
+      ).rejects.toThrow('caller disconnected');
+      expect(download).toHaveBeenCalledOnce();
+      expect(await readdir(worktree)).toEqual([]);
+    } finally {
+      await rm(worktree, { recursive: true, force: true });
+    }
+  });
+
+  it('checks Drive ancestry, read-only Drive access and workspace write authorization', async () => {
+    const worktree = await createWorkspace();
+    try {
+      const outside = { ...file, id: 'elsewhere', parents: [] };
+      const { tool, eventStore, download, create } = setup(
+        { deck: file, elsewhere: outside },
+        worktree,
+      );
+      eventStore.getProjectSettings.mockResolvedValue({
+        googleDriveFolderId: 'root',
+        googleDriveAccessMode: 'read-only',
+      } as never);
+      await expect(tool.invoke(upload('source.pptx'))).rejects.toThrow('read-only');
+      await expect(
+        tool.invoke({
+          ...downloadTo('outside.pptx'),
+          request: { ...downloadTo('outside.pptx').request, fileId: outside.id },
+        }),
+      ).rejects.toThrow('outside the linked');
+      expect(create).not.toHaveBeenCalled();
+      expect(download).not.toHaveBeenCalled();
+      await expect(tool.invoke(downloadTo('allowed.pptx'))).resolves.toHaveProperty(
+        'path',
+        'allowed.pptx',
+      );
+      const denied = setup({ deck: file }, worktree, async () => false);
+      await expect(denied.tool.invoke(downloadTo('denied.pptx'))).rejects.toThrow('permission');
+      expect(denied.download).not.toHaveBeenCalled();
+    } finally {
+      await rm(worktree, { recursive: true, force: true });
+    }
+  });
 });
