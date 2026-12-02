@@ -4,6 +4,7 @@ import {
   type MeetingTranscriptUpload,
   type Message,
   type VerityClient,
+  VerityApiError,
 } from '@verity/mobile';
 
 // Upload readiness moved into @verity/mobile so it shares one definition of "is
@@ -21,14 +22,20 @@ export type MeetingUploadReadiness = MeetingTranscriptionReadiness | { state: 'r
  * instance setting only administrators may read or choose, so a member's upload
  * goes ahead and the server reports a missing backend when it transcribes,
  * instead of every member upload stopping at a check they are refused. While the
- * role is still unknown the check runs, as it did before members existed.
+ * role is still unknown the check runs, and a refusal marks a member.
  */
 export async function meetingUploadReadiness(
   client: Pick<VerityClient, 'getMeetingTranscriptionBackendStatus'>,
   administrator: boolean | undefined,
 ): Promise<MeetingUploadReadiness> {
   if (administrator === false) return { state: 'ready' };
-  return meetingTranscriptionReadiness(await client.getMeetingTranscriptionBackendStatus());
+  try {
+    return meetingTranscriptionReadiness(await client.getMeetingTranscriptionBackendStatus());
+  } catch (error) {
+    // The role was not known yet and the server refused the check: this is a member.
+    if (error instanceof VerityApiError && error.status === 403) return { state: 'ready' };
+    throw error;
+  }
 }
 
 /** Decide whether a first-use choice can continue an already staged upload

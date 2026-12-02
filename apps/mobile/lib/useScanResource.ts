@@ -23,10 +23,7 @@ export function useScanResource<T>(load: () => Promise<T>) {
         } catch (e) {
           // A refusal will not change by asking again every few seconds; a server
           // that keeps the resource from this person is answered once.
-          if (e instanceof VerityApiError && e.status === 403) {
-            clearInterval(timer);
-            return;
-          }
+          if (e instanceof VerityApiError && e.status === 403) clearInterval(timer);
           if (active)
             setError(e instanceof Error ? e.message : 'Could not load vulnerability scan.');
         } finally {

@@ -15,7 +15,10 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-it('announces a server update to administrators only, never to a member device', async () => {
+it.each([
+  ['administrators only, never to a member device', true, ['ExpoPushToken[admin]']],
+  ['no one when no administrator has a device', false, []],
+] as const)('announces a server update to %s', async (_case, adminDevice, expected) => {
   const updates = await updateFixture();
   const registry = await createAuthTokenRegistry(ctx.store, { enabled: true });
   const admin = await registry.mint('admin-phone');
@@ -25,9 +28,9 @@ it('announces a server update to administrators only, never to a member device',
     .execute();
   const member = await registry.mintFor('mia', 'member-phone');
   for (const [device, expoToken] of [
-    [admin, 'ExpoPushToken[admin]'],
-    [member, 'ExpoPushToken[member]'],
-  ] as const)
+    ...(adminDevice ? ([[admin, 'ExpoPushToken[admin]']] as const) : []),
+    [member, 'ExpoPushToken[member]'] as const,
+  ])
     await ctx.store.upsertDevicePushToken({ authTokenId: device.id, expoToken, platform: 'ios' });
 
   const targets: (readonly DevicePushTokenRecord[] | undefined)[] = [];
@@ -36,7 +39,7 @@ it('announces a server update to administrators only, never to a member device',
       targets.push(to);
       return {
         targets: to?.length ?? 0,
-        ticketsAccepted: 1,
+        ticketsAccepted: to?.length ?? 0,
         ticketErrors: 0,
         receiptsQueued: 0,
         pruned: 0,
@@ -67,7 +70,7 @@ it('announces a server update to administrators only, never to a member device',
   await server.close();
 
   // Without explicit targets the sender falls back to every registered device,
-  // announcing an action only administrators may take to every member as well.
-  expect(targets).toHaveLength(1);
-  expect(targets[0]?.map((target) => target.expoToken)).toEqual(['ExpoPushToken[admin]']);
+  // announcing an action only administrators may take to every member as well;
+  // an empty list must stay empty rather than read as "everyone".
+  expect(targets[0]?.map((target) => target.expoToken)).toEqual(expected);
 });

@@ -1,6 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { EventStore } from '@verity/store';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { LocalPreviewManager } from './local-preview-manager.js';
 import { registerLocalPreviewRoutes } from './local-preview-routes.js';
@@ -56,6 +56,10 @@ describe('stopping a preview share', () => {
     stop: vi.fn(async () => true),
   };
   const publicManager = { stop: vi.fn(async () => true) };
+  beforeEach(() => {
+    localManager.stop.mockClear();
+    publicManager.stop.mockClear();
+  });
   const eventStore = {
     ...access,
     getPublicPreviewShare: async (id: string) =>
@@ -79,6 +83,8 @@ describe('stopping a preview share', () => {
       // A reader who could stop a share could take down someone else's live link.
       expect((await stop('reader', url)).statusCode).toBe(403);
       expect((await stop('stranger', url)).statusCode).toBe(403);
+      expect(localManager.stop).not.toHaveBeenCalled();
+      expect(publicManager.stop).not.toHaveBeenCalled();
       expect((await stop('exe', url)).statusCode).toBe(204);
       expect((await stop('admin', url)).statusCode).toBe(204);
     },

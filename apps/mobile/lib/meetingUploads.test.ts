@@ -1,4 +1,4 @@
-import type { Message } from '@verity/mobile';
+import { VerityApiError, type Message } from '@verity/mobile';
 
 import {
   isMeetingRequestConfirmed,
@@ -104,6 +104,11 @@ describe('meetingUploadReadiness', () => {
     // The check is refused to members, so running it would fail every member upload.
     await expect(meetingUploadReadiness(client, false)).resolves.toEqual({ state: 'ready' });
     expect(status).not.toHaveBeenCalled();
+  });
+
+  it('treats a refused check as a member while the role is still loading', async () => {
+    status.mockRejectedValueOnce(new VerityApiError(403, 'forbidden'));
+    await expect(meetingUploadReadiness(client, undefined)).resolves.toEqual({ state: 'ready' });
   });
 
   it.each([true, undefined])('checks the backend when administrator is %s', async (role) => {
