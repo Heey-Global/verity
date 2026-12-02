@@ -1,5 +1,5 @@
 import { chmodSync, constants, linkSync, lstatSync, realpathSync } from 'node:fs';
-import { mkdtemp, open, realpath, rm, statfs, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, realpath, rm, statfs, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { GOOGLE_DRIVE_TRANSFER_MAX_BYTES } from './google-drive-request.js';
 import { reapStaleStaging, WORKSPACE_DOWNLOAD_STAGING_PREFIX } from './network-share-download.js';
@@ -106,8 +106,13 @@ export async function saveDriveWorkspaceFile(
       if (bavail * bsize < DOWNLOAD_FREE_SPACE_RESERVE + reservedDownloadBytes)
         throw new Error('The server is low on disk space for downloads');
       signal.throwIfAborted();
-      void reapStaleStaging(slot.stagingParent).catch(() => undefined);
-      const staging = await mkdtemp(join(slot.stagingParent, WORKSPACE_DOWNLOAD_STAGING_PREFIX));
+      const stagingRoot = join(slot.stagingParent, '.verity-drive-downloads');
+      await mkdir(stagingRoot, { recursive: true, mode: 0o700 });
+      const root = await lstat(stagingRoot);
+      if (!root.isDirectory() || root.uid !== process.getuid?.() || (root.mode & 0o077) !== 0)
+        throw new Error('The server could not secure the Drive download staging directory');
+      void reapStaleStaging(stagingRoot).catch(() => undefined);
+      const staging = await mkdtemp(join(stagingRoot, WORKSPACE_DOWNLOAD_STAGING_PREFIX));
       const temporary = join(staging, 'download');
       try {
         const bytes = await download();
