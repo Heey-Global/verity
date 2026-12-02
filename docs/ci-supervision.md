@@ -339,7 +339,8 @@ The numbers, counted in the week a value finished (Monday to Sunday, UTC):
   attempt succeeded, also per workflow for the current week. Cancelled, skipped
   and unknown first attempts are left out.
 - **Release duration**: the median time of successful release workflow runs.
-- **Merge to release**: the median time from a merge to the end of the first
+- **Merge to release**: the median time from a merge into the default branch
+  to the end of the first
   successful release run that started after it. Start time stands in for
   "contains the merge"; QA reads no commit ancestry.
 

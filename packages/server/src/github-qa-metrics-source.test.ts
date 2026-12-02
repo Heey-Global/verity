@@ -151,20 +151,23 @@ describe('GitHub QA metrics source', () => {
       updated_at: updated,
       merged_at: merged,
       merge_commit_sha: merged ? `m${String(number)}` : null,
+      base: { ref: number === 4 ? 'feature' : 'main' },
     });
     const { source, calls } = github((path) =>
       path.endsWith('page=1')
         ? [
             pull(3, '2026-12-02T09:00:00Z', '2026-12-02T08:00:00Z'),
+            // Merged into a feature branch: not waiting for a release.
+            pull(4, '2026-12-02T09:00:00Z', '2026-12-02T08:30:00Z'),
             pull(2, '2026-12-01T09:00:00Z', null),
-            ...Array.from({ length: 97 }, () =>
+            ...Array.from({ length: 96 }, () =>
               pull(1, '2026-12-01T08:00:00Z', '2026-11-20T00:00:00Z'),
             ),
             pull(9, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z'),
           ]
         : [],
     );
-    expect(await source.merges('2026-11-30T00:00:00Z')).toEqual({
+    expect(await source.merges('2026-11-30T00:00:00Z', 'main')).toEqual({
       merges: [{ number: 3, mergedAt: '2026-12-02T08:00:00Z', sha: 'm3' }],
       complete: true,
     });
@@ -176,7 +179,7 @@ describe('GitHub QA metrics source', () => {
     const { source, calls } = github(() =>
       Array.from({ length: 100 }, (_, i) => ({ number: i + 1, ...recent })),
     );
-    expect((await source.merges('2026-11-30T00:00:00Z')).complete).toBe(false);
+    expect((await source.merges('2026-11-30T00:00:00Z', null)).complete).toBe(false);
     expect(calls).toHaveLength(10);
   });
 

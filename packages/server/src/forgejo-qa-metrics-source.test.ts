@@ -190,7 +190,7 @@ describe('Forgejo QA metrics source', () => {
         updated_at: '2026-11-01T10:00:00Z',
       },
     ]);
-    expect(await source.merges('2026-11-30T00:00:00Z')).toEqual({
+    expect(await source.merges('2026-11-30T00:00:00Z', null)).toEqual({
       merges: [{ number: 3, mergedAt: '2026-12-01T10:00:00.000Z', sha: 'm3' }],
       complete: true,
     });

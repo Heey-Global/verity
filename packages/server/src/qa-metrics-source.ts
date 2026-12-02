@@ -25,8 +25,14 @@ export interface QAMetricsSource {
   details(
     run: QAMetricsListedRun,
   ): Promise<{ firstConclusion: string | null; failedJobs: string[] | null }>;
-  /** Pull requests merged at or after `since`; `complete` as for {@link runs}. */
-  merges(since: string): Promise<{ merges: QAMetricsMerge[]; complete: boolean }>;
+  /**
+   * Pull requests merged into `base` at or after `since`; into any branch when
+   * `base` is unknown. `complete` as for {@link runs}.
+   */
+  merges(
+    since: string,
+    base: string | null,
+  ): Promise<{ merges: QAMetricsMerge[]; complete: boolean }>;
   /** The repository's workflows with what starts them. */
   workflows(): Promise<QAMetricsWorkflow[]>;
 }

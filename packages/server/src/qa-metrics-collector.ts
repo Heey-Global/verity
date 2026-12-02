@@ -109,7 +109,8 @@ export function createQAMetricsCollector(deps: {
     ).toISOString();
     const defaultBranch = await source.defaultBranch();
     const listedRuns = await source.runs(since);
-    const listedMerges = await source.merges(mergesSince);
+    // Only what reaches the default branch is waiting for a release.
+    const listedMerges = await source.merges(mergesSince, defaultBranch);
     const workflows = await source.workflows();
     const runs = listedRuns.runs;
     // The next listing starts at the oldest run still running, else the newest seen.

@@ -29,6 +29,7 @@ const pullSchema = z.object({
   merged_at: time,
   updated_at: time,
   merge_commit_sha: z.string().max(200).nullish(),
+  base: z.object({ ref: z.string().max(2048) }).nullish(),
 });
 const FINISHED = ['success', 'failure', 'cancelled', 'skipped'];
 
@@ -169,7 +170,7 @@ export function createForgejoQAMetricsSource(
         throw error;
       }
     },
-    async merges(since) {
+    async merges(since, base) {
       const merges: QAMetricsMerge[] = [];
       let complete = false;
       for (let page = 1; page <= 20; page++) {
@@ -182,7 +183,12 @@ export function createForgejoQAMetricsSource(
           );
         for (const pull of pulls) {
           const mergedAt = when(pull.merged_at);
-          if (pull.merged !== false && mergedAt && Date.parse(mergedAt) >= Date.parse(since))
+          if (
+            pull.merged !== false &&
+            mergedAt &&
+            Date.parse(mergedAt) >= Date.parse(since) &&
+            (base === null || pull.base?.ref === base)
+          )
             merges.push({ number: pull.number, mergedAt, sha: pull.merge_commit_sha ?? null });
         }
         const oldest = pulls.at(-1);

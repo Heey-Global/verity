@@ -29,6 +29,7 @@ const pullSchema = z.object({
   updated_at: z.iso.datetime({ offset: true }),
   merged_at: z.iso.datetime({ offset: true }).nullable(),
   merge_commit_sha: z.string().max(200).nullish(),
+  base: z.object({ ref: z.string().max(2048) }).nullish(),
 });
 
 /** Pages GitHub's run search returns at most for one `created` window. */
@@ -187,7 +188,7 @@ export function createGitHubQAMetricsSource(
           ],
         };
       },
-      async merges(since) {
+      async merges(since, base) {
         const merges: QAMetricsMerge[] = [];
         let complete = false;
         for (let page = 1; page <= 10; page++) {
@@ -199,7 +200,11 @@ export function createGitHubQAMetricsSource(
               ),
             );
           for (const pull of pulls)
-            if (pull.merged_at && Date.parse(pull.merged_at) >= Date.parse(since))
+            if (
+              pull.merged_at &&
+              Date.parse(pull.merged_at) >= Date.parse(since) &&
+              (base === null || pull.base?.ref === base)
+            )
               merges.push({
                 number: pull.number,
                 mergedAt: pull.merged_at,
