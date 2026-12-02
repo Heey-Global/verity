@@ -11,9 +11,7 @@ import {
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { projectQAMetrics } from './qa-metrics-weeks.js';
-import { qaTimeLostTaskId } from './qa-time-lost.js';
-
-const WEEK_MS = 7 * 86_400_000;
+import { QA_TIME_LOST_WINDOW_MS, qaTimeLostTaskId } from './qa-time-lost.js';
 import { ownerId } from './tasks-routes.js';
 
 /** A source counts as fresh for this long after QA last read it (sweeps run every 2 min). */
@@ -288,7 +286,10 @@ export function registerProjectQARoutes(
             const taskId = qaTimeLostTaskId(owner, id, found.key, now);
             const [current, previous] = await Promise.all([
               store.tasks.get(taskId, owner),
-              store.tasks.get(qaTimeLostTaskId(owner, id, found.key, now - WEEK_MS), owner),
+              store.tasks.get(
+                qaTimeLostTaskId(owner, id, found.key, now - QA_TIME_LOST_WINDOW_MS),
+                owner,
+              ),
             ]);
             return {
               ...found,

@@ -139,7 +139,8 @@ export function ProjectQAView({
                 title: found.task.title,
                 detail: found.task.detail,
               });
-              await metrics.reload();
+              // Only the save can fail the button; the reload reports its own errors.
+              void metrics.reload();
             }}
           />
           <QAHistory issues={state.issues} onOpenIssue={onOpenIssue} />
