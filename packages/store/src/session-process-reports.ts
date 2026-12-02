@@ -146,9 +146,13 @@ export class SessionProcessReportStore {
     }));
   }
 
-  /** Replaces a report's CI numbers with ones taken from a later collection. */
+  /**
+   * Replaces a report's CI numbers with ones taken from a later collection, if
+   * the report still has the end they were computed for: a merge seen meanwhile
+   * may have replaced a deletion's report.
+   */
   async updateCi(
-    sessionId: string,
+    report: { sessionId: string; prNumber: number | null; endedAt: string },
     ci: Pick<
       SessionProcessReport,
       | 'prOpenedAt'
@@ -166,7 +170,8 @@ export class SessionProcessReportStore {
         ci_runs = ${ci.ciRuns}, ci_failures = ${ci.ciFailures},
         failure_kinds = ${JSON.stringify(ci.failureKinds)}::jsonb, rework_rounds = ${ci.reworkRounds},
         ci_wait_seconds = ${ci.ciWaitSeconds === null ? null : Math.round(ci.ciWaitSeconds)}
-      where session_id = ${sessionId}`.execute(this.db);
+      where session_id = ${report.sessionId} and ended_at = ${new Date(report.endedAt)}
+        and pr_number is not distinct from ${report.prNumber}`.execute(this.db);
   }
 
   /** Drops every project's reports older than {@link PROCESS_REPORT_KEEP_DAYS}. */

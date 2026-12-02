@@ -215,7 +215,9 @@ async function collectedCi(
   // A collection with gaps is no complete account of the runs until then; a run
   // still going has no result yet, and a failed run whose jobs are unread would
   // be filed under "other" for good.
-  const pending = prNumber !== null && (await store.qaMetrics.detailPending(projectId, prNumber));
+  const pending =
+    prNumber !== null &&
+    (await store.qaMetrics.detailPending(projectId, prNumber, new Date(endedAt)));
   const asOf = pending || state?.error?.startsWith('limited:') ? null : state?.collectedAt;
   if (!asOf) return null;
   const runs = prNumber === null ? [] : await store.qaMetrics.pullRequestRuns(projectId, prNumber);
@@ -234,6 +236,6 @@ export async function refreshProcessReportCi(
 ): Promise<void> {
   for (const report of await store.processReports.awaitingCi(projectId)) {
     const ci = await collectedCi(store, projectId, report.prNumber, report.endedAt);
-    if (ci) await store.processReports.updateCi(report.sessionId, ciNumbers(ci));
+    if (ci) await store.processReports.updateCi(report, ciNumbers(ci));
   }
 }

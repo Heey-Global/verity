@@ -83,7 +83,22 @@ describe('session process reports', () => {
       ['never', null],
       ['s', 7],
     ]);
-    await reports().updateCi('s', {
+    const [, waiting] = await reports().awaitingCi('p');
+    // CI computed for an end the report no longer has is not written.
+    await reports().updateCi(
+      { ...waiting!, endedAt: daysAgo(3) },
+      {
+        prOpenedAt: null,
+        ciAsOf: daysAgo(0.1),
+        ciRuns: 99,
+        ciFailures: 0,
+        failureKinds: { lint: 0, test: 0, build: 0, other: 0 },
+        reworkRounds: 0,
+        ciWaitSeconds: null,
+      },
+    );
+    expect((await reports().awaitingCi('p')).map((r) => r.sessionId)).toEqual(['never', 's']);
+    await reports().updateCi(waiting!, {
       prOpenedAt: daysAgo(1),
       ciAsOf: daysAgo(0.1),
       ciRuns: 6,
