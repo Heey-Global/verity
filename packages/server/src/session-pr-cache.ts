@@ -83,6 +83,20 @@ function foregroundInterval(entry: Entry): number {
  * unless CI is running there. */
 export const DORMANT_READ_MS = 30 * 60_000;
 
+/** How seldom the sweep reads a merged pull request whose merge commit's CI
+ * has finished green. It no longer changes on its own: new commits or a new pull
+ * request on the branch come from the session's activity, which forgets the
+ * observation and reads it again at once. Re-reading every such session every
+ * five minutes cost two GitHub requests each (the head lookup and the merge
+ * commit's workflow runs) and made merged sessions most of the overview's
+ * quota. A closed pull request can be reopened on the forge without any session
+ * activity, so it keeps the shorter cadence. A failure is not settled either: it
+ * is reported while other jobs may still run, and a re-run is the usual next
+ * step. Workflows that start only later on the merge commit, and a new pull
+ * request someone opens on the forge for the branch without any session
+ * activity, are seen up to this long late in the overview. */
+export const SETTLED_MERGED_READ_MS = 30 * 60_000;
+
 function interval(entry: Entry, background: boolean, dormant = false): number {
   const base = activeInterval(entry, background);
   const running = entry.status?.pipeline === 'running' || entry.status?.pipeline === 'pending';
@@ -94,7 +108,10 @@ function interval(entry: Entry, background: boolean, dormant = false): number {
 
 function activeInterval(entry: Entry, background: boolean): number {
   if (entry.failures > 0) return Math.min(300_000, 30_000 * 2 ** (entry.failures - 1));
-  if (entry.status !== null && entry.status.phase !== 'open') return 300_000;
+  if (entry.status !== null && entry.status.phase !== 'open')
+    return background && entry.status.phase === 'merged' && entry.status.pipeline === 'success'
+      ? SETTLED_MERGED_READ_MS
+      : 300_000;
   if (!background) return foregroundInterval(entry);
   if (entry.status === null) return Math.min(300_000, 30_000 * 2 ** (entry.quietReads - 1));
   if (entry.status.pipeline === 'running' || entry.status.pipeline === 'pending') return 30_000;

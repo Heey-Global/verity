@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SessionRecord } from '@verity/store';
 import type { PullRequestStatus } from './github.js';
-import { createSessionPrCache } from './session-pr-cache.js';
+import { SETTLED_MERGED_READ_MS, createSessionPrCache } from './session-pr-cache.js';
 
 const session: SessionRecord = {
   sessionId: 's1',
@@ -635,4 +635,72 @@ it('retries a failed read of a dormant session on the failure backoff', async ()
   now += 30_000;
   await cache.get(session, { background: true, dormant: true });
   expect(load).toHaveBeenCalledTimes(3);
+});
+
+// Merged sessions were most of the overview's GitHub quota: each was re-read
+// every five minutes for a head lookup and its merge commit's workflow runs,
+// though a green merged pull request no longer changes on its own.
+describe('a merged pull request with green CI', () => {
+  const green: PullRequestStatus = {
+    ...pr,
+    pipeline: 'success',
+    checks: { completed: 1, total: 1, successful: 1, failed: 0, pending: 0 },
+  };
+  const WINDOW_MS = 2 * 60 * 60_000;
+  const reads = async (status: PullRequestStatus, background: boolean) => {
+    let now = 0;
+    const load = vi.fn(async () => status);
+    const cache = createSessionPrCache({ load, now: () => now });
+    for (; now < WINDOW_MS; now += 30_000) await cache.get(session, { background });
+    return load.mock.calls.length;
+  };
+
+  it('is read by the sweep every half hour', async () => {
+    expect(await reads({ ...green, phase: 'merged' }, true)).toBe(
+      WINDOW_MS / SETTLED_MERGED_READ_MS,
+    );
+  });
+
+  // A closed pull request can be reopened on the forge with no session activity.
+  it('leaves a closed one at five minutes', async () => {
+    expect(await reads({ ...green, phase: 'closed' }, true)).toBe(24);
+  });
+
+  it('keeps the five-minute cadence while CI is unfinished or failed', async () => {
+    // A failure is reported fail-fast, and a re-run on the merge commit is common.
+    expect(await reads({ ...green, phase: 'merged', pipeline: 'failure' }, true)).toBe(24);
+    expect(await reads({ ...pr, phase: 'merged', pipeline: 'running' }, true)).toBe(24);
+    expect(await reads({ ...pr, phase: 'merged', pipeline: 'pending' }, true)).toBe(24);
+    // Just merged: both providers read the merge commit, which has no runs yet.
+    expect(
+      await reads(
+        {
+          ...green,
+          phase: 'merged',
+          pipeline: 'unknown',
+          checks: { completed: 0, total: 0, successful: 0, failed: 0, pending: 0 },
+        },
+        true,
+      ),
+    ).toBe(24);
+  });
+
+  it('keeps the five-minute cadence for a viewer', async () => {
+    expect(await reads({ ...green, phase: 'merged' }, false)).toBe(24);
+  });
+
+  // Further work on the branch reaches the overview through the session's
+  // activity, which forgets the observation; the long cadence must not hide it.
+  it('reads again at once after the session invalidates it', async () => {
+    let now = 0;
+    const load = vi.fn(async () => ({ ...green, phase: 'merged' as const }));
+    const cache = createSessionPrCache({ load, now: () => now });
+    await cache.get(session, { background: true });
+    now = 60_000;
+    await cache.get(session, { background: true });
+    expect(load).toHaveBeenCalledTimes(1);
+    cache.invalidate(session.worktree, true);
+    await cache.get(session, { background: true });
+    expect(load).toHaveBeenCalledTimes(2);
+  });
 });
