@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  OPEN_TASK_STATUSES,
   qaEvidenceTitle,
   type EventStore,
   type ProjectPermission,
@@ -10,6 +11,8 @@ import {
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { projectQAMetrics } from './qa-metrics-weeks.js';
+import { QA_TIME_LOST_WINDOW_MS, qaTimeLostTaskId } from './qa-time-lost.js';
+import { ownerId } from './tasks-routes.js';
 
 /** A source counts as fresh for this long after QA last read it (sweeps run every 2 min). */
 const FRESH_MS = 10 * 60_000;
@@ -269,7 +272,35 @@ export function registerProjectQARoutes(
     const { id } = params.parse(request.params);
     if (!(await allowed(request, id, 'read')))
       return reply.code(403).send({ error: 'Project access required' });
-    return projectQAMetrics(store, id);
+    const now = Date.now();
+    const answer = await projectQAMetrics(store, id, now);
+    const owner = ownerId(request);
+    return {
+      ...answer,
+      // The task id is fixed per user, rule and week, so "Create task" shows once.
+      // The evidence spans seven days, so last week's task still counts while open.
+      timeLost:
+        answer.timeLost &&
+        (await Promise.all(
+          answer.timeLost.map(async (found) => {
+            const taskId = qaTimeLostTaskId(owner, id, found.key, now);
+            const [current, previous] = await Promise.all([
+              store.tasks.get(taskId, owner),
+              store.tasks.get(
+                qaTimeLostTaskId(owner, id, found.key, now - QA_TIME_LOST_WINDOW_MS),
+                owner,
+              ),
+            ]);
+            return {
+              ...found,
+              taskId,
+              taskCreated:
+                current !== undefined ||
+                (previous !== undefined && OPEN_TASK_STATUSES.includes(previous.status)),
+            };
+          }),
+        )),
+    };
   });
   app.post('/projects/:id/qa/issues/:issueId/decision', async (request, reply) => {
     const { id, issueId } = z

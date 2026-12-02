@@ -23,7 +23,7 @@ import {
   QAStatusCard,
   qaIssueScreenTitle,
 } from './ProjectQAPage';
-import { QAMetricDetail, QAThisWeek } from './ProjectQAMetrics';
+import { QAMetricDetail, QAThisWeek, QATimeLostSection } from './ProjectQAMetrics';
 
 /**
  * Whether QA's daily collection runs in a mode (docs/ci-supervision.md:
@@ -67,6 +67,12 @@ export function ProjectQAView({
   // The server checks every answer; the app only hides what the viewer surely may not do.
   const canCode = detail?.viewer?.canCode ?? true;
   const canChat = detail?.viewer?.canExecute ?? canCode;
+  const watching =
+    state !== undefined &&
+    state.enabled &&
+    state.coding &&
+    state.mode !== null &&
+    QA_COLLECTS[state.mode];
   const openChat = () => {
     if (state?.sessionId) {
       onOpenSession(state.sessionId);
@@ -121,10 +127,21 @@ export function ProjectQAView({
             data={metrics.data}
             error={metrics.error}
             onRetry={() => void metrics.reload()}
-            watching={
-              state.enabled && state.coding && state.mode !== null && QA_COLLECTS[state.mode]
-            }
+            watching={watching}
             onOpenMetric={onOpenMetric}
+          />
+          <QATimeLostSection
+            data={metrics.data}
+            watching={watching}
+            onCreateTask={async (found) => {
+              await client.saveTask(found.taskId, {
+                projectId,
+                title: found.task.title,
+                detail: found.task.detail,
+              });
+              // Only the save can fail the button; the reload reports its own errors.
+              void metrics.reload();
+            }}
           />
           <QAHistory issues={state.issues} onOpenIssue={onOpenIssue} />
         </ScrollView>

@@ -55,6 +55,7 @@ const none = Array<null>(6).fill(null);
 const metrics: ProjectQAMetrics = {
   collectedAt: new Date().toISOString(),
   limited: false,
+  timeLost: null,
   metrics: {
     attemptsKnown: true,
     releaseWorkflows: [],
@@ -97,7 +98,7 @@ describe('This week on the QA page', () => {
 
   it('says when the numbers come while QA watches, and nothing once it does not', async () => {
     setSearchParams({ id: 'p' });
-    const empty = { collectedAt: null, limited: false, metrics: null };
+    const empty = { collectedAt: null, limited: false, metrics: null, timeLost: null };
     mockCreateVerityClient.mockReturnValue(client(empty));
     const { unmount } = render(<ProjectQAScreen />);
     expect(await screen.findByText(/after its first daily collection/u)).toBeTruthy();
@@ -186,5 +187,59 @@ describe('weekly numbers beside the project on a wide screen', () => {
     expect(mockPush).not.toHaveBeenCalled();
     fireEvent.press(screen.getByLabelText('Back to QA'));
     expect(await screen.findByText('This week · against last week')).toBeTruthy();
+  });
+});
+
+describe('where time is lost', () => {
+  const found = {
+    key: 'first-run-lint',
+    title: 'Lint fails on the first run',
+    evidence: '9 of 50 PR runs · 1h 10m of CI',
+    goal: 'Solved when fewer than 1 in 10 PR runs fail on lint.',
+    savedSeconds: 4200,
+    taskId: '0b3c1d2e-aaaa-5bbb-8ccc-0123456789ab',
+    task: { title: 'Fewer first-run lint failures in pull request CI', detail: 'Details' },
+    taskCreated: false,
+  };
+
+  it('offers each suggestion’s task once, under the suggestion’s own id', async () => {
+    setSearchParams({ id: 'p' });
+    const read = jest
+      .fn()
+      .mockResolvedValueOnce({ ...metrics, timeLost: [found] })
+      .mockResolvedValue({ ...metrics, timeLost: [{ ...found, taskCreated: true }] });
+    const saveTask = jest.fn().mockResolvedValue({});
+    mockCreateVerityClient.mockReturnValue({
+      getProject: jest.fn().mockRejectedValue(new Error('offline')),
+      saveTask,
+      projectQA: { state: jest.fn().mockResolvedValue(state()), metrics: read },
+    } as unknown as VerityClient);
+    render(<ProjectQAScreen />);
+    expect(await screen.findByText('Where time is lost · last 7 days')).toBeTruthy();
+    expect(screen.getByText('9 of 50 PR runs · 1h 10m of CI')).toBeTruthy();
+    expect(
+      screen.getByText(
+        'Solved when fewer than 1 in 10 PR runs fail on lint. Worth about 1h 10m a week.',
+      ),
+    ).toBeTruthy();
+    fireEvent.press(screen.getByRole('button', { name: 'Create task' }));
+    expect(await screen.findByLabelText('Task created, ready')).toBeTruthy();
+    expect(saveTask).toHaveBeenCalledWith(found.taskId, {
+      projectId: 'p',
+      title: found.task.title,
+      detail: 'Details',
+    });
+    expect(screen.queryByRole('button', { name: 'Create task' })).toBeNull();
+  });
+
+  it('says when nothing stands out, and when suggestions come', async () => {
+    setSearchParams({ id: 'p' });
+    mockCreateVerityClient.mockReturnValue(client({ ...metrics, timeLost: [] }));
+    const { unmount } = render(<ProjectQAScreen />);
+    expect(await screen.findByText('Nothing stands out in the last 7 days.')).toBeTruthy();
+    unmount();
+    mockCreateVerityClient.mockReturnValue(client(metrics));
+    render(<ProjectQAScreen />);
+    expect(await screen.findByText(/once pull request runs have finished/u)).toBeTruthy();
   });
 });

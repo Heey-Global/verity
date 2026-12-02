@@ -136,6 +136,22 @@ const qaMetricSchema = z.object({
 });
 export type QAMetric = z.infer<typeof qaMetricSchema>;
 
+const qaTimeLostSchema = z.object({
+  key: z.string(),
+  title: z.string(),
+  evidence: z.string(),
+  /** When the suggestion counts as solved. */
+  goal: z.string(),
+  /** Estimated time it cost over the last seven days. */
+  savedSeconds: z.number(),
+  /** Fixed per rule and week: saving the task under it twice is one task. */
+  taskId: z.string(),
+  task: z.object({ title: z.string(), detail: z.string() }),
+  /** The viewer already created this week's task for it. */
+  taskCreated: z.boolean(),
+});
+export type QATimeLost = z.infer<typeof qaTimeLostSchema>;
+
 /** QA's four weekly numbers (docs/ci-supervision.md § Weekly development metrics). */
 const projectQAMetricsSchema = z.object({
   collectedAt: z.string().nullable(),
@@ -166,6 +182,11 @@ const projectQAMetricsSchema = z.object({
       mergeToRelease: qaMetricSchema,
     })
     .nullable(),
+  /** Where time was lost over the last seven days; null with nothing to judge yet. */
+  timeLost: z
+    .array(qaTimeLostSchema)
+    .nullish()
+    .transform((value) => value ?? null),
 });
 export type ProjectQAMetrics = z.infer<typeof projectQAMetricsSchema>;
 export type QAMetrics = NonNullable<ProjectQAMetrics['metrics']>;

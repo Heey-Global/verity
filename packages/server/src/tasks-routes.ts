@@ -27,7 +27,8 @@ import { conditionalJsonRoute } from './conditional-json.js';
  *  deployments without the auth gate have one implicit user. */
 const legacyAdministratorId = '00000000-0000-4000-8000-000000000001';
 
-function ownerId(request: { localUserId: string | null }): string {
+/** Whose tasks a request reads and writes; the legacy administrator without a user. */
+export function ownerId(request: { localUserId: string | null }): string {
   return request.localUserId ?? legacyAdministratorId;
 }
 
