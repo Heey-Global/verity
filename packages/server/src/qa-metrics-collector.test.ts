@@ -176,6 +176,24 @@ describe('QA metrics collector', () => {
     });
   });
 
+  it('keeps a listing gap visible when detail reads fail and recover', async () => {
+    const runs = [listed({ conclusion: 'failure', firstConclusion: 'failure' })];
+    const source = fakeSource(() => runs);
+    source.runs.mockResolvedValue({ runs, complete: false });
+    source.details.mockRejectedValueOnce(new ForgeObservationError('rate-limit', 'jobs'));
+    const run = collector((id) => (id === 'a' ? source : undefined));
+    await run.tick();
+    expect((await ctx.store.qaMetrics.state('a'))?.error).toBe('limited:runs');
+    clock += 3_600_000;
+    await run.tick();
+    expect(source.runs).toHaveBeenCalledOnce();
+    expect(await ctx.store.qaMetrics.state('a')).toMatchObject({
+      error: 'limited:runs',
+      collectedAt: iso(-3_600_000),
+    });
+    expect(await ctx.store.qaMetrics.undetailed('a', 10)).toEqual([]);
+  });
+
   it('passes over a run it cannot read in detail, but stops at quota limits', async () => {
     const runs = ['bad', 'next'].map((runId) =>
       listed({ runId, conclusion: 'failure', firstConclusion: 'failure' }),

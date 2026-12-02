@@ -42,6 +42,10 @@ export function createQAMetricsCollector(deps: {
   let running = false;
   let stopped = false;
 
+  /** The listing's `limited:` marker, which detail reads must not replace. */
+  const listingGap = (state: QAMetricsState | undefined) =>
+    state?.error?.startsWith('limited:') ? state.error : null;
+
   /** `list` reads everything new; `details` only continues the detail reads left over. */
   const due = (state: QAMetricsState | undefined): 'list' | 'details' | false => {
     if (!state) return 'list';
@@ -89,7 +93,8 @@ export function createQAMetricsCollector(deps: {
     }
     if (mode === 'details') {
       await readDetails(project.id, source);
-      await metrics.attempted(project.id, { at, error: state?.error ?? null, complete: false });
+      // A listing gap stays visible until the next listing; a past failure is over.
+      await metrics.attempted(project.id, { at, error: listingGap(state), complete: false });
       return;
     }
     const floor = started - QA_METRICS_BACKFILL_MS;
@@ -153,6 +158,8 @@ export function createQAMetricsCollector(deps: {
     if (running || stopped) return;
     running = true;
     try {
+      // Retention holds for every project, including those QA no longer watches.
+      await deps.store.qaMetrics.prune();
       if (!(await deps.enabled())) return;
       const started = now();
       for (const mandate of await deps.store.repairs.mandates()) {
@@ -176,10 +183,15 @@ export function createQAMetricsCollector(deps: {
         } catch (error) {
           const failure = observationFailure(error, 'qa-metrics');
           deps.log.warn({ projectId: project.id, failure }, 'QA metrics collection failed');
+          // Detail reads that fail after a stored listing keep the listing's gap marker.
+          const current = await deps.store.qaMetrics.state(project.id).catch(() => undefined);
+          const listedNow = current?.collectedAt === new Date(started).toISOString();
           await deps.store.qaMetrics
             .attempted(project.id, {
               at: new Date(started).toISOString(),
-              error: `${failure.category}:${failure.step}`,
+              error:
+                ((mode === 'details' || listedNow) && listingGap(current)) ||
+                `${failure.category}:${failure.step}`,
               complete: false,
             })
             .catch(() => undefined);

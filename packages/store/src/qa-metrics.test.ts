@@ -156,6 +156,7 @@ describe('QA metrics store', () => {
       runsSince: at(1),
       mergesSince: at(1),
     });
+    await metrics().prune();
     const read = await metrics().read('p', new Date(0));
     expect(read.runs.map((r) => r.runId)).toEqual(['new']);
     expect(read.merges.map((m) => m.number)).toEqual([2]);

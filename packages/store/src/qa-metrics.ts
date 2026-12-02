@@ -127,8 +127,8 @@ export class QAMetricsStore {
   /**
    * Stores one collection's observations and moves the project's cursors.
    * A run seen again keeps its first attempt's result; a run whose attempt,
-   * status or result changed is read in detail again. Everything older than
-   * {@link QA_METRICS_KEEP_DAYS} is pruned in the same transaction.
+   * status or result changed is read in detail again. Old observations
+   * are dropped by {@link prune}.
    */
   async record(
     projectId: string,
@@ -232,13 +232,17 @@ export class QAMetricsStore {
         values (${projectId}, ${observed.defaultBranch}, ${observed.attemptsKnown}, ${new Date(observed.runsSince)}, ${new Date(observed.mergesSince)})
         on conflict (project_id) do update set default_branch = excluded.default_branch, attempts_known = excluded.attempts_known,
           runs_since = excluded.runs_since, merges_since = excluded.merges_since`.execute(trx);
-      await sql`delete from qa_ci_runs where project_id = ${projectId} and created_at < now() - make_interval(days => ${QA_METRICS_KEEP_DAYS})`.execute(
-        trx,
-      );
-      await sql`delete from qa_merges where project_id = ${projectId} and merged_at < now() - make_interval(days => ${QA_METRICS_KEEP_DAYS})`.execute(
-        trx,
-      );
     });
+  }
+
+  /** Drops every project's observations older than {@link QA_METRICS_KEEP_DAYS}. */
+  async prune(): Promise<void> {
+    await sql`delete from qa_ci_runs where created_at < now() - make_interval(days => ${QA_METRICS_KEEP_DAYS})`.execute(
+      this.db,
+    );
+    await sql`delete from qa_merges where merged_at < now() - make_interval(days => ${QA_METRICS_KEEP_DAYS})`.execute(
+      this.db,
+    );
   }
 
   /** Finished runs whose first result or failed jobs still have to be read, oldest first. */

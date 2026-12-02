@@ -27,7 +27,7 @@ function apiRun(id: number, overrides: Record<string, unknown> = {}) {
 function github(answer: (path: string) => unknown) {
   const calls: string[] = [];
   const fetcher = vi.fn((url: string | URL) => {
-    const path = String(url).replace('https://api.github.com/repos/team/app/', '');
+    const path = String(url).replace(/^https:\/\/api\.github\.com\/repos\/team\/app\/?/u, '');
     calls.push(decodeURIComponent(path));
     const body = answer(decodeURIComponent(path));
     return Promise.resolve(
@@ -59,6 +59,8 @@ describe('GitHub QA metrics source', () => {
     // Two days are too many runs for one search: each half is read on its own.
     expect(calls).toHaveLength(3);
     expect(runs).toHaveLength(2);
+    // GitHub's search compares whole seconds.
+    expect(calls.every((call) => /created=[^&]*\d{2}Z\.\.[^&]*:\d{2}Z$/u.test(call))).toBe(true);
     expect(runs[0]).toMatchObject({
       workflowId: '10',
       pullRequests: [4],

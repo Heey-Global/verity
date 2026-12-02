@@ -34,6 +34,8 @@ const pullSchema = z.object({
 /** Pages GitHub's run search returns at most for one `created` window. */
 const SEARCH_LIMIT = 1000;
 const DAY = 86_400_000;
+/** A search date to the second, as GitHub's `created` qualifier takes it. */
+const seconds = (time: number) => new Date(time).toISOString().replace(/\.\d{3}Z$/u, 'Z');
 
 function toListedRun(run: z.infer<typeof runSchema>): QAMetricsListedRun {
   const completed = run.status === 'completed';
@@ -66,12 +68,12 @@ export function createGitHubQAMetricsSource(
   fetcher: typeof fetch = fetch,
 ) {
   return (ref: ForgeRepoRef, now: () => number = Date.now): QAMetricsSource => {
-    const base = `https://api.github.com/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}/`;
+    const repository = `https://api.github.com/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}`;
     let token: Promise<string | undefined> | undefined;
     const read = async (path: string, optional = false): Promise<unknown> => {
       const credential = await (token ??= mint(ref));
       if (!credential) throw new ForgeObservationError('credentials', 'token');
-      const response = await fetcher(base + path, {
+      const response = await fetcher(path ? `${repository}/${path}` : repository, {
         headers: {
           Authorization: `Bearer ${credential}`,
           Accept: 'application/vnd.github+json',
@@ -108,7 +110,7 @@ export function createGitHubQAMetricsSource(
         .parse(
           await read(
             `actions/runs?per_page=100&page=${page}&created=${encodeURIComponent(
-              `${new Date(from).toISOString()}..${new Date(to).toISOString()}`,
+              `${seconds(from)}..${seconds(to)}`,
             )}`,
           ),
         );
@@ -119,8 +121,9 @@ export function createGitHubQAMetricsSource(
       // An hour with more runs than one search returns stays incomplete.
       if (first.total_count > SEARCH_LIMIT && to - from <= 3_600_000) complete = false;
       if (first.total_count > SEARCH_LIMIT && to - from > 3_600_000) {
-        const middle = from + Math.floor((to - from) / 2);
-        return [...(await window(from, middle)), ...(await window(middle + 1, to))];
+        // GitHub's search compares whole seconds: split on a second boundary.
+        const middle = from + Math.floor((to - from) / 2000) * 1000;
+        return [...(await window(from, middle)), ...(await window(middle + 1000, to))];
       }
       const runs = [...first.workflow_runs];
       for (
@@ -144,8 +147,8 @@ export function createGitHubQAMetricsSource(
         complete = true;
         const runs = new Map<string, QAMetricsListedRun>();
         const end = now();
-        for (let from = Date.parse(since); from <= end; from += 7 * DAY)
-          for (const run of await window(from, Math.min(end, from + 7 * DAY - 1)))
+        for (let from = Math.floor(Date.parse(since) / 1000) * 1000; from <= end; from += 7 * DAY)
+          for (const run of await window(from, Math.min(end, from + 7 * DAY - 1000)))
             runs.set(run.runId, run);
         return { runs: [...runs.values()], complete };
       },
