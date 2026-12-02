@@ -847,6 +847,7 @@ export type {
   QAMetric,
   QAMetrics,
   QAMode,
+  QATimeLost,
   QASettings,
 } from './project-qa-api.js';
 export {

@@ -105,7 +105,13 @@ it('reads the weekly numbers, null before the first collection', async () => {
     json({ collectedAt: null, limited: false, metrics: null }),
   );
   const client = new VerityClient({ baseUrl: 'http://host', fetch });
-  expect((await client.projectQA.metrics('a b')).metrics).toBeNull();
+  // A server from before "Where time is lost" sends no field: nothing to judge.
+  expect(await client.projectQA.metrics('a b')).toEqual({
+    collectedAt: null,
+    limited: false,
+    metrics: null,
+    timeLost: null,
+  });
   expect(calls.map((call) => [call.init?.method, call.url])).toEqual([
     ['GET', 'http://host/projects/a%20b/qa/metrics'],
   ]);
