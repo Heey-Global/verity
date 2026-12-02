@@ -59,7 +59,7 @@ describe('Forgejo QA metrics source', () => {
     const { source } = forgejo(() => ({
       workflow_runs: [
         apiRun(1, '2026-12-01T10:00:00Z', {
-          event: 'pull_request',
+          event: 'pull_request_sync',
           prettyref: 'refs/pull/12/head',
           status: 'failure',
           event_payload: JSON.stringify({ number: 12, pull_request: { head: { ref: 'fix' } } }),
@@ -73,6 +73,7 @@ describe('Forgejo QA metrics source', () => {
     }));
     const [failed, waiting] = (await source.runs('2026-12-01T00:00:00Z')).runs;
     expect(failed).toMatchObject({
+      event: 'pull_request',
       pullRequests: [12],
       branch: 'fix',
       status: 'completed',

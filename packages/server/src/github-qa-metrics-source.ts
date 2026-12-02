@@ -69,9 +69,9 @@ export function createGitHubQAMetricsSource(
 ) {
   return (ref: ForgeRepoRef, now: () => number = Date.now): QAMetricsSource => {
     const repository = `https://api.github.com/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}`;
-    let token: Promise<string | undefined> | undefined;
     const read = async (path: string, optional = false): Promise<unknown> => {
-      const credential = await (token ??= mint(ref));
+      // The cached mint renews a token that expires during a long collection.
+      const credential = await mint(ref);
       if (!credential) throw new ForgeObservationError('credentials', 'token');
       const response = await fetcher(path ? `${repository}/${path}` : repository, {
         headers: {

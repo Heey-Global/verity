@@ -284,7 +284,9 @@ and [workflow jobs](https://docs.github.com/en/rest/actions/workflow-jobs).
 
 QA keeps four weekly numbers for each coding project whose QA watches (not off
 or paused): CI duration, green on first try, release duration and merge to
-release. A collection without a model runs once a day per project. It stores raw
+release. The server collects and computes them; the QA page that shows them
+follows in a later change. A collection without a model runs once a day per
+project. It stores raw
 observations, never finished numbers: workflow runs, merged pull requests and
 the repository's workflows. Weeks and comparisons are computed when they are
 read, so a change to how a number is counted needs no backfill. Observations
@@ -319,7 +321,10 @@ GitHub and Forgejo projects are both collected through one source interface:
 - **Forgejo** keeps no attempt history; a run that is run again replaces the
   run. Its first result is the result QA first saw it finish with, which on a
   daily collection is usually the final one; `attemptsKnown` is false for such
-  projects. Where Forgejo does not list a run's jobs, failed jobs stay unknown.
+  projects. A rerun cannot be told apart either, so CI duration uses the times
+  of a revision's latest runs. Runs Forgejo records as `pull_request_sync` count
+  as pull request runs. Where Forgejo does not list a run's jobs, failed jobs
+  stay unknown.
 
 The numbers, counted in the week a value finished (Monday to Sunday, UTC):
 

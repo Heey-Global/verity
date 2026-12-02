@@ -61,11 +61,13 @@ function toListedRun(run: z.infer<typeof runSchema>): QAMetricsListedRun | undef
   const createdAt = when(run.created);
   if (!createdAt) return undefined;
   const completed = FINISHED.includes(run.status);
-  const pull = PULL_REQUEST_EVENTS.includes(run.event) ? pullRequestOf(run.event_payload) : {};
+  // Forgejo records a push to a pull request's branch as `pull_request_sync`.
+  const event = run.event === 'pull_request_sync' ? 'pull_request' : run.event;
+  const pull = PULL_REQUEST_EVENTS.includes(event) ? pullRequestOf(run.event_payload) : {};
   return {
     runId: String(run.id),
     workflowId: run.workflow_id,
-    event: run.event,
+    event,
     branch: pull.branch ?? run.prettyref ?? null,
     sha: run.commit_sha,
     pullRequests: pull.number ? [pull.number] : [],
@@ -203,8 +205,10 @@ export function createForgejoQAMetricsSource(
           if (absent(error)) continue;
           throw error;
         }
-        for (const entry of entries.slice(0, 50)) {
-          if (entry.type !== 'file' || !/^[\w.-]+\.ya?ml$/u.test(entry.name)) continue;
+        const files = entries.filter(
+          (entry) => entry.type === 'file' && /^[\w.-]+\.ya?ml$/u.test(entry.name),
+        );
+        for (const entry of files.slice(0, 50)) {
           // A file deleted since the directory was listed is not a release workflow.
           let content: unknown = null;
           try {
