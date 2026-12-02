@@ -99,3 +99,14 @@ it('opens QA chat, reads and sets the system switch, releases the brake and skip
   ]);
   expect(JSON.parse(calls[3]!.init?.body as string)).toEqual({ enabled: false });
 });
+
+it('reads the weekly numbers, null before the first collection', async () => {
+  const { fetch, calls } = fakeFetchSequence(
+    json({ collectedAt: null, limited: false, metrics: null }),
+  );
+  const client = new VerityClient({ baseUrl: 'http://host', fetch });
+  expect((await client.projectQA.metrics('a b')).metrics).toBeNull();
+  expect(calls.map((call) => [call.init?.method, call.url])).toEqual([
+    ['GET', 'http://host/projects/a%20b/qa/metrics'],
+  ]);
+});

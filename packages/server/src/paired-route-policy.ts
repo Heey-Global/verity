@@ -657,6 +657,10 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
     { kind: 'project', parameter: 'id', permission: 'read' },
   ],
   [
+    routeScopeKey('GET', '/projects/:id/qa/metrics'),
+    { kind: 'project', parameter: 'id', permission: 'read' },
+  ],
+  [
     routeScopeKey('POST', '/projects/:id/qa/chat'),
     { kind: 'project', parameter: 'id', permission: 'execute' },
   ],

@@ -289,9 +289,10 @@ and [workflow jobs](https://docs.github.com/en/rest/actions/workflow-jobs).
 
 QA keeps four weekly numbers for each coding project whose QA watches (not off
 or paused): CI duration, green on first try, release duration and merge to
-release. The server collects and computes them; the QA page that shows them
-follows in a later change. A collection without a model runs once a day per
-project. It stores raw
+release. The server collects and computes them; `GET /projects/:id/qa/metrics`
+returns them to anyone who may read the project, with `metrics` empty before the
+first collection and `limited` set while the latest collection had gaps. A collection
+without a model runs once a day per project. It stores raw
 observations, never finished numbers: workflow runs, merged pull requests and
 the repository's workflows. Weeks and comparisons are computed when they are
 read, so a change to how a number is counted needs no backfill. Observations
@@ -352,6 +353,16 @@ The numbers, counted in the week a value finished (Monday to Sunday, UTC):
 Each week carries its count. The comparison with the week before reads "first
 week" while no earlier week has data, and "too few" while either week has fewer
 than three observations.
+
+The QA page shows them under "This week" as four tiles, each with its basis,
+its change against last week and a line over the eight weeks. A change reads
+as better when a duration got shorter or the first-try share rose; "First
+week", "Too few runs" (or revisions, or merges) and "No change" carry no verdict. A number with nothing to
+measure shows "–" and says why. Each tile opens the number's own page: the
+eight weeks as a chart, the first-try share per workflow, the release workflows
+found, and how the number is counted. Before the first collection the section
+says when the numbers come, and only while QA watches. While QA is paused or
+off, the section names the day of the last collection.
 
 Release workflows are detected without a setting (decision 6da661f4). QA reads
 each workflow file and counts those a tag push or a `release` event starts.

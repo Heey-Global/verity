@@ -130,6 +130,46 @@ const qaSettingsSchema = z.object({
 });
 export type QASettings = z.infer<typeof qaSettingsSchema>;
 
+const qaMetricSchema = z.object({
+  weeks: z.array(z.object({ start: z.string(), value: z.number().nullable(), count: z.number() })),
+  comparison: z.enum(['ok', 'first-week', 'too-few', 'unavailable']),
+});
+export type QAMetric = z.infer<typeof qaMetricSchema>;
+
+/** QA's four weekly numbers (docs/ci-supervision.md § Weekly development metrics). */
+const projectQAMetricsSchema = z.object({
+  collectedAt: z.string().nullable(),
+  /** The latest collection could not list every run or merge. */
+  limited: z.boolean(),
+  metrics: z
+    .object({
+      attemptsKnown: z.boolean(),
+      releaseWorkflows: z.array(
+        z.object({
+          workflowId: z.string(),
+          name: z.string(),
+          detectedBy: z.enum(['trigger', 'name']),
+        }),
+      ),
+      ciDuration: qaMetricSchema,
+      greenFirstTry: qaMetricSchema.extend({
+        byWorkflow: z.array(
+          z.object({
+            workflowId: z.string(),
+            name: z.string(),
+            success: z.number(),
+            eligible: z.number(),
+          }),
+        ),
+      }),
+      releaseDuration: qaMetricSchema,
+      mergeToRelease: qaMetricSchema,
+    })
+    .nullable(),
+});
+export type ProjectQAMetrics = z.infer<typeof projectQAMetricsSchema>;
+export type QAMetrics = NonNullable<ProjectQAMetrics['metrics']>;
+
 type Request = (path: string, init: TransportRequestInit) => Promise<Response>;
 const json = (body: unknown): TransportRequestInit => ({
   method: 'PUT',
@@ -144,6 +184,11 @@ export function projectQAClient(request: Request) {
     state: async (projectId: string): Promise<ProjectQAState> => {
       const res = await request(`${project(projectId)}/qa`, { method: 'GET' });
       return projectQAStateSchema.parse(await res.json());
+    },
+    /** The four weekly numbers; `metrics` is null before QA's first collection. */
+    metrics: async (projectId: string): Promise<ProjectQAMetrics> => {
+      const res = await request(`${project(projectId)}/qa/metrics`, { method: 'GET' });
+      return projectQAMetricsSchema.parse(await res.json());
     },
     /** The user's answer to an issue where QA stopped. */
     decide: async (

@@ -370,6 +370,26 @@ title; a log list keeps them dense and scannable.
 - In a list it sits in the row's `answers` slot, under title and subtitle; keep the
   phase names to one short word each so four fit beside each other on a phone.
 
+### 5.5e Metric tile and week line
+
+- One measured number of a week (`MetricTile`), such as QA's CI duration: its name in
+  `Label`, the value in `Display`, what it stands on in `Footnote` (`Median of 48 PR
+  revisions`), the change against last week as a `StatusDot` and the recent weeks as a
+  `WeekLine`. Tiles sit side by side in `MetricTiles` and wrap at 150 points each, so a
+  phone shows two to a row. A tile that opens the number's own page is one button announcing name,
+  value, basis and change; pressed, it takes the 6 % neutral tint.
+- The change is `ready` when it is an improvement, `needsSetup` when it is not, and
+  `unknown` when it carries no verdict (`First week`, `Too few runs`, `No change`). A
+  number with nothing to measure shows `–` and says why in its basis, never a zero.
+- A `WeekLine` draws weekly values oldest first as an `action` line over a faint
+  `action` wash, scaled between its lowest and highest week; the current week is a
+  `text` dot at its end. A week without data breaks the line; a week alone between such
+  gaps is an `action` dot. On a number's own page it
+  is the full chart: `border` guide lines with their values in `Footnote`, a dot per
+  week, and the first and last week named below.
+- `ShareBar` shows a share of a whole as one thin `textMuted` fill on a `neutral` tint of
+  `text`, in a row's `answers` slot.
+
 ### 5.6 Sheet
 
 - One bottom-sheet component for every overlay that slides up.

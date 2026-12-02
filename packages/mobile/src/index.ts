@@ -837,12 +837,15 @@ export type {
 
 export { qaAssignmentView } from './ui/qaAssignment.js';
 export type {
+  ProjectQAMetrics,
   ProjectQASummary,
   ProjectQAState,
   QAActivity,
   QAIssue,
   QAIssueDecision,
   QAIssueReason,
+  QAMetric,
+  QAMetrics,
   QAMode,
   QASettings,
 } from './project-qa-api.js';
@@ -867,6 +870,16 @@ export {
   type QAHistoryView,
   type QAInProgressView,
 } from './ui/qaCases.js';
+export {
+  QA_METRIC_KEYS,
+  qaMetricDetail,
+  qaMetricLabel,
+  qaMetricSeconds,
+  qaMetricTiles,
+  type QAMetricDetailView,
+  type QAMetricKey,
+  type QAMetricTileView,
+} from './ui/qaMetrics.js';
 export {
   mockupBarView,
   mockupProgress,
