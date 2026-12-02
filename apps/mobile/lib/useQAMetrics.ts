@@ -27,7 +27,12 @@ export function useQAMetrics(
       setError(undefined);
     } catch (caught) {
       if (request !== latest.current) return;
-      setError(caught instanceof Error ? caught.message : 'Could not load the weekly numbers');
+      // An answer this app cannot read says so in words, not as a list of schema issues.
+      setError(
+        caught instanceof Error && caught.name !== 'ZodError'
+          ? caught.message
+          : 'Could not read the weekly numbers. Update the app or try again later.',
+      );
     }
   }, [client, projectId]);
   useEffect(() => {
