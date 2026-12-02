@@ -207,14 +207,15 @@ export function registerPreviewShareRoutes(
       return { error: 'public previews are not configured' };
     }
     const { shareId } = shareParams.parse(request.params);
-    const share = await deps.eventStore.getPublicPreviewShare(shareId);
-    if (share === undefined) {
-      reply.code(404);
-      return { error: 'public preview share not found' };
-    }
-    if (!(await mayStopPreviewShare(deps.eventStore, request, share.projectId))) {
-      reply.code(403);
-      return { error: 'forbidden' };
+    let known = true;
+    const allowed = await mayStopPreviewShare(deps.eventStore, request, async () => {
+      const share = await deps.eventStore.getPublicPreviewShare(shareId);
+      known = share !== undefined;
+      return share?.projectId;
+    });
+    if (!allowed) {
+      reply.code(known ? 403 : 404);
+      return { error: known ? 'forbidden' : 'public preview share not found' };
     }
     if (!(await deps.manager.stop(shareId))) {
       reply.code(404);

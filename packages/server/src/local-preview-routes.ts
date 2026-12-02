@@ -74,7 +74,7 @@ export function registerLocalPreviewRoutes(
     // Only a visible share names its project; one still starting is an
     // administrator's to stop, as every share was before members could.
     const share = deps.manager.find(shareId);
-    if (!(await mayStopPreviewShare(deps.eventStore, request, share?.projectId)))
+    if (!(await mayStopPreviewShare(deps.eventStore, request, () => share?.projectId)))
       return share === undefined
         ? reply.code(404).send({ error: 'local preview not found' })
         : reply.code(403).send({ error: 'forbidden' });
