@@ -1,7 +1,8 @@
-import { chmodSync, constants, linkSync, lstatSync, realpathSync, unlinkSync } from 'node:fs';
+import { chmodSync, constants, linkSync, realpathSync } from 'node:fs';
 import { mkdtemp, open, realpath, rm, statfs, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { GOOGLE_DRIVE_TRANSFER_MAX_BYTES } from './google-drive-request.js';
+import { reapStaleStaging, WORKSPACE_DOWNLOAD_STAGING_PREFIX } from './network-share-download.js';
 import { hiddenSessionFileNames, openKnowledgeFileSlot } from './session-files.js';
 
 // Match the reserve used by network-share downloads on the shared data volume.
@@ -99,13 +100,13 @@ export async function saveDriveWorkspaceFile(
     if (bavail * bsize < DOWNLOAD_FREE_SPACE_RESERVE + reservedDownloadBytes)
       throw new Error('The server is low on disk space for downloads');
     signal.throwIfAborted();
-    const staging = await mkdtemp(join(slot.stagingParent, '.verity-drive-'));
+    void reapStaleStaging(slot.stagingParent).catch(() => undefined);
+    const staging = await mkdtemp(join(slot.stagingParent, WORKSPACE_DOWNLOAD_STAGING_PREFIX));
     const temporary = join(staging, 'download');
     const target = join(slot.directoryPath, slot.name);
     try {
       // The file is unreadable until its directory entry is verified in the workspace.
       await writeFile(temporary, bytes, { flag: 'wx', mode: 0o000 });
-      const staged = lstatSync(temporary);
       await authorizePublication();
       slot.verify();
       signal.throwIfAborted();
@@ -122,14 +123,10 @@ export async function saveDriveWorkspaceFile(
           });
         throw error;
       }
-      try {
-        slot.verify();
-        chmodSync(temporary, 0o644);
-      } catch (error) {
-        const published = lstatSync(target, { throwIfNoEntry: false });
-        if (published?.dev === staged.dev && published.ino === staged.ino) unlinkSync(target);
-        throw error;
-      }
+      // If the directory moved, keep the linked inode unreadable. Unlinking the
+      // destination pathname here could delete a concurrent writer's replacement.
+      slot.verify();
+      chmodSync(temporary, 0o644);
       return slot.rel;
     } finally {
       // Cleanup must not change the result of an already published download.
