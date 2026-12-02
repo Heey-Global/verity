@@ -10,11 +10,12 @@ import {
 } from './session-process-report.js';
 
 const t = (minute: number) => new Date(Date.UTC(2026, 11, 1, 10, minute)).toISOString();
-const event = (type: SessionTurnEvent['type'], minute: number, steered = false) => ({
-  type,
-  at: t(minute),
-  steered,
-});
+const event = (
+  type: SessionTurnEvent['type'],
+  minute: number,
+  steered = false,
+  kind: string | null = type === 'error' ? 'run_failed' : null,
+) => ({ type, at: t(minute), steered, kind });
 
 let ids = 0;
 function run(overrides: Partial<QAMetricsRun>): QAMetricsRun {
@@ -67,6 +68,20 @@ describe('process report numbers', () => {
       turns: 2,
       idleSeconds: (30 + 55) * 60,
     });
+    // An adapter error mid-turn does not end it; the turn ends at its result.
+    expect(
+      compute(
+        [
+          event('prompt', 1),
+          event('error', 5, false, 'parse_error'),
+          event('result', 10),
+          event('prompt', 40),
+          event('interrupted', 45),
+        ],
+        [],
+        { outcome: 'deleted' },
+      ),
+    ).toMatchObject({ turns: 2, idleSeconds: 30 * 60 });
     // A turn cancelled without a result ends where the next one starts.
     expect(
       compute([event('prompt', 1), event('prompt', 20), event('result', 30)], []),

@@ -6,6 +6,7 @@ import {
   type SessionProcessReport,
   type SessionTurnEvent,
 } from '@verity/store';
+import { TERMINAL_ERROR_KINDS } from '@verity/session';
 import { FAILED_CONCLUSIONS } from './qa-metrics-source.js';
 
 /** How a session ended, as far as its process report is concerned. */
@@ -28,7 +29,7 @@ export function failureKind(job: string): ProcessFailureKind {
 
 /**
  * A session's numbers at its end (decision 9af64707). Only times and counts:
- * turns from the event log's prompt and result boundaries, CI from the pull
+ * turns from the event log's prompt and turn-ending boundaries, CI from the pull
  * request's stored runs. Nothing from the conversation is read or kept.
  */
 export function computeProcessReport(input: {
@@ -53,7 +54,13 @@ export function computeProcessReport(input: {
       // A turn cancelled or lost in a crash leaves no result: the next prompt ends it.
       if (open && open.end === null) open.end = at;
       turns.push({ start: at, end: null });
-    } else if (open && open.end === null) open.end = at;
+    } else if (
+      open &&
+      open.end === null &&
+      // Adapters also report errors mid-turn; only a turn-ending kind settles it.
+      (event.type !== 'error' || TERMINAL_ERROR_KINDS.has(event.kind ?? ''))
+    )
+      open.end = at;
   }
   let idle = 0;
   for (let i = 1; i < turns.length; i++) {

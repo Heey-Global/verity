@@ -236,9 +236,9 @@ describe('QA metrics collector', () => {
     expect(log.warn).toHaveBeenCalledOnce();
   });
 
-  it('completes the CI of session reports written before the runs were collected', async () => {
-    await ctx.store.processReports.write({
-      sessionId: 'merged-early',
+  const earlyReport = (sessionId: string) =>
+    ctx.store.processReports.write({
+      sessionId,
       projectId: 'a',
       outcome: 'merged',
       prNumber: 1,
@@ -254,9 +254,11 @@ describe('QA metrics collector', () => {
       reworkRounds: 0,
       ciWaitSeconds: null,
     });
+
+  it('completes report CI only from a listing without gaps', async () => {
+    await earlyReport('merged-early');
     const prRun = listed({ pullRequests: [1] });
     const source = fakeSource(() => [prRun]);
-    // A listing with gaps leaves the report waiting rather than final.
     source.runs.mockResolvedValueOnce({ runs: [prRun], complete: false });
     const run = collector((id) => (id === 'a' ? source : undefined));
     await run.tick();
@@ -269,6 +271,19 @@ describe('QA metrics collector', () => {
     expect((await ctx.store.processReports.list('a', new Date(0)))[0]).toMatchObject({
       ciAsOf: iso(),
       ciRuns: 1,
+    });
+  });
+
+  it('completes report CI after the failed runs’ jobs are read', async () => {
+    await earlyReport('merged-early');
+    const source = fakeSource(() => [
+      listed({ pullRequests: [1], conclusion: 'failure', firstConclusion: 'failure' }),
+    ]);
+    await collector((id) => (id === 'a' ? source : undefined)).tick();
+    // Read before the jobs, the failure would be filed under "other" for good.
+    expect((await ctx.store.processReports.list('a', new Date(0)))[0]).toMatchObject({
+      ciRuns: 1,
+      failureKinds: { lint: 1, test: 0, build: 0, other: 0 },
     });
   });
 

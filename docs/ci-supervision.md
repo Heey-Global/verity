@@ -383,8 +383,9 @@ A report holds:
 - **When the pull request opened**, taken as its first CI run. Forges report no
   opening time with a pull request's status.
 - **Turns**, and the **idle time** between the end of one turn and the start of
-  the next. A prompt steered into a running turn does not start a new one. A
-  merge or close after the last turn adds the time until then, which is usually
+  the next. A turn ends with its result, an interruption or an error that ends
+  turns; a turn left without one ends at the next prompt. A prompt steered into
+  a running turn does not start a new one. A merge or close after the last turn adds the time until then, which is usually
   waiting for review. A deletion does not add this time, and turns after the
   end do not count when the report is written late. Verity does not record
   who started a turn, so idle time stands in for waiting for the user.
@@ -393,8 +394,8 @@ A report holds:
   the names of the jobs that failed. A rerun counts as a failure when its
   first attempt failed. `ciAsOf` says how far the collected runs reached when
   the CI numbers were taken; while it is before the session's end, each later
-  collection of the project completes them, so the last runs before a merge
-  count too. The outcome and times stay as written. When QA's metrics have
+  collection of the project without gaps completes them once the failed runs'
+  jobs are read, so the last runs before a merge count too. The outcome and times stay as written. When QA's metrics have
   never collected the project, `ciAsOf` is empty and the CI numbers are zero
   because they are unknown.
 - **Rework rounds**: how many revisions CI ran on after the first.

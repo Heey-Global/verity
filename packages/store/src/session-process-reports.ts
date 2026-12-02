@@ -37,8 +37,10 @@ export interface SessionProcessReport {
 
 /** One turn boundary from a session's event log. */
 export interface SessionTurnEvent {
-  type: 'prompt' | 'result' | 'error';
+  type: 'prompt' | 'result' | 'interrupted' | 'error';
   at: string;
+  /** An error's kind: only some end the turn. */
+  kind: string | null;
   /** A prompt injected into a running turn starts no turn of its own. */
   steered: boolean;
 }
@@ -75,11 +77,12 @@ export class SessionProcessReportStore {
     if (!session) return undefined;
     const events = (
       await sql<{
-        type: 'prompt' | 'result' | 'error';
+        type: SessionTurnEvent['type'];
         created_at: Date | string;
         steered: boolean | null;
-      }>`select type, created_at, (payload->>'steered')::boolean as steered from events
-        where session_id = ${sessionId} and type in ('prompt', 'result', 'error') order by id`.execute(
+        kind: string | null;
+      }>`select type, created_at, (payload->>'steered')::boolean as steered, payload->>'kind' as kind from events
+        where session_id = ${sessionId} and type in ('prompt', 'result', 'interrupted', 'error') order by id`.execute(
         this.db,
       )
     ).rows;
@@ -89,6 +92,7 @@ export class SessionProcessReportStore {
         type: row.type,
         at: iso(row.created_at),
         steered: row.steered === true,
+        kind: row.kind,
       })),
     };
   }

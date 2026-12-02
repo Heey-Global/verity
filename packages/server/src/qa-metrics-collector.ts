@@ -47,6 +47,18 @@ export function createQAMetricsCollector(deps: {
   const listingGap = (state: QAMetricsState | undefined) =>
     state?.error?.startsWith('limited:') ? state.error : null;
 
+  /**
+   * Gives session reports written before their last runs were collected their
+   * CI, once the runs are complete: no listing gap, and every failed run's jobs
+   * read, so failures are not filed under "other" for good.
+   */
+  async function completeReports(projectId: string, gapped: boolean) {
+    if (gapped || (await deps.store.qaMetrics.undetailed(projectId, 1)).length) return;
+    await refreshProcessReportCi(deps.store, projectId).catch((failure: unknown) =>
+      deps.log.warn({ projectId, failure }, 'Process report CI refresh failed'),
+    );
+  }
+
   /** `list` reads everything new; `details` only continues the detail reads left over. */
   const due = (state: QAMetricsState | undefined): 'list' | 'details' | false => {
     if (!state) return 'list';
@@ -96,6 +108,7 @@ export function createQAMetricsCollector(deps: {
       await readDetails(project.id, source);
       // A listing gap stays visible until the next listing; a past failure is over.
       await metrics.attempted(project.id, { at, error: listingGap(state), complete: false });
+      await completeReports(project.id, listingGap(state) !== null);
       return;
     }
     const floor = started - QA_METRICS_BACKFILL_MS;
@@ -157,13 +170,8 @@ export function createQAMetricsCollector(deps: {
       );
     const error = gaps.length ? `limited:${gaps.join(',')}` : null;
     await metrics.attempted(project.id, { at, error, complete: true });
-    // Session reports written before these runs were collected get their CI now;
-    // a listing with gaps would make incomplete numbers look final.
-    if (!gaps.length)
-      await refreshProcessReportCi(deps.store, project.id).catch((failure: unknown) =>
-        deps.log.warn({ projectId: project.id, failure }, 'Process report CI refresh failed'),
-      );
     await readDetails(project.id, source);
+    await completeReports(project.id, gaps.length > 0);
   }
 
   async function tick(): Promise<void> {
