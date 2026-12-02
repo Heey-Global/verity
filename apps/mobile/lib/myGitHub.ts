@@ -4,7 +4,7 @@
 import type { VerityClient } from '@verity/mobile';
 import * as WebBrowser from 'expo-web-browser';
 
-export const GITHUB_USER_CALLBACK_URL = 'https://verity.build/github/user/callback';
+const GITHUB_USER_CALLBACK_URL = 'https://verity.build/github/user/callback';
 
 /** `code` and `state` of GitHub's return, or `undefined` for any other URL. */
 export function myGitHubCallback(value: string): { code: string; state: string } | undefined {

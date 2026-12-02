@@ -135,7 +135,7 @@ export type TeamJoined = z.infer<typeof teamJoinedSchema>;
 type Request = (path: string, init: TransportRequestInit) => Promise<Response>;
 
 /** The signed-in person (`GET /me/profile`). */
-export const myProfileSchema = z.object({
+const myProfileSchema = z.object({
   userId: z.string(),
   role: z.string(),
   displayName: z.string().nullable(),
@@ -143,7 +143,7 @@ export const myProfileSchema = z.object({
 export type MyProfile = z.infer<typeof myProfileSchema>;
 
 /** The signed-in person's own GitHub account (ADR 0023 §3). */
-export const myGitHubSchema = z.object({
+const myGitHubSchema = z.object({
   /** Whether the administrator gave Verity the App's OAuth client. */
   configured: z.boolean(),
   connected: z.boolean(),
