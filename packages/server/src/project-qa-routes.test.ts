@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import type { ProjectPermission } from '@verity/store';
 import { registerProjectQAChatRoute, registerProjectQARoutes } from './project-qa-routes.js';
+import type { ProjectQAMetrics, QAMetric } from './qa-metrics-weeks.js';
 import { registerRepairRoutes } from './repair-routes.js';
 
 let ctx: TestDb;
@@ -269,5 +270,71 @@ it('opens the QA chat before QA ever reviewed the project, once, for members who
     );
   } finally {
     await server.close();
+  }
+});
+
+it('shows readers the weekly numbers once a collection stored runs', async () => {
+  const outsider = app([]);
+  try {
+    expect(
+      (await outsider.server.inject({ method: 'GET', url: '/projects/a/qa/metrics' })).statusCode,
+    ).toBe(403);
+  } finally {
+    await outsider.server.close();
+  }
+  const reader = app(['read']);
+  try {
+    // Before the first collection there is nothing to compare, not a week of zeros.
+    expect(
+      (await reader.server.inject({ method: 'GET', url: '/projects/a/qa/metrics' })).json(),
+    ).toEqual({ collectedAt: null, limited: false, metrics: null });
+
+    const now = Date.now();
+    const at = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString();
+    await ctx.store.qaMetrics.record('a', {
+      defaultBranch: 'main',
+      attemptsKnown: true,
+      runs: [
+        {
+          runId: '1',
+          workflowId: 'ci',
+          event: 'pull_request',
+          branch: 'feat',
+          sha: 'abc',
+          pullRequests: [7],
+          attempt: 1,
+          status: 'completed',
+          conclusion: 'success',
+          firstConclusion: 'success',
+          createdAt: at(10),
+          startedAt: at(10),
+          completedAt: at(4),
+          failedJobs: null,
+          needsDetail: false,
+        },
+      ],
+      merges: [],
+      workflows: [
+        { workflowId: 'ci', name: 'CI', path: '.github/workflows/ci.yml', releaseTrigger: false },
+      ],
+      runsSince: at(60),
+      mergesSince: at(60),
+    });
+    await ctx.store.qaMetrics.attempted('a', {
+      at: at(1),
+      error: 'limited:runs',
+      complete: true,
+    });
+    const body = (
+      await reader.server.inject({ method: 'GET', url: '/projects/a/qa/metrics' })
+    ).json<ProjectQAMetrics>();
+    expect(body).toMatchObject({ collectedAt: at(1), limited: true });
+    // Shortly after Monday 00:00 UTC the run still counts in the week before.
+    const measured = (metric: QAMetric) => metric.weeks.filter((week) => week.count);
+    expect(measured(body.metrics!.ciDuration)).toEqual([expect.objectContaining({ value: 360 })]);
+    expect(measured(body.metrics!.greenFirstTry)).toEqual([expect.objectContaining({ value: 1 })]);
+    expect(body.metrics!.releaseDuration.comparison).toBe('unavailable');
+  } finally {
+    await reader.server.close();
   }
 });

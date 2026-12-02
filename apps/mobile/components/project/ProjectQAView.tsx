@@ -1,10 +1,11 @@
-import { projectTitle, qaRowView, type VerityClient } from '@verity/mobile';
+import { projectTitle, qaRowView, type QAMetricKey, type VerityClient } from '@verity/mobile';
 import { useState, type ReactNode } from 'react';
 import { ActivityIndicator, Alert, RefreshControl, ScrollView, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { useProjectDetail } from '../../lib/useProjectDetail';
 import { useProjectQA } from '../../lib/useProjectQA';
+import { useQAMetrics } from '../../lib/useQAMetrics';
 import { FileSheetHeader, HeaderIconButton } from '../files/FileSheetHeader';
 import { Button, Text } from '../ui';
 import {
@@ -15,6 +16,7 @@ import {
   QAStatusCard,
   qaIssueScreenTitle,
 } from './ProjectQAPage';
+import { QAMetricDetail, QAThisWeek, qaMetricTitle } from './ProjectQAMetrics';
 
 /**
  * A project's QA as one page (docs/ci-supervision.md): what QA does now with
@@ -25,18 +27,21 @@ export function ProjectQAView({
   client,
   projectId,
   onOpenIssue,
+  onOpenMetric,
   onOpenSession,
   header,
 }: {
   client: VerityClient;
   projectId: string;
   onOpenIssue: (issueId: string) => void;
+  onOpenMetric: (metric: QAMetricKey) => void;
   onOpenSession: (sessionId: string) => void;
   /** Drawn above the page where no navigation bar names it (the wide column). */
   header?: (name: string) => ReactNode;
 }) {
   const { detail } = useProjectDetail(client, projectId);
   const qa = useProjectQA(client, projectId, true);
+  const metrics = useQAMetrics(client, projectId);
   const [chatPending, setChatPending] = useState(false);
   const name = detail ? projectTitle(detail.project) : 'Project';
   const summary = detail?.project.qaSummary;
@@ -68,7 +73,12 @@ export function ProjectQAView({
       ) : (
         <ScrollView
           contentContainerStyle={styles.content}
-          refreshControl={<RefreshControl refreshing={false} onRefresh={qa.reload} />}
+          refreshControl={
+            <RefreshControl
+              refreshing={false}
+              onRefresh={() => void Promise.all([qa.reload(), metrics.reload()])}
+            />
+          }
         >
           <QAStatusCard
             state={state}
@@ -89,6 +99,15 @@ export function ProjectQAView({
             onOpen={(issue) => onOpenIssue(issue.id)}
           />
           <QAInProgress issues={state.issues} onOpenIssue={onOpenIssue} />
+          <QAThisWeek
+            data={metrics.data}
+            watching={
+              state.enabled &&
+              state.coding &&
+              (state.mode === 'monitor' || state.mode === 'automatic')
+            }
+            onOpenMetric={onOpenMetric}
+          />
           <QAHistory issues={state.issues} onOpenIssue={onOpenIssue} />
         </ScrollView>
       )}
@@ -147,6 +166,36 @@ export function ProjectQAIssueView({
   );
 }
 
+/** One weekly number on its own page. */
+export function ProjectQAMetricView({
+  client,
+  projectId,
+  metric,
+  header,
+}: {
+  client: VerityClient;
+  projectId: string;
+  metric: QAMetricKey;
+  header?: (title: string) => ReactNode;
+}) {
+  const metrics = useQAMetrics(client, projectId);
+  return (
+    <View style={styles.root} testID="project-qa-metric">
+      {header?.(qaMetricTitle(metric))}
+      {metrics.data === undefined ? (
+        <Pending error={metrics.error} onRetry={metrics.reload} />
+      ) : (
+        <ScrollView
+          contentContainerStyle={styles.content}
+          refreshControl={<RefreshControl refreshing={false} onRefresh={metrics.reload} />}
+        >
+          <QAMetricDetail data={metrics.data} metric={metric} />
+        </ScrollView>
+      )}
+    </View>
+  );
+}
+
 /**
  * QA in the wide layout's right column: the page, and an issue over it with a
  * way back. Closing returns the column to the session underneath.
@@ -163,7 +212,31 @@ export function ProjectQAPane({
   onOpenSession: (sessionId: string) => void;
 }) {
   const [issueId, setIssueId] = useState<string | null>(null);
+  const [metric, setMetric] = useState<QAMetricKey | null>(null);
   const close = <HeaderIconButton icon="x" accessibilityLabel="Close QA" onPress={onClose} />;
+  if (metric)
+    return (
+      <ProjectQAMetricView
+        client={client}
+        projectId={projectId}
+        metric={metric}
+        header={(title) => (
+          <View style={styles.paneHeader}>
+            <FileSheetHeader
+              leading={
+                <HeaderIconButton
+                  icon="chevron-left"
+                  accessibilityLabel="Back to QA"
+                  onPress={() => setMetric(null)}
+                />
+              }
+              title={title}
+              trailing={close}
+            />
+          </View>
+        )}
+      />
+    );
   if (issueId)
     return (
       <ProjectQAIssueView
@@ -193,6 +266,7 @@ export function ProjectQAPane({
       client={client}
       projectId={projectId}
       onOpenIssue={setIssueId}
+      onOpenMetric={setMetric}
       onOpenSession={onOpenSession}
       header={(name) => (
         <View style={styles.paneHeader}>

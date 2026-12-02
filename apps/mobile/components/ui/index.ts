@@ -20,6 +20,8 @@ export { HintBox, TextField } from './TextField';
 export { Toggle } from './Toggle';
 export { UsageRing, type UsageRingLevel } from './UsageRing';
 export { PhaseBar } from './PhaseBar';
+export { MetricTile, MetricTiles, ShareBar } from './MetricTile';
+export { WeekLine } from './WeekLine';
 export { ResourceFigure, ResourceMeter } from './ResourceMeter';
 
 export { useTextPrompt } from './TextPrompt';

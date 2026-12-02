@@ -1,0 +1,151 @@
+// QA's weekly numbers in the app (docs/ci-supervision.md § Weekly development
+// metrics): the "This week" tiles on the QA page, each number's own page, and
+// both in the column beside the project on a wide screen.
+jest.mock('expo-router', () => require('./support/settingsHarness').expoRouterMock());
+jest.mock('../lib/client', () => require('./support/settingsHarness').clientMock());
+jest.mock('../lib/liveConnection', () => ({
+  subscribeLiveRefresh: () => () => undefined,
+  liveConnectionFor: () => ({ subscribeTopic: () => () => undefined }),
+}));
+jest.mock('../lib/pulse', () => {
+  const { Animated } = require('react-native');
+  const value = new Animated.Value(1);
+  return { useSyncedPulse: () => value };
+});
+
+import type { ProjectQAMetrics, ProjectQAState, QAMetric, VerityClient } from '@verity/mobile';
+import { fireEvent, render, screen } from '@testing-library/react-native';
+
+import ProjectQAMetricScreen from '../app/project/[id]/qa/metric/[metric]';
+import ProjectQAScreen from '../app/project/[id]/qa/index';
+import { ProjectQAPane } from '../components/project/ProjectQAView';
+import {
+  mockCreateVerityClient,
+  mockPush,
+  resetSettingsHarness,
+  setSearchParams,
+} from './support/settingsHarness';
+
+afterEach(() => resetSettingsHarness());
+
+const state = (patch: Partial<ProjectQAState> = {}): ProjectQAState => ({
+  enabled: true,
+  coding: true,
+  mode: 'automatic',
+  sessionId: 'qa-session',
+  brakeAt: null,
+  checkedAt: new Date().toISOString(),
+  sources: { pullRequests: { readable: true, failing: 0 }, ci: { readable: true, failing: 0 } },
+  issues: [],
+  activity: [],
+  repairSessions: [],
+  ...patch,
+});
+const weeks = (values: ([number, number] | null)[]) =>
+  values.map((pair, i) => ({
+    start: new Date(Date.UTC(2026, 9, 12 + i * 7)).toISOString(),
+    value: pair ? pair[0] : null,
+    count: pair ? pair[1] : 0,
+  }));
+const metric = (
+  values: ([number, number] | null)[],
+  comparison: QAMetric['comparison'] = 'ok',
+): QAMetric => ({ weeks: weeks(values), comparison });
+const none = Array<null>(6).fill(null);
+const metrics: ProjectQAMetrics = {
+  collectedAt: new Date().toISOString(),
+  limited: false,
+  metrics: {
+    attemptsKnown: true,
+    releaseWorkflows: [],
+    ciDuration: metric([...none, [550, 41], [504, 48]]),
+    greenFirstTry: {
+      ...metric([...none, [0.68, 41], [0.76, 50]]),
+      byWorkflow: [{ workflowId: 'ci', name: 'PR checks', success: 31, eligible: 39 }],
+    },
+    releaseDuration: metric([...none, null, null], 'unavailable'),
+    mergeToRelease: metric([...none, null, null], 'unavailable'),
+  },
+};
+const client = (data: ProjectQAMetrics, qa = state()) =>
+  ({
+    getProject: jest.fn().mockRejectedValue(new Error('offline')),
+    projectQA: {
+      state: jest.fn().mockResolvedValue(qa),
+      metrics: jest.fn().mockResolvedValue(data),
+    },
+  }) as unknown as VerityClient;
+
+describe('This week on the QA page', () => {
+  it('shows the four numbers against last week and opens one', async () => {
+    setSearchParams({ id: 'p' });
+    mockCreateVerityClient.mockReturnValue(client(metrics));
+    render(<ProjectQAScreen />);
+    expect(await screen.findByText('This week · against last week')).toBeTruthy();
+    expect(screen.getByLabelText('46s faster, ready')).toBeTruthy();
+    expect(screen.getAllByText('No release workflow found')).toHaveLength(2);
+    fireEvent.press(
+      screen.getByRole('button', {
+        name: 'Green on first try, 76%, 38 of 50 PR runs, 8 points up',
+      }),
+    );
+    expect(mockPush).toHaveBeenCalledWith({
+      pathname: '/project/[id]/qa/metric/[metric]',
+      params: { id: 'p', metric: 'greenFirstTry' },
+    });
+  });
+
+  it('says when the numbers come while QA watches, and nothing once it does not', async () => {
+    setSearchParams({ id: 'p' });
+    const empty = { collectedAt: null, limited: false, metrics: null };
+    mockCreateVerityClient.mockReturnValue(client(empty));
+    const { unmount } = render(<ProjectQAScreen />);
+    expect(await screen.findByText(/after its first daily collection/u)).toBeTruthy();
+    unmount();
+    mockCreateVerityClient.mockReturnValue(client(empty, state({ mode: 'paused' })));
+    render(<ProjectQAScreen />);
+    expect(await screen.findByText(/^History/u)).toBeTruthy();
+    expect(screen.queryByText('This week')).toBeNull();
+  });
+});
+
+describe('a weekly number’s own page', () => {
+  it('shows the week, the comparison, each workflow and how it is counted', async () => {
+    setSearchParams({ id: 'p', metric: 'greenFirstTry' });
+    mockCreateVerityClient.mockReturnValue(client(metrics));
+    render(<ProjectQAMetricScreen />);
+    expect(
+      await screen.findByText('38 of 50 PR runs passed on their first attempt this week.'),
+    ).toBeTruthy();
+    expect(screen.getByText('8 points up on last week (68%, 41 PR runs)')).toBeTruthy();
+    expect(screen.getByText('PR checks')).toBeTruthy();
+    expect(screen.getByText('79% · 31 of 39')).toBeTruthy();
+    expect(screen.getByText('How it is counted')).toBeTruthy();
+  });
+
+  it('refuses a number it does not know', () => {
+    setSearchParams({ id: 'p', metric: 'velocity' });
+    mockCreateVerityClient.mockReturnValue(client(metrics));
+    render(<ProjectQAMetricScreen />);
+    expect(screen.getByText('Number unavailable')).toBeTruthy();
+  });
+});
+
+describe('weekly numbers beside the project on a wide screen', () => {
+  it('opens a number in the same column and goes back', async () => {
+    render(
+      <ProjectQAPane
+        client={client(metrics)}
+        projectId="p"
+        onClose={jest.fn()}
+        onOpenSession={jest.fn()}
+      />,
+    );
+    fireEvent.press(await screen.findByTestId('qa-metric-ciDuration'));
+    expect(await screen.findByTestId('project-qa-metric')).toBeTruthy();
+    expect(screen.getByText('CI duration')).toBeTruthy();
+    expect(mockPush).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByLabelText('Back to QA'));
+    expect(await screen.findByText('This week · against last week')).toBeTruthy();
+  });
+});

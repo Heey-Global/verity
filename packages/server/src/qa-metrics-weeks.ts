@@ -1,4 +1,4 @@
-import type { QAMetricsMerge, QAMetricsRun, QAMetricsWorkflow } from '@verity/store';
+import type { EventStore, QAMetricsMerge, QAMetricsRun, QAMetricsWorkflow } from '@verity/store';
 import { FAILED_CONCLUSIONS, PULL_REQUEST_EVENTS } from './qa-metrics-source.js';
 import { distribution } from './qa-statistics.js';
 
@@ -20,7 +20,7 @@ interface QAMetricWeek {
   count: number;
 }
 
-interface QAMetric {
+export interface QAMetric {
   weeks: QAMetricWeek[];
   /**
    * `first-week`: nothing to compare with yet; `too-few`: this or last week has
@@ -201,5 +201,39 @@ export function computeQAMetricWeeks(input: {
     },
     releaseDuration: releaseMetric(releaseDuration),
     mergeToRelease: releaseMetric(mergeToRelease),
+  };
+}
+
+/** What the QA page shows: the four numbers, or null before a first collection. */
+export interface ProjectQAMetrics {
+  collectedAt: string | null;
+  /** The forge did not list every run or merge in some collection. */
+  limited: boolean;
+  metrics: QAMetricWeeks | null;
+}
+
+/** A project's weekly numbers from what its collections stored. */
+export async function projectQAMetrics(
+  store: Pick<EventStore, 'qaMetrics'>,
+  projectId: string,
+  now = Date.now(),
+): Promise<ProjectQAMetrics> {
+  // One week more than shown: a run or merge from before the first week can
+  // still finish, or be released, inside it.
+  const since = new Date(weekStart(now) - QA_METRIC_WEEKS * WEEK);
+  const { state, runs, merges, workflows } = await store.qaMetrics.read(projectId, since);
+  const collectedAt = state?.collectedAt ?? null;
+  return {
+    collectedAt,
+    limited: state?.error?.startsWith('limited:') ?? false,
+    metrics: collectedAt
+      ? computeQAMetricWeeks({
+          now,
+          attemptsKnown: state?.attemptsKnown ?? true,
+          runs,
+          merges,
+          workflows,
+        })
+      : null,
   };
 }

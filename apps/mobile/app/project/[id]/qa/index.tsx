@@ -23,6 +23,12 @@ export default function ProjectQAScreen() {
       onOpenIssue={(issue) =>
         router.push({ pathname: '/project/[id]/qa/[issue]', params: { id: projectId, issue } })
       }
+      onOpenMetric={(metric) =>
+        router.push({
+          pathname: '/project/[id]/qa/metric/[metric]',
+          params: { id: projectId, metric },
+        })
+      }
       onOpenSession={(sessionId) =>
         router.push({ pathname: '/session/[id]', params: { id: sessionId } })
       }

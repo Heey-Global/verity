@@ -9,6 +9,7 @@ import {
 } from '@verity/store';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { projectQAMetrics } from './qa-metrics-weeks.js';
 
 /** A source counts as fresh for this long after QA last read it (sweeps run every 2 min). */
 const FRESH_MS = 10 * 60_000;
@@ -263,6 +264,12 @@ export function registerProjectQARoutes(
     if (!(await allowed(request, id, 'read')))
       return reply.code(403).send({ error: 'Project access required' });
     return projectQAState(store, id);
+  });
+  app.get('/projects/:id/qa/metrics', async (request, reply) => {
+    const { id } = params.parse(request.params);
+    if (!(await allowed(request, id, 'read')))
+      return reply.code(403).send({ error: 'Project access required' });
+    return projectQAMetrics(store, id);
   });
   app.post('/projects/:id/qa/issues/:issueId/decision', async (request, reply) => {
     const { id, issueId } = z
