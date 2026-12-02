@@ -1,0 +1,180 @@
+import type { QAMetricsRun, SessionProcessReport } from '@verity/store';
+import { describe, expect, it } from 'vitest';
+import { computeQATimeLost, qaTimeLostTaskId } from './qa-time-lost.js';
+
+const NOW = Date.parse('2026-12-02T12:00:00Z');
+const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
+let next = 0;
+/** A finished PR run of `seconds`, one revision of its own unless `sha` says otherwise. */
+function run(over: Partial<QAMetricsRun> & { seconds?: number; minutesAgo?: number } = {}) {
+  const { seconds = 120, minutesAgo = 60, ...rest } = over;
+  next += 1;
+  return {
+    runId: String(next),
+    workflowId: 'ci',
+    event: 'pull_request',
+    branch: 'feat',
+    sha: `sha${String(next)}`,
+    pullRequests: [7],
+    attempt: 1,
+    status: 'completed',
+    conclusion: 'success',
+    firstConclusion: 'success',
+    createdAt: ago(minutesAgo),
+    startedAt: ago(minutesAgo),
+    completedAt: new Date(Date.parse(ago(minutesAgo)) + seconds * 1000).toISOString(),
+    failedJobs: null,
+    ...rest,
+  } satisfies QAMetricsRun;
+}
+const failed = (jobs: string[], over: Partial<QAMetricsRun> & { seconds?: number } = {}) =>
+  run({ conclusion: 'failure', firstConclusion: 'failure', failedJobs: jobs, ...over });
+function report(over: Partial<SessionProcessReport>): SessionProcessReport {
+  return {
+    sessionId: 's',
+    projectId: 'p',
+    outcome: 'merged',
+    prNumber: 1,
+    sessionStartedAt: ago(600),
+    prOpenedAt: ago(500),
+    endedAt: ago(60),
+    turns: 3,
+    idleSeconds: 0,
+    ciAsOf: ago(30),
+    ciRuns: 3,
+    ciFailures: 1,
+    failureKinds: { lint: 0, test: 0, build: 0, other: 0 },
+    reworkRounds: 0,
+    ciWaitSeconds: 600,
+    ...over,
+  };
+}
+const workflows = [
+  { workflowId: 'ci', name: 'PR checks' },
+  { workflowId: 'mobile', name: 'Mobile checks' },
+];
+const compute = (
+  runs: QAMetricsRun[],
+  over: { reports?: SessionProcessReport[]; attemptsKnown?: boolean } = {},
+) =>
+  computeQATimeLost({
+    projectId: 'p',
+    now: NOW,
+    attemptsKnown: over.attemptsKnown ?? true,
+    runs,
+    workflows,
+    reports: over.reports ?? [],
+  });
+
+describe('where time is lost', () => {
+  it('judges nothing without a pull request run in the last seven days', () => {
+    expect(compute([run({ minutesAgo: 8 * 24 * 60 })])).toBeNull();
+    expect(compute([run({ event: 'push' })])).toBeNull();
+    expect(compute([run()])).toEqual([]);
+  });
+
+  it('names a failure kind that breaks one in ten first runs, with its jobs and goal', () => {
+    const runs = [
+      ...Array.from({ length: 7 }, () => run()),
+      failed(['Lint', 'Unit tests'], { seconds: 600 }),
+      failed(['Lint'], { seconds: 600 }),
+      failed(['Prettier'], { seconds: 600 }),
+    ];
+    const [lint, ...rest] = compute(runs)!;
+    expect(lint).toMatchObject({
+      key: 'first-run-lint',
+      title: 'Lint fails on the first run',
+      evidence: '3 of 10 PR runs · 30m 0s of CI',
+      goal: 'Solved when fewer than 1 in 10 PR runs fail on lint.',
+      savedSeconds: 1800,
+    });
+    expect(lint!.task.title).toBe('Fewer first-run lint failures in pull request CI');
+    expect(lint!.task.detail).toContain('Jobs that failed most: Lint (2), Prettier (1).');
+    expect(lint!.task.detail).toContain(lint!.goal);
+    // One test failure is no habit.
+    expect(rest.map((found) => found.key)).not.toContain('first-run-test');
+  });
+
+  it('leaves a failure kind below one in ten runs alone', () => {
+    const runs = [
+      ...Array.from({ length: 30 }, () => run()),
+      ...Array.from({ length: 3 }, () => failed(['Lint'])),
+    ];
+    expect(compute(runs)!.map((found) => found.key)).toEqual([]);
+  });
+
+  it('names the workflow that is most of a slow wait, with a goal a fifth lower', () => {
+    const runs = Array.from({ length: 6 }, (_, i) => [
+      run({ sha: `rev${String(i)}`, workflowId: 'ci', seconds: 240 }),
+      run({ sha: `rev${String(i)}`, workflowId: 'mobile', seconds: 504 }),
+    ]).flat();
+    const [slow] = compute(runs)!;
+    expect(slow).toMatchObject({
+      key: 'slow-workflow:mobile',
+      title: 'Mobile checks takes longest',
+      evidence: '8m 24s of the 8m 24s a PR revision waits, over 6 revisions',
+      goal: 'Solved when a PR revision waits less than 6m 0s for its checks.',
+      savedSeconds: 6 * (504 - 360),
+    });
+    // A quick CI has nothing to win.
+    expect(compute(runs.map((r) => ({ ...r, completedAt: r.startedAt })))).toEqual([]);
+  });
+
+  it('counts runs that needed another attempt, only where the forge keeps attempts', () => {
+    const runs = [run(), ...Array.from({ length: 3 }, () => run({ attempt: 2, seconds: 300 }))];
+    expect(compute(runs)).toEqual([
+      expect.objectContaining({
+        key: 'reruns',
+        evidence: '3 runs ran again · about 15m 0s of CI',
+        savedSeconds: 900,
+      }),
+    ]);
+    expect(compute(runs, { attemptsKnown: false })).toEqual([]);
+  });
+
+  it('reads the sessions’ process reports for pull requests that needed several rounds', () => {
+    const reports = [
+      report({ sessionId: 'a', reworkRounds: 3, ciWaitSeconds: 1200 }),
+      report({ sessionId: 'b', reworkRounds: 2, ciWaitSeconds: 900 }),
+      report({ sessionId: 'c', reworkRounds: 0 }),
+      // Unknown CI and an end outside the window do not count.
+      report({ sessionId: 'd', reworkRounds: 5, ciAsOf: null }),
+      report({ sessionId: 'e', reworkRounds: 5, endedAt: ago(8 * 24 * 60) }),
+    ];
+    expect(compute([run()], { reports })).toEqual([
+      expect.objectContaining({
+        key: 'rework',
+        evidence:
+          '2 of 3 sessions pushed 3 or more revisions to their pull request · 15m 0s of CI waiting',
+        savedSeconds: (1200 * 2) / 4 + (900 * 1) / 3,
+      }),
+    ]);
+  });
+
+  it('shows the three largest savings first', () => {
+    const runs = [
+      ...Array.from({ length: 3 }, () => run()),
+      ...Array.from({ length: 3 }, () => failed(['Lint'], { seconds: 60 })),
+      ...Array.from({ length: 3 }, () => failed(['Unit tests'], { seconds: 600 })),
+      ...Array.from({ length: 3 }, () => failed(['Build image'], { seconds: 300 })),
+      ...Array.from({ length: 3 }, () => run({ attempt: 2, seconds: 1200 })),
+    ];
+    expect(compute(runs)!.map((found) => found.key)).toEqual([
+      'reruns',
+      'first-run-test',
+      'first-run-build',
+    ]);
+  });
+});
+
+describe('suggestion task ids', () => {
+  it('stay the same through a week and change with the next one', () => {
+    const id = qaTimeLostTaskId('p', 'rework', NOW);
+    // The task routes take UUID-shaped ids only.
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/u);
+    expect(qaTimeLostTaskId('p', 'rework', NOW + 2 * 86_400_000)).toBe(id);
+    expect(qaTimeLostTaskId('p', 'rework', NOW + 7 * 86_400_000)).not.toBe(id);
+    expect(qaTimeLostTaskId('q', 'rework', NOW)).not.toBe(id);
+    expect(qaTimeLostTaskId('p', 'reruns', NOW)).not.toBe(id);
+  });
+});

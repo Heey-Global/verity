@@ -287,7 +287,7 @@ it('shows readers the weekly numbers once a collection stored runs', async () =>
     // Before the first collection there is nothing to compare, not a week of zeros.
     expect(
       (await reader.server.inject({ method: 'GET', url: '/projects/a/qa/metrics' })).json(),
-    ).toEqual({ collectedAt: null, limited: false, metrics: null });
+    ).toEqual({ collectedAt: null, limited: false, metrics: null, timeLost: null });
 
     const now = Date.now();
     const at = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString();
@@ -367,6 +367,61 @@ it('shows readers the weekly numbers once a collection stored runs', async () =>
       'releaseDuration',
       'releaseWorkflows',
     ]);
+  } finally {
+    await reader.server.close();
+  }
+});
+
+it('names where time is lost and whether its task was already created', async () => {
+  const now = Date.now();
+  const at = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString();
+  const rerun = (runId: string) => ({
+    runId,
+    workflowId: 'ci',
+    event: 'pull_request',
+    branch: 'feat',
+    sha: runId,
+    pullRequests: [7],
+    attempt: 2,
+    status: 'completed' as const,
+    conclusion: 'success',
+    firstConclusion: 'failure',
+    createdAt: at(30),
+    startedAt: at(30),
+    completedAt: at(20),
+    failedJobs: null,
+    needsDetail: false,
+  });
+  await ctx.store.qaMetrics.record('a', {
+    defaultBranch: 'main',
+    attemptsKnown: true,
+    runs: [rerun('1'), rerun('2'), rerun('3')],
+    merges: [],
+    runsSince: at(60),
+    mergesSince: at(60),
+  });
+  await ctx.store.qaMetrics.attempted('a', { at: at(1), error: null, complete: true });
+  const reader = app(['read']);
+  try {
+    const read = async () =>
+      (await reader.server.inject({ method: 'GET', url: '/projects/a/qa/metrics' })).json<{
+        timeLost: { key: string; taskId: string; taskCreated: boolean }[];
+      }>().timeLost;
+    const [found] = await read();
+    expect(found).toMatchObject({ key: 'reruns', taskCreated: false });
+    // "Create task" saves under the suggestion's own id, so the page can tell.
+    await ctx.db
+      .insertInto('users')
+      .values({ id: 'user', role: 'member', status: 'active' })
+      .execute();
+    await ctx.store.tasks.upsert({
+      id: found!.taskId,
+      ownerUserId: 'user',
+      projectId: 'a',
+      origin: 'user',
+      title: 'Make CI runs pass on their first attempt',
+    });
+    expect((await read())[0]).toMatchObject({ key: 'reruns', taskCreated: true });
   } finally {
     await reader.server.close();
   }

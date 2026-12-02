@@ -1,5 +1,10 @@
 import type { EventStore, QAMetricsMerge, QAMetricsRun, QAMetricsWorkflow } from '@verity/store';
 import { FAILED_CONCLUSIONS, PULL_REQUEST_EVENTS } from './qa-metrics-source.js';
+import {
+  computeQATimeLost,
+  QA_TIME_LOST_WINDOW_MS,
+  type QATimeLostSuggestion,
+} from './qa-time-lost.js';
 import { distribution } from './qa-statistics.js';
 
 /** How many weeks QA shows, the current one last. */
@@ -210,11 +215,13 @@ export interface ProjectQAMetrics {
   /** The latest collection could not list every run or merge. */
   limited: boolean;
   metrics: QAMetricWeeks | null;
+  /** Where time was lost over the last seven days; null with no PR run to judge. */
+  timeLost: QATimeLostSuggestion[] | null;
 }
 
 /** A project's weekly numbers from what its collections stored. */
 export async function projectQAMetrics(
-  store: Pick<EventStore, 'qaMetrics'>,
+  store: Pick<EventStore, 'qaMetrics' | 'processReports'>,
   projectId: string,
   now = Date.now(),
 ): Promise<ProjectQAMetrics> {
@@ -223,16 +230,30 @@ export async function projectQAMetrics(
   const since = new Date(weekStart(now) - QA_METRIC_WEEKS * WEEK);
   const { state, runs, merges, workflows } = await store.qaMetrics.read(projectId, since);
   const collectedAt = state?.collectedAt ?? null;
+  const attemptsKnown = state?.attemptsKnown ?? true;
   return {
     collectedAt,
     limited: state?.error?.startsWith('limited:') ?? false,
     metrics: collectedAt
       ? computeQAMetricWeeks({
           now,
-          attemptsKnown: state?.attemptsKnown ?? true,
+          attemptsKnown,
           runs,
           merges,
           workflows,
+        })
+      : null,
+    timeLost: collectedAt
+      ? computeQATimeLost({
+          projectId,
+          now,
+          attemptsKnown,
+          runs,
+          workflows,
+          reports: await store.processReports.list(
+            projectId,
+            new Date(now - QA_TIME_LOST_WINDOW_MS),
+          ),
         })
       : null,
   };

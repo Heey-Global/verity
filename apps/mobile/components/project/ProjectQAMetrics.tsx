@@ -1,16 +1,20 @@
 import {
   QA_METRIC_KEYS,
   qaMetricDetail,
+  qaMetricSeconds,
   qaMetricTiles,
   type ProjectQAMetrics,
+  type QATimeLost,
   type QAMetricKey,
 } from '@verity/mobile';
-import { View } from 'react-native';
+import { useState } from 'react';
+import { Alert, View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
 import {
   Button,
   Card,
+  CardHead,
   Group,
   MetricTile,
   MetricTiles,
@@ -97,6 +101,94 @@ export function QAThisWeek({
         </Text>
       )}
     </>
+  );
+}
+
+/**
+ * "Where time is lost" (decision 9af64707): up to three places QA's rules found
+ * CI time going over the last seven days, largest first. Each names its
+ * evidence, when it counts as solved, and offers the task that would solve it;
+ * QA changes nothing itself. Before there is a pull request run to judge, it
+ * says when suggestions come, and only while QA watches.
+ */
+export function QATimeLostSection({
+  data,
+  watching,
+  onCreateTask,
+}: {
+  data: ProjectQAMetrics | undefined;
+  watching: boolean;
+  onCreateTask: (found: QATimeLost) => Promise<void>;
+}) {
+  if (!data?.metrics) return null;
+  const found = data.timeLost;
+  if (!found)
+    return watching ? (
+      <>
+        <SectionHeader title="Where time is lost" />
+        <Text variant="bodySmall" tone="muted">
+          QA names where CI time goes once pull request runs have finished.
+        </Text>
+      </>
+    ) : null;
+  return (
+    <>
+      <SectionHeader title="Where time is lost · last 7 days" />
+      {found.length ? (
+        found.map((row) => <TimeLostCard key={row.key} found={row} onCreate={onCreateTask} />)
+      ) : (
+        <Text variant="bodySmall" tone="muted">
+          Nothing stands out in the last 7 days.
+        </Text>
+      )}
+    </>
+  );
+}
+
+function TimeLostCard({
+  found,
+  onCreate,
+}: {
+  found: QATimeLost;
+  onCreate: (found: QATimeLost) => Promise<void>;
+}) {
+  const [pending, setPending] = useState(false);
+  const create = () => {
+    setPending(true);
+    onCreate(found)
+      .catch((caught: unknown) =>
+        Alert.alert(
+          'Task not created',
+          caught instanceof Error ? caught.message : 'Please try again.',
+        ),
+      )
+      .finally(() => setPending(false));
+  };
+  return (
+    <Card stacked>
+      <CardHead
+        title={found.title}
+        subtitle={found.evidence}
+        leading={{ icon: 'clock' }}
+        wrapTitle
+      />
+      <Text variant="bodySmall" tone="muted">
+        {found.goal} Worth about {qaMetricSeconds(found.savedSeconds)} a week.
+      </Text>
+      {found.taskCreated ? (
+        <StatusDot intent="ready" label="Task created" />
+      ) : (
+        <View style={styles.retry}>
+          <Button
+            label="Create task"
+            variant="secondary"
+            size="compact"
+            loading={pending}
+            onPress={create}
+          />
+        </View>
+      )}
+    </Card>
   );
 }
 

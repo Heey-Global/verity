@@ -372,6 +372,39 @@ matches, both release numbers are unavailable. The trigger scan reads the `on:`
 block line by line, not as full YAML; a file it cannot read does not count as
 a release workflow by its trigger.
 
+## Where time is lost
+
+Below "This week", the QA page names up to three places where CI time went
+over the last seven days (decision 9af64707). Fixed rules read the stored runs
+and the sessions' process reports; no model takes part. The answer of
+`GET /projects/:id/qa/metrics` carries them as `timeLost`, which is empty
+before the first collection or while no pull request run finished in the
+window. The rules:
+
+- **Failures on the first run** by kind (lint, tests, build), named from the
+  failed jobs the same way process reports name them. A kind counts when at
+  least three pull request runs, and at least one in ten, failed on it first.
+  It costs those runs' time; it is solved when fewer than one in ten fail on it.
+- **The slowest workflow**, when a pull request revision waits at least five
+  minutes (median, over at least five revisions) and one workflow takes at
+  least half of that. The goal is a fifth less wait, to the minute below; the
+  cost is that difference for every revision.
+- **Runs that needed another attempt**, at least three, on forges that keep
+  attempts. Each further attempt costs the run's time again; solved below three
+  a week.
+- **Pull requests that needed several rounds**, from process reports with
+  known CI: at least two sessions, and one in four, pushed three or more
+  revisions. The CI wait beyond a revision and its one fix is the cost; solved
+  when fewer than one in four do.
+
+Suggestions under a minute are dropped; the rest are ranked by their cost. Each
+states its evidence, when it counts as solved and its estimated cost, and
+offers "Create task". The task's text carries the evidence, what to look at and
+the goal. Its id is derived from the project, the rule and the week, so
+creating it twice keeps one task and the page shows "Task created". QA changes
+neither instructions nor CI itself; that happens through the task and a pull
+request the user reviews.
+
 ## Session process reports
 
 When a session's work ends, Verity writes a small process report for its project

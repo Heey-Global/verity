@@ -10,6 +10,7 @@ import {
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { projectQAMetrics } from './qa-metrics-weeks.js';
+import { ownerId } from './tasks-routes.js';
 
 /** A source counts as fresh for this long after QA last read it (sweeps run every 2 min). */
 const FRESH_MS = 10 * 60_000;
@@ -269,7 +270,20 @@ export function registerProjectQARoutes(
     const { id } = params.parse(request.params);
     if (!(await allowed(request, id, 'read')))
       return reply.code(403).send({ error: 'Project access required' });
-    return projectQAMetrics(store, id);
+    const answer = await projectQAMetrics(store, id);
+    const owner = ownerId(request);
+    return {
+      ...answer,
+      // Its id is fixed per rule and week, so "Create task" shows once per suggestion.
+      timeLost:
+        answer.timeLost &&
+        (await Promise.all(
+          answer.timeLost.map(async (found) => ({
+            ...found,
+            taskCreated: (await store.tasks.get(found.taskId, owner)) !== undefined,
+          })),
+        )),
+    };
   });
   app.post('/projects/:id/qa/issues/:issueId/decision', async (request, reply) => {
     const { id, issueId } = z
