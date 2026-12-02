@@ -1,3 +1,4 @@
+import { buildRunOpts, buildStartOpts } from './conductor-run-options.js';
 import {
   assignedTasksPrompt,
   mockupReviewSection,
@@ -14,8 +15,6 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 import {
   appendExternalPromptData,
-  DISMISSED_PLAN_SYSTEM_PROMPT,
-  PLANNING_ACTIVE_SYSTEM_PROMPT,
   SANDBOX_NOT_READY_ERROR_KIND,
   turnFailureErrorKind,
   type AgentEvent,
@@ -237,8 +236,6 @@ export {
 } from './turn-system-prompt.js';
 import {
   EXTERNAL_PERMISSION_ABORT_MESSAGE,
-  COMPACT_RESUME_SYSTEM_PROMPT,
-  RESUME_SYSTEM_PROMPT,
   carriesBrokeredSecretTools,
   turnSystemPrompt,
   withBackendSystemPrompt,
@@ -1246,16 +1243,23 @@ export class Conductor {
     // rewrites it, which is correct: the retry may have fallen back to another
     // transport, and the grant channel must follow the process actually running.
     handle.grantChannel = brokeredGrantChannel(backend);
-    const builtRunOpts = this.buildRunOpts(
+    const includeRuntimePrompt = resumeSessionId === undefined;
+    // Only a fresh context carries the runtime prompt, so a resumed turn has
+    // nothing to tailor and skips the project read entirely.
+    const codeHost = includeRuntimePrompt ? await this.codeHostForSession(session) : 'github';
+    const planning = session.planning === 'active';
+    this.runningPlanning.set(sessionId, planning);
+    const builtRunOpts = buildRunOpts(this.deps, {
       sessionId,
       prompt,
       session,
       opts,
-      resumeSessionId === undefined,
-      // Only a fresh context carries the runtime prompt, so a resumed turn has
-      // nothing to tailor and skips the project read entirely.
-      resumeSessionId === undefined ? await this.codeHostForSession(session) : 'github',
-    );
+      includeRuntimePrompt,
+      codeHost,
+      planning,
+      compact: this.agentContexts.get(sessionId)?.compact === true,
+      permissionControl: this.permissionControl,
+    });
     // Role identity is durable and server-owned; request options cannot reopen tools.
     const qa = await this.deps.store.repairs.qa();
     const qaRole = await this.deps.store.repairs.projectQA.roleForSession(sessionId);
@@ -4889,7 +4893,7 @@ export class Conductor {
       const turnId = randomUUID();
       const startCommandId = randomUUID();
       const runOpts = {
-        ...this.buildStartOpts(opts, codeHost, (sessionId) => {
+        ...buildStartOpts(this.deps, this.permissionControl, opts, codeHost, (sessionId) => {
           if (boundId !== undefined) return;
           const publicSessionId = opts.sessionId ?? sessionId;
           if (this.deletingSessions.has(publicSessionId))
@@ -5634,126 +5638,5 @@ export class Conductor {
     if (sessionId === undefined) return 'github';
     const session = await this.deps.store.getSession(sessionId);
     return session === undefined ? 'github' : await this.codeHostForSession(session);
-  }
-
-  private buildRunOpts(
-    sessionId: string,
-    prompt: string,
-    session: SessionRecord,
-    opts: TurnOptions,
-    includeRuntimePrompt: boolean,
-    codeHost: TurnCodeHost,
-  ): RunTurnOptions {
-    // Planning mode is the session's, not the request's: it overrides whatever
-    // posture the turn asked for, because a turn that could still change files is
-    // exactly what planning exists to prevent.
-    const planning = session.planning === 'active';
-    this.runningPlanning.set(sessionId, planning);
-    const permissionMode = planning
-      ? PLANNING_PERMISSION_MODE
-      : (opts.permissionMode ?? this.deps.permissionMode);
-    const timeoutMs = opts.timeoutMs ?? this.deps.timeoutMs;
-    const compact = this.agentContexts.get(sessionId)?.compact === true;
-    const planningPrompt = compact
-      ? PLANNING_ACTIVE_SYSTEM_PROMPT.replaceAll('verity_start_planning', 'verity_planning_start')
-          .replaceAll('verity_present_plan', 'verity_planning_present')
-          .replaceAll('verity_end_planning', 'verity_planning_implement')
-          .replace('call the same tool with action "discard"', 'call `verity_planning_discard`')
-      : PLANNING_ACTIVE_SYSTEM_PROMPT;
-    const systemPrompt = includeRuntimePrompt
-      ? turnSystemPrompt(codeHost, compact)
-      : compact
-        ? COMPACT_RESUME_SYSTEM_PROMPT
-        : RESUME_SYSTEM_PROMPT;
-    // exactOptionalPropertyTypes: omit absent keys rather than assign undefined.
-    return {
-      store: this.deps.store,
-      worktree: session.worktree,
-      cwd: session.worktree,
-      prompt,
-      // Install runtime directives only when this turn starts a backend context.
-      // Resumed contexts already carry the heavy runtime policy, but still receive
-      // compact convergence directives that must affect existing long-lived
-      // sessions: user-facing terminology and visible-media output contracts.
-      appendSystemPrompt: planning
-        ? `${systemPrompt}\n\n${planningPrompt}`
-        : session.planning === 'discarded'
-          ? `${systemPrompt}\n\n${DISMISSED_PLAN_SYSTEM_PROMPT}`
-          : systemPrompt,
-      model: opts.model ?? session.model,
-      storeSessionId: sessionId,
-      // Hold stdin open so a mid-turn operator message can be folded into THIS
-      // running turn (#101). The steer channel the runner surfaces via `onSteer` is
-      // captured by the RunnerClient and exposed as `RunnerTurn.steer`.
-      steerable: true,
-      // Mid-turn permission control loop (#27): surface each prompt so the operator
-      // can approve/deny via decidePermission. Only when the conductor is configured
-      // for it; otherwise the legacy posture applies. The runner's `onPermissionRequest`
-      // is wired by the RunnerClient (which owns the respond channel and forwards the
-      // inbound request to the conductor's `onPermissionRequest` hook).
-      ...(this.permissionControl ? { permissionControl: true } : {}),
-      ...(permissionMode !== undefined ? { permissionMode } : {}),
-      ...(planning ? { planning: true } : {}),
-      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-      ...(opts.allowedTools !== undefined ? { allowedTools: opts.allowedTools } : {}),
-      ...(opts.disallowedTools !== undefined ? { disallowedTools: opts.disallowedTools } : {}),
-      ...(opts.attachments !== undefined ? { attachments: opts.attachments } : {}),
-      ...(this.deps.spawner !== undefined ? { spawner: this.deps.spawner } : {}),
-      ...(this.deps.command !== undefined ? { command: this.deps.command } : {}),
-      ...(this.deps.transcript !== undefined && this.deps.serverManagedTranscript !== true
-        ? { transcript: this.deps.transcript }
-        : {}),
-      ...(this.deps.claudeHome !== undefined ? { claudeHome: this.deps.claudeHome } : {}),
-      ...(this.deps.bus !== undefined ? { bus: this.deps.bus } : {}),
-      ...(this.deps.env !== undefined || opts.protectedEnvironment !== undefined
-        ? { env: { ...(this.deps.env ?? process.env), ...opts.protectedEnvironment } }
-        : {}),
-    };
-  }
-
-  private buildStartOpts(
-    opts: StartOptions,
-    codeHost: TurnCodeHost,
-    onSession: (id: string) => void | Promise<void>,
-  ): RunTurnOptions {
-    const permissionMode = opts.permissionMode ?? this.deps.permissionMode;
-    const timeoutMs = opts.timeoutMs ?? this.deps.timeoutMs;
-    // Fresh run: NO resumeSessionId. cwd = worktree. onSession surfaces the
-    // claude-minted id early. Model omitted → claude's headless default.
-    return {
-      store: this.deps.store,
-      ...(opts.sessionId !== undefined ? { storeSessionId: opts.sessionId } : {}),
-      worktree: opts.worktree,
-      cwd: opts.worktree,
-      prompt: opts.prompt,
-      // Same per-turn directives (choices #97 + delegation #138) on a fresh session.
-      appendSystemPrompt:
-        opts.appendSystemPrompt === undefined
-          ? turnSystemPrompt(codeHost)
-          : `${turnSystemPrompt(codeHost)}\n\n${opts.appendSystemPrompt}`,
-      onSession,
-      // Mid-turn permission control loop (#27) for the first turn of a fresh session.
-      // The runner's `onPermissionRequest` is wired by the RunnerClient; startSession's
-      // hook parks it under the bound id (or denies safe before the id binds).
-      ...(this.permissionControl ? { permissionControl: true } : {}),
-      // Images seed the fresh agent riding along with the prompt. Non-empty
-      // attachments flip the runner onto its stream-json stdin path (the spawn is
-      // already steerable, so that path is live), feeding one image block per
-      // upload in the seed user message.
-      ...(opts.attachments !== undefined ? { attachments: opts.attachments } : {}),
-      ...(opts.model !== undefined ? { model: opts.model } : {}),
-      ...(permissionMode !== undefined ? { permissionMode } : {}),
-      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-      ...(opts.allowedTools !== undefined ? { allowedTools: opts.allowedTools } : {}),
-      ...(opts.disallowedTools !== undefined ? { disallowedTools: opts.disallowedTools } : {}),
-      ...(this.deps.spawner !== undefined ? { spawner: this.deps.spawner } : {}),
-      ...(this.deps.command !== undefined ? { command: this.deps.command } : {}),
-      ...(this.deps.transcript !== undefined && this.deps.serverManagedTranscript !== true
-        ? { transcript: this.deps.transcript }
-        : {}),
-      ...(this.deps.claudeHome !== undefined ? { claudeHome: this.deps.claudeHome } : {}),
-      ...(this.deps.bus !== undefined ? { bus: this.deps.bus } : {}),
-      ...(this.deps.env !== undefined ? { env: this.deps.env } : {}),
-    };
   }
 }
