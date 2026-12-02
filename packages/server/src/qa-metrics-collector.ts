@@ -113,18 +113,16 @@ export function createQAMetricsCollector(deps: {
     const workflows = await source.workflows();
     const runs = listedRuns.runs;
     // The next listing starts at the oldest run still running, else the newest seen.
-    const open = runs
-      .filter(
-        (run) => run.status === 'pending' && started - Date.parse(run.createdAt) < STUCK_AFTER,
-      )
-      .map((run) => Date.parse(run.createdAt));
-    const runsSince = open.length
-      ? Math.min(...open)
-      : Math.max(
-          Date.parse(since),
-          started - RERUN_LOOKBACK,
-          ...runs.map((run) => Date.parse(run.createdAt)),
-        );
+    // Reduced, not spread: an eight-week listing can hold more runs than a call takes arguments.
+    const runsSince = runs.reduce(
+      (cursor, run) => {
+        const created = Date.parse(run.createdAt);
+        return run.status === 'pending' && started - created < STUCK_AFTER
+          ? { open: Math.min(cursor.open, created), newest: cursor.newest }
+          : { open: cursor.open, newest: Math.max(cursor.newest, created) };
+      },
+      { open: Infinity, newest: Math.max(Date.parse(since), started - RERUN_LOOKBACK) },
+    );
     await metrics.record(project.id, {
       defaultBranch,
       attemptsKnown: source.attemptsKnown,
@@ -139,7 +137,9 @@ export function createQAMetricsCollector(deps: {
       })),
       merges: listedMerges.merges,
       workflows,
-      runsSince: new Date(runsSince).toISOString(),
+      runsSince: new Date(
+        Number.isFinite(runsSince.open) ? runsSince.open : runsSince.newest,
+      ).toISOString(),
       // Merges are listed by update; a day of overlap catches late listings.
       mergesSince: new Date(Math.max(floor, started - DAY)).toISOString(),
     });

@@ -57,6 +57,13 @@ describe('Forgejo QA metrics source', () => {
     expect([runs.length, complete, calls.length]).toEqual([3, true, 4]);
   });
 
+  it('reports no runs, as a gap, where Forgejo has no runs API', async () => {
+    expect(await forgejo(() => 404).source.runs('2026-11-30T00:00:00Z')).toEqual({
+      runs: [],
+      complete: false,
+    });
+  });
+
   it('says when more runs remain than it pages through', async () => {
     const { source } = forgejo(() => ({
       workflow_runs: Array.from({ length: 50 }, (_, i) => apiRun(i, '2026-12-01T10:00:00Z')),

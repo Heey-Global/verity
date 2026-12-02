@@ -108,9 +108,15 @@ export function createForgejoQAMetricsSource(
       const runs = new Map<string, QAMetricsListedRun>();
       let complete = false;
       for (let page = 1; page <= 100; page++) {
-        const body = z
-          .object({ workflow_runs: z.array(runSchema).nullish() })
-          .parse(await transport.json(`${repo}/actions/runs?limit=50&page=${page}`));
+        let listing: unknown;
+        try {
+          listing = await transport.json(`${repo}/actions/runs?limit=50&page=${page}`);
+        } catch (error) {
+          // Older Forgejo versions list no runs: nothing to count, and the gap is recorded.
+          if (absent(error)) return { runs: [], complete: false };
+          throw error;
+        }
+        const body = z.object({ workflow_runs: z.array(runSchema).nullish() }).parse(listing);
         const listed = body.workflow_runs ?? [];
         for (const raw of listed) {
           const run = toListedRun(raw);

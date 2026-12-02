@@ -323,7 +323,8 @@ GitHub and Forgejo projects are both collected through one source interface:
   daily collection is usually the final one; `attemptsKnown` is false for such
   projects. A rerun cannot be told apart either, so CI duration uses the times
   of a revision's latest runs. Runs Forgejo records as `pull_request_sync` count
-  as pull request runs. Where Forgejo does not list a run's jobs, failed jobs
+  as pull request runs. A Forgejo version without the runs API records
+  `limited:runs`. Where Forgejo does not list a run's jobs, failed jobs
   stay unknown.
 
 The numbers, counted in the week a value finished (Monday to Sunday, UTC):
