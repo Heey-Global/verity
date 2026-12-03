@@ -17,6 +17,7 @@ import {
   type KnowledgeAreaPath,
 } from './knowledge-path-rules.js';
 import { projectWikiCatalog } from './knowledge-wiki.js';
+import { authorizePairedRoute, type PairedRoutePolicyStore } from './paired-route-policy.js';
 import {
   knowledgeBacklinks,
   rewriteWikiLinksAfterMove,
@@ -54,6 +55,25 @@ interface KnowledgeEditRight {
   /** Whether the requester may change a project's knowledge, as its write routes
    *  require (manage, ADR 0023 §1). Absent, every reader is told they may. */
   mayEditProject?: ((request: FastifyRequest, projectId: string) => Promise<boolean>) | undefined;
+}
+
+/**
+ * Whether the requester may change a project's knowledge: the answer the gate
+ * gives the page write route, so the editor offered and the save it leads to
+ * follow one rule. The operator token, which no gate checks, may.
+ */
+export function mayEditProjectKnowledge(
+  store: PairedRoutePolicyStore,
+): NonNullable<KnowledgeEditRight['mayEditProject']> {
+  return async (request, projectId) =>
+    request.localUserId == null ||
+    (await authorizePairedRoute(
+      store,
+      request.localUserId,
+      'PUT',
+      '/projects/:id/knowledge/files/content',
+      { id: projectId },
+    )) === 'allow';
 }
 
 const renameBody = z.object({ path: z.string().min(1), name: fileName });
@@ -208,11 +228,13 @@ function knowledgeHandlers(deps: KnowledgeFileRouteDeps, resolveScope: ScopeReso
       const content = await deps.content(reply, scopeTarget(scope), path);
       if (!content || typeof content !== 'object' || !('editable' in content)) return content;
       // A reader without manage gets the page, not an editor the save would refuse.
-      const mayEdit =
-        scope.projectId === undefined ||
-        deps.mayEditProject === undefined ||
-        (await deps.mayEditProject(request, scope.projectId));
-      return { ...content, editable: isWikiEditPath(path) && content.editable && mayEdit };
+      const editable =
+        isWikiEditPath(path) &&
+        content.editable === true &&
+        (scope.projectId === undefined ||
+          deps.mayEditProject === undefined ||
+          (await deps.mayEditProject(request, scope.projectId)));
+      return { ...content, editable };
     },
     download: async (request: FastifyRequest, reply: FastifyReply) => {
       const { path } = sessionFileQuery.parse(request.query);

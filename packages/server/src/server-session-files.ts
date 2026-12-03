@@ -57,7 +57,7 @@ import {
   recoverFileHistory,
   sessionFileHistory,
 } from './session-file-history.js';
-import { registerKnowledgeFileRoutes } from './knowledge-file-routes.js';
+import { mayEditProjectKnowledge, registerKnowledgeFileRoutes } from './knowledge-file-routes.js';
 import {
   registerSessionFileRoutes,
   SessionFileRootUnavailableError,
@@ -1174,15 +1174,7 @@ export function registerServerSessionFiles(
   });
   registerKnowledgeFileRoutes(app, {
     ...fileDeps,
-    mayEditProject: async (request, projectId) => {
-      // The operator token acts as the administrator.
-      const viewer = request.localUserId;
-      if (viewer == null) return true;
-      return (
-        (await deps.eventStore.isActiveAdministrator(viewer)) ||
-        (await deps.eventStore.hasProjectPermission(viewer, projectId, 'manage'))
-      );
-    },
+    mayEditProject: mayEditProjectKnowledge(deps.eventStore),
   });
 
   /** The project's Wiki as the explorer writes it: `path` is relative to `insights/`. */

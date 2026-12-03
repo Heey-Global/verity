@@ -28,7 +28,7 @@ const connection = (id: string, provider: 'github' | 'forgejo', baseUrl: string)
   customCaPem: null,
 });
 
-async function availableRepositories(github: { owner: string; repo: string }[]) {
+async function availableRepositories(github: { owner: string; repo: string }[] | Error) {
   const app = Fastify();
   registerProjectAvailableRepositoriesRoute(app, {
     store: {
@@ -42,7 +42,10 @@ async function availableRepositories(github: { owner: string; repo: string }[]) 
         credentials: async () => ({ personalToken: 'secret-token' }),
       },
     } as never,
-    githubRepositories: async () => github,
+    githubRepositories: async () => {
+      if (github instanceof Error) throw github;
+      return github;
+    },
     forgejoProjectsAvailable: true,
   });
   const response = await app.inject({ url: '/projects/p1/available-repositories' });
@@ -95,5 +98,19 @@ it('leaves GitHub out when its App reaches no repository', async () => {
   expect(response.json<{ hosts: { id: string }[] }>().hosts.map((host) => host.id)).toEqual([
     'forgejo-1',
     'forgejo-2',
+  ]);
+});
+
+it('marks GitHub unavailable when its catalog fails, and still lists Forgejo', async () => {
+  const response = await availableRepositories(new Error('GitHub did not answer'));
+  expect(response.statusCode).toBe(200);
+  expect(
+    response
+      .json<{ hosts: { id: string; unavailable?: true }[] }>()
+      .hosts.map((host) => [host.id, host.unavailable === true]),
+  ).toEqual([
+    ['legacy-github', true],
+    ['forgejo-1', false],
+    ['forgejo-2', false],
   ]);
 });

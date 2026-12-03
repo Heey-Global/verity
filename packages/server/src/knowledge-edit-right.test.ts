@@ -2,6 +2,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import {
+  mayEditProjectKnowledge,
   registerKnowledgeFileRoutes,
   type KnowledgeFileRouteDeps,
 } from './knowledge-file-routes.js';
@@ -57,4 +58,21 @@ it('offers the editor only to people the write route admits', async () => {
 
 it('leaves pages editable where no right is wired', async () => {
   expect((await readPage(knowledgeApp(), 'reader')).json()).toMatchObject({ editable: true });
+});
+
+it('follows the rule the gate holds the page write route to', async () => {
+  // `reader` reads p1, `manager` manages it, `admin` administers.
+  const mayEdit = mayEditProjectKnowledge({
+    isActiveLocalUser: async () => true,
+    isActiveAdministrator: async (user) => user === 'admin',
+    hasProjectPermission: async (user, project, permission) =>
+      project === 'p1' && (user === 'manager' || permission === 'read'),
+    getSession: async () => undefined,
+  });
+  const as = (localUserId: string | null) => mayEdit({ localUserId } as never, 'p1');
+  expect(await as('reader')).toBe(false);
+  expect(await as('manager')).toBe(true);
+  expect(await as('admin')).toBe(true);
+  // The operator token passes no gate and may change everything.
+  expect(await as(null)).toBe(true);
 });

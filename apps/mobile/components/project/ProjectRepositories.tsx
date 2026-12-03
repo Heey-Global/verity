@@ -176,7 +176,7 @@ export function ProjectRepositories({
       </Group>
       {hosts.length === 0 && resource.data !== undefined ? (
         <Text variant="footnote" tone="faint">
-          No code host is connected yet. An administrator connects one in Connectors.
+          No code host offers a repository yet. An administrator sets code hosts up in Connectors.
         </Text>
       ) : null}
       <AddRepositorySheet

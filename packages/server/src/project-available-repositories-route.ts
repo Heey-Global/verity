@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { forgejoRepositories } from './forge-connection-routes.js';
 
 const params = z.object({ id: z.string().min(1) });
+const GITHUB = { id: 'legacy-github', provider: 'github', baseUrl: 'https://github.com' } as const;
 
 /** One code host a project's managers may add repositories from. */
 interface AvailableRepositoryHost {
@@ -39,36 +40,30 @@ export function registerProjectAvailableRepositoriesRoute(
     const { id } = params.parse(request.params);
     if (!(await deps.store.getProject(id)))
       return reply.code(404).send({ error: 'project not found' });
-    const hosts: AvailableRepositoryHost[] = [];
-    const github = await deps.githubRepositories();
-    if (github.length > 0)
-      hosts.push({
-        id: 'legacy-github',
-        provider: 'github',
-        baseUrl: 'https://github.com',
-        repositories: github.map(({ owner, repo }) => ({ owner, repo })),
-      });
-    if (deps.forgejoProjectsAvailable) {
-      const connections = (await deps.store.forgeConnections.list()).filter(
-        (connection) => connection.provider === 'forgejo',
-      );
-      for (const connection of connections) {
-        const host = {
-          id: connection.id,
-          provider: 'forgejo' as const,
-          baseUrl: connection.baseUrl,
+    const repositories = (listed: { owner: string; repo: string }[]) =>
+      listed.map(({ owner, repo }) => ({ owner, repo }));
+    const github: Promise<AvailableRepositoryHost[]> = deps.githubRepositories().then(
+      (listed) => (listed.length === 0 ? [] : [{ ...GITHUB, repositories: repositories(listed) }]),
+      () => [{ ...GITHUB, repositories: [], unavailable: true as const }],
+    );
+    const connections = deps.forgejoProjectsAvailable
+      ? (await deps.store.forgeConnections.list()).filter(
+          (connection) => connection.provider === 'forgejo',
+        )
+      : [];
+    // Asked side by side, so a slow host costs its own wait, not every host's.
+    const forgejo = connections.map(async (connection): Promise<AvailableRepositoryHost> => {
+      const host = { id: connection.id, provider: 'forgejo' as const, baseUrl: connection.baseUrl };
+      try {
+        return {
+          ...host,
+          repositories: repositories(await forgejoRepositories(deps.store, connection)),
         };
-        try {
-          const repositories = await forgejoRepositories(deps.store, connection);
-          hosts.push({
-            ...host,
-            repositories: repositories.map(({ owner, repo }) => ({ owner, repo })),
-          });
-        } catch {
-          hosts.push({ ...host, repositories: [], unavailable: true });
-        }
+      } catch {
+        return { ...host, repositories: [], unavailable: true };
       }
-    }
+    });
+    const hosts = [...(await github), ...(await Promise.all(forgejo))];
     reply.header('cache-control', 'no-store');
     return { hosts };
   });
