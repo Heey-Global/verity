@@ -18,6 +18,7 @@ export function useSessionRowCallbacks({
   reordering,
   canRun = true,
   canRemove = true,
+  canStar = true,
   onRename,
   onFavorite,
   onDelete,
@@ -28,10 +29,13 @@ export function useSessionRowCallbacks({
   sessions: readonly SessionSummary[];
   scope: string;
   reordering: boolean;
-  /** Renaming and starring need Execute in the sessions' project (ADR 0023 §1). */
+  /** Renaming needs Execute in the sessions' project (ADR 0023 §1); a star is
+   *  the person's own and offered to everyone who sees the session. */
   canRun?: boolean;
   /** Deleting needs Manage there. */
   canRemove?: boolean;
+  /** Starring needs only read access; outside a project an administrator's. */
+  canStar?: boolean;
   onRename: (session: SessionSummary) => void;
   onFavorite: (session: SessionSummary) => void;
   onDelete: (session: SessionSummary) => void;
@@ -54,6 +58,7 @@ export function useSessionRowCallbacks({
       reordering,
       canRun,
       canRemove,
+      canStar,
       onRename,
       onFavorite,
       onDelete,
@@ -77,7 +82,7 @@ export function useSessionRowCallbacks({
             ? previousRecord.callbacks
             : {
                 onRename: canRun ? () => onRename(session) : undefined,
-                onToggleFavorite: canRun ? () => onFavorite(session) : undefined,
+                onToggleFavorite: canStar ? () => onFavorite(session) : undefined,
                 onDelete: canRemove ? () => onDelete(session) : undefined,
                 onSelect: onSelect ? () => onSelect(session.sessionId) : undefined,
                 onOpen: () => onOpen(session),
@@ -102,6 +107,7 @@ export function useSessionRowCallbacks({
     reordering,
     canRun,
     canRemove,
+    canStar,
     onRename,
     onFavorite,
     onDelete,

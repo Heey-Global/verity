@@ -47,3 +47,20 @@ export function sessionProjectAccess(
     remove: allowed,
   };
 }
+
+/**
+ * What a session row offers: renaming needs Execute, deleting Manage, and a
+ * star only read access, which a session outside a project gives an
+ * administrator alone (ADR 0023 §1).
+ */
+export function sessionRowRights(
+  project: { viewer?: ProjectDetail['viewer'] } | undefined,
+  administrator: boolean | undefined,
+): { canRun: boolean; canRemove: boolean; canStar: boolean } {
+  const access = sessionProjectAccess(project, administrator);
+  return {
+    canRun: access.execute,
+    canRemove: access.manage,
+    canStar: project !== undefined || administrator !== false,
+  };
+}

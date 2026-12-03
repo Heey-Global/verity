@@ -13,7 +13,13 @@ export interface ProjectViewState {
 export interface SessionViewState {
   lastSeenEventCount: number | null;
   inboxDismissed: string[];
+  /** This person's own star; `null` keeps the session's shared one. */
+  favorite: boolean | null;
 }
+/** The project list's key in `user_overview_order`. */
+const PROJECT_ORDER_KEY = 'projects';
+/** The key of one project's sessions, as `session_overview_order` writes it. */
+const sessionOrderKey = (projectId: string | null) => JSON.stringify(projectId);
 export type ViewSubject = { kind: 'project'; id: string } | { kind: 'session'; id: string };
 
 /** Pure: the dismissed list after adding or removing `key`, newest last, bounded. */
@@ -34,6 +40,23 @@ export function nextInboxDismissed(
  */
 export class ViewStateStore {
   constructor(private readonly db: Kysely<Database>) {}
+
+  /**
+   * This person's session views and own session orders, read over one
+   * connection: the session list asks for both on every poll.
+   */
+  async sessionOverview(userId: string): Promise<{
+    views: Map<string, SessionViewState>;
+    orders: Map<string | null, string[]>;
+  }> {
+    return this.db.connection().execute(async (db) => {
+      const scoped = new ViewStateStore(db);
+      return {
+        views: await scoped.sessionViews(userId),
+        orders: await scoped.sessionOrders(userId),
+      };
+    });
+  }
 
   /** Returns whether the project exists. */
   async setProjectCollapsed(userId: string, projectId: string, collapsed: boolean) {
@@ -126,14 +149,18 @@ export class ViewStateStore {
   async sessionViews(userId: string): Promise<Map<string, SessionViewState>> {
     const rows = await this.db
       .selectFrom('user_view_state')
-      .select(['session_id', 'last_seen_event_count', 'inbox_dismissed'])
+      .select(['session_id', 'last_seen_event_count', 'inbox_dismissed', 'favorite'])
       .where('user_id', '=', userId)
       .where('session_id', 'is not', null)
       .execute();
     return new Map(
       rows.map((row) => [
         row.session_id!,
-        { lastSeenEventCount: row.last_seen_event_count, inboxDismissed: row.inbox_dismissed },
+        {
+          lastSeenEventCount: row.last_seen_event_count,
+          inboxDismissed: row.inbox_dismissed,
+          favorite: row.favorite,
+        },
       ]),
     );
   }
@@ -141,13 +168,75 @@ export class ViewStateStore {
   async sessionView(userId: string, sessionId: string): Promise<SessionViewState> {
     const row = await this.db
       .selectFrom('user_view_state')
-      .select(['last_seen_event_count', 'inbox_dismissed'])
+      .select(['last_seen_event_count', 'inbox_dismissed', 'favorite'])
       .where('user_id', '=', userId)
       .where('session_id', '=', sessionId)
       .executeTakeFirst();
     return {
       lastSeenEventCount: row?.last_seen_event_count ?? null,
       inboxDismissed: row?.inbox_dismissed ?? [],
+      favorite: row?.favorite ?? null,
     };
+  }
+
+  /** Stars or unstars a session for this person alone. Returns whether it exists. */
+  async setSessionFavorite(userId: string, sessionId: string, favorite: boolean) {
+    const result = await sql`insert into user_view_state (user_id, session_id, favorite)
+      select ${userId}, session_id, ${favorite} from sessions where session_id = ${sessionId}
+      on conflict (user_id, session_id) where session_id is not null
+      do update set favorite = excluded.favorite`.execute(this.db);
+    return (result.numAffectedRows ?? 0n) > 0n;
+  }
+
+  /** This person's own project order, or `undefined` to follow the central one. */
+  async projectOrder(userId: string): Promise<string[] | undefined> {
+    const row = await this.db
+      .selectFrom('user_overview_order')
+      .select('ids')
+      .where('user_id', '=', userId)
+      .where('group_key', '=', PROJECT_ORDER_KEY)
+      .executeTakeFirst();
+    return row?.ids;
+  }
+
+  /** This person's own session orders, keyed by project id (`null` outside one). */
+  async sessionOrders(userId: string): Promise<Map<string | null, string[]>> {
+    const rows = await this.db
+      .selectFrom('user_overview_order')
+      .select(['project_id', 'ids'])
+      .where('user_id', '=', userId)
+      .where('group_key', '!=', PROJECT_ORDER_KEY)
+      .execute();
+    return new Map(rows.map((row) => [row.project_id, row.ids]));
+  }
+
+  /** Keeps `ids` as this person's project order; unknown ids are read past. */
+  async setProjectOrder(userId: string, ids: readonly string[]): Promise<void> {
+    await this.writeOrder(userId, PROJECT_ORDER_KEY, null, ids);
+  }
+
+  /** Keeps `ids` as this person's order of one project's sessions. */
+  async setSessionOrder(
+    userId: string,
+    projectId: string | null,
+    ids: readonly string[],
+  ): Promise<void> {
+    await this.writeOrder(userId, sessionOrderKey(projectId), projectId, ids);
+  }
+
+  private async writeOrder(
+    userId: string,
+    groupKey: string,
+    projectId: string | null,
+    ids: readonly string[],
+  ): Promise<void> {
+    const value = JSON.stringify(ids);
+    await this.db
+      .insertInto('user_overview_order')
+      .values({ user_id: userId, group_key: groupKey, project_id: projectId, ids: value })
+      .onConflict((conflict) =>
+        conflict.columns(['user_id', 'group_key']).doUpdateSet({ ids: value }),
+      )
+      .execute();
   }
 }

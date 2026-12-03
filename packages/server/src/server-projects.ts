@@ -46,6 +46,7 @@ import {
 } from './server-types.js';
 import { createProjectViewerRights } from './project-viewer-rights.js';
 import { reportedToolkitDrift } from './toolkit-drift.js';
+import { personalProjectOrder } from './personal-overview.js';
 import {
   UNKNOWN_SANDBOX_UPDATE,
   veritySettingsStore,
@@ -373,22 +374,29 @@ export function installProjects(
             );
       const administrator =
         userId === null || (await deps.eventStore.isActiveAdministrator(userId));
+      // An administrator sees the central order they keep; a member their own.
+      const order = administrator
+        ? undefined
+        : await deps.eventStore.viewState.projectOrder(viewer);
       return measureLatencyPhase('project_overview', async () =>
-        projectsAsSeenBy(
-          viewer,
-          await withoutForeignFindings(
-            userId,
-            await publicProjects(
-              await projectsForOverview(
-                projects.filter(
-                  (project) =>
-                    appearsInProjectOverview(project) &&
-                    (readableIds === null || readableIds.has(project.id)),
+        personalProjectOrder(
+          await projectsAsSeenBy(
+            viewer,
+            await withoutForeignFindings(
+              userId,
+              await publicProjects(
+                await projectsForOverview(
+                  projects.filter(
+                    (project) =>
+                      appearsInProjectOverview(project) &&
+                      (readableIds === null || readableIds.has(project.id)),
+                  ),
+                  administrator,
                 ),
-                administrator,
               ),
             ),
           ),
+          order,
         ),
       );
     },
@@ -403,6 +411,7 @@ export function installProjects(
         ),
       );
     },
+    reorderOwn: (ids, viewer) => deps.eventStore.viewState.setProjectOrder(viewer, ids),
     forgejoEnabled: deps.forgejoEnabled === true,
     listAvailableRepositories: async () =>
       deps.listAvailableRepositories

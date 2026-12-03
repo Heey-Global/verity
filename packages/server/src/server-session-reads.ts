@@ -349,7 +349,13 @@ export function installSessionReads(
         ...(ownModel === undefined ? {} : { model: ownModel }),
         ...(people === undefined ? {} : { people, viewerUserId: viewer }),
         ...(sendRefusal === undefined ? {} : { sendRefusal }),
-        ...(await deps.eventStore.viewState.sessionView(viewer, id)),
+        ...(await deps.eventStore.viewState
+          .sessionView(viewer, id)
+          .then(({ favorite, ...view }) => ({
+            ...view,
+            // Their own star wins; one they never set keeps the shared one.
+            ...(favorite !== null ? { favorite } : {}),
+          }))),
         googleStatus: await sessionGoogleStatus(deps.eventStore, id, viewer ?? undefined),
         status,
         pendingPermissions,

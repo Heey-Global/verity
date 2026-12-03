@@ -19,6 +19,7 @@ export {
 } from './branch-api.js';
 import { addressedToViewerSchema, openChoicesSchema } from './sessionRequests.js';
 import { changeSubmissionsClient, sessionChangeSubmissionSchema } from './changeSubmissions.js';
+import { sessionFavoriteClient } from './sessionFavorite.js';
 import { mcpAppsClient } from './mcp-apps-client.js';
 import { attachmentsClient } from './attachments-client.js';
 import { SERVER_MAINTENANCE_MESSAGE, isAbortError, type ConnectionReporter } from './connection.js';
@@ -1976,12 +1977,6 @@ const sessionRenamedSchema = z.object({
 });
 export type SessionRenamed = z.infer<typeof sessionRenamedSchema>;
 
-const sessionFavoriteSchema = z.object({
-  sessionId: z.string().min(1),
-  favorite: z.boolean(),
-});
-export type SessionFavorite = z.infer<typeof sessionFavoriteSchema>;
-
 const sessionModelSwitchedSchema = z.object({
   sessionId: z.string().min(1),
   model: z.string().min(1),
@@ -2421,6 +2416,7 @@ export class VerityClient {
   readonly removeProjectDopplerBinding = this.doppler.removeBinding;
   readonly changeSubmissions = changeSubmissionsClient((path, init) => this.request(path, init));
   readonly saveSessionToProject = this.changeSubmissions.saveToProject;
+  readonly setSessionFavorite = sessionFavoriteClient((path, init) => this.request(path, init));
   readonly getProjectTeam = this.people.getProjectTeam;
   readonly createProjectInvitation = this.people.createProjectInvitation;
   readonly getProjectInvitation = this.people.getProjectInvitation;
@@ -5952,17 +5948,6 @@ export class VerityClient {
       body: JSON.stringify({ name }),
     });
     return sessionRenamedSchema.parse(await res.json());
-  }
-
-  /** Mark or unmark a session as a favorite; the mark is stored server-side so it
-   * syncs across devices. */
-  async setSessionFavorite(id: string, favorite: boolean): Promise<SessionFavorite> {
-    const res = await this.request(`/sessions/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ favorite }),
-    });
-    return sessionFavoriteSchema.parse(await res.json());
   }
 
   /** Switch the engine/model a session uses (the operator's pick is persisted, not a

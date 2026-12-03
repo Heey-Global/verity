@@ -1,7 +1,7 @@
 // The project page's session list (components/project/ProjectWork.tsx) for a
 // member: each action follows the route it calls (ADR 0023 §1). Starting a
-// session, starring and the session's settings need Execute in its project;
-// deleting needs Manage. A control the server would refuse fails only after
+// session and the session's settings need Execute in its project; deleting
+// needs Manage; a star is the person's own and needs only read access. A control the server would refuse fails only after
 // the member pressed it.
 import type { ProjectRecord, SessionSummary, VerityClient } from '@verity/mobile';
 import { act, render, screen } from '@testing-library/react-native';
@@ -63,8 +63,8 @@ async function renderWork(rights: ProjectRecord['viewer']) {
   return screen.UNSAFE_queryAllByType(SwipeActionButton).map(({ props }) => props.label);
 }
 
-it('offers a reader neither a new session nor any action on a session', async () => {
-  expect(await renderWork(viewer({ execute: false, manage: false }))).toEqual([]);
+it('offers a reader only their own star, and no new session', async () => {
+  expect(await renderWork(viewer({ execute: false, manage: false }))).toEqual(['Favorite']);
   expect(screen.getByText('blog')).toBeTruthy();
   expect(screen.queryByLabelText('New session')).toBeNull();
 });

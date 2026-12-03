@@ -91,7 +91,7 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { AttentionMarkers, drawsAttentionMarker } from '../components/AttentionMarkers';
 import { Icon } from '../components/Icon';
 import { ProjectGroupActions } from '../components/home/ProjectGroupActions';
-import { sessionProjectAccess } from '../lib/projectAccess';
+import { sessionProjectAccess, sessionRowRights } from '../lib/projectAccess';
 import { ProjectPortChip } from '../components/ProjectPortChip';
 import { ProjectOverviewList } from '../components/ProjectOverviewList';
 import { ProjectSessionsCollapse } from '../components/ProjectSessionsCollapse';
@@ -1551,13 +1551,11 @@ const ProjectGroup = memo(function ProjectGroup({
     floating,
   });
   const sessionDragOrder = useSessionDragOrder(group.sessions);
-  const groupAccess = sessionProjectAccess(group.project, administrator);
   const rowCallbacks = useSessionRowCallbacks({
     sessions: group.sessions,
     scope: group.id,
     reordering: sessionReordering,
-    canRun: groupAccess.execute,
-    canRemove: groupAccess.manage,
+    ...sessionRowRights(group.project, administrator),
     onRename: onRenameSession,
     onFavorite: onToggleFavoriteSession,
     onDelete: onDeleteSession,

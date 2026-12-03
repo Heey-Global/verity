@@ -32,6 +32,7 @@ beforeAll(async () => {
     forgejoEnabled: true,
     listOverview: () => Promise.resolve([]),
     reorder: () => Promise.resolve([]),
+    reorderOwn: () => Promise.resolve(),
     listAvailableRepositories: () => ctx.store.listProjects(),
     presentRepositories: (projects) => Promise.resolve(projects),
     localIdentityReservations: new Set(),

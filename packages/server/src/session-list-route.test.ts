@@ -29,7 +29,9 @@ it('shares overlapping bare/envelope reads after authorization, then reads afres
       listSessions,
       linkedSessionIds: async () => new Set(),
       sessionSortOrders: async () => new Map(),
-      viewState: { sessionViews: async () => new Map() } as never,
+      viewState: {
+        sessionOverview: async () => ({ views: new Map(), orders: new Map() }),
+      } as never,
     },
     summarizeSessions,
     collectAttention: async () => [],
@@ -94,7 +96,9 @@ it('gives each person their own read mark and dismissed items from one shared lo
       listSessions,
       linkedSessionIds: async () => new Set(),
       sessionSortOrders: async () => new Map(),
-      viewState: { sessionViews: async (user: string) => views.get(user)! } as never,
+      viewState: {
+        sessionOverview: async (user: string) => ({ views: views.get(user)!, orders: new Map() }),
+      } as never,
     },
     summarizeSessions: async () =>
       [{ sessionId: 's1', lastSeenEventCount: 9 }] as unknown as SessionSummary[],
@@ -128,7 +132,9 @@ it('marks a plan awaiting approval without sending its text', async () => {
       listSessions: async () => [],
       linkedSessionIds: async () => new Set(),
       sessionSortOrders: async () => new Map(),
-      viewState: { sessionViews: async () => new Map() } as never,
+      viewState: {
+        sessionOverview: async () => ({ views: new Map(), orders: new Map() }),
+      } as never,
     },
     summarizeSessions: async () =>
       [
@@ -207,7 +213,9 @@ it('addresses requests to the person a turn runs for, and secret prompts to Code
       listSessions: async () => [],
       linkedSessionIds: async () => new Set(),
       sessionSortOrders: async () => new Map(),
-      viewState: { sessionViews: async () => new Map() } as never,
+      viewState: {
+        sessionOverview: async () => ({ views: new Map(), orders: new Map() }),
+      } as never,
     },
     summarizeSessions: async () => summaries.map((summary) => ({ ...summary })),
     collectAttention: async () => [],
@@ -289,7 +297,9 @@ it('keeps the list up and shows every request when a rights check fails', async 
       listSessions: async () => [],
       linkedSessionIds: async () => new Set(),
       sessionSortOrders: async () => new Map(),
-      viewState: { sessionViews: async () => new Map() } as never,
+      viewState: {
+        sessionOverview: async () => ({ views: new Map(), orders: new Map() }),
+      } as never,
     },
     summarizeSessions: async () =>
       [
@@ -340,7 +350,9 @@ it('lists a submission for review to members with Code until one of them writes'
       listSessions: async () => [],
       linkedSessionIds: async () => new Set(),
       sessionSortOrders: async () => new Map(),
-      viewState: { sessionViews: async () => new Map() } as never,
+      viewState: {
+        sessionOverview: async () => ({ views: new Map(), orders: new Map() }),
+      } as never,
     },
     summarizeSessions: async () =>
       [{ sessionId: 's1', projectId: 'p', pendingPermissions: [] }] as unknown as SessionSummary[],
@@ -411,7 +423,9 @@ it('marks each row with the summary revision from before it was read', async () 
       listSessions: async () => [{ sessionId: 's1' }, { sessionId: 's2' }] as never,
       linkedSessionIds: async () => new Set(),
       sessionSortOrders: async () => new Map(),
-      viewState: { sessionViews: async () => new Map() } as never,
+      viewState: {
+        sessionOverview: async () => ({ views: new Map(), orders: new Map() }),
+      } as never,
     },
     summaryRevision: (id) => (id === 's1' ? revision : undefined),
     summarizeSessions: async (sessions) => {
@@ -448,7 +462,9 @@ it('leaves every field session.summary carries as summarizeSessions gives it', a
       listSessions: async () => [{ sessionId: 's1' }] as never,
       linkedSessionIds: async () => new Set(),
       sessionSortOrders: async () => new Map(),
-      viewState: { sessionViews: async () => new Map() } as never,
+      viewState: {
+        sessionOverview: async () => ({ views: new Map(), orders: new Map() }),
+      } as never,
     },
     summarizeSessions: async () => [{ ...summary }] as unknown as SessionSummary[],
     collectAttention: async () => [{ kind: 'server-level' }] as never,
@@ -479,7 +495,9 @@ it('tells only Code holders that a session found new vulnerable packages', async
       listSessions: async () => [],
       linkedSessionIds: async () => new Set(),
       sessionSortOrders: async () => new Map(),
-      viewState: { sessionViews: async () => new Map() } as never,
+      viewState: {
+        sessionOverview: async () => ({ views: new Map(), orders: new Map() }),
+      } as never,
     },
     summarizeSessions: async () =>
       [

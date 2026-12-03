@@ -552,6 +552,10 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
     { kind: 'session', parameter: 'id', permission: 'read' },
   ],
   [
+    routeScopeKey('PATCH', '/sessions/:id/favorite'),
+    { kind: 'session', parameter: 'id', permission: 'read' },
+  ],
+  [
     routeScopeKey('GET', '/projects/:id/knowledge/files'),
     { kind: 'project', parameter: 'id', permission: 'read' },
   ],
@@ -869,6 +873,10 @@ const activeUserRoutes = new Set([
   // one is checked against the target project there.
   routeScopeKey('GET', '/sessions'),
   routeScopeKey('POST', '/sessions'),
+  // An administrator orders the overview for everyone; a member keeps an order of
+  // their own, for projects they may read, decided inside the handlers.
+  routeScopeKey('PATCH', '/projects/order'),
+  routeScopeKey('PATCH', '/sessions/order'),
   routeScopeKey('GET', '/auth/session'),
   routeScopeKey('POST', '/auth/logout'),
   // Tasks are owner-scoped inside the handler (docs/TASKS_AND_QUICK_CAPTURE_CONCEPT.md §7.2).
@@ -907,8 +915,6 @@ export const ADMINISTRATOR_ONLY_RESOURCE_ROUTES: ReadonlySet<string> = new Set([
   routeScopeKey('POST', '/projects'),
   routeScopeKey('POST', '/projects/:id/link'),
   routeScopeKey('POST', '/projects/:id/link-github'),
-  routeScopeKey('PATCH', '/projects/order'),
-  routeScopeKey('PATCH', '/sessions/order'),
   routeScopeKey('POST', '/sessions/:id/project'),
   routeScopeKey('GET', '/sessions/:id/links'),
   routeScopeKey('GET', '/sessions/:id/linked-message-approvals'),

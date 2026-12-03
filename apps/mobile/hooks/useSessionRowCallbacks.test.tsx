@@ -84,8 +84,8 @@ it('retains sibling callbacks when one session changes and when the input array 
   expect(props.onOpen).toHaveBeenLastCalledWith(changed);
 });
 
-// Home's rows follow the project's rights (ADR 0023 §1): renaming and starring
-// need Execute, deleting needs Manage. A row given the action anyway fails only
+// Home's rows follow the project's rights (ADR 0023 §1): renaming needs Execute,
+// deleting Manage; a star is the person's own. A row given the action anyway fails only
 // after the member swiped it.
 it('leaves out the actions the person may not use in the project', () => {
   const props = options();
@@ -94,7 +94,7 @@ it('leaves out the actions the person may not use in the project', () => {
   );
   expect(reader.result.current.get('a')).toMatchObject({
     onRename: undefined,
-    onToggleFavorite: undefined,
+    onToggleFavorite: expect.any(Function),
     onDelete: undefined,
   });
   const member = renderHook(() =>
@@ -104,4 +104,9 @@ it('leaves out the actions the person may not use in the project', () => {
   expect(actions.onRename).toBeInstanceOf(Function);
   expect(actions.onToggleFavorite).toBeInstanceOf(Function);
   expect(actions.onDelete).toBeUndefined();
+  // A session outside a project is an administrator's, its star included.
+  const loose = renderHook(() =>
+    useSessionRowCallbacks({ ...props, canRun: false, canRemove: false, canStar: false }),
+  );
+  expect(loose.result.current.get('a')?.onToggleFavorite).toBeUndefined();
 });

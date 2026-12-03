@@ -23,6 +23,12 @@ import {
   tryRunExclusive,
 } from './server-fixture.test-helper.js';
 import { buildServer, type MeetingTranscriptResult } from './server.js';
+import { legacyAdministratorId } from './view-state-routes.js';
+
+// A star belongs to the person who set it; without accounts that is the one
+// implicit administrator.
+const ownStar = async () =>
+  (await ctx.store.viewState.sessionView(legacyAdministratorId, 's1')).favorite;
 
 describe('PATCH /sessions/:id (rename + switch engine)', () => {
   it('renames a session and echoes the new name', async () => {
@@ -77,7 +83,26 @@ describe('PATCH /sessions/:id (rename + switch engine)', () => {
       payload: { favorite: false },
     });
     expect(unmarked.json()).toEqual({ sessionId: 's1', favorite: false });
-    expect((await ctx.store.getSession('s1'))?.favorite).toBeUndefined();
+    expect(await ownStar()).toBe(false);
+  });
+
+  // A star someone never set keeps the shared one from before stars were
+  // personal; one they set wins, so unstarring hides a shared star for them.
+  it('lists the shared star until the person sets their own', async () => {
+    await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'm' });
+    await ctx.store.setSessionFavorite('s1', true);
+    const listed = async () =>
+      (await app.inject({ method: 'GET', url: '/sessions' }))
+        .json<{ sessionId: string; favorite?: boolean }[]>()
+        .find((s) => s.sessionId === 's1')?.favorite;
+    expect(await listed()).toBe(true);
+    await app.inject({
+      method: 'PATCH',
+      url: '/sessions/s1/favorite',
+      payload: { favorite: false },
+    });
+    expect(await listed()).toBe(false);
+    expect((await ctx.store.getSession('s1'))?.favorite).toBe(true);
   });
 
   it('applies a favorite together with a rename', async () => {
@@ -88,7 +113,8 @@ describe('PATCH /sessions/:id (rename + switch engine)', () => {
       payload: { name: 'Pinned', favorite: true },
     });
     expect(res.json()).toEqual({ sessionId: 's1', name: 'Pinned', favorite: true });
-    expect(await ctx.store.getSession('s1')).toMatchObject({ name: 'Pinned', favorite: true });
+    expect(await ctx.store.getSession('s1')).toMatchObject({ name: 'Pinned' });
+    expect(await ownStar()).toBe(true);
   });
 
   it('returns 404 when marking an unknown session as favorite', async () => {
@@ -278,7 +304,7 @@ describe('PATCH /sessions/:id (rename + switch engine)', () => {
     });
     const session = await ctx.store.getSession('s1');
     expect(session?.name).toBe('after');
-    expect(session?.favorite).toBe(true);
+    expect(await ownStar()).toBe(true);
     expect(res.json()).toMatchObject({
       error: expect.stringContaining('the favorite change in this request was applied'),
     });
@@ -312,7 +338,7 @@ describe('PATCH /sessions/:id (rename + switch engine)', () => {
     expect(res.headers['retry-after']).toBe('5');
     const session = await ctx.store.getSession('s1');
     expect(session?.name).toBe('after');
-    expect(session?.favorite).toBe(true);
+    expect(await ownStar()).toBe(true);
     expect(res.json()).toMatchObject({
       error: expect.stringContaining('the favorite change in this request was applied'),
     });

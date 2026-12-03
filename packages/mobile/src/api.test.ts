@@ -2412,7 +2412,7 @@ describe('VerityClient.setSessionFavorite', () => {
     const res = await client.setSessionFavorite('s1', true);
 
     expect(res).toEqual({ sessionId: 's1', favorite: true });
-    expect(calls[0]?.url).toBe('http://host/sessions/s1');
+    expect(calls[0]?.url).toBe('http://host/sessions/s1/favorite');
     expect(calls[0]?.init?.method).toBe('PATCH');
     // A stray `name` key would rename (or clear the name of) the session.
     expect(calls[0]?.init?.body).toBe(JSON.stringify({ favorite: true }));
