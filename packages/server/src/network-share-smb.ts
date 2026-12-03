@@ -566,7 +566,7 @@ async function remoteDigest(
   const reservation = await reserveNetworkShareStaging(
     dir,
     BigInt(Math.max(size + 1, 4096)),
-    4_194_304n,
+    2_000_000_000n,
   );
   const local = join(dir, 'digest');
   try {

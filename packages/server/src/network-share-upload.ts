@@ -5,6 +5,11 @@ import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
 import { join } from 'node:path';
 import { openWorkspaceSlot } from './workspace-file-slot.js';
 
+import {
+  reapStaleStaging,
+  trackTransferStaging,
+  WORKSPACE_UPLOAD_STAGING_PREFIX,
+} from './network-share-download.js';
 import { reserveNetworkShareStaging } from './network-share-staging-space.js';
 
 export async function uploadFromWorktree(
@@ -31,15 +36,18 @@ export async function uploadFromWorktree(
           throw new Error('The workspace file changed during upload.');
       };
       await verify();
+      void reapStaleStaging(slot.stagingParent).catch(() => undefined);
       const reservation = await reserveNetworkShareStaging(
         slot.stagingParent,
         initial.size,
         2_000_000_000n,
       );
       let staging: string | undefined;
+      let untrack: (() => void) | undefined;
       try {
         signal?.throwIfAborted();
-        staging = await mkdtemp(join(slot.stagingParent, '.verity-upload-'));
+        staging = await mkdtemp(join(slot.stagingParent, WORKSPACE_UPLOAD_STAGING_PREFIX));
+        untrack = trackTransferStaging(staging);
         const snapshot = join(staging, 'payload');
         if (size === 0) await writeFile(snapshot, '', { flag: 'wx', mode: 0o600 });
         else {
@@ -61,6 +69,7 @@ export async function uploadFromWorktree(
         return size;
       } finally {
         if (staging) await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+        untrack?.();
         reservation.release();
       }
     } finally {

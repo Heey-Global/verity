@@ -164,7 +164,7 @@ function forwardedHeaders(headers: IncomingMessage['headers']): IncomingMessage[
 // An ACP tool call parks this HTTP request while the user decides. Keep the
 // ordinary proxy deadline tight, but give this one internal endpoint enough
 // time to cover the approval window and return the tool result afterwards.
-export const INTERNAL_MCP_TIMEOUT_MS = MCP_GATEWAY_APPROVAL_TIMEOUT_MS + 30_000;
+export const INTERNAL_MCP_TIMEOUT_MS = MCP_GATEWAY_APPROVAL_TIMEOUT_MS + 210_000;
 const INTERNAL_MCP_PATHS = new Set(['/internal/mcp', '/internal/control-plane/mcp']);
 // A share.create response may take 120 seconds; the proxy must outlive it so
 // the app receives the actual result instead of an ambiguous 502.

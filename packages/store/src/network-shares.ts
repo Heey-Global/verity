@@ -67,7 +67,7 @@ async function lockGrantPaths(db: Kysely<Database>, endpoint: ShareEndpoint): Pr
   const result = await sql<{ locked: boolean }>`
     select pg_try_advisory_xact_lock(hashtext(
       'network-share-grant-paths:' ||
-      json_build_array(lower(${endpoint.host}::text), ${endpoint.port ?? 445}::int, lower(${endpoint.share}::text))::text
+      lower(${endpoint.share}::text)
     )) as locked`.execute(db);
   if (!result.rows[0]?.locked) throw new NetworkShareGrantBusyError();
 }
@@ -513,16 +513,19 @@ export class NetworkShareStore {
    * point at the same path. Renaming, moving or deleting must leave these
    * paths alone.
    */
-  async grantedPaths(connectionId: string): Promise<string[]> {
+  async grantedPaths(connectionId: string, includeHostAliases = false): Promise<string[]> {
     const rows = await this.db
       .selectFrom('network_share_connections as own')
-      .innerJoin('network_share_connections as c', (join) =>
-        join
+      .innerJoin('network_share_connections as c', (join) => {
+        const sameShare = join.on(sql`lower(c.share)`, '=', sql`lower(own.share)`);
+        // SMB does not expose a stable server identity through smbclient. For
+        // recursive deletion, overlapping grants on a same-named share must
+        // be treated as potentially aliased even when host or port differ.
+        if (includeHostAliases) return sameShare;
+        return sameShare
           .on(sql`lower(c.host)`, '=', sql`lower(own.host)`)
-          .on(sql`lower(c.share)`, '=', sql`lower(own.share)`)
-          // No port means SMB's default, 445; both name the same server.
-          .on(sql<boolean>`coalesce(c.port, 445) = coalesce(own.port, 445)`),
-      )
+          .on(sql<boolean>`coalesce(c.port, 445) = coalesce(own.port, 445)`);
+      })
       .innerJoin('project_network_share_folders as f', 'f.connection_id', 'c.id')
       .select('f.path')
       .distinct()

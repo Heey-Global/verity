@@ -11,21 +11,34 @@ import { openWorkspaceSlot } from './workspace-file-slot.js';
 
 const exec = promisify(execFile);
 export const WORKSPACE_DOWNLOAD_STAGING_PREFIX = '.verity-download-';
-/** Running downloads, each holding a full-size slot against the disk reserve. */
+export const WORKSPACE_UPLOAD_STAGING_PREFIX = '.verity-upload-';
 const activeStaging = new Set<string>();
+
+export function trackTransferStaging(path: string): () => void {
+  activeStaging.add(path);
+  return () => {
+    activeStaging.delete(path);
+  };
+}
 const INITIAL_RESERVATION = 100_000_000;
 /** Space that must stay free on the data volume after a full-size download. */
 const DOWNLOAD_FREE_SPACE_RESERVE = 2_000_000_000;
 /** A hard link is one metadata operation; anything slower is a hung volume. */
 export const LINK_TIMEOUT_MS = 10_000;
-/** Longer than any download may run, so only spools of a crashed server match. */
+/** Allow stale spools a grace period before reclaiming them. */
 const STALE_STAGING_MS = 6 * 60 * 60 * 1000;
 
-/** Removes spools a server crash left behind; they can hold up to 100 MB each. */
+/** Removes transfer spools left by a previous server process. */
 export async function reapStaleStaging(directory: string, now = Date.now()): Promise<void> {
   const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
   for (const entry of entries) {
-    if (!entry.isDirectory() || !entry.name.startsWith(WORKSPACE_DOWNLOAD_STAGING_PREFIX)) continue;
+    if (
+      !entry.isDirectory() ||
+      ![WORKSPACE_DOWNLOAD_STAGING_PREFIX, WORKSPACE_UPLOAD_STAGING_PREFIX].some((prefix) =>
+        entry.name.startsWith(prefix),
+      )
+    )
+      continue;
     const path = join(directory, entry.name);
     const info = await lstat(path).catch(() => undefined);
     if (info && !activeStaging.has(path) && now - info.mtimeMs > STALE_STAGING_MS)
@@ -129,7 +142,7 @@ export async function downloadToWorktree(
     );
     const { resize } = reservation;
     const staging = await mkdtemp(join(stagingParent, WORKSPACE_DOWNLOAD_STAGING_PREFIX));
-    activeStaging.add(staging);
+    const untrack = trackTransferStaging(staging);
     try {
       const handle = await open(join(staging, 'payload'), 'wx', 0o644);
       try {
@@ -191,7 +204,7 @@ export async function downloadToWorktree(
       }
     } finally {
       await rm(staging, { recursive: true, force: true }).catch(() => undefined);
-      activeStaging.delete(staging);
+      untrack();
     }
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;

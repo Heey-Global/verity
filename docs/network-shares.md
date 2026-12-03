@@ -154,6 +154,9 @@ environment to a JSON array of exact host, port and share triples, for example
 `[["nas.example.net", 445, "archive"]]`. Use port 445 for a default-port
 connection. Remove the entry before changing the server's link policy.
 Verity checks the configured endpoint at inventory time and at execution.
+Recursive deletion conservatively protects overlapping grant paths on
+connections with the same share name, even if they use different hostnames
+or ports.
 
 Recursive deletion compares file contents with SHA-256 as well as SMB metadata.
 The final content check and deletion use one exclusive SMB file handle. If the

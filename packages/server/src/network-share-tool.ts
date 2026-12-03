@@ -636,7 +636,7 @@ export function createNetworkShareTool(deps: {
                       );
                   };
                   await verifyWriteAccess();
-                  const granted = await shares.grantedPaths(folder.connectionId);
+                  const granted = await shares.grantedPaths(folder.connectionId, true);
                   if (granted.some((path) => networkSharePathWithin(sharePath, path)))
                     throw new ControlPlaneSessionAuthorityError(
                       'The target contains a protected project folder.',
