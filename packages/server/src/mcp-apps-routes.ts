@@ -301,6 +301,8 @@ export function registerMcpAppsRoutes(app: FastifyInstance, deps: McpAppsRouteDe
             return reply.code(404).send({ error: 'MCP app access changed' });
           if (gone.signal.aborted) return reply.code(409).send({ error: 'Caller went away' });
           const { result } = await rpc(resolved.connection, 'tools/call', call, sessionId, version);
+          if ((await resolve(id, appId, userId)) === undefined)
+            return reply.code(404).send({ error: 'MCP app access changed' });
           if (Buffer.byteLength(JSON.stringify(result)) > 1024 * 1024)
             throw new Error('MCP app result too large');
           // The result answers this call only. The card keeps the result of the tool call

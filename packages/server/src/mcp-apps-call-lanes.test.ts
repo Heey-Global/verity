@@ -38,11 +38,16 @@ function setup() {
   });
   const events = [card(APP_A), card(APP_B)];
   let user: string | null = 'user-a';
+  let connected = true;
   const authorizeRequest = vi.fn(async () => true);
   // Holds every tools/call until released, so tests can observe waiting calls.
   let gate: Promise<void> = Promise.resolve();
+  const callStarted = vi.fn();
   const rpc: typeof fixture.rpc = async (...args) => {
-    if (args[1] === 'tools/call') await gate;
+    if (args[1] === 'tools/call') {
+      callStarted();
+      await gate;
+    }
     return fixture.rpc(...args);
   };
   const app = Fastify();
@@ -54,7 +59,7 @@ function setup() {
   registerMcpAppsRoutes(app, {
     authorizeRequest,
     captureDocumentAccess: () => () => authorizeRequest(),
-    resolveConnection: async () => connection,
+    resolveConnection: async () => (connected ? connection : undefined),
     getProjectId: async () => 'p',
     getApp: async (_sessionId, appId) => events.findLast((event) => event.appId === appId),
     rpc,
@@ -71,6 +76,10 @@ function setup() {
     call,
     authorizeRequest,
     executed,
+    callStarted,
+    disconnect: () => {
+      connected = false;
+    },
     started: () => fixture.calls.filter((c) => c.method === 'tools/list').length,
     hold() {
       let open!: () => void;
@@ -99,6 +108,20 @@ describe('MCP Apps calls without a Verity approval', () => {
     expect(f.executed()).toBe(0);
     expect((await f.call('refresh')).statusCode).toBe(200);
     expect(f.authorizeRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it('withholds the result when the connection is revoked during the call', async () => {
+    const f = setup();
+    const open = f.hold();
+    const response = f.call('refresh');
+    try {
+      await vi.waitFor(() => expect(f.callStarted).toHaveBeenCalledOnce());
+      f.disconnect();
+    } finally {
+      open();
+    }
+    expect((await response).statusCode).toBe(404);
+    expect(f.executed()).toBe(1);
   });
 
   it('runs calls without a known account, which the session rights already admitted', async () => {
