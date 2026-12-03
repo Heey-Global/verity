@@ -70,3 +70,17 @@ it('keeps the Code tab reachable while its checkout is missing', () => {
   fireEvent.press(screen.getByLabelText('Google Drive'));
   expect(drive).toHaveBeenCalledTimes(1);
 });
+
+// Restoring needs Code; a member without it would press Restore and be refused.
+it('leaves the restore to members with Code and says so', () => {
+  render(
+    <CodeWorkspaceNotice
+      restoring={false}
+      failure={null}
+      onRestore={undefined}
+      onOpenDocuments={undefined}
+    />,
+  );
+  expect(screen.queryByText('Restore')).toBeNull();
+  expect(screen.getByText(/Someone with Code in this project can restore it/)).toBeTruthy();
+});

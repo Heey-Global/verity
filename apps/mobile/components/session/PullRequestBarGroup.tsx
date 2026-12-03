@@ -140,7 +140,8 @@ function PullRequestBar({
   repositoryName?: string;
   /** Absent for GitHub; the bar names and marks the host it opens. */
   codeHost: UseBranches['codeHost'];
-  onMerge: UseBranches['mergePullRequest'];
+  /** Absent without Code in the project: the bar then reads as no merge right. */
+  onMerge: UseBranches['mergePullRequest'] | undefined;
   onRefresh: () => void;
   onDismiss?: () => void;
 }) {
@@ -180,7 +181,7 @@ function PullRequestBar({
   // `mergeable: null` right after a push means "still computing", not blocked — both
   // are resolved inside `pullRequestMergeButton`.
   const button = pullRequestMergeButton(
-    mergeRejected && mergePermissionDenied
+    (mergeRejected && mergePermissionDenied) || onMerge === undefined
       ? { ...pullRequest, viewerCanMerge: false }
       : pullRequest,
     { merging, mergeRejected, mergeRetryable: mergeRejected && mergeRetryable },
@@ -235,7 +236,7 @@ function PullRequestBar({
   }, [mergeRejectedFor, pending, pullRequestStateKey]);
 
   const merge = (): void => {
-    if (!mergeButtonEnabled) return;
+    if (!mergeButtonEnabled || onMerge === undefined) return;
     void (async () => {
       setMerging(true);
       setError(undefined);

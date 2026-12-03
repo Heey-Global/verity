@@ -14,7 +14,8 @@ export function CodeWorkspaceNotice({
   restoring: boolean;
   /** Why the last restore failed, shown under Details. */
   failure: string | null;
-  onRestore: () => void;
+  /** Absent without Code in the project, which restoring needs. */
+  onRestore: (() => void) | undefined;
   onOpenDocuments: (() => void) | undefined;
 }) {
   if (restoring)
@@ -35,11 +36,13 @@ export function CodeWorkspaceNotice({
         detail={
           failure
             ? 'Restoring did not succeed; Details says why. Your documents are not affected, and you can try again.'
-            : "This session's code checkout is missing on the server. Restore looks for this session's saved checkout and branch. Your documents are not affected."
+            : onRestore
+              ? "This session's code checkout is missing on the server. Restore looks for this session's saved checkout and branch. Your documents are not affected."
+              : "This session's code checkout is missing on the server. Someone with Code in this project can restore it. Your documents are not affected."
         }
         actions={
           <View style={styles.actions}>
-            <Button label="Restore" size="small" onPress={onRestore} />
+            {onRestore ? <Button label="Restore" size="small" onPress={onRestore} /> : null}
             {onOpenDocuments ? (
               <Button
                 label="Open Documents"

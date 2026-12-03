@@ -3,7 +3,17 @@ import {
   reconcileSessionPermissions,
   scopedDecisionNotice,
 } from './sessionPermissions.js';
-import { normalizeDetailRateLimit, toDisplayAttachment } from './sessionDetailNormalize.js';
+import {
+  DETAIL_RETRY_MS,
+  detailReadRefused,
+  normalizeDetailRateLimit,
+  toDisplayAttachment,
+} from './sessionDetailNormalize.js';
+import {
+  mockupDecisionError,
+  planningDecisionError,
+  sameMockupReview,
+} from './sessionDecisions.js';
 import {
   markSessionSwitch,
   sessionSwitchTiming,
@@ -63,14 +73,15 @@ interface PendingEntry extends PendingMessage {
   sinceSeq: number;
 }
 
-/** The render state the chat screen consumes. */
-export interface SessionModelState {
+/** The render state the chat screen consumes, with what the person may do (`viewer`). */
+export interface SessionModelState extends Pick<SessionDetail, 'viewer'> {
   googleStatus?: SessionDetail['googleStatus'];
   /** Names by user id in a session several people write in; absent otherwise. */
   people?: SessionDetail['people'];
   viewerUserId?: SessionDetail['viewerUserId'];
   /** Why sending would be refused to this person; absent when it would not. */
   sendRefusal?: SessionDetail['sendRefusal'];
+  /** The detail read has answered, with the session or with a refusal. */
   detailLoaded?: boolean;
   /** Live transcript + status + usage (from the stream's reducer). */
   session: SessionState;
@@ -253,52 +264,6 @@ export interface SessionModelOptions {
   ready?: Promise<unknown>;
 }
 
-/** What the card says when ending planning failed. A 409 with a code this
- *  build does not know shows the server's own text, so a newer refusal is not
- *  mistaken for planning having ended. */
-/** The server answers with the stored review; compare what the bar shows. */
-function sameMockupReview(a: MockupReview | undefined, b: MockupReview | undefined): boolean {
-  if (a === undefined || b === undefined) return a === b;
-  return (
-    a.state === b.state &&
-    a.revision === b.revision &&
-    a.screens.length === b.screens.length &&
-    a.screens.every((screen, index) => {
-      const other = b.screens[index]!;
-      return (
-        screen.name === other.name &&
-        screen.attachment === other.attachment &&
-        screen.verdict === other.verdict
-      );
-    })
-  );
-}
-
-function mockupDecisionError(error: unknown): string {
-  if (!(error instanceof VerityApiError)) return 'Could not save your review. Try again.';
-  if (error.status === 409 && error.code === 'stale')
-    return 'The mockups were updated. Please review the current ones.';
-  if (error.status === 409 && error.code === 'notPending')
-    return 'These mockups are no longer waiting for review.';
-  return error.message;
-}
-
-function planningDecisionError(error: unknown): string {
-  if (!(error instanceof VerityApiError) || error.status !== 409)
-    return 'Could not end planning. Try again.';
-  switch (error.code) {
-    case 'stalePlan':
-      return 'The plan was updated. Please review it again.';
-    case 'openDecisions':
-      return 'Answer the open decisions first; the plan will be revised.';
-    case undefined:
-    case 'notPlanning':
-      return 'Planning already ended.';
-    default:
-      return error.message;
-  }
-}
-
 /**
  * Headless controller for the chat screen: drives the {@link SessionStream}
  * lifecycle (live transcript via the reducer) and sends operator turns through
@@ -321,9 +286,12 @@ export class SessionModel {
   private _model: string | undefined;
   private _modelSwitched = false;
   private _googleStatus: SessionDetail['googleStatus'];
-  private _shared: Pick<SessionDetail, 'people' | 'viewerUserId' | 'sendRefusal'> = {};
+  private _shared: Pick<SessionDetail, 'people' | 'viewerUserId' | 'sendRefusal' | 'viewer'> = {};
   private _detailLoaded = false;
   private detailRead: AbortController | undefined;
+  private detailRetry: { timer?: ReturnType<typeof setTimeout>; ms: number } = {
+    ms: DETAIL_RETRY_MS,
+  };
   private _projectId: string | null | undefined;
   private _switchingModel = false;
   private _modelSwitchPending = false;
@@ -705,6 +673,7 @@ export class SessionModel {
   start(): void {
     this._running = true;
     this._paused = false;
+    this.detailRetry.ms = DETAIL_RETRY_MS;
     this.whenCreated(() => this.open());
   }
 
@@ -757,6 +726,7 @@ export class SessionModel {
         return;
       }
       this.stream.resume();
+      if (!this._detailLoaded) void this.loadDetail();
       if (this._historyAttemptComplete) this.startActivityPoll();
     });
   }
@@ -1177,8 +1147,8 @@ export class SessionModel {
       });
       if (controller.signal.aborted) return;
       this._googleStatus = detail.googleStatus;
-      const { people, viewerUserId, sendRefusal } = detail;
-      this._shared = { people, viewerUserId, sendRefusal };
+      const { people, viewerUserId, sendRefusal, viewer } = detail;
+      this._shared = { people, viewerUserId, sendRefusal, viewer };
       this._detailLoaded = true;
       reconcileSessionPermissions(this.stream, detail, seqAtRequest);
       this._name = detail.name;
@@ -1217,9 +1187,24 @@ export class SessionModel {
         this._mockupReview = detail.mockupReview;
       }
       this.emit();
-    } catch {
-      // leave undefined; the send path's 410 handling is the backstop
+    } catch (error) {
+      // leave undefined; the send path's 410 handling is the backstop.
+      if (controller.signal.aborted || this._detailLoaded) return;
+      if (!detailReadRefused(error)) return this.retryDetail();
+      // The screen then offers what it did before it knew rights.
+      this._detailLoaded = true;
+      this.emit();
     }
+  }
+
+  /** Read the detail again until it answers once; a later refresh keeps the last. */
+  private retryDetail(): void {
+    clearTimeout(this.detailRetry.timer);
+    const { ms } = this.detailRetry;
+    this.detailRetry = { ms: Math.min(ms * 2, 30_000) };
+    this.detailRetry.timer = setTimeout(() => {
+      if (this._running && !this._paused && !this._detailLoaded) void this.loadDetail();
+    }, ms);
   }
 
   /**
@@ -1270,6 +1255,7 @@ export class SessionModel {
   stop(): void {
     this._running = false;
     this.detailRead?.abort();
+    clearTimeout(this.detailRetry.timer);
     this._historyLoad?.abort();
     this._historyLifetime.abort();
     this.stream.stop();

@@ -111,6 +111,28 @@ describe('AutomationBar', () => {
   });
 });
 
+// Deleting, pausing and resuming need Execute; a reader who pressed them would be refused.
+describe('an automation as a reader sees it', () => {
+  it('shows the bar and the details without changing anything', () => {
+    render(<AutomationBar automation={automation} onOpen={jest.fn()} />);
+    expect(screen.queryByRole('button', { name: 'Delete automation' })).toBeNull();
+    screen.unmount();
+    render(
+      <AutomationSheet
+        automation={automation}
+        updating={false}
+        onToggle={jest.fn()}
+        onDelete={jest.fn()}
+        onClose={jest.fn()}
+        readOnly
+      />,
+    );
+    expect(screen.getByText('Has not run yet.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Pause automation' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete automation' })).toBeNull();
+  });
+});
+
 describe('AutomationSheet', () => {
   it('pauses an active automation and resumes a paused one', () => {
     const onToggle = jest.fn();

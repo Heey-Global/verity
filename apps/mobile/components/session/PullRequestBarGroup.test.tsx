@@ -53,3 +53,20 @@ it('expands into status-ordered repository rows and routes merge and dismiss ind
   expect(onMerge).toHaveBeenCalledWith(42, 'app', undefined);
   expect(onDismiss).toHaveBeenCalledWith(closed);
 });
+
+// Merging adds code to the project: without Code the server refuses it, even
+// when the code host would let this person merge.
+it('offers no merge to a member without Code in the project', () => {
+  render(
+    <PullRequestBarGroup
+      pullRequests={[{ ...pull('app', 'success'), viewerCanMerge: true }]}
+      confirmHint={async () => true}
+      onMerge={undefined}
+      onRefresh={jest.fn()}
+      onDismiss={jest.fn()}
+      codeHost={undefined}
+    />,
+  );
+  expect(screen.queryByRole('button', { name: /^Merge pull request/, disabled: false })).toBeNull();
+  expect(screen.getByText('Maintainer merge')).toBeTruthy();
+});

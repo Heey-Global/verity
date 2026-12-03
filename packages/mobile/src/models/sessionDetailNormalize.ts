@@ -1,5 +1,5 @@
 import type { Attachment } from '@verity/events';
-import { type SessionDetail, type TurnRequest } from '../api.js';
+import { type SessionDetail, type TurnRequest, VerityApiError } from '../api.js';
 import type { SessionState } from '../reducer.js';
 import { engineLabel } from '../ui/modelPicker.js';
 
@@ -48,4 +48,21 @@ export function normalizeDetailRateLimit(
     ...(rateLimit.usedPercent !== undefined ? { usedPercent: rateLimit.usedPercent } : {}),
     providerLabel,
   };
+}
+
+/** A failed detail read is retried after this, doubling up to half a minute: the
+ * screen withholds what the person may do until it has read their rights. */
+export const DETAIL_RETRY_MS = 2_000;
+
+/** Whether a failed detail read will fail the same way again: the session is
+ * gone or forbidden. A timeout, rate limit, outage or network error passes, so
+ * reading again settles the person's rights. */
+export function detailReadRefused(error: unknown): boolean {
+  return (
+    error instanceof VerityApiError &&
+    error.status >= 400 &&
+    error.status < 500 &&
+    error.status !== 408 &&
+    error.status !== 429
+  );
 }
