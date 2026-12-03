@@ -60,6 +60,16 @@ jest.mock('expo-file-system', () => {
     constructor(...parts: unknown[]) {
       this.uri = join(parts);
     }
+    get name() {
+      return this.uri.split('/').pop()!;
+    }
+    list() {
+      const names = new Set<string>();
+      for (const key of mockDocuments.keys())
+        if (key.startsWith(`${this.uri}/`))
+          names.add(key.slice(this.uri.length + 1).split('/')[0]!);
+      return [...names].map((name) => new Directory(this.uri, name));
+    }
     create() {}
     get exists() {
       return [...mockDocuments.keys()].some((key) => key.startsWith(`${this.uri}/`));
@@ -376,4 +386,13 @@ it('touches no folder when it settles an entry that kept no files', async () => 
   );
   expect(await saved()).toEqual([]);
   expect(mockDocuments.size).toBe(1);
+});
+
+it('clears files no stored message names, but not those of a message being sent', async () => {
+  // Left by an app stopped between writing a message's files and storing its entry.
+  mockDocuments.set('file:///documents/verity-outbox/request-orphan/0', 'left over');
+  mockClient.sendAssistantMessage.mockRejectedValue(new TypeError('offline'));
+  // The first send loads the outbox, and with it sweeps, while its own files exist.
+  await sendToVerity({ text: 'Compare these', input: 'text', attachments: [photo] });
+  expect([...mockDocuments.keys()]).toEqual(['file:///documents/verity-outbox/request-1/0']);
 });

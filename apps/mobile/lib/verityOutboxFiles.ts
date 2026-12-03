@@ -89,3 +89,20 @@ export function dropOutboxAttachments(requestId: string): void {
     // Nothing the user can do about it, and the message itself is settled.
   }
 }
+
+/**
+ * Deletes the folders no entry names: left behind when the app was stopped between
+ * writing a message's files and storing its entry. `keep` holds every id that may
+ * still own files, including messages being written right now.
+ */
+export function sweepOutboxAttachments(keep: ReadonlySet<string>): void {
+  if (Platform.OS === 'web') return;
+  try {
+    const root = new Directory(Paths.document, FOLDER);
+    if (!root.exists) return;
+    for (const item of root.list())
+      if (item instanceof Directory && !keep.has(item.name)) item.delete();
+  } catch {
+    // A sweep that fails only leaves the space taken until the next one.
+  }
+}

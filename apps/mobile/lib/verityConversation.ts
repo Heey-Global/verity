@@ -15,6 +15,7 @@ import {
   dropOutboxAttachments,
   keepOutboxAttachments,
   readOutboxAttachments,
+  sweepOutboxAttachments,
   type OutboxAttachment,
 } from './verityOutboxFiles';
 
@@ -72,6 +73,9 @@ function set(next: Partial<VerityState>): void {
   for (const listener of listeners) listener();
 }
 
+/** Messages whose files are written but whose entry is not stored yet. */
+const keeping = new Set<string>();
+
 /** Loads the saved outbox once. A failed read is tried again next time and
  *  fails the caller, so no later save can overwrite words it did not load. */
 function restore(): Promise<void> {
@@ -84,6 +88,9 @@ function restore(): Promise<void> {
         // Unreadable for good: starting empty beats refusing every message from now on.
       }
       if (Array.isArray(saved)) set({ outbox: [...(saved as Outgoing[]), ...state.outbox] });
+      sweepOutboxAttachments(
+        new Set([...state.outbox.map((entry) => entry.requestId), ...keeping]),
+      );
     })
     .catch((error: unknown) => {
       restored = null;
@@ -337,11 +344,11 @@ export async function sendToVerity(
   if (scope === null) throw new Error('Sign in to talk to Verity.');
   const requestId = origin?.requestId ?? randomUUID();
   // Written before the entry, so a stored entry never names a file that is not there.
-  const attachments =
-    message.attachments !== undefined && message.attachments.length > 0
-      ? keepOutboxAttachments(requestId, message.attachments)
-      : undefined;
+  const attached = message.attachments !== undefined && message.attachments.length > 0;
+  if (attached) keeping.add(requestId);
+  let attachments: OutboxAttachment[] | undefined;
   try {
+    attachments = attached ? keepOutboxAttachments(requestId, message.attachments!) : undefined;
     await enqueue({
       kind: 'message',
       requestId,
@@ -358,6 +365,8 @@ export async function sendToVerity(
     if (attachments !== undefined && !state.outbox.some((item) => item.requestId === requestId))
       dropOutboxAttachments(requestId);
     throw error;
+  } finally {
+    keeping.delete(requestId);
   }
 }
 
