@@ -188,8 +188,19 @@ class ComposedProof(unittest.TestCase):
             path.write_text(json.dumps(helper))
             self.assertTrue(composed.verify(root)['complete'])
 
+    def test_accepts_final_pre_kill_renewal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.fixture(root)
+            path = root / 'composed-helper-proof.json'
+            helper = json.loads(path.read_text())
+            helper['beforeKill']['deadline_ns'] = '2400000000'
+            path.write_text(json.dumps(helper))
+            self.assertTrue(composed.verify(root)['complete'])
+
     def test_rejects_helper_killed_without_an_active_lease(self):
-        for field, value in [('accepted', 0), ('deadline_ns', '1300000000')]:
+        for field, value in [('accepted', 0), ('deadline_ns', '1300000000'),
+                             ('deadline_ns', '2600000000')]:
             with self.subTest(field=field), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 self.fixture(root)
