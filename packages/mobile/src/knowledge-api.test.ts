@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { VerityClient } from './api.js';
+import { VerityApiError, VerityClient } from './api.js';
 
 describe('knowledge client', () => {
   it('carries the loaded revision to the server and encodes document identifiers', async () => {
@@ -159,4 +159,164 @@ it('round-trips original metadata and bytes through the portable source bundle',
     ...bundle,
   });
   expect(transport.mock.calls[0]?.[0]).toContain('folderId=source%2Ffolder');
+});
+
+it('keeps knowledge methods overridable on the client prototype', async () => {
+  const transport = vi.fn<typeof fetch>().mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        document: {
+          id: 'document',
+          folderId: 'folder',
+          title: 'Rules',
+          currentRevisionId: 'revision',
+        },
+      }),
+      { status: 200 },
+    ),
+  );
+  class CustomizedClient extends VerityClient {
+    override async getKnowledgeDocument(id: string, revisionId?: string) {
+      const document = await super.getKnowledgeDocument(id, revisionId);
+      return { ...document, title: `Customized ${document.title}` };
+    }
+  }
+  const client = new CustomizedClient({ baseUrl: 'https://example.test', fetch: transport });
+
+  expect((await client.getKnowledgeDocument('document', 'revision')).title).toBe(
+    'Customized Rules',
+  );
+  expect(transport.mock.calls[0]?.[0]).toContain(
+    '/knowledge/documents/document?revisionId=revision',
+  );
+});
+
+it('throws the facade error class from extracted knowledge requests', async () => {
+  const client = new VerityClient({
+    baseUrl: 'https://example.test',
+    fetch: vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(JSON.stringify({ error: 'Forbidden' }), { status: 403 })),
+  });
+  await expect(client.getKnowledgeDocument('document')).rejects.toBeInstanceOf(VerityApiError);
+});
+
+describe('knowledge mutation and transfer contracts', () => {
+  const folder = { id: 'folder/a', name: 'Guides', parentId: null };
+  const document = {
+    id: 'document/a',
+    folderId: folder.id,
+    title: 'Guide',
+    currentRevisionId: 'v1',
+  };
+  const documents = [{ path: 'guide.md', bodyMarkdown: '# Guide' }];
+  const grants = [{ folderId: folder.id, mode: 'read_write' as const }];
+  const createDocument = { folderId: folder.id, title: 'Guide', bodyMarkdown: '# Guide' };
+
+  const cases: {
+    name: string;
+    call: (client: VerityClient) => Promise<unknown>;
+    path: string;
+    method: string;
+    body?: unknown;
+    response: unknown;
+    expected: unknown;
+  }[] = [
+    {
+      name: 'creates a folder at the requested parent',
+      call: (client) => client.createKnowledgeFolder({ name: folder.name, parentId: null }),
+      path: '/knowledge/folders',
+      method: 'POST',
+      body: { name: folder.name, parentId: null },
+      response: { folder },
+      expected: folder,
+    },
+    {
+      name: 'carries the reviewed folder policy token',
+      call: (client) =>
+        client.updateKnowledgeFolder(folder.id, {
+          name: 'Renamed',
+          expectedPolicyToken: 'reviewed',
+        }),
+      path: '/knowledge/folders/folder%2Fa',
+      method: 'PATCH',
+      body: { name: 'Renamed', expectedPolicyToken: 'reviewed' },
+      response: { folder: { ...folder, name: 'Renamed' } },
+      expected: { ...folder, name: 'Renamed' },
+    },
+    {
+      name: 'deletes a folder with an encoded identifier',
+      call: (client) => client.deleteKnowledgeFolder(folder.id),
+      path: '/knowledge/folders/folder%2Fa',
+      method: 'DELETE',
+      response: {},
+      expected: undefined,
+    },
+    {
+      name: 'creates a document with its Markdown',
+      call: (client) => client.createKnowledgeDocument(createDocument),
+      path: '/knowledge/documents',
+      method: 'POST',
+      body: createDocument,
+      response: { document },
+      expected: document,
+    },
+    {
+      name: 'deletes a document with an encoded identifier',
+      call: (client) => client.deleteKnowledgeDocument(document.id),
+      path: '/knowledge/documents/document%2Fa',
+      method: 'DELETE',
+      response: {},
+      expected: undefined,
+    },
+    {
+      name: 'saves project grant modes through the authenticated transport',
+      call: (client) => client.saveKnowledgeGrants('project/a', grants),
+      path: '/projects/project%2Fa/knowledge-grants',
+      method: 'PUT',
+      body: { grants },
+      response: { grants },
+      expected: grants,
+    },
+    {
+      name: 'exports the requested folder with document paths',
+      call: (client) => client.exportKnowledge(folder.id),
+      path: '/knowledge/export?folderId=folder%2Fa',
+      method: 'GET',
+      response: { documents },
+      expected: { documents },
+    },
+    {
+      name: 'imports document paths and reports the accepted count',
+      call: (client) => client.importKnowledge(folder.id, documents),
+      path: '/knowledge/import',
+      method: 'POST',
+      body: { folderId: folder.id, documents },
+      response: { imported: 1 },
+      expected: 1,
+    },
+  ];
+
+  it.each(cases)('$name', async (contract) => {
+    const transport = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(JSON.stringify(contract.response), { status: 200 }));
+    const client = new VerityClient({
+      baseUrl: 'https://example.test',
+      fetch: transport,
+      getToken: () => 'paired-device',
+    });
+    expect(await contract.call(client)).toEqual(contract.expected);
+    expect(transport).toHaveBeenCalledTimes(1);
+    const [url, init] = transport.mock.calls[0]!;
+    expect(url).toBe(`https://example.test${contract.path}`);
+    expect(init?.method).toBe(contract.method);
+    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer paired-device');
+    if (contract.body === undefined) {
+      expect(init?.body).toBeUndefined();
+    } else {
+      expect(JSON.parse(init?.body as string)).toEqual(contract.body);
+      expect(new Headers(init?.headers).get('content-type')).toBe('application/json');
+    }
+  });
 });

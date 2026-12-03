@@ -19,6 +19,7 @@ it.each([
   'settings/SettingsChrome.tsx',
   'settings/SettingsDisclosure.tsx',
   'PromptComposerInput.tsx',
+  'session/SessionSwitchers.tsx',
   ...uiComponents,
 ])('transforms shared component styles in %s', (name) => {
   const filename = resolve(__dirname, '../components', name);

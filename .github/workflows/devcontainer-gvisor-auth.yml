@@ -9,6 +9,7 @@ on:
       - 'deploy/gvisor/versions.env'
       - 'features/verity-sandbox-toolkit/npm/devcontainers/**'
       - 'packages/server/src/provisioner.ts'
+      - 'packages/server/src/provisioner-devcontainer.ts'
   workflow_dispatch: {}
 
 permissions:
