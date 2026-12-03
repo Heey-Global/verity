@@ -65,6 +65,7 @@ const issue = (patch: Partial<QAIssue> = {}): QAIssue => ({
   originSessionId: null,
   detectedAt: new Date().toISOString(),
   updatedAt: new Date().toISOString(),
+  stage: null,
   ...patch,
 });
 const state = (issues: QAIssue[]): ProjectQAState => ({

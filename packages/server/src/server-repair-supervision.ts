@@ -3,6 +3,7 @@ import { registerProjectQAChatRoute, registerProjectQARoutes } from './project-q
 import { worktreeExists } from '@verity/session';
 import { type FastifyInstance } from 'fastify';
 import { createQACoordinator } from './qa-coordinator.js';
+import { QA_REVIEW_INTERVAL_MS } from './qa-case-stage.js';
 import { createRepairSupervisor } from './repair-supervisor.js';
 import { pushQABrake, pushQAStopped } from './project-qa-push.js';
 import { type ServerContext } from './server-context.js';
@@ -177,7 +178,8 @@ export function installRepairSupervision(
       delegate: supervisor.delegate,
     });
     lifecycle.every(
-      120_000,
+      // The QA page names the next review time from the same interval.
+      QA_REVIEW_INTERVAL_MS,
       () => {
         void supervisor
           .sweep()
@@ -193,10 +195,20 @@ export function installRepairSupervision(
   }
 }
 
-export function installRepairRoutes(app: FastifyInstance, ctx: ServerContext): void {
+export function installRepairRoutes(
+  app: FastifyInstance,
+  ctx: ServerContext,
+  wiring: Pick<RepairSupervisionWiring, 'canExecuteAs'>,
+): void {
   registerRepairRoutes(app, ctx.deps.eventStore);
-  registerProjectQARoutes(app, ctx.deps.eventStore, (projectId) => {
-    ctx.resources.invalidate(`/projects/${encodeURIComponent(projectId)}/qa`);
-  });
+  registerProjectQARoutes(
+    app,
+    ctx.deps.eventStore,
+    (projectId) => {
+      ctx.resources.invalidate(`/projects/${encodeURIComponent(projectId)}/qa`);
+    },
+    // The same check the supervisor makes before it repairs.
+    (userId, projectId) => wiring.canExecuteAs(userId, projectId),
+  );
   registerQASettingsRoutes(app, ctx.deps.eventStore, (id) => ctx.conductor.cancelTurn(id));
 }
