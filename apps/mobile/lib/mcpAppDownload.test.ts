@@ -136,3 +136,20 @@ it('saves each file and hands it to the share sheet, reporting failures to the a
   ).resolves.toMatchObject({ isError: true });
   await expect(downloadMcpAppFiles(request())).resolves.toMatchObject({ isError: true });
 });
+
+it('refuses a second download while one is still open', async () => {
+  let close!: () => void;
+  mockShareAsync.mockImplementationOnce(
+    () => new Promise<undefined>((resolve) => (close = () => resolve(undefined))),
+  );
+  const first = downloadMcpAppFiles(request(embedded({ uri: 'file:///a.txt', text: 'a' })));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await expect(
+    downloadMcpAppFiles(request(embedded({ uri: 'file:///b.txt', text: 'b' }))),
+  ).resolves.toMatchObject({ isError: true });
+  close();
+  await expect(first).resolves.toEqual({});
+  await expect(
+    downloadMcpAppFiles(request(embedded({ uri: 'file:///b.txt', text: 'b' }))),
+  ).resolves.toEqual({});
+});

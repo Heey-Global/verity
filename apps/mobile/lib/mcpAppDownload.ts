@@ -82,12 +82,19 @@ export function downloadName(uri: string): string {
   return name || 'download';
 }
 
+let downloading = false;
+
 /** Host handler for `ui/download-file`; failures are reported to the app, not thrown. */
 export async function downloadMcpAppFiles(
   params: McpUiDownloadFileRequest['params'],
 ): Promise<McpUiDownloadFileResult> {
   const files = mcpAppDownloads(params);
   if (typeof files === 'string') return { isError: true, content: [{ type: 'text', text: files }] };
+  // One download at a time: a view looping requests would otherwise stack confirmation
+  // dialogs or share sheets the person cannot get out of.
+  if (downloading)
+    return { isError: true, content: [{ type: 'text', text: 'Another download is open.' }] };
+  downloading = true;
   try {
     if (Platform.OS === 'web') {
       // The browser saves without asking, so the host asks: the app, not the person,
@@ -97,7 +104,9 @@ export async function downloadMcpAppFiles(
         return { isError: true, content: [{ type: 'text', text: 'Download cancelled.' }] };
       for (const file of files) {
         const url = URL.createObjectURL(
-          new Blob([file.bytes as Uint8Array<ArrayBuffer>], { type: file.mimeType }),
+          // Never the app's type: a browser that ignores `download` would open an HTML
+          // or SVG file as a page of Verity's own origin.
+          new Blob([file.bytes as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }),
         );
         const anchor = document.createElement('a');
         anchor.href = url;
@@ -122,5 +131,7 @@ export async function downloadMcpAppFiles(
     return {};
   } catch {
     return { isError: true, content: [{ type: 'text', text: 'The file could not be saved.' }] };
+  } finally {
+    downloading = false;
   }
 }
