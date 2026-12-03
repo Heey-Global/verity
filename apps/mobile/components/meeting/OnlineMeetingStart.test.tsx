@@ -143,7 +143,7 @@ describe('useMeetingCalendar', () => {
   it('never asks for a member’s calendar and hands back an empty list instead', () => {
     const getUpcomingMeetings = jest.fn().mockResolvedValue([]);
     jest.mocked(createVerityClient).mockReturnValue({ getUpcomingMeetings } as never);
-    jest.mocked(useIsAdministrator).mockReturnValue(false);
+    jest.mocked(useIsAdministrator).mockReturnValueOnce(false).mockReturnValueOnce(false);
     const { result, rerender } = renderHook(() => useMeetingCalendar());
     const first = result.current.upcoming;
     rerender({});
@@ -151,7 +151,6 @@ describe('useMeetingCalendar', () => {
     // The same list each render, or the meeting choice would start over each time.
     expect(result.current.upcoming).toBe(first);
     expect(getUpcomingMeetings).not.toHaveBeenCalled();
-    jest.mocked(useIsAdministrator).mockReturnValue(true);
   });
 });
 

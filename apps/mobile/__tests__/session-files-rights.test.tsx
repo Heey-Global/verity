@@ -3,7 +3,7 @@
 // account; the routes refuse both, so a control left in place fails only after
 // the member pressed it.
 import type { VerityClient } from '@verity/mobile';
-import { render, screen } from '@testing-library/react-native';
+import { render, screen, waitFor } from '@testing-library/react-native';
 
 import { FileRowActions } from '../components/files/FileRowActions';
 import { SessionFilesSheet } from '../components/files/session/SessionFilesSheet';
@@ -18,6 +18,7 @@ const client = {
     truncated: false,
     codeAvailable: true,
   }),
+  listProjectDriveFolders: jest.fn().mockResolvedValue([]),
   sessionFileDownloadUrl: jest.fn(() => 'http://host/download'),
   networkShares: { listProjectFolders: jest.fn().mockResolvedValue([]) },
 } as unknown as VerityClient;
@@ -44,7 +45,7 @@ it('lets a reader browse files but neither add nor delete them', async () => {
   open({ canWrite: false, drive: false });
   await screen.findByText('README.md');
   expect(screen.getByRole('button', { name: 'New or upload files' })).toBeDisabled();
-  expect(screen.queryByRole('button', { name: 'Google Drive' })).toBeNull();
+  expect(screen.queryByLabelText('Google Drive')).toBeNull();
   expect(rowDelete()).toBeUndefined();
 });
 
@@ -54,4 +55,29 @@ it('offers adding files and Google Drive to an administrator', async () => {
   expect(screen.getByRole('button', { name: 'New or upload files' })).toBeEnabled();
   expect(screen.getByLabelText('Google Drive')).toBeOnTheScreen();
   expect(rowDelete()).toBeInstanceOf(Function);
+});
+
+// A documents session opens on Drive; when the rights arrive after the sheet
+// opened, a member would be left on a view whose routes all refuse them.
+it('leaves Google Drive once the rights say the person is not an administrator', async () => {
+  jest.mocked(client.listSessionFiles).mockResolvedValue({
+    path: '',
+    entries: [{ name: 'README.md', path: 'README.md', kind: 'file', size: 12, mtime: null }],
+    truncated: false,
+    codeAvailable: true,
+    workspaceKind: 'documents',
+  } as never);
+  const props = {
+    client,
+    sessionId: 's1',
+    projectId: 'p1',
+    baseUrl: 'http://host',
+    initialFilePath: null,
+    onClose: jest.fn(),
+  };
+  const view = render(<SessionFilesSheet {...props} />);
+  await waitFor(() => expect(client.listProjectDriveFolders).toHaveBeenCalled());
+  expect(screen.queryByText('README.md')).toBeNull();
+  view.rerender(<SessionFilesSheet {...props} drive={false} />);
+  await screen.findByText('README.md');
 });

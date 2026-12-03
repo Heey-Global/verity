@@ -6372,7 +6372,7 @@ function PermissionPrompt({
         key={pending.toolUseId}
         request={pending}
         actions={{
-          disabled: !active,
+          disabled: !active || !canAnswer,
           deciding,
           allow,
           deny: () => onDecide(pending.toolUseId, { behavior: 'deny' }),

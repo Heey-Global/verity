@@ -185,6 +185,10 @@ export function SessionFilesSheet({
   useEffect(() => {
     if (sharesActive && shareFolders.length === 0) setSharesActive(false);
   }, [shareFolders.length, sharesActive]);
+  // The rights can arrive after the sheet opened on Drive: leave it then.
+  useEffect(() => {
+    if (!driveAllowed) setDriveActive(false);
+  }, [driveAllowed]);
   const drive = useSessionDrive({
     client,
     projectId,
