@@ -6,6 +6,20 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.120.0](https://github.com/Heey-Global/verity/compare/v4.119.0...v4.120.0) (2026-12-03)
+
+
+### Features
+
+* keep favorites and overview order per person ([#3220](https://github.com/Heey-Global/verity/issues/3220)) ([204e3ab](https://github.com/Heey-Global/verity/commit/204e3ab84b53f802f9e857e62b3106d5762b7cde))
+* **network-shares:** stream workspace transfers and verified recursive deletion ([#3224](https://github.com/Heey-Global/verity/issues/3224)) ([b079ba7](https://github.com/Heey-Global/verity/commit/b079ba79244c453cc84c708d4cd14bb735e0a030))
+* offer project screens by the viewer's project rights ([#3228](https://github.com/Heey-Global/verity/issues/3228)) ([b938a58](https://github.com/Heey-Global/verity/commit/b938a5861da8276c6e2a7b89814f676d41370f4a))
+
+
+### Bug Fixes
+
+* **mcp-apps:** run app actions without approval and keep the card result ([#3223](https://github.com/Heey-Global/verity/issues/3223)) ([041232a](https://github.com/Heey-Global/verity/commit/041232a316692cea39cb6623fc79584588fdc01e))
+
 ## [4.119.0](https://github.com/Heey-Global/verity/compare/v4.118.0...v4.119.0) (2026-12-03)
 
 
