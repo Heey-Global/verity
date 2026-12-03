@@ -21,7 +21,11 @@ export type OutboxAttachment = (
 
 const FOLDER = 'verity-outbox';
 
+/** A request id as the server takes it: one plain path segment, never `..` or empty. */
+const REQUEST_ID = /^[A-Za-z0-9_-]{8,100}$/;
+
 function folderOf(requestId: string): Directory {
+  if (!REQUEST_ID.test(requestId)) throw new Error('Not a request id.');
   return new Directory(Paths.document, FOLDER, requestId);
 }
 

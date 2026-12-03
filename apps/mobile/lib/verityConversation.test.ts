@@ -29,10 +29,18 @@ jest.mock('expo-crypto', () => ({ randomUUID: () => `request-${String(++mockUuid
 /** The documents folder, by path: what outlives an app restart besides AsyncStorage. */
 const mockDocuments = new Map<string, string>();
 jest.mock('expo-file-system', () => {
-  const join = (parts: unknown[]) =>
-    parts
+  // Resolves `..` and empty segments as a real file system does.
+  const join = (parts: unknown[]) => {
+    const path = parts
       .map((part) => (typeof part === 'string' ? part : (part as { uri: string }).uri))
-      .join('/');
+      .join('/')
+      .replace(/^file:\/\//, '');
+    const segments: string[] = [];
+    for (const segment of path.split('/'))
+      if (segment === '..') segments.pop();
+      else if (segment !== '' && segment !== '.') segments.push(segment);
+    return `file:///${segments.join('/')}`;
+  };
   class File {
     uri: string;
     constructor(...parts: unknown[]) {
@@ -355,5 +363,17 @@ it("holds a message whose attachment the server refused, with the server's reaso
   await sendToVerity({ text: 'Compare these', input: 'text', attachments: [lease] });
   // Kept, files included: the composer was cleared, so this is the only copy.
   expect(await saved()).toMatchObject([{ held: true, error: '"Lease.pdf" is empty' }]);
+  expect(mockDocuments.size).toBe(1);
+});
+
+it('touches no folder when it settles an entry that kept no files', async () => {
+  // A watch id is not checked like the phone's own, so it must never name a folder.
+  mockDocuments.set('file:///documents/verity-outbox/x', 'kept');
+  mockClient.sendAssistantMessage.mockResolvedValue({ requestId: '..', delivered: true });
+  await sendToVerity(
+    { text: 'From the wrist', input: 'voice' },
+    { requestId: '..', device: 'watch' },
+  );
+  expect(await saved()).toEqual([]);
   expect(mockDocuments.size).toBe(1);
 });

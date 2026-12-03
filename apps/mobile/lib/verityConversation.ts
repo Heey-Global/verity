@@ -105,8 +105,11 @@ async function saveOutbox(outbox: Outgoing[]): Promise<void> {
 
 /** Takes an entry out of the outbox, then the files it kept. */
 async function removeOutgoing(requestId: string): Promise<void> {
+  const entry = state.outbox.find((item) => item.requestId === requestId);
   await saveOutbox(state.outbox.filter((item) => item.requestId !== requestId));
-  dropOutboxAttachments(requestId);
+  // Only an entry that kept files has a folder; answers and watch words never do.
+  if (entry?.kind === 'message' && entry.attachments !== undefined)
+    dropOutboxAttachments(requestId);
 }
 
 /** The account the shown conversation belongs to. */
