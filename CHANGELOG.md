@@ -6,6 +6,28 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.119.0](https://github.com/Heey-Global/verity/compare/v4.118.0...v4.119.0) (2026-12-03)
+
+
+### Features
+
+* **assistant:** send photos and files from Verity's panel ([#3217](https://github.com/Heey-Global/verity/issues/3217)) ([c2f2637](https://github.com/Heey-Global/verity/commit/c2f2637988f0c5e04fd50cfbede4b7008d4f9a6c))
+* carry the viewer's rights on project rows and session detail ([#3204](https://github.com/Heey-Global/verity/issues/3204)) ([9336f9b](https://github.com/Heey-Global/verity/commit/9336f9bb572931ccec0bf8ba0d3340d108c9ea4b))
+* **mobile:** offer Home and project page actions by the viewer's project rights ([#3219](https://github.com/Heey-Global/verity/issues/3219)) ([a404e8a](https://github.com/Heey-Global/verity/commit/a404e8abf697ed4e6e92e8c1a6d7fec95e2cedd5))
+* **mobile:** offer session actions by the viewer's project rights ([#3210](https://github.com/Heey-Global/verity/issues/3210)) ([8e9373d](https://github.com/Heey-Global/verity/commit/8e9373d6c06340b220d006078d46a7574d609b9e))
+* open push, previews, meeting upload, QA cards and search to members ([#3200](https://github.com/Heey-Global/verity/issues/3200)) ([d682b0f](https://github.com/Heey-Global/verity/commit/d682b0f6fb17517a1e1ac765841fc4288f5d8501))
+* **qa:** name where CI time is lost, with a task for each ([#3187](https://github.com/Heey-Global/verity/issues/3187)) ([d0ba572](https://github.com/Heey-Global/verity/commit/d0ba5727604c86434b5f902ce92bcddf64833f43))
+* **qa:** rebuild the case page and add Repair now ([#3214](https://github.com/Heey-Global/verity/issues/3214)) ([b355aec](https://github.com/Heey-Global/verity/commit/b355aec166819a3cc6c856c4aaae35551c4c4eb1))
+* **qa:** show each case's real stage and why nobody repairs it ([#3208](https://github.com/Heey-Global/verity/issues/3208)) ([d01ea1a](https://github.com/Heey-Global/verity/commit/d01ea1a7be235b7716de147cd9260d7d12cf33a9))
+
+
+### Bug Fixes
+
+* **deps:** Bump cross-spawn ([#3176](https://github.com/Heey-Global/verity/issues/3176)) ([779918a](https://github.com/Heey-Global/verity/commit/779918ae822e7f93867e2871e738e81b15e00b78))
+* **deps:** update dependency @opencode/cli to v2.4.3 ([#3202](https://github.com/Heey-Global/verity/issues/3202)) ([f2bdebc](https://github.com/Heey-Global/verity/commit/f2bdebcc70e435f9f489d1a662d977ffb5f608f6))
+* **mobile:** remember dismissed running server hints ([#3206](https://github.com/Heey-Global/verity/issues/3206)) ([e1a1cbc](https://github.com/Heey-Global/verity/commit/e1a1cbc6c21a3bd9b5488737529d7acb57c3a227))
+* show invited members only the connectors that run for them ([#3197](https://github.com/Heey-Global/verity/issues/3197)) ([6c00eb6](https://github.com/Heey-Global/verity/commit/6c00eb605e576b4589bbbc7c69a7dbffcca0bc5f))
+
 ## [4.118.0](https://github.com/Heey-Global/verity/compare/v4.117.0...v4.118.0) (2026-12-02)
 
 
