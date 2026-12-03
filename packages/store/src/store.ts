@@ -69,7 +69,7 @@ export {
 } from './event-writes.js';
 import { SessionLifecycleStore } from './session-lifecycle.js';
 export { DeletedProjectError } from './deleted-project-error.js';
-import { ProjectAccessStore } from './project-access.js';
+import { ProjectAccessStore, type ProjectRights } from './project-access.js';
 import { ProjectLifecycleStore } from './project-lifecycle.js';
 import { ProjectChangeFeed } from './project-changes.js';
 import type { ProjectRecord, ProjectUpsertInput } from './project-record.js';
@@ -1021,6 +1021,11 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
   /** Keep collection reads consistent with hasProjectPermission's control-plane rule. */
   async listReadableProjectIds(userId: string): Promise<string[]> {
     return this.projectAccess.listReadableProjectIds(userId);
+  }
+
+  /** Every project right of a person in one read (see ProjectAccessStore). */
+  async listProjectRights(userId: string): Promise<Map<string, ProjectRights>> {
+    return this.projectAccess.listProjectRights(userId);
   }
 
   /** Delete every standing grant a person gave in a project (ADR 0023 §6). */

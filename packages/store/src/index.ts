@@ -439,6 +439,7 @@ export {
   type ProjectPermission,
   type TeamOutboxEntry,
 } from './project-team.js';
+export { type ProjectRights } from './project-access.js';
 export {
   type SessionMockupState,
   type SessionMockupReview,

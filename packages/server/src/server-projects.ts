@@ -44,6 +44,7 @@ import {
   type PublicProjectRecord,
   type SessionArtifactPurgeBudget,
 } from './server-types.js';
+import { createProjectViewerRights } from './project-viewer-rights.js';
 import { reportedToolkitDrift } from './toolkit-drift.js';
 import {
   UNKNOWN_SANDBOX_UPDATE,
@@ -243,37 +244,10 @@ export function installProjects(
 
   const { withSelfRepair, sandboxRepairVerdicts } = createSandboxUpdateView(deps);
 
-  // What this person may do in a project, so the app offers only that. The
-  // routes check again; this only spares an action the server would refuse.
-  // Without accounts the one operator may do everything, and the route policy
-  // lets an administrator use every route.
-  const viewerRights = async (viewer: string, projectId: string) => {
-    if (
-      deps.authRegistry?.isEnabled() !== true ||
-      (await deps.eventStore.isActiveAdministrator(viewer))
-    )
-      return {
-        canExecute: true,
-        canCode: true,
-        canManage: true,
-        isAdministrator: true,
-        canDelete: true,
-      };
-    const [canExecute, canCode, canManage, canRead] = await Promise.all(
-      (['execute', 'code', 'manage', 'read'] as const).map((permission) =>
-        deps.eventStore.hasProjectPermission(viewer, projectId, permission),
-      ),
-    );
-    // As `DELETE /projects/:id` decides: its creator while still a member.
-    const canDelete = canRead! && (await deps.eventStore.isProjectCreator(viewer, projectId));
-    return {
-      canExecute: canExecute!,
-      canCode: canCode!,
-      canManage: canManage!,
-      isAdministrator: false,
-      canDelete,
-    };
-  };
+  const viewerRights = createProjectViewerRights(
+    deps.eventStore,
+    () => deps.authRegistry?.isEnabled() === true,
+  );
   // Vulnerable packages are the code's business (ADR 0023 §1); a member without
   // Code does not see a project's findings, and the app leaves out what needs
   // Code. Without accounts, or for an administrator, every project keeps them.
@@ -291,19 +265,27 @@ export function installProjects(
       }),
     );
   };
-  // Fold state and dismissed Home items belong to the person asking, never to the
-  // project row, so one member folding a group leaves everyone else's open.
+  // Fold state, dismissed Home items and rights belong to the person asking,
+  // never to the project row, so one member folding a group leaves everyone
+  // else's open.
   const projectsAsSeenBy = async (
     viewer: string,
     projects: PublicProjectRecord[],
   ): Promise<PublicProjectRecord[]> => {
-    const views = await deps.eventStore.viewState.projectViews(viewer);
+    const [views, rights] = await Promise.all([
+      deps.eventStore.viewState.projectViews(viewer),
+      viewerRights.inProjects(
+        viewer,
+        projects.map((project) => project.id),
+      ),
+    ]);
     return projects.map((project) => {
       const view = views.get(project.id);
       return {
         ...project,
         collapsed: view?.collapsed ?? false,
         inboxDismissed: view?.inboxDismissed ?? [],
+        viewer: rights.get(project.id)!, // inProjects answers for every id asked
       };
     });
   };
@@ -478,7 +460,7 @@ export function installProjects(
         sessions: await listSessionsAs(localUserId, id),
         // What this person may change here, so the app offers only that. The
         // routes check again; this only spares an edit the server would refuse.
-        viewer: await viewerRights(viewer, id),
+        viewer: await viewerRights.inProject(viewer, id),
       };
     },
     projectExists: async (id) => (await deps.eventStore.getProject(id)) !== undefined,

@@ -1,3 +1,9 @@
+import {
+  ConductorTurnOutput,
+  isExternalInterruptionExitCode,
+  isTurnTerminalEvent,
+} from './conductor-turn-output.js';
+export { TERMINAL_ERROR_KINDS } from './conductor-turn-output.js';
 import { ConductorLiveness, BACKGROUND_WORK_LOST_NOTICE } from './conductor-liveness.js';
 import { ConductorTurnMarkers } from './conductor-turn-markers.js';
 import { buildRunOpts, buildStartOpts } from './conductor-run-options.js';
@@ -19,7 +25,6 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 import {
   appendExternalPromptData,
-  SANDBOX_NOT_READY_ERROR_KIND,
   turnFailureErrorKind,
   type AgentEvent,
   type Attachment,
@@ -69,7 +74,6 @@ import {
 import { withMeetingContext } from './meeting-context.js';
 import { queryWithBackend } from './conductor-query.js';
 import { ConductorAutoTitle } from './conductor-auto-title.js';
-import { buildVisibleMediaRepairEvent } from './visible-media-repair.js';
 import { brokeredGrantTarget, brokeredGrantToolName } from './brokered-grants.js';
 export {
   brokeredGrantTarget,
@@ -77,12 +81,7 @@ export {
   type BrokeredGrantToolName,
 } from './brokered-grants.js';
 import type { PermissionDecision, PermissionRequest } from '@verity/adapter-claude';
-import {
-  isUsageLimitError,
-  type RunResult,
-  type RunTurnOptions,
-  type SteerMessage,
-} from './backend-contract.js';
+import { type RunResult, type RunTurnOptions, type SteerMessage } from './backend-contract.js';
 import {
   LoopbackRunnerClient,
   type RunnerAttachTarget,
@@ -115,10 +114,6 @@ const UNCERTAIN_RECOVERY_EXHAUSTED_NOTICE =
   'This turn was left in flight by a restart and its Runner could not be reached to ' +
   'confirm whether it is still alive. Verity has stopped waiting and released the ' +
   'session — send the message again if the work did not finish.';
-/** Trailing stderr kept in the crash row the app shows when an agent dies silently.
- * Matches the technical-detail tail the app renders (`TECHNICAL_LIMIT` in
- * packages/mobile/src/ui/agentEvent.ts); more would be cut off there anyway. */
-const CRASH_STDERR_EXCERPT_CHARS = 2000;
 /** Transcript wording when a stop could not establish that the worker died. The
  * session STAYS fenced in that state, so this is what tells the operator why it looks
  * busy with nothing running — and that Verity is still working on it by itself. */
@@ -184,10 +179,6 @@ const BACKEND_ARTIFACT_PURGE_TIMEOUT_MS = 10_000;
  * worth replaying (a refreshed token landing, a redeployed gateway coming back) to
  * clear, short enough that a recovering session does not look stuck. */
 const AUTO_RESUME_DELAY_MS = 3_000;
-function isExternalInterruptionExitCode(exitCode: number): boolean {
-  // POSIX shells report signal exits as 128 + signal. SIGINT=2, SIGTERM=15.
-  return exitCode === 130 || exitCode === 143;
-}
 
 export {
   formatBrokeredSecretAliases,
@@ -525,44 +516,10 @@ function isSealedStoreRecoveryError(event: AgentEvent | undefined): boolean {
   );
 }
 
-/**
- * The `error` kinds that mean the TURN itself ended — a spawn/run failure or the
- * synthetic crash marker. The adapters ALSO emit per-line normalization errors
- * (`parse_error`, `adapter_schema_mismatch`, `adapter_invalid_event`) and the
- * sealed-store recovery error mid-stream WITHOUT ending the turn, so `t: 'error'`
- * alone must never be read as "the turn settled".
- *
- * `sandbox_not_ready` belongs here for the same reason `run_failed` does — the
- * turn is over either way, and recovery must not append a second terminal marker
- * beside it. What differs is only how it READS: the status projection badges it
- * `idle` instead of `crashed`, and it fires no crash push.
- */
-export const TERMINAL_ERROR_KINDS: ReadonlySet<string> = new Set([
-  'spawn_failed',
-  'run_failed',
-  'crashed',
-  SANDBOX_NOT_READY_ERROR_KIND,
-]);
-
 // Cap on remembered `clientReplyId`s per session (ADR 0008 idempotency). A single
 // operator sends few quick replies per session; this only bounds a long-lived
 // server's memory, evicting the oldest ids FIFO once exceeded.
 const MAX_SEEN_REPLIES_PER_SESSION = 64;
-
-/**
- * Whether an event settles the turn: a `result`, an operator `interrupted`, or an
- * `error` of a turn-terminal {@link TERMINAL_ERROR_KINDS} kind. Recovery uses this
- * (not a bare `t === 'error'`) so a mid-stream adapter error left in the tail by a
- * crash is NOT mistaken for a finished turn — that mistake would drop the
- * `interrupted` marker an abandoned turn needs (the CR-3 / stale-codex-resume bug).
- */
-function isTurnTerminalEvent(event: AgentEvent): boolean {
-  return (
-    event.t === 'result' ||
-    event.t === 'interrupted' ||
-    (event.t === 'error' && TERMINAL_ERROR_KINDS.has(event.kind))
-  );
-}
 
 export interface StartOptions extends PromptOrigin {
   /** Optional Verity-owned session id to persist the new run under. */
@@ -938,7 +895,15 @@ export class Conductor {
 
   private readonly liveness: ConductorLiveness<SessionTurnHandle>;
 
+  private readonly turnOutput: ConductorTurnOutput;
+
   constructor(private readonly deps: ConductorDeps) {
+    this.turnOutput = new ConductorTurnOutput({
+      store: deps.store,
+      bus: deps.bus,
+      isDeleting: (sessionId) => this.deletingSessions.has(sessionId),
+    });
+
     this.liveness = new ConductorLiveness({
       store: deps.store,
       bus: deps.bus,
@@ -2455,7 +2420,7 @@ export class Conductor {
       const timedOut = Symbol('interrupted-write-timeout');
       let timer: ReturnType<typeof setTimeout> | undefined;
       const outcome = await Promise.race([
-        this.emitInterrupted(sessionId),
+        this.turnOutput.emitInterrupted(sessionId),
         new Promise<typeof timedOut>((resolve) => {
           timer = setTimeout(() => resolve(timedOut), RUNNER_CANCEL_GRACE_MS);
         }),
@@ -2547,7 +2512,7 @@ export class Conductor {
     this.clearUncertainRecoveryTimer(sessionId);
 
     try {
-      await this.emitInterrupted(sessionId);
+      await this.turnOutput.emitInterrupted(sessionId);
     } catch (error) {
       this.reportTurnError(sessionId, error);
     } finally {
@@ -3017,10 +2982,10 @@ export class Conductor {
       sendHandle.terminalResultReceived = true;
       // `result.aborted` (set by the runner at kill time) — NOT the live
       // `signal.aborted`, which a cancel racing a natural finish could flip.
-      if (result.aborted) await this.emitInterrupted(sessionId);
+      if (result.aborted) await this.turnOutput.emitInterrupted(sessionId);
       else {
-        await this.repairVisibleMediaOutput(sessionId, prompt, sinceSeq);
-        await this.ensureTerminalMarker(sessionId, sinceSeq, result);
+        await this.turnOutput.repairVisibleMediaOutput(sessionId, prompt, sinceSeq);
+        await this.turnOutput.ensureTerminalMarker(sessionId, sinceSeq, result);
       }
       await this.turnMarkers.confirmTurnSettled(sessionId, sendHandle);
       return result;
@@ -3417,14 +3382,16 @@ export class Conductor {
       if (!handle.claimSettle('run')) {
         // force-settled — nothing left to write
       } else if (result.aborted) {
-        await this.emitInterrupted(sessionId).catch((error: unknown) => {
+        await this.turnOutput.emitInterrupted(sessionId).catch((error: unknown) => {
           this.reportTurnError(sessionId, error);
         });
         await this.turnMarkers.confirmTurnSettled(sessionId, handle);
       } else {
-        await this.repairVisibleMediaOutput(sessionId, prompt, sinceSeq).catch((error: unknown) => {
-          this.reportTurnError(sessionId, error);
-        });
+        await this.turnOutput
+          .repairVisibleMediaOutput(sessionId, prompt, sinceSeq)
+          .catch((error: unknown) => {
+            this.reportTurnError(sessionId, error);
+          });
         // Re-queue a turn that died on its own BEFORE the `finally` snapshots the
         // queue, so its existing drain dispatches the replay. Best-effort: a failed
         // replay must never block the lock release below.
@@ -3444,13 +3411,15 @@ export class Conductor {
         // A scheduled replay keeps the logical turn open: do not append a failure
         // boundary that would appear beside the eventual successful answer.
         if (autoResumed === 'cancelled') {
-          await this.emitInterrupted(sessionId).catch((error: unknown) => {
+          await this.turnOutput.emitInterrupted(sessionId).catch((error: unknown) => {
             this.reportTurnError(sessionId, error);
           });
         } else if (autoResumed === false) {
-          await this.ensureTerminalMarker(sessionId, sinceSeq, result).catch((error: unknown) => {
-            this.reportTurnError(sessionId, error);
-          });
+          await this.turnOutput
+            .ensureTerminalMarker(sessionId, sinceSeq, result)
+            .catch((error: unknown) => {
+              this.reportTurnError(sessionId, error);
+            });
         }
         if (autoResumed !== true) await this.turnMarkers.confirmTurnSettled(sessionId, handle);
       }
@@ -3792,7 +3761,7 @@ export class Conductor {
             text: BACKGROUND_WORK_LOST_NOTICE,
           });
         }
-        await this.emitInterrupted(marker.sessionId);
+        await this.turnOutput.emitInterrupted(marker.sessionId);
         await this.deps.store.clearRunningTurn(marker.sessionId, marker.promptSeq, marker.markerId);
         if (this.leaveUncertainRecovery(marker.sessionId)) {
           this.releaseInFlight(marker.sessionId);
@@ -4167,7 +4136,7 @@ export class Conductor {
       if (handle !== undefined) {
         await this.settleReattachedTurn(marker, handle, undefined);
       } else {
-        await this.emitInterrupted(marker.sessionId);
+        await this.turnOutput.emitInterrupted(marker.sessionId);
         await this.deps.store.clearRunningTurn(marker.sessionId, marker.promptSeq, marker.markerId);
         if (inheritedUncertainFence) this.releaseInFlight(marker.sessionId);
       }
@@ -4234,12 +4203,12 @@ export class Conductor {
             session.worktree,
           );
         void this.cleanupRecoveredImageAttachments(marker);
-        if (result.aborted) await this.emitInterrupted(marker.sessionId);
-        else await this.ensureTerminalMarker(marker.sessionId, marker.promptSeq, result);
+        if (result.aborted) await this.turnOutput.emitInterrupted(marker.sessionId);
+        else await this.turnOutput.ensureTerminalMarker(marker.sessionId, marker.promptSeq, result);
       } else {
         // The reattach tail failed without a terminal result — settle so the session
         // stops badging `running`.
-        await this.emitInterrupted(marker.sessionId);
+        await this.turnOutput.emitInterrupted(marker.sessionId);
       }
     } catch (error) {
       this.reportTurnError(marker.sessionId, error);
@@ -4331,7 +4300,7 @@ export class Conductor {
         // Cancel may land after maybeAutoResume enqueues but before this drain.
         // Terminalize the original prompt before continuing with a real queued
         // turn; otherwise restart recovery could mistake it for an orphan tail.
-        await this.emitInterrupted(sessionId).catch((error: unknown) => {
+        await this.turnOutput.emitInterrupted(sessionId).catch((error: unknown) => {
           this.reportTurnError(sessionId, error);
         });
         const retained = this.turns.get(sessionId);
@@ -4349,7 +4318,7 @@ export class Conductor {
           // accept() claimed the lock while cancellation raced its async lookups.
           // Terminalize before releasing it, so a queued successor cannot overtake
           // the interrupted boundary in the transcript.
-          await this.emitInterrupted(sessionId).catch((error: unknown) => {
+          await this.turnOutput.emitInterrupted(sessionId).catch((error: unknown) => {
             this.reportTurnError(sessionId, error);
           });
           this.releaseInFlight(sessionId);
@@ -4721,13 +4690,13 @@ export class Conductor {
             // the new turn. The write is best-effort, but its ordering is strict.
             if (result.aborted) {
               try {
-                await this.emitInterrupted(id);
+                await this.turnOutput.emitInterrupted(id);
               } catch (error) {
                 this.reportTurnError(id, error);
               }
             } else if (result.exitCode !== 0) {
               try {
-                await this.ensureTerminalMarker(id, markerSeq ?? 0, result);
+                await this.turnOutput.ensureTerminalMarker(id, markerSeq ?? 0, result);
               } catch (error) {
                 this.reportTurnError(id, error);
               }
@@ -4914,18 +4883,6 @@ export class Conductor {
   }
 
   /**
-   * Persist + fan out the terminal `interrupted` marker for an operator-cancelled
-   * turn (issue #79), so the transcript shows the turn ended by operator action
-   * (any partial output before it stays). Same persist→publish path as the prompt.
-   */
-  private async emitInterrupted(sessionId: string): Promise<void> {
-    if (this.deletingSessions.has(sessionId)) return;
-    const event = { t: 'interrupted' as const };
-    const { seq, ts } = await this.deps.store.appendEvent(sessionId, event);
-    this.deps.bus?.publish(sessionId, { seq, ts, event });
-  }
-
-  /**
    * Replay a turn whose backend positively confirms the prompt never began.
    *
    * A silent CLI failure before its protocol start marker would otherwise be
@@ -4994,76 +4951,6 @@ export class Conductor {
   }
 
   /**
-   * Safety net: if a turn's backend process exits non-zero WITHOUT emitting a
-   * terminal event (and wasn't operator-cancelled), the session would badge
-   * `running` forever — e.g. codex crashing before `thread.started` writes no
-   * `error`/`result` at all. Append a synthetic terminal `error` so EVERY
-   * non-zero exit settles, whatever the backend did. No-op when the turn
-   * succeeded, was operator-cancelled, or the backend already wrote a terminal
-   * marker (result/error/interrupted) since `sinceSeq` (the pre-run event seq) —
-   * so a backend that DOES report its own crash (e.g. claude) is never
-   * double-marked.
-   */
-  private async ensureTerminalMarker(
-    sessionId: string,
-    sinceSeq: number,
-    result: RunResult,
-  ): Promise<void> {
-    if (this.deletingSessions.has(sessionId) || result.aborted || result.exitCode === 0) return;
-    const after = await this.deps.store.getEventsAfter(sessionId, sinceSeq);
-    const settled = after.some((e) => isTurnTerminalEvent(e.event));
-    if (settled) return;
-    if (isExternalInterruptionExitCode(result.exitCode)) {
-      await this.emitInterrupted(sessionId);
-      return;
-    }
-    // A provider refusal may close ACP before it can persist its own terminal
-    // event. Keep that failure out of the crash row's diagnostic stderr tail.
-    // Earlier refusals can precede an unrelated fatal error in the same stream.
-    const lastErrorLine = result.stderr.trimEnd().split(/\r?\n/u).at(-1) ?? '';
-    if (result.exitCode !== 137 && isUsageLimitError(lastErrorLine)) {
-      for (const event of [
-        { t: 'error', kind: 'usage_limit', message: 'Usage limit reached' },
-        { t: 'status', state: 'completed' },
-      ] as const) {
-        const { seq, ts } = await this.deps.store.appendEvent(sessionId, event);
-        this.deps.bus?.publish(sessionId, { seq, ts, event });
-      }
-      return;
-    }
-    // Long enough for an adapter's error line above the stack trace it prints
-    // before exiting: Codex ACP reports a rejected app-server request as a Node
-    // stack plus "Internal error", which alone filled the former 500 characters.
-    const tail = result.stderr ? `: ${result.stderr.slice(-CRASH_STDERR_EXCERPT_CHARS)}` : '';
-    const memoryGuardKill =
-      result.exitCode === 137 && result.stderr.split(/\r?\n/u).includes('VERITY_MEMORY_GUARD_KILL');
-    const event = {
-      t: 'error' as const,
-      kind: memoryGuardKill ? 'memory_limit' : 'crashed',
-      message: memoryGuardKill
-        ? 'Memory limit reached — the memory guard stopped the agent.'
-        : result.exitCode === 137
-          ? 'Agent was killed (SIGKILL, exit 137); possible memory pressure.'
-          : `agent exited with code ${result.exitCode} without a terminal event${tail}`,
-    };
-    const { seq, ts } = await this.deps.store.appendEvent(sessionId, event);
-    this.deps.bus?.publish(sessionId, { seq, ts, event });
-  }
-
-  private async repairVisibleMediaOutput(
-    sessionId: string,
-    prompt: string,
-    sinceSeq: number,
-  ): Promise<void> {
-    if (this.deletingSessions.has(sessionId)) return;
-    const events = (await this.deps.store.getEventsAfter(sessionId, sinceSeq)).map((e) => e.event);
-    const event = buildVisibleMediaRepairEvent(prompt, events);
-    if (event === undefined) return;
-    const { seq, ts } = await this.deps.store.appendEvent(sessionId, event);
-    this.deps.bus?.publish(sessionId, { seq, ts, event });
-  }
-
-  /**
    * Graceful-shutdown drain (P0b): for every session with a turn in flight,
    * append a best-effort terminal `interrupted` marker before the process exits,
    * so a turn abandoned by a server restart doesn't badge `running` forever
@@ -5096,7 +4983,7 @@ export class Conductor {
       timer = setTimeout(resolve, Math.max(0, deadline - Date.now()));
     });
     await Promise.race([
-      Promise.allSettled(interruptSessions.map((s) => this.emitInterrupted(s))).then(
+      Promise.allSettled(interruptSessions.map((s) => this.turnOutput.emitInterrupted(s))).then(
         () => undefined,
       ),
       bounded,
