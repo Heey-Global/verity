@@ -1,3 +1,4 @@
+import { recoverOrphanTailPrompts } from './conductor-orphan-prompts.js';
 import { ConductorReplyDispatches } from './conductor-reply-dispatches.js';
 import { ConductorRecoveryOperations } from './conductor-recovery-operations.js';
 import { ConductorAutoResume } from './conductor-auto-resume.js';
@@ -60,6 +61,7 @@ import {
   originFields,
   storeAttachments,
   toRuntimeOpts,
+  type QueuedConductorTurn,
   toStorableOpts,
   type PromptOrigin,
 } from './conductor-queue-options.js';
@@ -467,24 +469,6 @@ export interface DispatchTurnOptions extends PromptOrigin {
   planningConsent?: PlanningConsent;
 }
 
-interface QueuedConductorTurn extends PromptOrigin {
-  /** Durable queue row id. Undefined for prompts already persisted in the event log. */
-  id?: string;
-  prompt: string;
-  opts: TurnOptions;
-  displayPrompt?: string;
-  /** Stored attachment refs used by queue-status consumers for lightweight previews. */
-  displayAttachments?: Attachment[];
-  /** True when recovery is replaying a tail prompt event and must not append it again. */
-  promptAlreadyPersisted?: boolean;
-  /** Auto-resume replays already spent on this turn. Travels WITH the turn: every
-   * failed attempt appends events, so anchoring the budget on an event seq would
-   * hand each replay a fresh one and loop forever. */
-  autoResumeCount?: number;
-  /** Original turn cancellation, retained until an auto-resume leaves the queue. */
-  autoResumeSignal?: AbortSignal;
-}
-
 export interface RestoredQueuedTurn {
   id: string;
   prompt: string;
@@ -495,13 +479,6 @@ export interface RestoredQueuedTurn {
  * bare screenshot with no caption is valid, an empty turn with neither is not. */
 function turnHasContent(prompt: string, opts: TurnOptions): boolean {
   return prompt.trim().length > 0 || (opts.attachments?.length ?? 0) > 0;
-}
-
-function isSealedStoreRecoveryError(event: AgentEvent | undefined): boolean {
-  return (
-    event?.t === 'error' &&
-    /secret store is sealed|unlock it with the master password/i.test(event.message)
-  );
 }
 
 export interface StartOptions extends PromptOrigin {
@@ -3598,7 +3575,11 @@ export class Conductor {
     // recovery below, so an abandoned/steered turn is settled, not re-inferred.
     const handled = new Set<string>();
     await this.recoverAbandonedTurns(handled);
-    await this.recoverOrphanTailPrompts(sessions, handled);
+    await recoverOrphanTailPrompts(sessions, handled, {
+      store: this.deps.store,
+      queues: this.queues,
+      reportError: (sessionId, error) => this.reportTurnError(sessionId, error),
+    });
     const rows = await this.deps.store.listQueuedTurns();
     for (const row of rows) {
       try {
@@ -4057,47 +4038,6 @@ export class Conductor {
             marker.markerId,
           );
         this.drainNext(marker.sessionId);
-      }
-    }
-  }
-
-  private async recoverOrphanTailPrompts(
-    sessions: Set<string>,
-    handled: Set<string>,
-  ): Promise<void> {
-    for (const session of await this.deps.store.listSessions()) {
-      // A session whose in-flight turn was just settled by marker-driven recovery
-      // must NOT also have its trailing prompt re-run — that IS the SR-1 double-run.
-      if (handled.has(session.sessionId)) continue;
-      try {
-        const events = await this.deps.store.getEvents(session.sessionId);
-        const prompts: Extract<AgentEvent, { t: 'prompt' }>[] = [];
-        let i = events.length - 1;
-        while (i >= 0 && isSealedStoreRecoveryError(events[i])) i -= 1;
-        for (; i >= 0; i--) {
-          const event = events[i];
-          if (event?.t !== 'prompt') break;
-          prompts.unshift(event);
-        }
-        if (prompts.length === 0) continue;
-        const queue = this.queues.get(session.sessionId) ?? [];
-        for (const prompt of prompts) {
-          queue.push({
-            prompt: prompt.text,
-            opts: await toRuntimeOpts(
-              this.deps.store,
-              prompt.attachments !== undefined ? { attachments: prompt.attachments } : {},
-            ),
-            displayPrompt: prompt.text,
-            promptAlreadyPersisted: true,
-            ...(prompt.initiatedBy && { initiatedBy: prompt.initiatedBy }),
-            ...(prompt.origin && { origin: prompt.origin }),
-          });
-        }
-        this.queues.set(session.sessionId, queue);
-        sessions.add(session.sessionId);
-      } catch (error) {
-        this.reportTurnError(session.sessionId, error);
       }
     }
   }

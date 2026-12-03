@@ -12,6 +12,24 @@ export interface PromptOrigin {
   initiatedBy?: { userId: string };
 }
 
+export interface QueuedConductorTurn extends PromptOrigin {
+  /** Durable queue row id. Undefined for prompts already persisted in the event log. */
+  id?: string;
+  prompt: string;
+  opts: TurnOptions;
+  displayPrompt?: string;
+  /** Stored attachment refs used by queue-status consumers for lightweight previews. */
+  displayAttachments?: Attachment[];
+  /** True when recovery is replaying a tail prompt event and must not append it again. */
+  promptAlreadyPersisted?: boolean;
+  /** Auto-resume replays already spent on this turn. Travels WITH the turn: every
+   * failed attempt appends events, so anchoring the budget on an event seq would
+   * hand each replay a fresh one and loop forever. */
+  autoResumeCount?: number;
+  /** Original turn cancellation, retained until an auto-resume leaves the queue. */
+  autoResumeSignal?: AbortSignal;
+}
+
 // Omit unset provenance from persisted events.
 export function originFields(origin: PromptOrigin): PromptOrigin {
   return {
