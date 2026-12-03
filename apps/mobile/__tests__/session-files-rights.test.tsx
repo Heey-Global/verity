@@ -82,3 +82,30 @@ it('leaves Google Drive once the rights say the person is not an administrator',
   view.rerender(<SessionFilesSheet {...props} drive={false} />);
   await screen.findByText('README.md');
 });
+
+// Until the rights are read nobody is offered Drive; an administrator who opened
+// a documents session that early would otherwise stay on its files.
+it('opens Google Drive once the rights say the person is an administrator', async () => {
+  jest.mocked(client.listSessionFiles).mockResolvedValue({
+    path: '',
+    entries: [{ name: 'README.md', path: 'README.md', kind: 'file', size: 12, mtime: null }],
+    truncated: false,
+    codeAvailable: true,
+    workspaceKind: 'documents',
+  } as never);
+  const props = {
+    client,
+    sessionId: 's1',
+    projectId: 'p1',
+    baseUrl: 'http://host',
+    initialFilePath: null,
+    onClose: jest.fn(),
+  };
+  jest.mocked(client.listProjectDriveFolders).mockClear();
+  const view = render(<SessionFilesSheet {...props} drive={false} />);
+  await screen.findByText('README.md');
+  expect(client.listProjectDriveFolders).not.toHaveBeenCalled();
+  view.rerender(<SessionFilesSheet {...props} drive />);
+  await waitFor(() => expect(client.listProjectDriveFolders).toHaveBeenCalled());
+  expect(screen.queryByText('README.md')).toBeNull();
+});

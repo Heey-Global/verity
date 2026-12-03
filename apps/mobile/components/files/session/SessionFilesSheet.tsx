@@ -188,13 +188,21 @@ export function SessionFilesSheet({
   useEffect(() => {
     if (sharesActive && shareFolders.length === 0) setSharesActive(false);
   }, [shareFolders.length, sharesActive]);
-  // The rights can arrive after the sheet opened on Drive: leave it then. The
+  // The rights can arrive after the sheet opened: leave Drive when they deny it,
+  // and open it when the listing wanted Drive but had to wait for them. The
   // listing reads them through a ref, so their arrival does not reload it.
   const driveAllowedRef = useRef(driveAllowed);
   driveAllowedRef.current = driveAllowed;
+  const driveDue = useRef(false);
   useEffect(() => {
+    // Shares picked in the meantime are the person's choice; Drive stays closed.
+    if (sharesActive) driveDue.current = false;
     if (!driveAllowed) setDriveActive(false);
-  }, [driveAllowed]);
+    else if (driveDue.current) {
+      driveDue.current = false;
+      setDriveActive(true);
+    }
+  }, [driveAllowed, sharesActive]);
   const drive = useSessionDrive({
     client,
     projectId,
@@ -297,15 +305,15 @@ export function SessionFilesSheet({
         setCodeAvailable(dir.codeAvailable ?? true);
         setCodeMissing(dir.codeWorkspaceUnavailable === true);
         if (dir.workspaceKind) setDocumentSession(dir.workspaceKind === 'documents');
-        if (
+        const driveFirst = Boolean(
           !initialFilePath &&
           root === 'worktree' &&
           dir.codeWorkspaceUnavailable !== true &&
           (dir.codeAvailable === false || dir.workspaceKind === 'documents') &&
-          projectId &&
-          driveAllowedRef.current
-        )
-          setDriveActive(true);
+          projectId,
+        );
+        driveDue.current = driveFirst && !driveAllowedRef.current;
+        if (driveFirst && driveAllowedRef.current) setDriveActive(true);
         setEntries(dir.entries);
         setTruncated(dir.truncated);
       })
