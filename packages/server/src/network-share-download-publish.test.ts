@@ -110,7 +110,7 @@ describe('network share download publication', () => {
     hooks.freeBlocks = 10n;
     const download = vi.fn();
     await expect(downloadToWorktree(workspace, 'episode.mp3', download)).rejects.toThrow(
-      'low on disk space',
+      'Insufficient server disk space',
     );
     expect(download).not.toHaveBeenCalled();
     expect(await readdir(base)).toEqual(['session']);
@@ -129,10 +129,14 @@ describe('network share download publication', () => {
       return 4;
     });
     await vi.waitFor(() => expect(release).toBeDefined());
-    await expect(downloadToWorktree(workspace, 'two.mp3', vi.fn())).rejects.toThrow(
-      'low on disk space',
-    );
-    release();
+    try {
+      await expect(downloadToWorktree(workspace, 'two.mp3', vi.fn())).rejects.toThrow(
+        'Insufficient server disk space',
+      );
+    } finally {
+      release();
+      await first;
+    }
     await expect(first).resolves.toEqual({ path: 'one.mp3', size: 4 });
   });
 
@@ -152,6 +156,12 @@ describe('network share download publication', () => {
       downloadToWorktree(workspace, 'two.mp3', write),
     ]);
     expect(results.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(results).toContainEqual({
+      status: 'rejected',
+      reason: expect.objectContaining({
+        message: expect.stringContaining('Insufficient server disk space'),
+      }),
+    });
   });
 
   it('reports success when ln fails after it already linked our file', async () => {
