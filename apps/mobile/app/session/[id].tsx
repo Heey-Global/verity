@@ -4730,7 +4730,7 @@ function EngineChip({
 }: {
   engine: string;
   busy: boolean;
-  onPress: () => void;
+  onPress?: (() => void) | undefined;
   style?: StyleProp<ViewStyle>;
   textStyle?: StyleProp<TextStyle>;
 }) {
@@ -4739,7 +4739,7 @@ function EngineChip({
     <Pressable
       hitSlop={6}
       onPress={onPress}
-      disabled={busy}
+      disabled={busy || onPress === undefined}
       accessibilityRole="button"
       accessibilityLabel={`Current model: ${engine}. Tap to switch model.`}
       style={[styles.headerEngineChip, style]}
@@ -6846,7 +6846,7 @@ function InputBar({
           <EngineChip
             engine={engineLabel}
             busy={engineBusy}
-            onPress={onEnginePress}
+            onPress={readOnly ? undefined : onEnginePress}
             style={styles.inputEngineChip}
             textStyle={styles.inputEngineChipText}
           />

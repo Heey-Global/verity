@@ -185,7 +185,10 @@ export function SessionFilesSheet({
   useEffect(() => {
     if (sharesActive && shareFolders.length === 0) setSharesActive(false);
   }, [shareFolders.length, sharesActive]);
-  // The rights can arrive after the sheet opened on Drive: leave it then.
+  // The rights can arrive after the sheet opened on Drive: leave it then. The
+  // listing reads them through a ref, so their arrival does not reload it.
+  const driveAllowedRef = useRef(driveAllowed);
+  driveAllowedRef.current = driveAllowed;
   useEffect(() => {
     if (!driveAllowed) setDriveActive(false);
   }, [driveAllowed]);
@@ -297,7 +300,7 @@ export function SessionFilesSheet({
           dir.codeWorkspaceUnavailable !== true &&
           (dir.codeAvailable === false || dir.workspaceKind === 'documents') &&
           projectId &&
-          driveAllowed
+          driveAllowedRef.current
         )
           setDriveActive(true);
         setEntries(dir.entries);
@@ -326,7 +329,6 @@ export function SessionFilesSheet({
     initialFilePath,
     initialRoot,
     projectId,
-    driveAllowed,
   ]);
 
   // A reload — an upload landed, or the agent changed the tree — can retire rows
