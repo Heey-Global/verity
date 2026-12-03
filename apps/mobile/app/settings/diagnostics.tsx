@@ -21,6 +21,7 @@ import {
 import { useLoadVeritySettings, useVeritySettings } from '../../lib/settingsStore';
 import { shareRemoteControlCiInputs } from '../../lib/remoteControlCiExport';
 import { shareUpdateDiagnostics } from '../../lib/updateDiagnostics';
+import { readLastCrash, shareCrash, type CrashRecord } from '../../lib/lastCrash';
 
 export default function DiagnosticsScreen() {
   const client = useMemo(() => createVerityClient(), []);
@@ -41,9 +42,11 @@ export function DiagnosticsSettings({ client }: { client: VerityClient }) {
   const [showImportErrors, setShowImportErrors] = useState(false);
   const [serverVersion, setServerVersion] = useState<string | null>(null);
   const recordingGestures = useGestureDiagnosticsEnabled();
+  const [lastCrash, setLastCrash] = useState<CrashRecord | null>(null);
   useFocusEffect(
     useCallback(() => {
       let active = true;
+      setLastCrash(readLastCrash());
       void client
         .getHealth()
         .then((health) => {
@@ -148,6 +151,18 @@ export function DiagnosticsSettings({ client }: { client: VerityClient }) {
               onPress={() => setGestureDiagnosticsEnabled(!recordingGestures)}
             />
             <CPUProfiling />
+            <CardRow
+              title="Last app crash"
+              subtitle={
+                lastCrash === null
+                  ? 'No crash recorded on this device'
+                  : `${new Date(lastCrash.at).toLocaleString()} · ${lastCrash.message.slice(0, 160)}`
+              }
+              chevron={lastCrash !== null}
+              {...(lastCrash !== null
+                ? { onPress: () => void shareCrash(lastCrash).catch(() => undefined) }
+                : {})}
+            />
             <CardRow
               title="Export app update logs"
               subtitle={

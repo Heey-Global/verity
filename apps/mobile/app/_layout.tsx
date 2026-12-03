@@ -8,10 +8,25 @@ import { startRuntimeDiagnostics, setRuntimeDiagnosticsScreen } from '../lib/run
 import { VerityBubble } from '../components/VerityBubble';
 import { BrowserAlertHost } from '../components/ui/BrowserAlertHost';
 import { installBrowserAlerts } from '../lib/browserAlerts';
+import { AppErrorBoundary } from '../components/AppErrorBoundary';
+import {
+  installFatalErrorCapture,
+  setLastCrashRoute,
+  shareCrash,
+  takeUnseenCrash,
+} from '../lib/lastCrash';
 
 import { Link, Redirect, router, Stack, useGlobalSearchParams, usePathname } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Appearance, Platform, Pressable, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  Appearance,
+  Platform,
+  Pressable,
+  Text,
+  View,
+} from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -62,12 +77,37 @@ import { NO_WINDOW_CONTROLS_INSET, type WindowControlsInset } from '../lib/windo
 // in app.config.ts (which only applies to freshly built binaries).
 if (Platform.OS !== 'web') Appearance.setColorScheme('dark');
 
+// Keep the message of a fatal JavaScript error before the native abort erases it.
+installFatalErrorCapture();
+
 installBrowserAlerts();
 
 // Complete the popup before setup/auth redirects can discard the OAuth callback.
 completeMcpOAuthPopup();
 
 export default function RootLayout() {
+  return (
+    <AppErrorBoundary>
+      <RootLayoutContent />
+    </AppErrorBoundary>
+  );
+}
+
+/** Tell the operator once that the previous launch ended in a JavaScript crash. */
+function announceLastCrash(): void {
+  const record = takeUnseenCrash();
+  if (record === null) return;
+  Alert.alert(
+    'Verity stopped unexpectedly',
+    `${record.message.slice(0, 300)}\n\nThe details stay under Settings › Diagnostics.`,
+    [
+      { text: 'Share details', onPress: () => void shareCrash(record).catch(() => undefined) },
+      { text: 'OK', style: 'cancel' },
+    ],
+  );
+}
+
+function RootLayoutContent() {
   useEffect(() => startRuntimeDiagnostics(), []);
   const { theme } = useUnistyles();
   const demoRevision = useDemoRevision();
@@ -133,6 +173,10 @@ export default function RootLayout() {
     };
   }, []);
 
+  useEffect(() => {
+    if (hydrated) announceLastCrash();
+  }, [hydrated]);
+
   if (!hydrated || !fontsReady) {
     return (
       <GestureHandlerRootView style={{ flex: 1, backgroundColor: theme.colors.background }}>
@@ -156,6 +200,7 @@ function HydratedRoot() {
   const pathname = usePathname();
   useEffect(() => {
     setRuntimeDiagnosticsScreen(pathname);
+    setLastCrashRoute(pathname);
   }, [pathname]);
   const params = useGlobalSearchParams<{ id?: string; selected?: string }>();
   const handleSearchShortcut = useCallback(
