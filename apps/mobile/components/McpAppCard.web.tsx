@@ -137,7 +137,11 @@ function McpAppFrame({
         params: result,
       }).params;
     };
-    bridge.ondownloadfile = (params) => downloadMcpAppFiles(params);
+    bridge.ondownloadfile = async (params) => {
+      // A closed or replaced frame must not raise a prompt or start a download.
+      if (controller.signal.aborted) throw new Error('MCP app closed');
+      return downloadMcpAppFiles(params);
+    };
     const observer = new ResizeObserver(([entry]) => {
       const width = entry && Math.round(entry.contentRect.width);
       const current = hostContext.current.containerDimensions;

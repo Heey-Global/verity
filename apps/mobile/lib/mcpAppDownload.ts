@@ -54,9 +54,13 @@ export function mcpAppDownloads(
       typeof resource.mimeType === 'string' && /^[\w.+-]+\/[\w.+-]+$/.test(resource.mimeType)
         ? resource.mimeType
         : 'application/octet-stream';
-    let name = downloadName(resource.uri);
-    // Two files of one request share a folder; a repeated name must not overwrite the first.
-    if (files.some((file) => file.name === name)) name = `${files.length + 1}-${name}`;
+    const base = downloadName(resource.uri);
+    // Files of one request share a folder, and iOS file names ignore case: a repeated
+    // name must not overwrite an earlier file.
+    const taken = (candidate: string) =>
+      files.some((file) => file.name.toLowerCase() === candidate.toLowerCase());
+    let name = base;
+    for (let n = 2; taken(name); n++) name = `${n}-${base}`;
     files.push({ name, mimeType, bytes });
   }
   return files;

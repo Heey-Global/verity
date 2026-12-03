@@ -103,6 +103,18 @@ it('numbers repeated names within one request', () => {
   const one = embedded({ uri: 'file:///a.txt', text: 'a' });
   const files = mcpAppDownloads(request(one, one));
   expect(Array.isArray(files) && files.map((file) => file.name)).toEqual(['a.txt', '2-a.txt']);
+  const tricky = mcpAppDownloads(
+    request(
+      embedded({ uri: 'file:///a.txt', text: 'a' }),
+      embedded({ uri: 'file:///2-a.txt', text: 'b' }),
+      embedded({ uri: 'file:///A.TXT', text: 'c' }),
+    ),
+  );
+  expect(Array.isArray(tricky) && tricky.map((file) => file.name)).toEqual([
+    'a.txt',
+    '2-a.txt',
+    '3-A.TXT',
+  ]);
 });
 
 it('saves each file and hands it to the share sheet, reporting failures to the app', async () => {
