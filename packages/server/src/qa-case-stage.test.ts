@@ -140,3 +140,45 @@ it('gives the app a label for every reason the server can send', () => {
   const kinds = [...listed.matchAll(/'([a-z_]+)'/g)].map((match) => match[1]);
   expect(kinds).toEqual([...QA_REPAIR_BLOCKERS]);
 });
+
+it('names the failed checks and where to see the case, from the newest observation', async () => {
+  await ctx.store.repairs.observe(
+    'a',
+    'pr:5',
+    'sha',
+    failing({
+      status: {
+        checks: { failed: 2, total: 9 },
+        failedChecks: ['typecheck', 'e2e'],
+        url: 'https://github.com/team/app/pull/5',
+      },
+    }),
+  );
+  await ctx.store.repairs.observe(
+    'a',
+    'workflow:CI',
+    'sha',
+    JSON.stringify({ workflow: 'CI', url: 'https://github.com/team/app/actions/runs/1' }),
+  );
+  await ctx.store.repairs.observe(
+    'a',
+    'pr:6',
+    'sha',
+    failing({ status: { checks: { failed: 1, total: 2 }, url: 'javascript:alert(1)' } }),
+  );
+  const issues = (await stages()) as unknown as Map<
+    string,
+    { failing: string | null; checks: string[]; url: string | null }
+  >;
+  expect(issues.get('pr:5')).toMatchObject({
+    failing: 'typecheck, e2e',
+    checks: ['typecheck', 'e2e'],
+    url: 'https://github.com/team/app/pull/5',
+  });
+  expect(issues.get('workflow:CI')).toMatchObject({
+    checks: [],
+    url: 'https://github.com/team/app/actions/runs/1',
+  });
+  // The app opens this link; only a web address of the forge may reach it.
+  expect(issues.get('pr:6')).toMatchObject({ failing: '1 of 2 checks failed', url: null });
+});

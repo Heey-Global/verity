@@ -314,6 +314,7 @@ export {
   ProjectQAStore,
   QA_EMERGENCY_BRAKE_STARTS,
   QA_PARALLEL_REPAIRS,
+  QA_REPAIR_NOW_MS,
   QA_REPAIR_ROUNDS,
   type ProjectQARole,
   type ProjectQASummary,

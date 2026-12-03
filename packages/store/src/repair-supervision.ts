@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { sql, type Kysely } from 'kysely';
 import type { Database } from './schema.js';
-import { ProjectQAStore, QA_PARALLEL_REPAIRS, QA_REPAIR_ROUNDS } from './project-qa.js';
+import {
+  ProjectQAStore,
+  QA_PARALLEL_REPAIRS,
+  QA_REPAIR_NOW_MS,
+  QA_REPAIR_ROUNDS,
+} from './project-qa.js';
 import { listQAActivity, recordQAActivity, type QAActivity } from './qa-activity.js';
 
 /** `automatic` is "repair within mandate"; `paused` keeps issues but stops watching. */
@@ -602,7 +607,7 @@ export class RepairSupervisionStore {
       }
       const notSessionOrigin = !sessionOrigin;
       const result =
-        await sql<RepairIncident>`update repair_incidents i set state = 'working', owner_session_id = ${sessionId}, last_session_id = ${sessionId}, attempts = attempts + 1, dispatch_id = ${randomUUID()}, updated_at = now() where i.id = ${id} and ((${sessionOrigin} and exists(select 1 from repair_session_origins o where o.project_id=i.project_id and o.resource=i.resource and o.session_id=${sessionId})) or (${notSessionOrigin} and not exists(select 1 from repair_session_origins o where o.project_id=i.project_id and o.resource=i.resource))) and (${qaRevision === undefined} or exists (select 1 from qa_coordinator c where c.id = 1 and c.enabled = true and c.revision = ${qaRevision ?? -1})) and (i.state = 'open' or ((${sessionOrigin} or ${manual !== undefined}) and i.state = 'verifying' and i.owner_session_id is null)) and coalesce((select used from repair_resource_budgets b where b.project_id=i.project_id and b.resource=i.resource),0) < (${QA_REPAIR_ROUNDS} + coalesce((select q.extra_rounds from qa_issues q where q.id=i.issue_id),0)) and (${sessionOrigin} or exists (select 1 from repair_mandates m where m.project_id = i.project_id and (m.mode = 'automatic' or (${manual !== undefined} and m.mode = 'monitor')) and m.revision = ${mandateRevision})) and (${sessionOrigin} or (i.issue_id is not null and not exists (select 1 from qa_issues q where q.id = i.issue_id and q.state in ('needs_you','deferred','taken_over')))) and not exists (select 1 from repair_incidents other where other.issue_id = i.issue_id and other.id <> i.id and other.owner_session_id is not null) and (${sessionOrigin} or not exists (select 1 from qa_coordinator c where c.id = 1 and c.brake_at is not null)) and ((select count(*) from repair_incidents other where other.project_id = i.project_id and other.owner_session_id is not null) + (select count(*) from qa_assignments a where a.project_id = i.project_id and a.state in ('queued','running','waiting','verifying','stopping'))) < ${QA_PARALLEL_REPAIRS} returning i.*`.execute(
+        await sql<RepairIncident>`update repair_incidents i set state = 'working', owner_session_id = ${sessionId}, last_session_id = ${sessionId}, attempts = attempts + 1, dispatch_id = ${randomUUID()}, updated_at = now() where i.id = ${id} and ((${sessionOrigin} and exists(select 1 from repair_session_origins o where o.project_id=i.project_id and o.resource=i.resource and o.session_id=${sessionId})) or (${notSessionOrigin} and not exists(select 1 from repair_session_origins o where o.project_id=i.project_id and o.resource=i.resource))) and (${qaRevision === undefined} or exists (select 1 from qa_coordinator c where c.id = 1 and c.enabled = true and c.revision = ${qaRevision ?? -1})) and (i.state = 'open' or ((${sessionOrigin} or ${manual !== undefined}) and i.state = 'verifying' and i.owner_session_id is null)) and coalesce((select used from repair_resource_budgets b where b.project_id=i.project_id and b.resource=i.resource),0) < (${QA_REPAIR_ROUNDS} + coalesce((select q.extra_rounds from qa_issues q where q.id=i.issue_id),0)) and (${sessionOrigin} or exists (select 1 from repair_mandates m where m.project_id = i.project_id and (m.mode = 'automatic' or ((${manual !== undefined} or exists (select 1 from qa_issues q where q.id = i.issue_id and q.repair_now_revision = i.revision and q.repair_now_at > now() - ${`${String(QA_REPAIR_NOW_MS)} milliseconds`}::interval)) and m.mode = 'monitor')) and m.revision = ${mandateRevision})) and (${sessionOrigin} or (i.issue_id is not null and not exists (select 1 from qa_issues q where q.id = i.issue_id and q.state in ('needs_you','deferred','taken_over')))) and not exists (select 1 from repair_incidents other where other.issue_id = i.issue_id and other.id <> i.id and other.owner_session_id is not null) and (${sessionOrigin} or not exists (select 1 from qa_coordinator c where c.id = 1 and c.brake_at is not null)) and ((select count(*) from repair_incidents other where other.project_id = i.project_id and other.owner_session_id is not null) + (select count(*) from qa_assignments a where a.project_id = i.project_id and a.state in ('queued','running','waiting','verifying','stopping'))) < ${QA_PARALLEL_REPAIRS} returning i.*`.execute(
           trx,
         );
       const claim = result.rows[0];
@@ -632,6 +637,10 @@ export class RepairSupervisionStore {
             trx,
           )
         ).rows[0]?.used;
+        // The user's "Repair now" starts exactly this one repair.
+        await sql`update qa_issues set repair_now_revision = null, repair_now_at = null where id = ${claim.issue_id ?? null} and repair_now_revision = ${claim.revision}`.execute(
+          trx,
+        );
         // A session repairing its own pull request is its work, not a QA step.
         if (!sessionOrigin) {
           const extra = (

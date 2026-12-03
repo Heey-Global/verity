@@ -135,6 +135,72 @@ export function qaInProgressView(issue: QAIssue): QAInProgressView {
   }
 }
 
+/** What comes next for a failed case, by the reason nobody repairs it yet. */
+const NEXT_WHEN_BLOCKED: Record<QARepairBlockerKind, (blocker: QARepairBlocker) => string> = {
+  qa_off: () => 'Nothing until QA is switched on in settings.',
+  watching: () => 'Nothing. Repairs are off, QA only watches this project.',
+  paused: () => 'Nothing while the project isn’t running.',
+  brake: () => 'Nothing until an administrator releases the emergency stop.',
+  own_session: () => 'The session that opened the pull request repairs it.',
+  unauthorized: () => 'Nothing. QA may not repair in this project.',
+  exhausted: () => 'Nothing. No tries are left.',
+  fork: () => 'Nothing. The pull request comes from a fork QA can’t push to.',
+  branch_busy: () => 'QA waits until the session using its branch is done.',
+  queued: ({ ahead }) =>
+    ahead
+      ? `QA repairs it once a slot is free, ${String(ahead)} ahead.`
+      : 'QA repairs it once a slot is free, next in line.',
+  next_review: ({ at }) =>
+    at ? `QA starts a repair at ${clock(at)}.` : 'QA starts a repair at its next look.',
+};
+
+/**
+ * The case page's one sentence on what happens next, after "Next:"; null when
+ * the case is fixed or an older server sends too little to say.
+ */
+export function qaNextStep(issue: QAIssue): string | null {
+  const tries = `try ${String(Math.max(1, issue.roundsUsed))} of ${String(issue.roundsAllowed)}`;
+  const who = issue.originSessionId ? 'Its session' : 'QA';
+  switch (issue.state) {
+    case 'needs_you':
+      return 'Your answer. QA does nothing until then.';
+    case 'deferred':
+      return issue.key.startsWith('pr:')
+        ? 'QA looks again when the pull request changes.'
+        : 'QA looks again at the next revision.';
+    case 'taken_over':
+      return 'Nothing from QA. You took it over.';
+    case 'resolved':
+      return null;
+    case 'open':
+      break;
+  }
+  const stage = issue.stage;
+  if (!stage) return null;
+  switch (stage.phase) {
+    case 'repairing':
+      return `${who} is repairing it, ${tries}.`;
+    case 'checking':
+      return issue.roundsUsed > 0
+        ? `The checks decide whether ${tries} worked.`
+        : 'The checks of the new revision decide.';
+    case 'green':
+      return 'QA closes the case at its next look.';
+    case 'failed':
+      return stage.blocker
+        ? NEXT_WHEN_BLOCKED[stage.blocker.kind](stage.blocker)
+        : 'QA starts a repair at its next look.';
+  }
+}
+
+/** Where a case of any state stands on the phase bar; -1 when it left the bar. */
+export function qaCasePhase(issue: QAIssue): number {
+  if (issue.state === 'open') return qaInProgressView(issue).phase;
+  if (issue.state === 'resolved') return QA_CASE_PHASES.indexOf('Green');
+  if (issue.state === 'needs_you') return QA_CASE_PHASES.indexOf('Failed');
+  return -1;
+}
+
 /** The estimate for servers without a stage. */
 function estimatedView(
   issue: QAIssue,

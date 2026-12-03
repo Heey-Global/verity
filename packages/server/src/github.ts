@@ -419,7 +419,39 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
     pending: a.pending + b.pending,
   });
 
-  type CheckCountsResult = { ok: true; checks: PullRequestStatus['checks'] } | { ok: false };
+  type CheckCountsResult =
+    { ok: true; checks: PullRequestStatus['checks']; failedNames?: string[] } | { ok: false };
+
+  // The names a person recognizes from the forge's checks list, bounded: they are
+  // forge text, shown as is, never interpreted.
+  const failedNames = (names: unknown[]): string[] =>
+    [
+      ...new Set(
+        names
+          .filter((name): name is string => typeof name === 'string' && name.length > 0)
+          .map((name) => name.slice(0, 100)),
+      ),
+    ].slice(0, 20);
+  const failedRunNames = (runs: unknown[]) =>
+    failedNames(
+      runs.map((run) => {
+        if (run === null || typeof run !== 'object' || Array.isArray(run)) return undefined;
+        const r = run as Record<string, unknown>;
+        return r.status === 'completed' &&
+          !['success', 'neutral', 'skipped', 'cancelled'].includes(String(r.conclusion))
+          ? r.name
+          : undefined;
+      }),
+    );
+  const failedStatusNames = (statuses: unknown[]) =>
+    failedNames(
+      statuses.map((status) => {
+        if (status === null || typeof status !== 'object' || Array.isArray(status))
+          return undefined;
+        const s = status as Record<string, unknown>;
+        return s.state === 'failure' || s.state === 'error' ? s.context : undefined;
+      }),
+    );
 
   const checkRunCounts = async (
     id: GitHubIdentity,
@@ -442,7 +474,7 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
       if (pageRuns.length < 100 || (typeof total === 'number' && runs.length >= total)) break;
       if (page === 100) return { ok: false };
     }
-    return { ok: true, checks: countsFromRuns(runs) };
+    return { ok: true, checks: countsFromRuns(runs), failedNames: failedRunNames(runs) };
   };
 
   const commitStatusCounts = async (
@@ -468,7 +500,11 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
       if (pageStatuses.length < 100) break;
       if (page === 100) return { ok: false };
     }
-    return { ok: true, checks: countsFromStatuses(statuses) };
+    return {
+      ok: true,
+      checks: countsFromStatuses(statuses),
+      failedNames: failedStatusNames(statuses),
+    };
   };
 
   const checkCounts = async (
@@ -481,7 +517,11 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
       commitStatusCounts(id, sha, token),
     ]);
     if (runs.ok && statuses.ok)
-      return { ok: true, checks: mergeChecks(runs.checks, statuses.checks) };
+      return {
+        ok: true,
+        checks: mergeChecks(runs.checks, statuses.checks),
+        failedNames: failedNames([...(runs.failedNames ?? []), ...(statuses.failedNames ?? [])]),
+      };
     // GitHub App installation tokens can read check-runs while the legacy combined
     // commit-status endpoint returns 403 for the same repo. Do not hide the PR bar
     // in that case; use whichever signal source is available.
@@ -692,6 +732,7 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
             : {}),
           pipeline,
           checks,
+          ...(checksResult.failedNames?.length ? { failedChecks: checksResult.failedNames } : {}),
           mergeable,
           ...(mergeability.ok &&
           'viewerCanMerge' in mergeability &&

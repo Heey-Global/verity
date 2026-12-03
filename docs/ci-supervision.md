@@ -163,11 +163,30 @@ repairs, skips such a project, while a repair already assigned may still wake
 it. "History" shows the cases
 settled in the last 30 days, newest first, with how each ended: fixed and how
 long it took, taken over by the user, or put off until the pull request
-changes. A case's page lists its own steps under "What happened": the failure
-QA saw, the repairs it started, the check that turned green again, a stop that
-waits for the user and the user's answer, as far as QA's recent steps reach.
-Cases name pull requests by their title as the forge reported it; titles and
-authors are untrusted forge text.
+changes. A case's page shows its title and author, the same phase bar as the
+list and one sentence "Next: …" on what happens next and, where known, when.
+Below it are the failed checks by name, as the forge last reported them (at
+most 20; older observations name only how many failed), and the ways to the
+pull request or workflow run on the forge and to the session that repairs it.
+The page lists its own steps under "What happened": the failure QA saw, the
+repairs it started, the check that turned green again, a stop that waits for
+the user and the user's answer, as far as QA's recent steps reach. Cases name
+pull requests by their title as the forge reported it; titles, authors and
+check names are untrusted forge text, and the app opens only `https` links.
+
+"Repair now" on a case page starts one try of the revision failing now. The
+server offers it to members with Code permission only where it helps: the case
+failed, and only QA's watching (Monitor mode), its used-up tries or its next
+look hold it back, while a repair slot is free. A stopped case out of tries
+opens again with one more try, as with "Try again". The request records a grant
+bound to that revision and hands the case to the repair supervisor at once; the
+supervisor checks every other reason as usual (fork, branch in use, the session
+that owns the pull request, the emergency brake, a paused project, the sponsor's
+permission) and claims the case only then. The grant is used up by the repair
+it starts and lapses after an hour. It never changes the project's
+Monitor/Automatic setting, and in Monitor mode later failures again wait for the
+user. Where a fork or a busy branch stands in the way, the page explains that
+instead of offering the button.
 
 The Chat button always opens QA's chat. When QA has not reviewed the project
 yet, opening the chat creates QA's session (members who may work with the agent

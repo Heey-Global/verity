@@ -38,15 +38,18 @@ it('reads a project QA, sends a decision and its mode, bound to the project and 
     json(state),
     json({ state }),
     new Response(null, { status: 204 }),
+    json({ state }),
   );
   const client = new VerityClient({ baseUrl: 'http://host', fetch });
   expect((await client.projectQA.state('p')).sources.pullRequests.failing).toBe(1);
   await client.projectQA.decide('p', 'issue 1', 'another_round');
   await client.projectQA.setMode('p', 'paused');
+  await client.projectQA.repairNow('p', 'issue 1');
   expect(calls.map((call) => [call.init?.method, call.url])).toEqual([
     ['GET', 'http://host/projects/p/qa'],
     ['POST', 'http://host/projects/p/qa/issues/issue%201/decision'],
     ['PUT', 'http://host/projects/p/repairs'],
+    ['POST', 'http://host/projects/p/qa/issues/issue%201/repair-now'],
   ]);
   expect(JSON.parse(calls[1]!.init?.body as string)).toEqual({ decision: 'another_round' });
   expect(JSON.parse(calls[2]!.init?.body as string)).toEqual({ mode: 'paused' });

@@ -1,5 +1,6 @@
 import { registerQASettingsRoutes, registerRepairRoutes } from './repair-routes.js';
 import { registerProjectQAChatRoute, registerProjectQARoutes } from './project-qa-routes.js';
+import { registerQARepairNowRoute } from './qa-repair-now-route.js';
 import { worktreeExists } from '@verity/session';
 import { type FastifyInstance } from 'fastify';
 import { createQACoordinator } from './qa-coordinator.js';
@@ -176,6 +177,13 @@ export function installRepairSupervision(
         return result.accepted;
       },
       delegate: supervisor.delegate,
+    });
+    registerQARepairNowRoute(app, {
+      store: deps.eventStore,
+      sponsorAllowed: (userId, projectId) => canExecuteAs(userId, projectId),
+      delegate: supervisor.delegate,
+      changed: (projectId) => resources.invalidate(`/projects/${encodeURIComponent(projectId)}/qa`),
+      log: (error) => app.log.warn({ error }, 'QA repair now failed to start'),
     });
     lifecycle.every(
       // The QA page names the next review time from the same interval.

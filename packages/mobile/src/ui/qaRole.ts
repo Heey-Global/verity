@@ -144,6 +144,7 @@ const DECIDED: Record<string, string> = {
   another_round: 'You asked QA to try again',
   take_over: 'You took it over',
   defer: 'You put it off until it changes',
+  repair_now: 'You asked QA to repair it now',
 };
 
 /** "09:13", "Yesterday 18:20" or "Mon 18:20": when a step happened. */
