@@ -61,10 +61,14 @@ export class NetworkShareGrantBusyError extends Error {
   }
 }
 
-async function lockGrantPaths(db: Kysely<Database>): Promise<void> {
-  const result = await sql<{
-    locked: boolean;
-  }>`select pg_try_advisory_xact_lock(hashtext('network-share-grant-paths')) as locked`.execute(db);
+type ShareEndpoint = Pick<NetworkShareConnectionRecord, 'host' | 'port' | 'share'>;
+
+async function lockGrantPaths(db: Kysely<Database>, endpoint: ShareEndpoint): Promise<void> {
+  const result = await sql<{ locked: boolean }>`
+    select pg_try_advisory_xact_lock(hashtext(
+      'network-share-grant-paths:' ||
+      json_build_array(lower(${endpoint.host}::text), ${endpoint.port ?? 445}::int, lower(${endpoint.share}::text))::text
+    )) as locked`.execute(db);
   if (!result.rows[0]?.locked) throw new NetworkShareGrantBusyError();
 }
 
@@ -220,7 +224,6 @@ export class NetworkShareStore {
     },
   ): Promise<boolean> {
     return this.db.transaction().execute(async (tx) => {
-      await lockGrantPaths(tx);
       const current = await tx
         .selectFrom('network_share_connections')
         .select(['host', 'port', 'share', 'username', 'target_revision'])
@@ -233,6 +236,12 @@ export class NetworkShareStore {
         patch.expectedTargetRevision !== current.target_revision
       )
         throw new NetworkShareTargetChangedError();
+      await lockGrantPaths(tx, current);
+      await lockGrantPaths(tx, {
+        host: patch.host ?? current.host,
+        port: patch.port === undefined ? current.port : patch.port,
+        share: patch.share ?? current.share,
+      });
       const targetChanged =
         (patch.host !== undefined && patch.host.toLowerCase() !== current.host.toLowerCase()) ||
         (patch.port !== undefined && patch.port !== current.port) ||
@@ -325,6 +334,7 @@ export class NetworkShareStore {
 
   /** Serialize changes to protected paths with recursive deletion across server processes. */
   async withGrantPathLock<T>(
+    endpoint: ShareEndpoint,
     work: (
       shares: NetworkShareStore,
       signal: AbortSignal,
@@ -338,7 +348,7 @@ export class NetworkShareStore {
     try {
       return await withAbortablePostgres(lease.signal, () =>
         this.db.transaction().execute(async (tx) => {
-          await lockGrantPaths(tx);
+          await lockGrantPaths(tx, endpoint);
           let pending: Promise<void> | undefined;
           const check = () => {
             lease.signal.throwIfAborted();
@@ -401,18 +411,18 @@ export class NetworkShareStore {
   ): Promise<string | undefined> {
     const path = normalizeNetworkSharePath(input.path);
     return this.db.transaction().execute(async (tx) => {
-      await lockGrantPaths(tx);
       // Locked exclusively so grants on one share run one after another: two
       // first grants of the same folder must not both insert.
       const connection = await tx
         .selectFrom('network_share_connections')
-        .select('target_revision')
+        .select(['target_revision', 'host', 'port', 'share'])
         .where('id', '=', input.connectionId)
         .forUpdate()
         .executeTakeFirst();
       if (!connection) return undefined;
       if (input.targetRevision !== undefined && input.targetRevision !== connection.target_revision)
         throw new NetworkShareTargetChangedError();
+      await lockGrantPaths(tx, connection);
       await verifyFolder?.();
       // One grant per folder whatever its case; granting it again replaces it.
       const existing = await tx

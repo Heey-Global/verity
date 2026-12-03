@@ -617,7 +617,7 @@ export function createNetworkShareTool(deps: {
               );
             await change('delete', tree.bytes, () =>
               run(input, 'write', folder, (target) =>
-                deps.store.networkShares.withGrantPathLock(async (shares, lease, check) => {
+                deps.store.networkShares.withGrantPathLock(target, async (shares, lease, check) => {
                   const verifyWriteAccess = async () => {
                     const current = await shares.projectFolder(input.projectId, folder.id);
                     const levelOf = await networkShareLevels(
