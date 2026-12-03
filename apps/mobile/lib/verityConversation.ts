@@ -163,7 +163,7 @@ export function deliveryOutcome(error: unknown): {
 /** As {@link deliveryOutcome}, for a message that carried attachments. A server from
  *  before them refuses the field as a bare invalid request (a current one names
  *  every refusal with a code), and a body past its general limit outright. */
-export function attachmentDeliveryOutcome(error: unknown): ReturnType<typeof deliveryOutcome> {
+function attachmentDeliveryOutcome(error: unknown): ReturnType<typeof deliveryOutcome> {
   if (error instanceof VerityApiError && error.status === 400 && error.code === undefined)
     return { action: 'hold', message: 'Update the server to send attachments to Verity.' };
   if (error instanceof VerityApiError && error.status === 413)
