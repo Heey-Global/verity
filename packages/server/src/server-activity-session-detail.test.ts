@@ -24,6 +24,13 @@ describe('GET /sessions/:id', () => {
       planningPlan: null,
       planningRevision: 0,
       projectId: null,
+      viewer: {
+        canExecute: true,
+        canCode: true,
+        canManage: true,
+        isAdministrator: true,
+        canDelete: true,
+      },
       status: 'running',
       pendingPermissions: [],
       pendingPermissionRequests: [],
