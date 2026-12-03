@@ -3,6 +3,7 @@ import { createReadStream } from 'node:fs';
 import {
   mkdir,
   mkdtemp,
+  readFile,
   readdir,
   readlink,
   rm,
@@ -57,17 +58,16 @@ describe('network share downloads to a session workspace', () => {
     expect(await readdir(workspace)).toEqual(['episode.mp3']);
   });
 
-  it('rejects a file above the download limit and cleans up staging', async () => {
+  it('downloads a file above 100 MB without putting bytes in the result', async () => {
     const source = join(share.root, 'large.mp3');
-    await writeFile(source, '');
+    await writeFile(source, Buffer.from([0xff, 0x00, 0xc3, 0x28]));
     await truncate(source, 100_000_001);
     const client = share.client();
-    await expect(
-      downloadToWorktree(workspace, 'large.mp3', (file) =>
-        client.download(FAKE_TARGET, 'large.mp3', file),
-      ),
-    ).rejects.toThrow('100 MB');
-    expect(await readdir(workspace)).toEqual([]);
+    const result = await downloadToWorktree(workspace, 'large.mp3', (file, reserve) =>
+      client.download(FAKE_TARGET, 'large.mp3', file, undefined, reserve),
+    );
+    expect(result).toEqual({ path: 'large.mp3', size: 100_000_001 });
+    expect(await hash(join(workspace, result.path))).toEqual(await hash(source));
   });
 
   it('does not publish an SMB file that grows during the transfer', async () => {
@@ -213,13 +213,14 @@ describe('network share downloads to a session workspace', () => {
     expect(download).not.toHaveBeenCalled();
   });
 
-  it('refuses destinations in movable workspace subdirectories', async () => {
+  it('publishes a complete download in a workspace subdirectory', async () => {
     await mkdir(join(workspace, 'destination'));
-    const download = vi.fn();
-    await expect(
-      downloadToWorktree(workspace, 'destination/episode.mp3', download),
-    ).rejects.toThrow('workspace root');
-    expect(download).not.toHaveBeenCalled();
+    const result = await downloadToWorktree(workspace, 'destination/episode.mp3', async (file) => {
+      await writeFile(file, 'audio');
+      return 5;
+    });
+    expect(result).toEqual({ path: 'destination/episode.mp3', size: 5 });
+    expect(await readFile(join(workspace, result.path), 'utf8')).toBe('audio');
   });
 
   it('keeps a file created at the destination during transfer', async () => {

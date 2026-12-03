@@ -305,6 +305,14 @@ export class NetworkShareStore {
     return row ? folderRecord(row) : undefined;
   }
 
+  /** Serialize changes to protected paths with recursive deletion across server processes. */
+  async withGrantPathLock<T>(work: (shares: NetworkShareStore) => Promise<T>): Promise<T> {
+    return this.db.transaction().execute(async (tx) => {
+      await sql`select pg_advisory_xact_lock(hashtext('network-share-grant-paths'))`.execute(tx);
+      return work(new NetworkShareStore(() => tx, this.getCipher));
+    });
+  }
+
   /**
    * Grants a project a folder on the connection's current target. Granting the
    * same folder again sets the given access mode, or keeps the current one when
@@ -324,6 +332,7 @@ export class NetworkShareStore {
   }): Promise<string | undefined> {
     const path = normalizeNetworkSharePath(input.path);
     return this.db.transaction().execute(async (tx) => {
+      await sql`select pg_advisory_xact_lock(hashtext('network-share-grant-paths'))`.execute(tx);
       // Locked exclusively so grants on one share run one after another: two
       // first grants of the same folder must not both insert.
       const connection = await tx

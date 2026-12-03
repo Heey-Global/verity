@@ -5,13 +5,13 @@
 import { normalizeNetworkSharePath } from '@verity/store';
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { mkdtemp, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 
 export const NETWORK_SHARE_MAX_FILE_BYTES = 10_000_000;
-export const NETWORK_SHARE_MAX_DOWNLOAD_BYTES = 100_000_000;
 export const DEFAULT_TIMEOUT_MS = 30_000;
 // The agent's tool call travels through the internal MCP proxy, which gives up
 // after INTERNAL_MCP_TIMEOUT_MS. The size probe and the transfer together must
@@ -169,6 +169,7 @@ async function runBatch(
   /** A local download to keep under the file limit while it is written. */
   download?: { path: string; maxBytes: number; hardLimit?: boolean | undefined },
   signal?: AbortSignal,
+  transfer = false,
 ): Promise<string[]> {
   signal?.throwIfAborted();
   const mark = `.verity-mark-${randomUUID()}`;
@@ -230,15 +231,18 @@ async function runBatch(
     let text = '';
     let timedOut = false;
     let tooLarge = false;
-    const timer = setTimeout(
-      () => {
-        timedOut = true;
-        child.kill('SIGKILL');
-      },
-      hardLimit
+    const wallTimeout = transfer
+      ? options.downloadTimeoutMs
+      : hardLimit
         ? (options.downloadTimeoutMs ?? DOWNLOAD_TIMEOUT_MS)
-        : (options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
-    );
+        : (options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    const timer =
+      wallTimeout === undefined
+        ? undefined
+        : setTimeout(() => {
+            timedOut = true;
+            child.kill('SIGKILL');
+          }, wallTimeout);
     // The size checked before a download is only the server's word; a file
     // that grows meanwhile must not fill the server's disk.
     const watchdog =
@@ -386,6 +390,7 @@ type Run = (
   signal?: AbortSignal,
   /** Also cap the written file size in the kernel (RLIMIT_FSIZE via prlimit). */
   hardLimit?: boolean,
+  transfer?: boolean,
 ) => Promise<string[]>;
 
 /**
@@ -535,8 +540,51 @@ function requireNoLinkTraversal(target: SmbTarget, configured?: string): void {
     );
 }
 
-async function deleteInventory(run: Run, target: SmbTarget, root: string, original = root) {
-  const entries = [{ name: '', ...(await itemMetadata(run, target, root)) }];
+async function remoteDigest(
+  run: Run,
+  target: SmbTarget,
+  path: string,
+  dir: string,
+  size: number,
+): Promise<string> {
+  const capacity = await statfs(dir, { bigint: true });
+  if (capacity.bavail * capacity.bsize < BigInt(size))
+    throw new NetworkShareError(
+      'failed',
+      undefined,
+      'Not enough temporary space to verify the approved file.',
+    );
+  const local = join(dir, 'digest');
+  try {
+    succeeded(
+      (
+        await run(
+          target,
+          [`get ${remote(path)} "${local}"`],
+          local,
+          Math.max(size, 4096),
+          undefined,
+          true,
+        )
+      )[0],
+    );
+    if ((await stat(local)).size !== size) throw new NetworkShareError('conflict');
+    const hash = createHash('sha256');
+    for await (const chunk of createReadStream(local)) hash.update(chunk);
+    return hash.digest('hex');
+  } finally {
+    await rm(local, { force: true });
+  }
+}
+
+async function deleteInventory(
+  run: Run,
+  target: SmbTarget,
+  root: string,
+  dir: string,
+  original = root,
+) {
+  const entries = [{ name: '', digest: '', ...(await itemMetadata(run, target, root)) }];
   if (entries[0]!.kind !== 'folder') throw new NetworkShareError('not_a_folder');
   let files = 0;
   let bytes = 0;
@@ -544,6 +592,7 @@ async function deleteInventory(run: Run, target: SmbTarget, root: string, origin
     if (entry.kind === 'file') {
       files++;
       bytes += entry.size;
+      entry.digest = await remoteDigest(run, target, `${root}/${entry.name}`, dir, entry.size);
       continue;
     }
     const parent = entry.name ? `${root}/${entry.name}` : root;
@@ -576,11 +625,13 @@ async function deleteInventory(run: Run, target: SmbTarget, root: string, origin
     for (const [index, path] of paths.entries()) {
       const info = metadata(succeeded(outputs[index]));
       if (info.kind !== children[index]!.kind) throw new NetworkShareError('conflict');
-      entries.push({ name: path.slice(root.length + 1), ...info });
+      entries.push({ name: path.slice(root.length + 1), digest: '', ...info });
     }
   }
   const digest = createHash('sha256')
-    .update(JSON.stringify(entries.map(({ name, version }) => [name, version]).sort()))
+    .update(
+      JSON.stringify(entries.map(({ name, version, digest }) => [name, version, digest]).sort()),
+    )
     .digest('hex');
   const summary: DeleteInventory = { digest, files, folders: entries.length - files - 1, bytes };
   return { entries, summary };
@@ -598,7 +649,15 @@ export class SmbClient {
         mode: 0o600,
       });
       return await work(
-        (target, commands, download, maxBytes = NETWORK_SHARE_MAX_FILE_BYTES, signal, hardLimit) =>
+        (
+          target,
+          commands,
+          download,
+          maxBytes = NETWORK_SHARE_MAX_FILE_BYTES,
+          signal,
+          hardLimit,
+          transfer,
+        ) =>
           runBatch(
             target,
             commands,
@@ -612,6 +671,7 @@ export class SmbClient {
                   hardLimit,
                 },
             signal,
+            transfer,
           ),
         dir,
       );
@@ -665,43 +725,73 @@ export class SmbClient {
     path: string,
     local: string,
     signal?: AbortSignal,
+    reserve?: (size: number) => Promise<void>,
   ): Promise<number> {
-    const limit = NETWORK_SHARE_MAX_DOWNLOAD_BYTES;
-    const tooLarge = () =>
-      new NetworkShareError('too_large', undefined, 'Downloads are limited to 100 MB.');
     return this.batches(async (run) => {
       const info = parseInfo(
-        succeeded((await run(target, [`allinfo ${remote(path)}`], undefined, limit, signal))[0]),
+        succeeded(
+          (await run(target, [`allinfo ${remote(path)}`], undefined, undefined, signal))[0],
+        ),
       );
       if (info.kind !== 'file') throw new NetworkShareError('not_a_file');
-      if (info.size > limit) throw tooLarge();
-      try {
-        succeeded(
-          (await run(target, [`get ${remote(path)} "${local}"`], local, limit, signal, true))[0],
-        );
-      } catch (error) {
-        if (error instanceof NetworkShareError && error.code === 'too_large') throw tooLarge();
-        // smbclient may handle SIGXFSZ and exit after EFBIG instead of being
-        // killed by it; a staged file at the cap still means the source grew.
-        const staged = await stat(local).catch(() => undefined);
-        if (
-          error instanceof NetworkShareError &&
-          staged !== undefined &&
-          staged.size >= limit &&
-          info.size < limit
-        )
-          throw tooLarge();
-        throw error;
-      }
+      if (!Number.isSafeInteger(info.size)) throw new NetworkShareError('failed');
+      await reserve?.(info.size);
+      succeeded(
+        (
+          await run(
+            target,
+            [`get ${remote(path)} "${local}"`],
+            local,
+            Math.max(info.size, 4096),
+            signal,
+            true,
+            true,
+          )
+        )[0],
+      );
       const { size } = await stat(local);
-      if (size > limit) throw tooLarge();
       if (size !== info.size)
         throw new NetworkShareError(
-          'failed',
+          'conflict',
           undefined,
           'The file changed on the share during the download; try again once it is complete.',
         );
       return size;
+    });
+  }
+
+  async upload(
+    target: SmbTarget,
+    path: string,
+    local: string,
+    size: number,
+    authorizePublication: () => Promise<void>,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    await this.batches(async (run) => {
+      const temporary = sibling(path, 'tmp');
+      try {
+        succeeded(
+          (
+            await run(
+              target,
+              [`put "${local}" ${remote(temporary)}`],
+              undefined,
+              undefined,
+              signal,
+              false,
+              true,
+            )
+          )[0],
+        );
+        const staged = await expectKind(run, target, temporary, 'file');
+        if (staged.size !== size) throw new NetworkShareError('conflict');
+        await authorizePublication();
+        signal?.throwIfAborted();
+        succeeded((await run(target, [`rename ${remote(temporary)} ${remote(path)}`]))[0]);
+      } finally {
+        await run(target, [`del ${remote(temporary)}`]).catch(() => undefined);
+      }
     });
   }
 
@@ -837,18 +927,20 @@ export class SmbClient {
 
   async inspectDeleteTree(target: SmbTarget, path: string): Promise<DeleteInventory> {
     this.requireRecursiveDelete(target);
-    return this.batches(async (run) => (await deleteInventory(run, target, path)).summary);
+    return this.batches(
+      async (run, dir) => (await deleteInventory(run, target, path, dir)).summary,
+    );
   }
 
   async deleteTree(target: SmbTarget, path: string, digest: string): Promise<void> {
     this.requireRecursiveDelete(target);
-    await this.batches(async (run) => {
+    await this.batches(async (run, dir) => {
       const conflict = new NetworkShareError(
         'conflict',
         undefined,
         'The folder changed since approval. Ask again.',
       );
-      if ((await deleteInventory(run, target, path)).summary.digest !== digest) throw conflict;
+      if ((await deleteInventory(run, target, path, dir)).summary.digest !== digest) throw conflict;
       const previous = sibling(path, 'old');
       const recover = asideRecovery(run, target, path, previous);
       let removed = 0;
@@ -862,7 +954,7 @@ export class SmbClient {
           moved = false;
           throw renameError;
         }
-        const inventory = await deleteInventory(run, target, previous, path);
+        const inventory = await deleteInventory(run, target, previous, dir, path);
         if (inventory.summary.digest !== digest) throw conflict;
         for (const entry of inventory.entries.reverse()) {
           const item = entry.name ? `${previous}/${entry.name}` : previous;
@@ -876,7 +968,11 @@ export class SmbClient {
           )
             throw conflict;
           deleting = true;
-          if (entry.kind === 'file') await deleteMatchingMetadata(run, target, item, entry.version);
+          if (entry.kind === 'file')
+            await deleteMatchingMetadata(run, target, item, entry.version, async (staged) => {
+              if ((await remoteDigest(run, target, staged, dir, entry.size)) !== entry.digest)
+                throw conflict;
+            });
           else succeeded((await run(target, [`rmdir ${remote(item)}`]))[0]);
           removed++;
         }
@@ -888,8 +984,17 @@ export class SmbClient {
               `Recursive deletion stopped after confirming ${removed} removals. Check the folder for remaining items before asking again.`,
             )
           : error;
-        if (moved) return recover(cause, true);
-        throw cause;
+        if (!moved) throw cause;
+        try {
+          return await recover(cause, true);
+        } catch (recoveryError) {
+          if (recoveryError === cause) throw cause;
+          throw new NetworkShareError(
+            'interrupted',
+            undefined,
+            `Recursive deletion confirmed ${removed} removals. Remaining items may be under ${JSON.stringify(previous)}. Check the original and staged paths before retrying.`,
+          );
+        }
       }
     });
   }
@@ -936,7 +1041,13 @@ export class SmbClient {
   }
 }
 
-async function deleteMatchingMetadata(run: Run, target: SmbTarget, path: string, version: string) {
+async function deleteMatchingMetadata(
+  run: Run,
+  target: SmbTarget,
+  path: string,
+  version: string,
+  verifyStaged?: (path: string) => Promise<void>,
+) {
   const previous = sibling(path, 'old');
   const recover = asideRecovery(run, target, path, previous);
   let moved = false;
@@ -953,6 +1064,7 @@ async function deleteMatchingMetadata(run: Run, target: SmbTarget, path: string,
     const staged = await itemMetadata(run, target, previous);
     if (staged.kind !== 'file' || staged.version !== version)
       throw new NetworkShareError('conflict');
+    await verifyStaged?.(previous);
     try {
       succeeded((await run(target, [`del ${remote(previous)}`]))[0]);
     } catch (error) {
@@ -1017,4 +1129,4 @@ export type NetworkShareClient = Pick<
   | 'deleteFile'
   | 'deleteFolder'
 > &
-  Partial<Pick<SmbClient, 'download' | 'stat' | 'inspectDeleteTree' | 'deleteTree'>>;
+  Partial<Pick<SmbClient, 'download' | 'upload' | 'stat' | 'inspectDeleteTree' | 'deleteTree'>>;

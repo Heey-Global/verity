@@ -1,9 +1,9 @@
-import { chmodSync, constants, linkSync, lstatSync, realpathSync } from 'node:fs';
-import { lstat, mkdir, mkdtemp, open, realpath, rm, statfs, writeFile } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { chmodSync, constants, linkSync, lstatSync } from 'node:fs';
+import { lstat, mkdir, mkdtemp, open, rm, statfs, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { GOOGLE_DRIVE_TRANSFER_MAX_BYTES } from './google-drive-request.js';
 import { reapStaleStaging, WORKSPACE_DOWNLOAD_STAGING_PREFIX } from './network-share-download.js';
-import { hiddenSessionFileNames, openKnowledgeFileSlot } from './session-files.js';
+import { openWorkspaceSlot } from './workspace-file-slot.js';
 
 // Match the reserve used by network-share downloads on the shared data volume.
 const DOWNLOAD_FREE_SPACE_RESERVE = 2_000_000_000n;
@@ -14,43 +14,6 @@ let reservedDownloadBytes = 0n;
 export function checkDriveTransferSize(size: number): void {
   if (size > GOOGLE_DRIVE_TRANSFER_MAX_BYTES)
     throw new Error('Google Drive workspace transfers are limited to 10 MB per file');
-}
-
-async function openWorkspaceSlot(worktree: string, path: string) {
-  const segments = path.split('/');
-  if (
-    /^[A-Za-z]:|[\\\0]/.test(path) ||
-    segments.some(
-      (segment) =>
-        !segment ||
-        segment === '.' ||
-        segment === '..' ||
-        hiddenSessionFileNames('worktree', '').includes(segment),
-    )
-  ) {
-    throw new Error('Expected a relative workspace file path without traversal or managed names');
-  }
-  if (!isAbsolute(worktree)) throw new Error('The session has no available workspace');
-  const workspaceParent = dirname(worktree);
-  const parentName = basename(workspaceParent);
-  // Runner-owned session directories can themselves be replaced by symlinks.
-  const managed = ['.verity-sessions', '.verity-document-sessions'].includes(parentName);
-  const trusted = await realpath(managed ? dirname(workspaceParent) : workspaceParent);
-  const expectedRoot = join(trusted, ...(managed ? [parentName] : []), basename(worktree));
-  const slot = await openKnowledgeFileSlot({ root: 'worktree', dir: expectedRoot }, path);
-  try {
-    const expectedParent = resolve(expectedRoot, dirname(path));
-    const verify = () => {
-      if (realpathSync(slot.directoryPath) !== expectedParent)
-        throw new Error('Workspace file paths must stay inside the session workspace');
-    };
-    verify();
-    // A managed runner may write within the project clone, including its session parent.
-    return { ...slot, verify, stagingParent: managed ? dirname(trusted) : trusted };
-  } catch (error) {
-    await slot.close();
-    throw error;
-  }
 }
 
 export async function readDriveWorkspaceFile(worktree: string, path: string): Promise<Buffer> {

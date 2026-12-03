@@ -4,6 +4,7 @@ import type { InternalConnectionIdentity } from './internal-listener.js';
 /** Supplied by the project Unix listener and trusted session authorizer, never tool JSON. */
 export interface ProjectTransportAuthority extends InternalConnectionIdentity {
   signal: AbortSignal;
+  continuationSignal?: AbortSignal;
   authorize(): Promise<void>;
 }
 const authorityScope = new AsyncLocalStorage<ProjectTransportAuthority>();
@@ -82,6 +83,22 @@ export async function withProjectTransportAuthority<T>(
     if (deadline !== undefined) clearTimeout(deadline);
     abort.abort();
   }
+}
+
+/**
+ * A managed job can outlive its request, while remaining bound to the same
+ * transport generation and running turn. Its own signal cancels the job.
+ */
+export function projectTransportContinuation() {
+  const authority = authorityScope.getStore();
+  if (!authority?.continuationSignal) return undefined;
+  const lifetime = authority.continuationSignal;
+  return <T>(signal: AbortSignal, work: () => Promise<T>) =>
+    withProjectTransportAuthority(
+      { ...authority, signal: AbortSignal.any([lifetime, signal]) },
+      work,
+      { committedResult: true },
+    );
 }
 
 /** Shared by Google adapters so their follow-up requests cannot escape the scope. */

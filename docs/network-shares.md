@@ -153,7 +153,8 @@ environment to a JSON array of exact host, port and share triples, for example
 connection. Remove the entry before changing the server's link policy.
 Verity checks the configured endpoint at inventory time and at execution.
 
-Recursive deletion asks for one approval and shows the target, file and subfolder
+Recursive deletion compares file contents with SHA-256 as well as SMB metadata.
+It asks for one approval and shows the target, file and subfolder
 counts, and total size. The operation supports up to 500 entries, including the
 target folder. Verity checks the inventory again before removing its entries
 and stops if it detects a change or an error. SMB does not provide an atomic
@@ -182,7 +183,7 @@ content per create or update. Each step of an operation times out after 30
 seconds.
 
 Agents with a read grant can use the network share tool's `download` action
-to save a file of up to 100 MB, transferred within four minutes, using a new filename in the session workspace
+to save a binary or text file at a new relative path in the session workspace
 root. The tool returns the relative filename and byte count. It does not show
 an additional approval prompt.
 
@@ -197,6 +198,16 @@ the client that an entry is a link. A link inside a granted folder that points
 elsewhere on the same share therefore opens its target. If the share contains
 such links, disable following them on the NAS (for Samba, `follow symlinks = no`
 or `wide links = no` on the share), or grant only folders without them.
+
+Agents with write access can use `verity_share_upload` with a relative
+`workspacePath` and a new destination `path` inside the share. Uploads
+use the workspace file directly and publish after the transfer and access
+checks. Existing destination files are preserved. Agent file transfers
+are constrained by available storage and quotas. Set `background: true`
+for transfers that need to outlive the initiating tool call. Use
+`verity_share_transfer_status` or `verity_share_transfer_cancel` with
+the returned transfer ID. The transfer remains bound to its running turn
+and is cancelled when that turn or its project transport ends.
 
 An update only replaces the exact file the agent read. Verity uploads the new
 content under a temporary name, moves the current file aside, compares it byte

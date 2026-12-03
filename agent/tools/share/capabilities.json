@@ -60,6 +60,18 @@
     }
   },
   {
+    "name": "verity_share_upload",
+    "title": "Verity · Share · Upload",
+    "entryPoint": "tool",
+    "scope": "authenticated-session",
+    "connector": "network-shares",
+    "skill": null,
+    "compatibility": {
+      "name": "verity_network_shares",
+      "action": "upload"
+    }
+  },
+  {
     "name": "verity_share_create",
     "title": "Verity · Share · Create",
     "entryPoint": "tool",
@@ -129,6 +141,30 @@
     "compatibility": {
       "name": "verity_network_shares",
       "action": "delete"
+    }
+  },
+  {
+    "name": "verity_share_transfer_status",
+    "title": "Verity · Share · Transfer Status",
+    "entryPoint": "tool",
+    "scope": "authenticated-session",
+    "connector": "network-shares",
+    "skill": null,
+    "compatibility": {
+      "name": "verity_network_shares",
+      "action": "transfer_status"
+    }
+  },
+  {
+    "name": "verity_share_transfer_cancel",
+    "title": "Verity · Share · Transfer Cancel",
+    "entryPoint": "tool",
+    "scope": "authenticated-session",
+    "connector": "network-shares",
+    "skill": null,
+    "compatibility": {
+      "name": "verity_network_shares",
+      "action": "transfer_cancel"
     }
   }
 ]

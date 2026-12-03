@@ -1,4 +1,4 @@
-import { mkdirSync, truncateSync, writeFileSync } from 'node:fs';
+import { mkdirSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -216,12 +216,24 @@ describe('metadata-based deletion', () => {
 
   it('restores the remaining folder and reports a partial delete if SMB drops', async () => {
     const tree = await fake.client().inspectDeleteTree(FAKE_TARGET, 'Reviews');
-    // Command 17 is rmdir after the single file has already been removed.
-    const client = fake.client([{ at: 17, drop: 'before' }]);
+    // Command 21 is rmdir after the single file has already been removed.
+    const client = fake.client([{ at: 21, drop: 'before' }]);
     await expect(client.deleteTree(FAKE_TARGET, 'Reviews', tree.digest)).rejects.toThrow(
       'after confirming 1 removals',
     );
     expect(fake.entries()).toEqual(without('Reviews/q1.md'));
+  });
+
+  it('rejects a same-size edit with an unchanged write timestamp', async () => {
+    const client = fake.client();
+    const item = join(fake.root, 'Reviews', 'q1.md');
+    const timestamp = new Date('2026-01-01T00:00:00Z');
+    utimesSync(item, timestamp, timestamp);
+    const tree = await client.inspectDeleteTree(FAKE_TARGET, 'Reviews');
+    writeFileSync(item, 'q2\n');
+    utimesSync(item, timestamp, timestamp);
+    expect(await code(client.deleteTree(FAKE_TARGET, 'Reviews', tree.digest))).toBe('conflict');
+    expect(fake.entries()).toEqual({ ...untouched, 'Reviews/q1.md': 'q2\n' });
   });
 
   it('refuses to delete an updated tree under the old approval', async () => {

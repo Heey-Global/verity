@@ -1328,7 +1328,7 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
           : await withProjectTransportAuthority(
               {
                 ...transport.identity,
-                // A caller that gave up must not keep a re-authorization poll querying the pool.
+                continuationSignal: transport.signal,
                 signal: signal ? AbortSignal.any([transport.signal, signal]) : transport.signal,
                 authorize: async () => {
                   if (transport.identity.projectId !== projectId)

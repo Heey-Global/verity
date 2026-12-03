@@ -1,7 +1,11 @@
 // The agent tool for network share folders granted to a project. Every call is
 // checked against the project's current grant, so a revoked or downgraded
 // folder stops working for running sessions with their next call.
-import type { EventStore, ProjectNetworkShareFolderRecord } from '@verity/store';
+import {
+  networkSharePathWithin,
+  type EventStore,
+  type ProjectNetworkShareFolderRecord,
+} from '@verity/store';
 import {
   escapedNetworkSharePath,
   networkShareNeedsApproval,
@@ -18,8 +22,13 @@ import {
   type NetworkShareLevelOf,
 } from './network-share-access.js';
 
+import { createNetworkShareTransfers } from './network-share-transfers.js';
+import { uploadFromWorktree } from './network-share-upload.js';
 import { downloadToWorktree } from './network-share-download.js';
-import { projectTransportSignal } from './project-transport-authority.js';
+import {
+  assertProjectTransportAuthority,
+  projectTransportSignal,
+} from './project-transport-authority.js';
 
 export { SIGN_IN_PAUSE_MS } from './network-share-operations.js';
 import {
@@ -127,6 +136,7 @@ type Input = {
   sessionId: string;
   turnId: string;
   request: unknown;
+  invocationId?: string;
   signal?: AbortSignal;
 };
 
@@ -189,6 +199,9 @@ export function createNetworkShareTool(deps: {
   const levelsFor = async (input: Input): Promise<NetworkShareLevelOf> =>
     networkShareLevels(deps.store, input.projectId, await actorOf(input));
   const operations = createNetworkShareOperations(deps);
+  const transfers = createNetworkShareTransfers();
+  const transferOwner = async (input: Input) =>
+    JSON.stringify([input.projectId, input.sessionId, await actorOf(input)]);
 
   const resolve = async (input: Input): Promise<Resolved> => {
     const parsed = networkShareRequestSchema.safeParse(input.request);
@@ -197,7 +210,12 @@ export function createNetworkShareTool(deps: {
     const session = await deps.store.getSession(input.sessionId);
     if (session?.projectId !== input.projectId)
       throw new ControlPlaneSessionAuthorityError('session project changed');
-    if (request.action === 'folders') return { request };
+    if (
+      request.action === 'folders' ||
+      request.action === 'transfer_status' ||
+      request.action === 'transfer_cancel'
+    )
+      return { request };
     let item: ResolvedNetworkShareItem;
     try {
       item = await operations.resolve(input.projectId, () => levelsFor(input), request);
@@ -235,7 +253,7 @@ export function createNetworkShareTool(deps: {
     }
   };
 
-  return {
+  const tool = {
     /** Refuses before any approval card: wrong project, no grant, path outside it, read-only. */
     async authorize(input: Input): Promise<void> {
       await resolve(input);
@@ -332,6 +350,16 @@ export function createNetworkShareTool(deps: {
     ): Promise<unknown> {
       const resolved = await resolve(input);
       const { request, folder, sharePath, destination } = resolved;
+      if (request.action === 'transfer_status' || request.action === 'transfer_cancel')
+        return transfers.status(
+          await transferOwner(input),
+          request.transferId,
+          request.action === 'transfer_cancel',
+        );
+      if ((request.action === 'upload' || request.action === 'download') && request.background)
+        return transfers.start(await transferOwner(input), input.invocationId, (signal) =>
+          tool.invoke({ ...input, signal, request: { ...request, background: false } }),
+        );
       if (request.action === 'folders') {
         const folders = await deps.store.networkShares.projectFolders(input.projectId);
         const levelOf = await levelsFor(input);
@@ -432,6 +460,41 @@ export function createNetworkShareTool(deps: {
             content: decoded ?? file.content.toString('base64'),
           };
         }
+        case 'upload': {
+          const session = await deps.store.getSession(input.sessionId);
+          if (session?.projectId !== input.projectId)
+            throw new ControlPlaneSessionAuthorityError('session project changed');
+          const upload = deps.client.upload?.bind(deps.client);
+          if (!upload)
+            throw new ControlPlaneSessionToolError('Network share uploads are unavailable.');
+          const signal = projectTransportSignal(input.signal ?? new AbortController().signal);
+          const size = await uploadFromWorktree(
+            session.worktree,
+            request.workspacePath,
+            (source, bytes, verify) =>
+              change('create', bytes, () =>
+                run(input, 'write', folder, (target) =>
+                  upload(
+                    target,
+                    sharePath,
+                    source,
+                    bytes,
+                    async () => {
+                      await verify();
+                      await assertProjectTransportAuthority();
+                      const current = await resolve(input);
+                      if (current.folder?.revision !== folder.revision)
+                        throw new ControlPlaneSessionAuthorityError(
+                          'Network share access changed during the upload.',
+                        );
+                    },
+                    signal,
+                  ),
+                ),
+              ),
+          );
+          return { path: relative(sharePath), size };
+        }
         case 'download': {
           const session = await deps.store.getSession(input.sessionId);
           if (session?.projectId !== input.projectId)
@@ -443,8 +506,10 @@ export function createNetworkShareTool(deps: {
           return downloadToWorktree(
             session.worktree,
             request.workspacePath,
-            (local) =>
-              run(input, 'read', folder, (target) => download(target, sharePath, local, signal)),
+            (local, reserve) =>
+              run(input, 'read', folder, (target) =>
+                download(target, sharePath, local, signal, reserve),
+              ),
             signal,
             async () => {
               const current = await resolve(input);
@@ -500,7 +565,31 @@ export function createNetworkShareTool(deps: {
                 'Recursive deletion needs a current approval. Ask again.',
               );
             await change('delete', tree.bytes, () =>
-              run(input, 'write', folder, (target) => remove(target, sharePath, tree.digest)),
+              run(input, 'write', folder, (target) =>
+                deps.store.networkShares.withGrantPathLock(async (shares) => {
+                  const current = await shares.projectFolder(input.projectId, folder.id);
+                  const levelOf = await networkShareLevels(
+                    { networkShares: shares },
+                    input.projectId,
+                    actor,
+                  );
+                  if (
+                    !current ||
+                    current.stale ||
+                    current.revision !== folder.revision ||
+                    !networkShareLevelAllows(levelOf(current), 'write')
+                  )
+                    throw new ControlPlaneSessionAuthorityError(
+                      'Folder access changed. Ask again.',
+                    );
+                  const granted = await shares.grantedPaths(folder.connectionId);
+                  if (granted.some((path) => networkSharePathWithin(sharePath, path)))
+                    throw new ControlPlaneSessionAuthorityError(
+                      'The target contains a protected project folder.',
+                    );
+                  await remove(target, sharePath, tree.digest);
+                }),
+              ),
             );
             return { path: relative(sharePath), kind: request.kind, deleted: true };
           }
@@ -516,6 +605,7 @@ export function createNetworkShareTool(deps: {
       }
     },
   };
+  return tool;
 }
 
 /** The tool as the server wires it: the real SMB client unless a test supplies one. */

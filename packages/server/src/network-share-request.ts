@@ -33,6 +33,8 @@ const content = {
 
 export const networkShareRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('folders') }).strict(),
+  z.object({ action: z.literal('transfer_status'), transferId: z.uuid() }).strict(),
+  z.object({ action: z.literal('transfer_cancel'), transferId: z.uuid() }).strict(),
   z.object({ action: z.literal('list'), folderId, path: path.optional() }).strict(),
   z.object({ action: z.literal('stat'), folderId, path: file }).strict(),
   z.object({ action: z.literal('read'), folderId, path: file }).strict(),
@@ -42,6 +44,16 @@ export const networkShareRequestSchema = z.discriminatedUnion('action', [
       folderId,
       path: file,
       workspacePath: z.string().min(1).max(1024),
+      background: z.boolean().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('upload'),
+      folderId,
+      path: file,
+      workspacePath: z.string().min(1).max(1024),
+      background: z.boolean().optional(),
     })
     .strict(),
   z.object({ action: z.literal('create'), folderId, path: file, ...content }).strict(),
@@ -94,7 +106,9 @@ export const NETWORK_SHARE_TOOL_DESCRIPTION =
   'list shows the folders and files in a path. Copy an entry’s path verbatim when present; otherwise join the listing’s path and the entry’s name with /, or just use the name if the listing’s path is empty. ' +
   'stat returns size, kind and a metadata version for file deletion without reading content. ' +
   'read returns a file as utf8 text when it is valid UTF-8, otherwise base64, with its version. ' +
-  'download saves a file up to 100 MB to a new workspacePath filename in the workspace root and returns its path and size. Read access is sufficient. ' +
+  'download saves a file to a new relative workspacePath in the workspace and returns its path and size. Read access is sufficient. ' +
+  'upload copies an existing binary or text file from workspacePath to a new file on a writable share. It never replaces an existing file. ' +
+  'For long uploads and downloads, set background: true and use transfer_status or transfer_cancel with the returned transferId. ' +
   'create writes a new file and fails if the name exists; it never replaces a file. ' +
   'update replaces a file and needs the version from the latest read as expectedVersion; it requires user approval and fails with a conflict if the file changed in the meantime, in which case read it again. ' +
   'create_folder makes a new folder. ' +
