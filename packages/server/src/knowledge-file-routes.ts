@@ -34,20 +34,27 @@ import {
 } from './session-file-routes.js';
 import { sessionParams } from './session-route-schemas.js';
 
-export type KnowledgeFileRouteDeps = Pick<
-  SessionFileRouteDeps,
-  | 'resolveProjectRoot'
-  | 'resolveSharedRoot'
-  | 'list'
-  | 'content'
-  | 'download'
-  | 'write'
-  | 'remove'
-  | 'rename'
-  | 'move'
-  | 'upload'
-  | 'createFolder'
->;
+export type KnowledgeFileRouteDeps = KnowledgeEditRight &
+  Pick<
+    SessionFileRouteDeps,
+    | 'resolveProjectRoot'
+    | 'resolveSharedRoot'
+    | 'list'
+    | 'content'
+    | 'download'
+    | 'write'
+    | 'remove'
+    | 'rename'
+    | 'move'
+    | 'upload'
+    | 'createFolder'
+  >;
+
+interface KnowledgeEditRight {
+  /** Whether the requester may change a project's knowledge, as its write routes
+   *  require (manage, ADR 0023 §1). Absent, every reader is told they may. */
+  mayEditProject?: ((request: FastifyRequest, projectId: string) => Promise<boolean>) | undefined;
+}
 
 const renameBody = z.object({ path: z.string().min(1), name: fileName });
 const moveBody = z.object({ path: z.string().min(1), toPath: z.string().min(1) });
@@ -63,6 +70,8 @@ interface KnowledgeScope {
   kind: 'project' | 'shared';
   /** The scope's folder: `insights/` and `sources/` live directly inside. */
   dir: string;
+  /** The project a project scope belongs to. */
+  projectId?: string;
 }
 
 type ScopeResolver = (
@@ -197,9 +206,13 @@ function knowledgeHandlers(deps: KnowledgeFileRouteDeps, resolveScope: ScopeReso
       const scope = await resolveScope(request, reply);
       if (!scope) return reply;
       const content = await deps.content(reply, scopeTarget(scope), path);
-      return content && typeof content === 'object' && 'editable' in content
-        ? { ...content, editable: isWikiEditPath(path) && content.editable }
-        : content;
+      if (!content || typeof content !== 'object' || !('editable' in content)) return content;
+      // A reader without manage gets the page, not an editor the save would refuse.
+      const mayEdit =
+        scope.projectId === undefined ||
+        deps.mayEditProject === undefined ||
+        (await deps.mayEditProject(request, scope.projectId));
+      return { ...content, editable: isWikiEditPath(path) && content.editable && mayEdit };
     },
     download: async (request: FastifyRequest, reply: FastifyReply) => {
       const { path } = sessionFileQuery.parse(request.query);
@@ -327,7 +340,7 @@ export function registerKnowledgeFileRoutes(
     const project = knowledgeHandlers(deps, async (request, reply) => {
       const { id } = sessionParams.parse(request.params);
       const dir = await resolveProjectRoot(id);
-      if (dir) return { kind: 'project', dir };
+      if (dir) return { kind: 'project', dir, projectId: id };
       reply.code(404).send({ error: 'Project knowledge not found' });
       return undefined;
     });

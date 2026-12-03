@@ -144,7 +144,7 @@ export function KnowledgeFolder({
   const catalogActions = useMemo(
     () => ({
       menu: (path: string) => explorer.openCatalogMenu(catalogEntry(path)),
-      remove: (path: string) => explorer.remove([path]),
+      remove: explorer.writable ? (path: string) => explorer.remove([path]) : undefined,
     }),
     [explorer],
   );

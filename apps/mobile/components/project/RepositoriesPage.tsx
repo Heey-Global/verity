@@ -46,9 +46,12 @@ function openSession(sessionId: string) {
 export function RepositoriesPage({
   client,
   projectId,
+  canCode = true,
 }: {
   client: VerityClient;
   projectId: string;
+  /** Merging and fixing add to the project's code, which needs Code (ADR 0023 §1). */
+  canCode?: boolean;
 }) {
   const { theme } = useUnistyles();
   const { repositories, error, reload } = useProjectPullRequests(client, projectId);
@@ -138,6 +141,7 @@ export function RepositoriesPage({
         key={repository.id}
         repository={repository}
         fixing={fixing}
+        canCode={canCode}
         onOpen={(pull) => setOpened({ repository, pull })}
         onMerge={(pull) => merge(repository, pull)}
         onFix={(pull) => void fix(repository, pull)}
@@ -159,6 +163,7 @@ export function RepositoriesPage({
           repository={opened.repository}
           pull={opened.pull}
           fixing={fixing === `${opened.repository.id}#${String(opened.pull.number)}`}
+          canCode={canCode}
           onClose={() => setOpened(undefined)}
           onMerge={() => merge(opened.repository, opened.pull)}
           onFix={() => void fix(opened.repository, opened.pull)}
@@ -172,6 +177,7 @@ export function RepositoriesPage({
 function RepositorySection({
   repository,
   fixing,
+  canCode,
   onOpen,
   onMerge,
   onFix,
@@ -179,6 +185,7 @@ function RepositorySection({
 }: {
   repository: RepositoryPullRequests;
   fixing: string | undefined;
+  canCode: boolean;
   onOpen: (pull: ProjectPullRequest) => void;
   onMerge: (pull: ProjectPullRequest) => void;
   onFix: (pull: ProjectPullRequest) => void;
@@ -226,7 +233,7 @@ function RepositorySection({
             ? [<Row key="none" title="No open pull requests" />]
             : repository.pullRequests.map((pull) => {
                 const tag = pullRequestTag(pull.state);
-                const action = pullRequestAction(pull);
+                const action = canCode ? pullRequestAction(pull) : undefined;
                 const busy = fixing === `${repository.id}#${String(pull.number)}`;
                 return (
                   <Row
@@ -261,6 +268,7 @@ function PullRequestSheet({
   repository,
   pull,
   fixing,
+  canCode,
   onClose,
   onMerge,
   onFix,
@@ -268,12 +276,14 @@ function PullRequestSheet({
   repository: RepositoryPullRequests;
   pull: ProjectPullRequest;
   fixing: boolean;
+  canCode: boolean;
   onClose: () => void;
   onMerge: () => void;
   onFix: () => void;
 }) {
   const tag = pullRequestTag(pull.state);
-  const action = pullRequestAction(pull);
+  // Without Code the sheet only shows where the pull request stands.
+  const action = canCode ? pullRequestAction(pull) : undefined;
   const failing = pull.state === 'failing' || pull.state === 'conflict';
   const origin = pull.origin;
   return (

@@ -324,3 +324,41 @@ describe('project Instructions', () => {
     expect(screen.getByDisplayValue('New rules.')).toBeTruthy();
   });
 });
+
+describe('without manage', () => {
+  // Both writes are `PUT /projects/:id/{memory,instructions}`, which need manage
+  // (ADR 0023 §1); an editor here would end in "forbidden".
+  const reader = { viewer: { canExecute: true, canCode: true, canManage: false } };
+
+  it('shows project Memory as text, with neither Save nor Clear', async () => {
+    mockClient.mockReturnValue({
+      getProject: jest.fn().mockResolvedValue(reader),
+      getProjectMemory: jest
+        .fn()
+        .mockResolvedValue({ memory: 'Deploys on Fridays', revision: 'r' }),
+      replaceProjectMemory: jest.fn(),
+    } as unknown as VerityClient);
+    render(<ContextSettings kind="memory" projectId="p" />);
+    expect(await screen.findByText('Deploys on Fridays')).toBeTruthy();
+    await act(async () => undefined);
+    expect(screen.queryByDisplayValue('Deploys on Fridays')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(screen.queryByText('Clear Memory')).toBeNull();
+  });
+
+  it('shows project Instructions as text, never as an editor', async () => {
+    mockClient.mockReturnValue({
+      getProject: jest.fn().mockResolvedValue(reader),
+      getProjectInstructions: jest
+        .fn()
+        .mockResolvedValue({ instructions: 'Write clearly.', revision: 'r1' }),
+      getProjectRepositoryInstructions: jest.fn().mockResolvedValue([]),
+      replaceProjectInstructions: jest.fn(),
+    } as unknown as VerityClient);
+    render(<ContextSettings kind="instructions" projectId="p" />);
+    expect(await screen.findByText('Write clearly.')).toBeTruthy();
+    await act(async () => undefined);
+    expect(screen.queryByDisplayValue('Write clearly.')).toBeNull();
+    expect(screen.getByText('Project managers change these')).toBeTruthy();
+  });
+});

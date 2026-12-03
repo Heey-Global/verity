@@ -312,7 +312,7 @@ function ProjectAgentsView({ client, projectId }: { client: VerityClient; projec
         ) : null}
         {modelsError !== undefined ? <Text style={styles.fieldError}>{modelsError}</Text> : null}
       </SettingsGroup>
-      <ProjectInquiryGrants client={client} projectId={projectId} />
+      <ProjectInquiryGrants client={client} projectId={projectId} canRevoke={access.manage} />
     </SettingsScaffold>
   );
 }

@@ -13,7 +13,8 @@ import { type ReleaseSummary } from './forge-provider.js';
 import { isModelAllowedForProject, ProjectAgentNotAllowedError } from './project-agent-policy.js';
 import { ownDefaultModel, setOwnDefaultModel } from './own-default-model.js';
 import { registerProjectRepositoriesRoutes } from './project-repositories-routes.js';
-import { registerProjectCollectionRoutes } from './project-collection-routes.js';
+import { registerProjectAvailableRepositoriesRoute } from './project-available-repositories-route.js';
+import { registerProjectCollectionRoutes, repositoryCatalog } from './project-collection-routes.js';
 import { registerProjectDetailRoutes } from './project-detail-routes.js';
 import { registerProjectGitHubIssueRoutes } from './project-github-issues.js';
 import { registerProjectGitHubLinkRoute } from './project-github-link-route.js';
@@ -358,6 +359,17 @@ export function installProjects(
     store: deps.eventStore,
     repositoryFor: deps.projectRepository,
   });
+  const listAvailableRepositories = async () =>
+    deps.listAvailableRepositories
+      ? deps.listAvailableRepositories()
+      : deps.listProjects
+        ? deps.listProjects()
+        : deps.eventStore.listProjects({ includeHidden: true });
+  registerProjectAvailableRepositoriesRoute(app, {
+    store: deps.eventStore,
+    githubRepositories: async () => repositoryCatalog(await listAvailableRepositories()),
+    forgejoProjectsAvailable: deps.forgejoEnabled === true,
+  });
   registerProjectCollectionRoutes(app, {
     store: deps.eventStore,
     listOverview: async (userId, viewer) => {
@@ -413,12 +425,7 @@ export function installProjects(
     },
     reorderOwn: (ids, viewer) => deps.eventStore.viewState.setProjectOrder(viewer, ids),
     forgejoEnabled: deps.forgejoEnabled === true,
-    listAvailableRepositories: async () =>
-      deps.listAvailableRepositories
-        ? deps.listAvailableRepositories()
-        : deps.listProjects
-          ? deps.listProjects()
-          : deps.eventStore.listProjects({ includeHidden: true }),
+    listAvailableRepositories,
     presentRepositories: publicProjects,
     localIdentityReservations: localIdentityLinkReservations,
     githubTargetReservations: githubTargetLinkReservations,

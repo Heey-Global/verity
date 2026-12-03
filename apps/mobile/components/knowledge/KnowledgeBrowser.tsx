@@ -12,6 +12,7 @@ import { KnowledgeFolder } from './KnowledgeFolder';
 import { useKnowledgePane } from './KnowledgePane';
 import {
   folderTitle,
+  knowledgeWritable,
   pushKnowledge,
   scopeTitle,
   WIKI,
@@ -50,7 +51,14 @@ export function KnowledgeScreen({
       />
     );
   if (proposal && scope.kind === 'project')
-    return <WikiProposalScreen client={client} projectId={scope.projectId} proposalId={proposal} />;
+    return (
+      <WikiProposalScreen
+        client={client}
+        projectId={scope.projectId}
+        proposalId={proposal}
+        readOnly={!knowledgeWritable(scope)}
+      />
+    );
   if (file !== undefined && file !== '')
     return (
       <KnowledgeFileView

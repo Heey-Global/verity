@@ -162,7 +162,9 @@ describe('project settings index — destinations', () => {
       const updateProjectSettings = jest
         .fn()
         .mockResolvedValue({ ...detail.settings, description: 'Agent workspace' });
-      mockCreateVerityClient.mockReturnValue(makeClient({ detail, updateProjectSettings }));
+      const updateProjectProfile = jest.fn().mockResolvedValue({ description: 'Agent workspace' });
+      const client = { detail, updateProjectSettings, updateProjectProfile };
+      mockCreateVerityClient.mockReturnValue(makeClient(client));
       const prompt = jest
         .spyOn(Alert, 'prompt')
         .mockImplementation((_title, _message, callback) => {
@@ -171,10 +173,11 @@ describe('project settings index — destinations', () => {
       render(<ProjectSettingsIndexScreen />);
       fireEvent.press(await screen.findByLabelText(/^Description, Old line/));
       expect(prompt.mock.calls[0]?.[4]).toBe('Old line');
+      // Managers save through the profile route; only a server without it (no
+      // `viewer`) takes the description through the administrator's settings.
+      const route = viewer === undefined ? updateProjectSettings : updateProjectProfile;
       await waitFor(() =>
-        expect(updateProjectSettings).toHaveBeenCalledWith('p/1', {
-          description: 'Agent workspace',
-        }),
+        expect(route).toHaveBeenCalledWith('p/1', { description: 'Agent workspace' }),
       );
       expect(await screen.findByText('Agent workspace')).toBeOnTheScreen();
     },
@@ -310,7 +313,8 @@ describe('project settings index — destinations', () => {
     );
     render(<ProjectSettingsIndexScreen />);
     expect(await screen.findByRole('button', { name: 'Delete project' })).toBeOnTheScreen();
-    expect(screen.queryByLabelText(rowLabel('Sandbox'))).toBeNull();
+    // Starting and repairing the sandbox are a manager's (POST /projects/:id/repair).
+    expect(screen.getByLabelText(rowLabel('Sandbox'))).toBeOnTheScreen();
   });
 
   it('keeps the repository connection action for local projects', async () => {

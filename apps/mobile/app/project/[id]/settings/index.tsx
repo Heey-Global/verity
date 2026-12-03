@@ -62,10 +62,8 @@ function ProjectSettingsIndexView({
   projectId: string;
 }) {
   const { theme } = useUnistyles();
-  const { detail, loading, error, setError, load, onSettingsSaved } = useProjectDetail(
-    client,
-    projectId,
-  );
+  const { detail, loading, error, setError, load, onSettingsSaved, onProfileSaved } =
+    useProjectDetail(client, projectId);
   const textPrompt = useTextPrompt();
   const description = detail?.settings?.description ?? null;
   const editDescription = () =>
@@ -74,12 +72,16 @@ function ProjectSettingsIndexView({
       'One line shown under the project name.',
       (value) => {
         setError(undefined);
-        client
-          .updateProjectSettings(projectId, { description: value.trim() === '' ? null : value })
-          .then(onSettingsSaved)
-          .catch((caught: unknown) =>
-            setError(caught instanceof Error ? caught.message : 'Could not save the description'),
-          );
+        const next = value.trim() === '' ? null : value;
+        // Managers change the description through the profile route; the settings
+        // route is an administrator's, and the only one a server without the
+        // profile (no `viewer` in the detail) has.
+        (detail?.viewer === undefined
+          ? client.updateProjectSettings(projectId, { description: next }).then(onSettingsSaved)
+          : client.updateProjectProfile(projectId, { description: next }).then(onProfileSaved)
+        ).catch((caught: unknown) =>
+          setError(caught instanceof Error ? caught.message : 'Could not save the description'),
+        );
       },
       'plain-text',
       description ?? '',
@@ -408,7 +410,8 @@ function ProjectSettingsIndexView({
           </SettingsListPanel>
         </SettingsGroup>
       ) : null}
-      {access.administrator ? (
+      {/* Managers start and repair the sandbox; its creator may pause it. */}
+      {access.manage || access.remove ? (
         <SettingsGroup title="Sandbox">
           <SettingsListPanel>
             <SettingsNavRow

@@ -10,6 +10,7 @@ import { settingsStyles as styles } from './settings/settingsStyles';
 import { Button, Group, Row, SearchField, Sheet, StatusTag, Text, TextField } from './ui';
 
 export type Repository = { owner: string; repo: string; archived?: boolean | undefined };
+export type RepositoryLoader = (host: CodeHost) => Promise<readonly Repository[]>;
 const repositoryName = (repository: Repository) => `${repository.owner}/${repository.repo}`;
 
 export function RepositoryPicker({
@@ -22,6 +23,7 @@ export function RepositoryPicker({
   autoSelect = true,
   exclude,
   onAdd,
+  listRepositories,
 }: {
   client: VerityClient;
   host: CodeHost;
@@ -39,6 +41,9 @@ export function RepositoryPicker({
   /** Turns the list into one-tap actions: a row adds its repository instead of
    *  selecting it, so no separate confirm button is needed. */
   onAdd?: ((repository: string) => void) | undefined;
+  /** Where the host's repositories come from instead of the administrator's
+   *  instance-wide lists, such as what a project offers its managers. */
+  listRepositories?: RepositoryLoader | undefined;
 }) {
   const { theme } = useUnistyles();
   const [repositories, setRepositories] = useState<Repository[]>([]);
@@ -60,8 +65,9 @@ export function RepositoryPicker({
     setQuery('');
     setError(undefined);
     setLoading(true);
-    const load: Promise<readonly Repository[]> =
-      host.provider === 'github'
+    const load: Promise<readonly Repository[]> = listRepositories
+      ? listRepositories(host)
+      : host.provider === 'github'
         ? generation === 0 && initialGithubRepositories !== undefined
           ? Promise.resolve(initialGithubRepositories)
           : client.listAvailableRepositories()
@@ -92,7 +98,7 @@ export function RepositoryPicker({
     };
     // `onSelect` is a setter from the parent; reloading on its identity would loop.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoSelect, client, generation, host, initialGithubRepositories]);
+  }, [autoSelect, client, generation, host, initialGithubRepositories, listRepositories]);
 
   const offered = useMemo(() => {
     const excluded = new Set(exclude?.map((name) => name.toLowerCase()));
@@ -225,6 +231,7 @@ export function AddRepositorySheet({
   githubRepositories,
   exclude,
   disabled = false,
+  listRepositories,
   onAdd,
   onClose,
 }: {
@@ -235,6 +242,7 @@ export function AddRepositorySheet({
   /** `owner/repo` names of the host left out, such as those already chosen. */
   exclude: (host: CodeHost) => readonly string[];
   disabled?: boolean;
+  listRepositories?: RepositoryLoader | undefined;
   onAdd: (host: CodeHost, repository: string) => void;
   onClose: () => void;
 }) {
@@ -267,6 +275,7 @@ export function AddRepositorySheet({
           disabled={disabled}
           autoSelect={false}
           exclude={exclude(host)}
+          listRepositories={listRepositories}
           onAdd={(repository) => onAdd(host, repository)}
         />
       ) : null}

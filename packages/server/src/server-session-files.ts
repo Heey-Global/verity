@@ -1172,7 +1172,18 @@ export function registerServerSessionFiles(
     ...fileDeps,
     mayChangeCode: (request, sessionId) => requesterMayCode(deps.eventStore, request, sessionId),
   });
-  registerKnowledgeFileRoutes(app, fileDeps);
+  registerKnowledgeFileRoutes(app, {
+    ...fileDeps,
+    mayEditProject: async (request, projectId) => {
+      // The operator token acts as the administrator.
+      const viewer = request.localUserId;
+      if (viewer == null) return true;
+      return (
+        (await deps.eventStore.isActiveAdministrator(viewer)) ||
+        (await deps.eventStore.hasProjectPermission(viewer, projectId, 'manage'))
+      );
+    },
+  });
 
   /** The project's Wiki as the explorer writes it: `path` is relative to `insights/`. */
   const projectWiki = async (projectId: string) => {

@@ -1,11 +1,16 @@
-import { type CodeHost, type ProjectRecord, type VerityClient } from '@verity/mobile';
-import { useCallback, useEffect, useState } from 'react';
+import {
+  type CodeHost,
+  type ProjectAvailableRepositories,
+  type ProjectRecord,
+  type VerityClient,
+} from '@verity/mobile';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useUnistyles } from 'react-native-unistyles';
 import { loadCodeHosts } from '../../lib/codeHosts';
 import { repositoryModuleName } from '../../lib/projectRepositories';
 import { useScanResource } from '../../lib/useScanResource';
 import { CodeHostIcon } from '../CodeHostIcon';
-import { AddRepositorySheet } from '../RepositoryPicker';
+import { AddRepositorySheet, type RepositoryLoader } from '../RepositoryPicker';
 import { SettingsGroup } from '../settings/SettingsChrome';
 import { Group, IconButton, Row, StatusTag, Text, useConfirm } from '../ui';
 
@@ -26,10 +31,23 @@ export function ProjectRepositories({
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
   const [confirm, sheet] = useConfirm();
+  // What the project offers its managers (ADR 0023 §1). Null from a server
+  // without that route, where the administrator's instance-wide lists remain.
+  const available = useRef<ProjectAvailableRepositories | null>(null);
+  const [fromProject, setFromProject] = useState(false);
   useEffect(() => {
     let active = true;
-    void loadCodeHosts(client, { forProjects: true })
-      .then((result) => {
+    void client
+      .listProjectAvailableRepositories(projectId)
+      .then(async (offered) => {
+        if (!active) return;
+        available.current = offered;
+        setFromProject(offered !== null);
+        if (offered) {
+          setHosts(offered.hosts);
+          return;
+        }
+        const result = await loadCodeHosts(client, { forProjects: true });
         if (!active) return;
         setHosts(result.hosts);
         setGithubRepositories(result.githubRepositories);
@@ -41,7 +59,21 @@ export function ProjectRepositories({
     return () => {
       active = false;
     };
-  }, [client, setResourceError]);
+  }, [client, projectId, setResourceError]);
+  // A host that did not answer is asked again when its list is retried.
+  const listRepositories = useCallback<RepositoryLoader>(
+    async (host) => {
+      let offered = available.current;
+      if (offered?.unavailable.has(host.id)) {
+        offered = (await client.listProjectAvailableRepositories(projectId)) ?? offered;
+        available.current = offered;
+      }
+      if (!offered || offered.unavailable.has(host.id))
+        throw new Error(`${host.title} did not answer.`);
+      return offered.repositories.get(host.id) ?? [];
+    },
+    [client, projectId],
+  );
   const connected = (resource.data ?? []).filter((item) => item.removedAt === null);
   // Repositories already in this project are not offered again; repositories
   // that other projects use stay available.
@@ -144,7 +176,7 @@ export function ProjectRepositories({
       </Group>
       {hosts.length === 0 && resource.data !== undefined ? (
         <Text variant="footnote" tone="faint">
-          Connect a code host in Connectors first.
+          No code host is connected yet. An administrator connects one in Connectors.
         </Text>
       ) : null}
       <AddRepositorySheet
@@ -153,6 +185,7 @@ export function ProjectRepositories({
         hosts={hosts}
         githubRepositories={githubRepositories}
         exclude={exclude}
+        listRepositories={fromProject ? listRepositories : undefined}
         disabled={busy}
         onAdd={(host, repository) => void add(host, repository)}
         onClose={() => setAdding(false)}

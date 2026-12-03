@@ -68,6 +68,7 @@ export type ProjectClientOverrides = {
   getHealth?: jest.Mock;
   setProjectSetupStatus?: jest.Mock;
   updateProjectSettings?: jest.Mock;
+  updateProjectProfile?: jest.Mock;
   setOwnProjectDefaultModel?: jest.Mock;
   listDopplerProjects?: jest.Mock;
   listDopplerConfigs?: jest.Mock;
@@ -79,6 +80,7 @@ export type ProjectClientOverrides = {
   recreateProjectContainer?: jest.Mock;
   listModels?: jest.Mock;
   listAvailableRepositories?: jest.Mock;
+  listProjectAvailableRepositories?: jest.Mock;
   linkProjectToGitHub?: jest.Mock;
   disconnectProjectFromGitHub?: jest.Mock;
   linkProject?: jest.Mock;
@@ -135,6 +137,9 @@ export function makeClient(opts: ProjectClientOverrides = {}): VerityClient {
         .mockImplementation((_id: string, patch: object) =>
           Promise.resolve({ ...detail.settings, ...patch }),
         ),
+    updateProjectProfile:
+      opts.updateProjectProfile ??
+      jest.fn().mockImplementation((_id: string, patch: object) => Promise.resolve(patch)),
     setOwnProjectDefaultModel:
       opts.setOwnProjectDefaultModel ??
       jest
@@ -169,6 +174,9 @@ export function makeClient(opts: ProjectClientOverrides = {}): VerityClient {
       }),
     listAvailableRepositories:
       opts.listAvailableRepositories ?? jest.fn(notImplemented('listAvailableRepositories')),
+    // A server from before the project's own list: the instance-wide ones serve.
+    listProjectAvailableRepositories:
+      opts.listProjectAvailableRepositories ?? jest.fn().mockResolvedValue(null),
     disconnectProjectFromGitHub:
       opts.disconnectProjectFromGitHub ?? jest.fn(notImplemented('disconnectProjectFromGitHub')),
     linkProjectToGitHub: opts.linkProjectToGitHub ?? jest.fn(notImplemented('linkProjectToGitHub')),

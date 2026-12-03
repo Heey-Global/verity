@@ -430,6 +430,7 @@ export {
   type MeetingTranscriptionBackendStatus,
   type CreateProjectRequest,
   type ConnectionRepository,
+  type ProjectAvailableRepositories,
   type ForgeConnection,
   type ForgeConnectionList,
   type ForgejoConnectionRequest,

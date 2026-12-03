@@ -27,6 +27,7 @@ import {
 import { settingsStyles as styles } from '../../../../components/settings/settingsStyles';
 import { StatusPill, type StatusPillIntent } from '../../../../components/StatusPill';
 import { createVerityClient } from '../../../../lib/client';
+import { projectAccess, type ProjectAccess } from '../../../../lib/projectAccess';
 import { repairProject } from '../../../../lib/projectRepair';
 import { toolkitDriftNotice } from '../../../../lib/projectSetup';
 import { projectIdParam, useProjectDetail } from '../../../../lib/useProjectDetail';
@@ -80,10 +81,15 @@ function ProjectSandboxView({ client, projectId }: { client: VerityClient; proje
       <SandboxSection
         client={client}
         project={detail.project}
+        access={projectAccess(detail.viewer)}
         onUpdated={onProjectUpdated}
         onReload={() => void load(true)}
       />
-      <ProjectDestinations client={client} projectId={projectId} />
+      <ProjectDestinations
+        client={client}
+        projectId={projectId}
+        canDecide={projectAccess(detail.viewer).manage}
+      />
     </SettingsScaffold>
   );
 }
@@ -129,11 +135,15 @@ function shortDigest(ref: string): string | null {
 function SandboxSection({
   client,
   project,
+  access,
   onUpdated,
   onReload,
 }: {
   client: VerityClient;
   project: ProjectRecord;
+  /** Start and Repair need manage, Pause the creator or an administrator, and
+   *  Update and Rebuild, which run through Verity Control, an administrator. */
+  access: ProjectAccess;
   onUpdated: (project: ProjectRecord) => void;
   onReload: () => void;
 }) {
@@ -410,7 +420,10 @@ function SandboxSection({
   // that has never provisioned successfully has no `imageRef` and no cached
   // derived image either, so its ordinary Repair already rebuilds.
   const canRebuild =
-    rebuildSupported && usesDevcontainerImage(project.imageRef) && (running || failed);
+    access.administrator &&
+    rebuildSupported &&
+    usesDevcontainerImage(project.imageRef) &&
+    (running || failed);
 
   // One primary action, chosen by run state. Unknown/transient states disable it.
   const primary = running
@@ -419,6 +432,7 @@ function SandboxSection({
         run: pause,
         busy: working === 'pause',
         enabled: true,
+        allowed: access.remove,
       }
     : failed || starting
       ? {
@@ -426,12 +440,14 @@ function SandboxSection({
           run: start,
           busy: working === 'start',
           enabled: true,
+          allowed: access.manage,
         }
       : {
           label: 'Start',
           run: start,
           busy: working === 'start',
           enabled: stopped,
+          allowed: access.manage,
         };
 
   return (
@@ -456,15 +472,17 @@ function SandboxSection({
                   ? 'The workspace is starting. Repair restarts provisioning if it stalls.'
                   : 'The workspace is stopped. Starting it provisions the container again.'}
           </Text>
-          <View style={styles.selfStart}>
-            <Button
-              label={primary.label}
-              accessibilityLabel={`${primary.label} project`}
-              loading={primary.busy}
-              disabled={!primary.enabled || (working !== undefined && !primary.busy)}
-              onPress={primary.run}
-            />
-          </View>
+          {primary.allowed ? (
+            <View style={styles.selfStart}>
+              <Button
+                label={primary.label}
+                accessibilityLabel={`${primary.label} project`}
+                loading={primary.busy}
+                disabled={!primary.enabled || (working !== undefined && !primary.busy)}
+                onPress={primary.run}
+              />
+            </View>
+          ) : null}
           {/* Both notices live beside Start/Repair/Update rather than on a facts
               list somewhere else: they describe the sandbox, and the actions
               that answer them are right here. */}
@@ -487,7 +505,8 @@ function SandboxSection({
               </Text>
             </View>
             {updateFailure ? <Text style={styles.footnote}>{updateFailure}</Text> : null}
-            {update?.state === 'available' || update?.selfRepair === 'stalled' ? (
+            {access.administrator &&
+            (update?.state === 'available' || update?.selfRepair === 'stalled') ? (
               <View style={styles.selfStart}>
                 <Button
                   label={
