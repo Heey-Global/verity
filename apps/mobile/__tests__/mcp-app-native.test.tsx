@@ -14,11 +14,17 @@ const mockBridges: Array<{
   oncalltool?: (call: { name: string; arguments: Record<string, unknown> }) => Promise<unknown>;
   sendToolInput: jest.Mock;
   sendToolResult: jest.Mock;
+  setHostContext: jest.Mock;
+  ondownloadfile?: (params: unknown) => Promise<unknown>;
 }> = [];
 jest.mock('../lib/client', () => ({
   createVerityClient: () => ({ getMcpAppDocument: mockGetDocument, callMcpAppTool: mockCall }),
 }));
 jest.mock('expo-crypto', () => ({ randomUUID: () => '50cccf75-0b30-45fc-9e53-c8d5a5c03f80' }));
+const mockDownload = jest.fn(async (_params: unknown) => ({}));
+jest.mock('../lib/mcpAppDownload.native', () => ({
+  downloadMcpAppFiles: (params: unknown) => mockDownload(params),
+}));
 jest.mock('expo-localization', () => ({ getLocales: () => [{ languageTag: 'en-GB' }] }));
 jest.mock('react-native-webview', () => {
   const React = require('react');
@@ -120,11 +126,16 @@ it('disposes old instances on app changes, backgrounding and unmount, and starts
   expect(screen.getByTestId('mcp-app-webview')).toHaveStyle({ height: 800 });
   act(() => mockBridges[0]!.onsizechange?.({ height: 1 }));
   expect(screen.getByTestId('mcp-app-webview')).toHaveStyle({ height: 120 });
+  // The tool result notification carries the result of the call that created the card,
+  // once. Re-sending on a changed event handed views the answer of their own later calls.
   const changedResult = { content: [{ type: 'text', text: 'Updated document result' }] };
   rerender(<McpAppCard event={{ ...event, result: changedResult }} />);
-  await waitFor(() =>
-    expect(mockBridges[0]!.sendToolResult).toHaveBeenLastCalledWith(changedResult),
-  );
+  await act(async () => undefined);
+  expect(mockBridges[0]!.sendToolResult).toHaveBeenCalledTimes(1);
+  // iPadOS goes `inactive` for Stage Manager or system sheets; the view must survive it.
+  act(() => stateChange?.('inactive'));
+  expect(screen.getByTestId('mcp-app-webview')).toBeOnTheScreen();
+  expect(mockBridges[0]!.close).not.toHaveBeenCalled();
   rerender(<McpAppCard event={{ ...event, appId: '00000000-0000-4000-8000-000000000002' }} />);
   await waitFor(() => expect(mockBridges).toHaveLength(2));
   expect(mockBridges[0]!.close).toHaveBeenCalled();
@@ -151,4 +162,26 @@ it('shows the last result after initialization times out and permits a controlle
   } finally {
     jest.useRealTimers();
   }
+});
+
+it('offers downloads to the view and tells it about a new width only', async () => {
+  render(<McpAppCard event={event} />);
+  await screen.findByTestId('mcp-app-webview');
+  const bridge = mockBridges[0]!;
+  const download = {
+    contents: [{ type: 'resource', resource: { uri: 'file:///a.txt', text: 'a' } }],
+  };
+  await expect(bridge.ondownloadfile?.(download)).resolves.toEqual({});
+  expect(mockDownload).toHaveBeenCalledWith(download);
+  const container = screen.getByTestId('mcp-app-webview').parent!;
+  const layout = (width: number, height: number) =>
+    fireEvent(container, 'layout', { nativeEvent: { layout: { x: 0, y: 0, width, height } } });
+  const before = bridge.setHostContext.mock.calls.length;
+  layout(600, 400);
+  // A keyboard or list movement changes the height or position, not the width.
+  layout(600, 300);
+  layout(600.2, 300);
+  expect(bridge.setHostContext).toHaveBeenCalledTimes(before + 1);
+  layout(700, 300);
+  expect(bridge.setHostContext).toHaveBeenCalledTimes(before + 2);
 });

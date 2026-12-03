@@ -1398,7 +1398,10 @@ it('refreshes a saved meeting notice in place during live updates and history re
 });
 
 describe('MCP Apps replay', () => {
-  it('restores one card with the latest result without relying on backend tool ids', () => {
+  // Older servers stored the answer of every call made from inside the app as another
+  // event for the same card. Taking it as the card's result handed the view a
+  // preview or save result where it expected the result of the tool that opened it.
+  it('keeps the result of the tool call that created the card', () => {
     const event: Extract<AgentEvent, { t: 'mcp_app' }> = {
       t: 'mcp_app',
       appId: '00000000-0000-4000-8000-000000000001',
@@ -1412,19 +1415,21 @@ describe('MCP Apps replay', () => {
       input: {},
       result: { content: [], structuredContent: { count: 1 } },
     };
+    const followUp = { ...event, result: { content: [], structuredContent: { preview: 'p' } } };
     const live = new SessionReducer();
     live.apply(1, event);
     const initial = live.messages[0];
-    live.apply(2, { ...event, result: { content: [], structuredContent: { count: 2 } } });
+    live.apply(2, followUp);
     const replayed = new SessionReducer();
     replayed.apply(1, event);
-    replayed.apply(2, { ...event, result: { content: [], structuredContent: { count: 2 } } });
+    replayed.apply(2, followUp);
     expect(live.messages).toEqual(replayed.messages);
     expect(live.messages).toHaveLength(1);
-    expect(live.messages[0]).not.toBe(initial);
+    // Same object: the chat row is not re-rendered, so the list does not move.
+    expect(live.messages[0]).toBe(initial);
     expect(live.messages[0]).toMatchObject({
       kind: 'agent-event',
-      event: { result: { structuredContent: { count: 2 } } },
+      event: { result: { structuredContent: { count: 1 } } },
     });
     expect(live.running).toBe(false);
   });

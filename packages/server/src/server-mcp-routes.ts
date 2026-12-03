@@ -484,26 +484,6 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
       getProjectId: async (sessionId) =>
         (await deps.eventStore.getSession(sessionId))?.projectId ?? undefined,
       getApp: (sessionId, appId) => deps.eventStore.getMcpAppEvent(sessionId, appId),
-      emit: emitMcpApp,
-      settled: (sessionId, callId) =>
-        emitSessionEvent(deps.eventStore, deps.bus, sessionId, {
-          t: 'tool_result',
-          id: callId,
-          output: 'MCP app permission settled',
-          isError: false,
-        }),
-      approve: async ({ sessionId, callId, toolName, input, signal }) => {
-        const answer = await conductor.requestExternalPermission({
-          sessionId,
-          toolUseId: callId,
-          toolName,
-          input,
-          signal,
-          channel: 'acp',
-          allowStandingGrant: false,
-        });
-        return answer.decision.behavior === 'allow';
-      },
     });
   }
 
