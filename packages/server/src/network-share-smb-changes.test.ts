@@ -236,6 +236,18 @@ describe('metadata-based deletion', () => {
     expect(fake.entries()).toEqual({ ...untouched, 'Reviews/q1.md': 'q2\n' });
   });
 
+  it('does not stage the tree after the request loses authority', async () => {
+    const client = fake.client();
+    const tree = await client.inspectDeleteTree(FAKE_TARGET, 'Reviews');
+    const transport = new AbortController();
+    await expect(
+      client.deleteTree(FAKE_TARGET, 'Reviews', tree.digest, transport.signal, async () => {
+        transport.abort(new Error('Turn ended'));
+      }),
+    ).rejects.toThrow('Turn ended');
+    expect(fake.entries()).toEqual(untouched);
+  });
+
   it('refuses to delete an updated tree under the old approval', async () => {
     const client = fake.client();
     const tree = await client.inspectDeleteTree(FAKE_TARGET, 'Reviews');

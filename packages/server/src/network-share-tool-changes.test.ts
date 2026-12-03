@@ -442,6 +442,8 @@ it('shows and executes the same approved recursive deletion, while protecting gr
     expect.anything(),
     'Projects/Briefs/Reviews',
     tree.digest,
+    expect.any(AbortSignal),
+    expect.any(Function),
   );
   await grant('Projects/Briefs/Reviews/Protected', 'read-only', 'p2');
   await expect(

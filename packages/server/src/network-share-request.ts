@@ -120,7 +120,7 @@ export const NETWORK_SHARE_TOOL_DESCRIPTION =
 
 /**
  * Whether a finished gateway call keeps its result when cancellation arrives
- * afterwards. Only a download is published atomically by the tool itself after
+ * afterwards. Transfers are published atomically by the tool itself after
  * its last cancellation check; any other result must still abort.
  */
 export function networkShareCommitsResult(toolName: string, request: unknown): boolean {
@@ -128,7 +128,7 @@ export function networkShareCommitsResult(toolName: string, request: unknown): b
     toolName === 'verity_network_shares' &&
     typeof request === 'object' &&
     request !== null &&
-    (request as { action?: unknown }).action === 'download'
+    ['download', 'upload'].some((action) => (request as { action?: unknown }).action === action)
   );
 }
 

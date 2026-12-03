@@ -306,10 +306,44 @@ export class NetworkShareStore {
   }
 
   /** Serialize changes to protected paths with recursive deletion across server processes. */
-  async withGrantPathLock<T>(work: (shares: NetworkShareStore) => Promise<T>): Promise<T> {
+  async withGrantPathLock<T>(
+    work: (
+      shares: NetworkShareStore,
+      signal: AbortSignal,
+      check: () => Promise<void>,
+    ) => Promise<T>,
+  ): Promise<T> {
     return this.db.transaction().execute(async (tx) => {
       await sql`select pg_advisory_xact_lock(hashtext('network-share-grant-paths'))`.execute(tx);
-      return work(new NetworkShareStore(() => tx, this.getCipher));
+      const lease = new AbortController();
+      let pending: Promise<void> | undefined;
+      const check = () => {
+        lease.signal.throwIfAborted();
+        pending ??= sql`select 1`
+          .execute(tx)
+          .then(
+            () => {},
+            (error: unknown) => {
+              lease.abort(error);
+              throw error;
+            },
+          )
+          .finally(() => {
+            pending = undefined;
+          });
+        return pending;
+      };
+      // Keep the transaction active while a large SMB checksum is in progress.
+      const heartbeat = setInterval(() => {
+        if (!lease.signal.aborted) void check().catch(() => undefined);
+      }, 10_000);
+      heartbeat.unref();
+      try {
+        return await work(new NetworkShareStore(() => tx, this.getCipher), lease.signal, check);
+      } finally {
+        clearInterval(heartbeat);
+        await pending?.catch(() => undefined);
+      }
     });
   }
 

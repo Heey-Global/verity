@@ -278,7 +278,13 @@ export function createNetworkShareTool(deps: {
           throw new ControlPlaneSessionToolError(
             'Recursive network share deletion is unavailable.',
           );
-        tree = await run(input, 'write', folder, (target) => inspect(target, sharePath));
+        tree = await run(input, 'write', folder, (target) =>
+          inspect(
+            target,
+            sharePath,
+            projectTransportSignal(input.signal ?? new AbortController().signal),
+          ),
+        );
       }
       return approvalBinding({ ...resolved, folder, sharePath }, tree);
     },
@@ -566,7 +572,7 @@ export function createNetworkShareTool(deps: {
               );
             await change('delete', tree.bytes, () =>
               run(input, 'write', folder, (target) =>
-                deps.store.networkShares.withGrantPathLock(async (shares) => {
+                deps.store.networkShares.withGrantPathLock(async (shares, lease, check) => {
                   const current = await shares.projectFolder(input.projectId, folder.id);
                   const levelOf = await networkShareLevels(
                     { networkShares: shares },
@@ -587,7 +593,13 @@ export function createNetworkShareTool(deps: {
                     throw new ControlPlaneSessionAuthorityError(
                       'The target contains a protected project folder.',
                     );
-                  await remove(target, sharePath, tree.digest);
+                  const signal = projectTransportSignal(
+                    input.signal ? AbortSignal.any([input.signal, lease]) : lease,
+                  );
+                  await remove(target, sharePath, tree.digest, signal, async () => {
+                    await assertProjectTransportAuthority();
+                    await check();
+                  });
                 }),
               ),
             );

@@ -9,7 +9,7 @@ import { uploadFromWorktree } from './network-share-upload.js';
 
 async function hash(path: string) {
   const digest = createHash('sha256');
-  for await (const chunk of createReadStream(path)) digest.update(chunk);
+  for await (const chunk of createReadStream(path) as AsyncIterable<Buffer>) digest.update(chunk);
   return digest.digest('hex');
 }
 

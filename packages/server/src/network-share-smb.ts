@@ -382,6 +382,13 @@ export function parseInfo(output: string): { kind: 'folder' | 'file'; size: numb
   return { kind, size };
 }
 
+function scopedSmbRun(run: Run, signal?: AbortSignal): Run {
+  return signal
+    ? (target, commands, download, maxBytes, _signal, hardLimit, transfer) =>
+        run(target, commands, download, maxBytes, signal, hardLimit, transfer)
+    : run;
+}
+
 type Run = (
   target: SmbTarget,
   commands: readonly string[],
@@ -540,6 +547,8 @@ function requireNoLinkTraversal(target: SmbTarget, configured?: string): void {
     );
 }
 
+let digestSpoolReserved = 0n;
+
 async function remoteDigest(
   run: Run,
   target: SmbTarget,
@@ -547,15 +556,17 @@ async function remoteDigest(
   dir: string,
   size: number,
 ): Promise<string> {
-  const capacity = await statfs(dir, { bigint: true });
-  if (capacity.bavail * capacity.bsize < BigInt(size))
-    throw new NetworkShareError(
-      'failed',
-      undefined,
-      'Not enough temporary space to verify the approved file.',
-    );
+  const reservation = BigInt(Math.max(size, 4096));
+  digestSpoolReserved += reservation;
   const local = join(dir, 'digest');
   try {
+    const capacity = await statfs(dir, { bigint: true });
+    if (capacity.bavail * capacity.bsize < digestSpoolReserved + 4_194_304n)
+      throw new NetworkShareError(
+        'failed',
+        undefined,
+        'Not enough temporary space to verify the approved file.',
+      );
     succeeded(
       (
         await run(
@@ -570,10 +581,14 @@ async function remoteDigest(
     );
     if ((await stat(local)).size !== size) throw new NetworkShareError('conflict');
     const hash = createHash('sha256');
-    for await (const chunk of createReadStream(local)) hash.update(chunk);
+    for await (const chunk of createReadStream(local) as AsyncIterable<Buffer>) hash.update(chunk);
     return hash.digest('hex');
   } finally {
-    await rm(local, { force: true });
+    try {
+      await rm(local, { force: true });
+    } finally {
+      digestSpoolReserved -= reservation;
+    }
   }
 }
 
@@ -925,28 +940,48 @@ export class SmbClient {
     );
   }
 
-  async inspectDeleteTree(target: SmbTarget, path: string): Promise<DeleteInventory> {
+  async inspectDeleteTree(
+    target: SmbTarget,
+    path: string,
+    signal?: AbortSignal,
+  ): Promise<DeleteInventory> {
     this.requireRecursiveDelete(target);
     return this.batches(
-      async (run, dir) => (await deleteInventory(run, target, path, dir)).summary,
+      async (run, dir) =>
+        (await deleteInventory(scopedSmbRun(run, signal), target, path, dir)).summary,
     );
   }
 
-  async deleteTree(target: SmbTarget, path: string, digest: string): Promise<void> {
+  async deleteTree(
+    target: SmbTarget,
+    path: string,
+    digest: string,
+    signal?: AbortSignal,
+    authorize?: () => Promise<void>,
+  ): Promise<void> {
     this.requireRecursiveDelete(target);
     await this.batches(async (run, dir) => {
+      const scoped = scopedSmbRun(run, signal);
+      const guard = async () => {
+        signal?.throwIfAborted();
+        await authorize?.();
+        signal?.throwIfAborted();
+      };
       const conflict = new NetworkShareError(
         'conflict',
         undefined,
         'The folder changed since approval. Ask again.',
       );
-      if ((await deleteInventory(run, target, path, dir)).summary.digest !== digest) throw conflict;
+      if ((await deleteInventory(scoped, target, path, dir)).summary.digest !== digest)
+        throw conflict;
       const previous = sibling(path, 'old');
       const recover = asideRecovery(run, target, path, previous);
       let removed = 0;
       let deleting = false;
-      let moved = true;
+      let moved = false;
       try {
+        await guard();
+        moved = true;
         const renameError = statusOf(
           (await run(target, [`rename ${remote(path)} ${remote(previous)}`]))[0],
         );
@@ -954,11 +989,11 @@ export class SmbClient {
           moved = false;
           throw renameError;
         }
-        const inventory = await deleteInventory(run, target, previous, dir, path);
+        const inventory = await deleteInventory(scoped, target, previous, dir, path);
         if (inventory.summary.digest !== digest) throw conflict;
         for (const entry of inventory.entries.reverse()) {
           const item = entry.name ? `${previous}/${entry.name}` : previous;
-          const current = await itemMetadata(run, target, item);
+          const current = await itemMetadata(scoped, target, item);
           // Deleting children changes the parent folder's last write timestamp.
           if (
             current.kind !== entry.kind ||
@@ -967,11 +1002,13 @@ export class SmbClient {
               : current.created !== entry.created)
           )
             throw conflict;
+          await guard();
           deleting = true;
           if (entry.kind === 'file')
             await deleteMatchingMetadata(run, target, item, entry.version, async (staged) => {
-              if ((await remoteDigest(run, target, staged, dir, entry.size)) !== entry.digest)
+              if ((await remoteDigest(scoped, target, staged, dir, entry.size)) !== entry.digest)
                 throw conflict;
+              await guard();
             });
           else succeeded((await run(target, [`rmdir ${remote(item)}`]))[0]);
           removed++;

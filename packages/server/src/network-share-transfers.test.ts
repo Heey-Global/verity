@@ -27,8 +27,13 @@ it('survives the initiating call, deduplicates retries, and is cancellable only 
           (signal) =>
             new Promise((_resolve, reject) => {
               const scoped = projectTransportSignal(signal);
-              if (scoped.aborted) reject(scoped.reason);
-              else scoped.addEventListener('abort', () => reject(scoped.reason), { once: true });
+              if (scoped.aborted) reject(new Error('Transfer stopped', { cause: scoped.reason }));
+              else
+                scoped.addEventListener(
+                  'abort',
+                  () => reject(new Error('Transfer stopped', { cause: scoped.reason })),
+                  { once: true },
+                );
             }),
         ),
     );
