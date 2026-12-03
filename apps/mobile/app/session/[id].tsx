@@ -2484,11 +2484,11 @@ export const SessionChat = memo(function SessionChat({
     highlightMessage,
     syncTailFreeze,
   ]);
-  // Pending uploads for the NEXT turn (picked but not yet sent, raw base64) and the
-  // add menu that picks them, shared with Verity's panel. Cleared on send. Kept in
-  // screen state (not the draft cache) — transient.
+  // Pending uploads for the NEXT turn (raw base64) and the add menu that picks them,
+  // shared with Verity's panel. Cleared on send; screen state, not the draft cache.
   const picker = useComposerAttachments();
-  const { attachments, setAttachments, attachingRecent, setMenuOpen: setAttachMenuOpen } = picker;
+  const { attachments, setAttachments, attachingRecent } = picker;
+  const { menuOpen: attachMenuOpen, setMenuOpen: setAttachMenuOpen } = picker;
   const [saveAttachmentsToKnowledge, setSaveAttachmentsToKnowledge] = useState(false);
   useEffect(() => {
     if (attachments.length === 0) setSaveAttachmentsToKnowledge(false);
@@ -2767,7 +2767,7 @@ export const SessionChat = memo(function SessionChat({
     connected: googleConnected,
     loading: googleCatalogLoading,
     error: googleCatalogError,
-  } = useGoogleAccountAvailability(client, sessionId, picker.menuOpen);
+  } = useGoogleAccountAvailability(client, sessionId, attachMenuOpen);
   const pendingMeetingAudioRef = useRef(false);
   const uploadMeetingAudioRef = useRef<() => void>(() => undefined);
   const uploadMeetingAudio = useCallback(() => {
@@ -4641,7 +4641,7 @@ export const SessionChat = memo(function SessionChat({
         onBlur={isIpadFocusTarget ? onComposerBlur : undefined}
       />
       <AttachMenu
-        visible={picker.menuOpen}
+        visible={attachMenuOpen}
         anchor={picker.anchor}
         handlers={{
           onCapturePhoto: picker.onCapturePhoto,
