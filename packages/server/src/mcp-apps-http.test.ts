@@ -50,9 +50,6 @@ it('admits only document tickets through the real global gate and rechecks reque
     resolveConnection: async () => connection,
     getProjectId: async () => 'p',
     getApp: async () => event,
-    emit: async () => {},
-    approve: async () => true,
-    settled: async () => {},
     closeSession: async () => {},
     rpc: dashboardFixture().rpc,
   });

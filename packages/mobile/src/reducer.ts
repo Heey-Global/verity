@@ -605,10 +605,11 @@ export class SessionReducer {
             message.event.t === 'mcp_app' &&
             message.event.appId === event.appId,
         );
-        if (previous?.kind === 'agent-event') {
-          this.messageChanged(previous);
-          previous.event = event;
-        } else this.emitAgentEvent(seq, ts, event);
+        // A card is created once per tool call with a fresh appId. Later events with
+        // the same appId were written by older servers for calls made from inside the
+        // app; they carried that call's answer, not the card's tool result, and
+        // replacing the card re-rendered it and handed the view the wrong result.
+        if (previous === undefined) this.emitAgentEvent(seq, ts, event);
         break;
       }
       case 'compaction':

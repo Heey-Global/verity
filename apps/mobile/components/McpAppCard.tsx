@@ -12,7 +12,10 @@ export function McpAppCard({ event }: { event: McpAppCardEvent }) {
   const client = useMemo(() => createVerityClient(), [event.sessionId, event.appId]);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [active, setActive] = useState(AppState.currentState === 'active');
+  // Only a backgrounded app tears the view down. iPadOS reports `inactive` for transient
+  // states such as Stage Manager, Split View or system sheets; unmounting the WebView then
+  // dropped the focused field and everything typed into the view.
+  const [active, setActive] = useState(AppState.currentState !== 'background');
   const failed = useCallback(() => setError(true), []);
   useEffect(() => {
     setError(false);
@@ -20,7 +23,7 @@ export function McpAppCard({ event }: { event: McpAppCardEvent }) {
   }, [event.sessionId, event.appId]);
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) =>
-      setActive(state === 'active'),
+      setActive(state !== 'background'),
     );
     return () => subscription.remove();
   }, []);

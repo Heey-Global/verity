@@ -11,6 +11,7 @@ import {
 } from '@modelcontextprotocol/ext-apps/app-bridge';
 import type { VerityClient } from '@verity/mobile';
 import { NativeMcpTransport } from '../lib/mcpNativeTransport';
+import { downloadMcpAppFiles } from '../lib/mcpAppDownload';
 import { nativeMcpHost, nativeMcpNavigation } from '../lib/mcpNativeHost';
 import type { McpAppCardEvent } from './McpAppCard.shared';
 import { Text } from './ui/Text';
@@ -64,7 +65,7 @@ export function McpAppFrame({
     const bridge = new AppBridge(
       null,
       { name: 'Verity', version: '1.0.0' },
-      { serverTools: {} },
+      { serverTools: {}, downloadFile: {} },
       { hostContext: context.current },
     );
     const wire = new NativeMcpTransport(
@@ -101,6 +102,10 @@ export function McpAppFrame({
       if (disposed) throw new Error('MCP app closed');
       return toolResult(result);
     };
+    bridge.ondownloadfile = async (params) => {
+      if (disposed) throw new Error('MCP app closed');
+      return downloadMcpAppFiles(params);
+    };
     void bridge
       .connect(wire)
       .then(() => client.getMcpAppDocument(event.sessionId, event.appId, controller.signal))
@@ -123,19 +128,17 @@ export function McpAppFrame({
     context.current = { ...context.current, theme: dark ? 'dark' : 'light' };
     bridgeRef.current?.setHostContext(context.current);
   }, [dark]);
-  useEffect(() => {
-    if (ready)
-      void Promise.resolve()
-        .then(() => bridgeRef.current?.sendToolResult(toolResult(event.result)))
-        .catch(() => revoke.current());
-  }, [event.result, ready]);
-
   return (
     <View
       onLayout={({ nativeEvent }) => {
+        // Layout passes run on every keyboard or list movement; the view only needs to
+        // hear about a different width, and a host-context change can make it re-render.
+        const width = Math.round(nativeEvent.layout.width);
+        const current = context.current.containerDimensions;
+        if (current && 'width' in current && current.width === width) return;
         context.current = {
           ...context.current,
-          containerDimensions: { width: nativeEvent.layout.width, maxHeight: 800 },
+          containerDimensions: { width, maxHeight: 800 },
         };
         bridgeRef.current?.setHostContext(context.current);
       }}

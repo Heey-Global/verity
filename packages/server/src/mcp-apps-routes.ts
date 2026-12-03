@@ -1,5 +1,4 @@
 import { createMcpAppDocumentTickets } from './mcp-apps-tickets.js';
-import { randomUUID } from 'node:crypto';
 import './fastify-augmentation.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -20,17 +19,9 @@ import { forwardHttpMcp, type HttpMcpProxyDeps } from './http-mcp-proxy.js';
 const MAX_QUEUED_PER_SESSION = 8;
 const MAX_ACTIVE_SESSIONS = 64;
 const QUEUE_WAIT_MS = 120_000;
-const SETTLE_WAIT_MS = 5_000;
-/** How long one approval covers repeated calls of the same read-only tool from one app card. */
-export const READ_ONLY_GRANT_MS = 30 * 60_000;
-const MAX_GRANTS = 4096;
-
-/** The server's own declaration; write tools and undeclared tools always ask again. */
-const readOnly = (tool: Record<string, unknown>) => object(tool.annotations).readOnlyHint === true;
-
 /**
- * One lane per session: an app call holds it from approval to result. Waiting calls are
- * bounded per session and in total, and give up after their deadline.
+ * One lane per session: an app call holds it until its result. Waiting calls are bounded
+ * per session and in total, and give up after their deadline.
  */
 function createCallLanes() {
   const lanes = new Map<string, { tail: Promise<void>; size: number }>();
@@ -78,26 +69,6 @@ function createCallLanes() {
   };
 }
 
-/** Approvals of read-only tools, scoped to one person, one app card and one tool. */
-function createReadOnlyGrants(now: () => number) {
-  const grants = new Map<string, number>();
-  const key = (sessionId: string, appId: string, userId: string | undefined, tool: string) =>
-    JSON.stringify([sessionId, appId, userId, tool]);
-  return {
-    covers: (...args: Parameters<typeof key>) => (grants.get(key(...args)) ?? 0) > now(),
-    grant(...args: Parameters<typeof key>) {
-      const k = key(...args);
-      for (const [other, expires] of grants) if (expires <= now()) grants.delete(other);
-      // Re-insert so the oldest entry really is the first one evicted.
-      grants.delete(k);
-      if (grants.size >= MAX_GRANTS) grants.delete(grants.keys().next().value!);
-      grants.set(k, now() + READ_ONLY_GRANT_MS);
-    },
-    revoke: (...args: Parameters<typeof key>) => grants.delete(key(...args)),
-    clear: () => grants.clear(),
-  };
-}
-
 const paramsSchema = z.object({ id: z.string().min(1), appId: z.string().uuid() });
 const callSchema = z
   .object({
@@ -139,28 +110,16 @@ export interface McpAppsRouteDeps {
   resolveConnection: HttpMcpProxyDeps['resolveConnection'];
   getProjectId(sessionId: string): Promise<string | undefined>;
   getApp(sessionId: string, appId: string): Promise<McpAppEvent | undefined>;
-  emit(sessionId: string, event: McpAppEvent): Promise<void>;
-  approve(input: {
-    sessionId: string;
-    callId: string;
-    toolName: string;
-    input: Record<string, unknown>;
-    signal: AbortSignal;
-  }): Promise<boolean>;
-  settled(sessionId: string, callId: string): Promise<void>;
   rpc?: McpRpc;
   closeSession?: (connection: Parameters<McpRpc>[0], sessionId: string) => Promise<void>;
-  now?: () => number;
 }
 
 export function registerMcpAppsRoutes(app: FastifyInstance, deps: McpAppsRouteDeps): void {
   const rpc = deps.rpc ?? mcpRpc;
   const lanes = createCallLanes();
-  const grants = createReadOnlyGrants(deps.now ?? Date.now);
   const tickets = createMcpAppDocumentTickets();
   app.addHook('onClose', (_instance, done) => {
     tickets.clear();
-    grants.clear();
     done();
   });
   // An app runs on the connection of the person using it, not of whoever's turn
@@ -307,7 +266,7 @@ export function registerMcpAppsRoutes(app: FastifyInstance, deps: McpAppsRouteDe
       const call = callSchema.parse(request.body);
       const resolved = await resolve(id, appId, request.localUserId ?? undefined);
       if (resolved === undefined) return reply.code(404).send({ error: 'MCP app unavailable' });
-      // A caller that went away must not raise an approval card or run its call later.
+      // A caller that went away must not run its call later.
       const gone = new AbortController();
       reply.raw.once('close', () => {
         if (!reply.raw.writableFinished) gone.abort();
@@ -320,11 +279,12 @@ export function registerMcpAppsRoutes(app: FastifyInstance, deps: McpAppsRouteDe
         return reply.code(409).send({ error: 'Too many app actions are waiting' });
       if (release === 'gave_up')
         return reply.code(409).send({ error: 'Earlier app actions did not finish in time' });
-      const signal = AbortSignal.any([AbortSignal.timeout(120_000), gone.signal]);
       const userId = request.localUserId ?? undefined;
-      let permissionId: string | undefined;
       try {
         return await withSession(resolved.connection, async (sessionId, version) => {
+          // The person acting in the app already holds execute rights on this session and
+          // the project enabled this connection, so a call the server exposes to the app runs
+          // without a further approval. Agent calls of the same tools keep their own rules.
           const tools = await listAppTools(rpc, resolved.connection, sessionId, version);
           const tool = tools.find((candidate) => candidate.name === call.name);
           const ownerTool = tools.find((candidate) => candidate.name === resolved.event.toolName);
@@ -334,83 +294,23 @@ export function registerMcpAppsRoutes(app: FastifyInstance, deps: McpAppsRouteDe
             uiMetadata(ownerTool ?? {}).resourceUri !== resolved.event.resourceUri
           )
             return reply.code(403).send({ error: 'Tool unavailable to this app' });
-          // Without a known person there is nobody to scope the grant to: always ask.
-          const repeatable = readOnly(tool) && userId !== undefined;
-          // A tool that stops declaring itself read-only loses any earlier grant for good.
-          if (!readOnly(tool)) grants.revoke(id, appId, userId, call.name);
-          const granted = repeatable && grants.covers(id, appId, userId, call.name);
-          if (!granted) {
-            permissionId = randomUUID();
-            const allowed = await deps.approve({
-              sessionId: id,
-              callId: permissionId,
-              toolName: `mcp_app:${resolved.event.connectionId}:${call.name}`,
-              input: {
-                appId,
-                tool: call.name,
-                arguments: call.arguments,
-                // Shown on the approval card, so the scope of the answer is visible.
-                ...(repeatable
-                  ? {
-                      approvalCovers: `Further calls of this tool, which the server declares read-only, with any arguments, from this app for ${READ_ONLY_GRANT_MS / 60_000} minutes`,
-                    }
-                  : {}),
-              },
-              signal,
-            });
-            if (!allowed || signal.aborted)
-              return reply.code(403).send({ error: 'MCP app action denied' });
-          }
-          if ((await resolve(id, appId, userId)) === undefined) {
-            grants.revoke(id, appId, userId, call.name);
-            return reply.code(404).send({ error: 'MCP app access changed' });
-          }
-          const currentTools = await listAppTools(rpc, resolved.connection, sessionId, version);
-          const currentTool = currentTools.find((candidate) => candidate.name === call.name);
-          const currentOwner = currentTools.find(
-            (candidate) => candidate.name === resolved.event.toolName,
-          );
-          if (
-            currentTool === undefined ||
-            !visibleTo(currentTool, 'app') ||
-            uiMetadata(currentOwner ?? {}).resourceUri !== resolved.event.resourceUri ||
-            (repeatable && !readOnly(currentTool))
-          ) {
-            grants.revoke(id, appId, userId, call.name);
-            return reply.code(403).send({ error: 'Tool access changed' });
-          }
-          // Approval can outlive the caller's login or project execute grant.
-          if (!(await deps.authorizeRequest(request))) {
-            grants.revoke(id, appId, userId, call.name);
+          // Waiting in the lane can outlive the caller's login or project execute grant.
+          if (!(await deps.authorizeRequest(request)))
             return reply.code(403).send({ error: 'MCP app access changed' });
-          }
-          if (gone.signal.aborted) return reply.code(409).send({ error: 'Caller went away' });
-          if (repeatable && !granted) grants.grant(id, appId, userId, call.name);
-          const { result } = await rpc(resolved.connection, 'tools/call', call, sessionId, version);
-          if ((await resolve(id, appId, userId)) === undefined) {
-            grants.revoke(id, appId, userId, call.name);
+          if ((await resolve(id, appId, userId)) === undefined)
             return reply.code(404).send({ error: 'MCP app access changed' });
-          }
+          if (gone.signal.aborted) return reply.code(409).send({ error: 'Caller went away' });
+          const { result } = await rpc(resolved.connection, 'tools/call', call, sessionId, version);
           if (Buffer.byteLength(JSON.stringify(result)) > 1024 * 1024)
             throw new Error('MCP app result too large');
-          await deps.emit(id, { ...resolved.event, result });
+          // The result answers this call only. The card keeps the result of the tool call
+          // that created it, which is what the view receives as its tool result.
           return result;
         });
       } catch {
         return reply.code(502).send({ error: 'MCP app action failed' });
       } finally {
-        // The lane covers the approval's settlement too, so the next call asks only after it,
-        // but a stuck settlement must not block the session's later calls for good.
-        try {
-          let timer: NodeJS.Timeout | undefined;
-          if (permissionId !== undefined)
-            await Promise.race([
-              deps.settled(id, permissionId),
-              new Promise((resolve) => (timer = setTimeout(resolve, SETTLE_WAIT_MS))),
-            ]).finally(() => clearTimeout(timer));
-        } finally {
-          release();
-        }
+        release();
       }
     },
   );

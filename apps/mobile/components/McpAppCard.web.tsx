@@ -8,6 +8,7 @@ import {
   type McpUiHostContext,
 } from '@modelcontextprotocol/ext-apps/app-bridge';
 import { createVerityClient } from '../lib/client';
+import { downloadMcpAppFiles } from '../lib/mcpAppDownload';
 import { Card } from './ui/Card';
 import { Text } from './ui/Text';
 import { appFallback, type McpAppCardEvent } from './McpAppCard.shared';
@@ -98,7 +99,7 @@ function McpAppFrame({
     const bridge = new AppBridge(
       null,
       { name: 'Verity', version: '1.0.0' },
-      { serverTools: {} },
+      { serverTools: {}, downloadFile: {} },
       {
         hostContext: hostContext.current,
       },
@@ -136,11 +137,14 @@ function McpAppFrame({
         params: result,
       }).params;
     };
+    bridge.ondownloadfile = (params) => downloadMcpAppFiles(params);
     const observer = new ResizeObserver(([entry]) => {
-      if (entry) {
+      const width = entry && Math.round(entry.contentRect.width);
+      const current = hostContext.current.containerDimensions;
+      if (width !== undefined && !(current && 'width' in current && current.width === width)) {
         hostContext.current = {
           ...hostContext.current,
-          containerDimensions: { width: entry.contentRect.width, maxHeight: 800 },
+          containerDimensions: { width, maxHeight: 800 },
         };
         bridge.setHostContext(hostContext.current);
       }
@@ -172,18 +176,6 @@ function McpAppFrame({
     hostContext.current = { ...hostContext.current, theme: dark ? 'dark' : 'light' };
     bridgeRef.current?.setHostContext(hostContext.current);
   }, [dark, theme]);
-  useEffect(() => {
-    if (ready.current && bridgeRef.current) {
-      void bridgeRef.current
-        .sendToolResult(
-          McpUiToolResultNotificationSchema.parse({
-            method: 'ui/notifications/tool-result',
-            params: event.result,
-          }).params,
-        )
-        .catch(failed);
-    }
-  }, [event.result, failed]);
   return (
     <iframe
       ref={frame}

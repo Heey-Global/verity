@@ -28,7 +28,6 @@ function setup(userId?: string) {
   const events = [event];
   const resolveConnection = vi.fn(async () => connection as typeof connection | undefined);
   const authorizeRequest = vi.fn(async () => true);
-  const approve = vi.fn(async () => true);
   const closeSession = vi.fn(async () => undefined);
   const app = Fastify();
   apps.push(app);
@@ -44,11 +43,6 @@ function setup(userId?: string) {
     resolveConnection,
     getProjectId: async (sessionId) => (sessionId === 's' ? 'p' : undefined),
     getApp: async (_sessionId, appId) => events.findLast((candidate) => candidate.appId === appId),
-    emit: async (_sessionId, next) => {
-      events.push(next);
-    },
-    approve,
-    settled: vi.fn(async () => undefined),
     rpc: fixture.rpc,
     closeSession,
   });
@@ -59,10 +53,8 @@ function setup(userId?: string) {
     app,
     fixture,
     connection,
-    events,
     event,
     resolveConnection,
-    approve,
     authorizeRequest,
     closeSession,
     url,
@@ -84,12 +76,11 @@ describe('MCP Apps scoped routes', () => {
       });
     const untyped = await send({});
     expect(untyped.statusCode).toBe(415);
-    expect(f.approve).not.toHaveBeenCalled();
     const typed = await send({ 'content-type': 'application/json' });
     expect(typed.statusCode).toBe(200);
     expect(f.fixture.calls.filter((call) => call.method === 'tools/call')).toHaveLength(1);
   });
-  it('loads the resource, refreshes after the originating turn, and persists the new snapshot without replay', async () => {
+  it('loads the resource and answers a later call without replacing the card result', async () => {
     const f = setup();
     const page = await f.app.inject({ method: 'GET', url: f.url });
     expect(page.statusCode).toBe(200);
@@ -98,22 +89,13 @@ describe('MCP Apps scoped routes', () => {
     const refreshed = await f.refresh();
     expect(refreshed.statusCode).toBe(200);
     expect(refreshed.json().structuredContent.count).toBe(1);
-    expect(f.events.at(-1)?.result.structuredContent).toEqual({ count: 1 });
-    expect(f.events.at(-1)?.appId).toBe(f.event.appId);
-    expect(f.events.at(-1)?.input).toEqual({ city: 'Berlin' });
-    expect(f.approve).toHaveBeenCalledWith(
-      expect.objectContaining({
-        sessionId: 's',
-        input: { appId: f.event.appId, tool: 'refresh', arguments: {} },
-      }),
-    );
     await f.app.inject({ method: 'GET', url: f.url });
     expect(f.fixture.calls.filter((call) => call.method === 'tools/call')).toHaveLength(1);
     expect(f.fixture.calls.some((call) => call.method === 'notifications/initialized')).toBe(true);
     expect(f.closeSession).toHaveBeenCalledTimes(3);
   });
 
-  it('rejects model-only, foreign-server and forged-session requests before approval', async () => {
+  it('rejects model-only, foreign-server and forged-session requests', async () => {
     const f = setup();
     for (const name of ['model_only', 'foreign_tool']) {
       const response = await f.app.inject({
@@ -131,38 +113,22 @@ describe('MCP Apps scoped routes', () => {
         })
       ).statusCode,
     ).toBe(404);
-    expect(f.approve).not.toHaveBeenCalled();
     expect(f.fixture.calls.some((call) => call.method === 'tools/call')).toBe(false);
   });
 
-  it('denies tool execution when approval is refused', async () => {
+  it('rechecks the binding right before executing', async () => {
     const f = setup();
-    f.approve.mockResolvedValue(false);
-    expect((await f.refresh()).statusCode).toBe(403);
-    expect(f.fixture.calls.some((call) => call.method === 'tools/call')).toBe(false);
-    expect(f.events).toHaveLength(1);
-  });
-
-  it('rechecks revocation while approval is pending', async () => {
-    const f = setup();
-    f.approve.mockImplementation(async () => {
-      f.resolveConnection.mockResolvedValue(undefined);
-      return true;
-    });
+    // The route resolves once on entry; the binding is gone by the second check.
+    f.resolveConnection.mockResolvedValueOnce(f.connection).mockResolvedValue(undefined);
     expect((await f.refresh()).statusCode).toBe(404);
     expect(f.fixture.calls.some((call) => call.method === 'tools/call')).toBe(false);
   });
 
-  it('rechecks requester access after approval before executing', async () => {
+  it('rechecks requester access before executing', async () => {
     const f = setup();
-    f.approve.mockImplementation(async () => {
-      f.authorizeRequest.mockResolvedValue(false);
-      return true;
-    });
+    f.authorizeRequest.mockResolvedValue(false);
     expect((await f.refresh()).statusCode).toBe(403);
-    expect(f.authorizeRequest).toHaveBeenCalledOnce();
     expect(f.fixture.calls.some((call) => call.method === 'tools/call')).toBe(false);
-    expect(f.events).toHaveLength(1);
   });
 
   it('rejects removed bindings and replaced credentials for reads and actions', async () => {
@@ -179,7 +145,7 @@ describe('MCP Apps scoped routes', () => {
     const f = setup();
     f.fixture.tools[0]!._meta.ui.resourceUri = 'ui://another';
     expect((await f.refresh()).statusCode).toBe(403);
-    expect(f.approve).not.toHaveBeenCalled();
+    expect(f.fixture.calls.some((call) => call.method === 'tools/call')).toBe(false);
   });
 });
 

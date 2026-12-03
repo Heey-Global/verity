@@ -1,6 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { READ_ONLY_GRANT_MS, registerMcpAppsRoutes } from './mcp-apps-routes.js';
+import { registerMcpAppsRoutes } from './mcp-apps-routes.js';
 import { connectionFingerprint, type McpAppEvent } from './mcp-apps.js';
 import { dashboardFixture } from './mcp-apps-fixture.test-helper.js';
 
@@ -37,13 +37,14 @@ function setup() {
     result: { content: [] },
   });
   const events = [card(APP_A), card(APP_B)];
-  let clock = 1_000_000;
   let user: string | null = 'user-a';
   const authorizeRequest = vi.fn(async () => true);
-  const approve = vi.fn<(input: { input: Record<string, unknown> }) => Promise<boolean>>(
-    async () => true,
-  );
-  const settled = vi.fn(async () => undefined);
+  // Holds every tools/call until released, so tests can observe waiting calls.
+  let gate: Promise<void> = Promise.resolve();
+  const rpc: typeof fixture.rpc = async (...args) => {
+    if (args[1] === 'tools/call') await gate;
+    return fixture.rpc(...args);
+  };
   const app = Fastify();
   apps.push(app);
   app.decorateRequest('localUserId', null);
@@ -56,12 +57,8 @@ function setup() {
     resolveConnection: async () => connection,
     getProjectId: async () => 'p',
     getApp: async (_sessionId, appId) => events.findLast((event) => event.appId === appId),
-    emit: async () => undefined,
-    approve,
-    settled,
-    rpc: fixture.rpc,
+    rpc,
     closeSession: async () => undefined,
-    now: () => clock,
   });
   const call = (name: string, appId = APP_A) =>
     app.inject({
@@ -72,109 +69,71 @@ function setup() {
   const executed = () => fixture.calls.filter((c) => c.method === 'tools/call').length;
   return {
     call,
-    approve,
-    settled,
     authorizeRequest,
-    preview,
     executed,
-    advance: (ms: number) => (clock += ms),
+    started: () => fixture.calls.filter((c) => c.method === 'tools/list').length,
+    hold() {
+      let open!: () => void;
+      gate = new Promise((resolve) => (open = resolve));
+      return open;
+    },
     actAs: (id: string | null) => (user = id),
   };
 }
 
-describe('MCP Apps read-only grants', () => {
-  it('one approval covers repeated read-only calls of the same tool, card and person', async () => {
+describe('MCP Apps calls without a Verity approval', () => {
+  // The person acting holds execute rights and the project enabled the connection;
+  // an extra approval per click made app forms unusable without adding protection.
+  it('runs read-only and write tools the server exposes to the app', async () => {
     const f = setup();
     expect((await f.call('preview')).statusCode).toBe(200);
-    expect(f.approve).toHaveBeenCalledOnce();
-    // The card has to say that the answer covers more than this one call.
-    expect(f.approve.mock.calls[0]![0].input.approvalCovers).toMatch(/30 minutes/);
-    expect((await f.call('preview')).statusCode).toBe(200);
-    expect((await f.call('preview')).statusCode).toBe(200);
-    expect(f.approve).toHaveBeenCalledOnce();
-    expect(f.settled).toHaveBeenCalledOnce();
+    expect((await f.call('refresh')).statusCode).toBe(200);
+    expect((await f.call('refresh', APP_B)).statusCode).toBe(200);
     expect(f.executed()).toBe(3);
-    // Every covered call still rechecks the caller's current access.
-    expect(f.authorizeRequest).toHaveBeenCalledTimes(3);
   });
 
-  it('asks again for another card, another person, after expiry, and for write tools', async () => {
+  it('rechecks the caller before every call and runs nothing once access is gone', async () => {
     const f = setup();
-    await f.call('preview');
-    await f.call('preview', APP_B);
-    expect(f.approve).toHaveBeenCalledTimes(2);
-    f.actAs('user-b');
-    await f.call('preview');
-    expect(f.approve).toHaveBeenCalledTimes(3);
-    f.actAs('user-a');
-    f.advance(READ_ONLY_GRANT_MS);
-    await f.call('preview');
-    expect(f.approve).toHaveBeenCalledTimes(4);
-    await f.call('refresh');
-    await f.call('refresh');
-    expect(f.approve).toHaveBeenCalledTimes(6);
-    expect(f.approve.mock.calls[4]![0].input).not.toHaveProperty('approvalCovers');
+    f.authorizeRequest.mockResolvedValueOnce(false);
+    expect((await f.call('refresh')).statusCode).toBe(403);
+    expect(f.executed()).toBe(0);
+    expect((await f.call('refresh')).statusCode).toBe(200);
+    expect(f.authorizeRequest).toHaveBeenCalledTimes(2);
   });
 
-  it('never covers repeats for a caller without a known person', async () => {
+  it('runs calls of people without a known account too, as before for read-only tools', async () => {
     const f = setup();
     f.actAs(null);
-    await f.call('preview');
-    await f.call('preview');
-    expect(f.approve).toHaveBeenCalledTimes(2);
-    expect(f.approve.mock.calls[0]![0].input).not.toHaveProperty('approvalCovers');
-  });
-
-  it('drops the grant when the tool stops declaring itself read-only', async () => {
-    const f = setup();
-    await f.call('preview');
-    f.preview.annotations.readOnlyHint = false;
-    expect((await f.call('preview')).statusCode).toBe(200);
-    expect(f.approve).toHaveBeenCalledTimes(2);
-    f.preview.annotations.readOnlyHint = true;
-    await f.call('preview');
-    expect(f.approve).toHaveBeenCalledTimes(3);
-  });
-
-  it('does not execute a covered call once the caller lost access, and forgets the grant', async () => {
-    const f = setup();
-    await f.call('preview');
-    f.authorizeRequest.mockResolvedValueOnce(false);
-    expect((await f.call('preview')).statusCode).toBe(403);
-    expect(f.executed()).toBe(1);
-    await f.call('preview');
-    expect(f.approve).toHaveBeenCalledTimes(2);
+    expect((await f.call('refresh')).statusCode).toBe(200);
   });
 });
 
 describe('MCP Apps call queue', () => {
-  it('queues a second call behind a pending approval instead of rejecting it', async () => {
+  it('runs calls of one session one after another', async () => {
     const f = setup();
-    let answer!: (allowed: boolean) => void;
-    f.approve.mockImplementationOnce(() => new Promise<boolean>((resolve) => (answer = resolve)));
-    const first = f.call('refresh');
-    await vi.waitFor(() => expect(f.approve).toHaveBeenCalledOnce());
-    const second = f.call('refresh');
+    const open = f.hold();
+    const first = f.call('preview');
+    const second = f.call('preview');
+    await vi.waitFor(() => expect(f.started()).toBeGreaterThanOrEqual(1));
     await new Promise((resolve) => setTimeout(resolve, 20));
-    // Still one approval: the second call waits for the lane, it does not ask in parallel.
-    expect(f.approve).toHaveBeenCalledOnce();
-    answer(true);
+    // The second call waits for the lane rather than reaching the server in parallel.
+    expect(f.started()).toBe(1);
+    open();
     expect((await first).statusCode).toBe(200);
     expect((await second).statusCode).toBe(200);
-    expect(f.approve).toHaveBeenCalledTimes(2);
+    expect(f.executed()).toBe(2);
   });
 
   it('bounds the number of waiting calls per session', async () => {
     const f = setup();
-    let answer!: (allowed: boolean) => void;
-    f.approve.mockImplementationOnce(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    const open = f.hold();
     const running = f.call('refresh');
-    await vi.waitFor(() => expect(f.approve).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(f.started()).toBe(1));
     const waiting = Array.from({ length: 7 }, () => f.call('refresh'));
     await new Promise((resolve) => setTimeout(resolve, 20));
     const overflow = await f.call('refresh');
     expect(overflow.statusCode).toBe(409);
-    answer(true);
+    open();
     expect((await running).statusCode).toBe(200);
     expect((await Promise.all(waiting)).map((r) => r.statusCode)).toEqual(Array(7).fill(200));
   });
