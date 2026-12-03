@@ -17,6 +17,8 @@ import { z } from 'zod';
 import { networkShareLevels, type NetworkShareLevelOf } from './network-share-access.js';
 import { NetworkShareError, type NetworkShareClient, type SmbTarget } from './network-share-smb.js';
 
+const GRANT_VERIFY_TIMEOUT_MS = 30_000;
+
 const id = z.string().min(1).max(200);
 const label = z.string().trim().min(1).max(100);
 // smbclient reads USER as `user%password`; a `%` would split the name.
@@ -186,8 +188,6 @@ function addressable(parent: string, name: string): boolean {
 }
 
 /** The reply for an adapter failure: a stable code and a message without NAS internals. */
-const GRANT_VERIFY_TIMEOUT_MS = 30_000;
-
 export function sendNetworkShareError(reply: FastifyReply, error: unknown) {
   if (error instanceof NetworkShareError) {
     const status =

@@ -715,7 +715,7 @@ export function createNetworkShareTool(deps: {
                         'Folder access changed. Ask again.',
                       );
                   },
-                  projectTransportSignal(input.signal ?? new AbortController().signal),
+                  projectTransportSignal(transferSignal(input)),
                 ),
               ),
             );

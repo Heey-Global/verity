@@ -314,7 +314,9 @@ async function runBatch(
     const ending = current.join('\n');
     const status = STATUS.exec(ending)?.[1];
     const error = tooLarge
-      ? new NetworkShareError('too_large')
+      ? // Transfers and checksums have no fixed limit: growth past the checked
+        // size means the file changed underneath.
+        new NetworkShareError(transfer ? 'conflict' : 'too_large')
       : timedOut
         ? new NetworkShareError('timeout')
         : /doesn't support SMB3 encryption|encryption required/i.test(ending)
@@ -505,12 +507,12 @@ const MAX_DELETE_ENTRIES = 500;
  * and under the delete lock. The post-approval pass must finish inside the
  * gateway's window, and the deletion inside the grant lock's lease.
  */
-export const MAX_VERIFIED_DELETE_BYTES = 512 * 1024 * 1024;
+export const MAX_VERIFIED_DELETE_BYTES = 256 * 1024 * 1024;
 const tooLargeToVerify = () =>
   new NetworkShareError(
     'failed',
     undefined,
-    'Verified deletion supports at most 512 MB of file contents in one request. Delete large files or subfolders separately.',
+    'Verified deletion supports at most 256 MB of file contents in one request. Delete large files or subfolders separately.',
   );
 
 type DeleteInventory = { digest: string; files: number; folders: number; bytes: number };

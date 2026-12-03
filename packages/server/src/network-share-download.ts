@@ -59,7 +59,8 @@ export async function downloadToWorktree(
     segments.some(
       (segment) =>
         ['', '.', '..', '.git', '.verity-sessions'].includes(segment.toLowerCase()) ||
-        segment.startsWith(WORKSPACE_DOWNLOAD_STAGING_PREFIX),
+        segment.startsWith(WORKSPACE_DOWNLOAD_STAGING_PREFIX) ||
+        segment.startsWith(WORKSPACE_UPLOAD_STAGING_PREFIX),
     )
   )
     throw new ControlPlaneSessionToolError('workspacePath must be relative to the workspace.');
