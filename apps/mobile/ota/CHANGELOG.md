@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.98.3](https://github.com/Heey-Global/verity/compare/mobile-v1.98.2...mobile-v1.98.3) (2026-12-03)
+
+
+### Features
+
+* carry the viewer's rights on project rows and session detail ([#3204](https://github.com/Heey-Global/verity/issues/3204)) ([9336f9b](https://github.com/Heey-Global/verity/commit/9336f9bb572931ccec0bf8ba0d3340d108c9ea4b))
+* open push, previews, meeting upload, QA cards and search to members ([#3200](https://github.com/Heey-Global/verity/issues/3200)) ([d682b0f](https://github.com/Heey-Global/verity/commit/d682b0f6fb17517a1e1ac765841fc4288f5d8501))
+* **qa:** show each case's real stage and why nobody repairs it ([#3208](https://github.com/Heey-Global/verity/issues/3208)) ([d01ea1a](https://github.com/Heey-Global/verity/commit/d01ea1a7be235b7716de147cd9260d7d12cf33a9))
+
+
+### Bug Fixes
+
+* **mobile:** remember dismissed running server hints ([#3206](https://github.com/Heey-Global/verity/issues/3206)) ([e1a1cbc](https://github.com/Heey-Global/verity/commit/e1a1cbc6c21a3bd9b5488737529d7acb57c3a227))
+* show invited members only the connectors that run for them ([#3197](https://github.com/Heey-Global/verity/issues/3197)) ([6c00eb6](https://github.com/Heey-Global/verity/commit/6c00eb605e576b4589bbbc7c69a7dbffcca0bc5f))
+
 ## [1.98.2](https://github.com/Heey-Global/verity/compare/mobile-v1.98.1...mobile-v1.98.2) (2026-12-02)
 
 
