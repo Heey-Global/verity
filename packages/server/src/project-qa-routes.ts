@@ -159,6 +159,7 @@ async function projectQAState(
               watching: mandate?.mode !== 'automatic',
               paused: !qaRepairsRunIn(project),
               brake: braked,
+              // The same repair_session_origins row the supervisor's sessionOrigin() reads.
               own_session: !!latest?.originating_session_id,
               unauthorized: async () => !(await sponsorMayRun()),
               exhausted: !!latest && used >= allowed,
@@ -168,8 +169,10 @@ async function projectQAState(
     };
   }
   const checkedAt = mandate?.checked_at ? new Date(mandate.checked_at).toISOString() : null;
-  // A failed case nothing else holds back waits for a free slot or QA's next review;
-  // the earlier failure goes first.
+  // A failed case nothing else holds back waits for a free slot or QA's next review.
+  // Slots are counted as claim() counts them: this project's claimed incidents plus
+  // its active QA assignments, which are work for sessions, not claimed incidents.
+  // QA's review picks among free cases; earliest failure first is the page's estimate.
   const running =
     incidents.filter((i) => i.owner_session_id !== null).length +
     (await store.qaAssignments.list()).filter((a) => a.project_id === projectId).length;

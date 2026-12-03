@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { EventStore, QAState, RepairIncident, RepairMandate } from '@verity/store';
-import { qaRepairsRunIn } from './qa-repair-blocker.js';
 
 const incidentRef = z
   .object({ projectId: z.string(), incidentId: z.string(), revision: z.string() })
@@ -362,7 +361,8 @@ export function createQACoordinator(deps: QACoordinatorDeps) {
       const project = await deps.store.getProject(mandate.project_id);
       if (
         !project ||
-        !qaRepairsRunIn(project) ||
+        project.state !== 'active' ||
+        project.archived ||
         !['github', 'forgejo'].includes(project.kind ?? 'github') ||
         !(await deps.authorized(mandate.sponsor_user_id, mandate.project_id))
       )

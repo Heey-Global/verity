@@ -61,9 +61,9 @@ export async function repairBlocker(checks: QARepairChecks): Promise<QARepairBlo
 }
 
 /**
- * QA reviews, and so assigns repairs, only in a project that runs: not paused,
- * hidden, gone, asleep or archived. The QA coordinator skips any other project,
- * and the page names it as the reason a failed case waits.
+ * Whether a repair can start in the project: the supervisor's background policy
+ * (not paused, hidden or gone) and QA's review, which assigns repairs and skips
+ * a project that is asleep or archived (qa-coordinator.ts).
  */
 export function qaRepairsRunIn(project: ProjectRecord | undefined): boolean {
   return permitsBackgroundPr(project) && project?.state === 'active' && !project.archived;
