@@ -507,7 +507,7 @@ const MAX_DELETE_ENTRIES = 500;
  * and under the delete lock. The post-approval pass must finish inside the
  * gateway's window, and the deletion inside the grant lock's lease.
  */
-export const MAX_VERIFIED_DELETE_BYTES = 256 * 1024 * 1024;
+const MAX_VERIFIED_DELETE_BYTES = 256 * 1024 * 1024;
 const tooLargeToVerify = () =>
   new NetworkShareError(
     'failed',
