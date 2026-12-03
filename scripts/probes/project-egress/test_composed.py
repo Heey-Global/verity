@@ -36,7 +36,7 @@ class ComposedProof(unittest.TestCase):
                  'heartbeat': {'attempts': 30, 'boot_ns': '200'}, 'heartbeatBefore': {'attempts': 29, 'boot_ns': '100'},
                  'heartbeatWindowStart': {'clocks': {'bootBeforeNs': '4000000001'}},
                  'heartbeatWindowEnd': {'clocks': {'bootBeforeNs': '4300000001'}}}
-        helper = {'afterKillState': 'gone', 'signal': 'SIGKILL', 'helper': {'pid': 123, 'command': '/usr/bin/python3\0/opt/verity-egress/project-egress-deadline.py\0--serve'},
+        helper = {'killedAtBootNs': '1350000000', 'afterKillState': 'gone', 'signal': 'SIGKILL', 'helper': {'pid': 123, 'command': '/usr/bin/python3\0/opt/verity-egress/project-egress-deadline.py\0--serve'},
                   'beforeKill': {'deadline_ns': '2500000000', 'accepted': 10, 'clocks': {'bootBeforeNs': '1300000000'}},
                   'live': {'state': proof['live']['state'], 'deadline_ns': '2500000000', 'accepted': 10, 'clocks': {'bootBeforeNs': '1400000000'}},
                   'expired': proof['expired'], 'attempted': proof['attempted']}
@@ -206,6 +206,18 @@ class ComposedProof(unittest.TestCase):
                 path = root / 'composed-helper-proof.json'
                 helper = json.loads(path.read_text())
                 helper['live']['clocks']['bootBeforeNs'] = timestamp
+                path.write_text(json.dumps(helper))
+                with self.assertRaises(AssertionError):
+                    composed.verify(root)
+
+    def test_rejects_signal_dispatch_outside_the_live_lease(self):
+        for timestamp in ('1299999999', '2500000000', '2600000000'):
+            with self.subTest(timestamp=timestamp), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.fixture(root)
+                path = root / 'composed-helper-proof.json'
+                helper = json.loads(path.read_text())
+                helper['killedAtBootNs'] = timestamp
                 path.write_text(json.dumps(helper))
                 with self.assertRaises(AssertionError):
                     composed.verify(root)

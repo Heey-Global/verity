@@ -79,6 +79,9 @@ def verify(directory):
     # A final renewal can complete between the snapshot and SIGKILL. Expiry
     # checks below use the final deadline captured after the helper stopped.
     assert deadline >= int(before_kill['deadline_ns'])
+    killed_at = int(helper['killedAtBootNs'])
+    assert int(before_kill['clocks']['bootBeforeNs']) <= killed_at < deadline
+    assert killed_at <= int(live['clocks']['bootBeforeNs'])
     assert int(before_kill['clocks']['bootBeforeNs']) <= int(live['clocks']['bootBeforeNs'])
     assert int(live['clocks']['bootBeforeNs']) <= int(expired['clocks']['bootBeforeNs'])
     assert int(expired['clocks']['bootBeforeNs']) >= deadline

@@ -1233,20 +1233,12 @@ try {
     await delay(20);
   assert.ok((await docker('logs', 'veh-direct')).includes('helper-retained'));
 
-  const children = (await readFile(`/proc/self/task/${process.pid}/children`, 'utf8'))
-    .trim()
-    .split(/\s+/u);
-  const helpers: { pid: number; command: string }[] = [];
-  for (const pid of children) {
-    const command = await readFile(`/proc/${pid}/cmdline`, 'utf8').catch(() => '');
-    if (command.includes('/opt/verity-egress/project-egress-deadline.py\0--serve'))
-      helpers.push({ pid: Number(pid), command });
-  }
-  assert.equal(helpers.length, 1, 'Exactly one actual resident deadline helper must be present');
   const helperBeforeKill = await kernel();
-  process.kill(helpers[0]!.pid, 'SIGKILL');
+  const { helper, killedAtBootNs } = JSON.parse(
+    (await exec('/usr/bin/python3', ['/probe/kill-helper.py', String(process.pid)])).stdout,
+  ) as { helper: { pid: number; command: string }; killedAtBootNs: string };
   const helperLive = await kernel(true);
-  const helperAfterKillState = await readFile(`/proc/${helpers[0]!.pid}/stat`, 'utf8')
+  const helperAfterKillState = await readFile(`/proc/${helper.pid}/stat`, 'utf8')
     .then((value) => value.split(') ')[1]!.split(' ')[0]!)
     .catch(() => 'gone');
   assert.ok(['gone', 'Z'].includes(helperAfterKillState));
@@ -1260,7 +1252,8 @@ try {
   await writeFile(
     '/evidence/composed-helper-proof.json',
     JSON.stringify({
-      helper: helpers[0],
+      helper,
+      killedAtBootNs,
       beforeKill: helperBeforeKill,
       signal: 'SIGKILL',
       afterKillState: helperAfterKillState,
