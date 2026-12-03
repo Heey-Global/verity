@@ -498,10 +498,9 @@ export const sessionDetailSchema = sessionSummarySchema.safeExtend({
   /** In a session several people write in: each person's name by user id, so
    *  messages can say who sent them. Absent when one person works alone. */
   people: z.record(z.string(), z.string()).optional(),
-  /** The signed-in person, beside `people`. */
-  viewerUserId: z.string().optional(),
-  /** Why the server would refuse the signed-in person's message; absent when it would not. */
-  sendRefusal: z.string().optional(),
+  viewerUserId: z.string().optional(), // the signed-in person, beside `people`
+  sendRefusal: z.string().optional(), // why the server would refuse their message, if it would
+  viewer: projectViewerSchema.optional(), // their rights in the session's project, as project detail
 });
 export type SessionDetail = z.infer<typeof sessionDetailSchema>;
 
@@ -656,6 +655,7 @@ export const projectRecordSchema = z.object({
   // rendered; the rest are carried for a later detail view or link-out.
   qaSummary: projectQASummarySchema.optional(),
   viewerCanCode: z.literal(false).optional(), // the person lacks Code here (ADR 0023 §1)
+  viewer: projectViewerSchema.optional(), // the person's rights here, as project detail
   vulnerabilitySummary: z
     .object({
       maintenance: z.number().optional(),

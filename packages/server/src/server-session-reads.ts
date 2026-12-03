@@ -29,6 +29,7 @@ import { parseScrollDiagnostic, registerSessionHistoryRoutes } from './session-h
 import { registerSessionListRoute, type SessionListReader } from './session-list-route.js';
 import { recentSessionDiagnostics } from './session-observation.js';
 import { registerSessionOrderRoute } from './session-order-route.js';
+import { ADMINISTRATOR_VIEWER, createProjectViewerRights } from './project-viewer-rights.js';
 import { registerSessionReadRoutes } from './session-read-routes.js';
 import { permissionEventAwaitsInput } from './status.js';
 import { installServerAttentionEvents } from './live/attention-events.js';
@@ -259,6 +260,10 @@ export function installSessionReads(
   }: SessionReadsWiring,
 ): void {
   const { deps, conductor } = ctx;
+  const viewerRights = createProjectViewerRights(
+    deps.eventStore,
+    () => deps.authRegistry?.isEnabled() === true,
+  );
   const {
     emptyProjectionFacts,
     projectionEventsFor,
@@ -362,6 +367,12 @@ export function installSessionReads(
         lastMessageAt: facts.lastMessageAt,
         busy: conductor.isBusy(id) || hasMeetingJob(id),
         queued: conductor.queuedItems(id),
+        // Which of the session's actions this person may take, in project
+        // detail's shape. A session outside any project is administrators' alone.
+        viewer:
+          session.projectId == null
+            ? ADMINISTRATOR_VIEWER
+            : await viewerRights.inProject(viewer, session.projectId),
       };
     },
   });

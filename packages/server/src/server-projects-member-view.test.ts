@@ -101,6 +101,30 @@ describe('a shared project as an invited member sees it', () => {
     });
   });
 
+  it('carries the same rights on the project row and in its sessions as on the project page', async () => {
+    await ctx.store.createSession({
+      sessionId: 's-shared',
+      worktree: '/wt/s-shared',
+      model: 'm',
+      projectId: 'p-shared',
+    });
+    // The list shows an administrator only projects they belong to; belonging
+    // without any project right must still report every right.
+    await member('admin', 'p-shared', { execute: false, code: false, manage: false });
+    // Home gates its buttons by the row, the session screen by the session and
+    // the project page by the detail; one disagreeing offers a refused action.
+    for (const as of ['admin', 'reader', 'runner', 'creator']) {
+      const page = (await get(as, '/projects/p-shared')).json<{ viewer: unknown }>().viewer;
+      const row = (await get(as, '/projects'))
+        .json<{ id: string; viewer?: unknown }[]>()
+        .find((p) => p.id === 'p-shared');
+      expect(row?.viewer, as).toEqual(page);
+      expect((await get(as, '/sessions/s-shared')).json<{ viewer: unknown }>().viewer, as).toEqual(
+        page,
+      );
+    }
+  });
+
   it('offers models to members, but a project only to those who may run turns in it', async () => {
     expect((await get('runner', '/models')).statusCode).toBe(200);
     expect((await get('runner', '/models?projectId=p-shared')).statusCode).toBe(200);
