@@ -28,6 +28,18 @@ function dopplerSourceLabel(source: { project: string; config: string }): string
     ? `Doppler · ${source.project}`
     : `Doppler · ${source.project} / ${source.config}`;
 }
+/**
+ * One value of the flow (an alias, its source, the destination) on the lines it really has.
+ * Nothing caps these lines any more, so a newline or separator inside an agent-supplied
+ * alias would draw a line that reads like another part of the card. Spell those out, as
+ * `spellOutBidiControls` does for the controls that reorder text.
+ */
+function spellOutValue(text: string): string {
+  return spellOutBidiControls(text).replace(
+    /[\p{Cc}\u2028\u2029]/gu,
+    (char) => `<U+${(char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}>`,
+  );
+}
 type Decision = NonNullable<Extract<AgentEvent, { t: 'notice' }>['secretApproval']>['decision'];
 
 const labels: Record<Decision, string> = {
@@ -153,12 +165,10 @@ export function SecretApprovalCard({
               </View>
               <View style={styles.nodeText}>
                 <Text variant="bodySmall" style={styles.emphasis} selectable>
-                  {spellOutBidiControls(aliases.join(', '))}
+                  {spellOutValue(aliases.join(', '))}
                 </Text>
                 <Text variant="footnote" tone="muted" selectable>
-                  {source && !pending
-                    ? spellOutBidiControls(dopplerSourceLabel(source))
-                    : 'Doppler'}
+                  {source && !pending ? spellOutValue(dopplerSourceLabel(source)) : 'Doppler'}
                 </Text>
               </View>
             </View>
@@ -179,7 +189,7 @@ export function SecretApprovalCard({
                   style={isHttp ? styles.emphasis : styles.compactCode}
                   selectable
                 >
-                  {spellOutBidiControls(destination)}
+                  {spellOutValue(destination)}
                 </Text>
                 {http ? (
                   <Text variant="footnote" tone="muted" selectable>

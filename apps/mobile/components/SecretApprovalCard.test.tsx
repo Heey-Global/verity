@@ -142,3 +142,25 @@ it('never shortens the secret, its source or the destination', () => {
     expect(screen.getByText(text).props.numberOfLines).toBeUndefined();
   }
 });
+
+// Without a line limit, a newline in an agent-supplied alias would start a line of its
+// own that reads like another source or destination of the approval.
+it('spells out line breaks inside a command binding instead of drawing extra lines', () => {
+  render(
+    <SecretApprovalCard
+      request={{
+        tool: 'verity_secret_run',
+        input: {
+          command: ['/usr/local/bin/release-tool-with-a-long-name', 'publish'],
+          secrets: [{ secretAlias: 'TOKEN\nDoppler · other / prd', env: 'TOKEN' }],
+        },
+        secretSource: request.secretSource,
+      }}
+      decision="once"
+    />,
+  );
+
+  const alias = screen.getByText('TOKEN<U+000A>Doppler · other / prd');
+  expect(alias.props.numberOfLines).toBeUndefined();
+  expect(screen.getByText('release-tool-with-a-long-name').props.numberOfLines).toBeUndefined();
+});
