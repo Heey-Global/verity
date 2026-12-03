@@ -225,6 +225,7 @@ import { deleteSessionRequest } from '../../lib/deleteSessionRequest';
 import { ResizableSheetPanel } from '../../components/files/ResizableSheet';
 import { KNOWLEDGE_ICON } from '../../components/files/knowledgeIcon';
 import { SessionFilesSheet } from '../../components/files/session/SessionFilesSheet';
+import { SessionConnectionBars } from '../../components/session/SessionConnectionBars';
 import { usePermissionHaptic } from '../../components/usePermissionHaptic';
 import * as Clipboard from 'expo-clipboard';
 import { File as FsFile } from 'expo-file-system';
@@ -308,6 +309,7 @@ import {
 } from '../../lib/sessionGoogleAccess';
 import { fileNameFromPath } from '../../lib/fileSelection';
 import { useIsAdministrator } from '../../lib/useIsAdministrator';
+import { sessionAccess } from '../../lib/sessionAccess';
 import {
   claimPendingMeetingUpload,
   meetingAudioRequestText,
@@ -622,6 +624,7 @@ export const SessionChat = memo(function SessionChat({
     people,
     viewerUserId,
     sendRefusal,
+    viewer,
     detailLoaded,
     switchingModel,
     modelSwitchPending,
@@ -662,6 +665,10 @@ export const SessionChat = memo(function SessionChat({
     loadOlder,
     loadOlderUntil,
   } = useSession(client, sessionId, baseUrl);
+  // What this person may do here; the server checks every action again.
+  const access = sessionAccess(viewer, administrator);
+  const readOnly = !access.run;
+  const instanceAdministrator = access.administrator;
   // A server update or outage is the header's connection bar's to show; the
   // stream reconnects by itself, history and metadata reload once it is back.
   const hidesHistoryError = useHidesConnectionError(historyError);
@@ -3199,15 +3206,6 @@ export const SessionChat = memo(function SessionChat({
     },
     [client, projectId, sessionId, invalidateGoogleStatus],
   );
-  const disableGmail = useCallback(() => disableGoogleService('gmail'), [disableGoogleService]);
-  const disableCalendar = useCallback(
-    () => disableGoogleService('calendar'),
-    [disableGoogleService],
-  );
-  const disableContacts = useCallback(
-    () => disableGoogleService('contacts'),
-    [disableGoogleService],
-  );
   const clearWorkspaceFile = useCallback(() => {
     if (workspaceFile === null) return;
     Alert.alert(
@@ -3753,7 +3751,7 @@ export const SessionChat = memo(function SessionChat({
         {/* Actions sit on the title row as large round buttons, so the header needs a
             single row and the targets are big enough to hit and recognise. */}
         <View style={styles.headerActions}>
-          {projectId ? (
+          {projectId && !readOnly ? (
             <HeaderActionButton
               icon="monitor"
               label="Preview"
@@ -3924,6 +3922,7 @@ export const SessionChat = memo(function SessionChat({
           (item) => item.id === waiting.toolUseId && item.approved,
         )}
         onDecide={decidePermission}
+        canAnswer={!readOnly}
         onDismiss={hidden ? undefined : () => requests.dismiss([waiting.toolUseId])}
       />
     ) : null;
@@ -3937,126 +3936,30 @@ export const SessionChat = memo(function SessionChat({
       style={[styles.flex, keyboardAvoidance.frameStyle]}
     >
       {embedded ? headerBar : <Stack.Screen options={{ header: () => headerBar }} />}
-      {workspaceFile !== null ? (
-        <View style={styles.workspaceFileBar}>
-          <Pressable
-            style={styles.slideDeckLink}
-            onPress={() => void Linking.openURL(workspaceFile.webViewLink).catch(() => undefined)}
-            accessibilityRole="link"
-            accessibilityLabel={`${workspaceFile.name}. Open in Google ${
-              workspaceFile.kind === 'slides'
-                ? 'Slides'
-                : workspaceFile.kind === 'sheets'
-                  ? 'Sheets'
-                  : 'Docs'
-            }.`}
-          >
-            <Icon
-              name={
-                workspaceFile.kind === 'slides'
-                  ? 'monitor'
-                  : workspaceFile.kind === 'sheets'
-                    ? 'grid'
-                    : 'file-text'
-              }
-              size={16}
-              color={theme.colors.action}
-            />
-            <Text style={styles.slideDeckName} numberOfLines={1}>
-              {workspaceFile.name}
-              {workspaceFile.accountEmail ? ` · ${workspaceFile.accountEmail}` : ''} ↗
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={clearWorkspaceFile}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={`Stop editing ${workspaceFile.name}`}
-          >
-            <Icon name="x" size={16} color={theme.colors.textMuted} />
-          </Pressable>
-        </View>
-      ) : null}
-      {googleAccountSheet}
-      {automation ? (
-        <AutomationBar
-          automation={automation}
-          onOpen={openAutomation}
-          onDelete={deleteAutomation}
-        />
-      ) : null}
-      {gmailConnection?.enabled ? (
-        <View style={styles.workspaceFileBar}>
-          <Pressable
-            style={styles.slideDeckLink}
-            onPress={() => onConnectGoogleService('gmail')}
-            accessibilityRole="button"
-            accessibilityLabel="Change Gmail account"
-          >
-            <Icon name="mail" size={16} color={theme.colors.action} />
-            <Text style={styles.slideDeckName} numberOfLines={1}>
-              Gmail{gmailConnection.source === 'project' ? ' · Project access' : ''}
-              {gmailConnection.accountEmail ? ` · ${gmailConnection.accountEmail}` : ''}
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={disableGmail}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={'Disable Gmail for this chat'}
-          >
-            <Icon name="x" size={16} color={theme.colors.textMuted} />
-          </Pressable>
-        </View>
-      ) : null}
-      {calendarConnection?.enabled ? (
-        <View style={styles.workspaceFileBar}>
-          <Pressable
-            style={styles.slideDeckLink}
-            onPress={() => onConnectGoogleService('calendar')}
-            accessibilityRole="button"
-            accessibilityLabel="Change Google Calendar account"
-          >
-            <Icon name="calendar" size={16} color={theme.colors.action} />
-            <Text style={styles.slideDeckName} numberOfLines={1}>
-              Google Calendar{calendarConnection.source === 'project' ? ' · Project access' : ''}
-              {calendarConnection.accountEmail ? ` · ${calendarConnection.accountEmail}` : ''}
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={disableCalendar}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={'Disable Google Calendar for this chat'}
-          >
-            <Icon name="x" size={16} color={theme.colors.textMuted} />
-          </Pressable>
-        </View>
-      ) : null}
-      {contactsConnection?.enabled ? (
-        <View style={styles.workspaceFileBar}>
-          <Pressable
-            style={styles.slideDeckLink}
-            onPress={() => onConnectGoogleService('contacts')}
-            accessibilityRole="button"
-            accessibilityLabel="Change Google Contacts account"
-          >
-            <Icon name="users" size={16} color={theme.colors.action} />
-            <Text style={styles.slideDeckName} numberOfLines={1}>
-              Google Contacts{contactsConnection.source === 'project' ? ' · Project access' : ''}
-              {contactsConnection.accountEmail ? ` · ${contactsConnection.accountEmail}` : ''}
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={disableContacts}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={'Disable Google Contacts for this chat'}
-          >
-            <Icon name="x" size={16} color={theme.colors.textMuted} />
-          </Pressable>
-        </View>
-      ) : null}
+      <SessionConnectionBars
+        administrator={instanceAdministrator}
+        workspaceFile={workspaceFile}
+        onStopEditing={clearWorkspaceFile}
+        between={
+          <>
+            {googleAccountSheet}
+            {automation ? (
+              <AutomationBar
+                automation={automation}
+                onOpen={openAutomation}
+                onDelete={deleteAutomation}
+              />
+            ) : null}
+          </>
+        }
+        connections={{
+          gmail: gmailConnection,
+          calendar: calendarConnection,
+          contacts: contactsConnection,
+        }}
+        onChangeAccount={onConnectGoogleService}
+        onDisable={disableGoogleService}
+      />
       {/* Below the connection bars (Docs, Gmail, Calendar, Contacts): those
           describe the session itself, while a server comes and goes. */}
       {session.devServers
@@ -4202,13 +4105,18 @@ export const SessionChat = memo(function SessionChat({
             'No project'
           }
           canMove={
+            instanceAdministrator &&
             !busy &&
             settingsProjects.some((project) => project.id === projectId && project.kind === 'local')
           }
+          canRename={access.run}
+          canDelete={access.remove}
           moveDisabledReason={
-            busy
-              ? 'Finish the current turn before changing projects.'
-              : 'Moving is available for normal sessions in local projects.'
+            !instanceAdministrator
+              ? 'Administrators move sessions between projects.'
+              : busy
+                ? 'Finish the current turn before changing projects.'
+                : 'Moving is available for normal sessions in local projects.'
           }
           projects={settingsProjects
             .filter((project) => project.kind === 'local')
@@ -4249,6 +4157,8 @@ export const SessionChat = memo(function SessionChat({
           sessionId={sessionId}
           projectId={projectId ?? null}
           baseUrl={baseUrl}
+          canWrite={access.run}
+          drive={instanceAdministrator}
           initialFilePath={filesInitialPath}
           initialRoot={filesInitialRoot}
           onClose={() => setFilesOpen(false)}
@@ -4573,6 +4483,7 @@ export const SessionChat = memo(function SessionChat({
             }}
             deciding={decidingLinkedMessage === item.id}
             dead={false}
+            canAnswer={!readOnly}
             approvedForDelivery={item.approved}
             onDecide={decideLinkedMessage}
           />
@@ -4688,6 +4599,7 @@ export const SessionChat = memo(function SessionChat({
         activityAnimating={activityAnimating}
         onStop={onStop}
         dead={dead}
+        readOnly={readOnly}
         sendRefusal={sendRefusal}
         onRefusalReturn={refreshMetadata}
         voiceState={voice.state}
@@ -4733,9 +4645,10 @@ export const SessionChat = memo(function SessionChat({
           attachingRecent ? 0 : Math.max(0, MAX_ATTACHMENTS_PER_TURN - attachments.length)
         }
         google={{
-          connected: googleConnected,
-          loading: googleCatalogLoading,
-          error: googleCatalogError,
+          // Connectors act on an administrator's Google account.
+          connected: instanceAdministrator && googleConnected,
+          loading: instanceAdministrator && googleCatalogLoading,
+          error: instanceAdministrator ? googleCatalogError : null,
           access: {
             gmail: gmailConnection,
             calendar: calendarConnection,
@@ -6286,11 +6199,14 @@ function PermissionPrompt({
   deciding,
   dead,
   approvedForDelivery = false,
+  canAnswer = true,
   onDecide,
   onDismiss,
 }: {
   sessionId: string;
   pending: PendingPermission;
+  /** Answering runs or refuses the agent's step, so it needs Execute. */
+  canAnswer?: boolean;
   /** Secret requests only: hides the waiting card from above the composer. */
   onDismiss?: (() => void) | undefined;
   /** A decision POST for THIS prompt is in flight — disable the buttons + spin. */
@@ -6678,89 +6594,97 @@ function PermissionPrompt({
           <PermissionRequestPreview tool={pending.tool} input={pending.input} />
         )}
       </PinnedScroll>
-      <View style={styles.permissionButtons}>
-        <Pressable
-          onPress={() =>
-            active &&
-            onDecide(
-              pending.toolUseId,
+      {canAnswer ? null : (
+        <Text style={styles.permissionHttpMeta}>
+          Someone who can run sessions in this project answers this.
+        </Text>
+      )}
+      {canAnswer ? (
+        <View style={styles.permissionButtons}>
+          <Pressable
+            onPress={() =>
+              active &&
+              onDecide(
+                pending.toolUseId,
+                packageInstall !== null
+                  ? packageInstallDecision(packageInstall.supported, 'secondary')
+                  : { behavior: 'deny' },
+              )
+            }
+            disabled={!active}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !active, busy: deciding }}
+            accessibilityLabel={
+              packageInstall?.denyLabel ??
+              `${approvedForDelivery ? 'Cancel' : 'Deny'} ${view.title}`
+            }
+            style={({ pressed }) => [
+              styles.permissionButton,
+              packageInstall?.supported ? styles.permissionNeutral : styles.permissionDeny,
+              active ? null : styles.permissionButtonDisabled,
+              pressed && active ? styles.permissionButtonPressed : null,
+            ]}
+          >
+            {deciding ? (
+              <ActivityIndicator
+                color={packageInstall?.supported ? theme.colors.text : theme.colors.attention}
+              />
+            ) : (
+              <Text
+                style={[
+                  styles.permissionButtonLabel,
+                  { color: packageInstall?.supported ? theme.colors.text : theme.colors.attention },
+                ]}
+              >
+                {packageInstall?.denyLabel ?? (approvedForDelivery ? 'Cancel' : 'Deny')}
+              </Text>
+            )}
+          </Pressable>
+          <Pressable
+            onTouchStart={(event) => allowTouch(event.nativeEvent.timestamp)}
+            onPressIn={() => markSessionSwitch(allowTiming.current, 'allow-js-press-in')}
+            onTouchCancel={() => {
+              markSessionSwitch(allowTiming.current, 'allow-touch-cancel');
+              if (allowTiming.current) allowTiming.current.status = 'cancelled';
+            }}
+            onPress={() => allow()}
+            disabled={!active}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !active, busy: deciding }}
+            accessibilityLabel={
               packageInstall !== null
-                ? packageInstallDecision(packageInstall.supported, 'secondary')
-                : { behavior: 'deny' },
-            )
-          }
-          disabled={!active}
-          accessibilityRole="button"
-          accessibilityState={{ disabled: !active, busy: deciding }}
-          accessibilityLabel={
-            packageInstall?.denyLabel ?? `${approvedForDelivery ? 'Cancel' : 'Deny'} ${view.title}`
-          }
-          style={({ pressed }) => [
-            styles.permissionButton,
-            packageInstall?.supported ? styles.permissionNeutral : styles.permissionDeny,
-            active ? null : styles.permissionButtonDisabled,
-            pressed && active ? styles.permissionButtonPressed : null,
-          ]}
-        >
-          {deciding ? (
-            <ActivityIndicator
-              color={packageInstall?.supported ? theme.colors.text : theme.colors.attention}
-            />
-          ) : (
-            <Text
-              style={[
-                styles.permissionButtonLabel,
-                { color: packageInstall?.supported ? theme.colors.text : theme.colors.attention },
-              ]}
-            >
-              {packageInstall?.denyLabel ?? (approvedForDelivery ? 'Cancel' : 'Deny')}
-            </Text>
-          )}
-        </Pressable>
-        <Pressable
-          onTouchStart={(event) => allowTouch(event.nativeEvent.timestamp)}
-          onPressIn={() => markSessionSwitch(allowTiming.current, 'allow-js-press-in')}
-          onTouchCancel={() => {
-            markSessionSwitch(allowTiming.current, 'allow-touch-cancel');
-            if (allowTiming.current) allowTiming.current.status = 'cancelled';
-          }}
-          onPress={() => allow()}
-          disabled={!active}
-          accessibilityRole="button"
-          accessibilityState={{ disabled: !active, busy: deciding }}
-          accessibilityLabel={
-            packageInstall !== null
-              ? packageInstall.allowLabel
-              : isKnowledge
-                ? knowledgeSummary?.replacesExisting
-                  ? 'Save changes to Global Knowledge'
-                  : 'Publish to Global Knowledge'
-                : `${approvedForDelivery ? 'Retry delivery of' : 'Allow'} ${view.title}`
-          }
-          style={({ pressed }) => [
-            styles.permissionButton,
-            styles.permissionAllow,
-            active ? null : styles.permissionButtonDisabled,
-            pressed && active ? styles.permissionButtonPressed : null,
-          ]}
-        >
-          {deciding ? (
-            <ActivityIndicator color={theme.colors.onAction} />
-          ) : (
-            <Text style={[styles.permissionButtonLabel, styles.permissionAllowLabel]}>
-              {packageInstall !== null
                 ? packageInstall.allowLabel
                 : isKnowledge
                   ? knowledgeSummary?.replacesExisting
-                    ? 'Save changes'
-                    : 'Publish to Global'
-                  : approvedForDelivery
-                    ? 'Retry delivery'
-                    : 'Allow'}
-            </Text>
-          )}
-        </Pressable>
-      </View>
+                    ? 'Save changes to Global Knowledge'
+                    : 'Publish to Global Knowledge'
+                  : `${approvedForDelivery ? 'Retry delivery of' : 'Allow'} ${view.title}`
+            }
+            style={({ pressed }) => [
+              styles.permissionButton,
+              styles.permissionAllow,
+              active ? null : styles.permissionButtonDisabled,
+              pressed && active ? styles.permissionButtonPressed : null,
+            ]}
+          >
+            {deciding ? (
+              <ActivityIndicator color={theme.colors.onAction} />
+            ) : (
+              <Text style={[styles.permissionButtonLabel, styles.permissionAllowLabel]}>
+                {packageInstall !== null
+                  ? packageInstall.allowLabel
+                  : isKnowledge
+                    ? knowledgeSummary?.replacesExisting
+                      ? 'Save changes'
+                      : 'Publish to Global'
+                    : approvedForDelivery
+                      ? 'Retry delivery'
+                      : 'Allow'}
+              </Text>
+            )}
+          </Pressable>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -6834,6 +6758,7 @@ function InputBar({
   hasPlan,
   planning,
   dead,
+  readOnly,
   sendRefusal,
   onRefusalReturn,
   voicePreparation,
@@ -6854,6 +6779,8 @@ function InputBar({
   planning: boolean;
   /** Session can't be resumed (worktree gone) — lock the input, no send/mic. */
   dead: boolean;
+  /** The person may only read this project: lock the input and say why. */
+  readOnly: boolean;
   /** Why the server would refuse this person's message: lock the input and say so. */
   sendRefusal?: string | undefined;
   onRefusalReturn: () => void;
@@ -6885,28 +6812,30 @@ function InputBar({
       ]}
       onLayout={(e) => onHeightChange(e.nativeEvent.layout.height)}
     >
-      {sendRefusal && !dead ? (
+      {sendRefusal && !dead && !readOnly ? (
         <AiAccountRequired reason={sendRefusal} onReturn={onRefusalReturn} />
       ) : null}
       <Composer
         {...composer}
         keyboardHeight={keyboardHeight}
         voiceState={voiceState}
-        disabled={dead || sendRefusal !== undefined}
+        disabled={dead || readOnly || sendRefusal !== undefined}
         placeholder={
           dead
             ? 'This session can’t be resumed'
-            : sendRefusal !== undefined
-              ? 'Connect your AI account to send'
-              : voicePreparation
-                ? 'Preparing microphone…'
-                : voiceState === 'recording'
-                  ? 'Listening…'
-                  : hasPlan
-                    ? 'Reply to change the plan…'
-                    : planning
-                      ? 'Answer, or add what matters to you…'
-                      : 'Message this agent…'
+            : readOnly
+              ? 'You have read access to this project'
+              : sendRefusal !== undefined
+                ? 'Connect your AI account to send'
+                : voicePreparation
+                  ? 'Preparing microphone…'
+                  : voiceState === 'recording'
+                    ? 'Listening…'
+                    : hasPlan
+                      ? 'Reply to change the plan…'
+                      : planning
+                        ? 'Answer, or add what matters to you…'
+                        : 'Message this agent…'
         }
         knowledge={
           knowledgeEnabled
@@ -7585,31 +7514,6 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.surface,
     borderTopWidth: 1,
     borderTopColor: theme.colors.border,
-  },
-  workspaceFileBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: theme.spacing.sm,
-    minHeight: 40,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: theme.colors.border,
-    backgroundColor: theme.colors.surface,
-  },
-  slideDeckLink: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-  },
-  slideDeckName: {
-    flex: 1,
-    color: theme.colors.text,
-    fontSize: theme.typography.bodySmall.fontSize,
-    fontFamily: theme.fonts.semibold,
   },
   // Quick-Action chips (issue #97).
   choicesRow: {

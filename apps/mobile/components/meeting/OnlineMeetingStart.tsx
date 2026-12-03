@@ -4,6 +4,7 @@ import { View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
 import { createVerityClient } from '../../lib/client';
+import { useIsAdministrator } from '../../lib/useIsAdministrator';
 import { Button, Card, CardHead, Group, Row, SectionHeader, Text, TextField } from '../ui';
 import { Disclosure } from '../ui/Disclosure';
 import { StatusTag } from '../ui/Status';
@@ -95,6 +96,23 @@ export function useUpcomingMeetings(enabled: boolean) {
     };
   }, [enabled]);
   return { upcoming, loadFailed };
+}
+
+/** One empty list, so a member's choice of meeting is not reset on every render. */
+const NO_UPCOMING_MEETINGS: UpcomingMeeting[] = [];
+
+/**
+ * The meetings a start screen offers. Both sources can take a calendar title;
+ * online calls can also use its join link. Watched calendars belong to the
+ * administrator's Google account (ADR 0023 §1): a member gets an empty list,
+ * which opens the link field on its own, and `allowed` hides the calendar.
+ */
+export function useMeetingCalendar() {
+  const allowed = useIsAdministrator() !== false;
+  const calendar = useUpcomingMeetings(allowed);
+  return allowed
+    ? { ...calendar, allowed }
+    : { upcoming: NO_UPCOMING_MEETINGS, loadFailed: false, allowed };
 }
 
 /**
@@ -191,6 +209,7 @@ export function CalendarMeetingPicker({
   onMeetingUrlChange,
   meetingUrlError,
   now,
+  calendar = true,
 }: {
   upcoming: UpcomingMeeting[] | null;
   loadFailed?: boolean;
@@ -205,6 +224,8 @@ export function CalendarMeetingPicker({
   /** Set once a start was refused because Verity cannot join the typed link. */
   meetingUrlError?: { title: string; message: string } | undefined;
   now: number;
+  /** Watched calendars are the administrator's; a member only types the link. */
+  calendar?: boolean;
 }) {
   const when = (meeting: UpcomingMeeting) => {
     if (meeting.startsAt <= now) {
@@ -215,8 +236,8 @@ export function CalendarMeetingPicker({
   };
   return (
     <View style={styles.section}>
-      <SectionHeader title="From your calendar" />
-      {upcoming && upcoming.length > 0 ? (
+      {calendar ? <SectionHeader title="From your calendar" /> : null}
+      {!calendar ? null : upcoming && upcoming.length > 0 ? (
         <Group>
           {upcoming.map((meeting) => (
             <Row
@@ -259,7 +280,7 @@ export function CalendarMeetingPicker({
           />
         </Card>
       )}
-      {onChooseCalendars && (!upcoming || upcoming.length === 0 || loadFailed) ? (
+      {calendar && onChooseCalendars && (!upcoming || upcoming.length === 0 || loadFailed) ? (
         <Button label="Choose meeting calendars" variant="text" onPress={onChooseCalendars} />
       ) : null}
       {!inPerson ? (

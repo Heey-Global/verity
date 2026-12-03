@@ -131,7 +131,7 @@ import {
   UnassignedMeetingCard,
   useCalendarMeetingChoice,
   useUnassignedMeetings,
-  useUpcomingMeetings,
+  useMeetingCalendar,
 } from '../../components/meeting/OnlineMeetingStart';
 import { tint } from '../../components/ui/tint';
 
@@ -213,8 +213,7 @@ export default function MeetingScreen() {
   // Set when a start was refused for the typed link; editing the link clears it.
   const [meetingUrlRefused, setMeetingUrlRefused] = useState(false);
   const [now, setNow] = useState(Date.now());
-  // Both sources can take a calendar title; online calls can also use its join link.
-  const { upcoming, loadFailed: calendarLoadFailed } = useUpcomingMeetings(true);
+  const { upcoming, loadFailed, allowed: calendar } = useMeetingCalendar();
   const {
     selectedEventKey,
     setSelectedEventKey,
@@ -2197,7 +2196,7 @@ export default function MeetingScreen() {
           </View>
           <CalendarMeetingPicker
             upcoming={upcoming}
-            loadFailed={calendarLoadFailed}
+            loadFailed={loadFailed}
             inPerson={meetingSource === 'presence'}
             onChooseCalendars={() => router.push('/settings/meeting-calendars')}
             selectedKey={meetingSource === 'presence' || selectedEvent ? selectedEventKey : null}
@@ -2219,6 +2218,7 @@ export default function MeetingScreen() {
             }}
             meetingUrlError={meetingUrlRefused ? UNSUPPORTED_LINK_ERROR : undefined}
             now={now}
+            calendar={calendar}
           />
           {meetingSource === 'online' ? (
             <View style={styles.setupSection}>

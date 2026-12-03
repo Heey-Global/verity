@@ -63,8 +63,8 @@ interface PendingEntry extends PendingMessage {
   sinceSeq: number;
 }
 
-/** The render state the chat screen consumes. */
-export interface SessionModelState {
+/** The render state the chat screen consumes, with what the person may do (`viewer`). */
+export interface SessionModelState extends Pick<SessionDetail, 'viewer'> {
   googleStatus?: SessionDetail['googleStatus'];
   /** Names by user id in a session several people write in; absent otherwise. */
   people?: SessionDetail['people'];
@@ -321,7 +321,7 @@ export class SessionModel {
   private _model: string | undefined;
   private _modelSwitched = false;
   private _googleStatus: SessionDetail['googleStatus'];
-  private _shared: Pick<SessionDetail, 'people' | 'viewerUserId' | 'sendRefusal'> = {};
+  private _shared: Pick<SessionDetail, 'people' | 'viewerUserId' | 'sendRefusal' | 'viewer'> = {};
   private _detailLoaded = false;
   private detailRead: AbortController | undefined;
   private _projectId: string | null | undefined;
@@ -1177,8 +1177,8 @@ export class SessionModel {
       });
       if (controller.signal.aborted) return;
       this._googleStatus = detail.googleStatus;
-      const { people, viewerUserId, sendRefusal } = detail;
-      this._shared = { people, viewerUserId, sendRefusal };
+      const { people, viewerUserId, sendRefusal, viewer } = detail;
+      this._shared = { people, viewerUserId, sendRefusal, viewer };
       this._detailLoaded = true;
       reconcileSessionPermissions(this.stream, detail, seqAtRequest);
       this._name = detail.name;
