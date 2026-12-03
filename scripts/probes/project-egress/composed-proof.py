@@ -70,7 +70,13 @@ def verify(directory):
     assert '/opt/verity-egress/project-egress-deadline.py\0--serve' in helper['helper']['command']
     live, expired, attempted = (helper[k] for k in ('live', 'expired', 'attempted'))
     deadline = int(live['deadline_ns'])
-    assert live['accepted'] > 0 and deadline > int(live['clocks']['bootBeforeNs'])
+    # The post-kill snapshot includes container inspection and may finish after
+    # expiry. Prove the lease was active using the snapshot taken before SIGKILL.
+    before_kill = helper['beforeKill']
+    assert before_kill['accepted'] > 0
+    assert int(before_kill['deadline_ns']) > int(before_kill['clocks']['bootBeforeNs'])
+    assert live['accepted'] >= before_kill['accepted']
+    assert deadline == int(before_kill['deadline_ns'])
     assert int(expired['clocks']['bootBeforeNs']) >= deadline
     assert int(attempted['clocks']['bootBeforeNs']) > int(expired['clocks']['bootBeforeNs'])
     assert int(attempted['clocks']['bootBeforeNs']) - int(helper['beforeKill']['clocks']['bootBeforeNs']) <= 2_000_000_000
