@@ -106,13 +106,16 @@ const NO_UPCOMING_MEETINGS: UpcomingMeeting[] = [];
  * online calls can also use its join link. Watched calendars belong to the
  * administrator's Google account (ADR 0023 §1): a member gets an empty list,
  * which opens the link field on its own, and `allowed` hides the calendar.
+ * Until the profile answered, the list is still loading (`null`): an empty one
+ * would read as final and skip preselecting the administrator's meeting.
  */
 export function useMeetingCalendar() {
-  const allowed = useIsAdministrator() !== false;
-  const calendar = useUpcomingMeetings(allowed);
-  return allowed
-    ? { ...calendar, allowed }
-    : { upcoming: NO_UPCOMING_MEETINGS, loadFailed: false, allowed };
+  const administrator = useIsAdministrator();
+  // Asked only once the profile says administrator: a member sends no refused request.
+  const calendar = useUpcomingMeetings(administrator === true);
+  if (administrator === true) return { ...calendar, allowed: true };
+  if (administrator === undefined) return { upcoming: null, loadFailed: false, allowed: true };
+  return { upcoming: NO_UPCOMING_MEETINGS, loadFailed: false, allowed: false };
 }
 
 /**

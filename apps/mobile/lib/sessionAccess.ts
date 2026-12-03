@@ -9,7 +9,8 @@ export interface SessionAccess {
   /** Execute: sending, answering the agent's requests, changing files,
    *  starting a preview and renaming the session. */
   run: boolean;
-  /** Manage: deleting the session, which removes it for everyone. */
+  /** Manage: deleting the session, which removes it for everyone. Not
+   *  `viewer.canDelete`: that answers for deleting the project. */
   remove: boolean;
   /** Instance administration: Google accounts and their connectors, Google
    *  Drive, meeting calendars and moving a session between projects. */

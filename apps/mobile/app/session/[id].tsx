@@ -668,7 +668,6 @@ export const SessionChat = memo(function SessionChat({
   // What this person may do here; the server checks every action again.
   const access = sessionAccess(viewer, administrator);
   const readOnly = !access.run;
-  const instanceAdministrator = access.administrator;
   // A server update or outage is the header's connection bar's to show; the
   // stream reconnects by itself, history and metadata reload once it is back.
   const hidesHistoryError = useHidesConnectionError(historyError);
@@ -3937,7 +3936,7 @@ export const SessionChat = memo(function SessionChat({
     >
       {embedded ? headerBar : <Stack.Screen options={{ header: () => headerBar }} />}
       <SessionConnectionBars
-        administrator={instanceAdministrator}
+        administrator={access.administrator}
         workspaceFile={workspaceFile}
         onStopEditing={clearWorkspaceFile}
         between={
@@ -3947,7 +3946,7 @@ export const SessionChat = memo(function SessionChat({
               <AutomationBar
                 automation={automation}
                 onOpen={openAutomation}
-                onDelete={deleteAutomation}
+                onDelete={readOnly ? undefined : deleteAutomation}
               />
             ) : null}
           </>
@@ -4105,14 +4104,14 @@ export const SessionChat = memo(function SessionChat({
             'No project'
           }
           canMove={
-            instanceAdministrator &&
+            access.administrator &&
             !busy &&
             settingsProjects.some((project) => project.id === projectId && project.kind === 'local')
           }
           canRename={access.run}
           canDelete={access.remove}
           moveDisabledReason={
-            !instanceAdministrator
+            !access.administrator
               ? 'Administrators move sessions between projects.'
               : busy
                 ? 'Finish the current turn before changing projects.'
@@ -4158,7 +4157,7 @@ export const SessionChat = memo(function SessionChat({
           projectId={projectId ?? null}
           baseUrl={baseUrl}
           canWrite={access.run}
-          drive={instanceAdministrator}
+          drive={access.administrator}
           initialFilePath={filesInitialPath}
           initialRoot={filesInitialRoot}
           onClose={() => setFilesOpen(false)}
@@ -4229,6 +4228,7 @@ export const SessionChat = memo(function SessionChat({
           updating={automationUpdating}
           onToggle={toggleAutomation}
           onDelete={deleteAutomation}
+          readOnly={readOnly}
           onClose={() => setAutomationSheetOpen(false)}
         />
       ) : null}
@@ -4646,9 +4646,9 @@ export const SessionChat = memo(function SessionChat({
         }
         google={{
           // Connectors act on an administrator's Google account.
-          connected: instanceAdministrator && googleConnected,
-          loading: instanceAdministrator && googleCatalogLoading,
-          error: instanceAdministrator ? googleCatalogError : null,
+          connected: access.administrator && googleConnected,
+          loading: access.administrator && googleCatalogLoading,
+          error: access.administrator ? googleCatalogError : null,
           access: {
             gmail: gmailConnection,
             calendar: calendarConnection,

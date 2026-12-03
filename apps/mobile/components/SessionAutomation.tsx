@@ -31,7 +31,8 @@ export function AutomationBar({
 }: {
   automation: SessionAutomation;
   onOpen: () => void;
-  onDelete: () => void;
+  /** Absent for someone who may not change the session's automation. */
+  onDelete?: (() => void) | undefined;
 }) {
   const { theme } = useUnistyles();
   const paused = automation.status === 'paused';
@@ -55,14 +56,16 @@ export function AutomationBar({
           </Text>
         </Text>
       </Pressable>
-      <Pressable
-        onPress={onDelete}
-        hitSlop={8}
-        accessibilityRole="button"
-        accessibilityLabel="Delete automation"
-      >
-        <Icon name="x" size={16} color={theme.colors.textMuted} />
-      </Pressable>
+      {onDelete ? (
+        <Pressable
+          onPress={onDelete}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="Delete automation"
+        >
+          <Icon name="x" size={16} color={theme.colors.textMuted} />
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -74,12 +77,15 @@ export function AutomationSheet({
   onToggle,
   onDelete,
   onClose,
+  readOnly = false,
 }: {
   automation: SessionAutomation;
   updating: boolean;
   onToggle: () => void;
   onDelete: () => void;
   onClose: () => void;
+  /** Pausing, resuming and deleting need Execute: a reader only sees the details. */
+  readOnly?: boolean;
 }) {
   const insets = useSafeAreaInsets();
   const { theme } = useUnistyles();
@@ -121,41 +127,45 @@ export function AutomationSheet({
           <Section label="Last run">
             <Text style={styles.sectionText}>{automationLastRunText(automation)}</Text>
           </Section>
-          <Text style={styles.sectionHint}>
-            To change it, describe the change in this chat and confirm the new version.
-          </Text>
+          {readOnly ? null : (
+            <Text style={styles.sectionHint}>
+              To change it, describe the change in this chat and confirm the new version.
+            </Text>
+          )}
         </ScrollView>
-        <View style={styles.sheetActions}>
-          <Pressable
-            onPress={onToggle}
-            disabled={updating}
-            accessibilityRole="button"
-            accessibilityLabel={paused ? 'Resume automation' : 'Pause automation'}
-            style={({ pressed }) => [
-              styles.secondaryButton,
-              pressed ? styles.pressed : null,
-              updating ? styles.disabled : null,
-            ]}
-          >
-            {updating ? <ActivityIndicator size="small" color={theme.colors.text} /> : null}
-            <Icon name={paused ? 'play' : 'pause'} size={15} color={theme.colors.text} />
-            <Text style={styles.secondaryButtonText}>{paused ? 'Resume' : 'Pause'}</Text>
-          </Pressable>
-          <Pressable
-            onPress={onDelete}
-            disabled={updating}
-            accessibilityRole="button"
-            accessibilityLabel="Delete automation"
-            style={({ pressed }) => [
-              styles.secondaryButton,
-              pressed ? styles.pressed : null,
-              updating ? styles.disabled : null,
-            ]}
-          >
-            <Icon name="trash-2" size={15} color={theme.colors.attention} />
-            <Text style={[styles.secondaryButtonText, styles.dangerText]}>Delete</Text>
-          </Pressable>
-        </View>
+        {readOnly ? null : (
+          <View style={styles.sheetActions}>
+            <Pressable
+              onPress={onToggle}
+              disabled={updating}
+              accessibilityRole="button"
+              accessibilityLabel={paused ? 'Resume automation' : 'Pause automation'}
+              style={({ pressed }) => [
+                styles.secondaryButton,
+                pressed ? styles.pressed : null,
+                updating ? styles.disabled : null,
+              ]}
+            >
+              {updating ? <ActivityIndicator size="small" color={theme.colors.text} /> : null}
+              <Icon name={paused ? 'play' : 'pause'} size={15} color={theme.colors.text} />
+              <Text style={styles.secondaryButtonText}>{paused ? 'Resume' : 'Pause'}</Text>
+            </Pressable>
+            <Pressable
+              onPress={onDelete}
+              disabled={updating}
+              accessibilityRole="button"
+              accessibilityLabel="Delete automation"
+              style={({ pressed }) => [
+                styles.secondaryButton,
+                pressed ? styles.pressed : null,
+                updating ? styles.disabled : null,
+              ]}
+            >
+              <Icon name="trash-2" size={15} color={theme.colors.attention} />
+              <Text style={[styles.secondaryButtonText, styles.dangerText]}>Delete</Text>
+            </Pressable>
+          </View>
+        )}
       </View>
     </Modal>
   );

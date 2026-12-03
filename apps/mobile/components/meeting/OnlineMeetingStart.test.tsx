@@ -152,6 +152,17 @@ describe('useMeetingCalendar', () => {
     expect(result.current.upcoming).toBe(first);
     expect(getUpcomingMeetings).not.toHaveBeenCalled();
   });
+
+  // An empty list would read as final: the link field would open and the
+  // administrator's meeting would never be preselected once the profile answered.
+  it('keeps the list loading, unasked, while the profile has not answered', () => {
+    const getUpcomingMeetings = jest.fn().mockResolvedValue([]);
+    jest.mocked(createVerityClient).mockReturnValue({ getUpcomingMeetings } as never);
+    jest.mocked(useIsAdministrator).mockReturnValueOnce(undefined);
+    const { result } = renderHook(() => useMeetingCalendar());
+    expect(result.current).toEqual({ upcoming: null, loadFailed: false, allowed: true });
+    expect(getUpcomingMeetings).not.toHaveBeenCalled();
+  });
 });
 
 describe('CalendarMeetingPicker', () => {
