@@ -87,6 +87,12 @@ it('names the reason the supervisor would skip a failed case', async () => {
     throw new Error('directory unavailable');
   });
   expect(found.get('pr:1')?.stage).toEqual({ phase: 'failed', blocker: { kind: 'fork' } });
+  // Nor does it promise a review time for a case only the sponsor check could hold.
+  await ctx.store.repairs.observe('a', 'pr:3', 'sha', failing());
+  found = await stages(async () => {
+    throw new Error('directory unavailable');
+  });
+  expect(found.get('pr:3')?.stage).toEqual({ phase: 'failed', blocker: null });
 
   found = await stages(async () => false);
   expect(found.get('pr:1')?.stage).toEqual({ phase: 'failed', blocker: { kind: 'unauthorized' } });

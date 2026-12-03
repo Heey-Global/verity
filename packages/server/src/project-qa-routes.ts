@@ -109,12 +109,16 @@ async function projectQAState(
   const incidents = await store.repairs.incidents(projectId);
   const braked = (await store.repairs.projectQA.brake()) !== null;
   // Asked once per page, and only when a failed case gets that far. A check that
-  // fails names no reason rather than failing the page.
+  // fails names no reason at all, neither a refusal nor a time QA cannot promise.
   let sponsor: Promise<boolean> | undefined;
+  let sponsorUnknown = false;
   const sponsorMayRun = () =>
     (sponsor ??=
       mandate && sponsorAllowed
-        ? sponsorAllowed(mandate.sponsor_user_id, projectId).catch(() => true)
+        ? sponsorAllowed(mandate.sponsor_user_id, projectId).catch(() => {
+            sponsorUnknown = true;
+            return true;
+          })
         : Promise.resolve(true));
   const issues: PublicQAIssue[] = [];
   for (const issue of await store.repairs.projectQA.issues(projectId)) {
@@ -147,6 +151,7 @@ async function projectQAState(
       stage: null,
     });
     if (issue.state !== 'open') continue;
+    // incidents() returns newest first; the case-stage route test runs on that order.
     const phase = casePhase(own);
     // The supervisor's own reasons, in its order (qa-repair-blocker.ts); a case
     // someone works on or whose checks run has none.
@@ -171,13 +176,14 @@ async function projectQAState(
   const checkedAt = mandate?.checked_at ? new Date(mandate.checked_at).toISOString() : null;
   // A failed case nothing else holds back waits for a free slot or QA's next review.
   // Slots are counted as claim() counts them: this project's claimed incidents plus
-  // its active QA assignments, which are work for sessions, not claimed incidents.
+  // its active QA assignments (list() without a source returns only those), which
+  // are work for sessions, not claimed incidents.
   // QA's review picks among free cases; earliest failure first is the page's estimate.
   const running =
     incidents.filter((i) => i.owner_session_id !== null).length +
     (await store.qaAssignments.list()).filter((a) => a.project_id === projectId).length;
   const free = issues
-    .filter((i) => i.stage?.phase === 'failed' && !i.stage.blocker)
+    .filter((i) => !sponsorUnknown && i.stage?.phase === 'failed' && !i.stage.blocker)
     .sort((a, b) => Date.parse(a.detectedAt) - Date.parse(b.detectedAt));
   free.forEach((issue, earlier) => {
     issue.stage!.blocker = waitingBlocker({
