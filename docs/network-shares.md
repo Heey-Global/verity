@@ -137,9 +137,12 @@ fails if the name is taken.
 no copy. A deleted file can only be recovered if the NAS keeps a recycle bin for
 the share. On a Synology NAS, enable it in **Control Panel › Shared Folder ›
 Edit › Enable Recycle Bin**; other NAS systems and Samba (`vfs objects =
-recycle`) offer the same. Verity moves a file aside before deleting it, so in the
-recycle bin it appears under a hidden name that keeps the original one:
-`.verity-<random>.<name>.old`. The stat tool only reads SMB metadata.
+recycle`) offer the same. A file deleted with the version from read is moved
+aside first, so in the recycle bin it appears under a hidden name that keeps
+the original one: `.verity-<random>.<name>.old`. Files deleted with a stat
+version or as part of a recursive deletion are removed in place through an SMB
+delete-on-close request; whether a recycle bin keeps them depends on the NAS.
+The stat tool only reads SMB metadata.
 For deletion using a stat version, Verity computes a content checksum when
 creating the approval and compares it again under an exclusive SMB file
 handle. File content is kept out of the agent response. This path supports
@@ -171,6 +174,10 @@ The final content check and deletion use one exclusive SMB file handle. If the
 file is already open through SMB and the handle cannot be acquired, Verity
 stops. This operation requires SMB port 445 and Samba's Python bindings
 (`python3-samba` on Debian, included in the Verity server image).
+Every file is read in full when the approval is prepared, again when the
+deletion starts and once more under the exclusive handle, so the practical
+size of a tree is bounded by NAS read throughput and the two-hour limit of a
+managed operation.
 It asks for one approval and shows the target, file and subfolder
 counts, and total size. The operation supports up to 500 entries, including the
 target folder. Verity checks the inventory again before removing its entries

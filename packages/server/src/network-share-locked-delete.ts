@@ -86,6 +86,8 @@ except Exception:
  * `authorize` then runs while the folder is pinned, so a path-based identity
  * check inside it refers to the folder that will be deleted.
  */
+export const LOCKED_DELETE_CONFLICT = 'The approved file contents changed.';
+
 export type LockedSmbDelete = (
   target: SmbTarget,
   path: string,
@@ -144,7 +146,7 @@ export const lockedSmbDelete: LockedSmbDelete = async (
       } else if (line === 'deleted' && verified) {
         committed = true;
       } else if (line === 'conflict') {
-        throw new Error('The approved file contents changed.');
+        throw new Error(LOCKED_DELETE_CONFLICT);
       } else if (line === 'unavailable') {
         throw new Error('Locked SMB deletion requires the Samba Python bindings.');
       } else {

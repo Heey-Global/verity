@@ -15,7 +15,7 @@ export interface NetworkShareApprovalSummary {
   recursiveDelete?: { files: number; folders: number; bytes: number };
 }
 
-const ACTIONS = new Set(['update', 'rename', 'move', 'delete']);
+const ACTIONS = new Set(['update', 'rename', 'move', 'delete', 'delete_tree']);
 
 const names = (value: unknown): value is string[] =>
   Array.isArray(value) &&
@@ -50,14 +50,12 @@ export function networkShareApprovalSummary(input: unknown): NetworkShareApprova
       return null;
     replacement = { bytes, preview: preview ?? null };
   }
+  // A recursive deletion has its own action, so app versions without this
+  // summary fall back to the raw request instead of an empty-folder text.
+  if ((action === 'delete_tree') !== (recursiveDelete !== undefined)) return null;
   let tree: NetworkShareApprovalSummary['recursiveDelete'];
   if (recursiveDelete !== undefined) {
-    if (
-      action !== 'delete' ||
-      kind !== 'folder' ||
-      typeof recursiveDelete !== 'object' ||
-      recursiveDelete === null
-    )
+    if (kind !== 'folder' || typeof recursiveDelete !== 'object' || recursiveDelete === null)
       return null;
     const { files, folders, bytes } = recursiveDelete as Record<string, unknown>;
     if (!isCount(files) || !isCount(folders) || !isCount(bytes)) return null;
@@ -65,7 +63,7 @@ export function networkShareApprovalSummary(input: unknown): NetworkShareApprova
   }
   return {
     ...(tree === undefined ? {} : { recursiveDelete: tree }),
-    action: action as NetworkShareApprovalSummary['action'],
+    action: (action === 'delete_tree' ? 'delete' : action) as NetworkShareApprovalSummary['action'],
     kind,
     share,
     location,

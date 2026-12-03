@@ -431,7 +431,10 @@ it('shows and executes the same approved recursive deletion, while protecting gr
   expect(await tool.standing(call)).toBe(false);
   const authorizationSnapshot = (await tool.snapshot(call))!;
   expect(await tool.presentation(call, authorizationSnapshot)).toMatchObject({
-    networkShare: { recursiveDelete: { files: 25, folders: 3, bytes: 8_400_000 } },
+    networkShare: {
+      action: 'delete_tree',
+      recursiveDelete: { files: 25, folders: 3, bytes: 8_400_000 },
+    },
   });
   const legacy = await tool.snapshot(input({ ...request, recursive: false }));
   await expect(

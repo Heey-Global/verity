@@ -28,12 +28,14 @@ export async function uploadFromWorktree(
       const initial = await file.stat({ bigint: true });
       const size = Number(initial.size);
       if (!initial.isFile() || initial.nlink !== 1n || !Number.isSafeInteger(size))
-        throw new Error('The upload source must be a regular workspace file without hard links.');
+        throw new ControlPlaneSessionToolError(
+          'The upload source must be a regular workspace file without hard links.',
+        );
       const verify = async () => {
         slot.verify();
         const current = await file.stat({ bigint: true });
         if (current.ctimeNs !== initial.ctimeNs || current.nlink !== 1n)
-          throw new Error('The workspace file changed during upload.');
+          throw new ControlPlaneSessionToolError('The workspace file changed during upload.');
       };
       await verify();
       void reapStaleStaging(slot.stagingParent).catch(() => undefined);

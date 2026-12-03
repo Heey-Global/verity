@@ -29,6 +29,19 @@ describe('network share approval cards', () => {
     ]);
   });
 
+  it('accepts a tree deletion only under its own action', () => {
+    const tree = { files: 2, folders: 1, bytes: 9 };
+    const base = { kind: 'folder', share: 'Studio NAS', location: ['Studio NAS', 'Old'] };
+    expect(
+      networkShareApprovalSummary(card({ ...base, action: 'delete_tree', recursiveDelete: tree })),
+    ).toMatchObject({ action: 'delete', recursiveDelete: tree });
+    // Older apps would read a plain delete as "only if empty"; the server never sends it.
+    expect(
+      networkShareApprovalSummary(card({ ...base, action: 'delete', recursiveDelete: tree })),
+    ).toBeNull();
+    expect(networkShareApprovalSummary(card({ ...base, action: 'delete_tree' }))).toBeNull();
+  });
+
   it('shows where a move puts the item and the new name of a rename', () => {
     const move = permissionSummary(
       'verity_network_shares',

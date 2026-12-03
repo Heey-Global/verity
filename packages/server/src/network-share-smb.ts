@@ -12,7 +12,11 @@ import { join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 
 import { reserveNetworkShareStaging } from './network-share-staging-space.js';
-import { lockedSmbDelete, type LockedSmbDelete } from './network-share-locked-delete.js';
+import {
+  LOCKED_DELETE_CONFLICT,
+  lockedSmbDelete,
+  type LockedSmbDelete,
+} from './network-share-locked-delete.js';
 
 export const NETWORK_SHARE_MAX_FILE_BYTES = 10_000_000;
 export const DEFAULT_TIMEOUT_MS = 30_000;
@@ -556,6 +560,16 @@ function requireNoLinkTraversal(target: SmbTarget, configured?: string): void {
     );
 }
 
+/**
+ * smbclient has no escape for a quoted local path; every caller passes a
+ * server-made staging path or a descriptor path, so refuse anything else.
+ */
+function quotedLocal(path: string): string {
+  if (!path.startsWith('/') || /["\\\0\r\n]/u.test(path))
+    throw new NetworkShareError('failed', undefined, 'Unsupported local staging path.');
+  return `"${path}"`;
+}
+
 async function remoteDigest(
   run: Run,
   target: SmbTarget,
@@ -793,7 +807,7 @@ export class SmbClient {
           (
             await run(
               target,
-              [`put "${local}" ${remote(temporary)}`],
+              [`put ${quotedLocal(local)} ${remote(temporary)}`],
               undefined,
               undefined,
               signal,
@@ -837,7 +851,7 @@ export class SmbClient {
       // command, so a partial `put` must not reach the rename in one batch.
       const discard = () => run(target, [`del ${remote(temporary)}`]).catch(() => undefined);
       try {
-        const [upload] = await run(target, [`put "${local}" ${remote(temporary)}`]);
+        const [upload] = await run(target, [`put ${quotedLocal(local)} ${remote(temporary)}`]);
         const uploadError = statusOf(upload);
         if (uploadError) throw uploadError;
         const [publish] = await run(target, [`rename ${remote(temporary)} ${remote(path)}`]);
@@ -886,7 +900,7 @@ export class SmbClient {
       // Upload first and check it: a write that cannot land must not move the
       // original aside (smbclient carries on after a failed command).
       try {
-        const [upload] = await run(target, [`put "${local}" ${remote(temporary)}`]);
+        const [upload] = await run(target, [`put ${quotedLocal(local)} ${remote(temporary)}`]);
         const uploadError = statusOf(upload);
         if (uploadError) throw uploadError;
       } catch (error) {
@@ -1094,8 +1108,13 @@ export class SmbClient {
         signal,
       );
     } catch (error) {
-      if (error instanceof Error) throw new NetworkShareError('failed', undefined, error.message);
-      throw error;
+      if (signal?.aborted || !(error instanceof Error) || error instanceof NetworkShareError)
+        throw error;
+      throw new NetworkShareError(
+        error.message === LOCKED_DELETE_CONFLICT ? 'conflict' : 'failed',
+        undefined,
+        error.message,
+      );
     }
   }
 

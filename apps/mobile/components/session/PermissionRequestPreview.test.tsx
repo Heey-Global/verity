@@ -61,7 +61,7 @@ it('shows the approved scope and permanent deletion warning for a folder tree', 
       tool="verity_network_shares"
       input={{
         networkShare: {
-          action: 'delete',
+          action: 'delete_tree',
           kind: 'folder',
           share: 'Studio NAS',
           location: ['Studio NAS', 'Archive', 'Old exports'],

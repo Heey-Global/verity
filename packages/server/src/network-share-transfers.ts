@@ -15,6 +15,10 @@ type Transfer = {
 };
 
 const RETENTION_MS = 60 * 60 * 1000;
+/** A hung NAS must not hold staging space and a job slot indefinitely. */
+const DEADLINE_MS = 2 * 60 * 60 * 1000;
+const ACTIVE_PER_OWNER = 2;
+const ACTIVE_TOTAL = 16;
 
 export function createNetworkShareTransfers() {
   const transfers = new Map<string, Transfer>();
@@ -36,16 +40,20 @@ export function createNetworkShareTransfers() {
           'This session transport cannot start a background NAS transfer.',
         );
       let active = 0;
+      let mine = 0;
       for (const [id, transfer] of transfers) {
         if (transfer.finishedAt !== undefined && Date.now() - transfer.finishedAt > RETENTION_MS) {
           transfers.delete(id);
           continue;
         }
-        if (transfer.status === 'running') active++;
+        if (transfer.status === 'running') {
+          active++;
+          if (transfer.owner === owner) mine++;
+        }
         if (invocationId && transfer.owner === owner && transfer.invocationId === invocationId)
           return describe(transfer);
       }
-      if (active >= 2 || transfers.size >= 1000)
+      if (mine >= ACTIVE_PER_OWNER || active >= ACTIVE_TOTAL || transfers.size >= 1000)
         throw new ControlPlaneSessionToolError(
           'The server is busy with NAS transfers. Try again shortly.',
         );
@@ -58,24 +66,37 @@ export function createNetworkShareTransfers() {
         settled: Promise.resolve(),
       };
       transfers.set(job.id, job);
+      let timedOut = false;
+      const deadline = setTimeout(() => {
+        timedOut = true;
+        job.abort.abort(new Error('NAS operation deadline reached'));
+      }, DEADLINE_MS);
+      deadline.unref();
       // The control plane owns the promise and revalidates the original turn
       // and transport until cleanup finishes.
-      job.settled = continueTransport(job.abort.signal, () => work(job.abort.signal)).then(
-        (result) => {
-          job.status = 'complete';
-          job.result = result;
-          job.finishedAt = Date.now();
-        },
-        (error: unknown) => {
-          job.status = job.abort.signal.aborted ? 'cancelled' : 'failed';
-          if (job.status === 'failed')
-            job.error =
-              error instanceof ControlPlaneSessionToolError
+      job.settled = continueTransport(job.abort.signal, () => work(job.abort.signal))
+        .then(
+          (result) => {
+            job.status = 'complete';
+            job.result = result;
+            job.finishedAt = Date.now();
+          },
+          (error: unknown) => {
+            job.status = job.abort.signal.aborted && !timedOut ? 'cancelled' : 'failed';
+            // Keep the operation's own account even after cancellation: a
+            // stopped deletion reports how much was already removed.
+            const message = timedOut
+              ? 'The NAS operation exceeded its two-hour limit and was stopped. Check the destination before retrying.'
+              : error instanceof ControlPlaneSessionToolError
                 ? error.message
-                : 'NAS transfer stopped. Check source, destination and session access before retrying.';
-          job.finishedAt = Date.now();
-        },
-      );
+                : job.status === 'failed'
+                  ? 'NAS transfer stopped. Check source, destination and session access before retrying.'
+                  : undefined;
+            if (message !== undefined) job.error = message;
+            job.finishedAt = Date.now();
+          },
+        )
+        .finally(() => clearTimeout(deadline));
       return describe(job);
     },
     /**

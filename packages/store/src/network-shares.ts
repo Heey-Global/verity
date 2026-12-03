@@ -64,12 +64,22 @@ export class NetworkShareGrantBusyError extends Error {
 type ShareEndpoint = Pick<NetworkShareConnectionRecord, 'host' | 'port' | 'share'>;
 
 async function lockGrantPaths(db: Kysely<Database>, endpoint: ShareEndpoint): Promise<void> {
-  const result = await sql<{ locked: boolean }>`
-    select pg_try_advisory_xact_lock(hashtext(
-      'network-share-grant-paths:' ||
-      lower(${endpoint.share}::text)
-    )) as locked`.execute(db);
-  if (!result.rows[0]?.locked) throw new NetworkShareGrantBusyError();
+  // Wait briefly for an unrelated grant change on a same-named share instead
+  // of failing at once; a long recursive deletion still ends in "busy".
+  await sql`set local lock_timeout = '30s'`.execute(db);
+  try {
+    await sql`
+      select pg_advisory_xact_lock(hashtext(
+        'network-share-grant-paths:' ||
+        lower(${endpoint.share}::text)
+      ))`.execute(db);
+  } catch (error) {
+    // lock_not_available, deadlock_detected
+    if (['55P03', '40P01'].includes((error as { code?: unknown }).code as string))
+      throw new NetworkShareGrantBusyError();
+    throw error;
+  }
+  await sql`set local lock_timeout = default`.execute(db);
 }
 
 export class NetworkShareTargetChangedError extends Error {

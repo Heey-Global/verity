@@ -115,7 +115,12 @@ const PREVIEW_CHARACTERS = 600;
 
 /** The approval card's account of a change, in the user's terms. */
 interface NetworkSharePresentation {
-  action: 'update' | 'rename' | 'move' | 'delete';
+  /**
+   * `delete_tree` is a recursive deletion. It is a separate action because
+   * app versions without it would otherwise describe it as an empty-folder
+   * delete; they reject unknown actions and show the raw request instead.
+   */
+  action: 'update' | 'rename' | 'move' | 'delete' | 'delete_tree';
   kind: 'file' | 'folder';
   /** The share's name in Verity. */
   share: string;
@@ -372,7 +377,7 @@ export function createNetworkShareTool(deps: {
       }
       return {
         networkShare: {
-          action: request.action,
+          action: tree === undefined ? request.action : 'delete_tree',
           kind: 'kind' in request ? request.kind : 'file',
           share: folder.connectionLabel,
           location: location(folder, sharePath),
@@ -455,7 +460,10 @@ export function createNetworkShareTool(deps: {
         // job, which revalidates it and stays bound to the turn and transport.
         const owner = await transferOwner(input);
         const job = transfers.start(owner, input.invocationId, (signal) =>
-          tool.invoke({ ...input, signal, managedDeletion: true }),
+          tool.invoke({ ...input, signal, managedDeletion: true }).catch((error: unknown) => {
+            // Keep the reason visible in the job status: re-approve, retry or refused.
+            throw toolError(error);
+          }),
         );
         if (job.status !== 'running') return job;
         return transfers.settle(owner, job.transferId, RECURSIVE_DELETE_WAIT_MS, input.signal);
