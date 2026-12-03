@@ -84,7 +84,7 @@ it('lets a project manager delete a session as well', async () => {
 
 // A session outside any project is an administrator's: the server refuses a
 // member every change to it, even one who manages this project.
-it('offers a member only their star on a session outside a project', async () => {
+it('offers a member no action on a session outside a project', async () => {
   render(
     <ProjectWork
       client={client}
@@ -98,7 +98,7 @@ it('offers a member only their star on a session outside a project', async () =>
   );
   await act(async () => undefined);
   expect(screen.getByText('loose')).toBeTruthy();
-  expect(screen.UNSAFE_queryAllByType(SwipeActionButton).map(({ props }) => props.label)).toEqual([
-    'Favorite',
-  ]);
+  expect(screen.UNSAFE_queryAllByType(SwipeActionButton).map(({ props }) => props.label)).toEqual(
+    [],
+  );
 });

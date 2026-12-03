@@ -493,7 +493,12 @@ export function ProjectWork({
   const rowActions = (session: SessionSummary) => {
     const access = accessOf(session);
     return {
-      onToggleFavorite: () => toggleFavorite(session),
+      // Starring needs only read access, which a session outside a project
+      // gives an administrator alone.
+      onToggleFavorite:
+        session.projectId != null || administrator !== false
+          ? () => toggleFavorite(session)
+          : undefined,
       onEdit: access.execute ? () => openSettings(session) : undefined,
       onDelete: access.manage ? () => confirmRemove(session) : undefined,
     };

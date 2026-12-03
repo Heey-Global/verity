@@ -31,7 +31,8 @@ export function sessionFavoriteClient(
     } catch (err) {
       // An older server has no such route: its router answers "Not Found" (a
       // missing session is named), or its gate refuses a member the unknown
-      // route as an administrator's. Its session PATCH stars instead.
+      // route as an administrator's. Its session PATCH stars instead: shared, as
+      // every star was there. A refusal on a newer server is refused again.
       const older =
         err instanceof VerityApiError &&
         ((err.status === 404 && err.message === 'Not Found') || err.status === 403);
