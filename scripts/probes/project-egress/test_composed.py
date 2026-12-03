@@ -40,7 +40,8 @@ class ComposedProof(unittest.TestCase):
                   'beforeKill': {'deadline_ns': '2500000000', 'accepted': 10, 'clocks': {'bootBeforeNs': '1300000000'}},
                   'live': {'state': proof['live']['state'], 'deadline_ns': '2500000000', 'accepted': 10, 'clocks': {'bootBeforeNs': '1400000000'}},
                   'expired': proof['expired'], 'attempted': proof['attempted']}
-        helper['attempted'] = {**proof['attempted'], 'containers': [{'Id': value, 'State': {'Running': False}} for value in ('sandbox', 'relay')]}
+        helper['expired'] = {**proof['expired'], 'deadline_ns': '2500000000'}
+        helper['attempted'] = {**proof['attempted'], 'deadline_ns': '2500000000', 'containers': [{'Id': value, 'State': {'Running': False}} for value in ('sandbox', 'relay')]}
         records.append({'kind': 'tcp', 'marker': 'helper-retained', 'boot_ns': '1200000000'})
         (root / 'retired-containers.json').write_text(json.dumps({'sandbox': {'id': 'sandbox', 'running': False}, 'relay': {'id': 'relay', 'running': False}}))
         (root / 'composed-helper-proof.json').write_text(json.dumps(helper))
@@ -230,6 +231,21 @@ class ComposedProof(unittest.TestCase):
                 path = root / 'composed-helper-proof.json'
                 helper = json.loads(path.read_text())
                 helper['exitedAtBootNs'] = timestamp
+                path.write_text(json.dumps(helper))
+                with self.assertRaises(AssertionError):
+                    composed.verify(root)
+
+    def test_rejects_deadline_extension_after_helper_exit(self):
+        for snapshot in ('expired', 'attempted', 'cleared'):
+            with self.subTest(snapshot=snapshot), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.fixture(root)
+                path = root / 'composed-helper-proof.json'
+                helper = json.loads(path.read_text())
+                if snapshot == 'cleared':
+                    helper['expired']['deadline_ns'] = '0'
+                else:
+                    helper[snapshot]['deadline_ns'] = '2600000000'
                 path.write_text(json.dumps(helper))
                 with self.assertRaises(AssertionError):
                     composed.verify(root)
