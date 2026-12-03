@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
-import type { ProcessFailureKind, QAMetricsRun, SessionProcessReport } from '@verity/store';
+import {
+  OPEN_TASK_STATUSES,
+  type ProcessFailureKind,
+  type QAMetricsRun,
+  type SessionProcessReport,
+  type TaskRecord,
+} from '@verity/store';
 import { FAILED_CONCLUSIONS, PULL_REQUEST_EVENTS } from './qa-metrics-source.js';
 import { distribution } from './qa-statistics.js';
 import { failureKind } from './session-process-report.js';
@@ -65,6 +71,44 @@ export function qaTimeLostTaskId(
     .update(`qa-time-lost\n${ownerUserId}\n${projectId}\n${key}\n${weekOf(now)}`)
     .digest('hex');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+/** Where a suggestion's task stands, as the card on the QA page shows it. */
+export interface QATimeLostTaskState {
+  /** The task "Start fix" continues: last week's while it still counts, else this week's. */
+  taskId: string;
+  /** A task exists for the suggestion; kept for apps that only know "Create task". */
+  taskCreated: boolean;
+  /** The session the task went to, and whether it finished there. */
+  fix: { sessionId: string; done: boolean } | null;
+}
+
+/**
+ * Which of a suggestion's two weekly tasks the card follows. The evidence spans
+ * seven days, so last week's task still covers it while open, and once done for
+ * seven more days: a fix finished yesterday has not reached the evidence yet,
+ * and offering to start it again would send a second session after the first.
+ */
+export function qaTimeLostTaskState(
+  current: { id: string; task: TaskRecord | undefined },
+  previous: TaskRecord | undefined,
+  now: number,
+): QATimeLostTaskState {
+  const stillCounts = (task: TaskRecord) =>
+    OPEN_TASK_STATUSES.includes(task.status) ||
+    (task.status === 'done' &&
+      task.completedAt !== null &&
+      task.completedAt.getTime() >= now - QA_TIME_LOST_WINDOW_MS);
+  const chosen = current.task ?? (previous && stillCounts(previous) ? previous : undefined);
+  return {
+    taskId: chosen?.id ?? current.id,
+    taskCreated: chosen !== undefined,
+    // A dropped task has no fix to follow; "Start fix" reopens it.
+    fix:
+      chosen?.sessionId && chosen.status !== 'dropped'
+        ? { sessionId: chosen.sessionId, done: chosen.status === 'done' }
+        : null,
+  };
 }
 
 const KIND_WORDS: Record<Exclude<ProcessFailureKind, 'other'>, [string, string, string]> = {

@@ -4,12 +4,14 @@ import {
   qaRowView,
   type QAMetricKey,
   type QAMode,
+  type QATimeLost,
   type VerityClient,
 } from '@verity/mobile';
 import { useState, type ReactNode } from 'react';
 import { ActivityIndicator, Alert, RefreshControl, ScrollView, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
+import { dispatchTasks } from '../../lib/taskDispatch';
 import { useProjectDetail } from '../../lib/useProjectDetail';
 import { useProjectQA } from '../../lib/useProjectQA';
 import { useQAMetrics } from '../../lib/useQAMetrics';
@@ -132,21 +134,43 @@ export function ProjectQAView({
           />
           <QATimeLostSection
             data={metrics.data}
-            onCreateTask={async (found) => {
-              await client.saveTask(found.taskId, {
-                projectId,
-                title: found.task.title,
-                detail: found.task.detail,
-              });
-              // Only the save can fail the button; the reload reports its own errors.
+            canStart={canChat}
+            onStartFix={async (found) => {
+              const sessionId = await startFix(client, projectId, found);
+              // The start succeeded; the reload reports its own errors.
               void metrics.reload();
+              return sessionId;
             }}
+            onOpenSession={onOpenSession}
           />
           <QAHistory issues={state.issues} onOpenIssue={onOpenIssue} />
         </ScrollView>
       )}
     </View>
   );
+}
+
+/**
+ * "Start fix" on a "Where time is lost" suggestion: its task, under the id the
+ * server fixed per rule and week, goes to a new session in the project, which
+ * starts working on it at once. Saving twice keeps one task, and a task that
+ * already went to a session opens that session instead of starting another.
+ */
+async function startFix(
+  client: VerityClient,
+  projectId: string,
+  found: QATimeLost,
+): Promise<string> {
+  let task = await client.saveTask(found.taskId, {
+    projectId,
+    title: found.task.title,
+    detail: found.task.detail,
+  });
+  if (task.sessionId && task.status !== 'done' && task.status !== 'dropped') return task.sessionId;
+  // The rule still fires after the task was closed: the fix did not hold, so it reopens.
+  if (task.status === 'done' || task.status === 'dropped')
+    task = await client.updateTask(task.id, { expectedRevision: task.revision, status: 'open' });
+  return dispatchTasks([task]);
 }
 
 /** One QA issue, by id; it may have left QA's list since it was opened. */

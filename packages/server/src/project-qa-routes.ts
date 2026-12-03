@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import {
-  OPEN_TASK_STATUSES,
   QA_PARALLEL_REPAIRS,
   QA_REPAIR_NOW_MS,
   qaEvidenceTitle,
@@ -15,7 +14,7 @@ import { z } from 'zod';
 import { casePhase, waitingBlocker, type QACaseStage } from './qa-case-stage.js';
 import { projectQAMetrics } from './qa-metrics-weeks.js';
 import { evidenceFork, qaRepairsRunIn, repairBlocker } from './qa-repair-blocker.js';
-import { QA_TIME_LOST_WINDOW_MS, qaTimeLostTaskId } from './qa-time-lost.js';
+import { QA_TIME_LOST_WINDOW_MS, qaTimeLostTaskId, qaTimeLostTaskState } from './qa-time-lost.js';
 import { ownerId } from './tasks-routes.js';
 
 /** A source counts as fresh for this long after QA last read it (sweeps run every 2 min). */
@@ -407,8 +406,7 @@ export function registerProjectQARoutes(
     const owner = ownerId(request);
     return {
       ...answer,
-      // The task id is fixed per user, rule and week, so "Create task" shows once.
-      // The evidence spans seven days, so last week's task still counts while open.
+      // The task id is fixed per user, rule and week, so "Start fix" starts one session.
       timeLost:
         answer.timeLost &&
         (await Promise.all(
@@ -423,10 +421,7 @@ export function registerProjectQARoutes(
             ]);
             return {
               ...found,
-              taskId,
-              taskCreated:
-                current !== undefined ||
-                (previous !== undefined && OPEN_TASK_STATUSES.includes(previous.status)),
+              ...qaTimeLostTaskState({ id: taskId, task: current }, previous, now),
             };
           }),
         )),
