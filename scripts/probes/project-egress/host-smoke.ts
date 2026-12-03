@@ -1233,16 +1233,25 @@ try {
     await delay(20);
   assert.ok((await docker('logs', 'veh-direct')).includes('helper-retained'));
 
+  const children = (await readFile(`/proc/self/task/${process.pid}/children`, 'utf8'))
+    .trim()
+    .split(/\s+/u);
+  const helpers: { pid: number; command: string }[] = [];
+  for (const pid of children) {
+    const command = await readFile(`/proc/${pid}/cmdline`, 'utf8').catch(() => '');
+    if (command.includes('/opt/verity-egress/project-egress-deadline.py\0--serve'))
+      helpers.push({ pid: Number(pid), command });
+  }
+  assert.equal(helpers.length, 1, 'Exactly one actual resident deadline helper must be present');
   const helperBeforeKill = await kernel();
-  const { helper, killedAtBootNs, exitedAtBootNs } = JSON.parse(
-    (await exec('/usr/bin/python3', ['/probe/kill-helper.py', String(process.pid)])).stdout,
-  ) as { helper: { pid: number; command: string }; killedAtBootNs: string; exitedAtBootNs: string };
-  const helperAfterKillState = await readFile(`/proc/${helper.pid}/stat`, 'utf8')
+  process.kill(helpers[0]!.pid, 'SIGKILL');
+  const helperLive = await kernel(true);
+  const helperAfterKillState = await readFile(`/proc/${helpers[0]!.pid}/stat`, 'utf8')
     .then((value) => value.split(') ')[1]!.split(' ')[0]!)
     .catch(() => 'gone');
   assert.ok(['gone', 'Z'].includes(helperAfterKillState));
-  const helperLive = await kernel(true);
-  // Sample at the host deadline while retaining the two-second observation bound.
+  // Sample against this host's actual captured deadline, leaving observation time
+  // inside the unchanged two-second bound rather than adding fixed sleeps to it.
   const helperRemainingNs = BigInt(helperLive.deadline_ns) - BigInt(helperLive.clocks.bootBeforeNs);
   await delay(Math.max(0, Number(helperRemainingNs) / 1_000_000) + 50);
   const helperExpired = await kernel(true);
@@ -1251,9 +1260,7 @@ try {
   await writeFile(
     '/evidence/composed-helper-proof.json',
     JSON.stringify({
-      helper,
-      killedAtBootNs,
-      exitedAtBootNs,
+      helper: helpers[0],
       beforeKill: helperBeforeKill,
       signal: 'SIGKILL',
       afterKillState: helperAfterKillState,

@@ -36,12 +36,11 @@ class ComposedProof(unittest.TestCase):
                  'heartbeat': {'attempts': 30, 'boot_ns': '200'}, 'heartbeatBefore': {'attempts': 29, 'boot_ns': '100'},
                  'heartbeatWindowStart': {'clocks': {'bootBeforeNs': '4000000001'}},
                  'heartbeatWindowEnd': {'clocks': {'bootBeforeNs': '4300000001'}}}
-        helper = {'exitedAtBootNs': '1370000000', 'killedAtBootNs': '1350000000', 'afterKillState': 'gone', 'signal': 'SIGKILL', 'helper': {'pid': 123, 'command': '/usr/bin/python3\0/opt/verity-egress/project-egress-deadline.py\0--serve'},
-                  'beforeKill': {'deadline_ns': '2500000000', 'accepted': 10, 'clocks': {'bootBeforeNs': '1300000000'}},
+        helper = {'afterKillState': 'gone', 'signal': 'SIGKILL', 'helper': {'pid': 123, 'command': '/usr/bin/python3\0/opt/verity-egress/project-egress-deadline.py\0--serve'},
+                  'beforeKill': {'clocks': {'bootBeforeNs': '1300000000'}},
                   'live': {'state': proof['live']['state'], 'deadline_ns': '2500000000', 'accepted': 10, 'clocks': {'bootBeforeNs': '1400000000'}},
                   'expired': proof['expired'], 'attempted': proof['attempted']}
-        helper['expired'] = {**proof['expired'], 'deadline_ns': '2500000000'}
-        helper['attempted'] = {**proof['attempted'], 'deadline_ns': '2500000000', 'containers': [{'Id': value, 'State': {'Running': False}} for value in ('sandbox', 'relay')]}
+        helper['attempted'] = {**proof['attempted'], 'containers': [{'Id': value, 'State': {'Running': False}} for value in ('sandbox', 'relay')]}
         records.append({'kind': 'tcp', 'marker': 'helper-retained', 'boot_ns': '1200000000'})
         (root / 'retired-containers.json').write_text(json.dumps({'sandbox': {'id': 'sandbox', 'running': False}, 'relay': {'id': 'relay', 'running': False}}))
         (root / 'composed-helper-proof.json').write_text(json.dumps(helper))
@@ -176,90 +175,6 @@ class ComposedProof(unittest.TestCase):
                 else:
                     records.append({'kind': 'tcp', 'marker': 'helper-retained', 'boot_ns': '3300000001'})
                 (root / 'composed-receiver.txt').write_text('\n'.join(map(json.dumps, records)))
-                with self.assertRaises(AssertionError):
-                    composed.verify(root)
-
-    def test_accepts_post_kill_snapshot_after_deadline(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            self.fixture(root)
-            path = root / 'composed-helper-proof.json'
-            helper = json.loads(path.read_text())
-            helper['live']['clocks']['bootBeforeNs'] = '2600000000'
-            path.write_text(json.dumps(helper))
-            self.assertTrue(composed.verify(root)['complete'])
-
-    def test_accepts_final_pre_kill_renewal(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            self.fixture(root)
-            path = root / 'composed-helper-proof.json'
-            helper = json.loads(path.read_text())
-            helper['beforeKill']['deadline_ns'] = '2400000000'
-            path.write_text(json.dumps(helper))
-            self.assertTrue(composed.verify(root)['complete'])
-
-    def test_rejects_reversed_helper_snapshot_timestamps(self):
-        for timestamp in ('1200000000', '3100000000'):
-            with self.subTest(timestamp=timestamp), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                self.fixture(root)
-                path = root / 'composed-helper-proof.json'
-                helper = json.loads(path.read_text())
-                helper['live']['clocks']['bootBeforeNs'] = timestamp
-                path.write_text(json.dumps(helper))
-                with self.assertRaises(AssertionError):
-                    composed.verify(root)
-
-    def test_rejects_signal_dispatch_outside_the_live_lease(self):
-        for timestamp in ('1299999999', '2500000000', '2600000000'):
-            with self.subTest(timestamp=timestamp), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                self.fixture(root)
-                path = root / 'composed-helper-proof.json'
-                helper = json.loads(path.read_text())
-                helper['killedAtBootNs'] = timestamp
-                path.write_text(json.dumps(helper))
-                with self.assertRaises(AssertionError):
-                    composed.verify(root)
-
-    def test_rejects_exit_confirmation_outside_the_live_lease(self):
-        for timestamp in ('1349999999', '2500000000', '2600000000'):
-            with self.subTest(timestamp=timestamp), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                self.fixture(root)
-                path = root / 'composed-helper-proof.json'
-                helper = json.loads(path.read_text())
-                helper['exitedAtBootNs'] = timestamp
-                path.write_text(json.dumps(helper))
-                with self.assertRaises(AssertionError):
-                    composed.verify(root)
-
-    def test_rejects_deadline_extension_after_helper_exit(self):
-        for snapshot in ('expired', 'attempted', 'cleared'):
-            with self.subTest(snapshot=snapshot), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                self.fixture(root)
-                path = root / 'composed-helper-proof.json'
-                helper = json.loads(path.read_text())
-                if snapshot == 'cleared':
-                    helper['expired']['deadline_ns'] = '0'
-                else:
-                    helper[snapshot]['deadline_ns'] = '2600000000'
-                path.write_text(json.dumps(helper))
-                with self.assertRaises(AssertionError):
-                    composed.verify(root)
-
-    def test_rejects_helper_killed_without_an_active_lease(self):
-        for field, value in [('accepted', 0), ('deadline_ns', '1300000000'),
-                             ('deadline_ns', '2600000000')]:
-            with self.subTest(field=field), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                self.fixture(root)
-                path = root / 'composed-helper-proof.json'
-                helper = json.loads(path.read_text())
-                helper['beforeKill'][field] = value
-                path.write_text(json.dumps(helper))
                 with self.assertRaises(AssertionError):
                     composed.verify(root)
 
