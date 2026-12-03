@@ -102,7 +102,7 @@ export function crashRecordFor(
 }
 
 /** Never throws: a failing write must not replace the error being reported. */
-export function saveCrash(record: CrashRecord): void {
+function saveCrash(record: CrashRecord): void {
   try {
     crashFile()?.write(JSON.stringify(record));
   } catch {
