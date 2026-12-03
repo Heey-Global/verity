@@ -1174,7 +1174,8 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
           return;
         await controlPlaneSessionTools.authorizeCaller({ projectId, sessionId });
       },
-      authorizationSnapshot: async ({ sessionId, turnId, projectId, toolName, request }) => {
+      authorizationSnapshot: async (input) => {
+        const { sessionId, turnId, projectId, toolName, request, signal } = input;
         if (
           toolName === 'verity_qa_analysis' &&
           (request as { action: string }).action === 'request_assignment'
@@ -1238,7 +1239,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
             ),
           );
         if (toolName === 'verity_network_shares')
-          return networkShareTool.snapshot({ projectId, sessionId, turnId, request });
+          return networkShareTool.snapshot({ projectId, sessionId, turnId, request, signal });
         if (toolName === 'verity_google_drive') {
           const parsed = googleDriveRequestSchema.parse(request);
           if (parsed.action === 'capabilities') return undefined;
@@ -2032,7 +2033,6 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
           request: input,
           userId: (await runningTurnInitiator(sessionId, turnId))?.userId,
         });
-        // Cards show server-resolved details instead of the agent's description.
         const sharePresentationInput = { projectId, sessionId, turnId, request: input };
         const presentation =
           toolName === 'verity_network_shares'

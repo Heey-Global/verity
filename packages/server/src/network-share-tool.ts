@@ -137,7 +137,7 @@ type Input = {
   turnId: string;
   request: unknown;
   invocationId?: string;
-  signal?: AbortSignal;
+  signal?: AbortSignal | undefined;
 };
 
 type Resolved = { request: NetworkShareRequest } & Partial<ResolvedNetworkShareItem>;
@@ -282,7 +282,11 @@ export function createNetworkShareTool(deps: {
           inspect(
             target,
             sharePath,
-            projectTransportSignal(input.signal ?? new AbortController().signal),
+            projectTransportSignal(
+              input.signal
+                ? AbortSignal.any([input.signal, AbortSignal.timeout(90_000)])
+                : AbortSignal.timeout(90_000),
+            ),
           ),
         );
       }
@@ -573,21 +577,24 @@ export function createNetworkShareTool(deps: {
             await change('delete', tree.bytes, () =>
               run(input, 'write', folder, (target) =>
                 deps.store.networkShares.withGrantPathLock(async (shares, lease, check) => {
-                  const current = await shares.projectFolder(input.projectId, folder.id);
-                  const levelOf = await networkShareLevels(
-                    { networkShares: shares },
-                    input.projectId,
-                    actor,
-                  );
-                  if (
-                    !current ||
-                    current.stale ||
-                    current.revision !== folder.revision ||
-                    !networkShareLevelAllows(levelOf(current), 'write')
-                  )
-                    throw new ControlPlaneSessionAuthorityError(
-                      'Folder access changed. Ask again.',
+                  const verifyWriteAccess = async () => {
+                    const current = await shares.projectFolder(input.projectId, folder.id);
+                    const levelOf = await networkShareLevels(
+                      { networkShares: shares },
+                      input.projectId,
+                      actor,
                     );
+                    if (
+                      !current ||
+                      current.stale ||
+                      current.revision !== folder.revision ||
+                      !networkShareLevelAllows(levelOf(current), 'write')
+                    )
+                      throw new ControlPlaneSessionAuthorityError(
+                        'Folder access changed. Ask again.',
+                      );
+                  };
+                  await verifyWriteAccess();
                   const granted = await shares.grantedPaths(folder.connectionId);
                   if (granted.some((path) => networkSharePathWithin(sharePath, path)))
                     throw new ControlPlaneSessionAuthorityError(
@@ -599,6 +606,7 @@ export function createNetworkShareTool(deps: {
                   await remove(target, sharePath, tree.digest, signal, async () => {
                     await assertProjectTransportAuthority();
                     await check();
+                    await verifyWriteAccess();
                   });
                 }),
               ),

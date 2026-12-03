@@ -273,11 +273,13 @@ export interface McpGatewayDeps {
       request: unknown;
     },
   ): Promise<void>;
-  /** Return true when durable, user-created product state already authorizes this tool call.
-   * The call remains authenticated, MAC-keyed, audited, and subject to `authorizeCall` plus the
-   * executor's own checks; only the per-call permission card is skipped. */
   authorizationSnapshot?(
-    input: McpGatewayCaller & { projectId: string; toolName: GatewayToolName; request: unknown },
+    input: McpGatewayCaller & {
+      projectId: string;
+      toolName: GatewayToolName;
+      request: unknown;
+      signal: AbortSignal | undefined;
+    },
   ): Promise<string | undefined>;
   hasStandingAuthorization?(
     input: McpGatewayCaller & {
@@ -997,6 +999,10 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
         jsonRpcError(id, METHOD_NOT_FOUND, 'Tool unavailable for this session'),
       );
     }
+    const snapshotSignal =
+      signal && transport
+        ? AbortSignal.any([signal, transport.signal])
+        : (signal ?? transport?.signal);
     let authorizationSnapshot: string | undefined;
     try {
       authorizationSnapshot = await deps.authorizationSnapshot?.({
@@ -1005,6 +1011,7 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
         turnId,
         toolName,
         request: request.data,
+        signal: snapshotSignal,
       });
     } catch (error) {
       if (toolName === 'verity_network_shares' && error instanceof ControlPlaneSessionToolError)
@@ -1230,21 +1237,14 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
           turnId,
           toolName,
           request: request.data,
+          signal: snapshotSignal,
         });
         if (current !== authorizationSnapshot)
           throw new ControlPlaneSessionAuthorityError(
             'Tool access changed while waiting for approval. Submit the operation again.',
           );
       }
-      // A card can be parked for minutes, and the caller's turn may settle while it waits —
-      // which retires the bearer that admitted this call. Re-check the credential on the way
-      // out of the wait, so an approval cannot land a call on a turn that no longer exists.
-      //
-      // This is the last point at which a check means anything, and it does not need a lease
-      // to be exact: nothing awaits between the resolve below and entering `invokeTool`, so a
-      // release cannot interleave there. A turn that settles once the call is on the wire is
-      // not a window any check could close — the request has left. What bounds that case is
-      // the tool's own at-most-once fence, which keys on the turn this bearer named.
+      // Recheck the caller after approval and before claiming execution.
       if (detachedApproval && deps.detachedApprovals) {
         await deps.authorizeDetachedApproval?.({
           projectId,

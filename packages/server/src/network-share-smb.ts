@@ -803,7 +803,16 @@ export class SmbClient {
         if (staged.size !== size) throw new NetworkShareError('conflict');
         await authorizePublication();
         signal?.throwIfAborted();
-        succeeded((await run(target, [`rename ${remote(temporary)} ${remote(path)}`]))[0]);
+        const published = await run(target, [`rename ${remote(temporary)} ${remote(path)}`]).catch(
+          () => {
+            throw new NetworkShareError(
+              'interrupted',
+              undefined,
+              'The NAS connection was interrupted while publishing the upload. Check the destination before retrying.',
+            );
+          },
+        );
+        succeeded(published[0]);
       } finally {
         await run(target, [`del ${remote(temporary)}`]).catch(() => undefined);
       }
