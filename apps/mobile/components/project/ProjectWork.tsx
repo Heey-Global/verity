@@ -469,7 +469,9 @@ export function ProjectWork({
   // `viewer`. Outside any project it is an administrator's (ADR 0023 §1).
   const administrator = useIsAdministrator();
   const accessOf = (session: SessionSummary, list: readonly ProjectRecord[] = projects) => {
-    const listed = list.find((project) => project.id === session.projectId);
+    const find = (from: readonly ProjectRecord[]) =>
+      from.find((project) => project.id === session.projectId);
+    const listed = find(list) ?? find(projects);
     if (listed === undefined && projectId !== undefined && session.projectId === projectId)
       return projectAccess(viewer);
     return sessionProjectAccess(listed, administrator);

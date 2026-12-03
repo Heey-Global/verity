@@ -383,6 +383,13 @@ describe('full swipe direction', () => {
     expect(isFullSwipe('favorite', 100, 160)).toBe(false);
     expect(isFullSwipe('delete', -100, 160)).toBe(false);
   });
+
+  // Without Manage the trailing edge holds Edit alone; a full swipe there must
+  // open the settings, not arm a lane on the other side.
+  it('arms an Edit lane on the trailing edge', () => {
+    expect(isFullSwipe('edit', -200, 160)).toBe(true);
+    expect(isFullSwipe('edit', 200, 160)).toBe(false);
+  });
 });
 
 describe('mixColor', () => {
