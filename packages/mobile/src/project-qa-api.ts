@@ -98,6 +98,15 @@ const qaIssueSchema = z.object({
   detail: z.string().nullable(),
   revision: z.string().nullable(),
   failing: z.string().nullable(),
+  /** The failed checks by name; absent from older servers. Untrusted forge text. */
+  checks: z.array(z.string()).catch([]).default([]),
+  /** The pull request or workflow run on the forge; absent from older servers. */
+  url: z
+    .string()
+    .regex(/^https:\/\/[^\s]+$/)
+    .nullable()
+    .catch(null)
+    .default(null),
   incidents: z.number(),
   roundsUsed: z.number(),
   roundsAllowed: z.number(),

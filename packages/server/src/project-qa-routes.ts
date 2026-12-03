@@ -36,6 +36,10 @@ interface PublicQAIssue {
   revision: string | null;
   /** Failing checks or the workflow, as observed; untrusted forge text. */
   failing: string | null;
+  /** The failed checks by name, when the forge named them; untrusted forge text. */
+  checks: string[];
+  /** The pull request or workflow run on the forge. */
+  url: string | null;
   incidents: number;
   roundsUsed: number;
   roundsAllowed: number;
@@ -77,21 +81,42 @@ function author(incident: RepairIncident | undefined): string | null {
   }
 }
 
-function failing(incident: RepairIncident | undefined): string | null {
-  if (!incident) return null;
+/** What failed and where to see it, from the newest observation; untrusted forge text. */
+function evidenceFacts(incident: RepairIncident | undefined): {
+  failing: string | null;
+  checks: string[];
+  url: string | null;
+} {
+  const none = { failing: null, checks: [], url: null };
+  if (!incident) return none;
   try {
     const evidence = JSON.parse(incident.evidence) as {
-      status?: { checks?: { failed?: number; total?: number }; failingChecks?: string[] };
+      status?: {
+        checks?: { failed?: number; total?: number };
+        failedChecks?: unknown;
+        url?: unknown;
+      };
       workflow?: string;
       name?: string;
+      url?: unknown;
     };
-    if (evidence.status?.failingChecks?.length)
-      return evidence.status.failingChecks.slice(0, 3).join(', ').slice(0, 200);
-    if (evidence.status?.checks?.failed)
-      return `${String(evidence.status.checks.failed)} of ${String(evidence.status.checks.total ?? '?')} checks failed`;
-    return (evidence.name ?? evidence.workflow ?? null)?.slice(0, 200) ?? null;
+    const checks = Array.isArray(evidence.status?.failedChecks)
+      ? evidence.status.failedChecks
+          .filter((name): name is string => typeof name === 'string')
+          .slice(0, 20)
+          .map((name) => name.slice(0, 100))
+      : [];
+    const link = evidence.status ? evidence.status.url : evidence.url;
+    const url = typeof link === 'string' && /^https:\/\//.test(link) ? link.slice(0, 500) : null;
+    const failed = evidence.status?.checks?.failed;
+    const failing = checks.length
+      ? checks.slice(0, 3).join(', ').slice(0, 200)
+      : failed
+        ? `${String(failed)} of ${String(evidence.status?.checks?.total ?? '?')} checks failed`
+        : ((evidence.name ?? evidence.workflow ?? null)?.slice(0, 200) ?? null);
+    return { failing, checks, url };
   } catch {
-    return null;
+    return none;
   }
 }
 
@@ -131,6 +156,7 @@ async function projectQAState(
     const session = sessionId ? await store.getSession(sessionId) : undefined;
     const used = latest ? await store.repairs.budgetUsed(projectId, latest.resource) : 0;
     const allowed = latest ? await store.repairs.projectQA.roundsAllowed(latest.id) : 0;
+    const facts = evidenceFacts(latest);
     issues.push({
       id: issue.id,
       key: issue.key,
@@ -140,7 +166,9 @@ async function projectQAState(
       reason: issue.reason,
       detail: issue.detail,
       revision: latest?.revision ?? null,
-      failing: failing(latest),
+      failing: facts.failing,
+      checks: facts.checks,
+      url: facts.url,
       incidents: own.length,
       roundsUsed: used,
       roundsAllowed: allowed,

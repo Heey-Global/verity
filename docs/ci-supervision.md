@@ -163,11 +163,16 @@ repairs, skips such a project, while a repair already assigned may still wake
 it. "History" shows the cases
 settled in the last 30 days, newest first, with how each ended: fixed and how
 long it took, taken over by the user, or put off until the pull request
-changes. A case's page lists its own steps under "What happened": the failure
-QA saw, the repairs it started, the check that turned green again, a stop that
-waits for the user and the user's answer, as far as QA's recent steps reach.
-Cases name pull requests by their title as the forge reported it; titles and
-authors are untrusted forge text.
+changes. A case's page shows its title and author, the same phase bar as the
+list and one sentence "Next: …" on what happens next and, where known, when.
+Below it are the failed checks by name, as the forge last reported them (at
+most 20; older observations name only how many failed), and the ways to the
+pull request or workflow run on the forge and to the session that repairs it.
+The page lists its own steps under "What happened": the failure QA saw, the
+repairs it started, the check that turned green again, a stop that waits for
+the user and the user's answer, as far as QA's recent steps reach. Cases name
+pull requests by their title as the forge reported it; titles, authors and
+check names are untrusted forge text, and the app opens only `https` links.
 
 The Chat button always opens QA's chat. When QA has not reviewed the project
 yet, opening the chat creates QA's session (members who may work with the agent

@@ -3,10 +3,12 @@ import {
   QA_DECISION_LABELS,
   QA_HISTORY_DAYS,
   qaActivityView,
+  qaCasePhase,
   qaHistory,
   qaInProgress,
   qaIssueLabel,
   qaIssueTitle,
+  qaNextStep,
   qaStopReason,
   qaWhen,
   type ProjectQAState,
@@ -17,7 +19,7 @@ import {
   type QARowView,
 } from '@verity/mobile';
 import { useState } from 'react';
-import { Alert, View } from 'react-native';
+import { Alert, Linking, View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
 import type { IconName } from '../Icon';
@@ -279,10 +281,21 @@ export function QAHistory({
   );
 }
 
-/** One issue: why QA stopped and the answers, its timeline, and the evidence QA checked. */
+/** "Open on GitHub" for github.com, otherwise the plain browser. */
+function forgeLinkLabel(url: string): string {
+  try {
+    return new URL(url).hostname === 'github.com' ? 'Open on GitHub' : 'Open in browser';
+  } catch {
+    return 'Open in browser';
+  }
+}
+
+/**
+ * One case: where it stands on the same phase bar as the list and what comes
+ * next, the checks that failed, the ways to it, and what happened so far.
+ */
 export function QAIssueDetail({
   issue,
-  projectName,
   canDecide,
   onDecide,
   onOpenSession,
@@ -291,13 +304,12 @@ export function QAIssueDetail({
   now = Date.now(),
 }: {
   issue: QAIssue;
-  projectName: string;
   canDecide: boolean;
   onDecide: (decision: QAIssueDecision) => Promise<void>;
   onOpenSession: (sessionId: string) => void;
   /** The case's repair session is archived: settled for two days, kept for its history. */
   archived?: boolean;
-  /** QA's recent steps; those of this case replace the summary timeline. */
+  /** QA's recent steps; those of this case make up "What happened". */
   activity?: readonly QAActivity[];
   now?: number;
 }) {
@@ -312,46 +324,12 @@ export function QAIssueDetail({
   };
   const stopped = issue.state === 'needs_you';
   const resolved = issue.state === 'resolved';
-  const tries = `${String(issue.roundsUsed)} of ${String(issue.roundsAllowed)} tries`;
-  const steps: {
-    title: string;
-    subtitle: string;
-    intent: 'ready' | 'needsSetup' | 'unknown' | 'transient';
-  }[] = [
-    {
-      title: 'Failed',
-      subtitle: `${qaWhen(issue.detectedAt)}${issue.failing ? ` · ${issue.failing}` : ''}`,
-      intent: 'ready',
-    },
-    {
-      title: 'Who fixes it',
-      subtitle: issue.originSessionId
-        ? 'The session that opened the pull request'
-        : issue.sessionId
-          ? 'A repair session QA started'
-          : 'Nobody yet',
-      intent: issue.sessionId || issue.originSessionId ? 'ready' : 'unknown',
-    },
-    {
-      title: 'Repair',
-      subtitle: issue.originSessionId && !issue.roundsUsed ? 'By its session' : tries,
-      intent: issue.repairing ? 'transient' : issue.roundsUsed > 0 ? 'ready' : 'unknown',
-    },
-    {
-      title: 'Result',
-      subtitle: stopped
-        ? 'Still failing · waiting for your decision'
-        : resolved
-          ? 'Checks pass on the current revision'
-          : issue.state === 'deferred'
-            ? 'Put off until the pull request changes'
-            : issue.state === 'taken_over'
-              ? 'Taken over by you'
-              : 'Waiting for the next check',
-      intent: stopped ? 'needsSetup' : resolved ? 'ready' : 'unknown',
-    },
-  ];
-  const title = qaIssueTitle(issue.key, issue.title);
+  const failing = issue.state === 'open' || stopped;
+  const phase = qaCasePhase(issue);
+  const next = qaNextStep(issue);
+  const sessionId = issue.sessionId ?? issue.originSessionId;
+  // Older servers name no checks; their summary line stands in for the list.
+  const checks = issue.checks.length ? issue.checks : issue.failing ? [issue.failing] : [];
   // What happened, oldest first, as far as QA's recent steps reach.
   const happened = activity
     .filter((entry) => entry.issueId === issue.id)
@@ -361,8 +339,10 @@ export function QAIssueDetail({
     <>
       <Card stacked divided attention={stopped}>
         <CardHead
-          title={title}
-          subtitle={[projectName, issue.author].filter(Boolean).join(' · ')}
+          title={qaIssueTitle(issue.key, issue.title)}
+          subtitle={[issue.title ? qaIssueLabel(issue.key) : null, issue.author]
+            .filter(Boolean)
+            .join(' · ')}
           leading={{
             icon: issueIcon(issue.key),
             ...(stopped ? { intent: 'needsSetup' as const } : {}),
@@ -375,9 +355,13 @@ export function QAIssueDetail({
             ) : undefined
           }
         />
+        {phase >= 0 ? <PhaseBar phases={QA_CASE_PHASES} current={phase} /> : null}
+        {next ? <Text variant="body">{`Next: ${next}`}</Text> : null}
         {stopped ? (
           <View style={styles.stack}>
-            <Text variant="body">{stopLine(issue)}</Text>
+            <Text variant="bodySmall" tone="muted">
+              {stopLine(issue)}
+            </Text>
             {canDecide ? (
               <View style={styles.actions}>
                 {(Object.keys(QA_DECISION_LABELS) as QAIssueDecision[]).map((decision, index) => (
@@ -396,54 +380,52 @@ export function QAIssueDetail({
           </View>
         ) : null}
       </Card>
-      <SectionHeader title={happened.length ? 'What happened' : 'Timeline'} />
-      <Group>
-        {happened.length
-          ? happened.map((step) => (
-              <Row
-                key={step.id}
-                title={step.title}
-                subtitle={step.subtitle}
-                leading={{ dot: step.intent }}
-              />
-            ))
-          : steps.map((step) => (
-              <Row
-                key={step.title}
-                title={step.title}
-                subtitle={step.subtitle}
-                leading={{ dot: step.intent }}
-              />
+      {failing && checks.length ? (
+        <>
+          <SectionHeader title="Failed checks" />
+          <Group>
+            {checks.map((name) => (
+              <Row key={name} title={name} leading={{ dot: 'needsSetup' }} />
             ))}
-      </Group>
-      <SectionHeader title="Evidence" />
+          </Group>
+        </>
+      ) : null}
+      {issue.url || sessionId ? (
+        <View style={[styles.actions, styles.links]}>
+          {issue.url ? (
+            <Button
+              label={forgeLinkLabel(issue.url)}
+              icon="external-link"
+              size="compact"
+              variant="secondary"
+              onPress={() => void Linking.openURL(issue.url!).catch(() => undefined)}
+            />
+          ) : null}
+          {sessionId ? (
+            <Button
+              label={archived ? 'Open archived session' : 'Open session'}
+              icon="message-square"
+              size="compact"
+              variant="secondary"
+              onPress={() => onOpenSession(sessionId)}
+            />
+          ) : null}
+        </View>
+      ) : null}
+      <SectionHeader title="What happened" />
       <Group>
-        <Row
-          title="Failing"
-          trailing={<Text variant="bodySmall">{issue.failing ?? 'Unknown'}</Text>}
-        />
-        <Row
-          title="Revision"
-          trailing={<Text variant="bodySmall">{issue.revision?.slice(0, 7) ?? 'Unknown'}</Text>}
-        />
-        {issue.sessionId ? (
-          <Row
-            title="Session"
-            subtitle={[issue.sessionName ?? 'Repair session', archived ? 'archived' : null]
-              .filter(Boolean)
-              .join(' · ')}
-            leading={{ icon: 'message-square' }}
-            navigates
-            onPress={() => onOpenSession(issue.sessionId!)}
-          />
-        ) : null}
-        <Row title="Tries" trailing={<Text variant="bodySmall">{tries}</Text>} />
-        {issue.incidents > 1 ? (
-          <Row
-            title="Failed revisions"
-            trailing={<Text variant="bodySmall">{String(issue.incidents)}</Text>}
-          />
-        ) : null}
+        {happened.length ? (
+          happened.map((step) => (
+            <Row
+              key={step.id}
+              title={step.title}
+              subtitle={step.subtitle}
+              leading={{ dot: step.intent }}
+            />
+          ))
+        ) : (
+          <Row title="Failed" subtitle={qaWhen(issue.detectedAt)} leading={{ dot: 'needsSetup' }} />
+        )}
       </Group>
     </>
   );
@@ -461,4 +443,5 @@ const styles = StyleSheet.create((theme) => ({
   stack: { gap: theme.spacing.sm },
   empty: { marginTop: theme.spacing.md },
   summary: { marginBottom: theme.spacing.sm },
+  links: { marginTop: theme.spacing.md },
 }));

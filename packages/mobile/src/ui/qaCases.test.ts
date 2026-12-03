@@ -11,6 +11,8 @@ import {
   qaBlockerLabel,
   qaInProgress,
   qaInProgressView,
+  qaCasePhase,
+  qaNextStep,
 } from './qaCases.js';
 
 const NOW = Date.parse('2026-11-21T12:00:00');
@@ -25,6 +27,8 @@ const issue = (over: Partial<QAIssue> = {}): QAIssue => ({
   detail: null,
   revision: 'abc',
   failing: 'Lint',
+  checks: ['Lint'],
+  url: 'https://github.com/acme/app/pull/3147',
   incidents: 1,
   roundsUsed: 0,
   roundsAllowed: 2,
@@ -100,6 +104,64 @@ describe('cases in progress, as the server stages them', () => {
       issues: [{ ...issue(), stage: { phase: 'failed', blocker: { kind: 'later' } } }],
     });
     expect(parsed.issues[0]?.stage).toEqual({ phase: 'failed', blocker: null });
+  });
+});
+
+describe('the case page', () => {
+  it('says what comes next and when, for a case nobody repairs yet', () => {
+    expect(
+      qaNextStep(
+        issue({
+          stage: { phase: 'failed', blocker: { kind: 'next_review', at: '2026-11-21T05:37:00' } },
+        }),
+      ),
+    ).toBe('QA starts a repair at 05:37.');
+    expect(qaNextStep(issue({ stage: { phase: 'failed', blocker: { kind: 'fork' } } }))).toBe(
+      'Nothing. The pull request comes from a fork QA can’t push to.',
+    );
+    expect(
+      qaNextStep(
+        issue({ stage: { phase: 'checking', blocker: null }, roundsUsed: 2, roundsAllowed: 5 }),
+      ),
+    ).toBe('The checks decide whether try 2 of 5 worked.');
+  });
+
+  it('has a next step for every reason the server sends', () => {
+    // A reason without its sentence would leave "Next:" empty on the case page.
+    for (const kind of qaRepairBlockerKinds)
+      expect(
+        qaNextStep(issue({ stage: { phase: 'failed', blocker: { kind, ahead: 1, at: ago(0) } } })),
+      ).toMatch(/\S/);
+  });
+
+  it('waits for the user on a stopped case and says nothing once it is fixed', () => {
+    expect(qaNextStep(issue({ state: 'needs_you' }))).toBe(
+      'Your answer. QA does nothing until then.',
+    );
+    expect(qaNextStep(issue({ state: 'resolved' }))).toBeNull();
+    // An older server sends no stage; the page then claims nothing.
+    expect(qaNextStep(issue())).toBeNull();
+  });
+
+  it('puts every case on the same phase bar as the list', () => {
+    const red = issue({ stage: { phase: 'failed', blocker: null }, roundsUsed: 1 });
+    expect(qaCasePhase(red)).toBe(qaInProgressView(red).phase);
+    expect(QA_CASE_PHASES[qaCasePhase(issue({ state: 'needs_you' }))]).toBe('Failed');
+    expect(QA_CASE_PHASES[qaCasePhase(issue({ state: 'resolved' }))]).toBe('Green');
+    expect(qaCasePhase(issue({ state: 'taken_over' }))).toBe(-1);
+  });
+
+  it('reads failed checks and the link from newer servers and tolerates older ones', () => {
+    const older: Partial<QAIssue> = issue();
+    delete older.checks;
+    delete older.url;
+    const parsed = projectQAStateSchema.parse({ ...STATE, issues: [older] });
+    expect(parsed.issues[0]).toMatchObject({ checks: [], url: null });
+    const bad = projectQAStateSchema.parse({
+      ...STATE,
+      issues: [{ ...issue(), checks: 'Lint', url: 'javascript:alert(1)' }],
+    });
+    expect(bad.issues[0]).toMatchObject({ checks: [], url: null });
   });
 });
 

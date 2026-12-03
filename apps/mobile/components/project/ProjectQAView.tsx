@@ -183,7 +183,6 @@ export function ProjectQAIssueView({
         <ScrollView contentContainerStyle={styles.content}>
           <QAIssueDetail
             issue={issue}
-            projectName={detail ? projectTitle(detail.project) : 'Project'}
             canDecide={canCode}
             onDecide={async (decision) => {
               qa.setState(await client.projectQA.decide(projectId, issue.id, decision));

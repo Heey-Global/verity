@@ -865,8 +865,10 @@ export {
 export {
   QA_CASE_PHASES,
   QA_HISTORY_DAYS,
+  qaCasePhase,
   qaHistory,
   qaInProgress,
+  qaNextStep,
   type QAHistoryView,
   type QAInProgressView,
 } from './ui/qaCases.js';
