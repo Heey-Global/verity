@@ -150,14 +150,17 @@ phase it is in (Failed, Repairing, Checking, Green) and who repairs it — QA wi
 its try, or the session that owns the pull request. The server derives the
 phase from the case's live revision: checks that came back red after a try make
 the case Failed again, and Checking means a try ended or a newer revision's
-checks still run. A failed case also names why nobody repairs it yet: QA is off
-or only watches, the project is paused, asleep or archived, the emergency brake holds, the session
-that owns the pull request repairs it, the sponsor may no longer run agents, no
-tries are left, the pull request comes from a fork, its branch is in use, every
-repair slot is taken, or QA's next review decides at a given time. The repair
-supervisor stops at the same reasons, from one shared function
-(`packages/server/src/qa-repair-blocker.ts`), so the page cannot promise a
-repair the supervisor would skip. "History" shows the cases
+checks still run. A failed case also names why nobody repairs it yet: QA is off or only watches,
+the project is not running, the session that owns the pull request repairs it,
+the sponsor may no longer run agents, no tries are left, the emergency brake
+holds, the pull request comes from a fork, its branch is in use, every repair
+slot is taken, or QA's next review decides at a given time. The repair
+supervisor stops at the same reasons, checked in the same order by one shared
+function (`packages/server/src/qa-repair-blocker.ts`), so the page cannot
+promise a repair the supervisor would skip. "Not running" on the page also
+covers a project that is asleep or archived: QA's review, which assigns
+repairs, skips such a project, while a repair already assigned may still wake
+it. "History" shows the cases
 settled in the last 30 days, newest first, with how each ended: fixed and how
 long it took, taken over by the user, or put off until the pull request
 changes. A case's page lists its own steps under "What happened": the failure

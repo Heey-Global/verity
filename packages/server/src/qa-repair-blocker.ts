@@ -13,10 +13,11 @@ const CASE_BLOCKERS = [
   'qa_off',
   'watching',
   'paused',
-  'brake',
   'own_session',
   'unauthorized',
+  // Before the brake, so a case out of tries still stops for the user while it holds.
   'exhausted',
+  'brake',
   'fork',
   'branch_busy',
 ] as const;
