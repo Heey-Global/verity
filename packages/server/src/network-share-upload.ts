@@ -1,11 +1,11 @@
 import { constants, createWriteStream } from 'node:fs';
-import { mkdtemp, open, rm, stat, statfs, writeFile } from 'node:fs/promises';
+import { mkdtemp, open, rm, stat, writeFile } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
 import { join } from 'node:path';
 import { openWorkspaceSlot } from './workspace-file-slot.js';
 
-let uploadSpoolReserved = 0n;
+import { reserveNetworkShareStaging } from './network-share-staging-space.js';
 
 export async function uploadFromWorktree(
   worktree: string,
@@ -31,14 +31,13 @@ export async function uploadFromWorktree(
           throw new Error('The workspace file changed during upload.');
       };
       await verify();
-      uploadSpoolReserved += initial.size;
+      const reservation = await reserveNetworkShareStaging(
+        slot.stagingParent,
+        initial.size,
+        2_000_000_000n,
+      );
       let staging: string | undefined;
       try {
-        const { bavail, bsize } = await statfs(slot.stagingParent, { bigint: true });
-        if (bavail * bsize < uploadSpoolReserved + 2_000_000_000n)
-          throw new ControlPlaneSessionToolError(
-            'Insufficient disk space to stage the NAS upload.',
-          );
         signal?.throwIfAborted();
         staging = await mkdtemp(join(slot.stagingParent, '.verity-upload-'));
         const snapshot = join(staging, 'payload');
@@ -53,11 +52,16 @@ export async function uploadFromWorktree(
         if ((await stat(snapshot)).size !== size)
           throw new ControlPlaneSessionToolError('The workspace file changed during upload.');
         await verify();
-        await upload(snapshot, size, verify);
+        const staged = await open(snapshot, constants.O_RDONLY | constants.O_NOFOLLOW);
+        try {
+          await upload(`/proc/${process.pid}/fd/${staged.fd}`, size, verify);
+        } finally {
+          await staged.close();
+        }
         return size;
       } finally {
         if (staging) await rm(staging, { recursive: true, force: true }).catch(() => undefined);
-        uploadSpoolReserved -= initial.size;
+        reservation.release();
       }
     } finally {
       await file.close();

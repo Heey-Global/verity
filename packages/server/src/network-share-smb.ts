@@ -6,11 +6,12 @@ import { normalizeNetworkSharePath } from '@verity/store';
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdtemp, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 
+import { reserveNetworkShareStaging } from './network-share-staging-space.js';
 import { lockedSmbDelete, type LockedSmbDelete } from './network-share-locked-delete.js';
 
 export const NETWORK_SHARE_MAX_FILE_BYTES = 10_000_000;
@@ -550,8 +551,6 @@ function requireNoLinkTraversal(target: SmbTarget, configured?: string): void {
     );
 }
 
-let digestSpoolReserved = 0n;
-
 async function remoteDigest(
   run: Run,
   target: SmbTarget,
@@ -559,17 +558,13 @@ async function remoteDigest(
   dir: string,
   size: number,
 ): Promise<string> {
-  const reservation = BigInt(Math.max(size + 1, 4096));
-  digestSpoolReserved += reservation;
+  const reservation = await reserveNetworkShareStaging(
+    dir,
+    BigInt(Math.max(size + 1, 4096)),
+    4_194_304n,
+  );
   const local = join(dir, 'digest');
   try {
-    const capacity = await statfs(dir, { bigint: true });
-    if (capacity.bavail * capacity.bsize < digestSpoolReserved + 4_194_304n)
-      throw new NetworkShareError(
-        'failed',
-        undefined,
-        'Not enough temporary space to verify the approved file.',
-      );
     succeeded(
       (
         await run(
@@ -590,7 +585,7 @@ async function remoteDigest(
     try {
       await rm(local, { force: true });
     } finally {
-      digestSpoolReserved -= reservation;
+      reservation.release();
     }
   }
 }

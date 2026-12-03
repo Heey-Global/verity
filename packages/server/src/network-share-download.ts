@@ -1,18 +1,18 @@
 import { execFile } from 'node:child_process';
 import { constants, realpathSync } from 'node:fs';
-import { lstat, mkdtemp, open, readdir, realpath, rm, statfs, unlink } from 'node:fs/promises';
+import { lstat, mkdtemp, open, readdir, realpath, rm, unlink } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
 import { assertProjectTransportAuthority } from './project-transport-authority.js';
 import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
+import { reserveNetworkShareStaging } from './network-share-staging-space.js';
 import { openWorkspaceSlot } from './workspace-file-slot.js';
 
 const exec = promisify(execFile);
 export const WORKSPACE_DOWNLOAD_STAGING_PREFIX = '.verity-download-';
 /** Running downloads, each holding a full-size slot against the disk reserve. */
-let downloadsInFlight = 0;
-let reservedExtraBytes = 0n;
+const activeStaging = new Set<string>();
 const INITIAL_RESERVATION = 100_000_000;
 /** Space that must stay free on the data volume after a full-size download. */
 const DOWNLOAD_FREE_SPACE_RESERVE = 2_000_000_000;
@@ -28,7 +28,7 @@ export async function reapStaleStaging(directory: string, now = Date.now()): Pro
     if (!entry.isDirectory() || !entry.name.startsWith(WORKSPACE_DOWNLOAD_STAGING_PREFIX)) continue;
     const path = join(directory, entry.name);
     const info = await lstat(path).catch(() => undefined);
-    if (info && now - info.mtimeMs > STALE_STAGING_MS)
+    if (info && !activeStaging.has(path) && now - info.mtimeMs > STALE_STAGING_MS)
       await rm(path, { recursive: true, force: true }).catch(() => undefined);
   }
 }
@@ -91,8 +91,7 @@ export async function downloadToWorktree(
       () => true,
       () => false,
     );
-  let claimed = false;
-  let extra = 0n;
+  let reservation: Awaited<ReturnType<typeof reserveNetworkShareStaging>> | undefined;
   try {
     const trusted = await realpath(trustedAncestor);
     root = codeRunnerLayout
@@ -122,40 +121,22 @@ export async function downloadToWorktree(
       },
     );
     signal?.throwIfAborted();
-    // Downloads need no approval, so neither a looping agent nor parallel calls
-    // may fill the volume other sessions and projects share. Each running
-    // download claims a full-size slot, before any await, so calls started
-    // together still count each other.
-    downloadsInFlight += 1;
-    claimed = true;
-    const slots = downloadsInFlight;
-    // In the background: a slow sweep must not eat into the tool call's deadline.
     void reapStaleStaging(stagingParent).catch(() => undefined);
-    const { bavail, bsize } = await statfs(stagingParent, { bigint: true });
-    if (
-      bavail * bsize <
-      BigInt(DOWNLOAD_FREE_SPACE_RESERVE + slots * INITIAL_RESERVATION) + reservedExtraBytes
-    )
-      throw new ControlPlaneSessionToolError(
-        'The server is low on disk space for downloads. Try again later or ask an administrator.',
-      );
+    reservation = await reserveNetworkShareStaging(
+      stagingParent,
+      BigInt(INITIAL_RESERVATION),
+      BigInt(DOWNLOAD_FREE_SPACE_RESERVE),
+    );
+    const { resize } = reservation;
     const staging = await mkdtemp(join(stagingParent, WORKSPACE_DOWNLOAD_STAGING_PREFIX));
+    activeStaging.add(staging);
     try {
       const handle = await open(join(staging, 'payload'), 'wx', 0o644);
       try {
         const pinnedFile = `/proc/${process.pid}/fd/${handle.fd}`;
-        const size = await download(pinnedFile, async (bytes) => {
-          const wanted = BigInt(Math.max(0, bytes - INITIAL_RESERVATION));
-          reservedExtraBytes += wanted - extra;
-          extra = wanted;
-          const space = await statfs(stagingParent, { bigint: true });
-          if (
-            space.bavail * space.bsize <
-            BigInt(DOWNLOAD_FREE_SPACE_RESERVE + downloadsInFlight * INITIAL_RESERVATION) +
-              reservedExtraBytes
-          )
-            throw new ControlPlaneSessionToolError('Insufficient disk space for the NAS download.');
-        });
+        const size = await download(pinnedFile, (bytes) =>
+          resize(BigInt(Math.max(INITIAL_RESERVATION, bytes + 4096))),
+        );
         if ((await handle.stat()).size !== size)
           throw new ControlPlaneSessionToolError('The workspace download staging file changed.');
         await verifyParent();
@@ -210,6 +191,7 @@ export async function downloadToWorktree(
       }
     } finally {
       await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+      activeStaging.delete(staging);
     }
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
@@ -225,8 +207,7 @@ export async function downloadToWorktree(
       );
     throw error;
   } finally {
-    if (claimed) downloadsInFlight -= 1;
-    reservedExtraBytes -= extra;
+    reservation?.release();
     await slot?.close();
     await parent.close();
   }

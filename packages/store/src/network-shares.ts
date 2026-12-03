@@ -219,6 +219,7 @@ export class NetworkShareStore {
     },
   ): Promise<boolean> {
     return this.db.transaction().execute(async (tx) => {
+      await lockGrantPaths(tx);
       const current = await tx
         .selectFrom('network_share_connections')
         .select(['host', 'port', 'share', 'username', 'target_revision'])
