@@ -135,7 +135,14 @@ export function SwipeableSessionRow({
   }, []);
 
   const container = useRef<View>(null);
-  useContextMenu(container, setMenuAt);
+  // Without any action the row has no menu to open.
+  const hasMenu = (primary ?? onEdit ?? onDelete) !== undefined;
+  const hasMenuRef = useRef(hasMenu);
+  hasMenuRef.current = hasMenu;
+  const openMenu = useCallback((at: { x: number; y: number }) => {
+    if (hasMenuRef.current) setMenuAt(at);
+  }, []);
+  useContextMenu(container, openMenu);
   useEffect(() => {
     if (disabled) {
       armed.current = null;
@@ -283,6 +290,8 @@ export function SwipeableSessionRow({
                       : {})}
                   />
                 ) : (
+                  // Edit alone rests one action wide, as the leading lane does, so
+                  // it takes that lane's threshold; the trailing one is for two.
                   <SwipeAction
                     side="edit"
                     label="Edit"
@@ -298,7 +307,7 @@ export function SwipeableSessionRow({
       >
         {children}
       </ReanimatedSwipeable>
-      {menuAt && (primary ?? onEdit ?? onDelete) !== undefined ? (
+      {menuAt && hasMenu ? (
         <SessionContextMenu
           at={menuAt}
           title={label}

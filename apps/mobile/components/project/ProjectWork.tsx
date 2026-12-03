@@ -968,14 +968,14 @@ export function ProjectWork({
             ) ?? 'No project'
           }
           canMove={
-            settingsAccess.administrator &&
+            administrator !== false &&
             settings.session.status !== 'running' &&
             settings.projects.some(
               (project) => project.id === settings.session.projectId && project.kind === 'local',
             )
           }
           moveDisabledReason={
-            !settingsAccess.administrator
+            administrator === false
               ? 'Administrators move sessions between projects.'
               : settings.session.status === 'running'
                 ? 'Finish the current turn before changing projects.'

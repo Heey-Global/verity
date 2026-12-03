@@ -1551,13 +1551,13 @@ const ProjectGroup = memo(function ProjectGroup({
     floating,
   });
   const sessionDragOrder = useSessionDragOrder(group.sessions);
+  const groupAccess = sessionProjectAccess(group.project, administrator);
   const rowCallbacks = useSessionRowCallbacks({
     sessions: group.sessions,
     scope: group.id,
     reordering: sessionReordering,
-    // Sessions outside a project are an administrator's (ADR 0023 §1).
-    canRun: sessionProjectAccess(group.project, administrator).execute,
-    canRemove: sessionProjectAccess(group.project, administrator).manage,
+    canRun: groupAccess.execute,
+    canRemove: groupAccess.manage,
     onRename: onRenameSession,
     onFavorite: onToggleFavoriteSession,
     onDelete: onDeleteSession,
