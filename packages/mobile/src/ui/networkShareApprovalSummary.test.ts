@@ -24,7 +24,7 @@ describe('network share approval cards', () => {
     expect(summary.title).toBe('Delete file on Studio NAS?');
     expect(summary.lines.map((line) => line.text)).toEqual([
       'Studio NAS › Projects › Briefs › old-kickoff.md',
-      'Deletes the file if its checked version still matches. Metadata versions compare timestamps and size.',
+      'Deletes the file only if its approved contents still match.',
       'Verity keeps no copy. The file can only be recovered if the NAS keeps a recycle bin for this share.',
     ]);
   });

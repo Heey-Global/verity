@@ -127,7 +127,8 @@ describe.skipIf(!config)('SmbClient against Samba', () => {
       const large = `${path}/Nested/large.bin`;
       const version = await client.stat(target(), large);
       expect(version.size).toBe(11_000_000);
-      await client.deleteFile(target(), large, version.version);
+      const approved = await client.inspectDeleteFile(target(), large, version.version);
+      await client.deleteVerifiedFile(target(), large, approved, async () => {});
       writeFileSync(local('Other', 'Moved', 'Nested', '.hidden'), 'hidden');
       const tree = await client.inspectDeleteTree(target(), path);
       expect(tree).toMatchObject({ files: 1, folders: 1, bytes: 6 });

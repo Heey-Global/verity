@@ -40,6 +40,8 @@ import {
 } from './network-share-operations.js';
 import {
   NetworkShareError,
+  isNetworkShareMetadataVersion,
+  type ApprovedSmbFile,
   SmbClient,
   type NetworkShareClient,
   type SmbTarget,
@@ -60,6 +62,15 @@ function approvedTree(snapshot?: string): DeleteSummary | undefined {
   }
 }
 
+function approvedFile(snapshot?: string): ApprovedSmbFile | undefined {
+  if (!snapshot) return undefined;
+  try {
+    return (JSON.parse(snapshot) as { file?: ApprovedSmbFile } | null)?.file;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * What an approval covers: the grants as the user saw them, the item, the
  * version it changes and, for a replace, the exact new bytes. Any other request
@@ -68,6 +79,7 @@ function approvedTree(snapshot?: string): DeleteSummary | undefined {
 function approvalBinding(
   resolved: Required<Pick<Resolved, 'folder' | 'sharePath'>> & Resolved,
   tree?: DeleteSummary,
+  file?: ApprovedSmbFile,
 ): string {
   const { request, folder, sharePath, destination } = resolved;
   return JSON.stringify({
@@ -76,6 +88,7 @@ function approvalBinding(
     revision: folder.revision,
     path: sharePath,
     ...(tree === undefined ? {} : { tree }),
+    ...(file === undefined ? {} : { file }),
     ...('kind' in request ? { kind: request.kind } : {}),
     ...('expectedVersion' in request ? { expectedVersion: request.expectedVersion } : {}),
     ...('content' in request
@@ -293,6 +306,24 @@ export function createNetworkShareTool(deps: {
           ),
         );
       }
+      if (
+        request.action === 'delete' &&
+        request.kind === 'file' &&
+        isNetworkShareMetadataVersion(request.expectedVersion)
+      ) {
+        const inspect = deps.client.inspectDeleteFile?.bind(deps.client);
+        if (!inspect)
+          throw new ControlPlaneSessionToolError('Verified file deletion is unavailable.');
+        const deadline = AbortSignal.timeout(90_000);
+        const signal = projectTransportSignal(
+          input.signal ? AbortSignal.any([input.signal, deadline]) : deadline,
+        );
+        const version = request.expectedVersion;
+        const file = await run(input, 'write', folder, (target) =>
+          inspect(target, sharePath, version, signal),
+        );
+        return approvalBinding({ ...resolved, folder, sharePath }, undefined, file);
+      }
       return approvalBinding({ ...resolved, folder, sharePath }, tree);
     },
 
@@ -395,9 +426,15 @@ export function createNetworkShareTool(deps: {
         request.action === 'delete' && request.recursive === true
           ? approvedTree(input.authorizationSnapshot)
           : undefined;
+      const file =
+        request.action === 'delete' &&
+        request.kind === 'file' &&
+        isNetworkShareMetadataVersion(request.expectedVersion)
+          ? approvedFile(input.authorizationSnapshot)
+          : undefined;
       if (networkShareNeedsApproval(request)) {
         // The approval covered these grants; a changed grant needs a new approval.
-        const expected = approvalBinding({ ...resolved, folder, sharePath }, tree);
+        const expected = approvalBinding({ ...resolved, folder, sharePath }, tree, file);
         if (input.approvedByCard !== true || input.authorizationSnapshot !== expected)
           throw new ControlPlaneSessionAuthorityError(
             'Folder access changed since the approval. Ask again.',
@@ -613,6 +650,32 @@ export function createNetworkShareTool(deps: {
                     await verifyWriteAccess();
                   });
                 }),
+              ),
+            );
+            return { path: relative(sharePath), kind: request.kind, deleted: true };
+          }
+          if (request.kind === 'file' && isNetworkShareMetadataVersion(request.expectedVersion)) {
+            const remove = deps.client.deleteVerifiedFile?.bind(deps.client);
+            if (!file || !remove)
+              throw new ControlPlaneSessionAuthorityError(
+                'Verified deletion needs a current approval. Ask again.',
+              );
+            await change('delete', file.size, () =>
+              run(input, 'write', folder, (target) =>
+                remove(
+                  target,
+                  sharePath,
+                  file,
+                  async () => {
+                    await assertProjectTransportAuthority();
+                    const current = await resolve(input);
+                    if (current.folder?.revision !== folder.revision)
+                      throw new ControlPlaneSessionAuthorityError(
+                        'Folder access changed. Ask again.',
+                      );
+                  },
+                  projectTransportSignal(input.signal ?? new AbortController().signal),
+                ),
               ),
             );
             return { path: relative(sharePath), kind: request.kind, deleted: true };

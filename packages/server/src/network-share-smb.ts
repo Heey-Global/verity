@@ -490,6 +490,11 @@ async function moveAsideMatching(
 }
 
 const METADATA_PREFIX = 'meta:';
+export function isNetworkShareMetadataVersion(version: string | undefined): version is string {
+  return version?.startsWith(METADATA_PREFIX) === true;
+}
+
+export type ApprovedSmbFile = { digest: string; size: number };
 const MAX_DELETE_ENTRIES = 500;
 
 type DeleteInventory = { digest: string; files: number; folders: number; bytes: number };
@@ -1048,14 +1053,51 @@ export class SmbClient {
     });
   }
 
+  async inspectDeleteFile(
+    target: SmbTarget,
+    path: string,
+    version: string,
+    signal?: AbortSignal,
+  ): Promise<ApprovedSmbFile> {
+    this.requireRecursiveDelete(target);
+    return this.batches(async (run, dir) => {
+      const scoped = scopedSmbRun(run, signal);
+      const info = await itemMetadata(scoped, target, path);
+      if (info.kind !== 'file' || info.version !== version) throw new NetworkShareError('conflict');
+      return { digest: await remoteDigest(scoped, target, path, dir, info.size), size: info.size };
+    });
+  }
+
+  async deleteVerifiedFile(
+    target: SmbTarget,
+    path: string,
+    approved: ApprovedSmbFile,
+    authorize: () => Promise<void>,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    this.requireRecursiveDelete(target);
+    try {
+      await (this.options.lockedDelete ?? lockedSmbDelete)(
+        target,
+        path,
+        approved.size,
+        approved.digest,
+        authorize,
+        signal,
+      );
+    } catch (error) {
+      if (error instanceof Error) throw new NetworkShareError('failed', undefined, error.message);
+      throw error;
+    }
+  }
+
   /**
    * Deletes the file only if its version still matches. Check the version
    * after moving the file aside so an intervening replacement can be restored.
    */
   async deleteFile(target: SmbTarget, path: string, expectedVersion: string): Promise<void> {
     await this.batches(async (run, dir) => {
-      if (expectedVersion.startsWith(METADATA_PREFIX))
-        return deleteMatchingMetadata(run, target, path, expectedVersion);
+      if (isNetworkShareMetadataVersion(expectedVersion)) throw new NetworkShareError('conflict');
       const current = await expectKind(run, target, path, 'file');
       if (current.size > NETWORK_SHARE_MAX_FILE_BYTES) throw new NetworkShareError('too_large');
       const previous = sibling(path, 'old');
@@ -1087,43 +1129,6 @@ export class SmbClient {
       await expectKind(run, target, path, 'folder');
       succeeded((await run(target, [`rmdir ${remote(path)}`]))[0]);
     });
-  }
-}
-
-async function deleteMatchingMetadata(
-  run: Run,
-  target: SmbTarget,
-  path: string,
-  version: string,
-  verifyStaged?: (path: string) => Promise<void>,
-) {
-  const previous = sibling(path, 'old');
-  const recover = asideRecovery(run, target, path, previous);
-  let moved = false;
-  try {
-    const current = await itemMetadata(run, target, path);
-    if (current.kind !== 'file' || current.version !== version)
-      throw new NetworkShareError('conflict');
-    moved = true;
-    const status = statusOf((await run(target, [`rename ${remote(path)} ${remote(previous)}`]))[0]);
-    if (status) {
-      moved = false;
-      throw status;
-    }
-    const staged = await itemMetadata(run, target, previous);
-    if (staged.kind !== 'file' || staged.version !== version)
-      throw new NetworkShareError('conflict');
-    await verifyStaged?.(previous);
-    try {
-      succeeded((await run(target, [`del ${remote(previous)}`]))[0]);
-    } catch (error) {
-      const remaining = await run(target, [`allinfo ${remote(previous)}`]).catch(() => undefined);
-      if (remaining && statusOf(remaining[0])?.code === 'not_found') return;
-      throw error;
-    }
-  } catch (error) {
-    if (moved) return recover(error, true);
-    throw error;
   }
 }
 
@@ -1178,4 +1183,15 @@ export type NetworkShareClient = Pick<
   | 'deleteFile'
   | 'deleteFolder'
 > &
-  Partial<Pick<SmbClient, 'download' | 'upload' | 'stat' | 'inspectDeleteTree' | 'deleteTree'>>;
+  Partial<
+    Pick<
+      SmbClient,
+      | 'download'
+      | 'upload'
+      | 'stat'
+      | 'inspectDeleteTree'
+      | 'deleteTree'
+      | 'inspectDeleteFile'
+      | 'deleteVerifiedFile'
+    >
+  >;

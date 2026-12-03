@@ -139,10 +139,12 @@ the share. On a Synology NAS, enable it in **Control Panel › Shared Folder ›
 Edit › Enable Recycle Bin**; other NAS systems and Samba (`vfs objects =
 recycle`) offer the same. Verity moves a file aside before deleting it, so in the
 recycle bin it appears under a hidden name that keeps the original one:
-`.verity-<random>.<name>.old`. Metadata-based deletion compares SMB timestamps, type and size without downloading
-the file, so it also works above the 10 MB content-read limit. Changes that
-leave these values identical at the NAS's timestamp precision are
-indistinguishable from the current metadata.
+`.verity-<random>.<name>.old`. The stat tool only reads SMB metadata.
+For deletion using a stat version, Verity computes a content checksum when
+creating the approval and compares it again under an exclusive SMB file
+handle. File content is kept out of the agent response. This path supports
+files larger than the content-read limit and uses the same server requirements
+as recursive deletion.
 
 Recursive deletion is available only on shares whose SMB server refuses to
 follow file and directory links. On Samba, set `follow symlinks = no` for the

@@ -165,7 +165,8 @@ describe('metadata-based deletion', () => {
     const client = fake.client();
     const info = await client.stat(FAKE_TARGET, 'notes.md');
     expect(info).toMatchObject({ kind: 'file', size: 11_000_000 });
-    await client.deleteFile(FAKE_TARGET, 'notes.md', info.version);
+    const approved = await client.inspectDeleteFile(FAKE_TARGET, 'notes.md', info.version);
+    await client.deleteVerifiedFile(FAKE_TARGET, 'notes.md', approved, async () => {});
     expect(fake.entries()).toEqual(without('notes.md'));
   });
 
