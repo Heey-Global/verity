@@ -1,8 +1,5 @@
-import {
-  ConductorTurnOutput,
-  isExternalInterruptionExitCode,
-  isTurnTerminalEvent,
-} from './conductor-turn-output.js';
+import { ConductorAutoResume } from './conductor-auto-resume.js';
+import { ConductorTurnOutput, isTurnTerminalEvent } from './conductor-turn-output.js';
 export { TERMINAL_ERROR_KINDS } from './conductor-turn-output.js';
 import { ConductorLiveness, BACKGROUND_WORK_LOST_NOTICE } from './conductor-liveness.js';
 import { ConductorTurnMarkers } from './conductor-turn-markers.js';
@@ -175,10 +172,6 @@ const BACKEND_HANDOFF_FENCE_TIMEOUT_MS =
  * on without it. Far beyond the directory walk it normally is, and short enough that a
  * data volume gone slow costs a turn a pause rather than a stall. */
 const BACKEND_ARTIFACT_PURGE_TIMEOUT_MS = 10_000;
-/** Pause before an auto-resume replay — long enough for the transient conditions
- * worth replaying (a refreshed token landing, a redeployed gateway coming back) to
- * clear, short enough that a recovering session does not look stuck. */
-const AUTO_RESUME_DELAY_MS = 3_000;
 
 export {
   formatBrokeredSecretAliases,
@@ -888,8 +881,7 @@ export class Conductor {
   // 0006 Stage 1). Defaults to the in-process loopback, so `runner.startTurn` is
   // byte-for-byte equivalent to the former direct `backend.run` call.
   private readonly runnerFor: RunnerClientFactory;
-  private readonly autoResumeAttempts: number;
-  private readonly autoResumeDelayMs: number;
+  private readonly autoResume: ConductorAutoResume;
 
   private readonly turnMarkers: ConductorTurnMarkers;
 
@@ -944,8 +936,9 @@ export class Conductor {
     });
 
     this.maxQueue = deps.maxQueuedTurns ?? 10;
-    this.autoResumeAttempts = deps.autoResumeAttempts ?? 1;
-    this.autoResumeDelayMs = deps.autoResumeDelayMs ?? AUTO_RESUME_DELAY_MS;
+    this.autoResume = new ConductorAutoResume(deps, (sessionId) =>
+      this.deletingSessions.has(sessionId),
+    );
     this.backend = deps.backend ?? new AcpClaudeBackend();
     this.openCodeBackend = deps.openCodeBackend;
     this.codexBackend = deps.codexBackend;
@@ -4882,26 +4875,7 @@ export class Conductor {
     }
   }
 
-  /**
-   * Replay a turn whose backend positively confirms the prompt never began.
-   *
-   * A silent CLI failure before its protocol start marker would otherwise be
-   * terminalized and leave the session idle until another message arrives. The
-   * backend's explicit `failedBeforeExecution` classification distinguishes that
-   * safe case from mid-turn failures, where execution or external side effects may
-   * already have happened and replay is therefore forbidden.
-   *
-   * Re-queued exactly like {@link recoverOrphanTailPrompts} replays a tail prompt
-   * after a restart: `promptAlreadyPersisted` reuses the operator's ORIGINAL prompt
-   * event instead of forging a second one, so the chat shows one message and one
-   * answer. Enqueued from the run body, so the `finally` that already drains the
-   * queue dispatches it.
-   *
-   * Deliberately NOT replayed: an operator cancel (`aborted`, or a signal exit
-   * code), a turn whose budget is spent, any unclassified failure, or a turn that
-   * persisted an event before dying (see the defense-in-depth guard below).
-   */
-  private async maybeAutoResume(
+  private maybeAutoResume(
     sessionId: string,
     prompt: string,
     opts: TurnOptions,
@@ -4911,43 +4885,27 @@ export class Conductor {
     result: RunResult,
     handle: SessionTurnHandle,
   ): Promise<boolean | 'cancelled'> {
-    if (this.deletingSessions.has(sessionId)) return false;
-    if (this.autoResumeAttempts <= 0) return false;
-    if (result.aborted || result.exitCode === 0) return false;
-    if (isExternalInterruptionExitCode(result.exitCode)) return false;
-    if (spent >= this.autoResumeAttempts) return false;
-    if (result.failedBeforeExecution !== true) return false;
-
-    // Defense in depth: the backend phase signal is the authority because missing
-    // transcript events alone cannot rule out an external side effect. Structured
-    // rate-limit metadata is safe and must survive retry exhaustion; anything else
-    // means the attempt progressed too far to replay.
-    const produced = await this.deps.store.getEventsAfter(sessionId, sinceSeq);
-    if (produced.some(({ event }) => event.t !== 'rate_limit')) return false;
-
-    try {
-      await sleep(this.autoResumeDelayMs, undefined, { signal: handle.controller.signal });
-    } catch (error) {
-      if (handle.controller.signal.aborted) return 'cancelled';
-      throw error;
-    }
-    // Close the timer-boundary race: cancellation may be delivered after the
-    // abortable sleep resolves but before this continuation gets to enqueue.
-    if (handle.controller.signal.aborted) return 'cancelled';
-
-    const queue = this.queues.get(sessionId) ?? [];
-    // Front of the queue: this turn's prompt precedes anything enqueued while it
-    // was running, and the transcript must not reorder around a replay.
-    queue.unshift({
-      prompt,
-      opts,
-      displayPrompt,
-      promptAlreadyPersisted: true,
-      autoResumeCount: spent + 1,
-      autoResumeSignal: handle.controller.signal,
-    });
-    this.queues.set(sessionId, queue);
-    return true;
+    return this.autoResume.maybeReplay(
+      sessionId,
+      spent,
+      sinceSeq,
+      result,
+      handle.controller.signal,
+      () => {
+        const queue = this.queues.get(sessionId) ?? [];
+        // Front of the queue: this turn's prompt precedes anything enqueued while it
+        // was running, and the transcript must not reorder around a replay.
+        queue.unshift({
+          prompt,
+          opts,
+          displayPrompt,
+          promptAlreadyPersisted: true,
+          autoResumeCount: spent + 1,
+          autoResumeSignal: handle.controller.signal,
+        });
+        this.queues.set(sessionId, queue);
+      },
+    );
   }
 
   /**
