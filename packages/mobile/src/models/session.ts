@@ -670,6 +670,7 @@ export class SessionModel {
   start(): void {
     this._running = true;
     this._paused = false;
+    this.detailRetry.ms = DETAIL_RETRY_MS;
     this.whenCreated(() => this.open());
   }
 
@@ -1183,9 +1184,16 @@ export class SessionModel {
         this._mockupReview = detail.mockupReview;
       }
       this.emit();
-    } catch {
-      // leave undefined; the send path's 410 handling is the backstop
-      if (!controller.signal.aborted && !this._detailLoaded) this.retryDetail();
+    } catch (error) {
+      // leave undefined; the send path's 410 handling is the backstop. A refusal
+      // (gone, forbidden) will not change by asking again; a timeout or limit will.
+      const refused =
+        error instanceof VerityApiError &&
+        error.status >= 400 &&
+        error.status < 500 &&
+        error.status !== 408 &&
+        error.status !== 429;
+      if (!controller.signal.aborted && !this._detailLoaded && !refused) this.retryDetail();
     }
   }
 

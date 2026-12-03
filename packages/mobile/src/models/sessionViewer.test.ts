@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import type { VerityClient } from '../api.js';
+import { VerityApiError, type VerityClient } from '../api.js';
 import { FakeTransport } from '../live/testing.js';
 import { DETAIL_RETRY_MS, SessionModel } from './session.js';
 
@@ -111,6 +111,31 @@ it('stops reading the detail again once the screen has left', async () => {
     await vi.advanceTimersByTimeAsync(120_000);
     expect(getSession).toHaveBeenCalledTimes(1);
   } finally {
+    vi.useRealTimers();
+  }
+});
+
+// A deleted or forbidden session answers the same every time; asking again each
+// minute while the screen stays open would only add load.
+it('does not read the detail again after the server refused it', async () => {
+  vi.useFakeTimers();
+  const getSession = vi.fn().mockRejectedValue(new VerityApiError(403, 'forbidden'));
+  const model = new SessionModel({
+    client: {
+      getSession,
+      getActivity: vi.fn().mockResolvedValue({ busy: false, queued: [] }),
+      getBoundedHistory: vi.fn().mockReturnValue(new Promise(() => undefined)),
+    } as unknown as VerityClient,
+    sessionId: 's1',
+    transport: new FakeTransport(),
+    activityPollMs: 0,
+  });
+  try {
+    model.start();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(getSession).toHaveBeenCalledTimes(1);
+  } finally {
+    model.stop();
     vi.useRealTimers();
   }
 });

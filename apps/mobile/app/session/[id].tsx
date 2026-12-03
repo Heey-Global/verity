@@ -6736,7 +6736,7 @@ function InputBar({
   /** Session can't be resumed (worktree gone) — lock the input, no send/mic. */
   dead: boolean;
   /** The person may only read this project: lock the input and say why.
-   *  `null` while their rights are read: typing works, sending and Stop wait. */
+   *  `null` while their rights are read: typing works, sending waits. */
   readOnly: boolean | null;
   /** Why the server would refuse this person's message: lock the input and say so. */
   sendRefusal?: string | undefined;
@@ -6774,7 +6774,8 @@ function InputBar({
       ) : null}
       <Composer
         {...composer}
-        onStop={readOnly === false ? composer.onStop : undefined}
+        // Until the rights are read Stop stays: a runaway turn must not wait on them.
+        onStop={readOnly === true ? undefined : composer.onStop}
         keyboardHeight={keyboardHeight}
         voiceState={voiceState}
         disabled={dead || readOnly === true || sendRefusal !== undefined}
