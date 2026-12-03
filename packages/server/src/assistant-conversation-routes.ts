@@ -221,17 +221,24 @@ export function registerAssistantConversationRoutes(
     '/assistant/conversation/messages',
     { bodyLimit: TURN_BODY_LIMIT_BYTES },
     async (request, reply): Promise<unknown> => {
+      // Every refusal here carries a code: the app reads a bare 400 as a server
+      // from before attachments and asks the user to update it.
       const limits = attachmentLimits.safeParse(request.body);
       if (!limits.success) {
         const rejected = describeRejectedTurnAttachments(request.body, limits.error);
-        if (rejected.length === 0) throw limits.error;
         return reply.code(400).send({
-          error: rejectedTurnAttachmentsMessage(rejected),
+          error:
+            rejected.length > 0
+              ? rejectedTurnAttachmentsMessage(rejected)
+              : 'Too many attachments, or too large together.',
           code: 'invalidAttachments',
           attachments: rejected,
         });
       }
-      const body = assistantMessageRequestSchema.parse(request.body);
+      const parsed = assistantMessageRequestSchema.safeParse(request.body);
+      if (!parsed.success)
+        return reply.code(400).send({ error: 'invalid request', code: 'invalidMessage' });
+      const body = parsed.data;
       const target = await gate(request, reply);
       if (target === undefined) return reply;
       // Context only: a project deleted meanwhile is left out rather than refused.

@@ -5,7 +5,6 @@ import {
   assistantConversationSchema,
   ASSISTANT_HANDOFF_DECLINED,
   assistantMessagePrompt,
-  assistantMessageRequestSchema,
   type AgentEvent,
   type AssistantConversation,
 } from '@verity/events';
@@ -537,11 +536,30 @@ describe('assistant conversation routes', () => {
         code: 'invalidAttachments',
         attachments: [{ index: 0, fileName: 'Lease.pdf', reason: 'is empty' }],
       });
+      // Neither text nor attachments. A bare 400 would tell the app this server
+      // predates attachments, so every refusal here carries a code.
+      const empty = await app.inject({
+        method: 'POST',
+        url: '/assistant/conversation/messages',
+        payload: { ...message, text: ' ' },
+      });
+      expect(empty.statusCode).toBe(400);
+      expect(empty.json()).toMatchObject({ code: 'invalidMessage' });
+      const tooMany = await app.inject({
+        method: 'POST',
+        url: '/assistant/conversation/messages',
+        payload: {
+          ...message,
+          attachments: Array.from({ length: 9 }, () => ({
+            kind: 'image',
+            mediaType: 'image/png',
+            data: 'iVBORw0KGgo=',
+          })),
+        },
+      });
+      expect(tooMany.statusCode).toBe(400);
+      expect(tooMany.json()).toMatchObject({ code: 'invalidAttachments' });
       expect(dispatch).not.toHaveBeenCalled();
-      // Neither text nor attachments: nothing to say.
-      expect(assistantMessageRequestSchema.safeParse({ ...message, text: ' ' }).success).toBe(
-        false,
-      );
     } finally {
       await app.close();
     }

@@ -347,3 +347,13 @@ it('holds a message whose kept attachment is gone instead of sending it without'
     { held: true, error: 'An attachment of this message is no longer on this phone.' },
   ]);
 });
+
+it("holds a message whose attachment the server refused, with the server's reason", async () => {
+  mockClient.sendAssistantMessage.mockRejectedValue(
+    new VerityApiError(400, '"Lease.pdf" is empty', { code: 'invalidAttachments' }),
+  );
+  await sendToVerity({ text: 'Compare these', input: 'text', attachments: [lease] });
+  // Kept, files included: the composer was cleared, so this is the only copy.
+  expect(await saved()).toMatchObject([{ held: true, error: '"Lease.pdf" is empty' }]);
+  expect(mockDocuments.size).toBe(1);
+});

@@ -151,13 +151,17 @@ export function deliveryOutcome(error: unknown): {
 }
 
 /** As {@link deliveryOutcome}, for a message that carried attachments. A server from
- *  before them refuses the field as an invalid request, or a large body outright. */
+ *  before them refuses the field as a bare invalid request (a current one names
+ *  every refusal with a code), and a body past its general limit outright. */
 export function attachmentDeliveryOutcome(error: unknown): ReturnType<typeof deliveryOutcome> {
-  if (
-    error instanceof VerityApiError &&
-    (error.status === 413 || (error.status === 400 && error.code === undefined))
-  )
+  if (error instanceof VerityApiError && error.status === 400 && error.code === undefined)
     return { action: 'hold', message: 'Update the server to send attachments to Verity.' };
+  if (error instanceof VerityApiError && error.status === 413)
+    return {
+      action: 'hold',
+      message:
+        'The attachments are too large for the server. Send fewer or smaller ones, or update the server if it is older than the app.',
+    };
   return deliveryOutcome(error);
 }
 
