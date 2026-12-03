@@ -212,7 +212,11 @@ import {
   type ViewToken,
 } from 'react-native';
 import { openLocalPreview } from '../../components/project/previewAccess';
-import { openFailureAlert, RunningServerCard } from '../../components/project/RunningServerCard';
+import {
+  openFailureAlert,
+  RunningServerCard,
+  runningServerHints,
+} from '../../components/project/RunningServerCard';
 import { StaticPreviewSheet } from '../../components/project/StaticPreviewSheet';
 import {
   PinnedScroll,
@@ -3959,87 +3963,82 @@ export const SessionChat = memo(function SessionChat({
         onChangeAccount={onConnectGoogleService}
         onDisable={disableGoogleService}
       />
-      {/* Below the connection bars (Docs, Gmail, Calendar, Contacts): those
-          describe the session itself, while a server comes and goes. */}
-      {session.devServers
-        ?.filter((server) => server.scope !== 'project')
-        .map((server) => {
-          // A managed server is named by its entry and opened through it: its
-          // address is the reserved one, not a fresh ad hoc share.
-          const entry = server.managedInstanceId
-            ? managedByInstance.get(server.managedInstanceId)
-            : undefined;
-          // The overview holds both access switches, so the card leads there.
-          const openEntry = () => {
-            setStaticPreviewOpen(true);
-          };
-          return (
-            <RunningServerCard
-              key={server.port}
-              server={entry ? { ...server, name: entry.name } : server}
-              managed={entry}
-              opening={previewOpening === server.port}
-              disabled={previewOpening !== null}
-              onOpen={() => {
-                if (!server.managedInstanceId) return void openDetectedLocally(server);
-                if (!entry?.instance) return openEntry();
-                setPreviewOpening(server.port);
-                void (async () => {
-                  let current = entry;
-                  const seen = managedServerApproval(current);
-                  if (!current.approved || current.instance?.awaitingApproval) {
-                    const allowed = await confirmManagedServerApproval(seen, {
-                      title: `Allow ${current.name} on your network?`,
-                      action: 'Allow',
-                      warning: 'Anyone on your network can open it while it runs.',
-                    });
-                    if (!allowed) return;
-                    const approved = await client.approveManagedDevServer(
-                      sessionId,
-                      current.id,
-                      seen,
-                    );
-                    current = approved.find((value) => value.id === current.id) ?? current;
-                  }
-                  const url = current.instance?.url;
-                  if (!url || !current.instance) return openEntry();
-                  const localShareId =
-                    current.instance.localShareId ??
-                    (await client.listSessionLocalPreviewShares(sessionId)).find(
-                      (share) =>
-                        share.sessionId === sessionId &&
-                        share.targetPort === current.instance?.sandboxPort &&
-                        new URL(share.url).origin === new URL(url).origin,
-                    )?.id;
-                  if (!localShareId)
-                    throw new Error('Network access changed. Refresh and try again.');
-                  const capabilities = await client
-                    .getPreviewCapabilities()
-                    .catch(() => ({ publicSharing: 'unavailable' as const }));
-                  await openLocalPreview(
-                    { id: localShareId, url } as LocalPreviewShare,
-                    capabilities.publicSharing,
-                    openEntry,
-                    () => router.push('/settings/premium'),
+      {runningServerHints(session.devServers ?? [], managedByInstance).map((server) => {
+        const entry = server.managedInstanceId
+          ? managedByInstance.get(server.managedInstanceId)
+          : undefined;
+        // The overview holds both access switches, so the card leads there.
+        const openEntry = () => {
+          setStaticPreviewOpen(true);
+        };
+        return (
+          <RunningServerCard
+            key={server.managedInstanceId ?? server.port}
+            sessionId={sessionId}
+            server={entry ? { ...server, name: entry.name } : server}
+            managed={entry}
+            opening={previewOpening === server.port}
+            disabled={previewOpening !== null}
+            onOpen={() => {
+              if (!server.managedInstanceId) return void openDetectedLocally(server);
+              if (!entry?.instance) return openEntry();
+              setPreviewOpening(server.port);
+              void (async () => {
+                let current = entry;
+                const seen = managedServerApproval(current);
+                if (!current.approved || current.instance?.awaitingApproval) {
+                  const allowed = await confirmManagedServerApproval(seen, {
+                    title: `Allow ${current.name} on your network?`,
+                    action: 'Allow',
+                    warning: 'Anyone on your network can open it while it runs.',
+                  });
+                  if (!allowed) return;
+                  const approved = await client.approveManagedDevServer(
+                    sessionId,
+                    current.id,
+                    seen,
                   );
-                })()
-                  .catch(async (caught: unknown) => {
-                    Alert.alert(
-                      'Could not open preview',
-                      caught instanceof Error ? caught.message : 'Try again.',
-                    );
-                    await refreshManaged();
-                  })
-                  .finally(() => setPreviewOpening(null));
-              }}
-              onShare={() => {
-                if (server.managedInstanceId) return openEntry();
-                setPreviewServer(server);
-                setStaticPreviewOpen(true);
-              }}
-            />
-          );
-        })}
+                  current = approved.find((value) => value.id === current.id) ?? current;
+                }
+                const url = current.instance?.url;
+                if (!url || !current.instance) return openEntry();
+                const localShareId =
+                  current.instance.localShareId ??
+                  (await client.listSessionLocalPreviewShares(sessionId)).find(
+                    (share) =>
+                      share.sessionId === sessionId &&
+                      share.targetPort === current.instance?.sandboxPort &&
+                      new URL(share.url).origin === new URL(url).origin,
+                  )?.id;
+                if (!localShareId)
+                  throw new Error('Network access changed. Refresh and try again.');
+                const capabilities = await client
+                  .getPreviewCapabilities()
+                  .catch(() => ({ publicSharing: 'unavailable' as const }));
+                await openLocalPreview(
+                  { id: localShareId, url } as LocalPreviewShare,
+                  capabilities.publicSharing,
+                  openEntry,
+                  () => router.push('/settings/premium'),
+                );
+              })()
+                .catch(async (caught: unknown) => {
+                  Alert.alert(
+                    'Could not open preview',
+                    caught instanceof Error ? caught.message : 'Try again.',
+                  );
+                  await refreshManaged();
+                })
+                .finally(() => setPreviewOpening(null));
+            }}
+            onShare={() => {
+              if (server.managedInstanceId) return openEntry();
+              setPreviewServer(server);
+              setStaticPreviewOpen(true);
+            }}
+          />
+        );
+      })}
       {switcherOpen ? (
         <BranchSwitcherSheet
           client={client}

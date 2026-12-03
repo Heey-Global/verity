@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { QAIssue } from '../project-qa-api.js';
+import { projectQAStateSchema, qaRepairBlockerKinds, type QAIssue } from '../project-qa-api.js';
 import {
   QA_CASE_PHASES,
   QA_HISTORY_DAYS,
@@ -8,6 +8,7 @@ import {
   qaDuration,
   qaHistory,
   qaHistoryView,
+  qaBlockerLabel,
   qaInProgress,
   qaInProgressView,
 } from './qaCases.js';
@@ -33,11 +34,76 @@ const issue = (over: Partial<QAIssue> = {}): QAIssue => ({
   originSessionId: null,
   detectedAt: ago(40),
   updatedAt: ago(10),
+  stage: null,
   ...over,
 });
+const STATE = {
+  enabled: true,
+  coding: true,
+  mode: 'automatic',
+  sessionId: null,
+  brakeAt: null,
+  checkedAt: null,
+  sources: {
+    pullRequests: { readable: true, failing: 1 },
+    ci: { readable: true, failing: 0 },
+  },
+  repairSessions: [],
+};
 const phase = (over: Partial<QAIssue>) => QA_CASE_PHASES[qaInProgressView(issue(over)).phase];
 
-describe('cases in progress', () => {
+describe('cases in progress, as the server stages them', () => {
+  const staged = (stage: QAIssue['stage'], over: Partial<QAIssue> = {}) =>
+    qaInProgressView(issue({ stage, ...over }));
+
+  it('shows a case red again after a try as failed, with the reason it waits', () => {
+    // Tries alone once made this "Checking" while the forge showed it red.
+    const view = staged(
+      { phase: 'failed', blocker: { kind: 'next_review', at: '2026-11-21T05:37:00' } },
+      { roundsUsed: 2, roundsAllowed: 5, failing: '2 of 9 checks failed' },
+    );
+    expect(QA_CASE_PHASES[view.phase]).toBe('Failed');
+    expect(view.subtitle).toBe(
+      'PR #3147 · 2 of 9 checks failed · failed after try 2 of 5 · QA looks at it at 05:37',
+    );
+  });
+
+  it('says why nobody repairs a failed case', () => {
+    expect(staged({ phase: 'failed', blocker: { kind: 'fork' } }).subtitle).toBe(
+      'PR #3147 · Lint · fork PR, QA can’t push here',
+    );
+    expect(staged({ phase: 'failed', blocker: { kind: 'queued', ahead: 2 } }).subtitle).toBe(
+      'PR #3147 · Lint · queued, 2 ahead',
+    );
+    expect(staged({ phase: 'failed', blocker: { kind: 'own_session' } }).subtitle).toBe(
+      'PR #3147 · Lint · waiting for its session',
+    );
+  });
+
+  it('names who repairs and when checks run', () => {
+    const repairing = staged({ phase: 'repairing', blocker: null }, { originSessionId: 's' });
+    expect(QA_CASE_PHASES[repairing.phase]).toBe('Repairing');
+    expect(repairing.subtitle).toBe('PR #3147 · Lint · its session repairs, try 1 of 2');
+    const checking = staged({ phase: 'checking', blocker: null }, { roundsUsed: 1 });
+    expect(QA_CASE_PHASES[checking.phase]).toBe('Checking');
+    expect(checking.subtitle).toBe('PR #3147 · Lint · checks running after try 1 of 2');
+  });
+
+  it('labels every reason the server sends', () => {
+    for (const kind of qaRepairBlockerKinds)
+      expect(qaBlockerLabel({ kind, ahead: 0, at: ago(0) })).toMatch(/\S/);
+  });
+
+  it('keeps the page when a newer server sends a reason this app does not know', () => {
+    const parsed = projectQAStateSchema.parse({
+      ...STATE,
+      issues: [{ ...issue(), stage: { phase: 'failed', blocker: { kind: 'later' } } }],
+    });
+    expect(parsed.issues[0]?.stage).toEqual({ phase: 'failed', blocker: null });
+  });
+});
+
+describe('cases in progress from older servers', () => {
   it('names the phase from who works on the case and whether a try has ended', () => {
     expect(phase({})).toBe('Failed');
     expect(phase({ repairing: true, roundsUsed: 1 })).toBe('Repairing');

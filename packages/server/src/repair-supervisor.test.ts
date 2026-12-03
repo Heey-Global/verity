@@ -197,6 +197,16 @@ describe('repair supervision', () => {
       owned: true,
     });
   });
+  it('repairs no pull request from a fork it cannot push to', async () => {
+    // The QA page says "QA can't push here" for the same reason (qa-repair-blocker.ts).
+    await ctx.store.repairs.configure('a', 'user', 'automatic');
+    const h = harness();
+    h.observation.page.pulls[0]!.fork = true;
+    await h.supervisor.sweep();
+    expect(h.deps.spawn).not.toHaveBeenCalled();
+    expect(h.deps.dispatch).not.toHaveBeenCalled();
+    expect((await ctx.store.repairs.incidents('a'))[0]?.state).toBe('open');
+  });
   it('respects active project sessions and revoked grants', async () => {
     await ctx.store.repairs.configure('a', 'user', 'automatic');
     const h = harness();

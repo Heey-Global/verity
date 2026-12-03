@@ -21,7 +21,8 @@ export interface QARowView {
 export const QA_FRESH_MS = 10 * 60_000;
 const UNREADABLE = new Set(['unavailable', 'access-revoked', 'pending']);
 
-function clock(iso: string): string {
+/** "05:37": the time of day, on the device's clock. */
+export function clock(iso: string): string {
   const date = new Date(iso);
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
