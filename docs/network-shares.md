@@ -108,6 +108,7 @@ Agents in Claude and Codex sessions use these tools:
   includes an escaped `path` relative to the granted folder. Copy that value
   verbatim into subsequent calls. Some SMB servers use these characters to
   represent punctuation in filenames created on macOS.
+- `verity_share_stat`: item type, size and metadata version without reading content.
 - `verity_share_read`: a file's content, as text when it is valid UTF-8 and as
   base64 otherwise, with its version.
 - `verity_share_create`: a new file. It fails if the name already exists and
@@ -119,8 +120,9 @@ Agents in Claude and Codex sessions use these tools:
 - `verity_share_rename`: gives a file or folder a new name in the same folder.
 - `verity_share_move`: moves a file or folder within the granted folder, or into
   another read-write folder the project was granted on the same share.
-- `verity_share_delete`: deletes a file, only while it still has the version from
-  the agent's latest read, or an empty folder.
+- `verity_share_delete`: deletes a file with the version from the latest stat
+  (or a legacy read version), an empty folder, or an entire folder tree with
+  `kind: folder` and `recursive: true`.
 
 Replacing, renaming, moving and deleting each need an approval card. Only
 someone with Read & write in the folder can allow it, and for a move also at
@@ -137,8 +139,17 @@ the share. On a Synology NAS, enable it in **Control Panel › Shared Folder ›
 Edit › Enable Recycle Bin**; other NAS systems and Samba (`vfs objects =
 recycle`) offer the same. Verity moves a file aside before deleting it, so in the
 recycle bin it appears under a hidden name that keeps the original one:
-`.verity-<random>.<name>.old`. Folders are only deleted when empty, and files larger
-than 10 MB cannot be deleted, because the version check reads them first.
+`.verity-<random>.<name>.old`. Metadata-based deletion compares SMB timestamps, type and size without downloading
+the file, so it also works above the 10 MB content-read limit. Changes that
+leave these values identical at the NAS's timestamp precision are
+indistinguishable from the current metadata.
+
+Recursive deletion asks for one approval and shows the target, file and subfolder
+counts, and total size. The operation supports up to 500 entries, including the
+target folder. Verity checks the inventory again before removing its entries
+and stops if it detects a change or an error. SMB does not provide an atomic
+delete for a directory tree. If the operation stops partway through, check the
+remaining contents before asking for another approval.
 
 The granted folder itself cannot be renamed, moved or deleted. Neither can a
 folder that is granted to any project or contains one, nor can something be

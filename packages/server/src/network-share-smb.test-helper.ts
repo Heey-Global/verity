@@ -65,11 +65,23 @@ function fakeSmbclient(): void {
     if (command === 'allinfo') {
       const target = local(args[0]!);
       if (!fs.existsSync(target)) missing();
-      else if (fs.statSync(target).isDirectory()) say('attributes:  (10)');
-      else say(`attributes:  (80)\nstream: [::$DATA], ${fs.statSync(target).size} bytes`);
+      else {
+        const info = fs.statSync(target);
+        say(`create_time: ${info.birthtimeMs}\nwrite_time: ${info.mtimeMs}`);
+        if (info.isDirectory()) say('attributes:  (10)');
+        else say(`attributes:  (80)\nstream: [::$DATA], ${info.size} bytes`);
+      }
       // Grow after reporting the size, in this unlimited probe process, so the
       // following transfer meets a source larger than the probe promised.
       for (const fault of faults) if ('growTo' in fault) fs.truncateSync(target, fault.growTo);
+    } else if (command === 'ls') {
+      const parent = path.dirname(local(args[0]!));
+      for (const entry of fs.readdirSync(parent, { withFileTypes: true })) {
+        const attributes =
+          (entry.isDirectory() ? 'D' : 'A') + (entry.name.startsWith('.') ? 'H' : '');
+        const size = fs.statSync(path.join(parent, entry.name)).size;
+        say(`  ${entry.name}    ${attributes}    ${size}  Fri Nov 27 11:44:28 2026`);
+      }
     } else if (command === 'put') fs.copyFileSync(args[0]!, local(args[1]!));
     else if (command === 'get') {
       const source = local(args[0]!);

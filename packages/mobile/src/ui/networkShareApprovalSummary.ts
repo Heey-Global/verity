@@ -12,6 +12,7 @@ export interface NetworkShareApprovalSummary {
   destination: string[] | null;
   /** A replacement's size and, when it is text, its beginning. */
   content: { bytes: number; preview: string | null } | null;
+  recursiveDelete?: { files: number; folders: number; bytes: number };
 }
 
 const ACTIONS = new Set(['update', 'rename', 'move', 'delete']);
@@ -26,7 +27,7 @@ export function networkShareApprovalSummary(input: unknown): NetworkShareApprova
   const value = (input as Record<string, unknown>)['networkShare'];
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
   const fields = value as Record<string, unknown>;
-  const { action, kind, share, location, destination, content } = fields;
+  const { action, kind, share, location, destination, content, recursiveDelete } = fields;
   if (
     typeof action !== 'string' ||
     !ACTIONS.has(action) ||
@@ -49,7 +50,21 @@ export function networkShareApprovalSummary(input: unknown): NetworkShareApprova
       return null;
     replacement = { bytes, preview: preview ?? null };
   }
+  let tree: NetworkShareApprovalSummary['recursiveDelete'];
+  if (recursiveDelete !== undefined) {
+    if (
+      action !== 'delete' ||
+      kind !== 'folder' ||
+      typeof recursiveDelete !== 'object' ||
+      recursiveDelete === null
+    )
+      return null;
+    const { files, folders, bytes } = recursiveDelete as Record<string, unknown>;
+    if (!isCount(files) || !isCount(folders) || !isCount(bytes)) return null;
+    tree = { files, folders, bytes };
+  }
   return {
+    ...(tree === undefined ? {} : { recursiveDelete: tree }),
     action: action as NetworkShareApprovalSummary['action'],
     kind,
     share,
@@ -57,6 +72,16 @@ export function networkShareApprovalSummary(input: unknown): NetworkShareApprova
     destination: names(destination) ? destination : null,
     content: replacement,
   };
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+export function networkShareDeleteScope(summary: NetworkShareApprovalSummary): string | undefined {
+  const tree = summary.recursiveDelete;
+  if (!tree) return undefined;
+  return `${tree.files} ${tree.files === 1 ? 'file' : 'files'} · ${tree.folders} ${tree.folders === 1 ? 'subfolder' : 'subfolders'} · ${formatBytes(tree.bytes)}`;
 }
 
 /** The card's headline, for example “Delete file on Studio NAS?”. */
@@ -94,8 +119,9 @@ const quoted = (name: string) => (SEPARATOR_LIKE.test(name) ? JSON.stringify(nam
 export function networkShareApprovalEffect(summary: NetworkShareApprovalSummary): string {
   switch (summary.action) {
     case 'delete':
+      if (summary.recursiveDelete) return 'Allowing deletes this folder and all listed contents.';
       return summary.kind === 'file'
-        ? 'Deletes the version the agent read. If the file changed since, nothing is deleted.'
+        ? 'Deletes the version the agent checked. If the file changed since, nothing is deleted.'
         : 'Deletes the folder only if it is empty.';
     case 'rename':
       return 'Stays in the same folder. Nothing is replaced; the rename fails if the name is taken.';
@@ -111,6 +137,9 @@ export function networkShareApprovalEffect(summary: NetworkShareApprovalSummary)
 /** Deleting leaves nothing to restore through Verity; the card says so plainly. */
 export const NETWORK_SHARE_DELETE_WARNING =
   'Verity keeps no copy. The file can only be recovered if the NAS keeps a recycle bin for this share.';
+
+export const NETWORK_SHARE_FOLDER_DELETE_WARNING =
+  'Deletion is permanent. Verity cannot restore the folder or its contents.';
 
 function formatBytes(bytes: number): string {
   if (bytes < 1000) return `${String(bytes)} bytes`;

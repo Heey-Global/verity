@@ -1007,6 +1007,8 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
         request: request.data,
       });
     } catch (error) {
+      if (toolName === 'verity_network_shares' && error instanceof ControlPlaneSessionToolError)
+        return refuseControlPlane(error);
       const detail =
         (toolName === 'verity_http_request' || toolName === 'verity_secret_run') &&
         error instanceof DopplerSecretResolutionError &&

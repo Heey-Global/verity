@@ -110,6 +110,23 @@ describe.skipIf(!config)('SmbClient against Samba', () => {
     expect(await failure(client.read(target(), `${base}/Briefs`))).toBe('not_a_file');
   });
 
+  it('moves a populated folder and deletes its tree with metadata only', async () => {
+    mkdirSync(local('To remove', 'Nested'), { recursive: true });
+    writeFileSync(local('To remove', 'Nested', 'large.bin'), Buffer.alloc(11_000_000));
+    await client.rename(target(), 'folder', `${base}/To remove`, `${base}/Renamed`);
+    await client.rename(target(), 'folder', `${base}/Renamed`, `${base}/Other/Moved`);
+    const path = `${base}/Other/Moved`;
+    const large = `${path}/Nested/large.bin`;
+    const version = await client.stat(target(), large);
+    expect(version.size).toBe(11_000_000);
+    await client.deleteFile(target(), large, version.version);
+    writeFileSync(local('Other', 'Moved', 'Nested', '.hidden'), 'hidden');
+    const tree = await client.inspectDeleteTree(target(), path);
+    expect(tree).toMatchObject({ files: 1, folders: 1, bytes: 6 });
+    await client.deleteTree(target(), path, tree.digest);
+    expect(await failure(client.info(target(), path))).toBe('not_found');
+  });
+
   it('creates files without ever replacing one', async () => {
     await client.create(target(), `${base}/Briefs/new notes.md`, Buffer.from('fresh'));
     expect(readFileSync(local('Briefs', 'new notes.md'), 'utf8')).toBe('fresh');

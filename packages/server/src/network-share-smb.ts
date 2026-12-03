@@ -2,6 +2,7 @@
 // demands transport encryption (`--client-protection=encrypt`), so a server
 // that cannot encrypt is refused rather than spoken to in the clear. The
 // password reaches smbclient through its environment, never its arguments.
+import { normalizeNetworkSharePath } from '@verity/store';
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
@@ -36,7 +37,7 @@ export interface NetworkShareEntry {
 export interface NetworkShareFileInfo {
   kind: 'folder' | 'file';
   size: number;
-  /** A digest of the file's bytes; see {@link contentVersion}. */
+  /** A content version for writes or a metadata version for stat. */
   version: string;
 }
 
@@ -72,7 +73,8 @@ const MESSAGES: Record<NetworkShareErrorCode, string> = {
   too_large: `Files on network shares are limited to ${NETWORK_SHARE_MAX_FILE_BYTES / 1_000_000} MB.`,
   not_a_file: 'This is a folder, not a file.',
   not_a_folder: 'This is a file, not a folder.',
-  not_empty: 'The folder is not empty. Only empty folders can be deleted.',
+  not_empty:
+    'The folder is not empty. Use recursive deletion to delete a folder with its contents.',
   timeout: 'The NAS did not answer in time.',
   restore_failed:
     'The file could not be put back automatically. The previous version is kept next to it under a hidden .verity-….old name.',
@@ -334,7 +336,7 @@ function succeeded(output: string | undefined): string {
 
 const LS_LINE = /^ {2}(.+?)\s+([A-Z]*)\s+(\d+)\s+\w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4}$/;
 
-export function parseListing(output: string): NetworkShareEntry[] {
+export function parseListing(output: string, includeHidden = false): NetworkShareEntry[] {
   const entries: NetworkShareEntry[] = [];
   for (const line of output.split('\n')) {
     const match = LS_LINE.exec(line);
@@ -342,7 +344,7 @@ export function parseListing(output: string): NetworkShareEntry[] {
     const [, name, attributes, size] = match;
     if (name === '.' || name === '..') continue;
     // Hidden and system entries (#recycle, @eaDir, desktop.ini) are NAS plumbing.
-    if (attributes!.includes('H') || attributes!.includes('S')) continue;
+    if (!includeHidden && (attributes!.includes('H') || attributes!.includes('S'))) continue;
     entries.push({
       name: name!,
       kind: attributes!.includes('D') ? 'folder' : 'file',
@@ -457,6 +459,89 @@ async function moveAsideMatching(
   const replaced = copy === undefined ? undefined : contentVersion(copy);
   if (failure !== undefined || replaced !== expectedVersion)
     return recover(failure ?? new NetworkShareError('conflict'), statusOf(moveAside) === undefined);
+}
+
+const METADATA_PREFIX = 'meta:';
+const MAX_DELETE_ENTRIES = 500;
+
+type DeleteInventory = { digest: string; files: number; folders: number; bytes: number };
+
+function metadata(output: string): NetworkShareFileInfo & { created: string } {
+  const info = parseInfo(output);
+  const created = /^create_time:[ \t]*(.+)$/m.exec(output)?.[1];
+  const written = /^write_time:[ \t]*(.+)$/m.exec(output)?.[1];
+  const attributes = /^attributes:.*\(([0-9a-f]+)\)/im.exec(output)?.[1];
+  if (
+    !created ||
+    !written ||
+    attributes === undefined ||
+    (Number.parseInt(attributes, 16) & 0x400) !== 0 ||
+    !Number.isSafeInteger(info.size)
+  )
+    throw new NetworkShareError(
+      'failed',
+      undefined,
+      'The NAS did not provide supported item metadata.',
+    );
+  // Access and change timestamps can be updated by inspecting or renaming an item.
+  const version =
+    METADATA_PREFIX +
+    contentVersion(Buffer.from(JSON.stringify([info.kind, info.size, created, written])));
+  return { ...info, version, created };
+}
+
+async function itemMetadata(run: Run, target: SmbTarget, path: string) {
+  return metadata(succeeded((await run(target, [`allinfo ${remote(path)}`]))[0]));
+}
+
+async function deleteInventory(run: Run, target: SmbTarget, root: string) {
+  const entries = [{ name: '', ...(await itemMetadata(run, target, root)) }];
+  if (entries[0]!.kind !== 'folder') throw new NetworkShareError('not_a_folder');
+  let files = 0;
+  let bytes = 0;
+  for (const entry of entries) {
+    if (entry.kind === 'file') {
+      files++;
+      bytes += entry.size;
+      continue;
+    }
+    const parent = entry.name ? `${root}/${entry.name}` : root;
+    const listing = succeeded((await run(target, [`ls ${remote(`${parent}/*`)}`]))[0]);
+    const children = parseListing(listing, true);
+    if (entries.length + children.length > MAX_DELETE_ENTRIES)
+      throw new NetworkShareError(
+        'failed',
+        undefined,
+        'Recursive deletion supports at most 500 entries, including the target folder.',
+      );
+    const paths = children.map(({ name }) => {
+      const path = `${parent}/${name}`;
+      if (/[\\/]/u.test(name) || normalizeNetworkSharePath(path) !== path)
+        throw new NetworkShareError(
+          'failed',
+          undefined,
+          'The folder contains a name that cannot be changed through Verity.',
+        );
+      return path;
+    });
+    if (new Set(paths.map((path) => path.toLowerCase())).size !== paths.length)
+      throw new NetworkShareError('conflict');
+    if (paths.length === 0) continue;
+    const outputs = await run(
+      target,
+      paths.map((path) => `allinfo ${remote(path)}`),
+    );
+    for (const [index, path] of paths.entries()) {
+      const info = metadata(succeeded(outputs[index]));
+      if (info.kind !== children[index]!.kind) throw new NetworkShareError('conflict');
+      entries.push({ name: path.slice(root.length + 1), ...info });
+    }
+  }
+  const digest = createHash('sha256')
+    .update(JSON.stringify(entries.map(({ name, version }) => [name, version])))
+    .digest('hex');
+  const summary: DeleteInventory = { digest, files, folders: entries.length - files - 1, bytes };
+  return { entries, summary };
 }
 
 /** Network share operations against one target, each step one encrypted smbclient run. */
@@ -694,13 +779,78 @@ export class SmbClient {
     });
   }
 
+  async stat(target: SmbTarget, path: string): Promise<NetworkShareFileInfo> {
+    return this.batches(async (run) => {
+      const { kind, size, version } = await itemMetadata(run, target, path);
+      return { kind, size, version };
+    });
+  }
+
+  async inspectDeleteTree(target: SmbTarget, path: string): Promise<DeleteInventory> {
+    return this.batches(async (run) => (await deleteInventory(run, target, path)).summary);
+  }
+
+  async deleteTree(target: SmbTarget, path: string, digest: string): Promise<void> {
+    await this.batches(async (run) => {
+      const conflict = new NetworkShareError(
+        'conflict',
+        undefined,
+        'The folder changed since approval. Ask again.',
+      );
+      if ((await deleteInventory(run, target, path)).summary.digest !== digest) throw conflict;
+      const previous = sibling(path, 'old');
+      const recover = asideRecovery(run, target, path, previous);
+      let removed = 0;
+      let deleting = false;
+      let moved = true;
+      try {
+        const renameError = statusOf(
+          (await run(target, [`rename ${remote(path)} ${remote(previous)}`]))[0],
+        );
+        if (renameError) {
+          moved = false;
+          throw renameError;
+        }
+        const inventory = await deleteInventory(run, target, previous);
+        if (inventory.summary.digest !== digest) throw conflict;
+        for (const entry of inventory.entries.reverse()) {
+          const item = entry.name ? `${previous}/${entry.name}` : previous;
+          const current = await itemMetadata(run, target, item);
+          // Deleting children changes the parent folder's last write timestamp.
+          if (
+            current.kind !== entry.kind ||
+            (entry.kind === 'file'
+              ? current.version !== entry.version
+              : current.created !== entry.created)
+          )
+            throw conflict;
+          deleting = true;
+          if (entry.kind === 'file') await deleteMatchingMetadata(run, target, item, entry.version);
+          else succeeded((await run(target, [`rmdir ${remote(item)}`]))[0]);
+          removed++;
+        }
+      } catch (error) {
+        const cause = deleting
+          ? new NetworkShareError(
+              'failed',
+              undefined,
+              `Recursive deletion stopped after confirming ${removed} removals. Check the folder for remaining items before asking again.`,
+            )
+          : error;
+        if (moved) return recover(cause, true);
+        throw cause;
+      }
+    });
+  }
+
   /**
-   * Deletes a file whose content is still `expectedVersion`. The file is moved
-   * aside and compared first, as for {@link update}, so a version someone saved
-   * meanwhile is put back instead of deleted.
+   * Deletes the file only if its version still matches. Check the version
+   * after moving the file aside so an intervening replacement can be restored.
    */
   async deleteFile(target: SmbTarget, path: string, expectedVersion: string): Promise<void> {
     await this.batches(async (run, dir) => {
+      if (expectedVersion.startsWith(METADATA_PREFIX))
+        return deleteMatchingMetadata(run, target, path, expectedVersion);
       const current = await expectKind(run, target, path, 'file');
       if (current.size > NETWORK_SHARE_MAX_FILE_BYTES) throw new NetworkShareError('too_large');
       const previous = sibling(path, 'old');
@@ -732,6 +882,36 @@ export class SmbClient {
       await expectKind(run, target, path, 'folder');
       succeeded((await run(target, [`rmdir ${remote(path)}`]))[0]);
     });
+  }
+}
+
+async function deleteMatchingMetadata(run: Run, target: SmbTarget, path: string, version: string) {
+  const previous = sibling(path, 'old');
+  const recover = asideRecovery(run, target, path, previous);
+  let moved = false;
+  try {
+    const current = await itemMetadata(run, target, path);
+    if (current.kind !== 'file' || current.version !== version)
+      throw new NetworkShareError('conflict');
+    moved = true;
+    const status = statusOf((await run(target, [`rename ${remote(path)} ${remote(previous)}`]))[0]);
+    if (status) {
+      moved = false;
+      throw status;
+    }
+    const staged = await itemMetadata(run, target, previous);
+    if (staged.kind !== 'file' || staged.version !== version)
+      throw new NetworkShareError('conflict');
+    try {
+      succeeded((await run(target, [`del ${remote(previous)}`]))[0]);
+    } catch (error) {
+      const remaining = await run(target, [`allinfo ${remote(previous)}`]).catch(() => undefined);
+      if (remaining && statusOf(remaining[0])?.code === 'not_found') return;
+      throw error;
+    }
+  } catch (error) {
+    if (moved) return recover(error, true);
+    throw error;
   }
 }
 
@@ -786,4 +966,4 @@ export type NetworkShareClient = Pick<
   | 'deleteFile'
   | 'deleteFolder'
 > &
-  Partial<Pick<SmbClient, 'download'>>;
+  Partial<Pick<SmbClient, 'download' | 'stat' | 'inspectDeleteTree' | 'deleteTree'>>;

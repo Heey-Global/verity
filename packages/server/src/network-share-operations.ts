@@ -124,7 +124,8 @@ export function createNetworkShareOperations(deps: {
     if (!networkSharePathWithin(folder.path, sharePath))
       throw new NetworkShareRefusal('outside', 'The path leaves the shared folder.');
     if (
-      (request.action === 'read' ||
+      (request.action === 'stat' ||
+        request.action === 'read' ||
         request.action === 'download' ||
         networkShareIsMutation(request)) &&
       relative === ''

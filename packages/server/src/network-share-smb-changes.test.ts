@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -156,5 +156,44 @@ describe('folders and names on a share', () => {
       'not_a_file',
     );
     expect(fake.entries()).toEqual(untouched);
+  });
+});
+
+describe('metadata-based deletion', () => {
+  it('deletes files above the content read limit', async () => {
+    truncateSync(join(fake.root, 'notes.md'), 11_000_000);
+    const client = fake.client();
+    const info = await client.stat(FAKE_TARGET, 'notes.md');
+    expect(info).toMatchObject({ kind: 'file', size: 11_000_000 });
+    await client.deleteFile(FAKE_TARGET, 'notes.md', info.version);
+    expect(fake.entries()).toEqual(without('notes.md'));
+  });
+
+  it('removes nested and hidden contents from the approved folder only', async () => {
+    const client = fake.client();
+    mkdirSync(join(fake.root, 'Reviews', 'Nested'));
+    writeFileSync(join(fake.root, 'Reviews', 'Nested', '.hidden'), 'secret');
+    const tree = await client.inspectDeleteTree(FAKE_TARGET, 'Reviews');
+    expect(tree).toMatchObject({ files: 2, folders: 1, bytes: 9 });
+    await client.deleteTree(FAKE_TARGET, 'Reviews', tree.digest);
+    expect(fake.entries()).toEqual({ 'notes.md': 'original text\n', Empty: '/' });
+  });
+
+  it('restores the remaining folder and reports a partial delete if SMB drops', async () => {
+    const tree = await fake.client().inspectDeleteTree(FAKE_TARGET, 'Reviews');
+    // Command 17 is rmdir after the single file has already been removed.
+    const client = fake.client([{ at: 17, drop: 'before' }]);
+    await expect(client.deleteTree(FAKE_TARGET, 'Reviews', tree.digest)).rejects.toThrow(
+      'after confirming 1 removals',
+    );
+    expect(fake.entries()).toEqual(without('Reviews/q1.md'));
+  });
+
+  it('refuses to delete an updated tree under the old approval', async () => {
+    const client = fake.client();
+    const tree = await client.inspectDeleteTree(FAKE_TARGET, 'Reviews');
+    writeFileSync(join(fake.root, 'Reviews', 'q1.md'), 'updated');
+    expect(await code(client.deleteTree(FAKE_TARGET, 'Reviews', tree.digest))).toBe('conflict');
+    expect(fake.entries()).toEqual({ ...untouched, 'Reviews/q1.md': 'updated' });
   });
 });

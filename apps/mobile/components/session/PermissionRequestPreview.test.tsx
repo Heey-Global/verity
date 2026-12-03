@@ -54,3 +54,24 @@ it('keeps the full request for anything it cannot describe', () => {
   render(<PermissionRequestPreview tool="verity_other" input={deleteCard} />);
   expect(screen.getByTestId('permission-request-details')).toBeTruthy();
 });
+
+it('shows the approved scope and permanent deletion warning for a folder tree', () => {
+  render(
+    <PermissionRequestPreview
+      tool="verity_network_shares"
+      input={{
+        networkShare: {
+          action: 'delete',
+          kind: 'folder',
+          share: 'Studio NAS',
+          location: ['Studio NAS', 'Archive', 'Old exports'],
+          recursiveDelete: { files: 25, folders: 3, bytes: 8_400_000 },
+        },
+      }}
+    />,
+  );
+  expect(screen.getByText('25 files · 3 subfolders · 8.4 MB')).toBeTruthy();
+  expect(
+    screen.getByText('Deletion is permanent. Verity cannot restore the folder or its contents.'),
+  ).toBeTruthy();
+});

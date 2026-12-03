@@ -15,6 +15,8 @@ import {
 import { matrixSendSummary } from './matrixSendSummary.js';
 import {
   NETWORK_SHARE_DELETE_WARNING,
+  NETWORK_SHARE_FOLDER_DELETE_WARNING,
+  networkShareDeleteScope,
   networkShareApprovalEffect,
   networkShareApprovalSummary,
   networkShareApprovalTitle,
@@ -219,7 +221,8 @@ function summarize(
       lines: [{ kind: 'text', text: spellOutBidiControls(matrix.body) }],
     };
   const share = tool === 'verity_network_shares' ? networkShareApprovalSummary(input) : null;
-  if (share !== null)
+  if (share !== null) {
+    const scope = networkShareDeleteScope(share);
     return {
       title: spellOutBidiControls(networkShareApprovalTitle(share)),
       lines: [
@@ -236,12 +239,22 @@ function summarize(
                 ),
               },
             ]),
+        ...(scope === undefined ? [] : [{ kind: 'text' as const, text: scope }]),
         { kind: 'text', text: networkShareApprovalEffect(share) },
-        ...(share.action === 'delete' && share.kind === 'file'
-          ? [{ kind: 'text' as const, text: NETWORK_SHARE_DELETE_WARNING }]
+        ...(share.action === 'delete'
+          ? [
+              {
+                kind: 'text' as const,
+                text:
+                  share.kind === 'file'
+                    ? NETWORK_SHARE_DELETE_WARNING
+                    : NETWORK_SHARE_FOLDER_DELETE_WARNING,
+              },
+            ]
           : []),
       ],
     };
+  }
   const gmail = tool === 'verity_gmail' ? gmailSendSummary(input) : null;
   if (gmail !== null)
     return {

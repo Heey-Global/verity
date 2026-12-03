@@ -2032,11 +2032,11 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
           request: input,
           userId: (await runningTurnInitiator(sessionId, turnId))?.userId,
         });
-        // The card shows the stored draft itself, never the agent's description of it;
-        // a network share change is shown by its folders' names, not the agent's IDs.
+        // Cards show server-resolved details instead of the agent's description.
+        const sharePresentationInput = { projectId, sessionId, turnId, request: input };
         const presentation =
           toolName === 'verity_network_shares'
-            ? await networkShareTool.presentation({ projectId, sessionId, turnId, request: input })
+            ? await networkShareTool.presentation(sharePresentationInput, authorizationSnapshot)
             : toolName === 'verity_scheduling'
               ? await schedulingTool.presentation({ projectId, sessionId, request: input })
               : undefined;
