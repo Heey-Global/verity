@@ -198,6 +198,18 @@ class ComposedProof(unittest.TestCase):
             path.write_text(json.dumps(helper))
             self.assertTrue(composed.verify(root)['complete'])
 
+    def test_rejects_reversed_helper_snapshot_timestamps(self):
+        for timestamp in ('1200000000', '3100000000'):
+            with self.subTest(timestamp=timestamp), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.fixture(root)
+                path = root / 'composed-helper-proof.json'
+                helper = json.loads(path.read_text())
+                helper['live']['clocks']['bootBeforeNs'] = timestamp
+                path.write_text(json.dumps(helper))
+                with self.assertRaises(AssertionError):
+                    composed.verify(root)
+
     def test_rejects_helper_killed_without_an_active_lease(self):
         for field, value in [('accepted', 0), ('deadline_ns', '1300000000'),
                              ('deadline_ns', '2600000000')]:
