@@ -261,7 +261,10 @@ export function qaHistoryView(issue: QAIssue, now = Date.now()): QAHistoryView {
   };
 }
 
-/** A settled case nobody worked on: green again without QA, its session or the user. */
+/**
+ * A settled case green again without a repair by QA or its session. A fix pushed
+ * by hand looks the same; Verity cannot tell it apart.
+ */
 function fixedOnItsOwn(issue: QAIssue): boolean {
   return issue.state === 'resolved' && issue.roundsUsed === 0 && !issue.originSessionId;
 }

@@ -164,8 +164,9 @@ it. "History" shows the cases
 settled in the last 30 days, newest first, with how each ended: fixed and how
 long it took, taken over by the user, or put off until the pull request
 changes. Only cases someone worked on get a row of their own: QA, the session
-that owns the pull request, or the user. Cases that turned green again without
-anyone are gathered in one row, "41 fixed on their own", that opens them; the
+that owns the pull request, or the user by taking it over or putting it off.
+Cases that turned green again without a repair by QA or a session, including a
+fix someone pushed by hand, are gathered in one row, "41 fixed on their own", that opens them; the
 count line reads, for example, "48 cases · 7 repaired · 41 fixed on their
 own". A case's page shows its title and author, the same phase bar as the
 list and one sentence "Next: …" on what happens next and, where known, when.

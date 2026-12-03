@@ -226,7 +226,7 @@ describe('QA page', () => {
               title: 'Flaky e2e',
               state: 'resolved',
               roundsUsed: 0,
-              sessionId: null,
+              originSessionId: null,
             }),
           ]),
         ),

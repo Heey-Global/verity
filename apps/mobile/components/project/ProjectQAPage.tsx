@@ -280,7 +280,7 @@ export function QAHistory({
             {quiet.length ? (
               <Row
                 title={qaFixedOnTheirOwn(quiet.length)}
-                subtitle="Green again before anyone repaired them"
+                subtitle="Green again without a repair by QA or a session"
                 leading={{ icon: quietOpen ? 'chevron-up' : 'chevron-down', quiet: true }}
                 onPress={() => setQuietOpen((open) => !open)}
                 expanded={quietOpen}
