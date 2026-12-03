@@ -169,6 +169,28 @@ describe('metadata-based deletion', () => {
     expect(fake.entries()).toEqual(without('notes.md'));
   });
 
+  it('refuses to inspect or delete a tree on a share without an explicit no-link policy', async () => {
+    const client = fake.client([], JSON.stringify([[FAKE_TARGET.host, 445, 'another-share']]));
+    expect(await code(client.inspectDeleteTree(FAKE_TARGET, 'Reviews'))).toBe('access_denied');
+    expect(await code(client.deleteTree(FAKE_TARGET, 'Reviews', 'old-approval'))).toBe(
+      'access_denied',
+    );
+    expect(fake.entries()).toEqual(untouched);
+  });
+
+  it('validates paths against the original tree when the staging name is longer', async () => {
+    const tail = 'a'.repeat(196);
+    const parent = ['Reviews', ...Array<string>(4).fill(tail)].join('/');
+    mkdirSync(join(fake.root, parent), { recursive: true });
+    const child = 'b'.repeat(1024 - parent.length - 1);
+    writeFileSync(join(fake.root, parent, child), 'x');
+    const client = fake.client();
+    const tree = await client.inspectDeleteTree(FAKE_TARGET, 'Reviews');
+    expect(tree).toMatchObject({ files: 2, folders: 4 });
+    await client.deleteTree(FAKE_TARGET, 'Reviews', tree.digest);
+    expect(fake.entries()).toEqual({ 'notes.md': 'original text\n', Empty: '/' });
+  });
+
   it('removes nested and hidden contents from the approved folder only', async () => {
     const client = fake.client();
     mkdirSync(join(fake.root, 'Reviews', 'Nested'));

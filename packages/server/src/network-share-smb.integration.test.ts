@@ -32,7 +32,11 @@ describe.skipIf(!config)('SmbClient against Samba', () => {
   const server = config ?? ({} as SmbTestServer);
   const client = new SmbClient({
     binary: server.binary,
-    env: server.ldLibraryPath ? { LD_LIBRARY_PATH: server.ldLibraryPath } : {},
+    env: {
+      ...(server.ldLibraryPath ? { LD_LIBRARY_PATH: server.ldLibraryPath } : {}),
+      // This fixture must configure the share with follow symlinks = no.
+      VERITY_SMB_NO_LINK_SHARES: JSON.stringify([[server.host, server.port ?? 445, server.share]]),
+    },
     timeoutMs: 20_000,
   });
   const target = (patch: Partial<SmbTarget> = {}): SmbTarget => ({

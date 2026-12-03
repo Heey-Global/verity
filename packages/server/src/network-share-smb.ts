@@ -494,7 +494,36 @@ async function itemMetadata(run: Run, target: SmbTarget, path: string) {
   return metadata(succeeded((await run(target, [`allinfo ${remote(path)}`]))[0]));
 }
 
-async function deleteInventory(run: Run, target: SmbTarget, root: string) {
+/**
+ * SMB servers can resolve server-side links without reporting reparse points.
+ * Only the deployment administrator can attest to the server's link policy.
+ */
+function requireNoLinkTraversal(target: SmbTarget, configured?: string): void {
+  let shares: unknown;
+  try {
+    shares = JSON.parse(configured ?? '[]');
+  } catch {
+    shares = [];
+  }
+  if (
+    !Array.isArray(shares) ||
+    !shares.some(
+      (entry: unknown) =>
+        Array.isArray(entry) &&
+        entry.length === 3 &&
+        entry[0] === target.host &&
+        entry[1] === (target.port ?? 445) &&
+        entry[2] === target.share,
+    )
+  )
+    throw new NetworkShareError(
+      'access_denied',
+      undefined,
+      'Recursive deletion requires an SMB share explicitly configured as not following links.',
+    );
+}
+
+async function deleteInventory(run: Run, target: SmbTarget, root: string, original = root) {
   const entries = [{ name: '', ...(await itemMetadata(run, target, root)) }];
   if (entries[0]!.kind !== 'folder') throw new NetworkShareError('not_a_folder');
   let files = 0;
@@ -516,7 +545,8 @@ async function deleteInventory(run: Run, target: SmbTarget, root: string) {
       );
     const paths = children.map(({ name }) => {
       const path = `${parent}/${name}`;
-      if (/[\\/]/u.test(name) || normalizeNetworkSharePath(path) !== path)
+      const logicalPath = original + path.slice(root.length);
+      if (/[\\/]/u.test(name) || normalizeNetworkSharePath(logicalPath) !== logicalPath)
         throw new NetworkShareError(
           'failed',
           undefined,
@@ -786,11 +816,20 @@ export class SmbClient {
     });
   }
 
+  private requireRecursiveDelete(target: SmbTarget): void {
+    requireNoLinkTraversal(
+      target,
+      this.options.env?.VERITY_SMB_NO_LINK_SHARES ?? process.env.VERITY_SMB_NO_LINK_SHARES,
+    );
+  }
+
   async inspectDeleteTree(target: SmbTarget, path: string): Promise<DeleteInventory> {
+    this.requireRecursiveDelete(target);
     return this.batches(async (run) => (await deleteInventory(run, target, path)).summary);
   }
 
   async deleteTree(target: SmbTarget, path: string, digest: string): Promise<void> {
+    this.requireRecursiveDelete(target);
     await this.batches(async (run) => {
       const conflict = new NetworkShareError(
         'conflict',
@@ -811,7 +850,7 @@ export class SmbClient {
           moved = false;
           throw renameError;
         }
-        const inventory = await deleteInventory(run, target, previous);
+        const inventory = await deleteInventory(run, target, previous, path);
         if (inventory.summary.digest !== digest) throw conflict;
         for (const entry of inventory.entries.reverse()) {
           const item = entry.name ? `${previous}/${entry.name}` : previous;

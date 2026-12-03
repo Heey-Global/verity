@@ -144,6 +144,15 @@ the file, so it also works above the 10 MB content-read limit. Changes that
 leave these values identical at the NAS's timestamp precision are
 indistinguishable from the current metadata.
 
+Recursive deletion is available only on shares whose SMB server refuses to
+follow file and directory links. On Samba, set `follow symlinks = no` for the
+share. On other NAS servers, verify equivalent behavior, including links
+within the share. Then set `VERITY_SMB_NO_LINK_SHARES` in the Verity server
+environment to a JSON array of exact host, port and share triples, for example
+`[["nas.example.net", 445, "archive"]]`. Use port 445 for a default-port
+connection. Remove the entry before changing the server's link policy.
+Verity checks the configured endpoint at inventory time and at execution.
+
 Recursive deletion asks for one approval and shows the target, file and subfolder
 counts, and total size. The operation supports up to 500 entries, including the
 target folder. Verity checks the inventory again before removing its entries

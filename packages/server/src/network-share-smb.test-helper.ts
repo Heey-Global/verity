@@ -123,7 +123,7 @@ export interface FakeShare {
   /** The share's root folder on disk. */
   root: string;
   /** A client whose smbclient follows `plan`; command numbers count across its runs. */
-  client(plan?: Fault[]): SmbClient;
+  client(plan?: Fault[], noLinkShares?: string): SmbClient;
   /**
    * The share's entries by path, folders as `/`. Hidden `.verity-…` names are
    * keyed by their kind (`old`, `tmp`) in place of the random part.
@@ -142,11 +142,19 @@ export function createFakeShare(): FakeShare {
   chmodSync(binary, 0o755);
   return {
     root,
-    client: (plan = []) =>
+    client: (
+      plan = [],
+      noLinkShares = JSON.stringify([[FAKE_TARGET.host, 445, FAKE_TARGET.share]]),
+    ) =>
       new SmbClient({
         binary,
         timeoutMs: 20_000,
-        env: { FAKE_ROOT: root, FAKE_STATE: join(dir, 'state'), FAKE_PLAN: JSON.stringify(plan) },
+        env: {
+          FAKE_ROOT: root,
+          FAKE_STATE: join(dir, 'state'),
+          FAKE_PLAN: JSON.stringify(plan),
+          VERITY_SMB_NO_LINK_SHARES: noLinkShares,
+        },
       }),
     entries: () => {
       const entries: Record<string, string> = {};
