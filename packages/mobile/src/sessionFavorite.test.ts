@@ -31,6 +31,18 @@ describe('VerityClient.setSessionFavorite on an older server', () => {
     expect(urls).toEqual(['http://host/sessions/s1/favorite', 'http://host/sessions/s1']);
   });
 
+  it('stars through the session PATCH when an older gate refuses the route', async () => {
+    const { client, urls } = sequence(
+      json({ error: 'administrator required' }, 403),
+      json({ sessionId: 's1', favorite: false }),
+    );
+    expect(await client.setSessionFavorite('s1', false)).toEqual({
+      sessionId: 's1',
+      favorite: false,
+    });
+    expect(urls).toEqual(['http://host/sessions/s1/favorite', 'http://host/sessions/s1']);
+  });
+
   it('does not retry a session the server says is missing', async () => {
     const { client, urls } = sequence(json({ error: 'session s9 not found' }, 404));
     await expect(client.setSessionFavorite('s9', true)).rejects.toMatchObject({ status: 404 });

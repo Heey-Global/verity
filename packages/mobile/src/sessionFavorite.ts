@@ -29,10 +29,13 @@ export function sessionFavoriteClient(
     try {
       res = await patch(`${session}/favorite`, { favorite });
     } catch (err) {
-      // An older server has no such route; only the router's own "Not Found"
-      // says so, a missing session is named. Its session PATCH stars instead.
-      if (!(err instanceof VerityApiError && err.status === 404 && err.message === 'Not Found'))
-        throw err;
+      // An older server has no such route: its router answers "Not Found" (a
+      // missing session is named), or its gate refuses a member the unknown
+      // route as an administrator's. Its session PATCH stars instead.
+      const older =
+        err instanceof VerityApiError &&
+        ((err.status === 404 && err.message === 'Not Found') || err.status === 403);
+      if (!older) throw err;
       res = await patch(session, { favorite });
     }
     return sessionFavoriteSchema.parse(await res.json());
