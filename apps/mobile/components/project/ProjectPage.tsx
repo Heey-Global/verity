@@ -26,6 +26,7 @@ import {
   type KnowledgeScope,
 } from '../knowledge/knowledgeScope';
 import { Button, Group, IconButton, InlineEdit, Row, SectionHeader, StatusTag, Text } from '../ui';
+import { projectAccess } from '../../lib/projectAccess';
 import { useProjectDetail } from '../../lib/useProjectDetail';
 import { ProjectTasksRow } from './ProjectTasksRow';
 import { ProjectRepositoriesRow } from './ProjectRepositoriesRow';
@@ -146,9 +147,11 @@ export function ProjectPage({
     .sort()
     .join('\n');
   const qaOwnSessions = useMemo(() => new Set(qaOwnKey ? qaOwnKey.split('\n') : []), [qaOwnKey]);
+  // Changing knowledge needs manage (ADR 0023 §1); until the project says so it is only read.
+  const knowledgeReadOnly = detail === undefined || !projectAccess(detail.viewer).manage;
   const knowledgeScope = useMemo<KnowledgeScope>(
-    () => ({ kind: 'project', projectId }),
-    [projectId],
+    () => ({ kind: 'project', projectId, readOnly: knowledgeReadOnly }),
+    [projectId, knowledgeReadOnly],
   );
   const [layoutRevision, setLayoutRevision] = useState(0);
   const [refreshing, setRefreshing] = useState(false);

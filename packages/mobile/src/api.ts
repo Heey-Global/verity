@@ -20,6 +20,7 @@ export {
 import { addressedToViewerSchema, openChoicesSchema } from './sessionRequests.js';
 import { changeSubmissionsClient, sessionChangeSubmissionSchema } from './changeSubmissions.js';
 import { sessionFavoriteClient } from './sessionFavorite.js';
+import { repositorySourcesClient } from './repositorySources.js';
 import { mcpAppsClient } from './mcp-apps-client.js';
 import { attachmentsClient } from './attachments-client.js';
 import { SERVER_MAINTENANCE_MESSAGE, isAbortError, type ConnectionReporter } from './connection.js';
@@ -737,14 +738,7 @@ export interface ForgejoConnectionRequest {
   token: string;
   customCaPem?: string | null;
 }
-
-/** A repository a code-host connection can reach. */
-const connectionRepositorySchema = z.object({
-  owner: z.string().min(1),
-  repo: z.string().min(1),
-  archived: z.boolean().optional(),
-});
-export type ConnectionRepository = z.infer<typeof connectionRepositorySchema>;
+export type { ConnectionRepository, ProjectAvailableRepositories } from './repositorySources.js';
 
 /** The result of linking a local project to GitHub. `pullRequest` is present when the
  *  target repository already had history: the project's history rides in on
@@ -2417,6 +2411,10 @@ export class VerityClient {
   readonly changeSubmissions = changeSubmissionsClient((path, init) => this.request(path, init));
   readonly saveSessionToProject = this.changeSubmissions.saveToProject;
   readonly setSessionFavorite = sessionFavoriteClient((path, init) => this.request(path, init));
+  readonly repositorySources = repositorySourcesClient((path, init) => this.request(path, init));
+  readonly listConnectionRepositories = this.repositorySources.forConnection;
+  /** What a project's managers may add (`null` from an older server). */
+  readonly listProjectAvailableRepositories = this.repositorySources.forProject;
   readonly getProjectTeam = this.people.getProjectTeam;
   readonly createProjectInvitation = this.people.createProjectInvitation;
   readonly getProjectInvitation = this.people.getProjectInvitation;
@@ -3633,14 +3631,6 @@ export class VerityClient {
   /** 409 while a project still uses the connection. */
   async deleteConnection(id: string): Promise<void> {
     await this.request(`/connections/${encodeURIComponent(id)}`, { method: 'DELETE' });
-  }
-
-  async listConnectionRepositories(id: string): Promise<ConnectionRepository[]> {
-    const res = await this.request(`/connections/${encodeURIComponent(id)}/repositories`, {
-      method: 'GET',
-    });
-    return z.object({ repositories: z.array(connectionRepositorySchema) }).parse(await res.json())
-      .repositories;
   }
 
   async getVeritySettings(): Promise<VeritySettings | null> {

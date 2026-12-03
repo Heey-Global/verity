@@ -519,6 +519,11 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
     routeScopeKey('POST', '/projects/:id/repositories'),
     { kind: 'project', parameter: 'id', permission: 'manage' },
   ],
+  // What the add sheet offers; the instance-wide lists stay administrators'.
+  [
+    routeScopeKey('GET', '/projects/:id/available-repositories'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
   [
     routeScopeKey('DELETE', '/projects/:id/repositories/:repositoryId'),
     { kind: 'project', parameter: 'id', permission: 'manage' },

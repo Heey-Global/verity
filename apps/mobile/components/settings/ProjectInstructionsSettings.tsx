@@ -2,6 +2,7 @@ import type { RepositoryInstructions } from '@verity/mobile';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useUnistyles } from 'react-native-unistyles';
 import { createVerityClient } from '../../lib/client';
+import { useProjectAccess } from '../../lib/useProjectAccess';
 import { CodeHostIcon } from '../CodeHostIcon';
 import { Icon } from '../Icon';
 import { Button, Card, CardHead, SectionHeader, StatusTag, Text, TextField } from '../ui';
@@ -19,6 +20,7 @@ type Repositories =
  * A project's Instructions on one page: the project's own rules, edited in
  * place, and below them the root AGENTS.md of each connected repository, shown
  * for reference only — those files belong to the repository and change there.
+ * Changing the project's own rules needs manage; anyone else reads them.
  */
 export function ProjectInstructionsSettings({ projectId }: { projectId: string }) {
   const client = useMemo(() => createVerityClient(), []);
@@ -27,6 +29,8 @@ export function ProjectInstructionsSettings({ projectId }: { projectId: string }
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [repositories, setRepositories] = useState<Repositories>({ state: 'loading' });
+  // Read-only until the project confirmed manage, so no editor is taken away.
+  const editable = useProjectAccess(client, projectId)?.manage === true;
 
   // Every load and save takes a ticket; only the latest may set the snapshot.
   // A reload that lands after a save would otherwise put back the revision the
@@ -138,6 +142,7 @@ export function ProjectInstructionsSettings({ projectId }: { projectId: string }
         draft={draft}
         onChange={setDraft}
         loaded={snapshot !== undefined}
+        editable={editable}
         saving={saving}
         changed={changed}
         onSave={() => {
@@ -166,6 +171,7 @@ function ProjectInstructionsCard({
   draft,
   onChange,
   loaded,
+  editable,
   saving,
   changed,
   onSave,
@@ -173,6 +179,7 @@ function ProjectInstructionsCard({
   draft: string;
   onChange: (draft: string) => void;
   loaded: boolean;
+  editable: boolean;
   saving: boolean;
   changed: boolean;
   onSave: () => void;
@@ -183,21 +190,29 @@ function ProjectInstructionsCard({
       <CardHead
         leading={{ element: <Icon name="layers" size={16} color={theme.colors.action} /> }}
         title="Project instructions"
-        subtitle="Tap the text to edit"
+        subtitle={editable ? 'Tap the text to edit' : 'Project managers change these'}
       />
-      <TextField
-        label="Project instructions"
-        inline
-        value={draft}
-        onChangeText={onChange}
-        placeholder="Add rules every agent in this project follows."
-        multiline
-        // Sized to the text, so the card reads as a document rather than a box.
-        lines={{ min: Math.min(Math.max(3, draft.split('\n').length), 40), max: 40 }}
-        maxLength={INSTRUCTIONS_LIMIT}
-        disabled={!loaded || saving}
-      />
-      {changed ? <Button label="Save" fullWidth loading={saving} onPress={onSave} /> : null}
+      {editable ? (
+        <TextField
+          label="Project instructions"
+          inline
+          value={draft}
+          onChangeText={onChange}
+          placeholder="Add rules every agent in this project follows."
+          multiline
+          // Sized to the text, so the card reads as a document rather than a box.
+          lines={{ min: Math.min(Math.max(3, draft.split('\n').length), 40), max: 40 }}
+          maxLength={INSTRUCTIONS_LIMIT}
+          disabled={!loaded || saving}
+        />
+      ) : (
+        <Text variant="body" tone={draft.length > 0 ? undefined : 'muted'} selectable>
+          {draft.length > 0 ? draft : loaded ? 'No project instructions yet.' : ''}
+        </Text>
+      )}
+      {editable && changed ? (
+        <Button label="Save" fullWidth loading={saving} onPress={onSave} />
+      ) : null}
     </Card>
   );
 }

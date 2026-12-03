@@ -412,6 +412,19 @@ it('keeps the Wiki entry visible and shows deletion errors for retry', async () 
   expect(screen.getByText('reference.md')).toBeTruthy();
 });
 
+it('lets someone without manage read the Wiki, with nothing to add, rename or delete', async () => {
+  // Every knowledge write route needs manage (ADR 0023 §1).
+  client();
+  render(<KnowledgeScreen scope={{ ...PROJECT, readOnly: true }} folder="insights/:files" />);
+  expect(await screen.findByText('reference.md')).toBeTruthy();
+  expect(screen.queryByLabelText('New or upload files')).toBeNull();
+  expect(screen.queryByLabelText('Delete reference.md')).toBeNull();
+  fireEvent.press(screen.getByLabelText('More reference.md'));
+  for (const action of ['Rename…', 'Move…', 'Delete…', 'Select', 'Edit text'])
+    expect(screen.queryByText(action)).toBeNull();
+  expect(screen.getByText('Open')).toBeTruthy();
+});
+
 it('renames a source from its menu, reloads the folder and keeps the open file on its new path', async () => {
   const list = jest.fn().mockResolvedValue({
     path: 'sources/documents',

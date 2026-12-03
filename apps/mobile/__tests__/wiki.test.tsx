@@ -578,6 +578,23 @@ describe('proposed Wiki changes', () => {
     expect(decideWikiProposal).toHaveBeenCalledWith('p', 'a1', 'reject', ['faq.md', 'roles.md']);
   });
 
+  it('shows someone without manage what is proposed, with nothing to decide', async () => {
+    // Applying and rejecting need manage (ADR 0023 §1).
+    client(catalog, {
+      getWikiProposal: jest.fn().mockResolvedValue({
+        ...head,
+        changes: [{ ...pending, path: 'faq.md', summary: 'Add FAQ', current: null, content: 'x' }],
+      }),
+      decideWikiProposal: jest.fn(),
+    });
+    render(<KnowledgeScreen scope={{ ...PROJECT, readOnly: true }} proposal="a1" />);
+    expect(await screen.findByText('faq · Add FAQ')).toBeTruthy();
+    expect(screen.getByText('Changes · project managers decide')).toBeTruthy();
+    expect(screen.queryByText(/^Apply/)).toBeNull();
+    expect(screen.queryByText('Reject')).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
+  });
+
   it('keeps a failed decision on screen while the proposal is read again', async () => {
     client(catalog, {
       getWikiProposal: jest.fn().mockResolvedValue({

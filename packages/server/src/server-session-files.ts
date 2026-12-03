@@ -57,7 +57,7 @@ import {
   recoverFileHistory,
   sessionFileHistory,
 } from './session-file-history.js';
-import { registerKnowledgeFileRoutes } from './knowledge-file-routes.js';
+import { mayEditProjectKnowledge, registerKnowledgeFileRoutes } from './knowledge-file-routes.js';
 import {
   registerSessionFileRoutes,
   SessionFileRootUnavailableError,
@@ -1172,7 +1172,10 @@ export function registerServerSessionFiles(
     ...fileDeps,
     mayChangeCode: (request, sessionId) => requesterMayCode(deps.eventStore, request, sessionId),
   });
-  registerKnowledgeFileRoutes(app, fileDeps);
+  registerKnowledgeFileRoutes(app, {
+    ...fileDeps,
+    mayEditProject: mayEditProjectKnowledge(deps.eventStore),
+  });
 
   /** The project's Wiki as the explorer writes it: `path` is relative to `insights/`. */
   const projectWiki = async (projectId: string) => {

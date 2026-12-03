@@ -7,14 +7,17 @@ import { SettingsGroup, SettingsListPanel } from '../settings/SettingsChrome';
 /**
  * The projects this project's sessions may ask without a card. A target only
  * gets here through "Always allow" on a request; revoking puts its questions
- * back behind a card. Without any target the section is not shown.
+ * back behind a card, and needs manage, like granting. Without any target the
+ * section is not shown.
  */
 export function ProjectInquiryGrants({
   client,
   projectId,
+  canRevoke = true,
 }: {
   client: VerityClient;
   projectId: string;
+  canRevoke?: boolean;
 }) {
   const resource = useScanResource(
     useCallback(async () => {
@@ -59,15 +62,17 @@ export function ProjectInquiryGrants({
                 title={title}
                 subtitle={`Always allowed since ${new Date(grant.createdAt).toLocaleDateString()}`}
                 trailing={
-                  <Button
-                    label="Revoke"
-                    size="compact"
-                    variant="secondary"
-                    accessibilityLabel={`Revoke questions to ${title}`}
-                    loading={busy === grant.targetProjectId}
-                    disabled={busy !== undefined}
-                    onPress={() => void revoke(grant.targetProjectId)}
-                  />
+                  canRevoke ? (
+                    <Button
+                      label="Revoke"
+                      size="compact"
+                      variant="secondary"
+                      accessibilityLabel={`Revoke questions to ${title}`}
+                      loading={busy === grant.targetProjectId}
+                      disabled={busy !== undefined}
+                      onPress={() => void revoke(grant.targetProjectId)}
+                    />
+                  ) : undefined
                 }
               />
             );

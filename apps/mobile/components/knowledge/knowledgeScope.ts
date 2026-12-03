@@ -3,8 +3,16 @@ import { router } from 'expo-router';
 
 import type { IconName } from '../Icon';
 
-/** Which library a knowledge screen browses: Shared, or one project's. */
-export type KnowledgeScope = { kind: 'shared' } | { kind: 'project'; projectId: string };
+/** Which library a knowledge screen browses: Shared, or one project's. A
+ *  project's is `readOnly` to someone without manage, whom its write routes
+ *  refuse (ADR 0023 §1). */
+export type KnowledgeScope =
+  { kind: 'shared' } | { kind: 'project'; projectId: string; readOnly?: boolean };
+
+/** Whether the library's files may be added, changed, moved or deleted here. */
+export function knowledgeWritable(scope: KnowledgeScope): boolean {
+  return scope.kind === 'shared' || scope.readOnly !== true;
+}
 
 export const SHARED: KnowledgeScope = { kind: 'shared' };
 

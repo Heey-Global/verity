@@ -56,14 +56,16 @@ const INFRA: RepositoryPullRequests = {
   pullRequests: [],
 };
 
-function renderPage(repositories: RepositoryPullRequests[] = [SITE, INFRA]) {
+function renderPage(repositories: RepositoryPullRequests[] = [SITE, INFRA], canCode = true) {
   const client = {
     getProjectPullRequests: jest.fn().mockResolvedValue(repositories),
     mergeProjectPullRequest: jest.fn().mockResolvedValue({ merged: true }),
     mergePullRequest: jest.fn().mockResolvedValue({ merged: true }),
     fixProjectPullRequest: jest.fn().mockResolvedValue({ sessionId: 'fix-1', created: true }),
   };
-  render(<RepositoriesPage client={client as unknown as VerityClient} projectId="p" />);
+  render(
+    <RepositoriesPage client={client as unknown as VerityClient} projectId="p" canCode={canCode} />,
+  );
   return client;
 }
 
@@ -82,6 +84,18 @@ it('offers Merge on green rows and Fix only where no session owns the failure', 
   const infra = screen.getByTestId('repository-infra');
   expect(within(infra).getByText('Unavailable')).toBeTruthy();
   expect(within(infra).queryByText('No open pull requests')).toBeNull();
+});
+
+it('shows a member without Code where each pull request stands, with nothing to press', async () => {
+  // Both routes need Code; a button here would end in "forbidden" (ADR 0023 §1).
+  renderPage([SITE], false);
+  const site = await screen.findByTestId('repository-default:p');
+  expect(within(site).queryByRole('button', { name: 'Fix' })).toBeNull();
+  expect(within(site).queryByRole('button', { name: 'Merge' })).toBeNull();
+  fireEvent.press(within(site).getByText('PR 1'));
+  expect(await screen.findByText('PR #1')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Fix in new session' })).toBeNull();
+  expect(screen.queryByText(/A new session starts on/)).toBeNull();
 });
 
 it('merges a Renovate PR at the commit the list showed, after confirming', async () => {

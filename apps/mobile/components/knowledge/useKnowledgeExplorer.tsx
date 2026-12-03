@@ -27,6 +27,7 @@ import {
   downloadKnowledge,
   knowledgeBacklinks,
   knowledgeDownloadUrl,
+  knowledgeWritable,
   listKnowledge,
   moveKnowledge,
   pushKnowledge,
@@ -80,7 +81,11 @@ export function useKnowledgeExplorer({
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<readonly string[]>([]);
   const names = entries.map((entry) => entry.name);
-  const canAdd = canAddToKnowledgeFolder(folder);
+  // Without manage the library is read here: no + menu, no selecting, and
+  // rows offer only opening and exporting.
+  const writable = knowledgeWritable(scope);
+  const canAdd = writable && canAddToKnowledgeFolder(folder);
+  const mayChange = (path: string) => writable && canChangeKnowledgeEntry(path);
 
   const changed = useCallback(() => {
     if (scope.kind === 'project') invalidateWikiCatalog(scope.projectId);
@@ -261,10 +266,10 @@ export function useKnowledgeExplorer({
 
   const actionsFor = (entry: SessionFileEntry) => {
     const file = entry.kind === 'file';
-    const change = canChangeKnowledgeEntry(entry.path);
+    const change = mayChange(entry.path);
     return fileActions({
       open: () => (file ? onOpenFile(entry.path) : onOpenFolder(entry.path)),
-      select: file && !menuFromCatalog ? () => startSelection(entry) : undefined,
+      select: file && writable && !menuFromCatalog ? () => startSelection(entry) : undefined,
       openWith: file ? () => openWith(entry.path) : undefined,
       edit:
         file && isWikiPage(entry.path) && change && isTextPreviewCandidate(entry.path)
@@ -278,8 +283,8 @@ export function useKnowledgeExplorer({
 
   /** What a row hands the explorer row: its menu, the swipe's Delete, selecting. */
   const rowProps = (entry: SessionFileEntry) => {
-    const change = canChangeKnowledgeEntry(entry.path);
-    const selectable = entry.kind === 'file';
+    const change = mayChange(entry.path);
+    const selectable = writable && entry.kind === 'file';
     return {
       selecting,
       picked: selected.includes(entry.path),
@@ -429,6 +434,7 @@ export function useKnowledgeExplorer({
 
   return {
     busy,
+    writable,
     canAdd,
     openAdd: () => setAdding(true),
     selecting,
@@ -446,7 +452,7 @@ export function useKnowledgeExplorer({
     endSelection,
     moveSelected: () => setMoving(selected),
     deleteSelected: () => remove(selected),
-    canChangeSelected: selected.every(canChangeKnowledgeEntry),
+    canChangeSelected: selected.every(mayChange),
     rowProps,
     /** The menu of a catalog row, which offers everything but Select. */
     openCatalogMenu: (entry: SessionFileEntry) => {
