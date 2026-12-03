@@ -242,7 +242,7 @@ FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c4423
 # smbclient: carries out network share (SMB 3, encrypted) operations for agents.
 RUN set -eux; \
     apt-get update; \
-    apt-get install -y --no-install-recommends git ca-certificates tini openssh-client openssl ffmpeg expect util-linux systemd jq python3 smbclient; \
+    apt-get install -y --no-install-recommends git ca-certificates tini openssh-client openssl ffmpeg expect util-linux systemd jq python3 python3-samba smbclient; \
     rm -rf /var/lib/apt/lists/*
 
 COPY --from=docker-cli /usr/local/bin/cosign /usr/local/bin/docker /usr/local/bin/docker-compose /usr/local/bin/

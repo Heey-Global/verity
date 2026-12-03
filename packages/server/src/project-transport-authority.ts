@@ -4,6 +4,7 @@ import type { InternalConnectionIdentity } from './internal-listener.js';
 /** Supplied by the project Unix listener and trusted session authorizer, never tool JSON. */
 export interface ProjectTransportAuthority extends InternalConnectionIdentity {
   signal: AbortSignal;
+  continuationSignal?: AbortSignal;
   authorize(): Promise<void>;
 }
 const authorityScope = new AsyncLocalStorage<ProjectTransportAuthority>();
@@ -84,6 +85,22 @@ export async function withProjectTransportAuthority<T>(
   }
 }
 
+/**
+ * A managed job can outlive its request, while remaining bound to the same
+ * transport generation and running turn. Its own signal cancels the job.
+ */
+export function projectTransportContinuation() {
+  const authority = authorityScope.getStore();
+  if (!authority?.continuationSignal) return undefined;
+  const lifetime = authority.continuationSignal;
+  return <T>(signal: AbortSignal, work: () => Promise<T>) =>
+    withProjectTransportAuthority(
+      { ...authority, signal: AbortSignal.any([lifetime, signal]) },
+      work,
+      { committedResult: true },
+    );
+}
+
 /** Shared by Google adapters so their follow-up requests cannot escape the scope. */
 export async function projectTransportFetch<T, I extends { signal?: AbortSignal | null }>(
   fetcher: (url: string, init?: I) => Promise<T>,
@@ -95,4 +112,10 @@ export async function projectTransportFetch<T, I extends { signal?: AbortSignal 
     ...init,
     signal: projectTransportSignal(init.signal ?? AbortSignal.timeout(20_000)),
   });
+}
+
+/** Aborts when any of the given signals does; `undefined` when none is given. */
+export function anyAbortSignal(...signals: (AbortSignal | undefined)[]): AbortSignal | undefined {
+  const present = signals.filter((signal): signal is AbortSignal => signal !== undefined);
+  return present.length > 1 ? AbortSignal.any(present) : present[0];
 }

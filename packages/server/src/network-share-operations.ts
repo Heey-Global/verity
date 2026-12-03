@@ -27,7 +27,7 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 
 /** What a call does to which item: a request without the content it carries. */
 export type NetworkShareItemRequest = DistributiveOmit<
-  Exclude<NetworkShareRequest, { action: 'folders' }>,
+  Exclude<NetworkShareRequest, { action: 'folders' | 'transfer_status' | 'transfer_cancel' }>,
   'content' | 'encoding'
 >;
 
@@ -124,7 +124,8 @@ export function createNetworkShareOperations(deps: {
     if (!networkSharePathWithin(folder.path, sharePath))
       throw new NetworkShareRefusal('outside', 'The path leaves the shared folder.');
     if (
-      (request.action === 'read' ||
+      (request.action === 'stat' ||
+        request.action === 'read' ||
         request.action === 'download' ||
         networkShareIsMutation(request)) &&
       relative === ''

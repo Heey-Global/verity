@@ -11,7 +11,7 @@ import type {
   BrokeredToolApprovalRecord,
 } from './brokered-tool-approval-store.js';
 import { sessionCoordinationRequestSchema } from './session-coordination-request.js';
-import { withProjectTransportAuthority } from './project-transport-authority.js';
+import { anyAbortSignal, withProjectTransportAuthority } from './project-transport-authority.js';
 import { DOPPLER_CONNECTION_REQUIRED_MESSAGE } from './doppler-credential.js';
 import type { InternalConnectionIdentity } from './internal-listener.js';
 import { capabilityVariants, capabilityArguments } from './agent-capabilities.js';
@@ -278,6 +278,7 @@ export interface McpGatewayDeps {
    * executor's own checks; only the per-call permission card is skipped. */
   authorizationSnapshot?(
     input: McpGatewayCaller & { projectId: string; toolName: GatewayToolName; request: unknown },
+    signal?: AbortSignal,
   ): Promise<string | undefined>;
   hasStandingAuthorization?(
     input: McpGatewayCaller & {
@@ -997,16 +998,14 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
         jsonRpcError(id, METHOD_NOT_FOUND, 'Tool unavailable for this session'),
       );
     }
+    const snapshotInput = { projectId, sessionId, turnId, toolName, request: request.data };
+    const snapshotSignal = anyAbortSignal(signal, transport?.signal);
     let authorizationSnapshot: string | undefined;
     try {
-      authorizationSnapshot = await deps.authorizationSnapshot?.({
-        projectId,
-        sessionId,
-        turnId,
-        toolName,
-        request: request.data,
-      });
+      authorizationSnapshot = await deps.authorizationSnapshot?.(snapshotInput, snapshotSignal);
     } catch (error) {
+      if (toolName === 'verity_network_shares' && error instanceof ControlPlaneSessionToolError)
+        return refuseControlPlane(error);
       const detail =
         (toolName === 'verity_http_request' || toolName === 'verity_secret_run') &&
         error instanceof DopplerSecretResolutionError &&
@@ -1222,13 +1221,7 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
     let result: unknown;
     try {
       if (authorizationSnapshot !== undefined) {
-        const current = await deps.authorizationSnapshot?.({
-          projectId,
-          sessionId,
-          turnId,
-          toolName,
-          request: request.data,
-        });
+        const current = await deps.authorizationSnapshot?.(snapshotInput, snapshotSignal);
         if (current !== authorizationSnapshot)
           throw new ControlPlaneSessionAuthorityError(
             'Tool access changed while waiting for approval. Submit the operation again.',
@@ -1326,6 +1319,7 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
           : await withProjectTransportAuthority(
               {
                 ...transport.identity,
+                continuationSignal: transport.signal,
                 // A caller that gave up must not keep a re-authorization poll querying the pool.
                 signal: signal ? AbortSignal.any([transport.signal, signal]) : transport.signal,
                 authorize: async () => {

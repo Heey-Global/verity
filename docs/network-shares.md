@@ -108,6 +108,7 @@ Agents in Claude and Codex sessions use these tools:
   includes an escaped `path` relative to the granted folder. Copy that value
   verbatim into subsequent calls. Some SMB servers use these characters to
   represent punctuation in filenames created on macOS.
+- `verity_share_stat`: item type, size and metadata version without reading content.
 - `verity_share_read`: a file's content, as text when it is valid UTF-8 and as
   base64 otherwise, with its version.
 - `verity_share_create`: a new file. It fails if the name already exists and
@@ -119,8 +120,9 @@ Agents in Claude and Codex sessions use these tools:
 - `verity_share_rename`: gives a file or folder a new name in the same folder.
 - `verity_share_move`: moves a file or folder within the granted folder, or into
   another read-write folder the project was granted on the same share.
-- `verity_share_delete`: deletes a file, only while it still has the version from
-  the agent's latest read, or an empty folder.
+- `verity_share_delete`: deletes a file with the version from the latest stat
+  (or a legacy read version), an empty folder, or an entire folder tree with
+  `kind: folder` and `recursive: true`.
 
 Replacing, renaming, moving and deleting each need an approval card. Only
 someone with Read & write in the folder can allow it, and for a move also at
@@ -135,10 +137,54 @@ fails if the name is taken.
 no copy. A deleted file can only be recovered if the NAS keeps a recycle bin for
 the share. On a Synology NAS, enable it in **Control Panel › Shared Folder ›
 Edit › Enable Recycle Bin**; other NAS systems and Samba (`vfs objects =
-recycle`) offer the same. Verity moves a file aside before deleting it, so in the
-recycle bin it appears under a hidden name that keeps the original one:
-`.verity-<random>.<name>.old`. Folders are only deleted when empty, and files larger
-than 10 MB cannot be deleted, because the version check reads them first.
+recycle`) offer the same. A file deleted with the version from read is moved
+aside first, so in the recycle bin it appears under a hidden name that keeps
+the original one: `.verity-<random>.<name>.old`. Files deleted with a stat
+version or as part of a recursive deletion are removed in place through an SMB
+delete-on-close request; whether a recycle bin keeps them depends on the NAS.
+The stat tool only reads SMB metadata.
+For deletion using a stat version, Verity computes a content checksum when
+creating the approval and compares it again under an exclusive SMB file
+handle. File content is kept out of the agent response. This path supports
+files larger than the content-read limit, up to 256 MB, and uses the same server requirements
+as recursive deletion.
+
+Recursive deletion is available only on shares whose SMB server refuses to
+follow file and directory links. On Samba, set `follow symlinks = no` for the
+share. On other NAS servers, verify equivalent behavior, including links
+within the share. Then set `VERITY_SMB_NO_LINK_SHARES` in the Verity server
+environment to a JSON array of exact host, port and share triples, for example
+`[["nas.example.net", 445, "archive"]]`. Use port 445 for a default-port
+connection. Remove the entry before changing the server's link policy.
+Verity checks the configured endpoint at inventory time and at execution.
+An approved recursive deletion runs as a managed operation bound to the
+turn. If it has not finished after about 45 seconds, the agent receives a
+transfer ID and follows it with `transfer_status` or `transfer_cancel`. Empty
+folders are removed through a Samba handle that blocks other clients from
+renaming or replacing them; Verity checks the folder's identity again while
+that handle is open. Recursive deletion refuses path components that may be
+SMB 8.3 short names (containing `~`), and treats such grant paths as covering
+every sibling of the aliased folder.
+Recursive deletion conservatively protects overlapping grant paths on
+connections with the same share name, even if they use different hostnames
+or ports.
+
+Recursive deletion compares file contents with SHA-256 as well as SMB metadata.
+The final content check and deletion use one exclusive SMB file handle. If the
+file is already open through SMB and the handle cannot be acquired, Verity
+stops. This operation requires SMB port 445 and Samba's Python bindings
+(`python3-samba` on Debian, included in the Verity server image).
+Every file is read in full when the approval is prepared, again after
+approval, when the deletion starts and once more under the exclusive handle.
+Deletion with a stat version and recursive deletion therefore cover at most
+256 MB of file contents per request; delete larger files or subfolders
+separately. At most four recursive deletions run on a server at once.
+It asks for one approval and shows the target, file and subfolder
+counts, and total size. The operation supports up to 500 entries, including the
+target folder. Verity checks the inventory again before removing its entries
+and stops if it detects a change or an error. SMB does not provide an atomic
+delete for a directory tree. If the operation stops partway through, check the
+remaining contents before asking for another approval.
 
 The granted folder itself cannot be renamed, moved or deleted. Neither can a
 folder that is granted to any project or contains one, nor can something be
@@ -162,7 +208,7 @@ content per create or update. Each step of an operation times out after 30
 seconds.
 
 Agents with a read grant can use the network share tool's `download` action
-to save a file of up to 100 MB, transferred within four minutes, using a new filename in the session workspace
+to save a binary or text file at a new relative path in the session workspace
 root. The tool returns the relative filename and byte count. It does not show
 an additional approval prompt.
 
@@ -177,6 +223,16 @@ the client that an entry is a link. A link inside a granted folder that points
 elsewhere on the same share therefore opens its target. If the share contains
 such links, disable following them on the NAS (for Samba, `follow symlinks = no`
 or `wide links = no` on the share), or grant only folders without them.
+
+Agents with write access can use `verity_share_upload` with a relative
+`workspacePath` and a new destination `path` inside the share. Uploads
+use the workspace file directly and publish after the transfer and access
+checks. Existing destination files are preserved. Agent file transfers
+are constrained by available storage and quotas. Set `background: true`
+for transfers that need to outlive the initiating tool call. Use
+`verity_share_transfer_status` or `verity_share_transfer_cancel` with
+the returned transfer ID. The transfer remains bound to its running turn
+and is cancelled when that turn or its project transport ends.
 
 An update only replaces the exact file the agent read. Verity uploads the new
 content under a temporary name, moves the current file aside, compares it byte

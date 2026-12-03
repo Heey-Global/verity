@@ -9,6 +9,8 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { createHash } from 'node:crypto';
+import { lockedSmbDelete } from './network-share-locked-delete.js';
 import { NetworkShareError, SmbClient, type SmbTarget } from './network-share-smb.js';
 
 interface SmbTestServer {
@@ -32,7 +34,11 @@ describe.skipIf(!config)('SmbClient against Samba', () => {
   const server = config ?? ({} as SmbTestServer);
   const client = new SmbClient({
     binary: server.binary,
-    env: server.ldLibraryPath ? { LD_LIBRARY_PATH: server.ldLibraryPath } : {},
+    env: {
+      ...(server.ldLibraryPath ? { LD_LIBRARY_PATH: server.ldLibraryPath } : {}),
+      // This fixture must configure the share with follow symlinks = no.
+      VERITY_SMB_NO_LINK_SHARES: JSON.stringify([[server.host, server.port ?? 445, server.share]]),
+    },
     timeoutMs: 20_000,
   });
   const target = (patch: Partial<SmbTarget> = {}): SmbTarget => ({
@@ -109,6 +115,48 @@ describe.skipIf(!config)('SmbClient against Samba', () => {
     expect(await failure(client.read(target(), `${base}/Briefs/missing.md`))).toBe('not_found');
     expect(await failure(client.read(target(), `${base}/Briefs`))).toBe('not_a_file');
   });
+
+  it.skipIf(config?.port !== 445)(
+    'moves a populated folder and deletes its verified tree',
+    async () => {
+      mkdirSync(local('To remove', 'Nested'), { recursive: true });
+      writeFileSync(local('To remove', 'Nested', 'large.bin'), Buffer.alloc(11_000_000));
+      await client.rename(target(), 'folder', `${base}/To remove`, `${base}/Renamed`);
+      await client.rename(target(), 'folder', `${base}/Renamed`, `${base}/Other/Moved`);
+      const path = `${base}/Other/Moved`;
+      const large = `${path}/Nested/large.bin`;
+      const version = await client.stat(target(), large);
+      expect(version.size).toBe(11_000_000);
+      const approved = await client.inspectDeleteFile(target(), large, version.version);
+      await client.deleteVerifiedFile(target(), large, approved, async () => {});
+      writeFileSync(local('Other', 'Moved', 'Nested', '.hidden'), 'hidden');
+      const tree = await client.inspectDeleteTree(target(), path);
+      expect(tree).toMatchObject({ files: 1, folders: 1, bytes: 6 });
+      await client.deleteTree(target(), path, tree.digest);
+      expect(await failure(client.info(target(), path))).toBe('not_found');
+    },
+  );
+
+  it.skipIf(config?.port !== 445)(
+    'keeps the approved file locked until deletion is committed',
+    async () => {
+      const name = `${base}/Other/locked.txt`;
+      const content = Buffer.from('approved contents');
+      writeFileSync(local('Other', 'locked.txt'), content);
+      await lockedSmbDelete(
+        target(),
+        name,
+        content.byteLength,
+        createHash('sha256').update(content).digest('hex'),
+        async () => {
+          await expect(
+            client.rename(target(), 'file', name, `${base}/Other/replacement.txt`),
+          ).rejects.toBeInstanceOf(NetworkShareError);
+        },
+      );
+      expect(await failure(client.info(target(), name))).toBe('not_found');
+    },
+  );
 
   it('creates files without ever replacing one', async () => {
     await client.create(target(), `${base}/Briefs/new notes.md`, Buffer.from('fresh'));

@@ -790,6 +790,8 @@ export { sameSnapshotValue, reuseSnapshotRecords } from './snapshotIdentity.js';
 export { matrixSendSummary, type MatrixSendSummary } from './ui/matrixSendSummary.js';
 export {
   NETWORK_SHARE_DELETE_WARNING,
+  NETWORK_SHARE_FOLDER_DELETE_WARNING,
+  networkShareDeleteScope,
   networkShareApprovalEffect,
   networkShareApprovalSummary,
   networkShareItemName,

@@ -3,6 +3,7 @@ import {
   InvalidNetworkSharePathError,
   NetworkShareMemberError,
   NetworkShareTargetChangedError,
+  NetworkShareGrantBusyError,
   SealedError,
   normalizeNetworkSharePath,
   type EventStore,
@@ -15,6 +16,8 @@ import { z } from 'zod';
 
 import { networkShareLevels, type NetworkShareLevelOf } from './network-share-access.js';
 import { NetworkShareError, type NetworkShareClient, type SmbTarget } from './network-share-smb.js';
+
+const GRANT_VERIFY_TIMEOUT_MS = 30_000;
 
 const id = z.string().min(1).max(200);
 const label = z.string().trim().min(1).max(100);
@@ -204,6 +207,8 @@ export function sendNetworkShareError(reply: FastifyReply, error: unknown) {
                 : 502;
     return reply.code(status).send({ error: error.message, code: error.code });
   }
+  if (error instanceof NetworkShareGrantBusyError)
+    return reply.code(409).send({ error: error.message, code: 'grant_busy' });
   if (error instanceof NetworkShareTargetChangedError)
     return reply.code(409).send({ error: error.message, code: 'target_changed' });
   if (error instanceof NetworkShareMemberError)
@@ -488,31 +493,41 @@ export function installNetworkShares(app: FastifyInstance, ctx: NetworkShareRout
       return reply.code(404).send({ error: 'project not found' });
     try {
       const path = normalizeNetworkSharePath(body.data.path);
-      // Granting proves the folder exists on the share's current target.
-      const verified = await withNetworkShareTarget(
+      const connection = await shares.getConnection(body.data.connectionId);
+      if (!connection) return reply.code(404).send({ error: 'network share not found' });
+      const folderId = await withNetworkShareTarget(
         ctx,
         body.data.connectionId,
-        async (target, targetRevision) => {
-          await ctx.client.list(target, path);
-          return targetRevision;
-        },
+        (target, targetRevision) =>
+          shares.grantFolder(
+            {
+              projectId: params.data.id,
+              connectionId: body.data.connectionId,
+              path,
+              name: path.split('/').at(-1) || connection.share,
+              accessMode: body.data.accessMode,
+              memberAccess: body.data.members,
+              targetRevision,
+            },
+            async () => {
+              // Runs under the grant lock; a slow NAS must not hold it for long.
+              let timer: NodeJS.Timeout | undefined;
+              try {
+                await Promise.race([
+                  ctx.client.list(target, path),
+                  new Promise<never>((_resolve, reject) => {
+                    timer = setTimeout(
+                      () => reject(new NetworkShareError('unreachable')),
+                      GRANT_VERIFY_TIMEOUT_MS,
+                    );
+                  }),
+                ]);
+              } finally {
+                clearTimeout(timer);
+              }
+            },
+          ),
       );
-      const connection = await shares.getConnection(body.data.connectionId);
-      if (verified === undefined || !connection)
-        return reply.code(404).send({ error: 'network share not found' });
-      const folderId = await shares.grantFolder({
-        projectId: params.data.id,
-        connectionId: body.data.connectionId,
-        path,
-        name: path.split('/').at(-1) || connection.share,
-        // Read only unless the administrator chose otherwise; granting a folder
-        // again without a choice keeps its current access.
-        accessMode: body.data.accessMode,
-        // Team members not named start without access.
-        memberAccess: body.data.members,
-        // Bind the grant to the server and shared folder that were just checked.
-        targetRevision: verified,
-      });
       if (!folderId) return reply.code(404).send({ error: 'network share not found' });
       // Gone again if the folder or share was removed right after the grant.
       const granted = await shares.projectFolder(params.data.id, folderId);

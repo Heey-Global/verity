@@ -1,5 +1,7 @@
 import {
   NETWORK_SHARE_DELETE_WARNING,
+  NETWORK_SHARE_FOLDER_DELETE_WARNING,
+  networkShareDeleteScope,
   networkShareApprovalEffect,
   networkShareApprovalSummary,
   networkShareItemName,
@@ -21,6 +23,7 @@ export function PermissionRequestPreview({ tool, input }: { tool: string; input:
   const share = tool === 'verity_network_shares' ? networkShareApprovalSummary(input) : null;
   const [full, setFull] = useState(false);
   if (share === null) return <PermissionRequestDetails input={input} inline />;
+  const scope = networkShareDeleteScope(share);
   const destinationLabel = share.action === 'rename' ? 'New name' : 'To';
   return (
     <View style={styles.content} testID="network-share-approval">
@@ -38,12 +41,15 @@ export function PermissionRequestPreview({ tool, input }: { tool: string; input:
           </Text>
         </>
       )}
+      {scope !== undefined ? <Text variant="row">{scope}</Text> : null}
       <Text variant="subtitle" tone="muted">
         {networkShareApprovalEffect(share)}
       </Text>
-      {share.action === 'delete' && share.kind === 'file' ? (
+      {share.action === 'delete' ? (
         <Text variant="subtitle" tone="attention">
-          {NETWORK_SHARE_DELETE_WARNING}
+          {share.kind === 'file'
+            ? NETWORK_SHARE_DELETE_WARNING
+            : NETWORK_SHARE_FOLDER_DELETE_WARNING}
         </Text>
       ) : null}
       {share.content?.preview != null ? (

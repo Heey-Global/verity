@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { sql, type Kysely } from 'kysely';
 import type { SecretCipher } from './crypto.js';
+import { withAbortablePostgres } from './request-latency.js';
 import type { Database } from './schema.js';
 import { NetworkShareMemberAccessStore } from './network-share-member-access.js';
 
@@ -49,6 +50,36 @@ export class InvalidNetworkSharePathError extends Error {
     super(message);
     this.name = 'InvalidNetworkSharePathError';
   }
+}
+
+export class NetworkShareGrantBusyError extends Error {
+  constructor() {
+    super(
+      'Another network-share grant change or recursive deletion is in progress. Try again shortly.',
+    );
+    this.name = 'NetworkShareGrantBusyError';
+  }
+}
+
+type ShareEndpoint = Pick<NetworkShareConnectionRecord, 'host' | 'port' | 'share'>;
+
+async function lockGrantPaths(db: Kysely<Database>, endpoint: ShareEndpoint): Promise<void> {
+  // Wait briefly for an unrelated grant change on a same-named share instead
+  // of failing at once; a long recursive deletion still ends in "busy".
+  await sql`set local lock_timeout = '30s'`.execute(db);
+  try {
+    await sql`
+      select pg_advisory_xact_lock(hashtext(
+        'network-share-grant-paths:' ||
+        lower(${endpoint.share}::text)
+      ))`.execute(db);
+  } catch (error) {
+    // lock_not_available, deadlock_detected
+    if (['55P03', '40P01'].includes((error as { code?: unknown }).code as string))
+      throw new NetworkShareGrantBusyError();
+    throw error;
+  }
+  await sql`set local lock_timeout = default`.execute(db);
 }
 
 export class NetworkShareTargetChangedError extends Error {
@@ -215,6 +246,12 @@ export class NetworkShareStore {
         patch.expectedTargetRevision !== current.target_revision
       )
         throw new NetworkShareTargetChangedError();
+      await lockGrantPaths(tx, current);
+      await lockGrantPaths(tx, {
+        host: patch.host ?? current.host,
+        port: patch.port === undefined ? current.port : patch.port,
+        share: patch.share ?? current.share,
+      });
       const targetChanged =
         (patch.host !== undefined && patch.host.toLowerCase() !== current.host.toLowerCase()) ||
         (patch.port !== undefined && patch.port !== current.port) ||
@@ -305,36 +342,98 @@ export class NetworkShareStore {
     return row ? folderRecord(row) : undefined;
   }
 
+  /** Serialize changes to protected paths with recursive deletion across server processes. */
+  async withGrantPathLock<T>(
+    endpoint: ShareEndpoint,
+    work: (
+      shares: NetworkShareStore,
+      signal: AbortSignal,
+      check: () => Promise<void>,
+    ) => Promise<T>,
+  ): Promise<T> {
+    const lease = new AbortController();
+    const timeout = () => lease.abort(new Error('The database grant lock stopped responding.'));
+    const total = setTimeout(timeout, 15 * 60_000);
+    total.unref();
+    try {
+      return await withAbortablePostgres(lease.signal, () =>
+        this.db.transaction().execute(async (tx) => {
+          await lockGrantPaths(tx, endpoint);
+          let pending: Promise<void> | undefined;
+          const check = () => {
+            lease.signal.throwIfAborted();
+            if (!pending) {
+              const deadline = setTimeout(timeout, 5_000);
+              deadline.unref();
+              pending = sql`select 1`
+                .execute(tx)
+                .then(
+                  () => {},
+                  (error: unknown) => {
+                    lease.abort(error);
+                    throw error;
+                  },
+                )
+                .finally(() => {
+                  clearTimeout(deadline);
+                  pending = undefined;
+                });
+            }
+            return pending;
+          };
+          const heartbeat = setInterval(() => {
+            if (!lease.signal.aborted) void check().catch(() => undefined);
+          }, 10_000);
+          heartbeat.unref();
+          try {
+            return await work(new NetworkShareStore(() => tx, this.getCipher), lease.signal, check);
+          } finally {
+            clearInterval(heartbeat);
+            await pending?.catch(() => undefined);
+          }
+        }),
+      );
+    } finally {
+      clearTimeout(total);
+    }
+  }
+
   /**
    * Grants a project a folder on the connection's current target. Granting the
    * same folder again sets the given access mode, or keeps the current one when
    * none is given (a new grant is read only then). Returns undefined when the
    * connection does not exist.
    */
-  async grantFolder(input: {
-    projectId: string;
-    connectionId: string;
-    path: string;
-    name: string;
-    accessMode?: NetworkShareFolderAccess | undefined;
-    /** Team members' levels, set with the grant; members not named keep theirs, or have none. */
-    memberAccess?: readonly { userId: string; accessMode: NetworkShareFolderAccess }[] | undefined;
-    /** The target the folder was verified on; a different current target refuses the grant. */
-    targetRevision?: string;
-  }): Promise<string | undefined> {
+  async grantFolder(
+    input: {
+      projectId: string;
+      connectionId: string;
+      path: string;
+      name: string;
+      accessMode?: NetworkShareFolderAccess | undefined;
+      /** Team members' levels, set with the grant; members not named keep theirs, or have none. */
+      memberAccess?:
+        readonly { userId: string; accessMode: NetworkShareFolderAccess }[] | undefined;
+      /** The target the folder was verified on; a different current target refuses the grant. */
+      targetRevision?: string;
+    },
+    verifyFolder?: () => Promise<void>,
+  ): Promise<string | undefined> {
     const path = normalizeNetworkSharePath(input.path);
     return this.db.transaction().execute(async (tx) => {
       // Locked exclusively so grants on one share run one after another: two
       // first grants of the same folder must not both insert.
       const connection = await tx
         .selectFrom('network_share_connections')
-        .select('target_revision')
+        .select(['target_revision', 'host', 'port', 'share'])
         .where('id', '=', input.connectionId)
         .forUpdate()
         .executeTakeFirst();
       if (!connection) return undefined;
       if (input.targetRevision !== undefined && input.targetRevision !== connection.target_revision)
         throw new NetworkShareTargetChangedError();
+      await lockGrantPaths(tx, connection);
+      await verifyFolder?.();
       // One grant per folder whatever its case; granting it again replaces it.
       const existing = await tx
         .selectFrom('project_network_share_folders')
@@ -424,16 +523,19 @@ export class NetworkShareStore {
    * point at the same path. Renaming, moving or deleting must leave these
    * paths alone.
    */
-  async grantedPaths(connectionId: string): Promise<string[]> {
+  async grantedPaths(connectionId: string, includeHostAliases = false): Promise<string[]> {
     const rows = await this.db
       .selectFrom('network_share_connections as own')
-      .innerJoin('network_share_connections as c', (join) =>
-        join
+      .innerJoin('network_share_connections as c', (join) => {
+        const sameShare = join.on(sql`lower(c.share)`, '=', sql`lower(own.share)`);
+        // SMB does not expose a stable server identity through smbclient. For
+        // recursive deletion, overlapping grants on a same-named share must
+        // be treated as potentially aliased even when host or port differ.
+        if (includeHostAliases) return sameShare;
+        return sameShare
           .on(sql`lower(c.host)`, '=', sql`lower(own.host)`)
-          .on(sql`lower(c.share)`, '=', sql`lower(own.share)`)
-          // No port means SMB's default, 445; both name the same server.
-          .on(sql<boolean>`coalesce(c.port, 445) = coalesce(own.port, 445)`),
-      )
+          .on(sql<boolean>`coalesce(c.port, 445) = coalesce(own.port, 445)`);
+      })
       .innerJoin('project_network_share_folders as f', 'f.connection_id', 'c.id')
       .select('f.path')
       .distinct()

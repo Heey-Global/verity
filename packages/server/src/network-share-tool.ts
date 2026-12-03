@@ -1,7 +1,12 @@
 // The agent tool for network share folders granted to a project. Every call is
 // checked against the project's current grant, so a revoked or downgraded
 // folder stops working for running sessions with their next call.
-import type { EventStore, ProjectNetworkShareFolderRecord } from '@verity/store';
+import {
+  networkSharePathWithin,
+  NetworkShareGrantBusyError,
+  type EventStore,
+  type ProjectNetworkShareFolderRecord,
+} from '@verity/store';
 import {
   escapedNetworkSharePath,
   networkShareNeedsApproval,
@@ -18,8 +23,13 @@ import {
   type NetworkShareLevelOf,
 } from './network-share-access.js';
 
+import { createNetworkShareTransfers } from './network-share-transfers.js';
+import { uploadFromWorktree } from './network-share-upload.js';
 import { downloadToWorktree } from './network-share-download.js';
-import { projectTransportSignal } from './project-transport-authority.js';
+import {
+  assertProjectTransportAuthority,
+  projectTransportSignal,
+} from './project-transport-authority.js';
 
 export { SIGN_IN_PAUSE_MS } from './network-share-operations.js';
 import {
@@ -30,6 +40,8 @@ import {
 } from './network-share-operations.js';
 import {
   NetworkShareError,
+  isNetworkShareMetadataVersion,
+  type ApprovedSmbFile,
   SmbClient,
   type NetworkShareClient,
   type SmbTarget,
@@ -39,6 +51,26 @@ import {
   ControlPlaneSessionToolError,
 } from './session-handoff-tool.js';
 
+type DeleteSummary = { digest: string; files: number; folders: number; bytes: number };
+
+function approvedTree(snapshot?: string): DeleteSummary | undefined {
+  if (snapshot === undefined) return undefined;
+  try {
+    return (JSON.parse(snapshot) as { tree?: DeleteSummary } | null)?.tree;
+  } catch {
+    return undefined;
+  }
+}
+
+function approvedFile(snapshot?: string): ApprovedSmbFile | undefined {
+  if (!snapshot) return undefined;
+  try {
+    return (JSON.parse(snapshot) as { file?: ApprovedSmbFile } | null)?.file;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * What an approval covers: the grants as the user saw them, the item, the
  * version it changes and, for a replace, the exact new bytes. Any other request
@@ -46,6 +78,8 @@ import {
  */
 function approvalBinding(
   resolved: Required<Pick<Resolved, 'folder' | 'sharePath'>> & Resolved,
+  tree?: DeleteSummary,
+  file?: ApprovedSmbFile,
 ): string {
   const { request, folder, sharePath, destination } = resolved;
   return JSON.stringify({
@@ -53,6 +87,8 @@ function approvalBinding(
     folderId: folder.id,
     revision: folder.revision,
     path: sharePath,
+    ...(tree === undefined ? {} : { tree }),
+    ...(file === undefined ? {} : { file }),
     ...('kind' in request ? { kind: request.kind } : {}),
     ...('expectedVersion' in request ? { expectedVersion: request.expectedVersion } : {}),
     ...('content' in request
@@ -79,7 +115,12 @@ const PREVIEW_CHARACTERS = 600;
 
 /** The approval card's account of a change, in the user's terms. */
 interface NetworkSharePresentation {
-  action: 'update' | 'rename' | 'move' | 'delete';
+  /**
+   * `delete_tree` is a recursive deletion. It is a separate action because
+   * app versions without it would otherwise describe it as an empty-folder
+   * delete; they reject unknown actions and show the raw request instead.
+   */
+  action: 'update' | 'rename' | 'move' | 'delete' | 'delete_tree';
   kind: 'file' | 'folder';
   /** The share's name in Verity. */
   share: string;
@@ -93,6 +134,7 @@ interface NetworkSharePresentation {
   destination?: string[];
   /** A replacement's size and, when it is text, its beginning. */
   content?: { bytes: number; preview?: string };
+  recursiveDelete?: Omit<DeleteSummary, 'digest'>;
 }
 
 /** The first `count` characters of `text`, without walking the rest of it. */
@@ -113,13 +155,16 @@ type Input = {
   sessionId: string;
   turnId: string;
   request: unknown;
-  signal?: AbortSignal;
+  invocationId?: string;
+  signal?: AbortSignal | undefined;
 };
 
 type Resolved = { request: NetworkShareRequest } & Partial<ResolvedNetworkShareItem>;
 
 /** The tool's errors for a refusal: an unusable request, or a matter of access. */
 function toolError(error: unknown): unknown {
+  if (error instanceof NetworkShareGrantBusyError)
+    return new ControlPlaneSessionToolError(error.message);
   if (!(error instanceof NetworkShareRefusal)) return error;
   return error.code === 'invalid'
     ? new ControlPlaneSessionToolError(error.message)
@@ -175,6 +220,9 @@ export function createNetworkShareTool(deps: {
   const levelsFor = async (input: Input): Promise<NetworkShareLevelOf> =>
     networkShareLevels(deps.store, input.projectId, await actorOf(input));
   const operations = createNetworkShareOperations(deps);
+  const transfers = createNetworkShareTransfers();
+  const transferOwner = async (input: Input) =>
+    JSON.stringify([input.projectId, input.sessionId, await actorOf(input)]);
 
   const resolve = async (input: Input): Promise<Resolved> => {
     const parsed = networkShareRequestSchema.safeParse(input.request);
@@ -183,23 +231,30 @@ export function createNetworkShareTool(deps: {
     const session = await deps.store.getSession(input.sessionId);
     if (session?.projectId !== input.projectId)
       throw new ControlPlaneSessionAuthorityError('session project changed');
-    if (request.action === 'folders') return { request };
+    if (
+      request.action === 'folders' ||
+      request.action === 'transfer_status' ||
+      request.action === 'transfer_cancel'
+    )
+      return { request };
     let item: ResolvedNetworkShareItem;
     try {
       item = await operations.resolve(input.projectId, () => levelsFor(input), request);
     } catch (error) {
       throw toolError(error);
     }
-    // Agents delete only what they read last; a folder has no version.
+    // File deletion requires a version. Recursive folder deletion snapshots its own inventory.
     if (
       request.action === 'delete' &&
       (request.kind === 'file') !== (request.expectedVersion !== undefined)
     )
       throw new ControlPlaneSessionToolError(
         request.kind === 'file'
-          ? 'Deleting a file needs expectedVersion from your latest read of it.'
+          ? 'Deleting a file needs expectedVersion from your latest stat or read of it.'
           : 'A folder has no version; leave out expectedVersion.',
       );
+    if (request.action === 'delete' && request.kind === 'file' && request.recursive === true)
+      throw new ControlPlaneSessionToolError('Recursive deletion requires kind: folder.');
     return { request, ...item };
   };
 
@@ -219,7 +274,7 @@ export function createNetworkShareTool(deps: {
     }
   };
 
-  return {
+  const tool = {
     /** Refuses before any approval card: wrong project, no grant, path outside it, read-only. */
     async authorize(input: Input): Promise<void> {
       await resolve(input);
@@ -237,7 +292,44 @@ export function createNetworkShareTool(deps: {
       const { request, folder, sharePath } = resolved;
       if (!networkShareNeedsApproval(request) || !folder || sharePath === undefined)
         return undefined;
-      return approvalBinding({ ...resolved, folder, sharePath });
+      let tree;
+      if (request.action === 'delete' && request.recursive === true) {
+        const inspect = deps.client.inspectDeleteTree?.bind(deps.client);
+        if (!inspect)
+          throw new ControlPlaneSessionToolError(
+            'Recursive network share deletion is unavailable.',
+          );
+        tree = await run(input, 'write', folder, (target) =>
+          inspect(
+            target,
+            sharePath,
+            projectTransportSignal(
+              input.signal
+                ? AbortSignal.any([input.signal, AbortSignal.timeout(90_000)])
+                : AbortSignal.timeout(90_000),
+            ),
+          ),
+        );
+      }
+      if (
+        request.action === 'delete' &&
+        request.kind === 'file' &&
+        isNetworkShareMetadataVersion(request.expectedVersion)
+      ) {
+        const inspect = deps.client.inspectDeleteFile?.bind(deps.client);
+        if (!inspect)
+          throw new ControlPlaneSessionToolError('Verified file deletion is unavailable.');
+        const deadline = AbortSignal.timeout(90_000);
+        const signal = projectTransportSignal(
+          input.signal ? AbortSignal.any([input.signal, deadline]) : deadline,
+        );
+        const version = request.expectedVersion;
+        const file = await run(input, 'write', folder, (target) =>
+          inspect(target, sharePath, version, signal),
+        );
+        return approvalBinding({ ...resolved, folder, sharePath }, undefined, file);
+      }
+      return approvalBinding({ ...resolved, folder, sharePath }, tree);
     },
 
     /**
@@ -248,10 +340,25 @@ export function createNetworkShareTool(deps: {
      */
     async presentation(
       input: Input,
+      authorizationSnapshot?: string,
     ): Promise<{ networkShare: NetworkSharePresentation } | undefined> {
-      const { request, folder, sharePath, destination } = await resolve(input);
+      const resolved = await resolve(input);
+      const { request, folder, sharePath, destination } = resolved;
       if (!networkShareNeedsApproval(request) || !folder || sharePath === undefined)
         return undefined;
+      const tree =
+        request.action === 'delete' && request.recursive === true
+          ? approvedTree(authorizationSnapshot)
+          : undefined;
+      if (
+        request.action === 'delete' &&
+        request.recursive === true &&
+        (!tree ||
+          approvalBinding({ ...resolved, folder, sharePath }, tree) !== authorizationSnapshot)
+      )
+        throw new ControlPlaneSessionAuthorityError(
+          'Folder access changed before approval. Ask again.',
+        );
       const location = (grant: ProjectNetworkShareFolderRecord, path: string) => [
         grant.connectionLabel,
         ...path.split('/').filter(Boolean),
@@ -270,23 +377,48 @@ export function createNetworkShareTool(deps: {
       }
       return {
         networkShare: {
-          action: request.action,
+          action: tree === undefined ? request.action : 'delete_tree',
           kind: 'kind' in request ? request.kind : 'file',
           share: folder.connectionLabel,
           location: location(folder, sharePath),
           ...(destination === undefined
             ? {}
             : { destination: location(destination.folder, destination.sharePath) }),
+          ...(tree === undefined
+            ? {}
+            : {
+                recursiveDelete: { files: tree.files, folders: tree.folders, bytes: tree.bytes },
+              }),
           ...(content === undefined ? {} : { content }),
         },
       };
     },
 
     async invoke(
-      input: Input & { approvedByCard?: boolean; authorizationSnapshot?: string },
+      input: Input & {
+        approvedByCard?: boolean;
+        authorizationSnapshot?: string;
+        /** Set inside a managed job, which has its own deadline and cancellation. */
+        managedJob?: boolean;
+      },
     ): Promise<unknown> {
       const resolved = await resolve(input);
       const { request, folder, sharePath, destination } = resolved;
+      if (request.action === 'transfer_status' || request.action === 'transfer_cancel')
+        return transfers.status(
+          await transferOwner(input),
+          request.transferId,
+          request.action === 'transfer_cancel',
+        );
+      if ((request.action === 'upload' || request.action === 'download') && request.background)
+        return transfers.start(await transferOwner(input), input.invocationId, (signal) =>
+          tool.invoke({
+            ...input,
+            signal,
+            managedJob: true,
+            request: { ...request, background: false },
+          }),
+        );
       if (request.action === 'folders') {
         const folders = await deps.store.networkShares.projectFolders(input.projectId);
         const levelOf = await levelsFor(input);
@@ -305,13 +437,45 @@ export function createNetworkShareTool(deps: {
       }
       if (!folder || sharePath === undefined)
         throw new ControlPlaneSessionToolError('folder required');
+      const tree =
+        request.action === 'delete' && request.recursive === true
+          ? approvedTree(input.authorizationSnapshot)
+          : undefined;
+      const file =
+        request.action === 'delete' &&
+        request.kind === 'file' &&
+        isNetworkShareMetadataVersion(request.expectedVersion)
+          ? approvedFile(input.authorizationSnapshot)
+          : undefined;
       if (networkShareNeedsApproval(request)) {
         // The approval covered these grants; a changed grant needs a new approval.
-        const expected = approvalBinding({ ...resolved, folder, sharePath });
+        const expected = approvalBinding({ ...resolved, folder, sharePath }, tree, file);
         if (input.approvedByCard !== true || input.authorizationSnapshot !== expected)
           throw new ControlPlaneSessionAuthorityError(
             'Folder access changed since the approval. Ask again.',
           );
+      }
+      if (
+        request.action === 'delete' &&
+        request.recursive === true &&
+        tree &&
+        input.managedJob !== true
+      ) {
+        // Large trees outlast one gateway call. The approval travels with the
+        // job, which revalidates it and stays bound to the turn and transport.
+        const owner = await transferOwner(input);
+        const job = transfers.start(
+          owner,
+          input.invocationId,
+          (signal) =>
+            tool.invoke({ ...input, signal, managedJob: true }).catch((error: unknown) => {
+              // Keep the reason visible in the job status: re-approve, retry or refused.
+              throw toolError(error);
+            }),
+          'deletion',
+        );
+        if (job.status !== 'running') return job;
+        return transfers.settle(owner, job.transferId, RECURSIVE_DELETE_WAIT_MS, input.signal);
       }
       const relative = (path: string, within = folder) => networkShareRelativeTo(within, path);
       const actor = await actorOf(input);
@@ -363,6 +527,13 @@ export function createNetworkShareTool(deps: {
             }),
           };
         }
+        case 'stat': {
+          const stat = deps.client.stat?.bind(deps.client);
+          if (!stat)
+            throw new ControlPlaneSessionToolError('Network share metadata is unavailable.');
+          const info = await run(input, 'read', folder, (target) => stat(target, sharePath));
+          return { path: relative(sharePath), ...info };
+        }
         case 'read': {
           const file = await run(input, 'read', folder, (target) =>
             deps.client.read(target, sharePath),
@@ -376,6 +547,42 @@ export function createNetworkShareTool(deps: {
             content: decoded ?? file.content.toString('base64'),
           };
         }
+        case 'upload': {
+          const session = await deps.store.getSession(input.sessionId);
+          if (session?.projectId !== input.projectId)
+            throw new ControlPlaneSessionAuthorityError('session project changed');
+          const upload = deps.client.upload?.bind(deps.client);
+          if (!upload)
+            throw new ControlPlaneSessionToolError('Network share uploads are unavailable.');
+          const signal = projectTransportSignal(transferSignal(input));
+          const size = await uploadFromWorktree(
+            session.worktree,
+            request.workspacePath,
+            (source, bytes, verify) =>
+              change('create', bytes, () =>
+                run(input, 'write', folder, (target) =>
+                  upload(
+                    target,
+                    sharePath,
+                    source,
+                    bytes,
+                    async () => {
+                      await verify();
+                      await assertProjectTransportAuthority();
+                      const current = await resolve(input);
+                      if (current.folder?.revision !== folder.revision)
+                        throw new ControlPlaneSessionAuthorityError(
+                          'Network share access changed during the upload.',
+                        );
+                    },
+                    signal,
+                  ),
+                ),
+              ),
+            signal,
+          );
+          return { path: relative(sharePath), size };
+        }
         case 'download': {
           const session = await deps.store.getSession(input.sessionId);
           if (session?.projectId !== input.projectId)
@@ -383,12 +590,14 @@ export function createNetworkShareTool(deps: {
           const download = deps.client.download?.bind(deps.client);
           if (!download)
             throw new ControlPlaneSessionToolError('Network share downloads are unavailable.');
-          const signal = projectTransportSignal(input.signal ?? new AbortController().signal);
+          const signal = projectTransportSignal(transferSignal(input));
           return downloadToWorktree(
             session.worktree,
             request.workspacePath,
-            (local) =>
-              run(input, 'read', folder, (target) => download(target, sharePath, local, signal)),
+            (local, reserve) =>
+              run(input, 'read', folder, (target) =>
+                download(target, sharePath, local, signal, reserve),
+              ),
             signal,
             async () => {
               const current = await resolve(input);
@@ -437,6 +646,81 @@ export function createNetworkShareTool(deps: {
           };
         }
         case 'delete': {
+          if (request.recursive === true) {
+            const remove = deps.client.deleteTree?.bind(deps.client);
+            if (!tree || !remove)
+              throw new ControlPlaneSessionAuthorityError(
+                'Recursive deletion needs a current approval. Ask again.',
+              );
+            await change('delete', tree.bytes, () =>
+              run(input, 'write', folder, (target) =>
+                deps.store.networkShares.withGrantPathLock(target, async (shares, lease, check) => {
+                  const verifyWriteAccess = async () => {
+                    const current = await shares.projectFolder(input.projectId, folder.id);
+                    const levelOf = await networkShareLevels(
+                      { networkShares: shares },
+                      input.projectId,
+                      actor,
+                    );
+                    if (
+                      !current ||
+                      current.stale ||
+                      current.revision !== folder.revision ||
+                      !networkShareLevelAllows(levelOf(current), 'write')
+                    )
+                      throw new ControlPlaneSessionAuthorityError(
+                        'Folder access changed. Ask again.',
+                      );
+                  };
+                  await verifyWriteAccess();
+                  if (smbAliasFreePrefix(sharePath) !== sharePath)
+                    throw new ControlPlaneSessionToolError(
+                      'Recursive deletion needs full folder names. Use the names from list instead of short names containing ~.',
+                    );
+                  const granted = await shares.grantedPaths(folder.connectionId, true);
+                  if (granted.some((path) => networkShareGrantMayOverlap(sharePath, path)))
+                    throw new ControlPlaneSessionAuthorityError(
+                      'The target contains a protected project folder.',
+                    );
+                  const signal = projectTransportSignal(
+                    input.signal ? AbortSignal.any([input.signal, lease]) : lease,
+                  );
+                  await remove(target, sharePath, tree.digest, signal, async () => {
+                    await assertProjectTransportAuthority();
+                    await check();
+                    await verifyWriteAccess();
+                  });
+                }),
+              ),
+            );
+            return { path: relative(sharePath), kind: request.kind, deleted: true };
+          }
+          if (request.kind === 'file' && isNetworkShareMetadataVersion(request.expectedVersion)) {
+            const remove = deps.client.deleteVerifiedFile?.bind(deps.client);
+            if (!file || !remove)
+              throw new ControlPlaneSessionAuthorityError(
+                'Verified deletion needs a current approval. Ask again.',
+              );
+            await change('delete', file.size, () =>
+              run(input, 'write', folder, (target) =>
+                remove(
+                  target,
+                  sharePath,
+                  file,
+                  async () => {
+                    await assertProjectTransportAuthority();
+                    const current = await resolve(input);
+                    if (current.folder?.revision !== folder.revision)
+                      throw new ControlPlaneSessionAuthorityError(
+                        'Folder access changed. Ask again.',
+                      );
+                  },
+                  projectTransportSignal(transferSignal(input)),
+                ),
+              ),
+            );
+            return { path: relative(sharePath), kind: request.kind, deleted: true };
+          }
           await change('delete', 0, () =>
             run(input, 'write', folder, (target) =>
               request.kind === 'file'
@@ -449,6 +733,41 @@ export function createNetworkShareTool(deps: {
       }
     },
   };
+  return tool;
+}
+
+/** A foreground transfer must end even if the NAS hangs; long ones belong in a managed job. */
+const FOREGROUND_TRANSFER_MS = 5 * 60_000;
+
+function transferSignal(input: { signal?: AbortSignal | undefined; managedJob?: boolean }) {
+  if (input.managedJob === true && input.signal) return input.signal;
+  const deadline = AbortSignal.timeout(FOREGROUND_TRANSFER_MS);
+  return input.signal ? AbortSignal.any([input.signal, deadline]) : deadline;
+}
+
+const RECURSIVE_DELETE_WAIT_MS = 45_000;
+
+/**
+ * The deepest prefix of a share path that cannot be an SMB 8.3 alias. A
+ * component such as `PROJEC~1` may name any sibling, so only its parent is a
+ * known location.
+ */
+function smbAliasFreePrefix(path: string): string {
+  const segments = path.split('/');
+  const alias = segments.findIndex((segment) => segment.length <= 12 && segment.includes('~'));
+  return alias === -1 ? path : segments.slice(0, alias).join('/');
+}
+
+/**
+ * Whether deleting `target` could remove the folder granted at `grant`. Lexical
+ * comparison misses short-name aliases, so a possibly aliased path counts as
+ * any location below its alias-free prefix.
+ */
+export function networkShareGrantMayOverlap(target: string, grant: string): boolean {
+  const grantPrefix = smbAliasFreePrefix(grant);
+  // Possibly aliased targets are refused before this check.
+  if (grantPrefix === grant) return networkSharePathWithin(target, grant);
+  return networkSharePathWithin(target, grantPrefix) || networkSharePathWithin(grantPrefix, target);
 }
 
 /** The tool as the server wires it: the real SMB client unless a test supplies one. */

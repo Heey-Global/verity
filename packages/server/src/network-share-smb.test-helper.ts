@@ -1,5 +1,6 @@
 // A stand-in smbclient over a local folder, for driving SmbClient through
 // dropped connections and concurrent writers without a Samba server.
+import { createHash } from 'node:crypto';
 import {
   chmodSync,
   mkdirSync,
@@ -7,7 +8,9 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  rmdirSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -65,11 +68,23 @@ function fakeSmbclient(): void {
     if (command === 'allinfo') {
       const target = local(args[0]!);
       if (!fs.existsSync(target)) missing();
-      else if (fs.statSync(target).isDirectory()) say('attributes:  (10)');
-      else say(`attributes:  (80)\nstream: [::$DATA], ${fs.statSync(target).size} bytes`);
+      else {
+        const info = fs.statSync(target);
+        say(`create_time: ${info.birthtimeMs}\nwrite_time: ${info.mtimeMs}`);
+        if (info.isDirectory()) say('attributes:  (10)');
+        else say(`attributes:  (80)\nstream: [::$DATA], ${info.size} bytes`);
+      }
       // Grow after reporting the size, in this unlimited probe process, so the
       // following transfer meets a source larger than the probe promised.
       for (const fault of faults) if ('growTo' in fault) fs.truncateSync(target, fault.growTo);
+    } else if (command === 'ls') {
+      const parent = path.dirname(local(args[0]!));
+      for (const entry of fs.readdirSync(parent, { withFileTypes: true })) {
+        const attributes =
+          (entry.isDirectory() ? 'D' : 'A') + (entry.name.startsWith('.') ? 'H' : '');
+        const size = fs.statSync(path.join(parent, entry.name)).size;
+        say(`  ${entry.name}    ${attributes}    ${size}  Fri Nov 27 11:44:28 2026`);
+      }
     } else if (command === 'put') fs.copyFileSync(args[0]!, local(args[1]!));
     else if (command === 'get') {
       const source = local(args[0]!);
@@ -111,7 +126,7 @@ export interface FakeShare {
   /** The share's root folder on disk. */
   root: string;
   /** A client whose smbclient follows `plan`; command numbers count across its runs. */
-  client(plan?: Fault[]): SmbClient;
+  client(plan?: Fault[], noLinkShares?: string): SmbClient;
   /**
    * The share's entries by path, folders as `/`. Hidden `.verity-…` names are
    * keyed by their kind (`old`, `tmp`) in place of the random part.
@@ -130,11 +145,40 @@ export function createFakeShare(): FakeShare {
   chmodSync(binary, 0o755);
   return {
     root,
-    client: (plan = []) =>
+    client: (
+      plan = [],
+      noLinkShares = JSON.stringify([[FAKE_TARGET.host, 445, FAKE_TARGET.share]]),
+    ) =>
       new SmbClient({
         binary,
         timeoutMs: 20_000,
-        env: { FAKE_ROOT: root, FAKE_STATE: join(dir, 'state'), FAKE_PLAN: JSON.stringify(plan) },
+        lockedDelete: async (_target, path, size, digest, authorize, signal) => {
+          const local = join(root, path);
+          if (digest === null) {
+            if (!statSync(local).isDirectory()) throw new Error('Expected a folder.');
+            await authorize();
+            signal?.throwIfAborted();
+            rmdirSync(local);
+            return;
+          }
+          const matches = () => {
+            const bytes = readFileSync(local);
+            return (
+              bytes.length === size && createHash('sha256').update(bytes).digest('hex') === digest
+            );
+          };
+          if (!matches()) throw new Error('The approved file contents changed.');
+          await authorize();
+          signal?.throwIfAborted();
+          if (!matches()) throw new Error('The approved file contents changed.');
+          unlinkSync(local);
+        },
+        env: {
+          FAKE_ROOT: root,
+          FAKE_STATE: join(dir, 'state'),
+          FAKE_PLAN: JSON.stringify(plan),
+          VERITY_SMB_NO_LINK_SHARES: noLinkShares,
+        },
       }),
     entries: () => {
       const entries: Record<string, string> = {};

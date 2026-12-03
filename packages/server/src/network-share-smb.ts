@@ -2,15 +2,23 @@
 // demands transport encryption (`--client-protection=encrypt`), so a server
 // that cannot encrypt is refused rather than spoken to in the clear. The
 // password reaches smbclient through its environment, never its arguments.
+import { normalizeNetworkSharePath } from '@verity/store';
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 
+import { reserveNetworkShareStaging } from './network-share-staging-space.js';
+import {
+  LOCKED_DELETE_CONFLICT,
+  lockedSmbDelete,
+  type LockedSmbDelete,
+} from './network-share-locked-delete.js';
+
 export const NETWORK_SHARE_MAX_FILE_BYTES = 10_000_000;
-export const NETWORK_SHARE_MAX_DOWNLOAD_BYTES = 100_000_000;
 export const DEFAULT_TIMEOUT_MS = 30_000;
 // The agent's tool call travels through the internal MCP proxy, which gives up
 // after INTERNAL_MCP_TIMEOUT_MS. The size probe and the transfer together must
@@ -36,7 +44,7 @@ export interface NetworkShareEntry {
 export interface NetworkShareFileInfo {
   kind: 'folder' | 'file';
   size: number;
-  /** A digest of the file's bytes; see {@link contentVersion}. */
+  /** A content version for writes or a metadata version for stat. */
   version: string;
 }
 
@@ -72,7 +80,8 @@ const MESSAGES: Record<NetworkShareErrorCode, string> = {
   too_large: `Files on network shares are limited to ${NETWORK_SHARE_MAX_FILE_BYTES / 1_000_000} MB.`,
   not_a_file: 'This is a folder, not a file.',
   not_a_folder: 'This is a file, not a folder.',
-  not_empty: 'The folder is not empty. Only empty folders can be deleted.',
+  not_empty:
+    'The folder is not empty. Use recursive deletion to delete a folder with its contents.',
   timeout: 'The NAS did not answer in time.',
   restore_failed:
     'The file could not be put back automatically. The previous version is kept next to it under a hidden .verity-….old name.',
@@ -150,6 +159,7 @@ export interface SmbClientOptions {
   timeoutMs?: number;
   /** Timeout for a binary download; separate because transfers run far longer. */
   downloadTimeoutMs?: number;
+  lockedDelete?: LockedSmbDelete;
 }
 
 /**
@@ -167,6 +177,7 @@ async function runBatch(
   /** A local download to keep under the file limit while it is written. */
   download?: { path: string; maxBytes: number; hardLimit?: boolean | undefined },
   signal?: AbortSignal,
+  transfer = false,
 ): Promise<string[]> {
   signal?.throwIfAborted();
   const mark = `.verity-mark-${randomUUID()}`;
@@ -228,15 +239,18 @@ async function runBatch(
     let text = '';
     let timedOut = false;
     let tooLarge = false;
-    const timer = setTimeout(
-      () => {
-        timedOut = true;
-        child.kill('SIGKILL');
-      },
-      hardLimit
+    const wallTimeout = transfer
+      ? options.downloadTimeoutMs
+      : hardLimit
         ? (options.downloadTimeoutMs ?? DOWNLOAD_TIMEOUT_MS)
-        : (options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
-    );
+        : (options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    const timer =
+      wallTimeout === undefined
+        ? undefined
+        : setTimeout(() => {
+            timedOut = true;
+            child.kill('SIGKILL');
+          }, wallTimeout);
     // The size checked before a download is only the server's word; a file
     // that grows meanwhile must not fill the server's disk.
     const watchdog =
@@ -300,7 +314,9 @@ async function runBatch(
     const ending = current.join('\n');
     const status = STATUS.exec(ending)?.[1];
     const error = tooLarge
-      ? new NetworkShareError('too_large')
+      ? // Transfers and checksums have no fixed limit: growth past the checked
+        // size means the file changed underneath.
+        new NetworkShareError(transfer ? 'conflict' : 'too_large')
       : timedOut
         ? new NetworkShareError('timeout')
         : /doesn't support SMB3 encryption|encryption required/i.test(ending)
@@ -334,15 +350,27 @@ function succeeded(output: string | undefined): string {
 
 const LS_LINE = /^ {2}(.+?)\s+([A-Z]*)\s+(\d+)\s+\w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4}$/;
 
-export function parseListing(output: string): NetworkShareEntry[] {
+export function parseListing(output: string, requireComplete = false): NetworkShareEntry[] {
   const entries: NetworkShareEntry[] = [];
   for (const line of output.split('\n')) {
     const match = LS_LINE.exec(line);
-    if (!match) continue;
+    if (!match) {
+      if (
+        requireComplete &&
+        line !== '' &&
+        !/^\t\t\d+ blocks of size \d+\. \d+ blocks available$/.test(line)
+      )
+        throw new NetworkShareError(
+          'failed',
+          undefined,
+          'The NAS returned a directory entry Verity could not parse safely.',
+        );
+      continue;
+    }
     const [, name, attributes, size] = match;
     if (name === '.' || name === '..') continue;
     // Hidden and system entries (#recycle, @eaDir, desktop.ini) are NAS plumbing.
-    if (attributes!.includes('H') || attributes!.includes('S')) continue;
+    if (!requireComplete && (attributes!.includes('H') || attributes!.includes('S'))) continue;
     entries.push({
       name: name!,
       kind: attributes!.includes('D') ? 'folder' : 'file',
@@ -364,6 +392,13 @@ export function parseInfo(output: string): { kind: 'folder' | 'file'; size: numb
   return { kind, size };
 }
 
+function scopedSmbRun(run: Run, signal?: AbortSignal): Run {
+  return signal
+    ? (target, commands, download, maxBytes, _signal, hardLimit, transfer) =>
+        run(target, commands, download, maxBytes, signal, hardLimit, transfer)
+    : run;
+}
+
 type Run = (
   target: SmbTarget,
   commands: readonly string[],
@@ -372,6 +407,7 @@ type Run = (
   signal?: AbortSignal,
   /** Also cap the written file size in the kernel (RLIMIT_FSIZE via prlimit). */
   hardLimit?: boolean,
+  transfer?: boolean,
 ) => Promise<string[]>;
 
 /**
@@ -459,6 +495,198 @@ async function moveAsideMatching(
     return recover(failure ?? new NetworkShareError('conflict'), statusOf(moveAside) === undefined);
 }
 
+const METADATA_PREFIX = 'meta:';
+export function isNetworkShareMetadataVersion(version: string | undefined): version is string {
+  return version?.startsWith(METADATA_PREFIX) === true;
+}
+
+export type ApprovedSmbFile = { digest: string; size: number };
+const MAX_DELETE_ENTRIES = 500;
+/**
+ * Verified deletion hashes every byte before the card, again after approval
+ * and under the delete lock. The post-approval pass must finish inside the
+ * gateway's window, and the deletion inside the grant lock's lease.
+ */
+const MAX_VERIFIED_DELETE_BYTES = 256 * 1024 * 1024;
+const tooLargeToVerify = () =>
+  new NetworkShareError(
+    'failed',
+    undefined,
+    'Verified deletion supports at most 256 MB of file contents in one request. Delete large files or subfolders separately.',
+  );
+
+type DeleteInventory = { digest: string; files: number; folders: number; bytes: number };
+
+function metadata(output: string): NetworkShareFileInfo & { created: string } {
+  const info = parseInfo(output);
+  const created = /^create_time:[ \t]*(.+)$/m.exec(output)?.[1];
+  const written = /^write_time:[ \t]*(.+)$/m.exec(output)?.[1];
+  const attributes = /^attributes:.*\(([0-9a-f]+)\)/im.exec(output)?.[1];
+  if (
+    !created ||
+    !written ||
+    attributes === undefined ||
+    (Number.parseInt(attributes, 16) & 0x400) !== 0 ||
+    !Number.isSafeInteger(info.size)
+  )
+    throw new NetworkShareError(
+      'failed',
+      undefined,
+      'The NAS did not provide supported item metadata.',
+    );
+  // Access and change timestamps can be updated by inspecting or renaming an item.
+  const version =
+    METADATA_PREFIX +
+    contentVersion(Buffer.from(JSON.stringify([info.kind, info.size, created, written])));
+  return { ...info, version, created };
+}
+
+async function itemMetadata(run: Run, target: SmbTarget, path: string) {
+  return metadata(succeeded((await run(target, [`allinfo ${remote(path)}`]))[0]));
+}
+
+/**
+ * SMB servers can resolve server-side links without reporting reparse points.
+ * Only the deployment administrator can attest to the server's link policy.
+ */
+function requireNoLinkTraversal(target: SmbTarget, configured?: string): void {
+  let shares: unknown;
+  try {
+    shares = JSON.parse(configured ?? '[]');
+  } catch {
+    shares = [];
+  }
+  if (
+    !Array.isArray(shares) ||
+    !shares.some(
+      (entry: unknown) =>
+        Array.isArray(entry) &&
+        entry.length === 3 &&
+        entry[0] === target.host &&
+        entry[1] === (target.port ?? 445) &&
+        entry[2] === target.share,
+    )
+  )
+    throw new NetworkShareError(
+      'access_denied',
+      undefined,
+      'Recursive deletion requires an SMB share explicitly configured as not following links.',
+    );
+}
+
+/**
+ * smbclient has no escape for a quoted local path; every caller passes a
+ * server-made staging path or a descriptor path, so refuse anything else.
+ */
+function quotedLocal(path: string): string {
+  if (!path.startsWith('/') || /["\\\0\r\n]/u.test(path))
+    throw new NetworkShareError('failed', undefined, 'Unsupported local staging path.');
+  return `"${path}"`;
+}
+
+async function remoteDigest(
+  run: Run,
+  target: SmbTarget,
+  path: string,
+  dir: string,
+  size: number,
+): Promise<string> {
+  const reservation = await reserveNetworkShareStaging(
+    dir,
+    BigInt(Math.max(size + 1, 4096)),
+    2_000_000_000n,
+  );
+  const local = join(dir, 'digest');
+  try {
+    succeeded(
+      (
+        await run(
+          target,
+          [`get ${remote(path)} "${local}"`],
+          local,
+          Math.max(size + 1, 4096),
+          undefined,
+          true,
+        )
+      )[0],
+    );
+    if ((await stat(local)).size !== size) throw new NetworkShareError('conflict');
+    const hash = createHash('sha256');
+    for await (const chunk of createReadStream(local) as AsyncIterable<Buffer>) hash.update(chunk);
+    return hash.digest('hex');
+  } finally {
+    try {
+      await rm(local, { force: true });
+    } finally {
+      reservation.release();
+    }
+  }
+}
+
+async function deleteInventory(
+  run: Run,
+  target: SmbTarget,
+  root: string,
+  dir: string,
+  original = root,
+) {
+  const entries = [{ name: '', digest: '', ...(await itemMetadata(run, target, root)) }];
+  if (entries[0]!.kind !== 'folder') throw new NetworkShareError('not_a_folder');
+  let files = 0;
+  let bytes = 0;
+  let listedBytes = 0;
+  for (const entry of entries) {
+    if (entry.kind === 'file') {
+      files++;
+      bytes += entry.size;
+      entry.digest = await remoteDigest(run, target, `${root}/${entry.name}`, dir, entry.size);
+      continue;
+    }
+    const parent = entry.name ? `${root}/${entry.name}` : root;
+    const listing = succeeded((await run(target, [`ls ${remote(`${parent}/*`)}`]))[0]);
+    const children = parseListing(listing, true);
+    if (entries.length + children.length > MAX_DELETE_ENTRIES)
+      throw new NetworkShareError(
+        'failed',
+        undefined,
+        'Recursive deletion supports at most 500 entries, including the target folder.',
+      );
+    const paths = children.map(({ name }) => {
+      const path = `${parent}/${name}`;
+      const logicalPath = original + path.slice(root.length);
+      if (/[\\/]/u.test(name) || normalizeNetworkSharePath(logicalPath) !== logicalPath)
+        throw new NetworkShareError(
+          'failed',
+          undefined,
+          'The folder contains a name that cannot be changed through Verity.',
+        );
+      return path;
+    });
+    if (new Set(paths.map((path) => path.toLowerCase())).size !== paths.length)
+      throw new NetworkShareError('conflict');
+    if (paths.length === 0) continue;
+    const outputs = await run(
+      target,
+      paths.map((path) => `allinfo ${remote(path)}`),
+    );
+    for (const [index, path] of paths.entries()) {
+      const info = metadata(succeeded(outputs[index]));
+      if (info.kind !== children[index]!.kind) throw new NetworkShareError('conflict');
+      if (info.kind === 'file') listedBytes += info.size;
+      // Refuse before hashing anything that could not finish in time.
+      if (listedBytes > MAX_VERIFIED_DELETE_BYTES) throw tooLargeToVerify();
+      entries.push({ name: path.slice(root.length + 1), digest: '', ...info });
+    }
+  }
+  const digest = createHash('sha256')
+    .update(
+      JSON.stringify(entries.map(({ name, version, digest }) => [name, version, digest]).sort()),
+    )
+    .digest('hex');
+  const summary: DeleteInventory = { digest, files, folders: entries.length - files - 1, bytes };
+  return { entries, summary };
+}
+
 /** Network share operations against one target, each step one encrypted smbclient run. */
 export class SmbClient {
   constructor(private readonly options: SmbClientOptions = {}) {}
@@ -471,7 +699,15 @@ export class SmbClient {
         mode: 0o600,
       });
       return await work(
-        (target, commands, download, maxBytes = NETWORK_SHARE_MAX_FILE_BYTES, signal, hardLimit) =>
+        (
+          target,
+          commands,
+          download,
+          maxBytes = NETWORK_SHARE_MAX_FILE_BYTES,
+          signal,
+          hardLimit,
+          transfer,
+        ) =>
           runBatch(
             target,
             commands,
@@ -485,6 +721,7 @@ export class SmbClient {
                   hardLimit,
                 },
             signal,
+            transfer,
           ),
         dir,
       );
@@ -538,43 +775,82 @@ export class SmbClient {
     path: string,
     local: string,
     signal?: AbortSignal,
+    reserve?: (size: number) => Promise<void>,
   ): Promise<number> {
-    const limit = NETWORK_SHARE_MAX_DOWNLOAD_BYTES;
-    const tooLarge = () =>
-      new NetworkShareError('too_large', undefined, 'Downloads are limited to 100 MB.');
     return this.batches(async (run) => {
       const info = parseInfo(
-        succeeded((await run(target, [`allinfo ${remote(path)}`], undefined, limit, signal))[0]),
+        succeeded(
+          (await run(target, [`allinfo ${remote(path)}`], undefined, undefined, signal))[0],
+        ),
       );
       if (info.kind !== 'file') throw new NetworkShareError('not_a_file');
-      if (info.size > limit) throw tooLarge();
-      try {
-        succeeded(
-          (await run(target, [`get ${remote(path)} "${local}"`], local, limit, signal, true))[0],
-        );
-      } catch (error) {
-        if (error instanceof NetworkShareError && error.code === 'too_large') throw tooLarge();
-        // smbclient may handle SIGXFSZ and exit after EFBIG instead of being
-        // killed by it; a staged file at the cap still means the source grew.
-        const staged = await stat(local).catch(() => undefined);
-        if (
-          error instanceof NetworkShareError &&
-          staged !== undefined &&
-          staged.size >= limit &&
-          info.size < limit
-        )
-          throw tooLarge();
-        throw error;
-      }
+      if (!Number.isSafeInteger(info.size)) throw new NetworkShareError('failed');
+      await reserve?.(info.size);
+      succeeded(
+        (
+          await run(
+            target,
+            [`get ${remote(path)} "${local}"`],
+            local,
+            Math.max(info.size + 1, 4096),
+            signal,
+            true,
+            true,
+          )
+        )[0],
+      );
       const { size } = await stat(local);
-      if (size > limit) throw tooLarge();
       if (size !== info.size)
         throw new NetworkShareError(
-          'failed',
+          'conflict',
           undefined,
           'The file changed on the share during the download; try again once it is complete.',
         );
       return size;
+    });
+  }
+
+  async upload(
+    target: SmbTarget,
+    path: string,
+    local: string,
+    size: number,
+    authorizePublication: () => Promise<void>,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    await this.batches(async (run) => {
+      const temporary = sibling(path, 'tmp');
+      try {
+        succeeded(
+          (
+            await run(
+              target,
+              [`put ${quotedLocal(local)} ${remote(temporary)}`],
+              undefined,
+              undefined,
+              signal,
+              false,
+              true,
+            )
+          )[0],
+        );
+        const staged = await expectKind(run, target, temporary, 'file');
+        if (staged.size !== size) throw new NetworkShareError('conflict');
+        await authorizePublication();
+        signal?.throwIfAborted();
+        const published = await run(target, [`rename ${remote(temporary)} ${remote(path)}`]).catch(
+          () => {
+            throw new NetworkShareError(
+              'interrupted',
+              undefined,
+              'The NAS connection was interrupted while publishing the upload. Check the destination before retrying.',
+            );
+          },
+        );
+        succeeded(published[0]);
+      } finally {
+        await run(target, [`del ${remote(temporary)}`]).catch(() => undefined);
+      }
     });
   }
 
@@ -593,7 +869,7 @@ export class SmbClient {
       // command, so a partial `put` must not reach the rename in one batch.
       const discard = () => run(target, [`del ${remote(temporary)}`]).catch(() => undefined);
       try {
-        const [upload] = await run(target, [`put "${local}" ${remote(temporary)}`]);
+        const [upload] = await run(target, [`put ${quotedLocal(local)} ${remote(temporary)}`]);
         const uploadError = statusOf(upload);
         if (uploadError) throw uploadError;
         const [publish] = await run(target, [`rename ${remote(temporary)} ${remote(path)}`]);
@@ -642,7 +918,7 @@ export class SmbClient {
       // Upload first and check it: a write that cannot land must not move the
       // original aside (smbclient carries on after a failed command).
       try {
-        const [upload] = await run(target, [`put "${local}" ${remote(temporary)}`]);
+        const [upload] = await run(target, [`put ${quotedLocal(local)} ${remote(temporary)}`]);
         const uploadError = statusOf(upload);
         if (uploadError) throw uploadError;
       } catch (error) {
@@ -694,13 +970,180 @@ export class SmbClient {
     });
   }
 
+  async stat(target: SmbTarget, path: string): Promise<NetworkShareFileInfo> {
+    return this.batches(async (run) => {
+      const { kind, size, version } = await itemMetadata(run, target, path);
+      return { kind, size, version };
+    });
+  }
+
+  private requireRecursiveDelete(target: SmbTarget): void {
+    if (!this.options.lockedDelete && target.port !== null && target.port !== 445)
+      throw new NetworkShareError('failed', undefined, 'Recursive deletion requires SMB port 445.');
+    requireNoLinkTraversal(
+      target,
+      this.options.env?.VERITY_SMB_NO_LINK_SHARES ?? process.env.VERITY_SMB_NO_LINK_SHARES,
+    );
+  }
+
+  async inspectDeleteTree(
+    target: SmbTarget,
+    path: string,
+    signal?: AbortSignal,
+  ): Promise<DeleteInventory> {
+    this.requireRecursiveDelete(target);
+    return this.batches(
+      async (run, dir) =>
+        (await deleteInventory(scopedSmbRun(run, signal), target, path, dir)).summary,
+    );
+  }
+
+  async deleteTree(
+    target: SmbTarget,
+    path: string,
+    digest: string,
+    signal?: AbortSignal,
+    authorize?: () => Promise<void>,
+  ): Promise<void> {
+    this.requireRecursiveDelete(target);
+    await this.batches(async (run, dir) => {
+      const scoped = scopedSmbRun(run, signal);
+      const guard = async () => {
+        signal?.throwIfAborted();
+        await authorize?.();
+        signal?.throwIfAborted();
+      };
+      const conflict = new NetworkShareError(
+        'conflict',
+        undefined,
+        'The folder changed since approval. Ask again.',
+      );
+      if ((await deleteInventory(scoped, target, path, dir)).summary.digest !== digest)
+        throw conflict;
+      const previous = sibling(path, 'old');
+      const recover = asideRecovery(run, target, path, previous);
+      let removed = 0;
+      let deleting = false;
+      let moved = false;
+      try {
+        await guard();
+        moved = true;
+        const renameError = statusOf(
+          (await run(target, [`rename ${remote(path)} ${remote(previous)}`]))[0],
+        );
+        if (renameError) {
+          moved = false;
+          throw renameError;
+        }
+        const inventory = await deleteInventory(scoped, target, previous, dir, path);
+        if (inventory.summary.digest !== digest) throw conflict;
+        for (const entry of inventory.entries.reverse()) {
+          const item = entry.name ? `${previous}/${entry.name}` : previous;
+          const unchanged = async () => {
+            const current = await itemMetadata(scoped, target, item);
+            // Deleting children changes the parent folder's last write timestamp.
+            if (
+              current.kind !== entry.kind ||
+              (entry.kind === 'file'
+                ? current.version !== entry.version
+                : current.created !== entry.created)
+            )
+              throw conflict;
+          };
+          await unchanged();
+          await guard();
+          deleting = true;
+          // Files are bound by content under the lock; folders by identity,
+          // checked again while the lock keeps the path on that folder.
+          await (this.options.lockedDelete ?? lockedSmbDelete)(
+            target,
+            item,
+            entry.kind === 'file' ? entry.size : 0,
+            entry.kind === 'file' ? entry.digest : null,
+            entry.kind === 'file'
+              ? guard
+              : async () => {
+                  await unchanged();
+                  await guard();
+                },
+            signal,
+          );
+          removed++;
+        }
+      } catch (error) {
+        const cause = deleting
+          ? new NetworkShareError(
+              'failed',
+              undefined,
+              `Recursive deletion stopped after confirming ${removed} removals. Check the folder for remaining items before asking again.`,
+            )
+          : error;
+        if (!moved) throw cause;
+        try {
+          return await recover(cause, true);
+        } catch (recoveryError) {
+          if (recoveryError === cause) throw cause;
+          throw new NetworkShareError(
+            'interrupted',
+            undefined,
+            `Recursive deletion confirmed ${removed} removals. Remaining items may be under ${JSON.stringify(previous)}. Check the original and staged paths before retrying.`,
+          );
+        }
+      }
+    });
+  }
+
+  async inspectDeleteFile(
+    target: SmbTarget,
+    path: string,
+    version: string,
+    signal?: AbortSignal,
+  ): Promise<ApprovedSmbFile> {
+    this.requireRecursiveDelete(target);
+    return this.batches(async (run, dir) => {
+      const scoped = scopedSmbRun(run, signal);
+      const info = await itemMetadata(scoped, target, path);
+      if (info.kind !== 'file' || info.version !== version) throw new NetworkShareError('conflict');
+      if (info.size > MAX_VERIFIED_DELETE_BYTES) throw tooLargeToVerify();
+      return { digest: await remoteDigest(scoped, target, path, dir, info.size), size: info.size };
+    });
+  }
+
+  async deleteVerifiedFile(
+    target: SmbTarget,
+    path: string,
+    approved: ApprovedSmbFile,
+    authorize: () => Promise<void>,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    this.requireRecursiveDelete(target);
+    try {
+      await (this.options.lockedDelete ?? lockedSmbDelete)(
+        target,
+        path,
+        approved.size,
+        approved.digest,
+        authorize,
+        signal,
+      );
+    } catch (error) {
+      if (signal?.aborted || !(error instanceof Error) || error instanceof NetworkShareError)
+        throw error;
+      throw new NetworkShareError(
+        error.message === LOCKED_DELETE_CONFLICT ? 'conflict' : 'failed',
+        undefined,
+        error.message,
+      );
+    }
+  }
+
   /**
-   * Deletes a file whose content is still `expectedVersion`. The file is moved
-   * aside and compared first, as for {@link update}, so a version someone saved
-   * meanwhile is put back instead of deleted.
+   * Deletes the file only if its version still matches. Check the version
+   * after moving the file aside so an intervening replacement can be restored.
    */
   async deleteFile(target: SmbTarget, path: string, expectedVersion: string): Promise<void> {
     await this.batches(async (run, dir) => {
+      if (isNetworkShareMetadataVersion(expectedVersion)) throw new NetworkShareError('conflict');
       const current = await expectKind(run, target, path, 'file');
       if (current.size > NETWORK_SHARE_MAX_FILE_BYTES) throw new NetworkShareError('too_large');
       const previous = sibling(path, 'old');
@@ -786,4 +1229,15 @@ export type NetworkShareClient = Pick<
   | 'deleteFile'
   | 'deleteFolder'
 > &
-  Partial<Pick<SmbClient, 'download'>>;
+  Partial<
+    Pick<
+      SmbClient,
+      | 'download'
+      | 'upload'
+      | 'stat'
+      | 'inspectDeleteTree'
+      | 'deleteTree'
+      | 'inspectDeleteFile'
+      | 'deleteVerifiedFile'
+    >
+  >;

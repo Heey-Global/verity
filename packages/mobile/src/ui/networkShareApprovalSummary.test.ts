@@ -24,9 +24,22 @@ describe('network share approval cards', () => {
     expect(summary.title).toBe('Delete file on Studio NAS?');
     expect(summary.lines.map((line) => line.text)).toEqual([
       'Studio NAS › Projects › Briefs › old-kickoff.md',
-      'Deletes the version the agent read. If the file changed since, nothing is deleted.',
+      'Deletes the file only if its approved contents still match.',
       'Verity keeps no copy. The file can only be recovered if the NAS keeps a recycle bin for this share.',
     ]);
+  });
+
+  it('accepts a tree deletion only under its own action', () => {
+    const tree = { files: 2, folders: 1, bytes: 9 };
+    const base = { kind: 'folder', share: 'Studio NAS', location: ['Studio NAS', 'Old'] };
+    expect(
+      networkShareApprovalSummary(card({ ...base, action: 'delete_tree', recursiveDelete: tree })),
+    ).toMatchObject({ action: 'delete', recursiveDelete: tree });
+    // Older apps would read a plain delete as "only if empty"; the server never sends it.
+    expect(
+      networkShareApprovalSummary(card({ ...base, action: 'delete', recursiveDelete: tree })),
+    ).toBeNull();
+    expect(networkShareApprovalSummary(card({ ...base, action: 'delete_tree' }))).toBeNull();
   });
 
   it('shows where a move puts the item and the new name of a rename', () => {

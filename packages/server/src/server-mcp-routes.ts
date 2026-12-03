@@ -1154,7 +1154,8 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
           return;
         await controlPlaneSessionTools.authorizeCaller({ projectId, sessionId });
       },
-      authorizationSnapshot: async ({ sessionId, turnId, projectId, toolName, request }) => {
+      authorizationSnapshot: async (input, signal) => {
+        const { sessionId, turnId, projectId, toolName, request } = input;
         if (
           toolName === 'verity_qa_analysis' &&
           (request as { action: string }).action === 'request_assignment'
@@ -1218,7 +1219,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
             ),
           );
         if (toolName === 'verity_network_shares')
-          return networkShareTool.snapshot({ projectId, sessionId, turnId, request });
+          return networkShareTool.snapshot({ projectId, sessionId, turnId, request, signal });
         if (toolName === 'verity_google_drive') {
           const parsed = googleDriveRequestSchema.parse(request);
           if (parsed.action === 'capabilities') return undefined;
@@ -2012,11 +2013,10 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
           request: input,
           userId: (await runningTurnInitiator(sessionId, turnId))?.userId,
         });
-        // The card shows the stored draft itself, never the agent's description of it;
-        // a network share change is shown by its folders' names, not the agent's IDs.
+        const sharePresentationInput = { projectId, sessionId, turnId, request: input };
         const presentation =
           toolName === 'verity_network_shares'
-            ? await networkShareTool.presentation({ projectId, sessionId, turnId, request: input })
+            ? await networkShareTool.presentation(sharePresentationInput, authorizationSnapshot)
             : toolName === 'verity_scheduling'
               ? await schedulingTool.presentation({ projectId, sessionId, request: input })
               : undefined;

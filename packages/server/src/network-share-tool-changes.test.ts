@@ -1,10 +1,11 @@
+import { withProjectTransportAuthority } from './project-transport-authority.js';
 import { EventStore, createSecretCipher } from '@verity/store';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { networkShareRequestSchema } from './network-share-request.js';
 import { NetworkShareError, type NetworkShareClient } from './network-share-smb.js';
-import { createNetworkShareTool } from './network-share-tool.js';
+import { createNetworkShareTool, networkShareGrantMayOverlap } from './network-share-tool.js';
 
 let ctx: TestDb;
 let store: EventStore;
@@ -156,6 +157,22 @@ describe('network share changes', () => {
     );
     expect(logWrite).toHaveBeenLastCalledWith(
       expect.objectContaining({ action: 'rename', toPath: 'Projects/Briefs/drafts/b.md' }),
+    );
+
+    expect(
+      await approved(tool, {
+        action: 'rename',
+        folderId,
+        path: 'drafts',
+        kind: 'folder',
+        newName: 'Drafts 2026',
+      }),
+    ).toEqual({ folderId, path: 'Drafts 2026', kind: 'folder' });
+    expect(client.rename).toHaveBeenLastCalledWith(
+      expect.anything(),
+      'folder',
+      'Projects/Briefs/drafts',
+      'Projects/Briefs/Drafts 2026',
     );
 
     const move = input({
@@ -398,4 +415,79 @@ describe('network share changes', () => {
       }).success,
     ).toBe(false);
   });
+});
+
+it('shows and executes the same approved recursive deletion, while protecting granted folders', async () => {
+  const tree = { digest: 'approved-tree', files: 25, folders: 3, bytes: 8_400_000 };
+  const client = {
+    ...fakeClient(),
+    inspectDeleteTree: vi.fn(async () => tree),
+    deleteTree: vi.fn(),
+  };
+  const tool = createNetworkShareTool({ store, client });
+  const folderId = await grant('Projects/Briefs');
+  const request = { action: 'delete', folderId, path: 'Reviews', kind: 'folder', recursive: true };
+  const call = input(request);
+  expect(await tool.standing(call)).toBe(false);
+  const authorizationSnapshot = (await tool.snapshot(call))!;
+  expect(await tool.presentation(call, authorizationSnapshot)).toMatchObject({
+    networkShare: {
+      action: 'delete_tree',
+      recursiveDelete: { files: 25, folders: 3, bytes: 8_400_000 },
+    },
+  });
+  const legacy = await tool.snapshot(input({ ...request, recursive: false }));
+  await expect(
+    tool.invoke({ ...call, approvedByCard: true, authorizationSnapshot: legacy! }),
+  ).rejects.toThrow('Ask again');
+  expect(client.deleteTree).not.toHaveBeenCalled();
+  const managed = (work: () => Promise<unknown>) =>
+    withProjectTransportAuthority(
+      {
+        projectId: 'p1',
+        userId: 'u1',
+        projectDefault: true,
+        containerGeneration: 'g',
+        signal: new AbortController().signal,
+        continuationSignal: new AbortController().signal,
+        authorize: async () => {},
+      },
+      work,
+    );
+  // The approved deletion runs as a managed job and answers once it settles.
+  expect(
+    await managed(() => tool.invoke({ ...call, approvedByCard: true, authorizationSnapshot })),
+  ).toMatchObject({ status: 'complete', result: { deleted: true } });
+  expect(client.deleteTree).toHaveBeenCalledExactlyOnceWith(
+    expect.anything(),
+    'Projects/Briefs/Reviews',
+    tree.digest,
+    expect.any(AbortSignal),
+    expect.any(Function),
+  );
+  await grant('Projects/Briefs/Reviews/Protected', 'read-only', 'p2');
+  await expect(
+    managed(() => tool.invoke({ ...call, approvedByCard: true, authorizationSnapshot })),
+  ).rejects.toThrow('contains');
+  expect(client.deleteTree).toHaveBeenCalledTimes(1);
+});
+
+it('treats grants and targets that may be SMB short-name aliases as overlapping', () => {
+  // Lexically disjoint, but PROJEC~1 may be the short name of Projects.
+  expect(networkShareGrantMayOverlap('Data/Projects', 'Data/PROJEC~1/Alpha')).toBe(true);
+  expect(networkShareGrantMayOverlap('Data/Projects/Old', 'Data/PROJEC~1')).toBe(true);
+  expect(networkShareGrantMayOverlap('Other', 'Data/PROJEC~1/Alpha')).toBe(false);
+  expect(networkShareGrantMayOverlap('Data/Projects', 'Data/Projects/Alpha')).toBe(true);
+  expect(networkShareGrantMayOverlap('Data/Projects/Alpha/x', 'Data/Projects/Alpha')).toBe(false);
+});
+
+it('gets a file version from metadata on a read-only grant', async () => {
+  const info = { kind: 'file' as const, size: 11_000_000, version: 'meta:version' };
+  const client = { ...fakeClient(), stat: vi.fn(async () => info) };
+  const tool = createNetworkShareTool({ store, client });
+  const folderId = await grant('Projects/Briefs', 'read-only');
+  const call = input({ action: 'stat', folderId, path: 'large.pdf' });
+  expect(await tool.standing(call)).toBe(true);
+  expect(await tool.invoke(call)).toEqual({ path: 'large.pdf', ...info });
+  expect(client.read).not.toHaveBeenCalled();
 });

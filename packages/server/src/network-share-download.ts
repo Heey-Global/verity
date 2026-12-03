@@ -1,32 +1,47 @@
 import { execFile } from 'node:child_process';
 import { constants, realpathSync } from 'node:fs';
-import { lstat, mkdtemp, open, readdir, realpath, rm, statfs, unlink } from 'node:fs/promises';
+import { lstat, mkdtemp, open, readdir, realpath, rm, unlink } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
-import { NETWORK_SHARE_MAX_DOWNLOAD_BYTES } from './network-share-smb.js';
 import { assertProjectTransportAuthority } from './project-transport-authority.js';
 import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
+import { reserveNetworkShareStaging } from './network-share-staging-space.js';
+import { openWorkspaceSlot } from './workspace-file-slot.js';
 
 const exec = promisify(execFile);
 export const WORKSPACE_DOWNLOAD_STAGING_PREFIX = '.verity-download-';
-/** Running downloads, each holding a full-size slot against the disk reserve. */
-let downloadsInFlight = 0;
+export const WORKSPACE_UPLOAD_STAGING_PREFIX = '.verity-upload-';
+const activeStaging = new Set<string>();
+
+export function trackTransferStaging(path: string): () => void {
+  activeStaging.add(path);
+  return () => {
+    activeStaging.delete(path);
+  };
+}
+const INITIAL_RESERVATION = 100_000_000;
 /** Space that must stay free on the data volume after a full-size download. */
 const DOWNLOAD_FREE_SPACE_RESERVE = 2_000_000_000;
 /** A hard link is one metadata operation; anything slower is a hung volume. */
 export const LINK_TIMEOUT_MS = 10_000;
-/** Longer than any download may run, so only spools of a crashed server match. */
+/** Allow stale spools a grace period before reclaiming them. */
 const STALE_STAGING_MS = 6 * 60 * 60 * 1000;
 
-/** Removes spools a server crash left behind; they can hold up to 100 MB each. */
+/** Removes transfer spools left by a previous server process. */
 export async function reapStaleStaging(directory: string, now = Date.now()): Promise<void> {
   const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
   for (const entry of entries) {
-    if (!entry.isDirectory() || !entry.name.startsWith(WORKSPACE_DOWNLOAD_STAGING_PREFIX)) continue;
+    if (
+      !entry.isDirectory() ||
+      ![WORKSPACE_DOWNLOAD_STAGING_PREFIX, WORKSPACE_UPLOAD_STAGING_PREFIX].some((prefix) =>
+        entry.name.startsWith(prefix),
+      )
+    )
+      continue;
     const path = join(directory, entry.name);
     const info = await lstat(path).catch(() => undefined);
-    if (info && now - info.mtimeMs > STALE_STAGING_MS)
+    if (info && !activeStaging.has(path) && now - info.mtimeMs > STALE_STAGING_MS)
       await rm(path, { recursive: true, force: true }).catch(() => undefined);
   }
 }
@@ -34,20 +49,21 @@ export async function reapStaleStaging(directory: string, now = Date.now()): Pro
 export async function downloadToWorktree(
   worktree: string,
   workspacePath: string,
-  download: (stagingFile: string) => Promise<number>,
+  download: (stagingFile: string, reserve: (size: number) => Promise<void>) => Promise<number>,
   signal?: AbortSignal,
   authorizePublication?: () => Promise<void>,
 ): Promise<{ path: string; size: number }> {
+  const segments = workspacePath.split('/');
   if (
-    workspacePath.includes('/') ||
-    workspacePath.includes('\\') ||
-    workspacePath.includes('\0') ||
-    ['', '.', '..', '.git', '.verity-sessions'].includes(workspacePath.toLowerCase()) ||
-    workspacePath.startsWith(WORKSPACE_DOWNLOAD_STAGING_PREFIX)
+    /[\\\0]/u.test(workspacePath) ||
+    segments.some(
+      (segment) =>
+        ['', '.', '..', '.git', '.verity-sessions'].includes(segment.toLowerCase()) ||
+        segment.startsWith(WORKSPACE_DOWNLOAD_STAGING_PREFIX) ||
+        segment.startsWith(WORKSPACE_UPLOAD_STAGING_PREFIX),
+    )
   )
-    throw new ControlPlaneSessionToolError(
-      'workspacePath must be a filename in the workspace root.',
-    );
+    throw new ControlPlaneSessionToolError('workspacePath must be relative to the workspace.');
 
   // An empty or relative worktree would resolve against the server's own
   // working directory and publish the download there.
@@ -66,7 +82,8 @@ export async function downloadToWorktree(
   // Pin directory and file descriptors so swapping a pathname during the transfer cannot
   // redirect writes. smbclient opens the server's file descriptor from a separate process.
   const parentFd = `/proc/${process.pid}/fd/${parent.fd}`;
-  const pinnedTarget = join(parentFd, workspacePath);
+  let pinnedTarget = join(parentFd, workspacePath);
+  let slot: Awaited<ReturnType<typeof openWorkspaceSlot>> | undefined;
   // Code runners mount the whole project clone, so `.verity-sessions` and the
   // session directory are agent-writable and may have been swapped for
   // symlinks. Only directories above that mount are trusted to be resolved:
@@ -79,6 +96,7 @@ export async function downloadToWorktree(
   let root = '';
   let stagingParent: string;
   const verifyParent = async () => {
+    slot?.verify();
     if ((await realpath(parentFd)) !== root || (await realpath(worktree)) !== root)
       throw new ControlPlaneSessionToolError('workspacePath must stay inside the workspace.');
   };
@@ -87,7 +105,7 @@ export async function downloadToWorktree(
       () => true,
       () => false,
     );
-  let claimed = false;
+  let reservation: Awaited<ReturnType<typeof reserveNetworkShareStaging>> | undefined;
   try {
     const trusted = await realpath(trustedAncestor);
     root = codeRunnerLayout
@@ -96,6 +114,17 @@ export async function downloadToWorktree(
     // Stage above the runner's mount, where the agent cannot see the bytes
     // before the final grant check.
     stagingParent = codeRunnerLayout ? dirname(trusted) : trusted;
+    if (segments.length > 1) {
+      slot = await openWorkspaceSlot(worktree, workspacePath).catch(() => {
+        throw new ControlPlaneSessionToolError(
+          'workspacePath must use existing workspace directories without symlinks.',
+        );
+      });
+      pinnedTarget = join(
+        slot.directoryPath.replace('/proc/self/', `/proc/${process.pid}/`),
+        slot.name,
+      );
+    }
     await verifyParent();
     await lstat(pinnedTarget).then(
       () => {
@@ -106,29 +135,22 @@ export async function downloadToWorktree(
       },
     );
     signal?.throwIfAborted();
-    // Downloads need no approval, so neither a looping agent nor parallel calls
-    // may fill the volume other sessions and projects share. Each running
-    // download claims a full-size slot, before any await, so calls started
-    // together still count each other.
-    downloadsInFlight += 1;
-    claimed = true;
-    const slots = downloadsInFlight;
-    // In the background: a slow sweep must not eat into the tool call's deadline.
     void reapStaleStaging(stagingParent).catch(() => undefined);
-    const { bavail, bsize } = await statfs(stagingParent, { bigint: true });
-    if (
-      bavail * bsize <
-      BigInt(DOWNLOAD_FREE_SPACE_RESERVE + slots * NETWORK_SHARE_MAX_DOWNLOAD_BYTES)
-    )
-      throw new ControlPlaneSessionToolError(
-        'The server is low on disk space for downloads. Try again later or ask an administrator.',
-      );
+    reservation = await reserveNetworkShareStaging(
+      stagingParent,
+      BigInt(INITIAL_RESERVATION),
+      BigInt(DOWNLOAD_FREE_SPACE_RESERVE),
+    );
+    const { resize } = reservation;
     const staging = await mkdtemp(join(stagingParent, WORKSPACE_DOWNLOAD_STAGING_PREFIX));
+    const untrack = trackTransferStaging(staging);
     try {
       const handle = await open(join(staging, 'payload'), 'wx', 0o644);
       try {
         const pinnedFile = `/proc/${process.pid}/fd/${handle.fd}`;
-        const size = await download(pinnedFile);
+        const size = await download(pinnedFile, (bytes) =>
+          resize(BigInt(Math.max(INITIAL_RESERVATION, bytes + 4096))),
+        );
         if ((await handle.stat()).size !== size)
           throw new ControlPlaneSessionToolError('The workspace download staging file changed.');
         await verifyParent();
@@ -136,6 +158,7 @@ export async function downloadToWorktree(
         await authorizePublication?.();
         // Keep this check synchronous so notification of cancellation or other JS
         // callbacks cannot intervene before entering the publication operation.
+        slot?.verify();
         if (realpathSync(parentFd) !== root || realpathSync(worktree) !== root)
           throw new ControlPlaneSessionToolError('workspacePath must stay inside the workspace.');
         signal?.throwIfAborted();
@@ -182,6 +205,7 @@ export async function downloadToWorktree(
       }
     } finally {
       await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+      untrack();
     }
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
@@ -197,7 +221,8 @@ export async function downloadToWorktree(
       );
     throw error;
   } finally {
-    if (claimed) downloadsInFlight -= 1;
+    reservation?.release();
+    await slot?.close();
     await parent.close();
   }
 }

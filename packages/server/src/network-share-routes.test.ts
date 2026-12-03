@@ -424,25 +424,30 @@ describe('network share routes', () => {
     expect(tested.json()).toMatchObject({ ok: false, code: 'sign_in_failed' });
   });
 
-  it('does not grant a folder checked on a target that changed meanwhile', async () => {
+  it('does not grant a folder when the target changes before the grant lock', async () => {
     const { client } = fakeClient();
     const app = await server(client);
     const { id } = (await call(app, 'admin', 'POST', '/network-shares', studio)).json<{
       id: string;
     }>();
-    const list = client.list;
-    client.list = vi.fn(async (target: SmbTarget, path: string) => {
-      const entries = await list(target, path);
-      // Another administrator points the connection elsewhere during the check.
-      await store.networkShares.updateConnection(id, { share: 'archive' });
-      return entries;
-    });
-    const granted = await call(app, 'admin', 'POST', '/projects/p1/network-shares/folders', {
-      connectionId: id,
-      path: 'Projects',
-    });
-    expect(granted.statusCode).toBe(409);
-    expect(await store.networkShares.projectFolders('p1')).toEqual([]);
+    const grantFolder = store.networkShares.grantFolder.bind(store.networkShares);
+    const grant = vi
+      .spyOn(store.networkShares, 'grantFolder')
+      .mockImplementationOnce(async (input, verifyFolder) => {
+        await store.networkShares.updateConnection(id, { share: 'archive' });
+        return grantFolder(input, verifyFolder);
+      });
+    try {
+      const granted = await call(app, 'admin', 'POST', '/projects/p1/network-shares/folders', {
+        connectionId: id,
+        path: 'Projects',
+      });
+      expect(granted.statusCode).toBe(409);
+      expect(client.list).not.toHaveBeenCalled();
+      expect(await store.networkShares.projectFolders('p1')).toEqual([]);
+    } finally {
+      grant.mockRestore();
+    }
   });
 
   // Each real test is a sign-in on the NAS; visiting the settings repeatedly
