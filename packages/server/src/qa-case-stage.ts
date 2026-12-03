@@ -11,7 +11,7 @@ export interface QACaseStage {
   blocker: QARepairBlocker | null;
 }
 
-/** QA reviews the project after every sweep; sweeps run every two minutes. */
+/** How often the supervisor sweeps; QA reviews each project right after a sweep. */
 export const QA_REVIEW_INTERVAL_MS = 120_000;
 
 /**
