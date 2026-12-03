@@ -1,3 +1,4 @@
+import { ConductorRecoveryOperations } from './conductor-recovery-operations.js';
 import { ConductorAutoResume } from './conductor-auto-resume.js';
 import { ConductorTurnOutput, isTurnTerminalEvent } from './conductor-turn-output.js';
 export { TERMINAL_ERROR_KINDS } from './conductor-turn-output.js';
@@ -51,7 +52,6 @@ import { monitorNetworkTurn } from './network-approval-monitor.js';
 import { DetachedApprovalLifecycle } from './detached-approval-lifecycle.js';
 import type { DetachedPermissionProvider } from './detached-permissions.js';
 import { AcpClaudeBackend } from './acp-claude-backend.js';
-import { BACKGROUND_HOLD_TASK_ID } from './background-work.js';
 import { brokeredGrantChannel, type Backend, type BrokeredGrantChannel } from './backend.js';
 import { isCodexModel } from './codex-model.js';
 import { cleanupTurnImageAttachments, materializeFileAttachments } from './file-attachments.js';
@@ -83,15 +83,9 @@ import {
   LoopbackRunnerClient,
   type RunnerAttachTarget,
   type RunnerClientFactory,
-  type RunnerRecoveryOutcome,
   type RunnerTurn,
 } from './runner-contract.js';
 
-/** Upper bound on a single abandoned-turn discovery (ADR 0006 D7). Startup recovery
- * awaits discovery per marker before draining the queue, so a hanging seam would
- * otherwise wedge the whole restart; on timeout the turn is treated as `uncertain`
- * (kept for a later pass), never wrongly interrupted. */
-const RUNNER_RECOVERY_DISCOVER_TIMEOUT_MS = 15_000;
 const RUNNER_RECOVERY_RETRY_MS = 5_000;
 /** How many consecutive `uncertain` discoveries a marker may collect before recovery
  * stops asking and settles it anyway. ADR 0006 D7 step 5 calls the uncertain state
@@ -889,7 +883,17 @@ export class Conductor {
 
   private readonly turnOutput: ConductorTurnOutput;
 
+  private readonly recoveryOperations: ConductorRecoveryOperations;
+
   constructor(private readonly deps: ConductorDeps) {
+    this.recoveryOperations = new ConductorRecoveryOperations({
+      store: deps.store,
+      bus: deps.bus,
+      runnerRecovery: deps.runnerRecovery,
+      runnerRecoveryDiscoverTimeoutMs: deps.runnerRecoveryDiscoverTimeoutMs,
+      reportError: (sessionId, error) => this.reportTurnError(sessionId, error),
+    });
+
     this.turnOutput = new ConductorTurnOutput({
       store: deps.store,
       bus: deps.bus,
@@ -904,14 +908,15 @@ export class Conductor {
       uncertainRecovery: (id) => this.uncertainRecovery.has(id),
       retryUncertainRecovery: (marker) => this.retryUncertainRecovery(marker),
       reportError: (id, error) => this.reportTurnError(id, error),
-      probe: (marker) => this.probeInFlightRunner(marker),
-      heldForBackgroundWork: (marker) => this.turnHeldForBackgroundWork(marker),
+      probe: (marker) => this.recoveryOperations.probeInFlightRunner(marker),
+      heldForBackgroundWork: (marker) => this.recoveryOperations.turnHeldForBackgroundWork(marker),
       forceCancel: (id, handle) => this.boundedForceCancel(id, handle),
       reapUnconfirmed: (id, handle) => this.reapUnconfirmedWorker(id, handle),
       closeSession: (id) => this.closeSession(id),
       forceSettle: (id, handle) => this.forceSettleWedgedTurn(id, handle, true),
-      emitEvent: (marker, event) => this.emitEventForTurn(marker, event),
-      cleanupAttachments: (marker) => this.cleanupRecoveredImageAttachments(marker),
+      emitEvent: (marker, event) => this.recoveryOperations.emitEventForTurn(marker, event),
+      cleanupAttachments: (marker) =>
+        this.recoveryOperations.cleanupRecoveredImageAttachments(marker),
       cancelTurn: (id) => this.cancelTurn(id),
     });
 
@@ -2490,7 +2495,7 @@ export class Conductor {
     }
 
     if (marker !== undefined && marker.turnId !== null) {
-      const outcome = await this.discoverAbandonedRunner(marker);
+      const outcome = await this.recoveryOperations.discoverAbandonedRunner(marker);
       if (outcome.status === 'live') {
         await this.reattachRecoveredTurn(marker, outcome.target);
         const turn = this.turns.get(sessionId);
@@ -3672,18 +3677,6 @@ export class Conductor {
     for (const sessionId of sessions) this.drainNext(sessionId);
   }
 
-  private async cleanupRecoveredImageAttachments(marker: RunningTurnRecord): Promise<void> {
-    if (marker.turnId === null) return;
-    try {
-      const session = await this.deps.store.getSession(marker.sessionId);
-      if (session !== undefined) {
-        await cleanupTurnImageAttachments(session.worktree, marker.turnId);
-      }
-    } catch (error) {
-      this.reportTurnError(marker.sessionId, error);
-    }
-  }
-
   /**
    * Lifecycle Phase 1: settle every turn left in flight by a crash/restart. For
    * each durable `running_turns` marker, look at the events after its prompt
@@ -3705,10 +3698,12 @@ export class Conductor {
           // An interrupted marker may close an uncertain turn whose worker still lives.
           if (after.some((row) => row.event.t === 'result')) {
             await this.settleDocumentsById(marker.sessionId);
-            await this.cleanupRecoveredImageAttachments(marker);
-          } else if ((await this.discoverAbandonedRunner(marker)).status === 'dead') {
+            await this.recoveryOperations.cleanupRecoveredImageAttachments(marker);
+          } else if (
+            (await this.recoveryOperations.discoverAbandonedRunner(marker)).status === 'dead'
+          ) {
             await this.settleDocumentsById(marker.sessionId);
-            await this.cleanupRecoveredImageAttachments(marker);
+            await this.recoveryOperations.cleanupRecoveredImageAttachments(marker);
           }
           if (this.leaveUncertainRecovery(marker.sessionId)) {
             this.releaseInFlight(marker.sessionId);
@@ -3724,7 +3719,7 @@ export class Conductor {
         // Steps 1/4/5/6 (D7): try to reattach a LIVE runner before settling. Without a
         // discovery seam — or for a legacy marker that carries no turn identity — this
         // collapses to the unchanged "settle as interrupted" path.
-        const outcome = await this.discoverAbandonedRunner(marker);
+        const outcome = await this.recoveryOperations.discoverAbandonedRunner(marker);
         if (outcome.status === 'uncertain') {
           // Step 5: bounded discovery — the Runner's fate is unknown, so do NOT
           // interrupt, do NOT re-run, and KEEP the marker for a later pass to resolve.
@@ -3746,8 +3741,8 @@ export class Conductor {
         }
         // Step 6: confirmed dead — settle (`interrupted`) and drop the marker.
         await this.settleDocumentsById(marker.sessionId);
-        await this.cleanupRecoveredImageAttachments(marker);
-        if (await this.turnHeldForBackgroundWork(marker)) {
+        await this.recoveryOperations.cleanupRecoveredImageAttachments(marker);
+        if (await this.recoveryOperations.turnHeldForBackgroundWork(marker)) {
           await this.emitEvent(marker.sessionId, {
             t: 'notice',
             role: 'agent',
@@ -3769,95 +3764,6 @@ export class Conductor {
   /** Recheck a project's turns after a Sandbox lifecycle change. */
   async reconcileProjectTurns(projectId: string): Promise<void> {
     await this.liveness.reconcileProjectTurns(projectId);
-  }
-
-  /** Whether the turn's backend is holding it open for background work: its hold
-   * marker started and not ended. Only the backend's own marker counts — agent
-   * task edges are also emitted by backends that never hold, and their ends can
-   * be lost. Read only when a silent or dead turn is about to be settled, so a
-   * long log is read at most once per idle window. */
-  private async turnHeldForBackgroundWork(marker: RunningTurnRecord): Promise<boolean> {
-    let held = false;
-    for (const { event } of await this.deps.store.getEventsAfter(
-      marker.sessionId,
-      marker.promptSeq,
-    )) {
-      if (event.t === 'task' && event.id === BACKGROUND_HOLD_TASK_ID) {
-        held = event.phase !== 'ended';
-      }
-    }
-    return held;
-  }
-
-  /**
-   * {@link emitEvent}, but the append lands only while `anchor` is still the session's
-   * in-flight turn AND that turn has stayed silent since the sweep last looked. Returns
-   * the seq it landed at, or `null` — the caller settles a turn on the strength of that
-   * write, so a write that failed or was refused proves nothing about the turn and must
-   * not license one. A store blip therefore costs the sweep a window, not a wrongly
-   * killed turn: the marker stays open and the next window probes it again.
-   */
-  private async emitEventForTurn(
-    anchor: RunningTurnRecord & { silentSinceSeq: number },
-    event: AgentEvent,
-  ): Promise<number | null> {
-    try {
-      const persisted = await this.deps.store.appendEventForRunningTurn(
-        anchor.sessionId,
-        anchor,
-        event,
-      );
-      if (persisted === null) return null;
-      this.deps.bus?.publish(anchor.sessionId, {
-        seq: persisted.seq,
-        ts: persisted.ts,
-        event,
-      });
-      return persisted.seq;
-    } catch (error) {
-      this.reportTurnError(anchor.sessionId, error);
-      return null;
-    }
-  }
-
-  /**
-   * Shut an abandoned turn's Runner out of the session's log before the turn is settled
-   * on a verdict that never confirmed the Runner gone. Returns whether the session is
-   * safe to release: a fence that could not be written leaves a possibly-live Runner
-   * able to stream into a successor's transcript, which is worse than staying fenced
-   * for another retry — so the caller retries instead of settling.
-   *
-   * A turn with no identity was never bound to a Runner and has no frame stream to
-   * close, so there is nothing to fence and nothing to wait for.
-   */
-  private async fenceAbandonedTurn(marker: RunningTurnRecord): Promise<boolean> {
-    if (marker.turnId === null) return true;
-    try {
-      await this.deps.store.fenceAbandonedTurn(marker.sessionId, marker.turnId);
-      return true;
-    } catch (error) {
-      this.reportTurnError(marker.sessionId, error);
-      return false;
-    }
-  }
-
-  /** Whether the session's log has moved past `seq`. */
-  private async spokeSince(sessionId: string, seq: number): Promise<boolean> {
-    return (await this.deps.store.latestEventSeq(sessionId)) > seq;
-  }
-
-  /**
-   * Probe the Runner of a turn believed to be RUNNING. Deliberately not
-   * {@link discoverAbandonedRunner}: that one answers `dead` when no seam is wired or
-   * the marker carries no turn id, which is the right default for a turn a restart
-   * already abandoned but would be fatal here — it would settle healthy turns on
-   * every deployment that has no discovery seam. Absent proof, the turn stands.
-   */
-  private async probeInFlightRunner(marker: RunningTurnRecord): Promise<RunnerRecoveryOutcome> {
-    if (this.deps.runnerRecovery === undefined || marker.turnId === null) {
-      return { status: 'uncertain' };
-    }
-    return await this.discoverAbandonedRunner(marker);
   }
 
   /** Retry only one uncertain marker; never re-run full startup recovery/queue loading. */
@@ -3911,10 +3817,12 @@ export class Conductor {
       if (after.some((event) => isTurnTerminalEvent(event.event))) {
         if (after.some((row) => row.event.t === 'result')) {
           await this.settleDocumentsById(marker.sessionId);
-          await this.cleanupRecoveredImageAttachments(marker);
-        } else if ((await this.discoverAbandonedRunner(marker)).status === 'dead') {
+          await this.recoveryOperations.cleanupRecoveredImageAttachments(marker);
+        } else if (
+          (await this.recoveryOperations.discoverAbandonedRunner(marker)).status === 'dead'
+        ) {
           await this.settleDocumentsById(marker.sessionId);
-          await this.cleanupRecoveredImageAttachments(marker);
+          await this.recoveryOperations.cleanupRecoveredImageAttachments(marker);
         }
         await this.deps.store.clearRunningTurn(marker.sessionId, marker.promptSeq, marker.markerId);
         this.leaveUncertainRecovery(marker.sessionId);
@@ -3931,12 +3839,12 @@ export class Conductor {
         await this.deps.store.latestEventSeq(marker.sessionId),
         marker.promptSeq,
       );
-      const outcome = await this.discoverAbandonedRunner(marker);
+      const outcome = await this.recoveryOperations.discoverAbandonedRunner(marker);
       if (outcome.status === 'live') {
         await this.reattachRecoveredTurn(marker, outcome.target);
         return;
       }
-      if (await this.spokeSince(marker.sessionId, anchorSeq)) {
+      if (await this.recoveryOperations.spokeSince(marker.sessionId, anchorSeq)) {
         // The turn spoke while it was being probed. That is proof of life the seam could
         // not give, and it outranks a verdict formed without it: give the bound back, so
         // a turn that keeps speaking is never settled and one that goes quiet again is
@@ -3998,7 +3906,7 @@ export class Conductor {
             row.event.t === 'notice' && row.event.text === UNCERTAIN_RECOVERY_EXHAUSTED_NOTICE,
         );
         if (!announced) {
-          const noticeSeq = await this.emitEventForTurn(
+          const noticeSeq = await this.recoveryOperations.emitEventForTurn(
             { ...anchored, silentSinceSeq },
             { t: 'notice', role: 'agent', text: UNCERTAIN_RECOVERY_EXHAUSTED_NOTICE },
           );
@@ -4010,11 +3918,11 @@ export class Conductor {
         // to it before releasing the session: frames from an abandoned turn must not
         // land in the transcript of whatever runs next. Best-effort, and first, so a
         // fence that fails costs a retry rather than settling with the door open.
-        if (!(await this.fenceAbandonedTurn(marker))) {
+        if (!(await this.recoveryOperations.fenceAbandonedTurn(marker))) {
           return this.scheduleUncertainRecovery(marker);
         }
       }
-      const settled = await this.emitEventForTurn(
+      const settled = await this.recoveryOperations.emitEventForTurn(
         { ...anchored, silentSinceSeq },
         { t: 'interrupted' },
       );
@@ -4024,7 +3932,7 @@ export class Conductor {
       if (settled === null) return this.scheduleUncertainRecovery(marker);
       if (outcome.status === 'dead') {
         await this.settleDocumentsById(marker.sessionId);
-        await this.cleanupRecoveredImageAttachments(marker);
+        await this.recoveryOperations.cleanupRecoveredImageAttachments(marker);
       }
       await this.deps.store.clearRunningTurn(marker.sessionId, marker.promptSeq, marker.markerId);
       this.leaveUncertainRecovery(marker.sessionId);
@@ -4136,40 +4044,6 @@ export class Conductor {
     }
   }
 
-  /**
-   * Discover an abandoned turn's Runner (ADR 0006 D7 step 1), BOUNDED so a slow or
-   * hanging seam cannot wedge the startup recovery of the OTHER sessions (recovery
-   * runs before the queue drains). Nothing to discover — no seam, or a legacy marker
-   * with no turn id — resolves to `dead` (the unchanged legacy settle). A discovery
-   * error or a timeout resolves to `uncertain`: keep the marker for a later restart
-   * rather than wrongly interrupting a turn that may still be live.
-   */
-  private async discoverAbandonedRunner(marker: RunningTurnRecord): Promise<RunnerRecoveryOutcome> {
-    if (this.deps.runnerRecovery === undefined || marker.turnId === null) {
-      return { status: 'dead' };
-    }
-    const turnId = marker.turnId;
-    const discovery = this.deps.runnerRecovery
-      .discover({ sessionId: marker.sessionId, turnId, startCommandId: marker.startCommandId })
-      .catch((error: unknown): RunnerRecoveryOutcome => {
-        this.reportTurnError(marker.sessionId, error);
-        return { status: 'uncertain' };
-      });
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<RunnerRecoveryOutcome>((resolve) => {
-      timer = setTimeout(
-        () => resolve({ status: 'uncertain' }),
-        this.deps.runnerRecoveryDiscoverTimeoutMs ?? RUNNER_RECOVERY_DISCOVER_TIMEOUT_MS,
-      );
-      timer.unref?.();
-    });
-    try {
-      return await Promise.race([discovery, timeout]);
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
-    }
-  }
-
   /** Close out a reattached turn once its terminal frame settles it: record the
    * terminal event if the log still lacks one (the abandoned turn's own result), then
    * release the handle + in-flight lock + marker and drain any queued turns — the same
@@ -4195,7 +4069,7 @@ export class Conductor {
             () => this.deps.settleWorkspace?.(session),
             session.worktree,
           );
-        void this.cleanupRecoveredImageAttachments(marker);
+        void this.recoveryOperations.cleanupRecoveredImageAttachments(marker);
         if (result.aborted) await this.turnOutput.emitInterrupted(marker.sessionId);
         else await this.turnOutput.ensureTerminalMarker(marker.sessionId, marker.promptSeq, result);
       } else {
