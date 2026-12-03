@@ -25,7 +25,6 @@ type CaseBlockerKind = (typeof CASE_BLOCKERS)[number];
 
 /** Every reason the page can name; the app keeps a label for each. */
 export const QA_REPAIR_BLOCKERS = [...CASE_BLOCKERS, 'queued', 'next_review'] as const;
-export type QARepairBlockerKind = (typeof QA_REPAIR_BLOCKERS)[number];
 
 export type QARepairBlocker =
   | { kind: CaseBlockerKind }
