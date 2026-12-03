@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { attachmentKindSchema, attachmentUploadSchema } from './events.js';
+
 /**
  * The conversation with Verity as every device sees it (docs/assistant.md).
  *
@@ -19,17 +21,28 @@ const requestId = z
 export const assistantDeviceSchema = z.enum(['phone', 'watch']);
 export type AssistantDevice = z.infer<typeof assistantDeviceSchema>;
 
+/** As many as one session turn takes; the server also caps their sizes as it does there. */
+export const ASSISTANT_MAX_ATTACHMENTS = 8;
+
 export const assistantMessageRequestSchema = z
   .object({
     requestId,
-    text: z.string().trim().min(1).max(8_000),
+    /** May be empty when the message carries attachments only. */
+    text: z.string().trim().max(8_000),
     /** How the text was entered; voice and typing take the same path. */
     input: z.enum(['voice', 'text']),
     device: assistantDeviceSchema,
     /** The project the user had open, offered to Verity as context, not as a target. */
     projectId: z.string().min(1).max(200).optional(),
+    /** Photos and files sent with the message, as a session turn carries them. An
+     *  older server refuses the field under `.strict()` rather than dropping them. */
+    attachments: z.array(attachmentUploadSchema).min(1).max(ASSISTANT_MAX_ATTACHMENTS).optional(),
   })
-  .strict();
+  .strict()
+  .refine((body) => body.text.length > 0 || body.attachments !== undefined, {
+    message: 'a message needs text or at least one attachment',
+    path: ['text'],
+  });
 export type AssistantMessageRequest = z.infer<typeof assistantMessageRequestSchema>;
 
 export const assistantAnswerRequestSchema = z
@@ -60,6 +73,18 @@ export const assistantConversationItemSchema = z.discriminatedUnion('kind', [
     id,
     at,
     text: z.string(),
+    /** What was sent with it, as stored refs: images load from `GET /attachments/:id`.
+     *  Absent when it carried none, and from older servers. */
+    attachments: z
+      .array(
+        z.object({
+          kind: attachmentKindSchema,
+          mediaType: z.string(),
+          id: z.string().min(1),
+          fileName: z.string().optional(),
+        }),
+      )
+      .optional(),
     /** Milliseconds from the message to Verity's first visible reaction and to the
      *  end of her turn; absent while not reached. Optional for older servers. */
     timing: z.object({ firstMs: at.optional(), doneMs: at.optional() }).optional(),

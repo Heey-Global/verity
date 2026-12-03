@@ -206,8 +206,17 @@ Both devices show it the same way:
   assistant hands to a project appears in the chat as a card with its state.
 - **The composer** on the phone is the session chat's composer: text above the
   plus button, the microphone and send. It has no engine chip, since the
-  assistant's engine is a setting. The plus button stays disabled until the
-  conversation accepts images.
+  assistant's engine is a setting. The plus opens the session chat's add menu
+  for photos and files (camera, recent photos, photo library, files); the
+  session's meeting and connector entries are not offered. A message may carry
+  attachments without text. They reach the assistant session as a session
+  turn's do, under the same count and size limits, and show in the conversation
+  as in a session. Until the server has a message, its attachments wait as
+  files on the phone beside the outbox, survive a restart and are deleted once
+  it is delivered or discarded. In the web app they wait in the browser's
+  storage instead, which holds only a few megabytes; a message that does not
+  fit is not sent and stays in the composer. A server from before attachments refuses them,
+  and the app says to update it. The Watch sends text only.
 - **Needs you** holds the open cases. On the phone the assistant's question and
   approvals wait in the panel, counted on the V; Home's "For you" holds the
   projects' items. The Watch lists Home's items under its title and V button, as

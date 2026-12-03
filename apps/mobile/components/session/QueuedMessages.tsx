@@ -2,7 +2,7 @@ import type { Attachment } from '@verity/mobile';
 import { Pressable, Text, View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
-import { AttachmentImage, FilePreview } from '../composer/Composer';
+import { MessageAttachments } from '../MessageAttachments';
 
 // Messages sent while the agent was busy (#90), shown as muted dashed "waiting"
 // bubbles just above the input until their turn runs (their prompt event lands in
@@ -37,23 +37,12 @@ export function QueuedMessages({
                   : undefined
               }
             >
-              {item.attachments && item.attachments.length > 0 ? (
-                <View style={styles.userImages}>
-                  {item.attachments.map((attachment, attachmentIndex) =>
-                    attachment.kind === 'file' ? (
-                      <FilePreview key={attachmentIndex} name={attachment.fileName} />
-                    ) : (
-                      <AttachmentImage
-                        key={attachmentIndex}
-                        attachment={attachment}
-                        style={styles.userImage}
-                        contentFit="cover"
-                        transition={120}
-                        accessibilityLabel={`Queued attachment ${String(attachmentIndex + 1)}`}
-                      />
-                    ),
-                  )}
-                </View>
+              {item.attachments ? (
+                <MessageAttachments
+                  attachments={item.attachments}
+                  viewable={false}
+                  label="Queued attachment"
+                />
               ) : null}
               <Text style={styles.queuedText} numberOfLines={3}>
                 {item.text}
@@ -105,17 +94,5 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.typography.footnote.fontSize,
     fontFamily: theme.fonts.semibold,
     textAlign: 'right',
-  },
-  userImages: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: theme.spacing.xs,
-    marginBottom: theme.spacing.xs,
-  },
-  userImage: {
-    width: 140,
-    height: 140,
-    borderRadius: theme.radius.md,
-    backgroundColor: theme.colors.surface,
   },
 }));

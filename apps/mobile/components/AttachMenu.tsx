@@ -60,7 +60,8 @@ export function AttachMenu({
   handlers: Omit<AttachMenuHandlers, 'onOpenConnectors'>;
   onAttachRecent: (ids: readonly string[]) => void;
   remainingAttachments: number;
-  google: AttachMenuGoogle;
+  /** Without it there is no Connectors row: they are switched per session. */
+  google?: AttachMenuGoogle;
   onClose: () => void;
   onDismiss: () => void;
 }) {
@@ -100,8 +101,9 @@ export function AttachMenu({
     { ...handlers, onOpenConnectors: () => setView('connectors') },
     {
       recentStrip: strip,
-      showConnectors: google.connected || google.loading || google.error !== null,
-      googleAccess: google.connected ? google.access : undefined,
+      showConnectors:
+        google !== undefined && (google.connected || google.loading || google.error !== null),
+      googleAccess: google?.connected ? google.access : undefined,
     },
   );
   // Dock to the button: left-aligned and clamped on-screen; placed above the button
@@ -132,7 +134,7 @@ export function AttachMenu({
       />
       <View style={[styles.card, { width, maxHeight: winH - offset - GAP }, cardPos]}>
         <ScrollView nestedScrollEnabled>
-          {view === 'connectors' ? (
+          {view === 'connectors' && google ? (
             <ConnectorsView google={google} onBack={() => setView('main')} />
           ) : (
             <>

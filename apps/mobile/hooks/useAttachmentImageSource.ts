@@ -10,12 +10,15 @@ import { prepareStoredImages, storedImage, storedImageGeneration } from '../lib/
 
 // Resolve an attachment to a renderable URI: a stored ref (id) → the server's
 // content-addressed endpoint (expo-image lazy-fetches + disk-caches it); a pending
-// upload or a legacy inline attachment (data) → a data URI.
+// upload or a legacy inline attachment (data) → a data URI; a copy kept on this
+// device while it waits to be sent (uri) → that file.
 function attachmentSource(a: {
   id?: string;
   data?: string;
+  uri?: string;
   mediaType: string;
 }): ImageSource | undefined {
+  if (a.uri !== undefined) return { uri: a.uri };
   const baseUrl = getVerityBaseUrl();
   if (a.id !== undefined && baseUrl !== null) {
     const token = getAuthToken(baseUrl);
@@ -43,9 +46,10 @@ const pendingImages = new Map<string, Promise<string>>();
 export function useAttachmentImageSource(a: {
   id?: string;
   data?: string;
+  uri?: string;
   mediaType: string;
 }): ImageSource | undefined {
-  const immediate = useMemo(() => attachmentSource(a), [a.data, a.id, a.mediaType]);
+  const immediate = useMemo(() => attachmentSource(a), [a.data, a.id, a.uri, a.mediaType]);
   return usePinnedImageSource(immediate, a.id);
 }
 

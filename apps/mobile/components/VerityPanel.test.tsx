@@ -16,10 +16,28 @@ const mockVoice = {
   onComposerEdit: jest.fn(),
 };
 jest.mock('../hooks/useVoiceInput', () => ({ useVoiceInput: () => mockVoice }));
+jest.mock('../hooks/useAttachmentImageSource', () => ({ useAttachmentImageSource: () => null }));
+jest.mock('../hooks/useAttachmentMenuAnchor', () => ({
+  useAttachmentMenuAnchor: (_button: unknown, onOpen: (anchor: object) => void) => () =>
+    onOpen({ x: 12, y: 700, width: 40, height: 40 }),
+}));
+// No photo library here, so the menu lists "Take photo" instead of its camera tile.
+jest.mock('../lib/recentImages', () => ({
+  useRecentImages: () => ({ state: { kind: 'unavailable' }, openSettings: jest.fn() }),
+}));
+jest.mock('../lib/attachments', () => ({
+  ...jest.requireActual('../lib/attachments'),
+  pickFiles: jest.fn(),
+  pickImagesFromLibrary: jest.fn(),
+  captureImage: jest.fn(),
+}));
 
-import { fireEvent, render, within } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import type { AssistantConversationItem } from '@verity/mobile';
 import { router } from 'expo-router';
+import { Modal } from 'react-native';
+
+import { pickFiles } from '../lib/attachments';
 
 import { answerVerity, sendToVerity, useVerity, type VerityState } from '../lib/verityConversation';
 import { dayLabel, VerityPanel } from './VerityPanel';
@@ -455,18 +473,75 @@ it('dates a result that arrived on another day than its handoff', () => {
   expect(screen.getByText(new RegExp(`Result from the session · ${day}, `))).toBeTruthy();
 });
 
-it('uses the session composer without an engine chip, its plus off until images are accepted', () => {
+it('uses the session composer without an engine chip, its plus adding photos and files', async () => {
+  const lease = {
+    kind: 'file',
+    mediaType: 'application/pdf',
+    fileName: 'Lease.pdf',
+    data: 'JVBERi0=',
+  } as const;
+  jest.mocked(pickFiles).mockResolvedValue([lease]);
   const screen = render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
-  // A plus that opened the add menu here would let a picked image vanish on send,
-  // since the conversation route accepts text only.
-  expect(
-    screen.getByRole('button', { name: 'Add content or connect a service' }).props
-      .accessibilityState,
-  ).toMatchObject({ disabled: true });
   expect(screen.queryByText(/sonnet|opus|codex/i)).toBeNull();
   // The unsent draft outlives the panel, so an earlier test's text may still be there.
   fireEvent.changeText(screen.getByLabelText('Message to Verity'), '');
   expect(
     screen.getByRole('button', { name: 'Send to Verity' }).props.accessibilityState,
   ).toMatchObject({ disabled: true });
+
+  fireEvent.press(screen.getByRole('button', { name: 'Add content or connect a service' }));
+  // The session chat's sources; meetings and connectors belong to a session.
+  for (const label of ['Take photo', 'Choose photo', 'Choose file'])
+    expect(screen.getByRole('button', { name: label })).toBeTruthy();
+  expect(screen.queryByText('Live Meeting')).toBeNull();
+  expect(screen.queryByText('Transcribe audio file')).toBeNull();
+  expect(screen.queryByText('Connectors')).toBeNull();
+
+  fireEvent.press(screen.getByRole('button', { name: 'Choose file' }));
+  // iOS opens the picker once the menu has gone, as in a session chat.
+  const menu = screen.UNSAFE_getAllByType(Modal).find((modal) => modal.props.onDismiss);
+  await act(async () => menu!.props.onDismiss());
+  await waitFor(() => expect(screen.getByLabelText('File Lease.pdf')).toBeTruthy());
+
+  // A file needs no caption.
+  fireEvent.press(screen.getByRole('button', { name: 'Send to Verity' }));
+  await waitFor(() =>
+    expect(sendToVerity).toHaveBeenCalledWith({
+      text: '',
+      input: 'text',
+      projectId: null,
+      attachments: [lease],
+    }),
+  );
+  expect(screen.queryByLabelText('File Lease.pdf')).toBeNull();
+});
+
+it('shows what was attached to a message, as a session chat does', () => {
+  jest.mocked(useVerity).mockReturnValue({
+    ...ready,
+    conversation: {
+      ...ready.conversation!,
+      items: [
+        {
+          kind: 'message',
+          id: 'm-1',
+          at: 1,
+          text: 'Compare these',
+          attachments: [
+            { kind: 'image', mediaType: 'image/png', id: 'a'.repeat(64) },
+            {
+              kind: 'file',
+              mediaType: 'application/pdf',
+              fileName: 'Lease.pdf',
+              id: 'b'.repeat(64),
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const screen = render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+  expect(screen.getByText('Compare these')).toBeTruthy();
+  expect(screen.getByLabelText('View attached image 1 full screen')).toBeTruthy();
+  expect(screen.getByLabelText('File Lease.pdf')).toBeTruthy();
 });

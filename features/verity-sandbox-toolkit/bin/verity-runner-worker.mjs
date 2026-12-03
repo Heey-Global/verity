@@ -25588,15 +25588,23 @@ var boundedHistoryResultSchema = import_zod13.z.discriminatedUnion("kind", [
 var import_zod14 = __toESM(require_zod(), 1);
 var requestId = import_zod14.z.string().min(8).max(100).regex(/^[A-Za-z0-9_-]+$/);
 var assistantDeviceSchema = import_zod14.z.enum(["phone", "watch"]);
+var ASSISTANT_MAX_ATTACHMENTS = 8;
 var assistantMessageRequestSchema = import_zod14.z.object({
   requestId,
-  text: import_zod14.z.string().trim().min(1).max(8e3),
+  /** May be empty when the message carries attachments only. */
+  text: import_zod14.z.string().trim().max(8e3),
   /** How the text was entered; voice and typing take the same path. */
   input: import_zod14.z.enum(["voice", "text"]),
   device: assistantDeviceSchema,
   /** The project the user had open, offered to Verity as context, not as a target. */
-  projectId: import_zod14.z.string().min(1).max(200).optional()
-}).strict();
+  projectId: import_zod14.z.string().min(1).max(200).optional(),
+  /** Photos and files sent with the message, as a session turn carries them. An
+   *  older server refuses the field under `.strict()` rather than dropping them. */
+  attachments: import_zod14.z.array(attachmentUploadSchema).min(1).max(ASSISTANT_MAX_ATTACHMENTS).optional()
+}).strict().refine((body) => body.text.length > 0 || body.attachments !== void 0, {
+  message: "a message needs text or at least one attachment",
+  path: ["text"]
+});
 var assistantAnswerRequestSchema = import_zod14.z.object({
   requestId,
   /** The {@link AssistantQuestion.id} being answered; a stale id is refused. */
@@ -25618,6 +25626,14 @@ var assistantConversationItemSchema = import_zod14.z.discriminatedUnion("kind", 
     id: id3,
     at,
     text: import_zod14.z.string(),
+    /** What was sent with it, as stored refs: images load from `GET /attachments/:id`.
+     *  Absent when it carried none, and from older servers. */
+    attachments: import_zod14.z.array(import_zod14.z.object({
+      kind: attachmentKindSchema,
+      mediaType: import_zod14.z.string(),
+      id: import_zod14.z.string().min(1),
+      fileName: import_zod14.z.string().optional()
+    })).optional(),
     /** Milliseconds from the message to Verity's first visible reaction and to the
      *  end of her turn; absent while not reached. Optional for older servers. */
     timing: import_zod14.z.object({ firstMs: at.optional(), doneMs: at.optional() }).optional()

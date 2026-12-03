@@ -357,7 +357,7 @@ export function AttachmentImage({
   attachment,
   ...props
 }: Omit<ComponentProps<typeof ExpoImage>, 'source'> & {
-  attachment: { id?: string; data?: string; mediaType: string };
+  attachment: { id?: string; data?: string; uri?: string; mediaType: string };
 }) {
   const source = useAttachmentImageSource(attachment);
   return <ExpoImage {...props} source={source} />;

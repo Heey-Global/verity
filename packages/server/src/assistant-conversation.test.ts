@@ -254,6 +254,49 @@ describe('assistant conversation projection', () => {
     expect(items.at(-1)).not.toHaveProperty('timing');
   });
 
+  it('shows what was attached to a message as stored refs, without inline bytes', () => {
+    const projection = projectAssistantConversation(
+      sequenced([
+        {
+          t: 'prompt',
+          text: assistantMessagePrompt('', { device: 'phone', input: 'text' }),
+          attachments: [
+            { kind: 'image', mediaType: 'image/png', id: 'a'.repeat(64) },
+            {
+              kind: 'file',
+              mediaType: 'application/pdf',
+              fileName: 'Lease.pdf',
+              id: 'b'.repeat(64),
+            },
+            // An event from before blob storage: its bytes would ride along on every read.
+            { kind: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=' },
+          ],
+        },
+      ]),
+      idle,
+    );
+    // A photo sent without a caption is still something the user said.
+    expect(projection.items).toEqual([
+      {
+        kind: 'message',
+        id: 'm-1',
+        at: 1_000,
+        text: '',
+        attachments: [
+          { kind: 'image', mediaType: 'image/png', id: 'a'.repeat(64) },
+          { kind: 'file', mediaType: 'application/pdf', fileName: 'Lease.pdf', id: 'b'.repeat(64) },
+        ],
+      },
+    ]);
+    expect(
+      assistantConversationSchema.parse({
+        ...projection,
+        availability: 'ready',
+        sessionId: 'assistant',
+      }).items,
+    ).toEqual(projection.items);
+  });
+
   it('leaves out messages from linked sessions and keeps only the newest items', () => {
     const events = sequenced([
       {
@@ -441,6 +484,82 @@ describe('assistant conversation routes', () => {
         },
       });
       expect(reused.json()).toMatchObject({ code: 'conflict' });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('hands photos and files to the turn once, even when the device replays them', async () => {
+    await enable();
+    const { app, dispatch } = server();
+    try {
+      const attachments = [
+        { kind: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=' },
+        { kind: 'file', mediaType: 'application/pdf', fileName: 'Lease.pdf', data: 'JVBERi0=' },
+      ];
+      const send = () =>
+        app.inject({
+          method: 'POST',
+          url: '/assistant/conversation/messages',
+          // Attachments alone are a message: a photo needs no caption.
+          payload: { ...message, text: '', attachments },
+        });
+      expect((await send()).json()).toEqual({ requestId: message.requestId, delivered: true });
+      expect((await send()).json()).toEqual({ requestId: message.requestId, delivered: false });
+      expect(dispatch).toHaveBeenCalledTimes(1);
+      expect(dispatch.mock.calls[0]![2]).toEqual({
+        userId: 'u1',
+        requestId: message.requestId,
+        attachments,
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('names a refused attachment and sends nothing, as a session turn does', async () => {
+    await enable();
+    const { app, dispatch } = server();
+    try {
+      const refused = await app.inject({
+        method: 'POST',
+        url: '/assistant/conversation/messages',
+        payload: {
+          ...message,
+          attachments: [
+            { kind: 'file', mediaType: 'application/pdf', fileName: 'Lease.pdf', data: '' },
+          ],
+        },
+      });
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json()).toMatchObject({
+        code: 'invalidAttachments',
+        attachments: [{ index: 0, fileName: 'Lease.pdf', reason: 'is empty' }],
+      });
+      // Neither text nor attachments. A bare 400 would tell the app this server
+      // predates attachments, so every refusal here carries a code.
+      const empty = await app.inject({
+        method: 'POST',
+        url: '/assistant/conversation/messages',
+        payload: { ...message, text: ' ' },
+      });
+      expect(empty.statusCode).toBe(400);
+      expect(empty.json()).toMatchObject({ code: 'invalidMessage' });
+      const tooMany = await app.inject({
+        method: 'POST',
+        url: '/assistant/conversation/messages',
+        payload: {
+          ...message,
+          attachments: Array.from({ length: 9 }, () => ({
+            kind: 'image',
+            mediaType: 'image/png',
+            data: 'iVBORw0KGgo=',
+          })),
+        },
+      });
+      expect(tooMany.statusCode).toBe(400);
+      expect(tooMany.json()).toMatchObject({ code: 'invalidAttachments' });
+      expect(dispatch).not.toHaveBeenCalled();
     } finally {
       await app.close();
     }

@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
+import { useComposerAttachments } from '../hooks/useComposerAttachments';
 import { useVoiceInput } from '../hooks/useVoiceInput';
 import { taskAccountScope } from '../lib/tasksStore';
 import {
@@ -20,9 +21,12 @@ import {
   type Outgoing,
   type VerityState,
 } from '../lib/verityConversation';
+import { outboxAttachmentShown } from '../lib/verityOutboxFiles';
 import { subscribeVerityShortcut } from '../lib/voiceShortcut';
+import { AttachMenu } from './AttachMenu';
 import { MarkdownText } from './chat/MarkdownText';
-import { Composer } from './composer/Composer';
+import { Composer, MAX_ATTACHMENTS_PER_TURN } from './composer/Composer';
+import { MessageAttachments } from './MessageAttachments';
 import { Button, Card, CardHead, Sheet, SheetHeaderButton, StatusDot, StatusTag, Text } from './ui';
 import { HandoffCard, VerityApprovalCard } from './verity/HandoffCard';
 import { VerityMark } from './VerityMark';
@@ -74,6 +78,8 @@ export function VerityPanel({
   const verity = useVerity(true);
   const [text, setText] = useState(() => (draft.scope === taskAccountScope() ? draft.text : ''));
   const [sending, setSending] = useState(false);
+  // The plus and its add menu, as in a session chat.
+  const picker = useComposerAttachments();
   // State lags a fast double tap; this guards the second one.
   const sendingRef = useRef(false);
   const dictated = useRef(false);
@@ -102,21 +108,26 @@ export function VerityPanel({
       return;
     }
     const message = text.trim();
-    if (!message || sendingRef.current) return;
+    const attachments = picker.attachments;
+    if ((!message && attachments.length === 0) || sendingRef.current) return;
+    if (picker.attachingRecent || attachments.length > MAX_ATTACHMENTS_PER_TURN) return;
     sendingRef.current = true;
     setSending(true);
     try {
       // The outbox holds it from here on, so the field can clear even offline.
       setText('');
+      picker.setAttachments([]);
       draft = { scope: null, text: '' };
       await sendToVerity({
         text: message,
         input: dictated.current ? 'voice' : 'text',
         projectId,
+        ...(attachments.length > 0 ? { attachments } : {}),
       });
       dictated.current = false;
     } catch (error) {
       setText(message);
+      picker.setAttachments((current) => [...attachments, ...current]);
       Alert.alert('Not sent', error instanceof Error ? error.message : 'Try again');
     } finally {
       sendingRef.current = false;
@@ -205,26 +216,52 @@ export function VerityPanel({
         onClose();
       }}
       footer={
-        // The session chat's composer, without the engine chip: Verity chooses her
-        // engine herself. Listening shows here, once. The plus stays disabled until
-        // the panel can send images.
-        <Composer
-          flush
-          value={text}
-          onChangeText={(value) => {
-            voice.onComposerEdit(value);
-            setText(value);
-          }}
-          placeholder={voice.state === 'recording' ? 'Listening…' : 'Ask or tell Verity anything'}
-          voiceState={voice.state}
-          onMic={voice.toggle}
-          onSend={() => void send()}
-          canSend={text.trim().length > 0 && !sending}
-          sending={sending}
-          autoFocus={mode === 'text'}
-          accessibilityLabel="Message to Verity"
-          sendAccessibilityLabel="Send to Verity"
-        />
+        // The session chat's composer and add menu, without the engine chip (Verity
+        // chooses her engine herself) and without the session's meetings and
+        // connectors. Listening shows here, once.
+        <>
+          <Composer
+            flush
+            value={text}
+            onChangeText={(value) => {
+              voice.onComposerEdit(value);
+              setText(value);
+            }}
+            placeholder={voice.state === 'recording' ? 'Listening…' : 'Ask or tell Verity anything'}
+            voiceState={voice.state}
+            onMic={voice.toggle}
+            onSend={() => void send()}
+            canSend={
+              (text.trim().length > 0 || picker.attachments.length > 0) &&
+              picker.attachments.length <= MAX_ATTACHMENTS_PER_TURN &&
+              !picker.attachingRecent &&
+              !sending
+            }
+            sending={sending}
+            autoFocus={mode === 'text'}
+            accessibilityLabel="Message to Verity"
+            sendAccessibilityLabel="Send to Verity"
+            attachments={picker.attachments}
+            attachingRecent={picker.attachingRecent}
+            onAttach={picker.onAttach}
+            onDropFiles={picker.onDropFiles}
+            onDropRejected={picker.onDropRejected}
+            onRemoveAttachment={picker.onRemoveAttachment}
+          />
+          <AttachMenu
+            visible={picker.menuOpen}
+            anchor={picker.anchor}
+            handlers={{
+              onCapturePhoto: picker.onCapturePhoto,
+              onPickPhotos: picker.onPickPhotos,
+              onPickFiles: picker.onPickFiles,
+            }}
+            onAttachRecent={picker.onAttachRecent}
+            remainingAttachments={picker.remaining}
+            onClose={() => picker.setMenuOpen(false)}
+            onDismiss={picker.runPendingPick}
+          />
+        </>
       }
     >
       <View style={styles.body}>
@@ -329,11 +366,23 @@ function StateLine({ verity, listening }: { verity: VerityState; listening: bool
 
 function OutgoingCard({ entry }: { entry: Outgoing }) {
   const label = entry.kind === 'message' ? entry.text : `Answer: ${entry.labels.join(', ')}`;
+  const attachments = entry.kind === 'message' ? (entry.attachments ?? []) : [];
   return (
     <Card muted>
-      <Text variant="bodySmall" numberOfLines={3}>
-        {label}
-      </Text>
+      {attachments.length > 0 ? (
+        <MessageAttachments
+          attachments={attachments.map((attachment) => ({
+            ...attachment,
+            ...outboxAttachmentShown(attachment),
+          }))}
+          label="waiting image"
+        />
+      ) : null}
+      {label ? (
+        <Text variant="bodySmall" numberOfLines={3}>
+          {label}
+        </Text>
+      ) : null}
       <Text variant="footnote">{entry.error ?? 'Sending…'}</Text>
       {entry.held ? (
         <View style={styles.row}>
@@ -372,7 +421,8 @@ function ItemView({
     case 'message':
       return (
         <View style={styles.mine}>
-          <Text variant="bodySmall">{item.text}</Text>
+          {item.attachments ? <MessageAttachments attachments={item.attachments} /> : null}
+          {item.text ? <Text variant="bodySmall">{item.text}</Text> : null}
         </View>
       );
     case 'reply':

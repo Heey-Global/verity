@@ -1,4 +1,4 @@
-import type { AssistantContextProject } from '@verity/events';
+import type { AssistantContextProject, AttachmentUpload } from '@verity/events';
 import type { ProjectRecord, SequencedEvent } from '@verity/store';
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
@@ -85,9 +85,16 @@ export function installAssistant(
   function assistantDispatchTurn(
     id: string,
     prompt: string,
-    turn: { clientReplyId: string; initiatedBy: { userId: string } },
+    {
+      attachments,
+      ...turn
+    }: {
+      clientReplyId: string;
+      initiatedBy: { userId: string };
+      attachments?: readonly AttachmentUpload[];
+    },
   ): Promise<unknown> {
-    return conductor.dispatchTurn(id, prompt, {}, turn);
+    return conductor.dispatchTurn(id, prompt, attachments ? { attachments } : {}, turn);
   }
   registerAssistantRoutes(app, deps.eventStore, {
     ensureSession: () =>

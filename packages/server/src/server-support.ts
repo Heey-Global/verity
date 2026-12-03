@@ -759,6 +759,31 @@ const turnAttachment = attachmentUploadSchema.refine(
   { message: 'attachment exceeds the size limit', path: ['data'] },
 );
 
+function base64Padding(data: string): number {
+  return data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
+}
+
+/**
+ * The attachments one turn may carry, with the per-attachment and total size caps
+ * of `POST /sessions/:id/turns`. Routes that send a turn another way (the Verity
+ * assistant's messages) take the same limits from here; an issue keeps its
+ * attachment index, so {@link describeRejectedTurnAttachments} can name the file
+ * when the array sits under `attachments`.
+ */
+export const turnAttachments = z
+  .array(turnAttachment)
+  .max(MAX_ATTACHMENTS)
+  .refine(
+    (attachments) =>
+      isAttachmentBase64TotalSizeAllowed(
+        attachments.map((attachment) => ({
+          base64Length: attachment.data.length,
+          paddingCharacters: base64Padding(attachment.data),
+        })),
+      ),
+    { message: 'attachments exceed the total size limit' },
+  );
+
 /** Ceiling on a file name echoed back in an error. The schema caps a VALID name
  * at 255, but this reads the REJECTED body, where nothing has been validated. */
 const MAX_ECHOED_FILE_NAME_LEN = 255;
@@ -852,7 +877,7 @@ export const turnBody = z
     prompt: z.string(),
     vulnerabilityFix: vulnerabilityFixRequest.optional(),
     ...turnCore,
-    attachments: z.array(turnAttachment).max(MAX_ATTACHMENTS).optional(),
+    attachments: turnAttachments.optional(),
     // Client-minted idempotency key for a replayable quick reply (ADR 0008). A
     // background-woken app may re-flush the same reply after iOS suspended it
     // before the 202; a repeat key returns the prior result instead of a second
@@ -862,20 +887,6 @@ export const turnBody = z
     // meeting request needs its own answer; steered, it shares the running reply.
     queueBehindActiveTurn: z.boolean().optional(),
   })
-  .refine(
-    (body) =>
-      isAttachmentBase64TotalSizeAllowed(
-        (body.attachments ?? []).map((attachment) => ({
-          base64Length: attachment.data.length,
-          paddingCharacters: attachment.data.endsWith('==')
-            ? 2
-            : attachment.data.endsWith('=')
-              ? 1
-              : 0,
-        })),
-      ),
-    { message: 'attachments exceed the total size limit', path: ['attachments'] },
-  )
   .refine((b) => b.prompt.trim().length > 0 || (b.attachments?.length ?? 0) > 0, {
     message: 'a turn needs a prompt or at least one attachment',
     path: ['prompt'],
