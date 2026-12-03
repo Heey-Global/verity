@@ -877,7 +877,7 @@ export const turnBody = z
     prompt: z.string(),
     vulnerabilityFix: vulnerabilityFixRequest.optional(),
     ...turnCore,
-    attachments: z.array(turnAttachment).max(MAX_ATTACHMENTS).optional(),
+    attachments: turnAttachments.optional(),
     // Client-minted idempotency key for a replayable quick reply (ADR 0008). A
     // background-woken app may re-flush the same reply after iOS suspended it
     // before the 202; a repeat key returns the prior result instead of a second
@@ -887,20 +887,6 @@ export const turnBody = z
     // meeting request needs its own answer; steered, it shares the running reply.
     queueBehindActiveTurn: z.boolean().optional(),
   })
-  .refine(
-    (body) =>
-      isAttachmentBase64TotalSizeAllowed(
-        (body.attachments ?? []).map((attachment) => ({
-          base64Length: attachment.data.length,
-          paddingCharacters: attachment.data.endsWith('==')
-            ? 2
-            : attachment.data.endsWith('=')
-              ? 1
-              : 0,
-        })),
-      ),
-    { message: 'attachments exceed the total size limit', path: ['attachments'] },
-  )
   .refine((b) => b.prompt.trim().length > 0 || (b.attachments?.length ?? 0) > 0, {
     message: 'a turn needs a prompt or at least one attachment',
     path: ['prompt'],
