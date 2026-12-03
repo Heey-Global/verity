@@ -144,9 +144,9 @@ function tile(key: QAMetricKey, metrics: QAMetrics): QAMetricTileView {
   const shown = weeks.some((value) => value !== null) ? { weeks } : {};
   if (!week || week.value === null) {
     // Releases are rare: a quiet week shows the last one rather than nothing.
-    const last = kind.release
-      ? metric.weeks.findLast((w): w is typeof w & { value: number } => w.value !== null)
-      : undefined;
+    let last: { start: string; value: number } | undefined;
+    if (kind.release)
+      for (const w of metric.weeks) if (w.value !== null) last = { start: w.start, value: w.value };
     if (last)
       return {
         key,
