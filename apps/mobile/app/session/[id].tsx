@@ -52,6 +52,7 @@ import { meetingSavedCard, latestMeetingCards } from '../../lib/meetingSavedCard
 import { SavedMeetingCard } from '../../components/meeting/SavedMeetingCard';
 import { SessionSettingsDialog } from '../../components/SessionSettingsDialog';
 import { PullRequestBarGroup } from '../../components/session/PullRequestBarGroup';
+import { QueuedMessages } from '../../components/session/QueuedMessages';
 import { useFeatureHint } from '../../components/FeatureHint';
 import { appendHelpQuestion } from '../../lib/featureHints';
 import {
@@ -525,7 +526,7 @@ interface SessionActions {
   sendTurn: (prompt: string) => void;
   /** A turn is in flight — chips deactivate so a stale choice can't be re-sent. */
   sending: boolean;
-  /** Session can't be resumed (worktree gone) — chips are inert. */
+  /** No turn can start here — worktree gone or no Execute — so chips are inert. */
   dead: boolean;
   /** Focus the input bar (the "Custom answer" chip → free-text reply). */
   focusInput: () => void;
@@ -655,7 +656,7 @@ export const SessionChat = memo(function SessionChat({
     completeMockups,
     decidingPermission,
     permissionError,
-    sendTurn,
+    sendTurn: sendSessionTurn,
     cancel,
     cancelWaiting,
     dismissPending,
@@ -670,8 +671,13 @@ export const SessionChat = memo(function SessionChat({
     loadOlderUntil,
   } = useSession(client, sessionId, baseUrl);
   // What this person may do here; the server checks every action again.
-  const access = sessionAccess(viewer, administrator);
+  const access = sessionAccess(viewer, administrator, detailLoaded === true);
   const readOnly = !access.run;
+  // Every way to start a turn (chips, Try again, a restored draft, voice) ends here.
+  const sendTurn = useCallback<typeof sendSessionTurn>(
+    (...turn) => (readOnly ? Promise.resolve(false) : sendSessionTurn(...turn)),
+    [readOnly, sendSessionTurn],
+  );
   // A server update or outage is the header's connection bar's to show; the
   // stream reconnects by itself, history and metadata reload once it is back.
   const hidesHistoryError = useHidesConnectionError(historyError);
@@ -2572,7 +2578,7 @@ export const SessionChat = memo(function SessionChat({
   }, [client, embedded, loaded, retrySecret, session.messages, sessionId]);
 
   useEffect(() => {
-    if (!retrySecret || !loaded || sending || busy || dead) return;
+    if (!retrySecret || !loaded || sending || busy || dead || readOnly) return;
     const failedCall = trustedCliUnlockCandidate(session.messages);
     if (failedCall?.id !== retrySecret) {
       router.setParams({ retrySecret: undefined });
@@ -2621,6 +2627,7 @@ export const SessionChat = memo(function SessionChat({
     embedded,
     loaded,
     retrySecret,
+    readOnly,
     sendTurn,
     sending,
     session.messages,
@@ -2634,7 +2641,8 @@ export const SessionChat = memo(function SessionChat({
     attachments.length <= MAX_ATTACHMENTS_PER_TURN &&
     !sending &&
     !attachingRecent &&
-    !dead;
+    !dead &&
+    !readOnly;
   // Show a one-time rate-limit banner only when the 5h window is exhausted
   // (status !== 'allowed'); the common 'allowed' case shows nothing.
   const rateNotice = rateLimitNotice(session.rateLimit);
@@ -3451,7 +3459,7 @@ export const SessionChat = memo(function SessionChat({
     () => ({
       sendTurn: sendQuickReply,
       sending,
-      dead,
+      dead: dead || readOnly,
       focusInput,
       recoverPending: onDismissPendingEcho,
       lastUserPrompt,
@@ -3472,6 +3480,7 @@ export const SessionChat = memo(function SessionChat({
       sendQuickReply,
       sending,
       dead,
+      readOnly,
       focusInput,
       onDismissPendingEcho,
       lastUserPrompt,
@@ -3925,7 +3934,7 @@ export const SessionChat = memo(function SessionChat({
           (item) => item.id === waiting.toolUseId && item.approved,
         )}
         onDecide={decidePermission}
-        canAnswer={!readOnly}
+        canAnswer={access.known ? !readOnly : null}
         onDismiss={hidden ? undefined : () => requests.dismiss([waiting.toolUseId])}
       />
     ) : null;
@@ -4044,6 +4053,7 @@ export const SessionChat = memo(function SessionChat({
           client={client}
           sessionId={sessionId}
           branches={branches}
+          canSwitch={access.code}
           onClose={() => setSwitcherOpen(false)}
         />
       ) : null}
@@ -4156,6 +4166,7 @@ export const SessionChat = memo(function SessionChat({
           projectId={projectId ?? null}
           baseUrl={baseUrl}
           canWrite={access.run}
+          canRestore={access.code}
           drive={access.administrator}
           initialFilePath={filesInitialPath}
           initialRoot={filesInitialRoot}
@@ -4330,7 +4341,7 @@ export const SessionChat = memo(function SessionChat({
               badge="New"
               text="Say what should happen and when, for example every Monday at 9:00. You confirm it before it starts."
             />
-            {client && projectId ? (
+            {client && projectId && access.code && !readOnly ? (
               <VulnerabilityStarterCard
                 client={client}
                 projectId={projectId}
@@ -4482,20 +4493,23 @@ export const SessionChat = memo(function SessionChat({
             }}
             deciding={decidingLinkedMessage === item.id}
             dead={false}
-            canAnswer={!readOnly}
+            canAnswer={access.known ? !readOnly : null}
             approvedForDelivery={item.approved}
             onDecide={decideLinkedMessage}
           />
         ))}
       <Requests.PinnedProjectRequests requests={requests} />
       {waitingMessages.length > 0 ? (
-        <QueuedMessages items={waitingMessages} onRetract={onRetractWaiting} />
+        <QueuedMessages
+          items={waitingMessages}
+          onRetract={readOnly ? undefined : onRetractWaiting}
+        />
       ) : null}
       <PullRequestBarGroup
         key={sessionId}
         confirmHint={() => featureHint.confirm('review-and-pull-requests')}
         pullRequests={visiblePullRequests}
-        onMerge={onMergePullRequest}
+        onMerge={access.code ? onMergePullRequest : undefined}
         onRefresh={branchesRefresh}
         onDismiss={dismissPullRequest}
         codeHost={branches.codeHost}
@@ -4506,7 +4520,8 @@ export const SessionChat = memo(function SessionChat({
       branches.localMergeBase !== undefined &&
       branches.current !== undefined &&
       branches.current !== branches.localMergeBase &&
-      !branches.workspaceMissing ? (
+      !branches.workspaceMissing &&
+      access.code ? (
         <LocalMergeBar
           confirmHint={() => featureHint.confirm('review-and-pull-requests')}
           branch={branches.current}
@@ -4515,14 +4530,16 @@ export const SessionChat = memo(function SessionChat({
           onSave={onSaveToProject}
         />
       ) : null}
-      <ChangeSubmissionBar
-        client={client}
-        sessionId={sessionId}
-        projectKind={settingsProjects.find((project) => project.id === projectId)?.kind}
-        pullRequestShown={visiblePullRequests.some((pr) => pr.repository?.isDefault !== false)}
-        busy={working}
-        onOpenPullRequest={(prompt) => sendTurn(prompt)}
-      />
+      {readOnly ? null : (
+        <ChangeSubmissionBar
+          client={client}
+          sessionId={sessionId}
+          projectKind={settingsProjects.find((project) => project.id === projectId)?.kind}
+          pullRequestShown={visiblePullRequests.some((pr) => pr.repository?.isDefault !== false)}
+          busy={working}
+          onOpenPullRequest={(prompt) => sendTurn(prompt)}
+        />
+      )}
       {planning === 'active' && planningPlan != null ? (
         <PinnedPlan
           revision={planningRevision}
@@ -4544,7 +4561,7 @@ export const SessionChat = memo(function SessionChat({
             (isPlanImplementationPermission(session.pendingPermission) &&
               decidingPermission === session.pendingPermission?.toolUseId)
           }
-          disabled={dead || planningRevision === undefined}
+          disabled={dead || readOnly || planningRevision === undefined}
           error={planningError}
           onDismiss={dismissPlan}
           onImplement={() => implementPlan(planningRevision)}
@@ -4567,11 +4584,15 @@ export const SessionChat = memo(function SessionChat({
         initialScreen={mockupSheet?.screen}
         deciding={decidingMockup}
         error={mockupError}
-        onDecide={decideMockup}
-        onComplete={async () => {
-          if (mockupReview !== undefined && (await completeMockups(mockupReview.revision)))
-            setMockupSheet(null);
-        }}
+        onDecide={readOnly ? undefined : decideMockup}
+        onComplete={
+          readOnly
+            ? undefined
+            : async () => {
+                if (mockupReview !== undefined && (await completeMockups(mockupReview.revision)))
+                  setMockupSheet(null);
+              }
+        }
         onClose={() => setMockupSheet(null)}
       />
       {client ? <QAApprovalCard client={client} sessionId={sessionId} /> : null}
@@ -4598,7 +4619,7 @@ export const SessionChat = memo(function SessionChat({
         activityAnimating={activityAnimating}
         onStop={onStop}
         dead={dead}
-        readOnly={readOnly}
+        readOnly={access.known ? readOnly : null}
         sendRefusal={sendRefusal}
         onRefusalReturn={refreshMetadata}
         voiceState={voice.state}
@@ -6204,8 +6225,9 @@ function PermissionPrompt({
 }: {
   sessionId: string;
   pending: PendingPermission;
-  /** Answering runs or refuses the agent's step, so it needs Execute. */
-  canAnswer?: boolean;
+  /** Answering runs or refuses the agent's step, so it needs Execute; `null`
+   *  while the person's rights are still being read. */
+  canAnswer?: boolean | null;
   /** Secret requests only: hides the waiting card from above the composer. */
   onDismiss?: (() => void) | undefined;
   /** A decision POST for THIS prompt is in flight — disable the buttons + spin. */
@@ -6371,7 +6393,7 @@ function PermissionPrompt({
         key={pending.toolUseId}
         request={pending}
         actions={{
-          disabled: !active || !canAnswer,
+          disabled: !active || canAnswer !== true,
           deciding,
           allow,
           deny: () => onDecide(pending.toolUseId, { behavior: 'deny' }),
@@ -6593,12 +6615,12 @@ function PermissionPrompt({
           <PermissionRequestPreview tool={pending.tool} input={pending.input} />
         )}
       </PinnedScroll>
-      {canAnswer ? null : (
+      {canAnswer !== false ? null : (
         <Text style={styles.permissionHttpMeta}>
           Someone who can run sessions in this project answers this.
         </Text>
       )}
-      {canAnswer ? (
+      {canAnswer === true ? (
         <View style={styles.permissionButtons}>
           <Pressable
             onPress={() =>
@@ -6688,71 +6710,6 @@ function PermissionPrompt({
   );
 }
 
-// Messages sent while the agent was busy (#90), shown as muted dashed "waiting"
-// bubbles just above the input until their turn runs (their prompt event lands in
-// the transcript) — so a queued message is visible, not silently swallowed.
-function QueuedMessages({
-  items,
-  onRetract,
-}: {
-  items: { id: string; text: string; attachments?: Attachment[] }[];
-  /** Tap a queued bubble to retract it back into the input (#80). */
-  onRetract: (id: string) => void;
-}) {
-  return (
-    <View style={styles.queuedWrap}>
-      {items.map((item, i) => {
-        // An id-less item comes from a pre-#80 server: render it but don't make it
-        // tappable (there's no handle to retract it with).
-        const retractable = item.id.length > 0;
-        return (
-          <View key={item.id || i} style={styles.queuedBubbleRow}>
-            <Pressable
-              style={styles.queuedBubble}
-              onPress={retractable ? () => onRetract(item.id) : undefined}
-              disabled={!retractable}
-              // A non-retractable (old-server, id-less) bubble is informational, not a
-              // control — announce it as text, not a dimmed/dead button.
-              accessibilityRole={retractable ? 'button' : 'text'}
-              accessibilityLabel={retractable ? 'Edit this queued message' : undefined}
-              accessibilityHint={
-                retractable
-                  ? 'Removes it from the queue and puts the text back in the input'
-                  : undefined
-              }
-            >
-              {item.attachments && item.attachments.length > 0 ? (
-                <View style={styles.userImages}>
-                  {item.attachments.map((attachment, attachmentIndex) =>
-                    attachment.kind === 'file' ? (
-                      <FilePreview key={attachmentIndex} name={attachment.fileName} />
-                    ) : (
-                      <AttachmentImage
-                        key={attachmentIndex}
-                        attachment={attachment}
-                        style={styles.userImage}
-                        contentFit="cover"
-                        transition={120}
-                        accessibilityLabel={`Queued attachment ${String(attachmentIndex + 1)}`}
-                      />
-                    ),
-                  )}
-                </View>
-              ) : null}
-              <Text style={styles.queuedText} numberOfLines={3}>
-                {item.text}
-              </Text>
-              <Text style={styles.queuedTag}>
-                {retractable ? '⧖ waiting to send · tap to edit' : '⧖ waiting to send'}
-              </Text>
-            </Pressable>
-          </View>
-        );
-      })}
-    </View>
-  );
-}
-
 function InputBar({
   hasPlan,
   planning,
@@ -6778,8 +6735,9 @@ function InputBar({
   planning: boolean;
   /** Session can't be resumed (worktree gone) — lock the input, no send/mic. */
   dead: boolean;
-  /** The person may only read this project: lock the input and say why. */
-  readOnly: boolean;
+  /** The person may only read this project: lock the input and say why.
+   *  `null` while their rights are read: typing works, sending and Stop wait. */
+  readOnly: boolean | null;
   /** Why the server would refuse this person's message: lock the input and say so. */
   sendRefusal?: string | undefined;
   onRefusalReturn: () => void;
@@ -6811,14 +6769,15 @@ function InputBar({
       ]}
       onLayout={(e) => onHeightChange(e.nativeEvent.layout.height)}
     >
-      {sendRefusal && !dead && !readOnly ? (
+      {sendRefusal && !dead && readOnly === false ? (
         <AiAccountRequired reason={sendRefusal} onReturn={onRefusalReturn} />
       ) : null}
       <Composer
         {...composer}
+        onStop={readOnly === false ? composer.onStop : undefined}
         keyboardHeight={keyboardHeight}
         voiceState={voiceState}
-        disabled={dead || readOnly || sendRefusal !== undefined}
+        disabled={dead || readOnly === true || sendRefusal !== undefined}
         placeholder={
           dead
             ? 'This session can’t be resumed'
@@ -6845,7 +6804,7 @@ function InputBar({
           <EngineChip
             engine={engineLabel}
             busy={engineBusy}
-            onPress={readOnly ? undefined : onEnginePress}
+            onPress={readOnly === false ? onEnginePress : undefined}
             style={styles.inputEngineChip}
             textStyle={styles.inputEngineChipText}
           />
@@ -7085,42 +7044,6 @@ const styles = StyleSheet.create((theme) => ({
   bookmarkRemove: {
     padding: theme.spacing.sm,
     borderRadius: theme.radius.sm,
-  },
-  queuedWrap: {
-    paddingHorizontal: theme.spacing.lg,
-    paddingTop: theme.spacing.md,
-    gap: theme.spacing.sm,
-  },
-  queuedBubbleRow: {
-    alignItems: 'flex-end',
-  },
-  queuedBubble: {
-    maxWidth: '78%',
-    backgroundColor: theme.colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    borderStyle: 'dashed',
-    paddingHorizontal: theme.spacing.md,
-    // Padding matches `userBubble` — same bubble shape, just the not-yet-sent
-    // state (#136). No `alignItems: flex-start` here: this bubble only renders
-    // muted `<Text>` (the message clamped to `numberOfLines={3}` plus the waiting
-    // tag), never an image/UITextView, so it can't hit the mis-measure that fix
-    // addresses.
-    paddingVertical: theme.spacing.md,
-    borderRadius: theme.radius.lg,
-    gap: 2,
-  },
-  queuedText: {
-    color: theme.colors.textMuted,
-    fontFamily: theme.fonts.regular,
-    fontSize: theme.typography.row.fontSize,
-    lineHeight: 22 * theme.fontScale,
-  },
-  queuedTag: {
-    color: theme.colors.textFaint,
-    fontSize: theme.typography.footnote.fontSize,
-    fontFamily: theme.fonts.semibold,
-    textAlign: 'right',
   },
   // The transcript is stored newest-first and flipped: history then APPENDS at the
   // data end, behind the viewport, instead of being inserted in front of the reader.

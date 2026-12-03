@@ -5,6 +5,11 @@ import {
 } from './sessionPermissions.js';
 import { normalizeDetailRateLimit, toDisplayAttachment } from './sessionDetailNormalize.js';
 import {
+  mockupDecisionError,
+  planningDecisionError,
+  sameMockupReview,
+} from './sessionDecisions.js';
+import {
   markSessionSwitch,
   sessionSwitchTiming,
   type SwitchTiming,
@@ -32,6 +37,9 @@ import { engineLabel } from '../ui/modelPicker.js';
 /** Explicit older-history requests also bound metadata-only scans. */
 const HISTORY_VISIBLE_SCAN_MAX_PAGES = 5;
 export const DEFAULT_ACTIVITY_POLL_MS = 10_000;
+/** A failed detail read is retried after this, doubling up to a minute: the
+ * screen withholds what the person may do until it has read their rights. */
+export const DETAIL_RETRY_MS = 2_000;
 
 /**
  * An operator message shown IMMEDIATELY on send, before the server has echoed it
@@ -253,52 +261,6 @@ export interface SessionModelOptions {
   ready?: Promise<unknown>;
 }
 
-/** What the card says when ending planning failed. A 409 with a code this
- *  build does not know shows the server's own text, so a newer refusal is not
- *  mistaken for planning having ended. */
-/** The server answers with the stored review; compare what the bar shows. */
-function sameMockupReview(a: MockupReview | undefined, b: MockupReview | undefined): boolean {
-  if (a === undefined || b === undefined) return a === b;
-  return (
-    a.state === b.state &&
-    a.revision === b.revision &&
-    a.screens.length === b.screens.length &&
-    a.screens.every((screen, index) => {
-      const other = b.screens[index]!;
-      return (
-        screen.name === other.name &&
-        screen.attachment === other.attachment &&
-        screen.verdict === other.verdict
-      );
-    })
-  );
-}
-
-function mockupDecisionError(error: unknown): string {
-  if (!(error instanceof VerityApiError)) return 'Could not save your review. Try again.';
-  if (error.status === 409 && error.code === 'stale')
-    return 'The mockups were updated. Please review the current ones.';
-  if (error.status === 409 && error.code === 'notPending')
-    return 'These mockups are no longer waiting for review.';
-  return error.message;
-}
-
-function planningDecisionError(error: unknown): string {
-  if (!(error instanceof VerityApiError) || error.status !== 409)
-    return 'Could not end planning. Try again.';
-  switch (error.code) {
-    case 'stalePlan':
-      return 'The plan was updated. Please review it again.';
-    case 'openDecisions':
-      return 'Answer the open decisions first; the plan will be revised.';
-    case undefined:
-    case 'notPlanning':
-      return 'Planning already ended.';
-    default:
-      return error.message;
-  }
-}
-
 /**
  * Headless controller for the chat screen: drives the {@link SessionStream}
  * lifecycle (live transcript via the reducer) and sends operator turns through
@@ -324,6 +286,9 @@ export class SessionModel {
   private _shared: Pick<SessionDetail, 'people' | 'viewerUserId' | 'sendRefusal' | 'viewer'> = {};
   private _detailLoaded = false;
   private detailRead: AbortController | undefined;
+  private detailRetry: { timer?: ReturnType<typeof setTimeout>; ms: number } = {
+    ms: DETAIL_RETRY_MS,
+  };
   private _projectId: string | null | undefined;
   private _switchingModel = false;
   private _modelSwitchPending = false;
@@ -757,6 +722,7 @@ export class SessionModel {
         return;
       }
       this.stream.resume();
+      if (!this._detailLoaded) void this.loadDetail();
       if (this._historyAttemptComplete) this.startActivityPoll();
     });
   }
@@ -1219,7 +1185,18 @@ export class SessionModel {
       this.emit();
     } catch {
       // leave undefined; the send path's 410 handling is the backstop
+      if (!controller.signal.aborted && !this._detailLoaded) this.retryDetail();
     }
+  }
+
+  /** Read the detail again until it answers once; a later refresh keeps the last. */
+  private retryDetail(): void {
+    clearTimeout(this.detailRetry.timer);
+    const { ms } = this.detailRetry;
+    this.detailRetry = { ms: Math.min(ms * 2, 60_000) };
+    this.detailRetry.timer = setTimeout(() => {
+      if (this._running && !this._paused && !this._detailLoaded) void this.loadDetail();
+    }, ms);
   }
 
   /**
@@ -1270,6 +1247,7 @@ export class SessionModel {
   stop(): void {
     this._running = false;
     this.detailRead?.abort();
+    clearTimeout(this.detailRetry.timer);
     this._historyLoad?.abort();
     this._historyLifetime.abort();
     this.stream.stop();

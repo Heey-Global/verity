@@ -35,10 +35,14 @@ export function BranchSwitcherSheet({
   client,
   sessionId,
   branches,
+  canSwitch = true,
   onClose,
 }: {
   client: VerityClient;
   sessionId: string;
+  /** Switching, previewing and creating branches need Code in the project;
+   *  without it the sheet only names the current branch. */
+  canSwitch?: boolean;
   // Shared with the top chip (one source of truth) so a switch updates BOTH —
   // the chip's branch name and the sheet's list — not just the sheet.
   branches: UseBranches;
@@ -107,7 +111,7 @@ export function BranchSwitcherSheet({
       */}
       <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
         <ResizableSheetPanel>
-          <Text style={styles.sheetTitle}>Switch branch</Text>
+          <Text style={styles.sheetTitle}>{canSwitch ? 'Switch branch' : 'Branch'}</Text>
           <ScrollView style={styles.sheetList} keyboardShouldPersistTaps="handled">
             <SessionRepositories client={client} sessionId={sessionId} />
             {error ? <Text style={styles.sheetError}>Couldn’t load branches: {error}</Text> : null}
@@ -126,10 +130,10 @@ export function BranchSwitcherSheet({
                 <Text style={styles.sheetCurrent}>current</Text>
               </View>
             ) : null}
-            {!loading && !error && switchable.length === 0 ? (
+            {canSwitch && !loading && !error && switchable.length === 0 ? (
               <Text style={styles.sheetEmpty}>No other branches — create one below.</Text>
             ) : null}
-            {switchable.map((branch) => (
+            {(canSwitch ? switchable : []).map((branch) => (
               <Pressable
                 key={branch}
                 style={({ pressed }) => [styles.sheetRow, pressed ? styles.sheetRowPressed : null]}
@@ -148,7 +152,7 @@ export function BranchSwitcherSheet({
             {/* Preview a PR / pushed branch (#122): check out origin/<branch> DETACHED
               so the cockpit can see an open PR live, even one a sibling worktree is
               developing. Separate section from the local switch rows. */}
-            {previewable.length > 0 ? (
+            {canSwitch && previewable.length > 0 ? (
               <>
                 <Text style={styles.sheetSectionLabel}>Preview a PR / pushed branch</Text>
                 {previewable.map((branch) => (
@@ -178,7 +182,7 @@ export function BranchSwitcherSheet({
             ) : null}
           </ScrollView>
 
-          {dirty ? (
+          {!canSwitch ? null : dirty ? (
             <View style={styles.dirtyPrompt}>
               <Text style={styles.dirtyText}>
                 Uncommitted changes — keep them by committing or stashing before switching to{' '}

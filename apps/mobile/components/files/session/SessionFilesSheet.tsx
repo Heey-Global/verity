@@ -114,6 +114,7 @@ export function SessionFilesSheet({
   initialFilePath,
   initialRoot = 'worktree',
   canWrite = true,
+  canRestore = true,
   drive: driveAllowed = true,
   onClose,
 }: {
@@ -124,6 +125,8 @@ export function SessionFilesSheet({
   /** Adding, editing, moving and deleting files runs in the project, so it needs
    *  Execute there; without it the sheet still opens and downloads files. */
   canWrite?: boolean;
+  /** Restoring a missing code workspace needs Code in the project. */
+  canRestore?: boolean;
   /** Google Drive holds the administrator's documents: offered to them alone. */
   drive?: boolean;
   initialFilePath: string | null;
@@ -1082,7 +1085,7 @@ export function SessionFilesSheet({
                     <CodeWorkspaceNotice
                       restoring={restore.running}
                       failure={restore.failure}
-                      onRestore={restoreCodeWorkspace}
+                      onRestore={canRestore ? restoreCodeWorkspace : undefined}
                       onOpenDocuments={projectId ? () => navigateRoot('documents') : undefined}
                     />
                   ) : (

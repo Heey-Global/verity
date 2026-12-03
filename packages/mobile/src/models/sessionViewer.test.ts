@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import type { VerityClient } from '../api.js';
 import { FakeTransport } from '../live/testing.js';
-import { SessionModel } from './session.js';
+import { DETAIL_RETRY_MS, SessionModel } from './session.js';
 
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -39,5 +39,78 @@ it('hands the viewer’s rights from session detail to the screen', async () => 
     expect(model.state.viewer).toEqual(viewer);
   } finally {
     model.stop();
+  }
+});
+
+// The screen offers nothing until it has read the person's rights, so one
+// failed detail read must not leave an administrator locked out until the
+// connection drops and recovers.
+it('reads the session detail again after it failed, until it answers', async () => {
+  vi.useFakeTimers();
+  const viewer = {
+    canExecute: true,
+    canCode: true,
+    canManage: true,
+    isAdministrator: true,
+    canDelete: true,
+  };
+  const getSession = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('503'))
+    .mockRejectedValueOnce(new Error('503'))
+    .mockResolvedValue({ resumable: true, status: 'idle', viewer });
+  const model = new SessionModel({
+    client: {
+      getSession,
+      getActivity: vi.fn().mockResolvedValue({ busy: false, queued: [] }),
+      getBoundedHistory: vi.fn().mockReturnValue(new Promise(() => undefined)),
+    } as unknown as VerityClient,
+    sessionId: 's1',
+    transport: new FakeTransport(),
+    activityPollMs: 0,
+  });
+  try {
+    model.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getSession).toHaveBeenCalledTimes(1);
+    expect(model.state.detailLoaded).toBe(false);
+    await vi.advanceTimersByTimeAsync(DETAIL_RETRY_MS);
+    expect(getSession).toHaveBeenCalledTimes(2);
+    // The wait doubles, so a server that is down is not asked every two seconds.
+    await vi.advanceTimersByTimeAsync(DETAIL_RETRY_MS);
+    expect(getSession).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(DETAIL_RETRY_MS);
+    expect(getSession).toHaveBeenCalledTimes(3);
+    expect(model.state.detailLoaded).toBe(true);
+    expect(model.state.viewer).toEqual(viewer);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(getSession).toHaveBeenCalledTimes(3);
+  } finally {
+    model.stop();
+    vi.useRealTimers();
+  }
+});
+
+it('stops reading the detail again once the screen has left', async () => {
+  vi.useFakeTimers();
+  const getSession = vi.fn().mockRejectedValue(new Error('503'));
+  const model = new SessionModel({
+    client: {
+      getSession,
+      getActivity: vi.fn().mockResolvedValue({ busy: false, queued: [] }),
+      getBoundedHistory: vi.fn().mockReturnValue(new Promise(() => undefined)),
+    } as unknown as VerityClient,
+    sessionId: 's1',
+    transport: new FakeTransport(),
+    activityPollMs: 0,
+  });
+  try {
+    model.start();
+    await vi.advanceTimersByTimeAsync(0);
+    model.stop();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(getSession).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
   }
 });
