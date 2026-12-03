@@ -1,9 +1,31 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import type { ManagedDevServer, SessionDevServer } from '@verity/mobile';
+import { createPersistedStringSet } from '../../lib/sessionScrollPersistence';
 import { Icon } from '../Icon';
 import { Button } from '../ui';
+
+const dismissedHints = createPersistedStringSet('verity.dismissedRunningServerHints.v1');
+
+export function runningServerHints(
+  servers: readonly SessionDevServer[],
+  managedByInstance: ReadonlyMap<string, ManagedDevServer>,
+): SessionDevServer[] {
+  const hints = new Map<string, SessionDevServer>();
+  for (const server of servers) {
+    if (server.scope === 'project') continue;
+    const instanceId = server.managedInstanceId;
+    const key = instanceId ? `instance:${instanceId}` : `port:${server.port}`;
+    if (
+      !hints.has(key) ||
+      (instanceId && managedByInstance.get(instanceId)?.instance?.sandboxPort === server.port)
+    ) {
+      hints.set(key, server);
+    }
+  }
+  return [...hints.values()];
+}
 
 /**
  * One compact row per running server in the session, with the two ways to
@@ -12,6 +34,7 @@ import { Button } from '../ui';
  * than its port, which says nothing to someone who did not start it.
  */
 export function RunningServerCard({
+  sessionId,
   server,
   managed,
   opening,
@@ -19,6 +42,7 @@ export function RunningServerCard({
   onOpen,
   onShare,
 }: {
+  sessionId: string;
   server: SessionDevServer;
   managed?: ManagedDevServer | undefined;
   opening: boolean;
@@ -27,9 +51,23 @@ export function RunningServerCard({
   onShare: () => void;
 }) {
   const { theme } = useUnistyles();
-  const identity = JSON.stringify([server.port, server.pid, server.managedInstanceId]);
+  const identity = JSON.stringify([
+    sessionId,
+    server.managedInstanceId ?? [server.port, server.pid],
+  ]);
+  const [ready, setReady] = useState(dismissedHints.loaded);
   const [dismissed, setDismissed] = useState<string>();
-  if (dismissed === identity) return null;
+  useEffect(() => {
+    if (ready) return;
+    let active = true;
+    void dismissedHints.load().then(() => {
+      if (active) setReady(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [ready]);
+  if (!ready || dismissed === identity || dismissedHints.store.has(identity)) return null;
   return (
     <View
       style={styles.card}
@@ -48,7 +86,11 @@ export function RunningServerCard({
       </View>
       <Pressable
         style={styles.dismiss}
-        onPress={() => setDismissed(identity)}
+        onPress={() => {
+          dismissedHints.store.add(identity);
+          dismissedHints.persist();
+          setDismissed(identity);
+        }}
         accessibilityRole="button"
         accessibilityLabel={`Dismiss the running server hint for ${server.name}`}
       >
