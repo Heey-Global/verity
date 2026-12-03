@@ -8,7 +8,7 @@ import {
   type McpUiHostContext,
 } from '@modelcontextprotocol/ext-apps/app-bridge';
 import { createVerityClient } from '../lib/client';
-import { downloadMcpAppFiles } from '../lib/mcpAppDownload';
+import { downloadMcpAppFiles } from '../lib/mcpAppDownload.web';
 import { Card } from './ui/Card';
 import { Text } from './ui/Text';
 import { appFallback, type McpAppCardEvent } from './McpAppCard.shared';

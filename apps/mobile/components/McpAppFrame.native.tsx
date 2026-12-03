@@ -11,7 +11,7 @@ import {
 } from '@modelcontextprotocol/ext-apps/app-bridge';
 import type { VerityClient } from '@verity/mobile';
 import { NativeMcpTransport } from '../lib/mcpNativeTransport';
-import { downloadMcpAppFiles } from '../lib/mcpAppDownload';
+import { downloadMcpAppFiles } from '../lib/mcpAppDownload.native';
 import { nativeMcpHost, nativeMcpNavigation } from '../lib/mcpNativeHost';
 import type { McpAppCardEvent } from './McpAppCard.shared';
 import { Text } from './ui/Text';

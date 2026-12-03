@@ -31,10 +31,10 @@ jest.mock('./sessionFileUi', () => ({
 import {
   MAX_DOWNLOAD_BYTES,
   MAX_DOWNLOAD_FILES,
-  downloadMcpAppFiles,
   downloadName,
   mcpAppDownloads,
-} from './mcpAppDownload';
+} from './mcpAppDownload.shared';
+import { downloadMcpAppFiles } from './mcpAppDownload.native';
 
 const embedded = (resource: Record<string, unknown>) => ({ type: 'resource', resource });
 type Params = Parameters<typeof mcpAppDownloads>[0];

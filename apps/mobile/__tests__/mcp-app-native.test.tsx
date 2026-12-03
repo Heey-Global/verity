@@ -22,7 +22,7 @@ jest.mock('../lib/client', () => ({
 }));
 jest.mock('expo-crypto', () => ({ randomUUID: () => '50cccf75-0b30-45fc-9e53-c8d5a5c03f80' }));
 const mockDownload = jest.fn(async (_params: unknown) => ({}));
-jest.mock('../lib/mcpAppDownload', () => ({
+jest.mock('../lib/mcpAppDownload.native', () => ({
   downloadMcpAppFiles: (params: unknown) => mockDownload(params),
 }));
 jest.mock('expo-localization', () => ({ getLocales: () => [{ languageTag: 'en-GB' }] }));

@@ -1,11 +1,7 @@
-import { Directory, File, Paths } from 'expo-file-system';
-import { Platform } from 'react-native';
-import { randomUUID } from 'expo-crypto';
 import type {
   McpUiDownloadFileRequest,
   McpUiDownloadFileResult,
 } from '@modelcontextprotocol/ext-apps/app-bridge';
-import { loadSharingModule } from './sessionFileUi';
 
 /** Files per request and their decoded size in total. */
 export const MAX_DOWNLOAD_FILES = 10;
@@ -82,56 +78,24 @@ export function downloadName(uri: string): string {
   return name || 'download';
 }
 
-let downloading = false;
-
-/** Host handler for `ui/download-file`; failures are reported to the app, not thrown. */
-export async function downloadMcpAppFiles(
-  params: McpUiDownloadFileRequest['params'],
-): Promise<McpUiDownloadFileResult> {
-  const files = mcpAppDownloads(params);
-  if (typeof files === 'string') return { isError: true, content: [{ type: 'text', text: files }] };
-  // One download at a time: a view looping requests would otherwise stack confirmation
-  // dialogs or share sheets the person cannot get out of.
-  if (downloading)
-    return { isError: true, content: [{ type: 'text', text: 'Another download is open.' }] };
-  downloading = true;
-  try {
-    if (Platform.OS === 'web') {
-      // The browser saves without asking, so the host asks: the app, not the person,
-      // starts the request and picks the names.
-      const names = files.map((file) => file.name).join(', ');
-      if (!window.confirm(`Download ${names}?`))
-        return { isError: true, content: [{ type: 'text', text: 'Download cancelled.' }] };
-      for (const file of files) {
-        const url = URL.createObjectURL(
-          // Never the app's type: a browser that ignores `download` would open an HTML
-          // or SVG file as a page of Verity's own origin.
-          new Blob([file.bytes as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }),
-        );
-        const anchor = document.createElement('a');
-        anchor.href = url;
-        anchor.download = file.name;
-        anchor.click();
-        setTimeout(() => URL.revokeObjectURL(url), 60_000);
-      }
-      return {};
+/** Validate each request and allow only one download at a time per host. */
+export function createMcpAppDownloadHandler(
+  save: (files: McpAppDownload[]) => McpUiDownloadFileResult | Promise<McpUiDownloadFileResult>,
+) {
+  let downloading = false;
+  return async (params: McpUiDownloadFileRequest['params']): Promise<McpUiDownloadFileResult> => {
+    if (downloading)
+      return { isError: true, content: [{ type: 'text', text: 'Another download is open.' }] };
+    const files = mcpAppDownloads(params);
+    if (typeof files === 'string')
+      return { isError: true, content: [{ type: 'text', text: files }] };
+    downloading = true;
+    try {
+      return await save(files);
+    } catch {
+      return { isError: true, content: [{ type: 'text', text: 'The file could not be saved.' }] };
+    } finally {
+      downloading = false;
     }
-    const sharing = await loadSharingModule();
-    if (sharing === undefined || !(await sharing.isAvailableAsync()))
-      return { isError: true, content: [{ type: 'text', text: 'Saving files is not available.' }] };
-    // One folder per request, so files of the same name from two downloads do not collide.
-    const directory = new Directory(Paths.cache, 'mcp-app-downloads', randomUUID());
-    directory.create({ intermediates: true, idempotent: true });
-    // The share sheet is the confirmation: the person picks where the file goes or cancels.
-    for (const file of files) {
-      const target = new File(directory, file.name);
-      target.write(file.bytes);
-      await sharing.shareAsync(target.uri, { mimeType: file.mimeType, dialogTitle: file.name });
-    }
-    return {};
-  } catch {
-    return { isError: true, content: [{ type: 'text', text: 'The file could not be saved.' }] };
-  } finally {
-    downloading = false;
-  }
+  };
 }
