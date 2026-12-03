@@ -29,9 +29,10 @@ class KillHelperTests(unittest.TestCase):
             self.fixture(root, [456])
             events = []
             with patch.object(module.os, 'kill', side_effect=lambda *args: events.append(args)), patch.object(
-                    module.time, 'clock_gettime_ns', side_effect=lambda clock: events.append(clock) or 789):
+                    module.time, 'clock_gettime_ns', side_effect=lambda clock: events.append(clock) or 789), patch.object(
+                    module, 'wait_for_exit', side_effect=lambda *args: events.append('exit-confirmed')):
                 result = module.kill_helper(123, root)
-            self.assertEqual(events, [(456, signal.SIGKILL), time.CLOCK_BOOTTIME, time.CLOCK_BOOTTIME])
+            self.assertEqual(events, [(456, signal.SIGKILL), time.CLOCK_BOOTTIME, 'exit-confirmed', time.CLOCK_BOOTTIME])
             self.assertEqual(result['killedAtBootNs'], '789')
 
     def test_waits_through_pending_signal_delivery(self):
@@ -69,9 +70,18 @@ class KillHelperTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 self.fixture(root, [child.pid])
+                (root / str(child.pid) / 'stat').symlink_to(f'/proc/{child.pid}/stat')
                 before = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
-                result = module.kill_helper(123, root)
-                module.wait_for_exit(child.pid, Path('/proc'))
+                native_clock = time.clock_gettime_ns
+                observations = []
+
+                def sample(clock):
+                    observations.append(module.process_state(child.pid, Path('/proc')))
+                    return native_clock(clock)
+
+                with patch.object(module.time, 'clock_gettime_ns', side_effect=sample):
+                    result = module.kill_helper(123, root)
+                self.assertIn(observations[1], ('gone', 'Z'))
                 after = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
                 self.assertEqual(child.wait(timeout=5), -signal.SIGKILL)
                 self.assertLessEqual(before, int(result['killedAtBootNs']))
