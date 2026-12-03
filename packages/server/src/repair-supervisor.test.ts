@@ -109,6 +109,26 @@ describe('repair supervision', () => {
     expect(await ctx.store.repairs.incidents('a')).toHaveLength(1);
     expect(h.deps.spawn).not.toHaveBeenCalled();
   });
+  it("repairs once in monitor mode on the user's Repair now, then only watches again", async () => {
+    await ctx.store.repairs.configure('a', 'user', 'monitor');
+    const h = harness();
+    await h.supervisor.sweep();
+    expect(h.deps.dispatch).not.toHaveBeenCalled();
+    const [incident] = await ctx.store.repairs.incidents('a');
+    expect(
+      await ctx.store.repairs.projectQA.grantRepairNow(
+        'a',
+        incident!.issue_id!,
+        incident!.revision,
+      ),
+    ).toBe(true);
+    // The page offered the try; a supervisor still watching would let it lapse unseen.
+    await h.supervisor.sweep();
+    expect(h.deps.dispatch).toHaveBeenCalledTimes(1);
+    vi.mocked(h.deps.terminated).mockResolvedValue(true);
+    for (let n = 0; n < 4; n++) await h.supervisor.sweep();
+    expect(h.deps.dispatch).toHaveBeenCalledTimes(1);
+  });
   it('creates one worker and retains its claim until termination is confirmed', async () => {
     await ctx.store.repairs.configure('a', 'user', 'automatic');
     const h = harness();

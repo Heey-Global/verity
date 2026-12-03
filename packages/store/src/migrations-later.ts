@@ -12,6 +12,7 @@ import { networkSharesMigration } from './network-shares-migration.js';
 import { serverMonitoringMigration } from './server-monitoring-migration.js';
 import { qaActivityMigration } from './qa-activity-migration.js';
 import { qaCaseSessionsMigration } from './qa-case-sessions-migration.js';
+import { qaRepairNowMigration } from './qa-repair-now-migration.js';
 import { qaMetricsMigration } from './qa-metrics-migration.js';
 import { sessionProcessReportsMigration } from './session-process-reports-migration.js';
 import { sessionEventStatsDeleteMigration } from './session-event-stats-delete-migration.js';
@@ -760,3 +761,4 @@ migrations['0249_session_event_stats_statement_delete'] = sessionEventStatsDelet
 migrations['0250_qa_case_sessions'] = qaCaseSessionsMigration;
 migrations['0251_qa_metrics'] = qaMetricsMigration;
 migrations['0252_session_process_reports'] = sessionProcessReportsMigration;
+migrations['0253_qa_repair_now'] = qaRepairNowMigration;

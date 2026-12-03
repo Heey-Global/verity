@@ -11,6 +11,8 @@ import {
   qaBlockerLabel,
   qaInProgress,
   qaInProgressView,
+  qaCasePhase,
+  qaNextStep,
 } from './qaCases.js';
 
 const NOW = Date.parse('2026-11-21T12:00:00');
@@ -25,6 +27,8 @@ const issue = (over: Partial<QAIssue> = {}): QAIssue => ({
   detail: null,
   revision: 'abc',
   failing: 'Lint',
+  checks: ['Lint'],
+  url: 'https://github.com/acme/app/pull/3147',
   incidents: 1,
   roundsUsed: 0,
   roundsAllowed: 2,
@@ -35,6 +39,7 @@ const issue = (over: Partial<QAIssue> = {}): QAIssue => ({
   detectedAt: ago(40),
   updatedAt: ago(10),
   stage: null,
+  repairNow: false,
   ...over,
 });
 const STATE = {
@@ -103,6 +108,64 @@ describe('cases in progress, as the server stages them', () => {
   });
 });
 
+describe('the case page', () => {
+  it('says what comes next and when, for a case nobody repairs yet', () => {
+    expect(
+      qaNextStep(
+        issue({
+          stage: { phase: 'failed', blocker: { kind: 'next_review', at: '2026-11-21T05:37:00' } },
+        }),
+      ),
+    ).toBe('QA starts a repair at 05:37.');
+    expect(qaNextStep(issue({ stage: { phase: 'failed', blocker: { kind: 'fork' } } }))).toBe(
+      'Nothing. The pull request comes from a fork QA can’t push to.',
+    );
+    expect(
+      qaNextStep(
+        issue({ stage: { phase: 'checking', blocker: null }, roundsUsed: 2, roundsAllowed: 5 }),
+      ),
+    ).toBe('The checks decide whether try 2 of 5 worked.');
+  });
+
+  it('has a next step for every reason the server sends', () => {
+    // A reason without its sentence would leave "Next:" empty on the case page.
+    for (const kind of qaRepairBlockerKinds)
+      expect(
+        qaNextStep(issue({ stage: { phase: 'failed', blocker: { kind, ahead: 1, at: ago(0) } } })),
+      ).toMatch(/\S/);
+  });
+
+  it('waits for the user on a stopped case and says nothing once it is fixed', () => {
+    expect(qaNextStep(issue({ state: 'needs_you' }))).toBe(
+      'Your answer. QA does nothing until then.',
+    );
+    expect(qaNextStep(issue({ state: 'resolved' }))).toBeNull();
+    // An older server sends no stage; the page then claims nothing.
+    expect(qaNextStep(issue())).toBeNull();
+  });
+
+  it('puts every case on the same phase bar as the list', () => {
+    const red = issue({ stage: { phase: 'failed', blocker: null }, roundsUsed: 1 });
+    expect(qaCasePhase(red)).toBe(qaInProgressView(red).phase);
+    expect(QA_CASE_PHASES[qaCasePhase(issue({ state: 'needs_you' }))]).toBe('Failed');
+    expect(QA_CASE_PHASES[qaCasePhase(issue({ state: 'resolved' }))]).toBe('Green');
+    expect(qaCasePhase(issue({ state: 'taken_over' }))).toBe(-1);
+  });
+
+  it('reads failed checks and the link from newer servers and tolerates older ones', () => {
+    const older: Partial<QAIssue> = issue();
+    delete older.checks;
+    delete older.url;
+    const parsed = projectQAStateSchema.parse({ ...STATE, issues: [older] });
+    expect(parsed.issues[0]).toMatchObject({ checks: [], url: null });
+    const bad = projectQAStateSchema.parse({
+      ...STATE,
+      issues: [{ ...issue(), checks: 'Lint', url: 'javascript:alert(1)' }],
+    });
+    expect(bad.issues[0]).toMatchObject({ checks: [], url: null });
+  });
+});
+
 describe('cases in progress from older servers', () => {
   it('names the phase from who works on the case and whether a try has ended', () => {
     expect(phase({})).toBe('Failed');
@@ -162,18 +225,29 @@ describe('case history', () => {
 
   it('keeps settled cases of the history window only, newest first, and counts the fixed', () => {
     const window = QA_HISTORY_DAYS * 24 * 60;
-    const { cases, summary } = qaHistory(
+    const { cases, quiet, summary } = qaHistory(
       [
-        issue({ id: 'older', state: 'resolved', updatedAt: ago(60) }),
+        issue({ id: 'older', state: 'resolved', roundsUsed: 1, updatedAt: ago(60) }),
         issue({ id: 'open' }),
-        issue({ id: 'expired', state: 'resolved', updatedAt: ago(window + 1) }),
+        issue({ id: 'expired', state: 'resolved', roundsUsed: 1, updatedAt: ago(window + 1) }),
         issue({ id: 'took', state: 'taken_over', updatedAt: ago(5) }),
-        issue({ id: 'newer', state: 'resolved', updatedAt: ago(20) }),
+        issue({ id: 'newer', state: 'resolved', originSessionId: 's', updatedAt: ago(20) }),
+        issue({ id: 'self', state: 'resolved', updatedAt: ago(30) }),
+        issue({ id: 'self2', state: 'resolved', updatedAt: ago(3) }),
       ],
       NOW,
     );
+    // QA, the owning session and the user each worked on a case; those keep a row.
     expect(cases.map((row) => row.id)).toEqual(['took', 'newer', 'older']);
-    expect(summary).toBe('3 cases · 2 fixed');
+    // Green again by itself: one row for all of them, not one row each.
+    expect(quiet.map((row) => row.id)).toEqual(['self2', 'self']);
+    expect(summary).toBe('5 cases · 2 repaired · 2 fixed on their own');
+  });
+
+  it('leaves out what is zero from the count line', () => {
+    const one = qaHistory([issue({ state: 'resolved', updatedAt: ago(5) })], NOW);
+    expect(one.summary).toBe('1 case · 1 fixed on its own');
+    expect(qaHistory([], NOW).summary).toBe('0 cases');
   });
 });
 

@@ -132,7 +132,6 @@ export function ProjectQAView({
           />
           <QATimeLostSection
             data={metrics.data}
-            watching={watching}
             onCreateTask={async (found) => {
               await client.saveTask(found.taskId, {
                 projectId,
@@ -183,12 +182,14 @@ export function ProjectQAIssueView({
         <ScrollView contentContainerStyle={styles.content}>
           <QAIssueDetail
             issue={issue}
-            projectName={detail ? projectTitle(detail.project) : 'Project'}
             canDecide={canCode}
             onDecide={async (decision) => {
               qa.setState(await client.projectQA.decide(projectId, issue.id, decision));
             }}
             onOpenSession={onOpenSession}
+            onRepairNow={async () => {
+              qa.setState(await client.projectQA.repairNow(projectId, issue.id));
+            }}
             archived={
               qa.state.repairSessions.find((row) => row.session_id === issue.sessionId)
                 ?.archived === true

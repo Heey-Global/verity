@@ -61,6 +61,9 @@ interface QAIssuesTable {
   extra_rounds: Generated<number>;
   deferred_revision: string | null;
   notified_at: Date | null;
+  /** The revision the user asked to repair now (migration 0253). */
+  repair_now_revision: string | null;
+  repair_now_at: Date | null;
   created_at: Generated<Date>;
   updated_at: Generated<Date>;
 }

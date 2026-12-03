@@ -1,3 +1,5 @@
+import { recoverOrphanTailPrompts } from './conductor-orphan-prompts.js';
+import { ConductorReplyDispatches } from './conductor-reply-dispatches.js';
 import { ConductorRecoveryOperations } from './conductor-recovery-operations.js';
 import { ConductorAutoResume } from './conductor-auto-resume.js';
 import { ConductorTurnOutput, isTurnTerminalEvent } from './conductor-turn-output.js';
@@ -59,6 +61,7 @@ import {
   originFields,
   storeAttachments,
   toRuntimeOpts,
+  type QueuedConductorTurn,
   toStorableOpts,
   type PromptOrigin,
 } from './conductor-queue-options.js';
@@ -466,24 +469,6 @@ export interface DispatchTurnOptions extends PromptOrigin {
   planningConsent?: PlanningConsent;
 }
 
-interface QueuedConductorTurn extends PromptOrigin {
-  /** Durable queue row id. Undefined for prompts already persisted in the event log. */
-  id?: string;
-  prompt: string;
-  opts: TurnOptions;
-  displayPrompt?: string;
-  /** Stored attachment refs used by queue-status consumers for lightweight previews. */
-  displayAttachments?: Attachment[];
-  /** True when recovery is replaying a tail prompt event and must not append it again. */
-  promptAlreadyPersisted?: boolean;
-  /** Auto-resume replays already spent on this turn. Travels WITH the turn: every
-   * failed attempt appends events, so anchoring the budget on an event seq would
-   * hand each replay a fresh one and loop forever. */
-  autoResumeCount?: number;
-  /** Original turn cancellation, retained until an auto-resume leaves the queue. */
-  autoResumeSignal?: AbortSignal;
-}
-
 export interface RestoredQueuedTurn {
   id: string;
   prompt: string;
@@ -495,18 +480,6 @@ export interface RestoredQueuedTurn {
 function turnHasContent(prompt: string, opts: TurnOptions): boolean {
   return prompt.trim().length > 0 || (opts.attachments?.length ?? 0) > 0;
 }
-
-function isSealedStoreRecoveryError(event: AgentEvent | undefined): boolean {
-  return (
-    event?.t === 'error' &&
-    /secret store is sealed|unlock it with the master password/i.test(event.message)
-  );
-}
-
-// Cap on remembered `clientReplyId`s per session (ADR 0008 idempotency). A single
-// operator sends few quick replies per session; this only bounds a long-lived
-// server's memory, evicting the oldest ids FIFO once exceeded.
-const MAX_SEEN_REPLIES_PER_SESSION = 64;
 
 export interface StartOptions extends PromptOrigin {
   /** Optional Verity-owned session id to persist the new run under. */
@@ -852,17 +825,7 @@ export class Conductor {
   private readonly deferredAfterCurrentTurn = new Map<string, Array<() => void>>();
   private readonly maxQueue: number;
   private readonly autoTitle: ConductorAutoTitle;
-  // Idempotency memo for `clientReplyId`-keyed dispatches (ADR 0008): session id →
-  // (clientReplyId → the in-flight-or-settled dispatch promise). A replay returns
-  // the SAME promise, so it never launches a second turn and mirrors the original
-  // `{ queued }`. A rejected dispatch is evicted (see {@link dispatchIdempotent}) so
-  // a genuine retry can run; successes stay so a late re-flush is a no-op. Bounded
-  // per session by {@link MAX_SEEN_REPLIES_PER_SESSION} — process-local, so a
-  // restart at worst re-runs a mid-flight reply (still ordered by the durable queue).
-  private readonly seenReplies = new Map<
-    string,
-    Map<string, Promise<{ queued: boolean; accepted?: boolean }>>
-  >();
+  private readonly replyDispatches = new ConductorReplyDispatches();
   // Whether new turns run with the permission control loop on (#27). Default off.
   private readonly permissionControl: boolean;
   // The default backend each turn runs through (ADR 0001 / #143). Default: the
@@ -3060,41 +3023,7 @@ export class Conductor {
     if (clientReplyId === undefined) {
       return run();
     }
-    return this.dispatchIdempotent(sessionId, clientReplyId, () => run());
-  }
-
-  /** Memoize a `clientReplyId`-keyed dispatch so a replayed quick reply returns the
-   * original result without launching a second turn (ADR 0008). See
-   * {@link seenReplies}. */
-  private dispatchIdempotent(
-    sessionId: string,
-    clientReplyId: string,
-    run: () => Promise<{ queued: boolean; accepted?: boolean }>,
-  ): Promise<{ queued: boolean; accepted?: boolean }> {
-    let replies = this.seenReplies.get(sessionId);
-    if (replies === undefined) {
-      replies = new Map();
-      this.seenReplies.set(sessionId, replies);
-    }
-    const existing = replies.get(clientReplyId);
-    if (existing !== undefined) return existing;
-
-    const pending = run();
-    replies.set(clientReplyId, pending);
-    // A rejected dispatch (queue full, transient error) never started a durable
-    // turn, so forget it and let a real retry through; a resolved one stays memoized
-    // so a background-suspended client's re-flush is a no-op returning the prior
-    // `{ queued }`.
-    void pending.catch(() => {
-      if (replies.get(clientReplyId) === pending) replies.delete(clientReplyId);
-    });
-    // Map iteration is insertion-ordered, so the first key is the oldest.
-    while (replies.size > MAX_SEEN_REPLIES_PER_SESSION) {
-      const oldest = replies.keys().next().value;
-      if (oldest === undefined) break;
-      replies.delete(oldest);
-    }
-    return pending;
+    return this.replyDispatches.dispatch(sessionId, clientReplyId, run);
   }
 
   private async dispatchTurnInner(
@@ -3646,7 +3575,11 @@ export class Conductor {
     // recovery below, so an abandoned/steered turn is settled, not re-inferred.
     const handled = new Set<string>();
     await this.recoverAbandonedTurns(handled);
-    await this.recoverOrphanTailPrompts(sessions, handled);
+    await recoverOrphanTailPrompts(sessions, handled, {
+      store: this.deps.store,
+      queues: this.queues,
+      reportError: (sessionId, error) => this.reportTurnError(sessionId, error),
+    });
     const rows = await this.deps.store.listQueuedTurns();
     for (const row of rows) {
       try {
@@ -4105,47 +4038,6 @@ export class Conductor {
             marker.markerId,
           );
         this.drainNext(marker.sessionId);
-      }
-    }
-  }
-
-  private async recoverOrphanTailPrompts(
-    sessions: Set<string>,
-    handled: Set<string>,
-  ): Promise<void> {
-    for (const session of await this.deps.store.listSessions()) {
-      // A session whose in-flight turn was just settled by marker-driven recovery
-      // must NOT also have its trailing prompt re-run — that IS the SR-1 double-run.
-      if (handled.has(session.sessionId)) continue;
-      try {
-        const events = await this.deps.store.getEvents(session.sessionId);
-        const prompts: Extract<AgentEvent, { t: 'prompt' }>[] = [];
-        let i = events.length - 1;
-        while (i >= 0 && isSealedStoreRecoveryError(events[i])) i -= 1;
-        for (; i >= 0; i--) {
-          const event = events[i];
-          if (event?.t !== 'prompt') break;
-          prompts.unshift(event);
-        }
-        if (prompts.length === 0) continue;
-        const queue = this.queues.get(session.sessionId) ?? [];
-        for (const prompt of prompts) {
-          queue.push({
-            prompt: prompt.text,
-            opts: await toRuntimeOpts(
-              this.deps.store,
-              prompt.attachments !== undefined ? { attachments: prompt.attachments } : {},
-            ),
-            displayPrompt: prompt.text,
-            promptAlreadyPersisted: true,
-            ...(prompt.initiatedBy && { initiatedBy: prompt.initiatedBy }),
-            ...(prompt.origin && { origin: prompt.origin }),
-          });
-        }
-        this.queues.set(session.sessionId, queue);
-        sessions.add(session.sessionId);
-      } catch (error) {
-        this.reportTurnError(session.sessionId, error);
       }
     }
   }

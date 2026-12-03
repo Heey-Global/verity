@@ -121,3 +121,46 @@ it('does not nest a second scroll box inside the pinned body', () => {
 
   expect(view.UNSAFE_getAllByType(ScrollView)).toHaveLength(1);
 });
+
+// A line limit ends a long alias or host in "…", so the operator would approve a
+// binding they cannot read in full; nothing else on screen would show it is cut.
+it('never shortens the secret, its source or the destination', () => {
+  const alias = 'STAGING_GOOGLE_AUTH_ID_FOR_THE_MOBILE_RELEASE_PIPELINE';
+  const host = 'very-long-subdomain.api.appstoreconnect.apple.example.com';
+  render(
+    <SecretApprovalCard
+      request={{
+        ...request,
+        input: { ...request.input, secretAlias: alias, url: `https://${host}/v1/apps` },
+        secretSource: { project: 'example-project', config: 'stg_mobile_release' },
+      }}
+      decision="once"
+    />,
+  );
+
+  for (const text of [alias, 'Doppler · example-project / stg_mobile_release', host]) {
+    expect(screen.getByText(text).props.numberOfLines).toBeUndefined();
+  }
+});
+
+// Without a line limit, a newline in an agent-supplied alias would start a line of its
+// own that reads like another source or destination of the approval.
+it('spells out line breaks inside a command binding instead of drawing extra lines', () => {
+  render(
+    <SecretApprovalCard
+      request={{
+        tool: 'verity_secret_run',
+        input: {
+          command: ['/usr/local/bin/release-tool-with-a-long-name', 'publish'],
+          secrets: [{ secretAlias: 'TOKEN\nDoppler · other / prd', env: 'TOKEN' }],
+        },
+        secretSource: request.secretSource,
+      }}
+      decision="once"
+    />,
+  );
+
+  const alias = screen.getByText('TOKEN<U+000A>Doppler · other / prd');
+  expect(alias.props.numberOfLines).toBeUndefined();
+  expect(screen.getByText('release-tool-with-a-long-name').props.numberOfLines).toBeUndefined();
+});

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   OPEN_TASK_STATUSES,
   QA_PARALLEL_REPAIRS,
+  QA_REPAIR_NOW_MS,
   qaEvidenceTitle,
   type EventStore,
   type ProjectPermission,
@@ -36,6 +37,10 @@ interface PublicQAIssue {
   revision: string | null;
   /** Failing checks or the workflow, as observed; untrusted forge text. */
   failing: string | null;
+  /** The failed checks by name, when the forge named them; untrusted forge text. */
+  checks: string[];
+  /** The pull request or workflow run on the forge. */
+  url: string | null;
   incidents: number;
   roundsUsed: number;
   roundsAllowed: number;
@@ -47,6 +52,11 @@ interface PublicQAIssue {
   updatedAt: string;
   /** Where an open case stands and why nobody repairs it; null once settled. */
   stage: QACaseStage | null;
+  /**
+   * "Repair now" would start a try: the case failed and only QA's watching, its
+   * used-up tries or its next look hold it back, and a repair slot is free.
+   */
+  repairNow: boolean;
 }
 
 /** Whether QA's sponsor may still run agents in the project. */
@@ -77,26 +87,47 @@ function author(incident: RepairIncident | undefined): string | null {
   }
 }
 
-function failing(incident: RepairIncident | undefined): string | null {
-  if (!incident) return null;
+/** What failed and where to see it, from the newest observation; untrusted forge text. */
+function evidenceFacts(incident: RepairIncident | undefined): {
+  failing: string | null;
+  checks: string[];
+  url: string | null;
+} {
+  const none = { failing: null, checks: [], url: null };
+  if (!incident) return none;
   try {
     const evidence = JSON.parse(incident.evidence) as {
-      status?: { checks?: { failed?: number; total?: number }; failingChecks?: string[] };
+      status?: {
+        checks?: { failed?: number; total?: number };
+        failedChecks?: unknown;
+        url?: unknown;
+      };
       workflow?: string;
       name?: string;
+      url?: unknown;
     };
-    if (evidence.status?.failingChecks?.length)
-      return evidence.status.failingChecks.slice(0, 3).join(', ').slice(0, 200);
-    if (evidence.status?.checks?.failed)
-      return `${String(evidence.status.checks.failed)} of ${String(evidence.status.checks.total ?? '?')} checks failed`;
-    return (evidence.name ?? evidence.workflow ?? null)?.slice(0, 200) ?? null;
+    const checks = Array.isArray(evidence.status?.failedChecks)
+      ? evidence.status.failedChecks
+          .filter((name): name is string => typeof name === 'string')
+          .slice(0, 20)
+          .map((name) => name.slice(0, 100))
+      : [];
+    const link = evidence.status ? evidence.status.url : evidence.url;
+    const url = typeof link === 'string' && /^https:\/\//.test(link) ? link.slice(0, 500) : null;
+    const failed = evidence.status?.checks?.failed;
+    const failing = checks.length
+      ? checks.slice(0, 3).join(', ').slice(0, 200)
+      : failed
+        ? `${String(failed)} of ${String(evidence.status?.checks?.total ?? '?')} checks failed`
+        : ((evidence.name ?? evidence.workflow ?? null)?.slice(0, 200) ?? null);
+    return { failing, checks, url };
   } catch {
-    return null;
+    return none;
   }
 }
 
 /** The QA role of one coding project as the app shows it. */
-async function projectQAState(
+export async function projectQAState(
   store: EventStore,
   projectId: string,
   sponsorAllowed?: QASponsorCheck,
@@ -123,6 +154,7 @@ async function projectQAState(
             })
         : Promise.resolve(true));
   const issues: PublicQAIssue[] = [];
+  const repairNowCandidates = new Set<string>();
   for (const issue of await store.repairs.projectQA.issues(projectId)) {
     const own = incidents.filter((i) => i.issue_id === issue.id);
     const latest = own[0];
@@ -131,6 +163,7 @@ async function projectQAState(
     const session = sessionId ? await store.getSession(sessionId) : undefined;
     const used = latest ? await store.repairs.budgetUsed(projectId, latest.resource) : 0;
     const allowed = latest ? await store.repairs.projectQA.roundsAllowed(latest.id) : 0;
+    const facts = evidenceFacts(latest);
     issues.push({
       id: issue.id,
       key: issue.key,
@@ -140,7 +173,9 @@ async function projectQAState(
       reason: issue.reason,
       detail: issue.detail,
       revision: latest?.revision ?? null,
-      failing: failing(latest),
+      failing: facts.failing,
+      checks: facts.checks,
+      url: facts.url,
       incidents: own.length,
       roundsUsed: used,
       roundsAllowed: allowed,
@@ -151,28 +186,44 @@ async function projectQAState(
       detectedAt: new Date(issue.created_at).toISOString(),
       updatedAt: new Date(issue.updated_at).toISOString(),
       stage: null,
+      repairNow: false,
     });
-    if (issue.state !== 'open') continue;
+    const stoppedOutOfTries = issue.state === 'needs_you' && issue.reason === 'rounds-exhausted';
+    if (issue.state !== 'open' && !stoppedOutOfTries) continue;
     // incidents() returns newest first; the case-stage route test runs on that order.
     const phase = casePhase(own);
+    // A "Repair now" not yet used lets this revision through while QA only watches.
+    const granted =
+      !!latest &&
+      issue.repair_now_revision === latest.revision &&
+      !!issue.repair_now_at &&
+      Date.now() - new Date(issue.repair_now_at).getTime() < QA_REPAIR_NOW_MS;
+    const reasons = {
+      qa_off: !qa.enabled,
+      watching: mandate?.mode !== 'automatic' && !(mandate?.mode === 'monitor' && granted),
+      paused: !qaRepairsRunIn(project),
+      brake: braked,
+      // The same repair_session_origins row the supervisor's sessionOrigin() reads.
+      own_session: !!latest?.originating_session_id,
+      unauthorized: async () => !(await sponsorMayRun()),
+      exhausted: !!latest && used >= allowed,
+      fork: evidenceFork(latest?.evidence),
+    };
+    // What would still stand in the way once the user asked: "Repair now" gets
+    // past watching and used-up tries, nothing else.
+    if (
+      phase === 'failed' &&
+      !granted &&
+      (mandate?.mode === 'automatic' || mandate?.mode === 'monitor') &&
+      !(await repairBlocker({ ...reasons, watching: false, exhausted: false }))
+    )
+      repairNowCandidates.add(issue.id);
+    if (issue.state !== 'open') continue;
     // The supervisor's own reasons, in its order (qa-repair-blocker.ts); a case
     // someone works on or whose checks run has none.
     issues.at(-1)!.stage = {
       phase,
-      blocker:
-        phase === 'failed'
-          ? await repairBlocker({
-              qa_off: !qa.enabled,
-              watching: mandate?.mode !== 'automatic',
-              paused: !qaRepairsRunIn(project),
-              brake: braked,
-              // The same repair_session_origins row the supervisor's sessionOrigin() reads.
-              own_session: !!latest?.originating_session_id,
-              unauthorized: async () => !(await sponsorMayRun()),
-              exhausted: !!latest && used >= allowed,
-              fork: evidenceFork(latest?.evidence),
-            })
-          : null,
+      blocker: phase === 'failed' ? await repairBlocker(reasons) : null,
     };
   }
   const checkedAt = mandate?.checked_at ? new Date(mandate.checked_at).toISOString() : null;
@@ -196,6 +247,13 @@ async function projectQAState(
       now: Date.now(),
     });
   });
+  // "Repair now" cannot make a slot free, and an unknown sponsor check promises nothing.
+  if (!sponsorUnknown && running < QA_PARALLEL_REPAIRS)
+    for (const issue of issues)
+      issue.repairNow =
+        repairNowCandidates.has(issue.id) &&
+        (issue.state === 'needs_you' ||
+          ['watching', 'exhausted', 'next_review'].includes(issue.stage?.blocker?.kind ?? ''));
   const fresh = !!checkedAt && Date.now() - Date.parse(checkedAt) < FRESH_MS;
   const unreadable =
     !mandate || ['unavailable', 'access-revoked', 'pending'].includes(mandate.health);

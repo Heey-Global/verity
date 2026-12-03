@@ -98,6 +98,15 @@ const qaIssueSchema = z.object({
   detail: z.string().nullable(),
   revision: z.string().nullable(),
   failing: z.string().nullable(),
+  /** The failed checks by name; absent from older servers. Untrusted forge text. */
+  checks: z.array(z.string()).catch([]).default([]),
+  /** The pull request or workflow run on the forge; absent from older servers. */
+  url: z
+    .string()
+    .regex(/^https:\/\/[^\s]+$/)
+    .nullable()
+    .catch(null)
+    .default(null),
   incidents: z.number(),
   roundsUsed: z.number(),
   roundsAllowed: z.number(),
@@ -111,6 +120,8 @@ const qaIssueSchema = z.object({
     .nullish()
     .catch(null)
     .transform((value) => value ?? null),
+  /** "Repair now" would start a try now; absent from older servers, which offer none. */
+  repairNow: z.boolean().catch(false).default(false),
 });
 export type QAIssue = z.infer<typeof qaIssueSchema>;
 
@@ -262,6 +273,17 @@ export function projectQAClient(request: Request) {
       const res = await request(
         `${project(projectId)}/qa/issues/${encodeURIComponent(issueId)}/decision`,
         { ...json({ decision }), method: 'POST' },
+      );
+      return z.object({ state: projectQAStateSchema }).parse(await res.json()).state;
+    },
+    /**
+     * "Repair now": one try of the case's current revision, started at once.
+     * QA's mode and automatic repairs stay as they are.
+     */
+    repairNow: async (projectId: string, issueId: string): Promise<ProjectQAState> => {
+      const res = await request(
+        `${project(projectId)}/qa/issues/${encodeURIComponent(issueId)}/repair-now`,
+        { method: 'POST' },
       );
       return z.object({ state: projectQAStateSchema }).parse(await res.json()).state;
     },

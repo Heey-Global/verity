@@ -33,7 +33,11 @@ const result = {
   retainedWorktree: '/a/old',
   retainedBranch: 'old',
 };
-function setup(moveSession: jest.Mock, sessionId = 's') {
+function setup(
+  moveSession: jest.Mock,
+  sessionId = 's',
+  rights: { canRename?: boolean | null; canDelete?: boolean; canMove?: boolean } = {},
+) {
   const props = {
     sessionId,
     sessionName: 'Product images',
@@ -52,6 +56,7 @@ function setup(moveSession: jest.Mock, sessionId = 's') {
     onClose: jest.fn(),
     onChanged: jest.fn(),
     onDelete: jest.fn(),
+    ...rights,
   };
   const view = render(<SessionSettingsDialog {...props} />);
   return { ...view, props };
@@ -294,4 +299,29 @@ it('enables Save only while the trimmed name or project has changed', () => {
   expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   selectTarget();
   expect(screen.getByRole('button', { name: 'Save and move' })).toBeEnabled();
+});
+
+// The routes refuse renaming without Execute and deleting without Manage; a
+// control that stays offered fails only after the member pressed it.
+it('lets a reader see the session’s name but neither rename nor delete it', () => {
+  setup(jest.fn(), 's', { canRename: false, canDelete: false, canMove: false });
+  expect(screen.getByLabelText('Session name')).toHaveProp('editable', false);
+  expect(screen.getByText('You have read access to this project.')).toBeOnTheScreen();
+  expect(screen.queryByRole('button', { name: 'Delete session' })).toBeNull();
+});
+
+// Before the rights are read an administrator would be told they may only read.
+it('waits for the rights before naming read access', () => {
+  setup(jest.fn(), 's', { canRename: null });
+  expect(screen.getByLabelText('Session name')).toHaveProp('editable', false);
+  expect(screen.queryByText('You have read access to this project.')).toBeNull();
+});
+
+it('lets a member who runs sessions rename one but not delete it', () => {
+  setup(jest.fn(), 's', { canDelete: false });
+  expect(screen.getByLabelText('Session name')).toHaveProp('editable', true);
+  fireEvent.changeText(screen.getByLabelText('Session name'), 'New name');
+  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  expect(screen.queryByRole('button', { name: 'Delete session' })).toBeNull();
+  expect(screen.queryByText('You have read access to this project.')).toBeNull();
 });

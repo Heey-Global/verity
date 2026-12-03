@@ -371,6 +371,8 @@ export interface PullRequestStatus {
     failed: number;
     pending: number;
   };
+  /** Names of the failed checks, at most 20, when the forge reported them. Forge text. */
+  failedChecks?: string[];
   /** Tri-state: `true` = GitHub confirmed the PR merges cleanly, `false` = a genuine
    * conflict / blocked merge, `null` = unknown — not applicable (not open, checks not
    * green) OR GitHub is still computing mergeability (the seconds-long window right

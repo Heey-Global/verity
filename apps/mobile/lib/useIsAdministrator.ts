@@ -29,8 +29,9 @@ export function useIsAdministrator(enabled = true): boolean | undefined {
     if (!enabled) return;
     const client = createVerityClient();
     if (client === null) return;
-    client.people
-      .myProfile()
+    // Asked inside the promise, so a client that throws at once falls back too.
+    Promise.resolve()
+      .then(() => client.people.myProfile())
       .then((profile) => {
         known = { server, administrator: profile.role === 'administrator' };
         if (active) setAdministrator(known.administrator);

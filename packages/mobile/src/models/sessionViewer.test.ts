@@ -1,0 +1,146 @@
+import { expect, it, vi } from 'vitest';
+import { VerityApiError, type VerityClient } from '../api.js';
+import { FakeTransport } from '../live/testing.js';
+import { SessionModel } from './session.js';
+import { DETAIL_RETRY_MS } from './sessionDetailNormalize.js';
+
+const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+// The session screen locks Send, Allow and file changes from this field; were the
+// model to drop it, a reader would be offered every action again, with nothing
+// failing until the server refuses the press.
+it('hands the viewer’s rights from session detail to the screen', async () => {
+  const viewer = {
+    canExecute: false,
+    canCode: false,
+    canManage: false,
+    isAdministrator: false,
+    canDelete: false,
+  };
+  const api = {
+    getSession: vi.fn().mockResolvedValue({ resumable: true, status: 'idle', viewer }),
+    getActivity: vi.fn().mockResolvedValue({ busy: false, queued: [] }),
+    getBoundedHistory: vi.fn().mockResolvedValue({
+      contract: 'bounded-history-v1',
+      kind: 'page',
+      snapshotSeq: 0,
+      beforeSeq: 0,
+      events: [],
+      hasMore: false,
+    }),
+  };
+  const model = new SessionModel({
+    client: api as unknown as VerityClient,
+    sessionId: 's1',
+    transport: new FakeTransport(),
+  });
+  try {
+    model.start();
+    await flush();
+    expect(model.state.viewer).toEqual(viewer);
+  } finally {
+    model.stop();
+  }
+});
+
+// The screen offers nothing until it has read the person's rights, so one
+// failed detail read must not leave an administrator locked out until the
+// connection drops and recovers.
+it('reads the session detail again after it failed, until it answers', async () => {
+  vi.useFakeTimers();
+  const viewer = {
+    canExecute: true,
+    canCode: true,
+    canManage: true,
+    isAdministrator: true,
+    canDelete: true,
+  };
+  const getSession = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('503'))
+    .mockRejectedValueOnce(new Error('503'))
+    .mockResolvedValue({ resumable: true, status: 'idle', viewer });
+  const model = new SessionModel({
+    client: {
+      getSession,
+      getActivity: vi.fn().mockResolvedValue({ busy: false, queued: [] }),
+      getBoundedHistory: vi.fn().mockReturnValue(new Promise(() => undefined)),
+    } as unknown as VerityClient,
+    sessionId: 's1',
+    transport: new FakeTransport(),
+    activityPollMs: 0,
+  });
+  try {
+    model.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getSession).toHaveBeenCalledTimes(1);
+    expect(model.state.detailLoaded).toBe(false);
+    await vi.advanceTimersByTimeAsync(DETAIL_RETRY_MS);
+    expect(getSession).toHaveBeenCalledTimes(2);
+    // The wait doubles, so a server that is down is not asked every two seconds.
+    await vi.advanceTimersByTimeAsync(DETAIL_RETRY_MS);
+    expect(getSession).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(DETAIL_RETRY_MS);
+    expect(getSession).toHaveBeenCalledTimes(3);
+    expect(model.state.detailLoaded).toBe(true);
+    expect(model.state.viewer).toEqual(viewer);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(getSession).toHaveBeenCalledTimes(3);
+  } finally {
+    model.stop();
+    vi.useRealTimers();
+  }
+});
+
+it('stops reading the detail again once the screen has left', async () => {
+  vi.useFakeTimers();
+  const getSession = vi.fn().mockRejectedValue(new Error('503'));
+  const model = new SessionModel({
+    client: {
+      getSession,
+      getActivity: vi.fn().mockResolvedValue({ busy: false, queued: [] }),
+      getBoundedHistory: vi.fn().mockReturnValue(new Promise(() => undefined)),
+    } as unknown as VerityClient,
+    sessionId: 's1',
+    transport: new FakeTransport(),
+    activityPollMs: 0,
+  });
+  try {
+    model.start();
+    await vi.advanceTimersByTimeAsync(0);
+    model.stop();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(getSession).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+// A deleted or forbidden session answers the same every time, so asking again
+// only adds load.
+it('settles on what the server did before once it refused the detail', async () => {
+  vi.useFakeTimers();
+  const getSession = vi.fn().mockRejectedValue(new VerityApiError(403, 'forbidden'));
+  const model = new SessionModel({
+    client: {
+      getSession,
+      getActivity: vi.fn().mockResolvedValue({ busy: false, queued: [] }),
+      getBoundedHistory: vi.fn().mockReturnValue(new Promise(() => undefined)),
+    } as unknown as VerityClient,
+    sessionId: 's1',
+    transport: new FakeTransport(),
+    activityPollMs: 0,
+  });
+  try {
+    model.start();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(getSession).toHaveBeenCalledTimes(1);
+    // Otherwise the screen would wait for rights that never come and lock
+    // everything, the send whose 410 marks a vanished session included.
+    expect(model.state.detailLoaded).toBe(true);
+    expect(model.state.viewer).toBeUndefined();
+  } finally {
+    model.stop();
+    vi.useRealTimers();
+  }
+});

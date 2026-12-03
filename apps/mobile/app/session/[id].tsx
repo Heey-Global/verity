@@ -52,6 +52,7 @@ import { meetingSavedCard, latestMeetingCards } from '../../lib/meetingSavedCard
 import { SavedMeetingCard } from '../../components/meeting/SavedMeetingCard';
 import { SessionSettingsDialog } from '../../components/SessionSettingsDialog';
 import { PullRequestBarGroup } from '../../components/session/PullRequestBarGroup';
+import { QueuedMessages } from '../../components/session/QueuedMessages';
 import { useFeatureHint } from '../../components/FeatureHint';
 import { appendHelpQuestion } from '../../lib/featureHints';
 import {
@@ -229,6 +230,7 @@ import { deleteSessionRequest } from '../../lib/deleteSessionRequest';
 import { ResizableSheetPanel } from '../../components/files/ResizableSheet';
 import { KNOWLEDGE_ICON } from '../../components/files/knowledgeIcon';
 import { SessionFilesSheet } from '../../components/files/session/SessionFilesSheet';
+import { SessionConnectionBars } from '../../components/session/SessionConnectionBars';
 import { usePermissionHaptic } from '../../components/usePermissionHaptic';
 import * as Clipboard from 'expo-clipboard';
 import { File as FsFile } from 'expo-file-system';
@@ -304,6 +306,7 @@ import {
 } from '../../lib/sessionGoogleAccess';
 import { fileNameFromPath } from '../../lib/fileSelection';
 import { useIsAdministrator } from '../../lib/useIsAdministrator';
+import { sessionAccess } from '../../lib/sessionAccess';
 import {
   claimPendingMeetingUpload,
   meetingAudioRequestText,
@@ -515,7 +518,7 @@ interface SessionActions {
   sendTurn: (prompt: string) => void;
   /** A turn is in flight — chips deactivate so a stale choice can't be re-sent. */
   sending: boolean;
-  /** Session can't be resumed (worktree gone) — chips are inert. */
+  /** No turn can start here — worktree gone or no Execute — so chips are inert. */
   dead: boolean;
   /** Focus the input bar (the "Custom answer" chip → free-text reply). */
   focusInput: () => void;
@@ -618,6 +621,7 @@ export const SessionChat = memo(function SessionChat({
     people,
     viewerUserId,
     sendRefusal,
+    viewer,
     detailLoaded,
     switchingModel,
     modelSwitchPending,
@@ -644,7 +648,7 @@ export const SessionChat = memo(function SessionChat({
     completeMockups,
     decidingPermission,
     permissionError,
-    sendTurn,
+    sendTurn: sendSessionTurn,
     cancel,
     cancelWaiting,
     dismissPending,
@@ -658,6 +662,14 @@ export const SessionChat = memo(function SessionChat({
     loadOlder,
     loadOlderUntil,
   } = useSession(client, sessionId, baseUrl);
+  // What this person may do here; the server checks every action again.
+  const access = sessionAccess(viewer, administrator, detailLoaded === true);
+  const readOnly = !access.run;
+  // Every way to start a turn (chips, Try again, a restored draft, voice) ends here.
+  const sendTurn = useCallback<typeof sendSessionTurn>(
+    (...turn) => (readOnly ? Promise.resolve(false) : sendSessionTurn(...turn)),
+    [readOnly, sendSessionTurn],
+  );
   // A server update or outage is the header's connection bar's to show; the
   // stream reconnects by itself, history and metadata reload once it is back.
   const hidesHistoryError = useHidesConnectionError(historyError);
@@ -2560,7 +2572,7 @@ export const SessionChat = memo(function SessionChat({
   }, [client, embedded, loaded, retrySecret, session.messages, sessionId]);
 
   useEffect(() => {
-    if (!retrySecret || !loaded || sending || busy || dead) return;
+    if (!retrySecret || !loaded || sending || busy || dead || readOnly) return;
     const failedCall = trustedCliUnlockCandidate(session.messages);
     if (failedCall?.id !== retrySecret) {
       router.setParams({ retrySecret: undefined });
@@ -2609,6 +2621,7 @@ export const SessionChat = memo(function SessionChat({
     embedded,
     loaded,
     retrySecret,
+    readOnly,
     sendTurn,
     sending,
     session.messages,
@@ -2621,7 +2634,8 @@ export const SessionChat = memo(function SessionChat({
     attachments.length <= MAX_ATTACHMENTS_PER_TURN &&
     !sending &&
     !attachingRecent &&
-    !dead;
+    !dead &&
+    !readOnly;
   // Show a one-time rate-limit banner only when the 5h window is exhausted
   // (status !== 'allowed'); the common 'allowed' case shows nothing.
   const rateNotice = rateLimitNotice(session.rateLimit);
@@ -3144,15 +3158,6 @@ export const SessionChat = memo(function SessionChat({
     },
     [client, projectId, sessionId, invalidateGoogleStatus],
   );
-  const disableGmail = useCallback(() => disableGoogleService('gmail'), [disableGoogleService]);
-  const disableCalendar = useCallback(
-    () => disableGoogleService('calendar'),
-    [disableGoogleService],
-  );
-  const disableContacts = useCallback(
-    () => disableGoogleService('contacts'),
-    [disableGoogleService],
-  );
   const clearWorkspaceFile = useCallback(() => {
     if (workspaceFile === null) return;
     Alert.alert(
@@ -3377,7 +3382,7 @@ export const SessionChat = memo(function SessionChat({
     () => ({
       sendTurn: sendQuickReply,
       sending,
-      dead,
+      dead: dead || readOnly,
       focusInput,
       recoverPending: onDismissPendingEcho,
       lastUserPrompt,
@@ -3398,6 +3403,7 @@ export const SessionChat = memo(function SessionChat({
       sendQuickReply,
       sending,
       dead,
+      readOnly,
       focusInput,
       onDismissPendingEcho,
       lastUserPrompt,
@@ -3680,7 +3686,7 @@ export const SessionChat = memo(function SessionChat({
         {/* Actions sit on the title row as large round buttons, so the header needs a
             single row and the targets are big enough to hit and recognise. */}
         <View style={styles.headerActions}>
-          {projectId ? (
+          {projectId && !readOnly ? (
             <HeaderActionButton
               icon="monitor"
               label="Preview"
@@ -3851,6 +3857,7 @@ export const SessionChat = memo(function SessionChat({
           (item) => item.id === waiting.toolUseId && item.approved,
         )}
         onDecide={decidePermission}
+        canAnswer={access.known ? !readOnly : null}
         onDismiss={hidden ? undefined : () => requests.dismiss([waiting.toolUseId])}
       />
     ) : null;
@@ -3864,126 +3871,30 @@ export const SessionChat = memo(function SessionChat({
       style={[styles.flex, keyboardAvoidance.frameStyle]}
     >
       {embedded ? headerBar : <Stack.Screen options={{ header: () => headerBar }} />}
-      {workspaceFile !== null ? (
-        <View style={styles.workspaceFileBar}>
-          <Pressable
-            style={styles.slideDeckLink}
-            onPress={() => void Linking.openURL(workspaceFile.webViewLink).catch(() => undefined)}
-            accessibilityRole="link"
-            accessibilityLabel={`${workspaceFile.name}. Open in Google ${
-              workspaceFile.kind === 'slides'
-                ? 'Slides'
-                : workspaceFile.kind === 'sheets'
-                  ? 'Sheets'
-                  : 'Docs'
-            }.`}
-          >
-            <Icon
-              name={
-                workspaceFile.kind === 'slides'
-                  ? 'monitor'
-                  : workspaceFile.kind === 'sheets'
-                    ? 'grid'
-                    : 'file-text'
-              }
-              size={16}
-              color={theme.colors.action}
-            />
-            <Text style={styles.slideDeckName} numberOfLines={1}>
-              {workspaceFile.name}
-              {workspaceFile.accountEmail ? ` · ${workspaceFile.accountEmail}` : ''} ↗
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={clearWorkspaceFile}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={`Stop editing ${workspaceFile.name}`}
-          >
-            <Icon name="x" size={16} color={theme.colors.textMuted} />
-          </Pressable>
-        </View>
-      ) : null}
-      {googleAccountSheet}
-      {automation ? (
-        <AutomationBar
-          automation={automation}
-          onOpen={openAutomation}
-          onDelete={deleteAutomation}
-        />
-      ) : null}
-      {gmailConnection?.enabled ? (
-        <View style={styles.workspaceFileBar}>
-          <Pressable
-            style={styles.slideDeckLink}
-            onPress={() => onConnectGoogleService('gmail')}
-            accessibilityRole="button"
-            accessibilityLabel="Change Gmail account"
-          >
-            <Icon name="mail" size={16} color={theme.colors.action} />
-            <Text style={styles.slideDeckName} numberOfLines={1}>
-              Gmail{gmailConnection.source === 'project' ? ' · Project access' : ''}
-              {gmailConnection.accountEmail ? ` · ${gmailConnection.accountEmail}` : ''}
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={disableGmail}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={'Disable Gmail for this chat'}
-          >
-            <Icon name="x" size={16} color={theme.colors.textMuted} />
-          </Pressable>
-        </View>
-      ) : null}
-      {calendarConnection?.enabled ? (
-        <View style={styles.workspaceFileBar}>
-          <Pressable
-            style={styles.slideDeckLink}
-            onPress={() => onConnectGoogleService('calendar')}
-            accessibilityRole="button"
-            accessibilityLabel="Change Google Calendar account"
-          >
-            <Icon name="calendar" size={16} color={theme.colors.action} />
-            <Text style={styles.slideDeckName} numberOfLines={1}>
-              Google Calendar{calendarConnection.source === 'project' ? ' · Project access' : ''}
-              {calendarConnection.accountEmail ? ` · ${calendarConnection.accountEmail}` : ''}
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={disableCalendar}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={'Disable Google Calendar for this chat'}
-          >
-            <Icon name="x" size={16} color={theme.colors.textMuted} />
-          </Pressable>
-        </View>
-      ) : null}
-      {contactsConnection?.enabled ? (
-        <View style={styles.workspaceFileBar}>
-          <Pressable
-            style={styles.slideDeckLink}
-            onPress={() => onConnectGoogleService('contacts')}
-            accessibilityRole="button"
-            accessibilityLabel="Change Google Contacts account"
-          >
-            <Icon name="users" size={16} color={theme.colors.action} />
-            <Text style={styles.slideDeckName} numberOfLines={1}>
-              Google Contacts{contactsConnection.source === 'project' ? ' · Project access' : ''}
-              {contactsConnection.accountEmail ? ` · ${contactsConnection.accountEmail}` : ''}
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={disableContacts}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={'Disable Google Contacts for this chat'}
-          >
-            <Icon name="x" size={16} color={theme.colors.textMuted} />
-          </Pressable>
-        </View>
-      ) : null}
+      <SessionConnectionBars
+        administrator={access.administrator}
+        workspaceFile={workspaceFile}
+        onStopEditing={clearWorkspaceFile}
+        between={
+          <>
+            {googleAccountSheet}
+            {automation ? (
+              <AutomationBar
+                automation={automation}
+                onOpen={openAutomation}
+                onDelete={readOnly ? undefined : deleteAutomation}
+              />
+            ) : null}
+          </>
+        }
+        connections={{
+          gmail: gmailConnection,
+          calendar: calendarConnection,
+          contacts: contactsConnection,
+        }}
+        onChangeAccount={onConnectGoogleService}
+        onDisable={disableGoogleService}
+      />
       {runningServerHints(session.devServers ?? [], managedByInstance).map((server) => {
         const entry = server.managedInstanceId
           ? managedByInstance.get(server.managedInstanceId)
@@ -4065,6 +3976,7 @@ export const SessionChat = memo(function SessionChat({
           client={client}
           sessionId={sessionId}
           branches={branches}
+          canSwitch={access.code}
           onClose={() => setSwitcherOpen(false)}
         />
       ) : null}
@@ -4124,13 +4036,18 @@ export const SessionChat = memo(function SessionChat({
             'No project'
           }
           canMove={
+            access.administrator &&
             !busy &&
             settingsProjects.some((project) => project.id === projectId && project.kind === 'local')
           }
+          canRename={access.known ? access.run : null}
+          canDelete={access.remove}
           moveDisabledReason={
-            busy
-              ? 'Finish the current turn before changing projects.'
-              : 'Moving is available for normal sessions in local projects.'
+            access.known && !access.administrator
+              ? 'Administrators move sessions between projects.'
+              : busy
+                ? 'Finish the current turn before changing projects.'
+                : 'Moving is available for normal sessions in local projects.'
           }
           projects={settingsProjects
             .filter((project) => project.kind === 'local')
@@ -4171,6 +4088,9 @@ export const SessionChat = memo(function SessionChat({
           sessionId={sessionId}
           projectId={projectId ?? null}
           baseUrl={baseUrl}
+          canWrite={access.run}
+          canRestore={access.code}
+          drive={access.administrator}
           initialFilePath={filesInitialPath}
           initialRoot={filesInitialRoot}
           onClose={() => setFilesOpen(false)}
@@ -4241,6 +4161,7 @@ export const SessionChat = memo(function SessionChat({
           updating={automationUpdating}
           onToggle={toggleAutomation}
           onDelete={deleteAutomation}
+          readOnly={readOnly}
           onClose={() => setAutomationSheetOpen(false)}
         />
       ) : null}
@@ -4343,7 +4264,7 @@ export const SessionChat = memo(function SessionChat({
               badge="New"
               text="Say what should happen and when, for example every Monday at 9:00. You confirm it before it starts."
             />
-            {client && projectId ? (
+            {client && projectId && access.code && !readOnly ? (
               <VulnerabilityStarterCard
                 client={client}
                 projectId={projectId}
@@ -4495,19 +4416,23 @@ export const SessionChat = memo(function SessionChat({
             }}
             deciding={decidingLinkedMessage === item.id}
             dead={false}
+            canAnswer={access.known ? !readOnly : null}
             approvedForDelivery={item.approved}
             onDecide={decideLinkedMessage}
           />
         ))}
       <Requests.PinnedProjectRequests requests={requests} />
       {waitingMessages.length > 0 ? (
-        <QueuedMessages items={waitingMessages} onRetract={onRetractWaiting} />
+        <QueuedMessages
+          items={waitingMessages}
+          onRetract={readOnly ? undefined : onRetractWaiting}
+        />
       ) : null}
       <PullRequestBarGroup
         key={sessionId}
         confirmHint={() => featureHint.confirm('review-and-pull-requests')}
         pullRequests={visiblePullRequests}
-        onMerge={onMergePullRequest}
+        onMerge={access.code ? onMergePullRequest : undefined}
         onRefresh={branchesRefresh}
         onDismiss={dismissPullRequest}
         codeHost={branches.codeHost}
@@ -4518,7 +4443,8 @@ export const SessionChat = memo(function SessionChat({
       branches.localMergeBase !== undefined &&
       branches.current !== undefined &&
       branches.current !== branches.localMergeBase &&
-      !branches.workspaceMissing ? (
+      !branches.workspaceMissing &&
+      access.code ? (
         <LocalMergeBar
           confirmHint={() => featureHint.confirm('review-and-pull-requests')}
           branch={branches.current}
@@ -4527,14 +4453,16 @@ export const SessionChat = memo(function SessionChat({
           onSave={onSaveToProject}
         />
       ) : null}
-      <ChangeSubmissionBar
-        client={client}
-        sessionId={sessionId}
-        projectKind={settingsProjects.find((project) => project.id === projectId)?.kind}
-        pullRequestShown={visiblePullRequests.some((pr) => pr.repository?.isDefault !== false)}
-        busy={working}
-        onOpenPullRequest={(prompt) => sendTurn(prompt)}
-      />
+      {readOnly ? null : (
+        <ChangeSubmissionBar
+          client={client}
+          sessionId={sessionId}
+          projectKind={settingsProjects.find((project) => project.id === projectId)?.kind}
+          pullRequestShown={visiblePullRequests.some((pr) => pr.repository?.isDefault !== false)}
+          busy={working}
+          onOpenPullRequest={(prompt) => sendTurn(prompt)}
+        />
+      )}
       {planning === 'active' && planningPlan != null ? (
         <PinnedPlan
           revision={planningRevision}
@@ -4556,7 +4484,7 @@ export const SessionChat = memo(function SessionChat({
             (isPlanImplementationPermission(session.pendingPermission) &&
               decidingPermission === session.pendingPermission?.toolUseId)
           }
-          disabled={dead || planningRevision === undefined}
+          disabled={dead || readOnly || planningRevision === undefined}
           error={planningError}
           onDismiss={dismissPlan}
           onImplement={() => implementPlan(planningRevision)}
@@ -4579,11 +4507,15 @@ export const SessionChat = memo(function SessionChat({
         initialScreen={mockupSheet?.screen}
         deciding={decidingMockup}
         error={mockupError}
-        onDecide={decideMockup}
-        onComplete={async () => {
-          if (mockupReview !== undefined && (await completeMockups(mockupReview.revision)))
-            setMockupSheet(null);
-        }}
+        onDecide={readOnly ? undefined : decideMockup}
+        onComplete={
+          readOnly
+            ? undefined
+            : async () => {
+                if (mockupReview !== undefined && (await completeMockups(mockupReview.revision)))
+                  setMockupSheet(null);
+              }
+        }
         onClose={() => setMockupSheet(null)}
       />
       {client ? <QAApprovalCard client={client} sessionId={sessionId} /> : null}
@@ -4610,6 +4542,7 @@ export const SessionChat = memo(function SessionChat({
         activityAnimating={activityAnimating}
         onStop={onStop}
         dead={dead}
+        readOnly={access.known ? readOnly : null}
         sendRefusal={sendRefusal}
         onRefusalReturn={refreshMetadata}
         voiceState={voice.state}
@@ -4653,9 +4586,10 @@ export const SessionChat = memo(function SessionChat({
         onAttachRecent={picker.onAttachRecent}
         remainingAttachments={picker.remaining}
         google={{
-          connected: googleConnected,
-          loading: googleCatalogLoading,
-          error: googleCatalogError,
+          // Connectors act on an administrator's Google account.
+          connected: access.administrator && googleConnected,
+          loading: access.administrator && googleCatalogLoading,
+          error: access.administrator ? googleCatalogError : null,
           access: {
             gmail: gmailConnection,
             calendar: calendarConnection,
@@ -4737,7 +4671,7 @@ function EngineChip({
 }: {
   engine: string;
   busy: boolean;
-  onPress: () => void;
+  onPress?: (() => void) | undefined;
   style?: StyleProp<ViewStyle>;
   textStyle?: StyleProp<TextStyle>;
 }) {
@@ -4746,9 +4680,9 @@ function EngineChip({
     <Pressable
       hitSlop={6}
       onPress={onPress}
-      disabled={busy}
+      disabled={busy || onPress === undefined}
       accessibilityRole="button"
-      accessibilityLabel={`Current model: ${engine}. Tap to switch model.`}
+      accessibilityLabel={`Current model: ${engine}.${onPress ? ' Tap to switch model.' : ''}`}
       style={[styles.headerEngineChip, style]}
     >
       <Text style={[styles.headerMetaChip, textStyle]}>{engine}</Text>
@@ -6164,11 +6098,15 @@ function PermissionPrompt({
   deciding,
   dead,
   approvedForDelivery = false,
+  canAnswer = true,
   onDecide,
   onDismiss,
 }: {
   sessionId: string;
   pending: PendingPermission;
+  /** Answering runs or refuses the agent's step, so it needs Execute; `null`
+   *  while the person's rights are still being read. */
+  canAnswer?: boolean | null;
   /** Secret requests only: hides the waiting card from above the composer. */
   onDismiss?: (() => void) | undefined;
   /** A decision POST for THIS prompt is in flight — disable the buttons + spin. */
@@ -6334,7 +6272,7 @@ function PermissionPrompt({
         key={pending.toolUseId}
         request={pending}
         actions={{
-          disabled: !active,
+          disabled: !active || canAnswer !== true,
           deciding,
           allow,
           deny: () => onDecide(pending.toolUseId, { behavior: 'deny' }),
@@ -6556,143 +6494,97 @@ function PermissionPrompt({
           <PermissionRequestPreview tool={pending.tool} input={pending.input} />
         )}
       </PinnedScroll>
-      <View style={styles.permissionButtons}>
-        <Pressable
-          onPress={() =>
-            active &&
-            onDecide(
-              pending.toolUseId,
+      {canAnswer !== false ? null : (
+        <Text style={styles.permissionHttpMeta}>
+          Someone who can run sessions in this project answers this.
+        </Text>
+      )}
+      {canAnswer === true ? (
+        <View style={styles.permissionButtons}>
+          <Pressable
+            onPress={() =>
+              active &&
+              onDecide(
+                pending.toolUseId,
+                packageInstall !== null
+                  ? packageInstallDecision(packageInstall.supported, 'secondary')
+                  : { behavior: 'deny' },
+              )
+            }
+            disabled={!active}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !active, busy: deciding }}
+            accessibilityLabel={
+              packageInstall?.denyLabel ??
+              `${approvedForDelivery ? 'Cancel' : 'Deny'} ${view.title}`
+            }
+            style={({ pressed }) => [
+              styles.permissionButton,
+              packageInstall?.supported ? styles.permissionNeutral : styles.permissionDeny,
+              active ? null : styles.permissionButtonDisabled,
+              pressed && active ? styles.permissionButtonPressed : null,
+            ]}
+          >
+            {deciding ? (
+              <ActivityIndicator
+                color={packageInstall?.supported ? theme.colors.text : theme.colors.attention}
+              />
+            ) : (
+              <Text
+                style={[
+                  styles.permissionButtonLabel,
+                  { color: packageInstall?.supported ? theme.colors.text : theme.colors.attention },
+                ]}
+              >
+                {packageInstall?.denyLabel ?? (approvedForDelivery ? 'Cancel' : 'Deny')}
+              </Text>
+            )}
+          </Pressable>
+          <Pressable
+            onTouchStart={(event) => allowTouch(event.nativeEvent.timestamp)}
+            onPressIn={() => markSessionSwitch(allowTiming.current, 'allow-js-press-in')}
+            onTouchCancel={() => {
+              markSessionSwitch(allowTiming.current, 'allow-touch-cancel');
+              if (allowTiming.current) allowTiming.current.status = 'cancelled';
+            }}
+            onPress={() => allow()}
+            disabled={!active}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !active, busy: deciding }}
+            accessibilityLabel={
               packageInstall !== null
-                ? packageInstallDecision(packageInstall.supported, 'secondary')
-                : { behavior: 'deny' },
-            )
-          }
-          disabled={!active}
-          accessibilityRole="button"
-          accessibilityState={{ disabled: !active, busy: deciding }}
-          accessibilityLabel={
-            packageInstall?.denyLabel ?? `${approvedForDelivery ? 'Cancel' : 'Deny'} ${view.title}`
-          }
-          style={({ pressed }) => [
-            styles.permissionButton,
-            packageInstall?.supported ? styles.permissionNeutral : styles.permissionDeny,
-            active ? null : styles.permissionButtonDisabled,
-            pressed && active ? styles.permissionButtonPressed : null,
-          ]}
-        >
-          {deciding ? (
-            <ActivityIndicator
-              color={packageInstall?.supported ? theme.colors.text : theme.colors.attention}
-            />
-          ) : (
-            <Text
-              style={[
-                styles.permissionButtonLabel,
-                { color: packageInstall?.supported ? theme.colors.text : theme.colors.attention },
-              ]}
-            >
-              {packageInstall?.denyLabel ?? (approvedForDelivery ? 'Cancel' : 'Deny')}
-            </Text>
-          )}
-        </Pressable>
-        <Pressable
-          onTouchStart={(event) => allowTouch(event.nativeEvent.timestamp)}
-          onPressIn={() => markSessionSwitch(allowTiming.current, 'allow-js-press-in')}
-          onTouchCancel={() => {
-            markSessionSwitch(allowTiming.current, 'allow-touch-cancel');
-            if (allowTiming.current) allowTiming.current.status = 'cancelled';
-          }}
-          onPress={() => allow()}
-          disabled={!active}
-          accessibilityRole="button"
-          accessibilityState={{ disabled: !active, busy: deciding }}
-          accessibilityLabel={
-            packageInstall !== null
-              ? packageInstall.allowLabel
-              : isKnowledge
-                ? knowledgeSummary?.replacesExisting
-                  ? 'Save changes to Global Knowledge'
-                  : 'Publish to Global Knowledge'
-                : `${approvedForDelivery ? 'Retry delivery of' : 'Allow'} ${view.title}`
-          }
-          style={({ pressed }) => [
-            styles.permissionButton,
-            styles.permissionAllow,
-            active ? null : styles.permissionButtonDisabled,
-            pressed && active ? styles.permissionButtonPressed : null,
-          ]}
-        >
-          {deciding ? (
-            <ActivityIndicator color={theme.colors.onAction} />
-          ) : (
-            <Text style={[styles.permissionButtonLabel, styles.permissionAllowLabel]}>
-              {packageInstall !== null
                 ? packageInstall.allowLabel
                 : isKnowledge
                   ? knowledgeSummary?.replacesExisting
-                    ? 'Save changes'
-                    : 'Publish to Global'
-                  : approvedForDelivery
-                    ? 'Retry delivery'
-                    : 'Allow'}
-            </Text>
-          )}
-        </Pressable>
-      </View>
-    </View>
-  );
-}
-
-// Messages sent while the agent was busy (#90), shown as muted dashed "waiting"
-// bubbles just above the input until their turn runs (their prompt event lands in
-// the transcript) — so a queued message is visible, not silently swallowed.
-function QueuedMessages({
-  items,
-  onRetract,
-}: {
-  items: { id: string; text: string; attachments?: Attachment[] }[];
-  /** Tap a queued bubble to retract it back into the input (#80). */
-  onRetract: (id: string) => void;
-}) {
-  return (
-    <View style={styles.queuedWrap}>
-      {items.map((item, i) => {
-        // An id-less item comes from a pre-#80 server: render it but don't make it
-        // tappable (there's no handle to retract it with).
-        const retractable = item.id.length > 0;
-        return (
-          <View key={item.id || i} style={styles.queuedBubbleRow}>
-            <Pressable
-              style={styles.queuedBubble}
-              onPress={retractable ? () => onRetract(item.id) : undefined}
-              disabled={!retractable}
-              // A non-retractable (old-server, id-less) bubble is informational, not a
-              // control — announce it as text, not a dimmed/dead button.
-              accessibilityRole={retractable ? 'button' : 'text'}
-              accessibilityLabel={retractable ? 'Edit this queued message' : undefined}
-              accessibilityHint={
-                retractable
-                  ? 'Removes it from the queue and puts the text back in the input'
-                  : undefined
-              }
-            >
-              {item.attachments ? (
-                <MessageAttachments
-                  attachments={item.attachments}
-                  viewable={false}
-                  label="Queued attachment"
-                />
-              ) : null}
-              <Text style={styles.queuedText} numberOfLines={3}>
-                {item.text}
+                    ? 'Save changes to Global Knowledge'
+                    : 'Publish to Global Knowledge'
+                  : `${approvedForDelivery ? 'Retry delivery of' : 'Allow'} ${view.title}`
+            }
+            style={({ pressed }) => [
+              styles.permissionButton,
+              styles.permissionAllow,
+              active ? null : styles.permissionButtonDisabled,
+              pressed && active ? styles.permissionButtonPressed : null,
+            ]}
+          >
+            {deciding ? (
+              <ActivityIndicator color={theme.colors.onAction} />
+            ) : (
+              <Text style={[styles.permissionButtonLabel, styles.permissionAllowLabel]}>
+                {packageInstall !== null
+                  ? packageInstall.allowLabel
+                  : isKnowledge
+                    ? knowledgeSummary?.replacesExisting
+                      ? 'Save changes'
+                      : 'Publish to Global'
+                    : approvedForDelivery
+                      ? 'Retry delivery'
+                      : 'Allow'}
               </Text>
-              <Text style={styles.queuedTag}>
-                {retractable ? '⧖ waiting to send · tap to edit' : '⧖ waiting to send'}
-              </Text>
-            </Pressable>
-          </View>
-        );
-      })}
+            )}
+          </Pressable>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -6701,6 +6593,7 @@ function InputBar({
   hasPlan,
   planning,
   dead,
+  readOnly,
   sendRefusal,
   onRefusalReturn,
   voicePreparation,
@@ -6721,6 +6614,9 @@ function InputBar({
   planning: boolean;
   /** Session can't be resumed (worktree gone) — lock the input, no send/mic. */
   dead: boolean;
+  /** The person may only read this project: lock the input and say why.
+   *  `null` while their rights are read: typing works, sending waits. */
+  readOnly: boolean | null;
   /** Why the server would refuse this person's message: lock the input and say so. */
   sendRefusal?: string | undefined;
   onRefusalReturn: () => void;
@@ -6752,28 +6648,32 @@ function InputBar({
       ]}
       onLayout={(e) => onHeightChange(e.nativeEvent.layout.height)}
     >
-      {sendRefusal && !dead ? (
+      {sendRefusal && !dead && readOnly === false ? (
         <AiAccountRequired reason={sendRefusal} onReturn={onRefusalReturn} />
       ) : null}
       <Composer
         {...composer}
+        // Until the rights are read Stop stays: a runaway turn must not wait on them.
+        onStop={readOnly === true ? undefined : composer.onStop}
         keyboardHeight={keyboardHeight}
         voiceState={voiceState}
-        disabled={dead || sendRefusal !== undefined}
+        disabled={dead || readOnly === true || sendRefusal !== undefined}
         placeholder={
           dead
             ? 'This session can’t be resumed'
-            : sendRefusal !== undefined
-              ? 'Connect your AI account to send'
-              : voicePreparation
-                ? 'Preparing microphone…'
-                : voiceState === 'recording'
-                  ? 'Listening…'
-                  : hasPlan
-                    ? 'Reply to change the plan…'
-                    : planning
-                      ? 'Answer, or add what matters to you…'
-                      : 'Message this agent…'
+            : readOnly
+              ? 'You have read access to this project'
+              : sendRefusal !== undefined
+                ? 'Connect your AI account to send'
+                : voicePreparation
+                  ? 'Preparing microphone…'
+                  : voiceState === 'recording'
+                    ? 'Listening…'
+                    : hasPlan
+                      ? 'Reply to change the plan…'
+                      : planning
+                        ? 'Answer, or add what matters to you…'
+                        : 'Message this agent…'
         }
         knowledge={
           knowledgeEnabled
@@ -6784,7 +6684,7 @@ function InputBar({
           <EngineChip
             engine={engineLabel}
             busy={engineBusy}
-            onPress={onEnginePress}
+            onPress={readOnly === false ? onEnginePress : undefined}
             style={styles.inputEngineChip}
             textStyle={styles.inputEngineChipText}
           />
@@ -7024,42 +6924,6 @@ const styles = StyleSheet.create((theme) => ({
   bookmarkRemove: {
     padding: theme.spacing.sm,
     borderRadius: theme.radius.sm,
-  },
-  queuedWrap: {
-    paddingHorizontal: theme.spacing.lg,
-    paddingTop: theme.spacing.md,
-    gap: theme.spacing.sm,
-  },
-  queuedBubbleRow: {
-    alignItems: 'flex-end',
-  },
-  queuedBubble: {
-    maxWidth: '78%',
-    backgroundColor: theme.colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    borderStyle: 'dashed',
-    paddingHorizontal: theme.spacing.md,
-    // Padding matches `userBubble` — same bubble shape, just the not-yet-sent
-    // state (#136). No `alignItems: flex-start` here: this bubble only renders
-    // muted `<Text>` (the message clamped to `numberOfLines={3}` plus the waiting
-    // tag), never an image/UITextView, so it can't hit the mis-measure that fix
-    // addresses.
-    paddingVertical: theme.spacing.md,
-    borderRadius: theme.radius.lg,
-    gap: 2,
-  },
-  queuedText: {
-    color: theme.colors.textMuted,
-    fontFamily: theme.fonts.regular,
-    fontSize: theme.typography.row.fontSize,
-    lineHeight: 22 * theme.fontScale,
-  },
-  queuedTag: {
-    color: theme.colors.textFaint,
-    fontSize: theme.typography.footnote.fontSize,
-    fontFamily: theme.fonts.semibold,
-    textAlign: 'right',
   },
   // The transcript is stored newest-first and flipped: history then APPENDS at the
   // data end, behind the viewport, instead of being inserted in front of the reader.
@@ -7440,31 +7304,6 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.surface,
     borderTopWidth: 1,
     borderTopColor: theme.colors.border,
-  },
-  workspaceFileBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: theme.spacing.sm,
-    minHeight: 40,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: theme.colors.border,
-    backgroundColor: theme.colors.surface,
-  },
-  slideDeckLink: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-  },
-  slideDeckName: {
-    flex: 1,
-    color: theme.colors.text,
-    fontSize: theme.typography.bodySmall.fontSize,
-    fontFamily: theme.fonts.semibold,
   },
   // Quick-Action chips (issue #97).
   choicesRow: {

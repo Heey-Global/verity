@@ -33,6 +33,8 @@ export function SessionSettingsDialog({
   projectId,
   projectName,
   canMove,
+  canRename = true,
+  canDelete = true,
   moveDisabledReason,
   projects,
   client,
@@ -46,6 +48,11 @@ export function SessionSettingsDialog({
   projectId: string | null;
   projectName: string;
   canMove: boolean;
+  /** Renaming needs Execute in the session's project; the field stays read-only without it,
+   *  and says why once the rights are known (`null` until then). */
+  canRename?: boolean | null;
+  /** Deleting removes the session for everyone, so it needs Manage. */
+  canDelete?: boolean;
   moveDisabledReason?: string;
   projects: readonly { id: string; name: string }[];
   client: VerityClient;
@@ -199,7 +206,7 @@ export function SessionSettingsDialog({
   const close = () => {
     if (!busy) onClose();
   };
-  const deleteButton = !result && (
+  const deleteButton = !result && canDelete && (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel="Delete session"
@@ -295,11 +302,15 @@ export function SessionSettingsDialog({
                 accessibilityLabel="Session name"
                 value={draftName}
                 onChangeText={setDraftName}
-                editable={!busy && !unresolved}
+                editable={canRename === true && !busy && !unresolved}
                 maxLength={80}
                 placeholder={displayName}
                 placeholderTextColor={theme.colors.textMuted}
-                style={[styles.nameInput, nameFocused && styles.inputFocused]}
+                style={[
+                  styles.nameInput,
+                  nameFocused && styles.inputFocused,
+                  canRename !== true && styles.disabled,
+                ]}
                 onFocus={() => setNameFocused(true)}
                 onBlur={() => setNameFocused(false)}
                 returnKeyType="done"
@@ -307,6 +318,9 @@ export function SessionSettingsDialog({
                   void save();
                 }}
               />
+              {canRename !== false ? null : (
+                <Text style={styles.hint}>You have read access to this project.</Text>
+              )}
             </View>
             <View style={styles.field}>
               <Text style={styles.label}>Project</Text>

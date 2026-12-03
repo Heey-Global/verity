@@ -18,6 +18,7 @@ import { Icon } from './Icon';
 import { PermissionRequestDetails } from './session/PermissionRequestDetails';
 import type { ReopenableStatus } from '../hooks/useReopenableSecretApprovals';
 import { Button, Card, IconButton, PinnedScroll, StatusTag, Text } from './ui';
+import { tint } from './ui/tint';
 
 type Request = Pick<PendingPermission, 'tool' | 'input' | 'secretSource'>;
 
@@ -26,6 +27,18 @@ function dopplerSourceLabel(source: { project: string; config: string }): string
   return source.config === ''
     ? `Doppler · ${source.project}`
     : `Doppler · ${source.project} / ${source.config}`;
+}
+/**
+ * One value of the flow (an alias, its source, the destination) on the lines it really has.
+ * Nothing caps these lines any more, so a newline or separator inside an agent-supplied
+ * alias would draw a line that reads like another part of the card. Spell those out, as
+ * `spellOutBidiControls` does for the controls that reorder text.
+ */
+function spellOutValue(text: string): string {
+  return spellOutBidiControls(text).replace(
+    /[\p{Cc}\u2028\u2029]/gu,
+    (char) => `<U+${(char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}>`,
+  );
 }
 type Decision = NonNullable<Extract<AgentEvent, { t: 'notice' }>['secretApproval']>['decision'];
 
@@ -143,38 +156,43 @@ export function SecretApprovalCard({
             <PermissionRequestDetails input={request.input} inline={actions !== undefined} />
           </>
         ) : (
+          // Stacked rather than side by side: a long alias or host wraps over the full
+          // width instead of ending in "…" — the operator approves what they can read.
           <View style={styles.flow}>
             <View style={styles.flowNode}>
               <View style={styles.tile}>
-                <Icon name="key" size={18} color={theme.colors.text} />
+                <Icon name="key" size={16} color={theme.colors.textMuted} />
               </View>
               <View style={styles.nodeText}>
-                <Text variant="bodySmall" style={styles.emphasis} selectable numberOfLines={2}>
-                  {spellOutBidiControls(aliases.join(', '))}
+                <Text variant="bodySmall" style={styles.emphasis} selectable>
+                  {spellOutValue(aliases.join(', '))}
                 </Text>
-                <Text variant="footnote" tone="muted" selectable numberOfLines={2}>
-                  {source && !pending
-                    ? spellOutBidiControls(dopplerSourceLabel(source))
-                    : 'Doppler'}
+                <Text variant="footnote" tone="muted" selectable>
+                  {source && !pending ? spellOutValue(dopplerSourceLabel(source)) : 'Doppler'}
                 </Text>
               </View>
             </View>
-            <Icon name="arrow-right" color={theme.colors.textMuted} />
+            <View style={styles.connector}>
+              <Icon name="arrow-down" size={14} color={theme.colors.textMuted} />
+            </View>
             <View style={styles.flowNode}>
               <View style={styles.tile}>
-                <Icon name={isHttp ? 'globe' : 'terminal'} size={18} color={theme.colors.text} />
+                <Icon
+                  name={isHttp ? 'globe' : 'terminal'}
+                  size={16}
+                  color={theme.colors.textMuted}
+                />
               </View>
               <View style={styles.nodeText}>
                 <Text
                   variant={isHttp ? 'bodySmall' : 'code'}
                   style={isHttp ? styles.emphasis : styles.compactCode}
                   selectable
-                  numberOfLines={2}
                 >
-                  {spellOutBidiControls(destination)}
+                  {spellOutValue(destination)}
                 </Text>
                 {http ? (
-                  <Text variant="footnote" tone="muted" selectable numberOfLines={2}>
+                  <Text variant="footnote" tone="muted" selectable>
                     {transfer}
                   </Text>
                 ) : null}
@@ -350,30 +368,30 @@ const styles = StyleSheet.create((theme) => ({
   },
   status: { marginLeft: 'auto' },
   flow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: theme.spacing.md,
-    padding: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    paddingHorizontal: theme.spacing.md,
     borderRadius: theme.radius.md,
     backgroundColor: theme.colors.surfaceAlt,
   },
-  flowNode: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
-    flex: 1,
-    minWidth: 120,
-  },
+  flowNode: { flexDirection: 'row', alignItems: 'flex-start', gap: theme.spacing.md },
+  // Neutral icon tile of the design system (§ 5.2 row anatomy): 32, radius 10, 6 % tint.
   tile: {
-    width: 36,
-    height: 36,
+    width: 32,
+    height: 32,
     borderRadius: theme.radius.tile,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: theme.colors.background,
+    backgroundColor: tint(theme.colors.text, 'neutral'),
   },
-  nodeText: { flex: 1, minWidth: 0, gap: theme.spacing.xxs },
+  // Centred under the tiles so the arrow reads as the link between both rows.
+  connector: { width: 32, alignItems: 'center', paddingVertical: theme.spacing.xxs },
+  // Wrapped text starts level with the tile's centre line on a single line.
+  nodeText: {
+    flex: 1,
+    minWidth: 0,
+    gap: theme.spacing.xxs,
+    paddingTop: theme.spacing.xs + theme.spacing.xxs,
+  },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm },
   details: { alignItems: 'flex-start', gap: theme.spacing.sm },
   detailScroll: { alignSelf: 'stretch', maxHeight: 220 },

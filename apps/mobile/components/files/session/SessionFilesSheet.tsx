@@ -113,12 +113,22 @@ export function SessionFilesSheet({
   baseUrl,
   initialFilePath,
   initialRoot = 'worktree',
+  canWrite = true,
+  canRestore = true,
+  drive: driveAllowed = true,
   onClose,
 }: {
   client: VerityClient;
   sessionId: string;
   projectId: string | null;
   baseUrl: string;
+  /** Adding, editing, moving and deleting files runs in the project, so it needs
+   *  Execute there; without it the sheet still opens and downloads files. */
+  canWrite?: boolean;
+  /** Restoring a missing code workspace needs Code in the project. */
+  canRestore?: boolean;
+  /** Google Drive holds the administrator's documents: offered to them alone. */
+  drive?: boolean;
   initialFilePath: string | null;
   initialRoot?: SessionFileRoot;
   onClose: () => void;
@@ -178,6 +188,21 @@ export function SessionFilesSheet({
   useEffect(() => {
     if (sharesActive && shareFolders.length === 0) setSharesActive(false);
   }, [shareFolders.length, sharesActive]);
+  // The rights can arrive after the sheet opened: leave Drive when they deny it,
+  // and open it when the listing wanted Drive but had to wait for them. The
+  // listing reads them through a ref, so their arrival does not reload it.
+  const driveAllowedRef = useRef(driveAllowed);
+  driveAllowedRef.current = driveAllowed;
+  const driveDue = useRef(false);
+  useEffect(() => {
+    // Shares picked in the meantime are the person's choice; Drive stays closed.
+    if (sharesActive) driveDue.current = false;
+    if (!driveAllowed) setDriveActive(false);
+    else if (driveDue.current) {
+      driveDue.current = false;
+      setDriveActive(true);
+    }
+  }, [driveAllowed, sharesActive]);
   const drive = useSessionDrive({
     client,
     projectId,
@@ -280,14 +305,15 @@ export function SessionFilesSheet({
         setCodeAvailable(dir.codeAvailable ?? true);
         setCodeMissing(dir.codeWorkspaceUnavailable === true);
         if (dir.workspaceKind) setDocumentSession(dir.workspaceKind === 'documents');
-        if (
+        const driveFirst = Boolean(
           !initialFilePath &&
           root === 'worktree' &&
           dir.codeWorkspaceUnavailable !== true &&
           (dir.codeAvailable === false || dir.workspaceKind === 'documents') &&
-          projectId
-        )
-          setDriveActive(true);
+          projectId,
+        );
+        driveDue.current = driveFirst && !driveAllowedRef.current;
+        if (driveFirst && driveAllowedRef.current) setDriveActive(true);
         setEntries(dir.entries);
         setTruncated(dir.truncated);
       })
@@ -697,7 +723,7 @@ export function SessionFilesSheet({
     const entry = entries.find((candidate) => candidate.path === menuFor.path);
     const folder = entry?.kind === 'directory';
     const content = menuFor.inPreview ? preview : null;
-    const changes = root !== 'drafts';
+    const changes = canWrite && root !== 'drafts';
     return fileActions({
       open: !menuFor.inPreview && entry && !folder ? () => void openFile(entry) : undefined,
       // Offered only where it will do something: a file past the download
@@ -781,7 +807,7 @@ export function SessionFilesSheet({
       driveActive={driveActive && !sharesActive}
       sharesActive={sharesActive}
       shares={shareFolders.length > 0}
-      drive={Boolean(projectId)}
+      drive={driveAllowed && Boolean(projectId)}
       disabled={mutating || sharesBusy}
       onCode={() => {
         setSharesActive(false);
@@ -869,6 +895,7 @@ export function SessionFilesSheet({
                           tint
                           busy={uploading}
                           disabled={
+                            !canWrite ||
                             mutating ||
                             root === 'drafts' ||
                             error !== null ||
@@ -1020,7 +1047,7 @@ export function SessionFilesSheet({
                     subtitle={parentPath(preview.path) || null}
                     trailing={
                       <>
-                        {preview.editable && preview.version ? (
+                        {canWrite && preview.editable && preview.version ? (
                           <HeaderTextButton
                             label="Edit"
                             disabled={mutating}
@@ -1066,13 +1093,13 @@ export function SessionFilesSheet({
                     <CodeWorkspaceNotice
                       restoring={restore.running}
                       failure={restore.failure}
-                      onRestore={restoreCodeWorkspace}
+                      onRestore={canRestore ? restoreCodeWorkspace : undefined}
                       onOpenDocuments={projectId ? () => navigateRoot('documents') : undefined}
                     />
                   ) : (
                     <DropZone
                       style={styles.filesDropZone}
-                      enabled={!uploading && root !== 'drafts'}
+                      enabled={canWrite && !uploading && root !== 'drafts'}
                       maxFiles={MAX_DROPPED_UPLOADS}
                       maxFileBytes={MAX_DROPPED_UPLOAD_BYTES}
                       maxTotalBytes={MAX_DROPPED_UPLOAD_TOTAL_BYTES}
@@ -1139,6 +1166,7 @@ export function SessionFilesSheet({
                                   }
                                   onMenu={() => setMenuFor({ path: entry.path, inPreview: false })}
                                   onDelete={
+                                    canWrite &&
                                     root !== 'drafts' &&
                                     (entry.kind === 'file' || entry.kind === 'directory')
                                       ? () => confirmDelete([entry.path], () => undefined)
@@ -1162,8 +1190,10 @@ export function SessionFilesSheet({
                     <SelectionBar
                       count={selected.length}
                       disabled={root === 'drafts' || mutating}
-                      onMove={root === 'worktree' ? () => setMoving(selected) : undefined}
-                      onDelete={deleteSelectedFiles}
+                      onMove={
+                        canWrite && root === 'worktree' ? () => setMoving(selected) : undefined
+                      }
+                      onDelete={canWrite ? deleteSelectedFiles : undefined}
                     />
                   ) : null}
                 </>
