@@ -1237,11 +1237,11 @@ try {
   const { helper, killedAtBootNs } = JSON.parse(
     (await exec('/usr/bin/python3', ['/probe/kill-helper.py', String(process.pid)])).stdout,
   ) as { helper: { pid: number; command: string }; killedAtBootNs: string };
-  const helperLive = await kernel(true);
   const helperAfterKillState = await readFile(`/proc/${helper.pid}/stat`, 'utf8')
     .then((value) => value.split(') ')[1]!.split(' ')[0]!)
     .catch(() => 'gone');
   assert.ok(['gone', 'Z'].includes(helperAfterKillState));
+  const helperLive = await kernel(true);
   // Sample against this host's actual captured deadline, leaving observation time
   // inside the unchanged two-second bound rather than adding fixed sleeps to it.
   const helperRemainingNs = BigInt(helperLive.deadline_ns) - BigInt(helperLive.clocks.bootBeforeNs);
