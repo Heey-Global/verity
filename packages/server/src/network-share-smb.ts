@@ -336,15 +336,27 @@ function succeeded(output: string | undefined): string {
 
 const LS_LINE = /^ {2}(.+?)\s+([A-Z]*)\s+(\d+)\s+\w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4}$/;
 
-export function parseListing(output: string, includeHidden = false): NetworkShareEntry[] {
+export function parseListing(output: string, requireComplete = false): NetworkShareEntry[] {
   const entries: NetworkShareEntry[] = [];
   for (const line of output.split('\n')) {
     const match = LS_LINE.exec(line);
-    if (!match) continue;
+    if (!match) {
+      if (
+        requireComplete &&
+        line !== '' &&
+        !/^\t\t\d+ blocks of size \d+\. \d+ blocks available$/.test(line)
+      )
+        throw new NetworkShareError(
+          'failed',
+          undefined,
+          'The NAS returned a directory entry Verity could not parse safely.',
+        );
+      continue;
+    }
     const [, name, attributes, size] = match;
     if (name === '.' || name === '..') continue;
     // Hidden and system entries (#recycle, @eaDir, desktop.ini) are NAS plumbing.
-    if (!includeHidden && (attributes!.includes('H') || attributes!.includes('S'))) continue;
+    if (!requireComplete && (attributes!.includes('H') || attributes!.includes('S'))) continue;
     entries.push({
       name: name!,
       kind: attributes!.includes('D') ? 'folder' : 'file',
@@ -568,7 +580,7 @@ async function deleteInventory(run: Run, target: SmbTarget, root: string, origin
     }
   }
   const digest = createHash('sha256')
-    .update(JSON.stringify(entries.map(({ name, version }) => [name, version])))
+    .update(JSON.stringify(entries.map(({ name, version }) => [name, version]).sort()))
     .digest('hex');
   const summary: DeleteInventory = { digest, files, folders: entries.length - files - 1, bytes };
   return { entries, summary };

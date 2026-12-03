@@ -121,7 +121,7 @@ export function networkShareApprovalEffect(summary: NetworkShareApprovalSummary)
     case 'delete':
       if (summary.recursiveDelete) return 'Allowing deletes this folder and all listed contents.';
       return summary.kind === 'file'
-        ? 'Deletes the version the agent checked. If the file changed since, nothing is deleted.'
+        ? 'Deletes the file if its checked version still matches. Metadata versions compare timestamps and size.'
         : 'Deletes the folder only if it is empty.';
     case 'rename':
       return 'Stays in the same folder. Nothing is replaced; the rename fails if the name is taken.';

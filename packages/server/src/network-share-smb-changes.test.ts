@@ -191,6 +191,19 @@ describe('metadata-based deletion', () => {
     expect(fake.entries()).toEqual({ 'notes.md': 'original text\n', Empty: '/' });
   });
 
+  it('refuses to delete from a directory with an unparseable entry', async () => {
+    const client = fake.client();
+    const tree = await client.inspectDeleteTree(FAKE_TARGET, 'Reviews');
+    writeFileSync(join(fake.root, 'Reviews', 'line\nbreak'), 'untouched');
+    await expect(client.inspectDeleteTree(FAKE_TARGET, 'Reviews')).rejects.toThrow(
+      'could not parse',
+    );
+    await expect(client.deleteTree(FAKE_TARGET, 'Reviews', tree.digest)).rejects.toThrow(
+      'could not parse',
+    );
+    expect(fake.entries()).toEqual({ ...untouched, 'Reviews/line\nbreak': 'untouched' });
+  });
+
   it('removes nested and hidden contents from the approved folder only', async () => {
     const client = fake.client();
     mkdirSync(join(fake.root, 'Reviews', 'Nested'));
