@@ -300,6 +300,24 @@ describe('where time is lost', () => {
     expect(mockPush).toHaveBeenCalledWith({ pathname: '/session/[id]', params: { id: 's2' } });
   });
 
+  it('shows a task ticked off by hand as fixed, with no session to open', async () => {
+    setSearchParams({ id: 'p' });
+    reader(
+      {
+        ...metrics,
+        timeLost: [{ ...found, taskCreated: true, fix: { sessionId: null, done: true } }],
+      },
+      metrics,
+      {},
+    );
+    render(<ProjectQAScreen />);
+    expect(
+      await screen.findByLabelText('Fixed · QA checks it over the next 7 days, ready'),
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Open session' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Start fix' })).toBeNull();
+  });
+
   it('says when nothing stands out, and stays away before the server judged the week', async () => {
     setSearchParams({ id: 'p' });
     mockCreateVerityClient.mockReturnValue(client({ ...metrics, timeLost: [] }));

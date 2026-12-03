@@ -242,6 +242,11 @@ describe('a suggestion’s task', () => {
     const done = (daysAgo: number) =>
       task({ sessionId: 's', status: 'done', completedAt: new Date(NOW - daysAgo * DAY) });
     expect(qaTimeLostTaskState(none, done(2), NOW).fix).toEqual({ sessionId: 's', done: true });
+    // Ticked off by hand counts the same: the start is not offered again at once.
+    expect(qaTimeLostTaskState(none, { ...done(2), sessionId: null }, NOW).fix).toEqual({
+      sessionId: null,
+      done: true,
+    });
     // A week later the runs are its own: the rule still firing means it did not hold.
     expect(qaTimeLostTaskState(none, done(8), NOW)).toEqual({
       taskId: 'this-week',

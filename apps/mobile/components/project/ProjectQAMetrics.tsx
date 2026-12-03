@@ -166,6 +166,7 @@ function TimeLostCard({
   // not offer the start again while they load, or a second tap looks unanswered.
   const [started, setStarted] = useState<string | null>(null);
   const fix = found.fix ?? (started ? { sessionId: started, done: false } : null);
+  const session = fix?.sessionId;
   const start = () => {
     setPending(true);
     onStart(found)
@@ -198,12 +199,14 @@ function TimeLostCard({
             intent={fix.done ? 'ready' : 'transient'}
             label={fix.done ? 'Fixed · QA checks it over the next 7 days' : 'Fix in progress'}
           />
-          <Button
-            label="Open session"
-            variant="secondary"
-            size="compact"
-            onPress={() => onOpenSession(fix.sessionId)}
-          />
+          {session ? (
+            <Button
+              label="Open session"
+              variant="secondary"
+              size="compact"
+              onPress={() => onOpenSession(session)}
+            />
+          ) : null}
         </View>
       ) : canStart ? (
         <View style={styles.retry}>

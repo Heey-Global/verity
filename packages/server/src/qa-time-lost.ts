@@ -79,8 +79,9 @@ export interface QATimeLostTaskState {
   taskId: string;
   /** A task exists for the suggestion; kept for apps that only know "Create task". */
   taskCreated: boolean;
-  /** The session the task went to, and whether it finished there. */
-  fix: { sessionId: string; done: boolean } | null;
+  /** The session the task went to, and whether it is done; a task the user
+   *  ticked off by hand is done without a session. */
+  fix: { sessionId: string | null; done: boolean } | null;
 }
 
 /**
@@ -103,9 +104,9 @@ export function qaTimeLostTaskState(
   return {
     taskId: chosen?.id ?? current.id,
     taskCreated: chosen !== undefined,
-    // A dropped task has no fix to follow; "Start fix" reopens it.
+    // A dropped task, or one never started, has no fix to follow; "Start fix" starts it.
     fix:
-      chosen?.sessionId && chosen.status !== 'dropped'
+      chosen && chosen.status !== 'dropped' && (chosen.sessionId || chosen.status === 'done')
         ? { sessionId: chosen.sessionId, done: chosen.status === 'done' }
         : null,
   };

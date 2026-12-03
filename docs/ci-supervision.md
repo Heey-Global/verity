@@ -450,7 +450,8 @@ derived from the user, the project, the rule and the week, so pressing twice
 keeps one task, and a task that already went to a session opens that session
 instead of starting a second one. The answer carries `fix`, the session the task
 went to and whether it is done, and the card then shows "Fix in progress" or
-"Fixed · QA checks it over the next 7 days" with "Open session". Because the
+"Fixed · QA checks it over the next 7 days" with "Open session"; a task
+ticked off by hand counts as fixed, without a session to open. Because the
 evidence spans seven days, last week's task still counts while it is open, and
 once done for seven more days, until the runs before the fix have left the
 window. When the rule still fires after that, or the task was dropped, the card
