@@ -3,7 +3,12 @@ import {
   reconcileSessionPermissions,
   scopedDecisionNotice,
 } from './sessionPermissions.js';
-import { normalizeDetailRateLimit, toDisplayAttachment } from './sessionDetailNormalize.js';
+import {
+  DETAIL_RETRY_MS,
+  detailReadRefused,
+  normalizeDetailRateLimit,
+  toDisplayAttachment,
+} from './sessionDetailNormalize.js';
 import {
   mockupDecisionError,
   planningDecisionError,
@@ -37,9 +42,6 @@ import { engineLabel } from '../ui/modelPicker.js';
 /** Explicit older-history requests also bound metadata-only scans. */
 const HISTORY_VISIBLE_SCAN_MAX_PAGES = 5;
 export const DEFAULT_ACTIVITY_POLL_MS = 10_000;
-/** A failed detail read is retried after this, doubling up to a minute: the
- * screen withholds what the person may do until it has read their rights. */
-export const DETAIL_RETRY_MS = 2_000;
 
 /**
  * An operator message shown IMMEDIATELY on send, before the server has echoed it
@@ -79,6 +81,7 @@ export interface SessionModelState extends Pick<SessionDetail, 'viewer'> {
   viewerUserId?: SessionDetail['viewerUserId'];
   /** Why sending would be refused to this person; absent when it would not. */
   sendRefusal?: SessionDetail['sendRefusal'];
+  /** The detail read has answered, with the session or with a refusal. */
   detailLoaded?: boolean;
   /** Live transcript + status + usage (from the stream's reducer). */
   session: SessionState;
@@ -1185,15 +1188,12 @@ export class SessionModel {
       }
       this.emit();
     } catch (error) {
-      // leave undefined; the send path's 410 handling is the backstop. A refusal
-      // (gone, forbidden) will not change by asking again; a timeout or limit will.
-      const refused =
-        error instanceof VerityApiError &&
-        error.status >= 400 &&
-        error.status < 500 &&
-        error.status !== 408 &&
-        error.status !== 429;
-      if (!controller.signal.aborted && !this._detailLoaded && !refused) this.retryDetail();
+      // leave undefined; the send path's 410 handling is the backstop.
+      if (controller.signal.aborted || this._detailLoaded) return;
+      if (!detailReadRefused(error)) return this.retryDetail();
+      // The screen then offers what it did before it knew rights.
+      this._detailLoaded = true;
+      this.emit();
     }
   }
 
@@ -1201,7 +1201,7 @@ export class SessionModel {
   private retryDetail(): void {
     clearTimeout(this.detailRetry.timer);
     const { ms } = this.detailRetry;
-    this.detailRetry = { ms: Math.min(ms * 2, 60_000) };
+    this.detailRetry = { ms: Math.min(ms * 2, 30_000) };
     this.detailRetry.timer = setTimeout(() => {
       if (this._running && !this._paused && !this._detailLoaded) void this.loadDetail();
     }, ms);

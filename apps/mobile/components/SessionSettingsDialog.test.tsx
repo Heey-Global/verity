@@ -36,7 +36,7 @@ const result = {
 function setup(
   moveSession: jest.Mock,
   sessionId = 's',
-  rights: { canRename?: boolean; canDelete?: boolean; canMove?: boolean } = {},
+  rights: { canRename?: boolean | null; canDelete?: boolean; canMove?: boolean } = {},
 ) {
   const props = {
     sessionId,
@@ -308,6 +308,13 @@ it('lets a reader see the session’s name but neither rename nor delete it', ()
   expect(screen.getByLabelText('Session name')).toHaveProp('editable', false);
   expect(screen.getByText('You have read access to this project.')).toBeOnTheScreen();
   expect(screen.queryByRole('button', { name: 'Delete session' })).toBeNull();
+});
+
+// Before the rights are read an administrator would be told they may only read.
+it('waits for the rights before naming read access', () => {
+  setup(jest.fn(), 's', { canRename: null });
+  expect(screen.getByLabelText('Session name')).toHaveProp('editable', false);
+  expect(screen.queryByText('You have read access to this project.')).toBeNull();
 });
 
 it('lets a member who runs sessions rename one but not delete it', () => {

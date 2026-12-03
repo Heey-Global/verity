@@ -48,8 +48,9 @@ export function SessionSettingsDialog({
   projectId: string | null;
   projectName: string;
   canMove: boolean;
-  /** Renaming needs Execute in the session's project; the field stays read-only without it. */
-  canRename?: boolean;
+  /** Renaming needs Execute in the session's project; the field stays read-only without it,
+   *  and says why once the rights are known (`null` until then). */
+  canRename?: boolean | null;
   /** Deleting removes the session for everyone, so it needs Manage. */
   canDelete?: boolean;
   moveDisabledReason?: string;
@@ -301,14 +302,14 @@ export function SessionSettingsDialog({
                 accessibilityLabel="Session name"
                 value={draftName}
                 onChangeText={setDraftName}
-                editable={canRename && !busy && !unresolved}
+                editable={canRename === true && !busy && !unresolved}
                 maxLength={80}
                 placeholder={displayName}
                 placeholderTextColor={theme.colors.textMuted}
                 style={[
                   styles.nameInput,
                   nameFocused && styles.inputFocused,
-                  !canRename && styles.disabled,
+                  canRename !== true && styles.disabled,
                 ]}
                 onFocus={() => setNameFocused(true)}
                 onBlur={() => setNameFocused(false)}
@@ -317,7 +318,7 @@ export function SessionSettingsDialog({
                   void save();
                 }}
               />
-              {canRename ? null : (
+              {canRename !== false ? null : (
                 <Text style={styles.hint}>You have read access to this project.</Text>
               )}
             </View>

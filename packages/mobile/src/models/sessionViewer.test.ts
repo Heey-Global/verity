@@ -1,7 +1,8 @@
 import { expect, it, vi } from 'vitest';
 import { VerityApiError, type VerityClient } from '../api.js';
 import { FakeTransport } from '../live/testing.js';
-import { DETAIL_RETRY_MS, SessionModel } from './session.js';
+import { SessionModel } from './session.js';
+import { DETAIL_RETRY_MS } from './sessionDetailNormalize.js';
 
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -83,7 +84,7 @@ it('reads the session detail again after it failed, until it answers', async () 
     expect(getSession).toHaveBeenCalledTimes(3);
     expect(model.state.detailLoaded).toBe(true);
     expect(model.state.viewer).toEqual(viewer);
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(30_000);
     expect(getSession).toHaveBeenCalledTimes(3);
   } finally {
     model.stop();
@@ -115,9 +116,9 @@ it('stops reading the detail again once the screen has left', async () => {
   }
 });
 
-// A deleted or forbidden session answers the same every time; asking again each
-// minute while the screen stays open would only add load.
-it('does not read the detail again after the server refused it', async () => {
+// A deleted or forbidden session answers the same every time, so asking again
+// only adds load.
+it('settles on what the server did before once it refused the detail', async () => {
   vi.useFakeTimers();
   const getSession = vi.fn().mockRejectedValue(new VerityApiError(403, 'forbidden'));
   const model = new SessionModel({
@@ -134,6 +135,10 @@ it('does not read the detail again after the server refused it', async () => {
     model.start();
     await vi.advanceTimersByTimeAsync(120_000);
     expect(getSession).toHaveBeenCalledTimes(1);
+    // Otherwise the screen would wait for rights that never come and lock
+    // everything, the send whose 410 marks a vanished session included.
+    expect(model.state.detailLoaded).toBe(true);
+    expect(model.state.viewer).toBeUndefined();
   } finally {
     model.stop();
     vi.useRealTimers();

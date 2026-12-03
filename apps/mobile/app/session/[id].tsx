@@ -4117,10 +4117,10 @@ export const SessionChat = memo(function SessionChat({
             !busy &&
             settingsProjects.some((project) => project.id === projectId && project.kind === 'local')
           }
-          canRename={access.run}
+          canRename={access.known ? access.run : null}
           canDelete={access.remove}
           moveDisabledReason={
-            !access.administrator
+            access.known && !access.administrator
               ? 'Administrators move sessions between projects.'
               : busy
                 ? 'Finish the current turn before changing projects.'
