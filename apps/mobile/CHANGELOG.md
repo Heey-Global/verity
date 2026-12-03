@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.99.0](https://github.com/Heey-Global/verity/compare/mobile-v1.98.0...mobile-v1.99.0) (2026-12-03)
+
+
+### Features
+
+* **assistant:** send photos and files from Verity's panel ([#3217](https://github.com/Heey-Global/verity/issues/3217)) ([c2f2637](https://github.com/Heey-Global/verity/commit/c2f2637988f0c5e04fd50cfbede4b7008d4f9a6c))
+* **mobile:** offer Home and project page actions by the viewer's project rights ([#3219](https://github.com/Heey-Global/verity/issues/3219)) ([a404e8a](https://github.com/Heey-Global/verity/commit/a404e8abf697ed4e6e92e8c1a6d7fec95e2cedd5))
+* **mobile:** offer session actions by the viewer's project rights ([#3210](https://github.com/Heey-Global/verity/issues/3210)) ([8e9373d](https://github.com/Heey-Global/verity/commit/8e9373d6c06340b220d006078d46a7574d609b9e))
+* open push, previews, meeting upload, QA cards and search to members ([#3200](https://github.com/Heey-Global/verity/issues/3200)) ([d682b0f](https://github.com/Heey-Global/verity/commit/d682b0f6fb17517a1e1ac765841fc4288f5d8501))
+* **qa:** history of worked cases, last release on quiet weeks, no empty time-lost section ([#3216](https://github.com/Heey-Global/verity/issues/3216)) ([d7e8ef0](https://github.com/Heey-Global/verity/commit/d7e8ef0ebe75e4c7ecb50cd2fd4d482027dc7b63))
+* **qa:** list cases in progress and their history instead of QA's steps ([#3175](https://github.com/Heey-Global/verity/issues/3175)) ([47e4bde](https://github.com/Heey-Global/verity/commit/47e4bde8d8e203543ccf09f3652bd56ade69b572))
+* **qa:** name where CI time is lost, with a task for each ([#3187](https://github.com/Heey-Global/verity/issues/3187)) ([d0ba572](https://github.com/Heey-Global/verity/commit/d0ba5727604c86434b5f902ce92bcddf64833f43))
+* **qa:** rebuild the case page and add Repair now ([#3214](https://github.com/Heey-Global/verity/issues/3214)) ([b355aec](https://github.com/Heey-Global/verity/commit/b355aec166819a3cc6c856c4aaae35551c4c4eb1))
+* **qa:** repair each case in one session named after it ([#3173](https://github.com/Heey-Global/verity/issues/3173)) ([11c42cb](https://github.com/Heey-Global/verity/commit/11c42cb9accc112fd5e897b9a2dbafd69d8732dc))
+* **qa:** show each case's real stage and why nobody repairs it ([#3208](https://github.com/Heey-Global/verity/issues/3208)) ([d01ea1a](https://github.com/Heey-Global/verity/commit/d01ea1a7be235b7716de147cd9260d7d12cf33a9))
+* **qa:** show the weekly numbers on the QA page ([#3183](https://github.com/Heey-Global/verity/issues/3183)) ([3e7596d](https://github.com/Heey-Global/verity/commit/3e7596d695bfdb9de64c665651ceb78ff972c2c6))
+* show invited members only what their project rights allow ([#3181](https://github.com/Heey-Global/verity/issues/3181)) ([d0284c1](https://github.com/Heey-Global/verity/commit/d0284c128a6553029fd32cbb890e705facbd10bb))
+
+
+### Bug Fixes
+
+* **mobile:** keep the app running on render errors and record fatal JS crashes ([#3218](https://github.com/Heey-Global/verity/issues/3218)) ([e339177](https://github.com/Heey-Global/verity/commit/e339177388efd9d8ace20cf00a2062423993a6f2))
+* **mobile:** remember dismissed running server hints ([#3206](https://github.com/Heey-Global/verity/issues/3206)) ([e1a1cbc](https://github.com/Heey-Global/verity/commit/e1a1cbc6c21a3bd9b5488737529d7acb57c3a227))
+* **mobile:** stack secret approval flow so names are never truncated ([#3212](https://github.com/Heey-Global/verity/issues/3212)) ([67e807f](https://github.com/Heey-Global/verity/commit/67e807f62f74ef00bc7d49b5b4fa7636c7598553))
+* **session:** keep the open pull request visible in chat ([#3160](https://github.com/Heey-Global/verity/issues/3160)) ([a0e3a54](https://github.com/Heey-Global/verity/commit/a0e3a545656b7c52f8a6bbc95823ce14f50ea3c6))
+* show invited members only the connectors that run for them ([#3197](https://github.com/Heey-Global/verity/issues/3197)) ([6c00eb6](https://github.com/Heey-Global/verity/commit/6c00eb605e576b4589bbbc7c69a7dbffcca0bc5f))
+
 ## [1.98.0](https://github.com/Heey-Global/verity/compare/mobile-v1.97.0...mobile-v1.98.0) (2026-12-01)
 
 
