@@ -193,10 +193,20 @@ export function installRepairSupervision(
   }
 }
 
-export function installRepairRoutes(app: FastifyInstance, ctx: ServerContext): void {
+export function installRepairRoutes(
+  app: FastifyInstance,
+  ctx: ServerContext,
+  wiring: Pick<RepairSupervisionWiring, 'canExecuteAs'>,
+): void {
   registerRepairRoutes(app, ctx.deps.eventStore);
-  registerProjectQARoutes(app, ctx.deps.eventStore, (projectId) => {
-    ctx.resources.invalidate(`/projects/${encodeURIComponent(projectId)}/qa`);
-  });
+  registerProjectQARoutes(
+    app,
+    ctx.deps.eventStore,
+    (projectId) => {
+      ctx.resources.invalidate(`/projects/${encodeURIComponent(projectId)}/qa`);
+    },
+    // The same check the supervisor makes before it repairs.
+    (userId, projectId) => wiring.canExecuteAs(userId, projectId),
+  );
   registerQASettingsRoutes(app, ctx.deps.eventStore, (id) => ctx.conductor.cancelTurn(id));
 }

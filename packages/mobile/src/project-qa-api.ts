@@ -49,6 +49,44 @@ export const projectQASummarySchema = z.object({
 });
 export type ProjectQASummary = z.infer<typeof projectQASummarySchema>;
 
+/**
+ * Why nobody repairs a failed case right now, in the server's order
+ * (packages/server/src/qa-repair-blocker.ts); a server test keeps both lists equal.
+ */
+export const qaRepairBlockerKinds = [
+  'qa_off',
+  'watching',
+  'paused',
+  'brake',
+  'own_session',
+  'unauthorized',
+  'exhausted',
+  'fork',
+  'branch_busy',
+  'queued',
+  'next_review',
+] as const;
+export type QARepairBlockerKind = (typeof qaRepairBlockerKinds)[number];
+
+const qaRepairBlockerSchema = z.object({
+  kind: z.enum(qaRepairBlockerKinds),
+  /** Queued: failed cases ahead of this one. */
+  ahead: z.number().optional(),
+  /** Next review: when QA looks at the case. */
+  at: z.string().optional(),
+});
+export type QARepairBlocker = z.infer<typeof qaRepairBlockerSchema>;
+
+export const qaCasePhases = ['failed', 'repairing', 'checking', 'green'] as const;
+
+/** Where an open case stands; absent from older servers and for settled cases. */
+const qaCaseStageSchema = z.object({
+  phase: z.enum(qaCasePhases),
+  // A reason this app does not know yet reads as none rather than failing the page.
+  blocker: qaRepairBlockerSchema.nullable().catch(null),
+});
+export type QACaseStage = z.infer<typeof qaCaseStageSchema>;
+
 const qaIssueSchema = z.object({
   id: z.string(),
   key: z.string(),
@@ -69,6 +107,10 @@ const qaIssueSchema = z.object({
   originSessionId: z.string().nullable(),
   detectedAt: z.string(),
   updatedAt: z.string(),
+  stage: qaCaseStageSchema
+    .nullish()
+    .catch(null)
+    .transform((value) => value ?? null),
 });
 export type QAIssue = z.infer<typeof qaIssueSchema>;
 
@@ -88,7 +130,7 @@ const qaActivitySchema = z.object({
 });
 export type QAActivity = z.infer<typeof qaActivitySchema>;
 
-const projectQAStateSchema = z.object({
+export const projectQAStateSchema = z.object({
   enabled: z.boolean(),
   coding: z.boolean(),
   mode: qaModeSchema.nullable(),

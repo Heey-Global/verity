@@ -1,5 +1,10 @@
-import type { QAIssue } from '../project-qa-api.js';
-import { qaIssueLabel } from './qaRole.js';
+import {
+  qaCasePhases,
+  type QAIssue,
+  type QARepairBlocker,
+  type QARepairBlockerKind,
+} from '../project-qa-api.js';
+import { clock, qaIssueLabel } from './qaRole.js';
 
 // The QA page lists cases, not steps (docs/ci-supervision.md): the ones still
 // open under "In progress", each with the phase it is in, and the settled ones
@@ -66,15 +71,77 @@ function base(issue: QAIssue): Omit<QAInProgressView, 'phase'> {
 
 const join = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(' · ');
 
+/** Why nobody repairs a failed case, as the list says it; one for every reason the server sends. */
+const BLOCKER_LABELS: Record<QARepairBlockerKind, (blocker: QARepairBlocker) => string> = {
+  qa_off: () => 'QA is off in settings',
+  watching: () => 'repairs are off, QA only watches',
+  paused: () => 'the project is paused',
+  brake: () => 'the emergency stop holds repairs',
+  own_session: () => 'waiting for its session',
+  unauthorized: () => 'QA may not repair in this project',
+  exhausted: () => 'no tries left',
+  fork: () => 'fork PR, QA can’t push here',
+  branch_busy: () => 'its branch is in use in a session',
+  queued: ({ ahead }) => (ahead ? `queued, ${String(ahead)} ahead` : 'queued, next in line'),
+  next_review: ({ at }) => (at ? `QA looks at it at ${clock(at)}` : 'QA looks at it next'),
+};
+
+/** The reason in the list's words. */
+export function qaBlockerLabel(blocker: QARepairBlocker): string {
+  return BLOCKER_LABELS[blocker.kind](blocker);
+}
+
 /**
- * Where an open case stands. Repairing while a try runs, by QA or by the
- * session that owns the pull request; checking once a try has ended and the
- * next check decides; failed while nobody works on it yet.
+ * Where an open case stands, as the server sees it: the live revision decides,
+ * so checks that came back red after a try show the case failed again, with the
+ * reason nobody repairs it yet. Older servers send no stage; their cases keep
+ * the estimate from tries and work in progress.
  */
 export function qaInProgressView(issue: QAIssue): QAInProgressView {
   const view = base(issue);
-  const who = issue.originSessionId ? 'its session' : 'QA';
   const tries = `try ${String(Math.max(1, issue.roundsUsed))} of ${String(issue.roundsAllowed)}`;
+  const stage = issue.stage;
+  if (!stage) return estimatedView(issue, view, tries);
+  const phase = qaCasePhases.indexOf(stage.phase);
+  const after = issue.roundsUsed > 0 ? tries : null;
+  switch (stage.phase) {
+    case 'repairing':
+      return {
+        ...view,
+        phase,
+        subtitle: join(
+          view.subtitle,
+          `${issue.originSessionId ? 'its session' : 'QA'} repairs, ${tries}`,
+        ),
+      };
+    case 'checking':
+      return {
+        ...view,
+        phase,
+        subtitle: join(view.subtitle, after ? `checks running after ${after}` : 'checks running'),
+      };
+    case 'green':
+      return { ...view, phase, subtitle: join(view.subtitle, 'checks pass') };
+    case 'failed':
+      return {
+        ...view,
+        phase,
+        subtitle: join(
+          view.subtitle,
+          after ? `failed after ${after}` : null,
+          stage.blocker ? qaBlockerLabel(stage.blocker) : null,
+        ),
+      };
+  }
+}
+
+/** The estimate for servers without a stage. */
+function estimatedView(
+  issue: QAIssue,
+  view: Omit<QAInProgressView, 'phase'>,
+  tries: string,
+): QAInProgressView {
+  const who = issue.originSessionId ? 'its session' : 'QA';
   if (issue.repairing)
     return { ...view, phase: 1, subtitle: join(view.subtitle, `${who} repairs, ${tries}`) };
   if (issue.roundsUsed > 0)

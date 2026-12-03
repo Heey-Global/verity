@@ -1,5 +1,6 @@
 import { permitsBackgroundPr } from './pr-background-policy.js';
 import { observationFailure } from './forge-observation-error.js';
+import { evidenceFork, repairBlocker, type QARepairFacts } from './qa-repair-blocker.js';
 import type { AgentEvent } from '@verity/events';
 import { randomUUID } from 'node:crypto';
 import {
@@ -90,29 +91,37 @@ export function createRepairSupervisor(deps: RepairSupervisorDeps) {
   const fingerprints = new Map<string, string>();
   let wasBraked = false;
   async function delegate(mandate: RepairMandate, incident: RepairIncident): Promise<void> {
-    if (
-      stopped ||
-      (deps.enabled && !(await deps.enabled())) ||
-      mandate.mode !== 'automatic' ||
-      incident.state !== 'open' ||
-      !permitsBackgroundPr(await deps.store.getProject(incident.project_id))
-    )
-      return;
-    if (await store.sessionOrigin(incident.project_id, incident.resource)) return;
-    if (!(await deps.authorized(mandate.sponsor_user_id, mandate.project_id))) return;
-    const globalRevision = deps.enabled ? (await store.qa()).revision : undefined;
-    const attempts = await store.budgetUsed(incident.project_id, incident.resource);
-    if (attempts >= (await store.projectQA.roundsAllowed(incident.id))) {
-      await store.blockExhausted(incident.id);
+    if (stopped || incident.state !== 'open') return;
+    // The same reasons the QA page names (qa-repair-blocker.ts), checked in its order.
+    const facts: QARepairFacts = {
+      qaEnabled: !deps.enabled || (await deps.enabled()),
+      mode: mandate.mode,
+      projectRunning: permitsBackgroundPr(await deps.store.getProject(incident.project_id)),
+      braked: (await store.projectQA.brake()) !== null,
+      ownSession: !!(await store.sessionOrigin(incident.project_id, incident.resource)),
+      authorized: await deps.authorized(mandate.sponsor_user_id, mandate.project_id),
+      roundsUsed: await store.budgetUsed(incident.project_id, incident.resource),
+      roundsAllowed: await store.projectQA.roundsAllowed(incident.id),
+      fork: evidenceFork(incident.evidence),
+    };
+    const blocker = repairBlocker(facts);
+    if (blocker) {
+      if (blocker.kind === 'exhausted') await store.blockExhausted(incident.id);
       return;
     }
-    const evidence = JSON.parse(incident.evidence) as { fork?: boolean; branch?: string };
-    if (evidence.fork) return;
+    const globalRevision = deps.enabled ? (await store.qa()).revision : undefined;
+    let branch: string | undefined;
+    try {
+      const parsed = (JSON.parse(incident.evidence) as { branch?: unknown }).branch;
+      branch = typeof parsed === 'string' ? parsed : undefined;
+    } catch {
+      branch = undefined;
+    }
     const target =
-      incident.resource.startsWith('pr:') && evidence.branch
-        ? await deps.target(incident.project_id, evidence.branch, incident.resource)
+      incident.resource.startsWith('pr:') && branch
+        ? await deps.target(incident.project_id, branch, incident.resource)
         : { blocked: false };
-    if (target.blocked) return;
+    if (repairBlocker({ ...facts, branchBusy: target.blocked })) return;
     // One case, one session: every try and every later failure of the case goes
     // back to the session QA repaired it in, as long as that session exists.
     const caseSession = incident.issue_id

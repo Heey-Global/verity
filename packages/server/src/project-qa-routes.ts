@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   OPEN_TASK_STATUSES,
+  QA_PARALLEL_REPAIRS,
   qaEvidenceTitle,
   type EventStore,
   type ProjectPermission,
@@ -10,7 +11,10 @@ import {
 } from '@verity/store';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { permitsBackgroundPr } from './pr-background-policy.js';
+import { casePhase, waitingBlocker, type QACaseStage } from './qa-case-stage.js';
 import { projectQAMetrics } from './qa-metrics-weeks.js';
+import { evidenceFork, repairBlocker } from './qa-repair-blocker.js';
 import { QA_TIME_LOST_WINDOW_MS, qaTimeLostTaskId } from './qa-time-lost.js';
 import { ownerId } from './tasks-routes.js';
 
@@ -42,7 +46,12 @@ interface PublicQAIssue {
   originSessionId: string | null;
   detectedAt: string;
   updatedAt: string;
+  /** Where an open case stands and why nobody repairs it; null once settled. */
+  stage: QACaseStage | null;
 }
+
+/** Whether QA's sponsor may still run agents in the project. */
+export type QASponsorCheck = (userId: string, projectId: string) => Promise<boolean>;
 
 /** One step of QA's activity as the QA page lists it. */
 interface PublicQAActivity {
@@ -88,13 +97,18 @@ function failing(incident: RepairIncident | undefined): string | null {
 }
 
 /** The QA role of one coding project as the app shows it. */
-async function projectQAState(store: EventStore, projectId: string) {
+async function projectQAState(
+  store: EventStore,
+  projectId: string,
+  sponsorAllowed?: QASponsorCheck,
+) {
   const qa = await store.repairs.qa();
   const project = await store.getProject(projectId);
   const coding = !!project && ['github', 'forgejo'].includes(project.kind ?? 'github');
   const mandate = await store.repairs.mandate(projectId);
   const role = await store.repairs.projectQA.role(projectId);
   const incidents = await store.repairs.incidents(projectId);
+  const braked = (await store.repairs.projectQA.brake()) !== null;
   const issues: PublicQAIssue[] = [];
   for (const issue of await store.repairs.projectQA.issues(projectId)) {
     const own = incidents.filter((i) => i.issue_id === issue.id);
@@ -103,6 +117,7 @@ async function projectQAState(store: EventStore, projectId: string) {
       own.find((i) => i.owner_session_id)?.owner_session_id ?? latest?.last_session_id ?? null;
     const session = sessionId ? await store.getSession(sessionId) : undefined;
     const used = latest ? await store.repairs.budgetUsed(projectId, latest.resource) : 0;
+    const allowed = latest ? await store.repairs.projectQA.roundsAllowed(latest.id) : 0;
     issues.push({
       id: issue.id,
       key: issue.key,
@@ -115,16 +130,56 @@ async function projectQAState(store: EventStore, projectId: string) {
       failing: failing(latest),
       incidents: own.length,
       roundsUsed: used,
-      roundsAllowed: latest ? await store.repairs.projectQA.roundsAllowed(latest.id) : 0,
+      roundsAllowed: allowed,
       repairing: own.some((i) => i.owner_session_id !== null),
       sessionId: session ? sessionId : null,
       sessionName: session?.name ?? null,
       originSessionId: latest?.originating_session_id ?? null,
       detectedAt: new Date(issue.created_at).toISOString(),
       updatedAt: new Date(issue.updated_at).toISOString(),
+      stage:
+        issue.state === 'open'
+          ? {
+              phase: casePhase(own),
+              // The supervisor's own reasons, in its order (qa-repair-blocker.ts).
+              blocker: repairBlocker({
+                qaEnabled: qa.enabled,
+                mode: mandate?.mode ?? null,
+                // QA reviews only active projects, so a sleeping one waits too.
+                projectRunning:
+                  permitsBackgroundPr(project) && project?.state === 'active' && !project.archived,
+                braked,
+                ownSession: !!latest?.originating_session_id,
+                authorized:
+                  !mandate ||
+                  !sponsorAllowed ||
+                  (await sponsorAllowed(mandate.sponsor_user_id, projectId)),
+                roundsUsed: used,
+                roundsAllowed: allowed,
+                fork: evidenceFork(latest?.evidence),
+              }),
+            }
+          : null,
     });
   }
   const checkedAt = mandate?.checked_at ? new Date(mandate.checked_at).toISOString() : null;
+  // A failed case nothing else holds back waits for a free slot or QA's next review;
+  // the earlier failure goes first.
+  const running =
+    incidents.filter((i) => i.owner_session_id !== null).length +
+    (await store.qaAssignments.list()).filter((a) => a.project_id === projectId).length;
+  const free = issues
+    .filter((i) => i.stage?.phase === 'failed' && !i.stage.blocker)
+    .sort((a, b) => Date.parse(a.detectedAt) - Date.parse(b.detectedAt));
+  free.forEach((issue, ahead) => {
+    issue.stage!.blocker = waitingBlocker({
+      running,
+      capacity: QA_PARALLEL_REPAIRS,
+      ahead,
+      checkedAt,
+      now: Date.now(),
+    });
+  });
   const fresh = !!checkedAt && Date.now() - Date.parse(checkedAt) < FRESH_MS;
   const unreadable =
     !mandate || ['unavailable', 'access-revoked', 'pending'].includes(mandate.health);
@@ -252,6 +307,7 @@ export function registerProjectQARoutes(
   app: FastifyInstance,
   store: EventStore,
   changed: (projectId: string) => void,
+  sponsorAllowed?: QASponsorCheck,
 ): void {
   const params = z.object({ id: z.string().min(1) });
   const allowed = async (request: FastifyRequest, projectId: string, permission: Permission) => {
@@ -266,7 +322,7 @@ export function registerProjectQARoutes(
     const { id } = params.parse(request.params);
     if (!(await allowed(request, id, 'read')))
       return reply.code(403).send({ error: 'Project access required' });
-    return projectQAState(store, id);
+    return projectQAState(store, id, sponsorAllowed);
   });
   app.get('/projects/:id/qa/metrics', async (request, reply) => {
     const { id } = params.parse(request.params);
@@ -319,7 +375,7 @@ export function registerProjectQARoutes(
         .code(409)
         .send({ error: 'This issue no longer waits for a decision. Refresh QA.' });
     changed(id);
-    return { state: await projectQAState(store, id) };
+    return { state: await projectQAState(store, id, sponsorAllowed) };
   });
   app.post('/settings/qa/brake/release', async (request, reply) => {
     if (!request.localUserId || !(await store.isActiveAdministrator(request.localUserId)))

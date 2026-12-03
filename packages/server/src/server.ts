@@ -497,7 +497,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   });
   installMeetingIntake(app, ctx, { attendeeMeetings, spawn: sessionCreate.spawn });
 
-  installRepairRoutes(app, ctx);
+  installRepairRoutes(app, ctx, { canExecuteAs });
   installAssistant(app, ctx, {
     assistantToolDeps,
     summarizeSession,
