@@ -101,7 +101,7 @@ describe('MCP Apps calls without a Verity approval', () => {
     expect(f.authorizeRequest).toHaveBeenCalledTimes(2);
   });
 
-  it('runs calls of people without a known account too, as before for read-only tools', async () => {
+  it('runs calls without a known account, which the session rights already admitted', async () => {
     const f = setup();
     f.actAs(null);
     expect((await f.call('refresh')).statusCode).toBe(200);
