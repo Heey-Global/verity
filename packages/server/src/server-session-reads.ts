@@ -372,7 +372,8 @@ export function installSessionReads(
         viewer:
           session.projectId == null
             ? await viewerRights.outsideProjects(viewer)
-            : await viewerRights.inProject(viewer, session.projectId),
+            : // One membership read, as each project row on Home is answered.
+              (await viewerRights.inProjects(viewer, [session.projectId])).get(session.projectId)!,
       };
     },
   });
