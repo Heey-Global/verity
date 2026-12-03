@@ -31,7 +31,7 @@ beforeEach(async () => {
         repo: id,
         container_name: `verity-acme--${id}`,
         state: 'active',
-        created_by_user_id: id === 'own' || id === 'control' ? 'member' : 'admin',
+        created_by_user_id: ['own', 'control'].includes(id) ? 'member' : 'admin',
         ...(id === 'control' ? { kind: 'control_plane' } : {}),
       })
       .execute();
@@ -102,5 +102,16 @@ describe('a viewer’s project rights', () => {
       ADMINISTRATOR_VIEWER,
     );
     expect(await rights(false).inProject('member', 'readonly')).toBe(ADMINISTRATOR_VIEWER);
+  });
+
+  it('gives no one but administrators rights outside a project', async () => {
+    expect(await rights().outsideProjects('admin')).toBe(ADMINISTRATOR_VIEWER);
+    expect(await rights().outsideProjects('member')).toEqual({
+      canExecute: false,
+      canCode: false,
+      canManage: false,
+      isAdministrator: false,
+      canDelete: false,
+    });
   });
 });

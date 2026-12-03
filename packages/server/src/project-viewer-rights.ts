@@ -53,6 +53,8 @@ export interface ProjectViewerRights {
   inProject(viewer: string, projectId: string): Promise<ProjectViewer>;
   /** The viewer's rights in each listed project, from one membership read. */
   inProjects(viewer: string, projectIds: readonly string[]): Promise<Map<string, ProjectViewer>>;
+  /** Outside any project only administrators act, as the route policy decides. */
+  outsideProjects(viewer: string): Promise<ProjectViewer>;
 }
 
 export function createProjectViewerRights(
@@ -83,5 +85,7 @@ export function createProjectViewerRights(
       const rights = await store.listProjectRights(viewer);
       return new Map(projectIds.map((id) => [id, memberViewer(rights.get(id) ?? NO_RIGHTS)]));
     },
+    outsideProjects: async (viewer) =>
+      (await unrestricted(viewer)) ? ADMINISTRATOR_VIEWER : memberViewer(NO_RIGHTS),
   };
 }
