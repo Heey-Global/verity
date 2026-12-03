@@ -39,7 +39,8 @@ def kill_helper(parent_pid, proc=Path('/proc')):
     # Sampling after the syscall bounds dispatch even if this process was descheduled.
     killed_at = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
     wait_for_exit(helper['pid'], proc)
-    return {'helper': helper, 'killedAtBootNs': str(killed_at)}
+    exited_at = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+    return {'helper': helper, 'killedAtBootNs': str(killed_at), 'exitedAtBootNs': str(exited_at)}
 
 
 if __name__ == '__main__':

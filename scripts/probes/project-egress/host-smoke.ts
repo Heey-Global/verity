@@ -1234,16 +1234,15 @@ try {
   assert.ok((await docker('logs', 'veh-direct')).includes('helper-retained'));
 
   const helperBeforeKill = await kernel();
-  const { helper, killedAtBootNs } = JSON.parse(
+  const { helper, killedAtBootNs, exitedAtBootNs } = JSON.parse(
     (await exec('/usr/bin/python3', ['/probe/kill-helper.py', String(process.pid)])).stdout,
-  ) as { helper: { pid: number; command: string }; killedAtBootNs: string };
+  ) as { helper: { pid: number; command: string }; killedAtBootNs: string; exitedAtBootNs: string };
   const helperAfterKillState = await readFile(`/proc/${helper.pid}/stat`, 'utf8')
     .then((value) => value.split(') ')[1]!.split(' ')[0]!)
     .catch(() => 'gone');
   assert.ok(['gone', 'Z'].includes(helperAfterKillState));
   const helperLive = await kernel(true);
-  // Sample against this host's actual captured deadline, leaving observation time
-  // inside the unchanged two-second bound rather than adding fixed sleeps to it.
+  // Sample at the host deadline while retaining the two-second observation bound.
   const helperRemainingNs = BigInt(helperLive.deadline_ns) - BigInt(helperLive.clocks.bootBeforeNs);
   await delay(Math.max(0, Number(helperRemainingNs) / 1_000_000) + 50);
   const helperExpired = await kernel(true);
@@ -1254,6 +1253,7 @@ try {
     JSON.stringify({
       helper,
       killedAtBootNs,
+      exitedAtBootNs,
       beforeKill: helperBeforeKill,
       signal: 'SIGKILL',
       afterKillState: helperAfterKillState,

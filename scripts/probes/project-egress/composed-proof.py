@@ -81,7 +81,9 @@ def verify(directory):
     assert deadline >= int(before_kill['deadline_ns'])
     killed_at = int(helper['killedAtBootNs'])
     assert int(before_kill['clocks']['bootBeforeNs']) <= killed_at < deadline
-    assert killed_at <= int(live['clocks']['bootBeforeNs'])
+    exited_at = int(helper['exitedAtBootNs'])
+    assert killed_at <= exited_at < deadline
+    assert exited_at <= int(live['clocks']['bootBeforeNs'])
     assert int(before_kill['clocks']['bootBeforeNs']) <= int(live['clocks']['bootBeforeNs'])
     assert int(live['clocks']['bootBeforeNs']) <= int(expired['clocks']['bootBeforeNs'])
     assert int(expired['clocks']['bootBeforeNs']) >= deadline

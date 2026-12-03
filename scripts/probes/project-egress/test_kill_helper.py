@@ -31,7 +31,7 @@ class KillHelperTests(unittest.TestCase):
             with patch.object(module.os, 'kill', side_effect=lambda *args: events.append(args)), patch.object(
                     module.time, 'clock_gettime_ns', side_effect=lambda clock: events.append(clock) or 789):
                 result = module.kill_helper(123, root)
-            self.assertEqual(events, [(456, signal.SIGKILL), time.CLOCK_BOOTTIME])
+            self.assertEqual(events, [(456, signal.SIGKILL), time.CLOCK_BOOTTIME, time.CLOCK_BOOTTIME])
             self.assertEqual(result['killedAtBootNs'], '789')
 
     def test_waits_through_pending_signal_delivery(self):
@@ -75,7 +75,8 @@ class KillHelperTests(unittest.TestCase):
                 after = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
                 self.assertEqual(child.wait(timeout=5), -signal.SIGKILL)
                 self.assertLessEqual(before, int(result['killedAtBootNs']))
-                self.assertLessEqual(int(result['killedAtBootNs']), after)
+                self.assertLessEqual(int(result['killedAtBootNs']), int(result['exitedAtBootNs']))
+                self.assertLessEqual(int(result['exitedAtBootNs']), after)
         finally:
             if child.poll() is None:
                 child.kill()
