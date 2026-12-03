@@ -62,12 +62,13 @@ export function registerRepairRoutes(app: FastifyInstance, store: EventStore): v
     return { accepted: true };
   });
   // A project QA's cards concern only its project, for people who may act there.
-  app.get('/sessions/:id/qa-approvals', async (request, reply) => {
+  // Members without Code see no card rather than an error: the route answers every
+  // reader of the session, and a refusal would surface in each one they open.
+  app.get('/sessions/:id/qa-approvals', async (request) => {
     const { id } = params.parse(request.params);
     const role = await store.repairs.projectQA.roleForSession(id);
     if (!role) return { proposals: [] };
-    if (!(await allowed(request, role.project_id, 'execute')))
-      return reply.code(403).send({ error: 'Project execution permission required' });
+    if (!(await allowed(request, role.project_id, 'code'))) return { proposals: [] };
     return {
       proposals: (await store.repairs.qaProposals()).filter(
         (p) => p.project_id === role.project_id,
