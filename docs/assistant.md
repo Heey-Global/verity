@@ -213,7 +213,9 @@ Both devices show it the same way:
   turn's do, under the same count and size limits, and show in the conversation
   as in a session. Until the server has a message, its attachments wait as
   files on the phone beside the outbox, survive a restart and are deleted once
-  it is delivered or discarded. A server from before attachments refuses them,
+  it is delivered or discarded. In the web app they wait in the browser's
+  storage instead, which holds only a few megabytes; a message that does not
+  fit is not sent and stays in the composer. A server from before attachments refuses them,
   and the app says to update it. The Watch sends text only.
 - **Needs you** holds the open cases. On the phone the assistant's question and
   approvals wait in the panel, counted on the V; Home's "For you" holds the
