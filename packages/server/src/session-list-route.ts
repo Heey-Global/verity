@@ -233,7 +233,7 @@ export function registerSessionListRoute(
             ...summary,
             ...planningPresented({ planning: summary.planning, planningPlan }),
             // Their own star wins; one they never set keeps the shared one.
-            favorite: view?.favorite ?? summary.favorite,
+            ...(view?.favorite != null ? { favorite: view.favorite } : {}),
             ...(ordered.has(summary.sessionId)
               ? { sortOrder: ordered.get(summary.sessionId)! }
               : {}),

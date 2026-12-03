@@ -10,7 +10,7 @@ const sessionFavoriteSchema = z.object({
   sessionId: z.string().min(1),
   favorite: z.boolean(),
 });
-export type SessionFavorite = z.infer<typeof sessionFavoriteSchema>;
+type SessionFavorite = z.infer<typeof sessionFavoriteSchema>;
 
 export function sessionFavoriteClient(
   request: (path: string, init: TransportRequestInit) => Promise<Response>,

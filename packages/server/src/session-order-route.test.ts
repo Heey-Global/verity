@@ -5,7 +5,7 @@ import { registerSessionOrderRoute } from './session-order-route.js';
 it('validates the project-scoped request and returns canonical membership', async () => {
   const app = Fastify();
   const reorderSessions = vi.fn().mockResolvedValue(['new', 'a']);
-  registerSessionOrderRoute(app, { store: { reorderSessions } });
+  registerSessionOrderRoute(app, { store: { reorderSessions } as never });
   const response = await app.inject({
     method: 'PATCH',
     url: '/sessions/order',
@@ -28,7 +28,7 @@ it('validates the project-scoped request and returns canonical membership', asyn
 it('returns membership conflicts and absent project errors without hiding database failures', async () => {
   const app = Fastify();
   const reorderSessions = vi.fn();
-  registerSessionOrderRoute(app, { store: { reorderSessions } });
+  registerSessionOrderRoute(app, { store: { reorderSessions } as never });
   for (const [message, status] of [
     ['Session belongs to another project', 409],
     ['Project not found', 404],

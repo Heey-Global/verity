@@ -1977,8 +1977,6 @@ const sessionRenamedSchema = z.object({
 });
 export type SessionRenamed = z.infer<typeof sessionRenamedSchema>;
 
-export type { SessionFavorite } from './sessionFavorite.js';
-
 const sessionModelSwitchedSchema = z.object({
   sessionId: z.string().min(1),
   model: z.string().min(1),
