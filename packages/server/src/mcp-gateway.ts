@@ -11,7 +11,7 @@ import type {
   BrokeredToolApprovalRecord,
 } from './brokered-tool-approval-store.js';
 import { sessionCoordinationRequestSchema } from './session-coordination-request.js';
-import { withProjectTransportAuthority } from './project-transport-authority.js';
+import { anyAbortSignal, withProjectTransportAuthority } from './project-transport-authority.js';
 import { DOPPLER_CONNECTION_REQUIRED_MESSAGE } from './doppler-credential.js';
 import type { InternalConnectionIdentity } from './internal-listener.js';
 import { capabilityVariants, capabilityArguments } from './agent-capabilities.js';
@@ -273,13 +273,12 @@ export interface McpGatewayDeps {
       request: unknown;
     },
   ): Promise<void>;
+  /** Return true when durable, user-created product state already authorizes this tool call.
+   * The call remains authenticated, MAC-keyed, audited, and subject to `authorizeCall` plus the
+   * executor's own checks; only the per-call permission card is skipped. */
   authorizationSnapshot?(
-    input: McpGatewayCaller & {
-      projectId: string;
-      toolName: GatewayToolName;
-      request: unknown;
-      signal: AbortSignal | undefined;
-    },
+    input: McpGatewayCaller & { projectId: string; toolName: GatewayToolName; request: unknown },
+    signal?: AbortSignal,
   ): Promise<string | undefined>;
   hasStandingAuthorization?(
     input: McpGatewayCaller & {
@@ -999,20 +998,11 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
         jsonRpcError(id, METHOD_NOT_FOUND, 'Tool unavailable for this session'),
       );
     }
-    const snapshotSignal =
-      signal && transport
-        ? AbortSignal.any([signal, transport.signal])
-        : (signal ?? transport?.signal);
+    const snapshotInput = { projectId, sessionId, turnId, toolName, request: request.data };
+    const snapshotSignal = anyAbortSignal(signal, transport?.signal);
     let authorizationSnapshot: string | undefined;
     try {
-      authorizationSnapshot = await deps.authorizationSnapshot?.({
-        projectId,
-        sessionId,
-        turnId,
-        toolName,
-        request: request.data,
-        signal: snapshotSignal,
-      });
+      authorizationSnapshot = await deps.authorizationSnapshot?.(snapshotInput, snapshotSignal);
     } catch (error) {
       if (toolName === 'verity_network_shares' && error instanceof ControlPlaneSessionToolError)
         return refuseControlPlane(error);
@@ -1231,20 +1221,21 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
     let result: unknown;
     try {
       if (authorizationSnapshot !== undefined) {
-        const current = await deps.authorizationSnapshot?.({
-          projectId,
-          sessionId,
-          turnId,
-          toolName,
-          request: request.data,
-          signal: snapshotSignal,
-        });
+        const current = await deps.authorizationSnapshot?.(snapshotInput, snapshotSignal);
         if (current !== authorizationSnapshot)
           throw new ControlPlaneSessionAuthorityError(
             'Tool access changed while waiting for approval. Submit the operation again.',
           );
       }
-      // Recheck the caller after approval and before claiming execution.
+      // A card can be parked for minutes, and the caller's turn may settle while it waits —
+      // which retires the bearer that admitted this call. Re-check the credential on the way
+      // out of the wait, so an approval cannot land a call on a turn that no longer exists.
+      //
+      // This is the last point at which a check means anything, and it does not need a lease
+      // to be exact: nothing awaits between the resolve below and entering `invokeTool`, so a
+      // release cannot interleave there. A turn that settles once the call is on the wire is
+      // not a window any check could close — the request has left. What bounds that case is
+      // the tool's own at-most-once fence, which keys on the turn this bearer named.
       if (detachedApproval && deps.detachedApprovals) {
         await deps.authorizeDetachedApproval?.({
           projectId,
@@ -1329,6 +1320,7 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
               {
                 ...transport.identity,
                 continuationSignal: transport.signal,
+                // A caller that gave up must not keep a re-authorization poll querying the pool.
                 signal: signal ? AbortSignal.any([transport.signal, signal]) : transport.signal,
                 authorize: async () => {
                   if (transport.identity.projectId !== projectId)

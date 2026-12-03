@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  networkShareIsMutation,
   decodeNetworkSharePath,
   escapedNetworkSharePath,
   networkShareCommitsResult,
@@ -25,4 +26,11 @@ it('only advertises escaped paths within the decoded length limit', () => {
   const maxLength = ('\uF022'.repeat(255) + '/').repeat(4);
   expect(decodeNetworkSharePath(escapedNetworkSharePath(maxLength)!)).toBe(maxLength);
   expect(escapedNetworkSharePath(maxLength + 'a')).toBeUndefined();
+});
+
+it('lets read-only people follow and cancel their own transfers', () => {
+  // Classed as changes, both would need write access and strand a read-only download.
+  expect(networkShareIsMutation({ action: 'transfer_status' })).toBe(false);
+  expect(networkShareIsMutation({ action: 'transfer_cancel' })).toBe(false);
+  expect(networkShareIsMutation({ action: 'upload' })).toBe(true);
 });

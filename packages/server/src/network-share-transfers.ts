@@ -5,6 +5,7 @@ import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
 type Transfer = {
   id: string;
   owner: string;
+  kind: 'transfer' | 'deletion';
   invocationId: string | undefined;
   abort: AbortController;
   status: 'running' | 'complete' | 'failed' | 'cancelled';
@@ -19,6 +20,8 @@ const RETENTION_MS = 60 * 60 * 1000;
 const DEADLINE_MS = 2 * 60 * 60 * 1000;
 const ACTIVE_PER_OWNER = 2;
 const ACTIVE_TOTAL = 16;
+/** Each deletion holds a pooled database connection for its grant lock. */
+const ACTIVE_DELETIONS = 4;
 
 export function createNetworkShareTransfers() {
   const transfers = new Map<string, Transfer>();
@@ -33,6 +36,7 @@ export function createNetworkShareTransfers() {
       owner: string,
       invocationId: string | undefined,
       work: (signal: AbortSignal) => Promise<unknown>,
+      kind: Transfer['kind'] = 'transfer',
     ) {
       const continueTransport = projectTransportContinuation();
       if (!continueTransport)
@@ -41,6 +45,7 @@ export function createNetworkShareTransfers() {
         );
       let active = 0;
       let mine = 0;
+      let deletions = 0;
       for (const [id, transfer] of transfers) {
         if (transfer.finishedAt !== undefined && Date.now() - transfer.finishedAt > RETENTION_MS) {
           transfers.delete(id);
@@ -49,11 +54,17 @@ export function createNetworkShareTransfers() {
         if (transfer.status === 'running') {
           active++;
           if (transfer.owner === owner) mine++;
+          if (transfer.kind === 'deletion') deletions++;
         }
         if (invocationId && transfer.owner === owner && transfer.invocationId === invocationId)
           return describe(transfer);
       }
-      if (mine >= ACTIVE_PER_OWNER || active >= ACTIVE_TOTAL || transfers.size >= 1000)
+      if (
+        mine >= ACTIVE_PER_OWNER ||
+        active >= ACTIVE_TOTAL ||
+        (kind === 'deletion' && deletions >= ACTIVE_DELETIONS) ||
+        transfers.size >= 1000
+      )
         throw new ControlPlaneSessionToolError(
           'The server is busy with NAS transfers. Try again shortly.',
         );
@@ -61,6 +72,7 @@ export function createNetworkShareTransfers() {
         id: randomUUID(),
         invocationId,
         owner,
+        kind,
         abort: new AbortController(),
         status: 'running',
         settled: Promise.resolve(),

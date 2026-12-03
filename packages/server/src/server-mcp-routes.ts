@@ -1174,8 +1174,8 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
           return;
         await controlPlaneSessionTools.authorizeCaller({ projectId, sessionId });
       },
-      authorizationSnapshot: async (input) => {
-        const { sessionId, turnId, projectId, toolName, request, signal } = input;
+      authorizationSnapshot: async (input, signal) => {
+        const { sessionId, turnId, projectId, toolName, request } = input;
         if (
           toolName === 'verity_qa_analysis' &&
           (request as { action: string }).action === 'request_assignment'

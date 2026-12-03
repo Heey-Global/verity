@@ -398,8 +398,8 @@ export function createNetworkShareTool(deps: {
       input: Input & {
         approvedByCard?: boolean;
         authorizationSnapshot?: string;
-        /** Set for the managed job that executes an approved recursive deletion. */
-        managedDeletion?: boolean;
+        /** Set inside a managed job, which has its own deadline and cancellation. */
+        managedJob?: boolean;
       },
     ): Promise<unknown> {
       const resolved = await resolve(input);
@@ -412,7 +412,12 @@ export function createNetworkShareTool(deps: {
         );
       if ((request.action === 'upload' || request.action === 'download') && request.background)
         return transfers.start(await transferOwner(input), input.invocationId, (signal) =>
-          tool.invoke({ ...input, signal, request: { ...request, background: false } }),
+          tool.invoke({
+            ...input,
+            signal,
+            managedJob: true,
+            request: { ...request, background: false },
+          }),
         );
       if (request.action === 'folders') {
         const folders = await deps.store.networkShares.projectFolders(input.projectId);
@@ -454,16 +459,20 @@ export function createNetworkShareTool(deps: {
         request.action === 'delete' &&
         request.recursive === true &&
         tree &&
-        input.managedDeletion !== true
+        input.managedJob !== true
       ) {
         // Large trees outlast one gateway call. The approval travels with the
         // job, which revalidates it and stays bound to the turn and transport.
         const owner = await transferOwner(input);
-        const job = transfers.start(owner, input.invocationId, (signal) =>
-          tool.invoke({ ...input, signal, managedDeletion: true }).catch((error: unknown) => {
-            // Keep the reason visible in the job status: re-approve, retry or refused.
-            throw toolError(error);
-          }),
+        const job = transfers.start(
+          owner,
+          input.invocationId,
+          (signal) =>
+            tool.invoke({ ...input, signal, managedJob: true }).catch((error: unknown) => {
+              // Keep the reason visible in the job status: re-approve, retry or refused.
+              throw toolError(error);
+            }),
+          'deletion',
         );
         if (job.status !== 'running') return job;
         return transfers.settle(owner, job.transferId, RECURSIVE_DELETE_WAIT_MS, input.signal);
@@ -545,7 +554,7 @@ export function createNetworkShareTool(deps: {
           const upload = deps.client.upload?.bind(deps.client);
           if (!upload)
             throw new ControlPlaneSessionToolError('Network share uploads are unavailable.');
-          const signal = projectTransportSignal(input.signal ?? new AbortController().signal);
+          const signal = projectTransportSignal(transferSignal(input));
           const size = await uploadFromWorktree(
             session.worktree,
             request.workspacePath,
@@ -581,7 +590,7 @@ export function createNetworkShareTool(deps: {
           const download = deps.client.download?.bind(deps.client);
           if (!download)
             throw new ControlPlaneSessionToolError('Network share downloads are unavailable.');
-          const signal = projectTransportSignal(input.signal ?? new AbortController().signal);
+          const signal = projectTransportSignal(transferSignal(input));
           return downloadToWorktree(
             session.worktree,
             request.workspacePath,
@@ -725,6 +734,15 @@ export function createNetworkShareTool(deps: {
     },
   };
   return tool;
+}
+
+/** A foreground transfer must end even if the NAS hangs; long ones belong in a managed job. */
+const FOREGROUND_TRANSFER_MS = 5 * 60_000;
+
+function transferSignal(input: { signal?: AbortSignal | undefined; managedJob?: boolean }) {
+  if (input.managedJob === true && input.signal) return input.signal;
+  const deadline = AbortSignal.timeout(FOREGROUND_TRANSFER_MS);
+  return input.signal ? AbortSignal.any([input.signal, deadline]) : deadline;
 }
 
 const RECURSIVE_DELETE_WAIT_MS = 45_000;

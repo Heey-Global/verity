@@ -113,3 +113,9 @@ export async function projectTransportFetch<T, I extends { signal?: AbortSignal 
     signal: projectTransportSignal(init.signal ?? AbortSignal.timeout(20_000)),
   });
 }
+
+/** Aborts when any of the given signals does; `undefined` when none is given. */
+export function anyAbortSignal(...signals: (AbortSignal | undefined)[]): AbortSignal | undefined {
+  const present = signals.filter((signal): signal is AbortSignal => signal !== undefined);
+  return present.length > 1 ? AbortSignal.any(present) : present[0];
+}

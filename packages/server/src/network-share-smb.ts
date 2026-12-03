@@ -500,6 +500,18 @@ export function isNetworkShareMetadataVersion(version: string | undefined): vers
 
 export type ApprovedSmbFile = { digest: string; size: number };
 const MAX_DELETE_ENTRIES = 500;
+/**
+ * Verified deletion hashes every byte before the card, again after approval
+ * and under the delete lock. The post-approval pass must finish inside the
+ * gateway's window, and the deletion inside the grant lock's lease.
+ */
+export const MAX_VERIFIED_DELETE_BYTES = 512 * 1024 * 1024;
+const tooLargeToVerify = () =>
+  new NetworkShareError(
+    'failed',
+    undefined,
+    'Verified deletion supports at most 512 MB of file contents in one request. Delete large files or subfolders separately.',
+  );
 
 type DeleteInventory = { digest: string; files: number; folders: number; bytes: number };
 
@@ -620,6 +632,7 @@ async function deleteInventory(
   if (entries[0]!.kind !== 'folder') throw new NetworkShareError('not_a_folder');
   let files = 0;
   let bytes = 0;
+  let listedBytes = 0;
   for (const entry of entries) {
     if (entry.kind === 'file') {
       files++;
@@ -657,6 +670,9 @@ async function deleteInventory(
     for (const [index, path] of paths.entries()) {
       const info = metadata(succeeded(outputs[index]));
       if (info.kind !== children[index]!.kind) throw new NetworkShareError('conflict');
+      if (info.kind === 'file') listedBytes += info.size;
+      // Refuse before hashing anything that could not finish in time.
+      if (listedBytes > MAX_VERIFIED_DELETE_BYTES) throw tooLargeToVerify();
       entries.push({ name: path.slice(root.length + 1), digest: '', ...info });
     }
   }
@@ -1086,6 +1102,7 @@ export class SmbClient {
       const scoped = scopedSmbRun(run, signal);
       const info = await itemMetadata(scoped, target, path);
       if (info.kind !== 'file' || info.version !== version) throw new NetworkShareError('conflict');
+      if (info.size > MAX_VERIFIED_DELETE_BYTES) throw tooLargeToVerify();
       return { digest: await remoteDigest(scoped, target, path, dir, info.size), size: info.size };
     });
   }

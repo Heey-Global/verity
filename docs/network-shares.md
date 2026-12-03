@@ -146,7 +146,7 @@ The stat tool only reads SMB metadata.
 For deletion using a stat version, Verity computes a content checksum when
 creating the approval and compares it again under an exclusive SMB file
 handle. File content is kept out of the agent response. This path supports
-files larger than the content-read limit and uses the same server requirements
+files larger than the content-read limit, up to 512 MB, and uses the same server requirements
 as recursive deletion.
 
 Recursive deletion is available only on shares whose SMB server refuses to
@@ -174,10 +174,11 @@ The final content check and deletion use one exclusive SMB file handle. If the
 file is already open through SMB and the handle cannot be acquired, Verity
 stops. This operation requires SMB port 445 and Samba's Python bindings
 (`python3-samba` on Debian, included in the Verity server image).
-Every file is read in full when the approval is prepared, again when the
-deletion starts and once more under the exclusive handle, so the practical
-size of a tree is bounded by NAS read throughput and the two-hour limit of a
-managed operation.
+Every file is read in full when the approval is prepared, again after
+approval, when the deletion starts and once more under the exclusive handle.
+Deletion with a stat version and recursive deletion therefore cover at most
+512 MB of file contents per request; delete larger files or subfolders
+separately. At most four recursive deletions run on a server at once.
 It asks for one approval and shows the target, file and subfolder
 counts, and total size. The operation supports up to 500 entries, including the
 target folder. Verity checks the inventory again before removing its entries

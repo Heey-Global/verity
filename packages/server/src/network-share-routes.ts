@@ -186,6 +186,8 @@ function addressable(parent: string, name: string): boolean {
 }
 
 /** The reply for an adapter failure: a stable code and a message without NAS internals. */
+const GRANT_VERIFY_TIMEOUT_MS = 30_000;
+
 export function sendNetworkShareError(reply: FastifyReply, error: unknown) {
   if (error instanceof NetworkShareError) {
     const status =
@@ -508,7 +510,21 @@ export function installNetworkShares(app: FastifyInstance, ctx: NetworkShareRout
               targetRevision,
             },
             async () => {
-              await ctx.client.list(target, path);
+              // Runs under the grant lock; a slow NAS must not hold it for long.
+              let timer: NodeJS.Timeout | undefined;
+              try {
+                await Promise.race([
+                  ctx.client.list(target, path),
+                  new Promise<never>((_resolve, reject) => {
+                    timer = setTimeout(
+                      () => reject(new NetworkShareError('unreachable')),
+                      GRANT_VERIFY_TIMEOUT_MS,
+                    );
+                  }),
+                ]);
+              } finally {
+                clearTimeout(timer);
+              }
             },
           ),
       );
