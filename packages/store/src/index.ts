@@ -469,6 +469,7 @@ export {
   InvalidNetworkSharePathError,
   NetworkShareStore,
   NetworkShareTargetChangedError,
+  NetworkShareGrantBusyError,
   networkSharePathWithin,
   normalizeNetworkSharePath,
   type NetworkShareAccessMode,

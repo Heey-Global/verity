@@ -556,7 +556,7 @@ async function remoteDigest(
   dir: string,
   size: number,
 ): Promise<string> {
-  const reservation = BigInt(Math.max(size, 4096));
+  const reservation = BigInt(Math.max(size + 1, 4096));
   digestSpoolReserved += reservation;
   const local = join(dir, 'digest');
   try {
@@ -573,7 +573,7 @@ async function remoteDigest(
           target,
           [`get ${remote(path)} "${local}"`],
           local,
-          Math.max(size, 4096),
+          Math.max(size + 1, 4096),
           undefined,
           true,
         )
@@ -757,7 +757,7 @@ export class SmbClient {
             target,
             [`get ${remote(path)} "${local}"`],
             local,
-            Math.max(info.size, 4096),
+            Math.max(info.size + 1, 4096),
             signal,
             true,
             true,

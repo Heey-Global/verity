@@ -3,6 +3,7 @@
 // folder stops working for running sessions with their next call.
 import {
   networkSharePathWithin,
+  NetworkShareGrantBusyError,
   type EventStore,
   type ProjectNetworkShareFolderRecord,
 } from '@verity/store';
@@ -144,6 +145,8 @@ type Resolved = { request: NetworkShareRequest } & Partial<ResolvedNetworkShareI
 
 /** The tool's errors for a refusal: an unusable request, or a matter of access. */
 function toolError(error: unknown): unknown {
+  if (error instanceof NetworkShareGrantBusyError)
+    return new ControlPlaneSessionToolError(error.message);
   if (!(error instanceof NetworkShareRefusal)) return error;
   return error.code === 'invalid'
     ? new ControlPlaneSessionToolError(error.message)
@@ -502,6 +505,7 @@ export function createNetworkShareTool(deps: {
                   ),
                 ),
               ),
+            signal,
           );
           return { path: relative(sharePath), size };
         }

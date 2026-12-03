@@ -1,12 +1,17 @@
-import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { constants, createWriteStream } from 'node:fs';
+import { mkdtemp, open, rm, stat, statfs, writeFile } from 'node:fs/promises';
+import { pipeline } from 'node:stream/promises';
+import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
 import { join } from 'node:path';
 import { openWorkspaceSlot } from './workspace-file-slot.js';
+
+let uploadSpoolReserved = 0n;
 
 export async function uploadFromWorktree(
   worktree: string,
   path: string,
   upload: (source: string, size: number, verify: () => Promise<void>) => Promise<void>,
+  signal?: AbortSignal,
 ): Promise<number> {
   const slot = await openWorkspaceSlot(worktree, path);
   try {
@@ -26,8 +31,34 @@ export async function uploadFromWorktree(
           throw new Error('The workspace file changed during upload.');
       };
       await verify();
-      await upload(`/proc/${process.pid}/fd/${file.fd}`, size, verify);
-      return size;
+      uploadSpoolReserved += initial.size;
+      let staging: string | undefined;
+      try {
+        const { bavail, bsize } = await statfs(slot.stagingParent, { bigint: true });
+        if (bavail * bsize < uploadSpoolReserved + 2_000_000_000n)
+          throw new ControlPlaneSessionToolError(
+            'Insufficient disk space to stage the NAS upload.',
+          );
+        signal?.throwIfAborted();
+        staging = await mkdtemp(join(slot.stagingParent, '.verity-upload-'));
+        const snapshot = join(staging, 'payload');
+        if (size === 0) await writeFile(snapshot, '', { flag: 'wx', mode: 0o600 });
+        else {
+          await pipeline(
+            file.createReadStream({ start: 0, end: size - 1, autoClose: false }),
+            createWriteStream(snapshot, { flags: 'wx', mode: 0o600 }),
+            { ...(signal ? { signal } : {}) },
+          );
+        }
+        if ((await stat(snapshot)).size !== size)
+          throw new ControlPlaneSessionToolError('The workspace file changed during upload.');
+        await verify();
+        await upload(snapshot, size, verify);
+        return size;
+      } finally {
+        if (staging) await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+        uploadSpoolReserved -= initial.size;
+      }
     } finally {
       await file.close();
     }

@@ -51,6 +51,22 @@ export class InvalidNetworkSharePathError extends Error {
   }
 }
 
+export class NetworkShareGrantBusyError extends Error {
+  constructor() {
+    super(
+      'Another network-share grant change or recursive deletion is in progress. Try again shortly.',
+    );
+    this.name = 'NetworkShareGrantBusyError';
+  }
+}
+
+async function lockGrantPaths(db: Kysely<Database>): Promise<void> {
+  const result = await sql<{
+    locked: boolean;
+  }>`select pg_try_advisory_xact_lock(hashtext('network-share-grant-paths')) as locked`.execute(db);
+  if (!result.rows[0]?.locked) throw new NetworkShareGrantBusyError();
+}
+
 export class NetworkShareTargetChangedError extends Error {
   constructor() {
     super(
@@ -314,7 +330,7 @@ export class NetworkShareStore {
     ) => Promise<T>,
   ): Promise<T> {
     return this.db.transaction().execute(async (tx) => {
-      await sql`select pg_advisory_xact_lock(hashtext('network-share-grant-paths'))`.execute(tx);
+      await lockGrantPaths(tx);
       const lease = new AbortController();
       let pending: Promise<void> | undefined;
       const check = () => {
@@ -353,20 +369,24 @@ export class NetworkShareStore {
    * none is given (a new grant is read only then). Returns undefined when the
    * connection does not exist.
    */
-  async grantFolder(input: {
-    projectId: string;
-    connectionId: string;
-    path: string;
-    name: string;
-    accessMode?: NetworkShareFolderAccess | undefined;
-    /** Team members' levels, set with the grant; members not named keep theirs, or have none. */
-    memberAccess?: readonly { userId: string; accessMode: NetworkShareFolderAccess }[] | undefined;
-    /** The target the folder was verified on; a different current target refuses the grant. */
-    targetRevision?: string;
-  }): Promise<string | undefined> {
+  async grantFolder(
+    input: {
+      projectId: string;
+      connectionId: string;
+      path: string;
+      name: string;
+      accessMode?: NetworkShareFolderAccess | undefined;
+      /** Team members' levels, set with the grant; members not named keep theirs, or have none. */
+      memberAccess?:
+        readonly { userId: string; accessMode: NetworkShareFolderAccess }[] | undefined;
+      /** The target the folder was verified on; a different current target refuses the grant. */
+      targetRevision?: string;
+    },
+    verifyFolder?: () => Promise<void>,
+  ): Promise<string | undefined> {
     const path = normalizeNetworkSharePath(input.path);
     return this.db.transaction().execute(async (tx) => {
-      await sql`select pg_advisory_xact_lock(hashtext('network-share-grant-paths'))`.execute(tx);
+      await lockGrantPaths(tx);
       // Locked exclusively so grants on one share run one after another: two
       // first grants of the same folder must not both insert.
       const connection = await tx
@@ -378,6 +398,7 @@ export class NetworkShareStore {
       if (!connection) return undefined;
       if (input.targetRevision !== undefined && input.targetRevision !== connection.target_revision)
         throw new NetworkShareTargetChangedError();
+      await verifyFolder?.();
       // One grant per folder whatever its case; granting it again replaces it.
       const existing = await tx
         .selectFrom('project_network_share_folders')
