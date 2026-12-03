@@ -34,9 +34,9 @@ it('uses updated session snapshots and handlers for every action', () => {
   const next = { ...props, sessions: [session, props.sessions[1]!], onSelect: jest.fn() };
   hook.rerender(next);
   const actions = hook.result.current.get('a')!;
-  actions.onRename();
-  actions.onToggleFavorite();
-  actions.onDelete();
+  actions.onRename?.();
+  actions.onToggleFavorite?.();
+  actions.onDelete?.();
   actions.onOpen();
   actions.onSelect?.();
   expect(props.onRename.mock.calls).toEqual([[session]]);
@@ -82,4 +82,26 @@ it('retains sibling callbacks when one session changes and when the input array 
   expect(hook.result.current.get('b')).toBe(b);
   hook.result.current.get('a')!.onOpen();
   expect(props.onOpen).toHaveBeenLastCalledWith(changed);
+});
+
+// Home's rows follow the project's rights (ADR 0023 §1): renaming and starring
+// need Execute, deleting needs Manage. A row given the action anyway fails only
+// after the member swiped it.
+it('leaves out the actions the person may not use in the project', () => {
+  const props = options();
+  const reader = renderHook(() =>
+    useSessionRowCallbacks({ ...props, canRun: false, canRemove: false }),
+  );
+  expect(reader.result.current.get('a')).toMatchObject({
+    onRename: undefined,
+    onToggleFavorite: undefined,
+    onDelete: undefined,
+  });
+  const member = renderHook(() =>
+    useSessionRowCallbacks({ ...props, canRun: true, canRemove: false }),
+  );
+  const actions = member.result.current.get('a')!;
+  expect(actions.onRename).toBeInstanceOf(Function);
+  expect(actions.onToggleFavorite).toBeInstanceOf(Function);
+  expect(actions.onDelete).toBeUndefined();
 });

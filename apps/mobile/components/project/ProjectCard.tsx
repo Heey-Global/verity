@@ -300,6 +300,7 @@ export function ProjectCard({
             <ProjectWork
               client={client}
               projectId={group.project?.id}
+              viewer={group.project?.viewer}
               sessions={group.sessions}
               layoutRevision={layoutRevision}
               // The card's head already says what waits and runs; opened, it

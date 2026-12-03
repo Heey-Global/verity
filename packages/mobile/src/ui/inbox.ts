@@ -518,7 +518,11 @@ function projectHealthItem(project: ProjectRecord): InboxItem | undefined {
       tag: 'Repair',
       context: 'Sandbox',
       message: project.provisionError ?? 'The project sandbox needs a repair.',
-      actions: [{ kind: 'repair_project', label: 'Repair', projectId: project.id }, openProject],
+      // Repairing needs Manage (ADR 0023 §1); without it the item only opens the project.
+      actions:
+        project.viewer?.canManage === false
+          ? [openProject]
+          : [{ kind: 'repair_project', label: 'Repair', projectId: project.id }, openProject],
     };
   }
   if (sandboxUpdateNeedsAttention(project.sandboxUpdate)) {
