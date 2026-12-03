@@ -4761,7 +4761,7 @@ function EngineChip({
       onPress={onPress}
       disabled={busy || onPress === undefined}
       accessibilityRole="button"
-      accessibilityLabel={`Current model: ${engine}. Tap to switch model.`}
+      accessibilityLabel={`Current model: ${engine}.${onPress ? ' Tap to switch model.' : ''}`}
       style={[styles.headerEngineChip, style]}
     >
       <Text style={[styles.headerMetaChip, textStyle]}>{engine}</Text>
