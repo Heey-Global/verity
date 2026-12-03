@@ -75,6 +75,7 @@ it('leaves Google Drive once the rights say the person is not an administrator',
     initialFilePath: null,
     onClose: jest.fn(),
   };
+  jest.mocked(client.listProjectDriveFolders).mockClear();
   const view = render(<SessionFilesSheet {...props} />);
   await waitFor(() => expect(client.listProjectDriveFolders).toHaveBeenCalled());
   expect(screen.queryByText('README.md')).toBeNull();
