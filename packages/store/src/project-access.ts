@@ -2,6 +2,15 @@ import type { Kysely } from 'kysely';
 import type { ProjectPermission } from './project-team.js';
 import type { Database } from './schema.js';
 
+/** One person's rights in one project, as {@link ProjectAccessStore.listProjectRights} reads them. */
+export interface ProjectRights {
+  read: boolean;
+  execute: boolean;
+  code: boolean;
+  manage: boolean;
+  creator: boolean;
+}
+
 export class ProjectAccessStore {
   constructor(private readonly currentDb: () => Kysely<Database>) {}
 
@@ -87,6 +96,44 @@ export class ProjectAccessStore {
             (membership.role === 'administrator' && membership.created_by_user_id === userId)),
       )
       .map((membership) => membership.project_id);
+  }
+
+  /** Every project right of `userId` in one read, keyed by project: what
+   * {@link hasProjectPermission} would answer per right, plus whether the person
+   * created the project. Projects without a usable membership are absent. */
+  async listProjectRights(userId: string): Promise<Map<string, ProjectRights>> {
+    const memberships = await this.db
+      .selectFrom('project_memberships as m')
+      .innerJoin('users as u', 'u.id', 'm.user_id')
+      .innerJoin('projects as p', 'p.id', 'm.project_id')
+      .select([
+        'm.project_id',
+        'm.can_read',
+        'm.can_execute',
+        'm.can_code',
+        'm.can_manage',
+        'u.status',
+        'u.role',
+        'p.kind',
+        'p.created_by_user_id',
+      ])
+      .where('m.user_id', '=', userId)
+      .execute();
+    const rights = new Map<string, ProjectRights>();
+    for (const membership of memberships) {
+      if (membership.status !== 'active') continue;
+      const creator = membership.created_by_user_id === userId;
+      if (membership.kind === 'control_plane' && (membership.role !== 'administrator' || !creator))
+        continue;
+      rights.set(membership.project_id, {
+        read: membership.can_read,
+        execute: membership.can_execute,
+        code: membership.can_code,
+        manage: membership.can_manage,
+        creator,
+      });
+    }
+    return rights;
   }
 
   /** Delete every standing grant a person gave in a project (ADR 0023 §6). */

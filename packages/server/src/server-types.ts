@@ -1,3 +1,4 @@
+import type { ProjectViewer } from './project-viewer-rights.js';
 import type { ChangeSubmissionView } from './change-submissions.js';
 import type { AgentEvent, Attachment, RateLimitState, UsageTotals } from '@verity/events';
 import type {
@@ -173,6 +174,9 @@ export interface PublicProjectRecord extends Omit<
   /** `false` when the requesting person lacks Code in this project (ADR 0023
    *  §1); absent when they hold it, or on an instance without accounts. */
   viewerCanCode?: false;
+  /** What the requesting person may do in this project, in the shape project
+   *  detail carries it. Present wherever the row is presented per person. */
+  viewer?: ProjectViewer;
   /** The project's QA role at a glance; absent when QA does not watch the project. */
   qaSummary?: ProjectQASummary | undefined;
   sandboxUpdate: SandboxUpdateStatus;
@@ -406,4 +410,6 @@ export interface SessionDetail extends SessionSummary {
    * it to retract the queued turn (#80). Server-backed so they're not lost on
    * navigation. */
   queued: { id: string; text: string; attachments?: Attachment[] }[];
+  /** What the requesting person may do in the session's project. */
+  viewer: ProjectViewer;
 }
