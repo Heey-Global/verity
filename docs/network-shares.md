@@ -154,6 +154,14 @@ environment to a JSON array of exact host, port and share triples, for example
 `[["nas.example.net", 445, "archive"]]`. Use port 445 for a default-port
 connection. Remove the entry before changing the server's link policy.
 Verity checks the configured endpoint at inventory time and at execution.
+An approved recursive deletion runs as a managed operation bound to the
+turn. If it has not finished after about 45 seconds, the agent receives a
+transfer ID and follows it with `transfer_status` or `transfer_cancel`. Empty
+folders are removed through a Samba handle that blocks other clients from
+renaming or replacing them; Verity checks the folder's identity again while
+that handle is open. Recursive deletion refuses path components that may be
+SMB 8.3 short names (containing `~`), and treats such grant paths as covering
+every sibling of the aliased folder.
 Recursive deletion conservatively protects overlapping grant paths on
 connections with the same share name, even if they use different hostnames
 or ports.

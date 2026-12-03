@@ -29,17 +29,28 @@ def main():
     credentials.set_smb_encryption(SMB_ENCRYPTION_REQUIRED)
     share = libsmb_samba_internal.Conn(request["host"], request["share"], settings, credentials)
 
-    # FILE_READ_DATA | DELETE, FILE_OPEN, FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT.
-    # ShareAccess=0 refuses existing incompatible handles and excludes other opens
-    # until close, including any pathname replacement via another SMB handle.
-    handle = share.create(
-        request["path"], DesiredAccess=0x10001, ShareAccess=0,
-        CreateDisposition=1, CreateOptions=0x200040,
-    )
+    folder = request["digest"] is None
+    if folder:
+        # DELETE | FILE_READ_ATTRIBUTES, FILE_OPEN, FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT.
+        # FILE_SHARE_READ still lets the caller read the folder's metadata by
+        # path, while every other open that could rename, replace or delete it
+        # is refused until close. The server refuses deleting a non-empty folder.
+        handle = share.create(
+            request["path"], DesiredAccess=0x10080, ShareAccess=1,
+            CreateDisposition=1, CreateOptions=0x200001,
+        )
+    else:
+        # FILE_READ_DATA | DELETE, FILE_OPEN, FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT.
+        # ShareAccess=0 refuses existing incompatible handles and excludes other opens
+        # until close, including any pathname replacement via another SMB handle.
+        handle = share.create(
+            request["path"], DesiredAccess=0x10001, ShareAccess=0,
+            CreateDisposition=1, CreateOptions=0x200040,
+        )
     try:
         digest = hashlib.sha256()
         length = 0
-        while length <= request["size"]:
+        while not folder and length <= request["size"]:
             try:
                 block = share.read(handle, length, min(65536, request["size"] + 1 - length))
             except NTSTATUSError as error:
@@ -50,7 +61,7 @@ def main():
                 break
             digest.update(block)
             length += len(block)
-        if length != request["size"] or digest.hexdigest() != request["digest"]:
+        if not folder and (length != request["size"] or digest.hexdigest() != request["digest"]):
             return "conflict"
         print("verified", flush=True)
         if sys.stdin.readline() != "delete\n":
@@ -69,11 +80,17 @@ except Exception:
     print("failed", flush=True)
 `;
 
+/**
+ * Deletes a file or empty folder through one handle that other SMB clients
+ * cannot use to rename, replace or delete it. A `null` digest names a folder;
+ * `authorize` then runs while the folder is pinned, so a path-based identity
+ * check inside it refers to the folder that will be deleted.
+ */
 export type LockedSmbDelete = (
   target: SmbTarget,
   path: string,
   size: number,
-  digest: string,
+  digest: string | null,
   authorize: () => Promise<void>,
   signal?: AbortSignal,
 ) => Promise<void>;

@@ -390,7 +390,12 @@ export function createNetworkShareTool(deps: {
     },
 
     async invoke(
-      input: Input & { approvedByCard?: boolean; authorizationSnapshot?: string },
+      input: Input & {
+        approvedByCard?: boolean;
+        authorizationSnapshot?: string;
+        /** Set for the managed job that executes an approved recursive deletion. */
+        managedDeletion?: boolean;
+      },
     ): Promise<unknown> {
       const resolved = await resolve(input);
       const { request, folder, sharePath, destination } = resolved;
@@ -439,6 +444,21 @@ export function createNetworkShareTool(deps: {
           throw new ControlPlaneSessionAuthorityError(
             'Folder access changed since the approval. Ask again.',
           );
+      }
+      if (
+        request.action === 'delete' &&
+        request.recursive === true &&
+        tree &&
+        input.managedDeletion !== true
+      ) {
+        // Large trees outlast one gateway call. The approval travels with the
+        // job, which revalidates it and stays bound to the turn and transport.
+        const owner = await transferOwner(input);
+        const job = transfers.start(owner, input.invocationId, (signal) =>
+          tool.invoke({ ...input, signal, managedDeletion: true }),
+        );
+        if (job.status !== 'running') return job;
+        return transfers.settle(owner, job.transferId, RECURSIVE_DELETE_WAIT_MS, input.signal);
       }
       const relative = (path: string, within = folder) => networkShareRelativeTo(within, path);
       const actor = await actorOf(input);
@@ -636,8 +656,12 @@ export function createNetworkShareTool(deps: {
                       );
                   };
                   await verifyWriteAccess();
+                  if (smbAliasFreePrefix(sharePath) !== sharePath)
+                    throw new ControlPlaneSessionToolError(
+                      'Recursive deletion needs full folder names. Use the names from list instead of short names containing ~.',
+                    );
                   const granted = await shares.grantedPaths(folder.connectionId, true);
-                  if (granted.some((path) => networkSharePathWithin(sharePath, path)))
+                  if (granted.some((path) => networkShareGrantMayOverlap(sharePath, path)))
                     throw new ControlPlaneSessionAuthorityError(
                       'The target contains a protected project folder.',
                     );
@@ -693,6 +717,31 @@ export function createNetworkShareTool(deps: {
     },
   };
   return tool;
+}
+
+const RECURSIVE_DELETE_WAIT_MS = 45_000;
+
+/**
+ * The deepest prefix of a share path that cannot be an SMB 8.3 alias. A
+ * component such as `PROJEC~1` may name any sibling, so only its parent is a
+ * known location.
+ */
+function smbAliasFreePrefix(path: string): string {
+  const segments = path.split('/');
+  const alias = segments.findIndex((segment) => segment.length <= 12 && segment.includes('~'));
+  return alias === -1 ? path : segments.slice(0, alias).join('/');
+}
+
+/**
+ * Whether deleting `target` could remove the folder granted at `grant`. Lexical
+ * comparison misses short-name aliases, so a possibly aliased path counts as
+ * any location below its alias-free prefix.
+ */
+export function networkShareGrantMayOverlap(target: string, grant: string): boolean {
+  const grantPrefix = smbAliasFreePrefix(grant);
+  // Possibly aliased targets are refused before this check.
+  if (grantPrefix === grant) return networkSharePathWithin(target, grant);
+  return networkSharePathWithin(target, grantPrefix) || networkSharePathWithin(grantPrefix, target);
 }
 
 /** The tool as the server wires it: the real SMB client unless a test supplies one. */

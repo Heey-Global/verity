@@ -11,6 +11,7 @@ type Transfer = {
   finishedAt?: number;
   result?: unknown;
   error?: string;
+  settled: Promise<void>;
 };
 
 const RETENTION_MS = 60 * 60 * 1000;
@@ -54,11 +55,12 @@ export function createNetworkShareTransfers() {
         owner,
         abort: new AbortController(),
         status: 'running',
+        settled: Promise.resolve(),
       };
       transfers.set(job.id, job);
       // The control plane owns the promise and revalidates the original turn
       // and transport until cleanup finishes.
-      void continueTransport(job.abort.signal, () => work(job.abort.signal)).then(
+      job.settled = continueTransport(job.abort.signal, () => work(job.abort.signal)).then(
         (result) => {
           job.status = 'complete';
           job.result = result;
@@ -75,6 +77,28 @@ export function createNetworkShareTransfers() {
         },
       );
       return describe(job);
+    },
+    /**
+     * Waits for a running job at most `ms` or until `signal` aborts, so short
+     * operations still answer in the initiating call.
+     */
+    async settle(owner: string, id: string, ms: number, signal?: AbortSignal) {
+      const job = transfers.get(id);
+      if (job?.owner === owner && job.status === 'running') {
+        let timer: NodeJS.Timeout | undefined;
+        let onAbort: (() => void) | undefined;
+        await Promise.race([
+          job.settled,
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, ms);
+            onAbort = resolve;
+            signal?.addEventListener('abort', onAbort, { once: true });
+          }),
+        ]);
+        clearTimeout(timer);
+        if (onAbort) signal?.removeEventListener('abort', onAbort);
+      }
+      return this.status(owner, id, false);
     },
     status(owner: string, id: string, cancel: boolean) {
       const job = transfers.get(id);

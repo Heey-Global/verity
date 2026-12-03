@@ -1007,27 +1007,35 @@ export class SmbClient {
         if (inventory.summary.digest !== digest) throw conflict;
         for (const entry of inventory.entries.reverse()) {
           const item = entry.name ? `${previous}/${entry.name}` : previous;
-          const current = await itemMetadata(scoped, target, item);
-          // Deleting children changes the parent folder's last write timestamp.
-          if (
-            current.kind !== entry.kind ||
-            (entry.kind === 'file'
-              ? current.version !== entry.version
-              : current.created !== entry.created)
-          )
-            throw conflict;
+          const unchanged = async () => {
+            const current = await itemMetadata(scoped, target, item);
+            // Deleting children changes the parent folder's last write timestamp.
+            if (
+              current.kind !== entry.kind ||
+              (entry.kind === 'file'
+                ? current.version !== entry.version
+                : current.created !== entry.created)
+            )
+              throw conflict;
+          };
+          await unchanged();
           await guard();
           deleting = true;
-          if (entry.kind === 'file')
-            await (this.options.lockedDelete ?? lockedSmbDelete)(
-              target,
-              item,
-              entry.size,
-              entry.digest,
-              guard,
-              signal,
-            );
-          else succeeded((await run(target, [`rmdir ${remote(item)}`]))[0]);
+          // Files are bound by content under the lock; folders by identity,
+          // checked again while the lock keeps the path on that folder.
+          await (this.options.lockedDelete ?? lockedSmbDelete)(
+            target,
+            item,
+            entry.kind === 'file' ? entry.size : 0,
+            entry.kind === 'file' ? entry.digest : null,
+            entry.kind === 'file'
+              ? guard
+              : async () => {
+                  await unchanged();
+                  await guard();
+                },
+            signal,
+          );
           removed++;
         }
       } catch (error) {

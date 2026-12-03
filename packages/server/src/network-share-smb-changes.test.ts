@@ -1,4 +1,11 @@
-import { mkdirSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  truncateSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -225,6 +232,26 @@ describe('metadata-based deletion', () => {
       }),
     ).rejects.toThrow('after confirming 1 removals');
     expect(fake.entries()).toEqual(without('Reviews/q1.md'));
+  });
+
+  it('does not delete a folder that replaced the approved one before its removal', async () => {
+    const client = fake.client();
+    const tree = await client.inspectDeleteTree(FAKE_TARGET, 'Reviews');
+    let checks = 0;
+    let replaced = '';
+    await expect(
+      client.deleteTree(FAKE_TARGET, 'Reviews', tree.digest, undefined, async () => {
+        // Fourth check: the approved file is gone, the staged folder is next.
+        if (++checks !== 4) return;
+        const staged = readdirSync(fake.root).find((name) => name.endsWith('.old'))!;
+        replaced = join(fake.root, staged);
+        renameSync(replaced, join(fake.root, 'Moved'));
+        await new Promise((resolve) => setTimeout(resolve, 1100));
+        mkdirSync(replaced);
+      }),
+    ).rejects.toThrow('after confirming 1 removals');
+    // The replacement survives; recovery puts it back under the original name.
+    expect(fake.entries()).toEqual({ ...without('Reviews/q1.md'), Moved: '/' });
   });
 
   it('rejects a same-size edit with an unchanged write timestamp', async () => {

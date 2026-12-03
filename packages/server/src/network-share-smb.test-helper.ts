@@ -8,6 +8,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  rmdirSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -153,6 +154,13 @@ export function createFakeShare(): FakeShare {
         timeoutMs: 20_000,
         lockedDelete: async (_target, path, size, digest, authorize, signal) => {
           const local = join(root, path);
+          if (digest === null) {
+            if (!statSync(local).isDirectory()) throw new Error('Expected a folder.');
+            await authorize();
+            signal?.throwIfAborted();
+            rmdirSync(local);
+            return;
+          }
           const matches = () => {
             const bytes = readFileSync(local);
             return (
