@@ -39,7 +39,8 @@ import { AnswerButtons, AnswerSheet } from './AnswerSheet';
 import { SessionMarkerColumn, sessionMarkers, sessionMarkersLabel } from '../SessionMarkerColumn';
 import { SwipeableSessionRow } from '../SessionRowActions';
 import { SessionSettingsDialog } from '../SessionSettingsDialog';
-import { projectAccess } from '../../lib/projectAccess';
+import { projectAccess, sessionProjectAccess } from '../../lib/projectAccess';
+import { useIsAdministrator } from '../../lib/useIsAdministrator';
 import type { IconName } from '../Icon';
 import { deleteSessionRequest } from '../../lib/deleteSessionRequest';
 import {
@@ -464,10 +465,18 @@ export function ProjectWork({
     projects: ProjectRecord[];
   }>();
 
-  const settingsAccess = projectAccess(
-    settings?.projects.find((project) => project.id === settings.session.projectId)?.viewer ??
-      viewer,
-  );
+  // A session follows its project's rights; this page's own project is
+  // `viewer`. Outside any project it is an administrator's (ADR 0023 §1).
+  const administrator = useIsAdministrator();
+  const accessOf = (session: SessionSummary, list: readonly ProjectRecord[] = projects) => {
+    const listed = list.find((project) => project.id === session.projectId);
+    if (listed === undefined && projectId !== undefined && session.projectId === projectId)
+      return projectAccess(viewer);
+    return sessionProjectAccess(listed, administrator);
+  };
+  const settingsAccess = settings
+    ? accessOf(settings.session, settings.projects)
+    : projectAccess(viewer);
   const failed = (title: string) => (caught: unknown) =>
     Alert.alert(title, caught instanceof Error ? caught.message : 'Please try again.');
   const openSettings = (session: SessionSummary) => {
@@ -479,9 +488,7 @@ export function ProjectWork({
   // Starring and the settings need Execute in the session's project, deleting
   // needs Manage (ADR 0023 §1); the row leaves out what the server would refuse.
   const rowActions = (session: SessionSummary) => {
-    const access = projectAccess(
-      projects.find((project) => project.id === session.projectId)?.viewer ?? viewer,
-    );
+    const access = accessOf(session);
     return {
       onToggleFavorite: access.execute ? () => toggleFavorite(session) : undefined,
       onEdit: access.execute ? () => openSettings(session) : undefined,

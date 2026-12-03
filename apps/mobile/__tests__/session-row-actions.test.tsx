@@ -198,6 +198,20 @@ describe('SwipeableSessionRow by the person’s rights', () => {
     expect(screen.getByLabelText('Edit…')).toBeTruthy();
     expect(screen.queryByLabelText('Delete…')).toBeNull();
   });
+
+  it('offers a manager who may not edit only Delete, without a divider above it', () => {
+    render(
+      <SessionContextMenu
+        at={{ x: 40, y: 80 }}
+        title="Fix login"
+        leading={undefined}
+        onClose={jest.fn()}
+        onDelete={jest.fn()}
+      />,
+    );
+    expect(screen.queryByLabelText('Edit…')).toBeNull();
+    expect(screen.getByLabelText('Delete…')).toBeTruthy();
+  });
 });
 
 describe('SwipeableSessionRow gesture diagnostics', () => {

@@ -548,7 +548,9 @@ export function SessionContextMenu({
         ) : null}
         {onDelete !== undefined ? (
           <>
-            <View style={styles.menuDivider} />
+            {leading !== undefined || onEdit !== undefined ? (
+              <View style={styles.menuDivider} />
+            ) : null}
             <MenuItem
               icon="trash-2"
               label="Delete…"

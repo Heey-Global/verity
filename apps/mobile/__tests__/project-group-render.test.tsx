@@ -18,7 +18,7 @@ jest.mock('expo-router', () => ({
 }));
 import { projectGroupSessionId } from '../lib/projectGroups';
 import { ProjectSessionsCollapse } from '../components/ProjectSessionsCollapse';
-import { projectAccess } from '../lib/projectAccess';
+import { sessionProjectAccess } from '../lib/projectAccess';
 
 // Execute the production group in isolation from the authenticated screen and
 // native drag runtime. Counting its children catches work hidden by display:none.
@@ -64,7 +64,7 @@ const bindings = {
   UNTRACKED_PROJECT_BADGE: {},
   Icon: () => null,
   ProjectGroupActions: () => null,
-  projectAccess,
+  sessionProjectAccess,
   isVerityControlPlaneProject: () => false,
   ProjectStatusDot: () => null,
   ProjectSessionsCollapse,

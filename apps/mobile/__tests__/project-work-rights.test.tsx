@@ -11,14 +11,15 @@ import { SwipeActionButton } from '../components/ui/SwipeActions';
 
 jest.mock('expo-router', () => require('./support/settingsHarness').expoRouterMock());
 jest.mock('../lib/client', () => require('./support/settingsHarness').clientMock());
+jest.mock('../lib/useIsAdministrator', () => ({ useIsAdministrator: () => false }));
 
-function session(id: string): SessionSummary {
+function session(id: string, projectId: string | null = 'p/1'): SessionSummary {
   return {
     sessionId: id,
     worktree: `/wt/${id}`,
     model: 'm',
     name: id,
-    projectId: 'p/1',
+    ...(projectId !== null ? { projectId } : {}),
     status: 'idle',
     usage: {
       inputTokens: 0,
@@ -79,4 +80,25 @@ it('lets a project manager delete a session as well', async () => {
     'Edit',
     'Delete',
   ]);
+});
+
+// A session outside any project is an administrator's: the server refuses a
+// member every change to it, even one who manages this project.
+it('offers a member no action on a session outside a project', async () => {
+  render(
+    <ProjectWork
+      client={client}
+      projectId="p/1"
+      viewer={viewer({ execute: true, manage: true })}
+      sessions={[session('loose', null)]}
+      initialFilter="all"
+      onOpenSession={jest.fn()}
+      onChanged={jest.fn()}
+    />,
+  );
+  await act(async () => undefined);
+  expect(screen.getByText('loose')).toBeTruthy();
+  expect(screen.UNSAFE_queryAllByType(SwipeActionButton).map(({ props }) => props.label)).toEqual(
+    [],
+  );
 });

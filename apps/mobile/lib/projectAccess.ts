@@ -26,3 +26,24 @@ export function projectAccess(viewer: ProjectDetail['viewer']): ProjectAccess {
     remove: viewer?.canDelete ?? true,
   };
 }
+
+/**
+ * What the person may do with a session: its project's rights, or, for a
+ * session outside any project this person can see, what an administrator may,
+ * since the server gives those sessions to administrators alone.
+ * `administrator` is the profile's role, `undefined` until it answered.
+ */
+export function sessionProjectAccess(
+  project: { viewer?: ProjectDetail['viewer'] } | undefined,
+  administrator: boolean | undefined,
+): ProjectAccess {
+  if (project !== undefined) return projectAccess(project.viewer);
+  const allowed = administrator !== false;
+  return {
+    administrator: allowed,
+    execute: allowed,
+    code: allowed,
+    manage: allowed,
+    remove: allowed,
+  };
+}

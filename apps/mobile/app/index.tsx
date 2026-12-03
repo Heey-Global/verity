@@ -42,7 +42,6 @@ import {
   projectBadge,
   projectRepoRef,
   sandboxUpdateAlertMessage,
-  sandboxUpdateIndicator,
   sandboxUpdateNeedsAttention,
   sandboxUpdateWaitingLabel,
   sessionBadge,
@@ -53,8 +52,6 @@ import {
   UNAVAILABLE_PROJECT_BADGE,
   UNTRACKED_PROJECT_BADGE,
   type ProjectBadge,
-  providerName,
-  repositoryWebUrl,
   type ForgeConnection,
   type RepoIdentity,
   parseBranchIssue,
@@ -80,7 +77,6 @@ import {
   type LayoutChangeEvent,
   type FlatList,
   type ScrollView,
-  Linking,
   type ListRenderItemInfo,
   Pressable,
   Text,
@@ -94,9 +90,8 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { AttentionMarkers, drawsAttentionMarker } from '../components/AttentionMarkers';
 import { Icon } from '../components/Icon';
-import { CodeHostIcon } from '../components/CodeHostIcon';
 import { ProjectGroupActions } from '../components/home/ProjectGroupActions';
-import { projectAccess } from '../lib/projectAccess';
+import { sessionProjectAccess } from '../lib/projectAccess';
 import { ProjectPortChip } from '../components/ProjectPortChip';
 import { ProjectOverviewList } from '../components/ProjectOverviewList';
 import { ProjectSessionsCollapse } from '../components/ProjectSessionsCollapse';
@@ -1133,8 +1128,10 @@ function SessionList({ client }: { client: VerityClient }) {
                 : 'Moving is available for normal sessions in local projects.'
           }
           canDelete={
-            projectAccess(projects.find((project) => project.id === renaming.projectId)?.viewer)
-              .manage
+            sessionProjectAccess(
+              projects.find((project) => project.id === renaming.projectId),
+              administrator,
+            ).manage
           }
           client={client}
           projects={projects
@@ -1559,8 +1556,8 @@ const ProjectGroup = memo(function ProjectGroup({
     scope: group.id,
     reordering: sessionReordering,
     // Sessions outside a project are an administrator's (ADR 0023 §1).
-    canRun: group.project ? projectAccess(group.project.viewer).execute : administrator !== false,
-    canRemove: group.project ? projectAccess(group.project.viewer).manage : administrator !== false,
+    canRun: sessionProjectAccess(group.project, administrator).execute,
+    canRemove: sessionProjectAccess(group.project, administrator).manage,
     onRename: onRenameSession,
     onFavorite: onToggleFavoriteSession,
     onDelete: onDeleteSession,
