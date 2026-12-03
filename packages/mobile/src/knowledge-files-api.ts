@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
-import type { SessionFileRoot, TransportRequestInit } from './api.js';
+import type { SessionFileRoot } from './session-file-schemas.js';
+import type { TransportRequestInit } from './request-init.js';
 import { uploadBodyWithMimeType } from './upload-body.js';
 
 // Managing knowledge like files — a project's knowledge folder or Shared — plus
