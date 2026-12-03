@@ -1,4 +1,4 @@
-import type { AssistantContextProject } from '@verity/events';
+import type { AssistantContextProject, AttachmentUpload } from '@verity/events';
 import { QueueFullError, SessionBusyError, UnknownSessionError } from '@verity/session';
 import type { EventStore, SequencedEvent } from '@verity/store';
 
@@ -147,7 +147,11 @@ export interface AssistantConversationWiring {
   dispatchTurn: (
     sessionId: string,
     prompt: string,
-    turn: { clientReplyId: string; initiatedBy: { userId: string } },
+    turn: {
+      clientReplyId: string;
+      initiatedBy: { userId: string };
+      attachments?: readonly AttachmentUpload[];
+    },
   ) => Promise<unknown>;
   /** Newest events read per projection; text arrives as many small deltas. */
   recentEvents: number;
@@ -197,6 +201,7 @@ export function assistantConversationDeps(
         await wiring.dispatchTurn(id, prompt, {
           clientReplyId: turn.requestId,
           initiatedBy: { userId: turn.userId },
+          ...(turn.attachments !== undefined ? { attachments: turn.attachments } : {}),
         });
         return { ok: true };
       } catch (error) {

@@ -3,6 +3,7 @@ import {
   ASSISTANT_HANDOFF_DECLINED,
   VerityApiError,
   type AssistantConversation,
+  type AttachmentUpload,
 } from '@verity/mobile';
 import { randomUUID } from 'expo-crypto';
 import { useEffect, useSyncExternalStore } from 'react';
@@ -10,6 +11,12 @@ import { AppState } from 'react-native';
 
 import { createVerityClient } from './client';
 import { taskAccountScope } from './tasksStore';
+import {
+  dropOutboxAttachments,
+  keepOutboxAttachments,
+  readOutboxAttachments,
+  type OutboxAttachment,
+} from './verityOutboxFiles';
 
 /**
  * The conversation with Verity on this phone (docs/assistant.md).
@@ -33,7 +40,14 @@ export type Outgoing = {
   /** Where it was said; the Apple Watch hands its words over through the phone. */
   device?: 'phone' | 'watch';
 } & (
-  | { kind: 'message'; text: string; input: 'voice' | 'text'; projectId?: string }
+  | {
+      kind: 'message';
+      text: string;
+      input: 'voice' | 'text';
+      projectId?: string;
+      /** Kept as files beside the outbox until the message is delivered or discarded. */
+      attachments?: OutboxAttachment[];
+    }
   | { kind: 'answer'; questionId: string; labels: string[] }
 );
 
@@ -89,6 +103,12 @@ async function saveOutbox(outbox: Outgoing[]): Promise<void> {
   await write;
 }
 
+/** Takes an entry out of the outbox, then the files it kept. */
+async function removeOutgoing(requestId: string): Promise<void> {
+  await saveOutbox(state.outbox.filter((item) => item.requestId !== requestId));
+  dropOutboxAttachments(requestId);
+}
+
 /** The account the shown conversation belongs to. */
 let shownScope: string | null = null;
 
@@ -130,6 +150,17 @@ export function deliveryOutcome(error: unknown): {
   return { action: 'retry', message: 'Waiting for a connection…' };
 }
 
+/** As {@link deliveryOutcome}, for a message that carried attachments. A server from
+ *  before them refuses the field as an invalid request, or a large body outright. */
+export function attachmentDeliveryOutcome(error: unknown): ReturnType<typeof deliveryOutcome> {
+  if (
+    error instanceof VerityApiError &&
+    (error.status === 413 || (error.status === 400 && error.code === undefined))
+  )
+    return { action: 'hold', message: 'Update the server to send attachments to Verity.' };
+  return deliveryOutcome(error);
+}
+
 /** Sends every outbox entry of the current account, oldest first. */
 export function flushVerity(): Promise<void> {
   if (flushing) {
@@ -150,6 +181,13 @@ export function flushVerity(): Promise<void> {
 
 let flushAgain = false;
 
+/** A kept attachment can no longer be read: removed by the system, or never written. */
+class MissingAttachmentError extends Error {
+  constructor() {
+    super('An attachment of this message is no longer on this phone.');
+  }
+}
+
 async function flushOnce(): Promise<void> {
   await restore();
   const scope = taskAccountScope();
@@ -160,28 +198,41 @@ async function flushOnce(): Promise<void> {
     // Discarded or held while this pass was sending an earlier one.
     if (!state.outbox.some((item) => item.requestId === entry.requestId && item.held !== true))
       continue;
+    const attached = entry.kind === 'message' && (entry.attachments?.length ?? 0) > 0;
     try {
-      if (entry.kind === 'message')
+      if (entry.kind === 'message') {
+        let attachments: AttachmentUpload[] | undefined;
+        try {
+          attachments = attached ? await readOutboxAttachments(entry.attachments!) : undefined;
+        } catch {
+          throw new MissingAttachmentError();
+        }
         await client.sendAssistantMessage({
           requestId: entry.requestId,
           text: entry.text,
           input: entry.input,
           device: entry.device ?? 'phone',
           ...(entry.projectId !== undefined ? { projectId: entry.projectId } : {}),
+          ...(attachments !== undefined ? { attachments } : {}),
         });
-      else
+      } else
         await client.answerAssistantQuestion({
           requestId: entry.requestId,
           questionId: entry.questionId,
           labels: entry.labels,
           device: entry.device ?? 'phone',
         });
-      await saveOutbox(state.outbox.filter((item) => item.requestId !== entry.requestId));
+      await removeOutgoing(entry.requestId);
     } catch (error) {
-      const outcome = deliveryOutcome(error);
+      const outcome =
+        error instanceof MissingAttachmentError
+          ? { action: 'hold' as const, message: error.message }
+          : attached
+            ? attachmentDeliveryOutcome(error)
+            : deliveryOutcome(error);
       if (outcome.action === 'drop') {
         set({ notice: outcome.message });
-        await saveOutbox(state.outbox.filter((item) => item.requestId !== entry.requestId));
+        await removeOutgoing(entry.requestId);
         continue;
       }
       await saveOutbox(
@@ -266,22 +317,41 @@ export interface Origin {
   device: 'watch';
 }
 
-export function sendToVerity(
-  message: { text: string; input: 'voice' | 'text'; projectId?: string | null },
+export async function sendToVerity(
+  message: {
+    text: string;
+    input: 'voice' | 'text';
+    projectId?: string | null;
+    attachments?: readonly AttachmentUpload[];
+  },
   origin?: Origin,
 ): Promise<void> {
   const scope = taskAccountScope();
-  if (scope === null) return Promise.reject(new Error('Sign in to talk to Verity.'));
-  return enqueue({
-    kind: 'message',
-    requestId: origin?.requestId ?? randomUUID(),
-    ...(origin ? { device: origin.device } : {}),
-    scope,
-    createdAt: Date.now(),
-    text: message.text.trim(),
-    input: message.input,
-    ...(message.projectId ? { projectId: message.projectId } : {}),
-  });
+  if (scope === null) throw new Error('Sign in to talk to Verity.');
+  const requestId = origin?.requestId ?? randomUUID();
+  // Written before the entry, so a stored entry never names a file that is not there.
+  const attachments =
+    message.attachments !== undefined && message.attachments.length > 0
+      ? keepOutboxAttachments(requestId, message.attachments)
+      : undefined;
+  try {
+    await enqueue({
+      kind: 'message',
+      requestId,
+      ...(origin ? { device: origin.device } : {}),
+      scope,
+      createdAt: Date.now(),
+      text: message.text.trim(),
+      input: message.input,
+      ...(message.projectId ? { projectId: message.projectId } : {}),
+      ...(attachments !== undefined ? { attachments } : {}),
+    });
+  } catch (error) {
+    // Not stored, so the caller keeps the message and its attachments.
+    if (attachments !== undefined && !state.outbox.some((item) => item.requestId === requestId))
+      dropOutboxAttachments(requestId);
+    throw error;
+  }
 }
 
 export function answerVerity(questionId: string, labels: string[], origin?: Origin): Promise<void> {
@@ -312,7 +382,7 @@ export async function retryOutgoing(requestId: string): Promise<void> {
 
 export async function discardOutgoing(requestId: string): Promise<void> {
   await restore();
-  await saveOutbox(state.outbox.filter((item) => item.requestId !== requestId));
+  await removeOutgoing(requestId);
 }
 
 export function dismissVerityNotice(): void {

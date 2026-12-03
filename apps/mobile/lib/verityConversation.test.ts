@@ -26,6 +26,43 @@ jest.mock('./client', () => ({ createVerityClient: () => mockClient }));
 jest.mock('./tasksStore', () => ({ taskAccountScope: () => mockScope }));
 let mockUuid = 0;
 jest.mock('expo-crypto', () => ({ randomUUID: () => `request-${String(++mockUuid)}` }));
+/** The documents folder, by path: what outlives an app restart besides AsyncStorage. */
+const mockDocuments = new Map<string, string>();
+jest.mock('expo-file-system', () => {
+  const join = (parts: unknown[]) =>
+    parts
+      .map((part) => (typeof part === 'string' ? part : (part as { uri: string }).uri))
+      .join('/');
+  class File {
+    uri: string;
+    constructor(...parts: unknown[]) {
+      this.uri = join(parts);
+    }
+    create() {}
+    write(data: string) {
+      mockDocuments.set(this.uri, data);
+    }
+    base64() {
+      const data = mockDocuments.get(this.uri);
+      return data === undefined ? Promise.reject(new Error('missing')) : Promise.resolve(data);
+    }
+  }
+  class Directory {
+    uri: string;
+    constructor(...parts: unknown[]) {
+      this.uri = join(parts);
+    }
+    create() {}
+    get exists() {
+      return [...mockDocuments.keys()].some((key) => key.startsWith(`${this.uri}/`));
+    }
+    delete() {
+      for (const key of [...mockDocuments.keys()])
+        if (key.startsWith(`${this.uri}/`)) mockDocuments.delete(key);
+    }
+  }
+  return { File, Directory, Paths: { document: { uri: 'file:///documents' } } };
+});
 
 const conversation = {
   availability: 'ready',
@@ -59,6 +96,7 @@ beforeEach(async () => {
   await AsyncStorage.clear();
   mockScope = 'account-a';
   mockUuid = 0;
+  mockDocuments.clear();
   for (const fn of Object.values(mockClient)) fn.mockReset();
   mockClient.assistantConversation.mockResolvedValue(conversation);
 });
@@ -253,5 +291,59 @@ it('declines a handoff with the message the conversation reads as not handed ove
     ['assistant', 'gw-1', { behavior: 'deny', message: ASSISTANT_HANDOFF_DECLINED }],
     ['assistant', 'gw-2', { behavior: 'deny' }],
     ['assistant', 'gw-3', { behavior: 'allow' }],
+  ]);
+});
+
+const photo = { kind: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=' } as const;
+const lease = {
+  kind: 'file',
+  mediaType: 'application/pdf',
+  fileName: 'Lease.pdf',
+  data: 'JVBERi0=',
+} as const;
+
+it('keeps photos and files as files until the message is delivered, across a restart', async () => {
+  mockClient.sendAssistantMessage.mockRejectedValueOnce(new TypeError('Network request failed'));
+  await sendToVerity({ text: '', input: 'text', attachments: [photo, lease] });
+  // AsyncStorage holds names, never the megabytes: they are in the documents folder.
+  const entry = JSON.stringify(await saved());
+  expect(entry).not.toContain(photo.data);
+  expect(entry).not.toContain(lease.data);
+  expect(mockDocuments.size).toBe(2);
+
+  // An app restart: only what was persisted is left.
+  resetVerityForTests();
+  mockClient.sendAssistantMessage.mockResolvedValueOnce({
+    requestId: 'request-1',
+    delivered: true,
+  });
+  await flushVerity();
+  expect(mockClient.sendAssistantMessage).toHaveBeenLastCalledWith(
+    expect.objectContaining({ requestId: 'request-1', text: '', attachments: [photo, lease] }),
+  );
+  expect(await saved()).toEqual([]);
+  expect(mockDocuments.size).toBe(0);
+});
+
+it('asks to update a server that does not take attachments, and discards their files', async () => {
+  // What a server from before attachments answers for the unknown field.
+  mockClient.sendAssistantMessage.mockRejectedValue(new VerityApiError(400, 'invalid request'));
+  await sendToVerity({ text: 'Compare these', input: 'text', attachments: [photo] });
+  expect(await saved()).toMatchObject([
+    { held: true, error: 'Update the server to send attachments to Verity.' },
+  ]);
+  await discardOutgoing('request-1');
+  expect(mockDocuments.size).toBe(0);
+});
+
+it('holds a message whose kept attachment is gone instead of sending it without', async () => {
+  mockClient.sendAssistantMessage.mockRejectedValueOnce(new TypeError('offline'));
+  await sendToVerity({ text: 'Compare these', input: 'text', attachments: [photo] });
+  mockDocuments.clear();
+  mockClient.sendAssistantMessage.mockClear();
+  await flushVerity();
+  expect(mockClient.sendAssistantMessage).not.toHaveBeenCalled();
+  expect(await saved()).toMatchObject([
+    { held: true, error: 'An attachment of this message is no longer on this phone.' },
   ]);
 });

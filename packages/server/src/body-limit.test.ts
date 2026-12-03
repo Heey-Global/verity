@@ -61,7 +61,7 @@ describe('default body limit', () => {
     expect(server.initialConfig.bodyLimit).toBeGreaterThan(ORDINARY_JSON_BODY_BYTES);
   });
 
-  it('lets the two upload routes buffer past the default on the real server', async () => {
+  it('lets the upload routes buffer past the default on the real server', async () => {
     // The per-route `{ bodyLimit }` is read off the registration elsewhere; this
     // asks the assembled server, which is the only place the two interact. A
     // limit declared on a route that `buildServer` registers through a different
@@ -87,6 +87,15 @@ describe('default body limit', () => {
       payload: { fileName: 'a.m4a', data: oversized },
     });
     expect(meeting.statusCode).toBe(404);
+
+    // Verity's messages carry photos and files like a turn. Text past its own
+    // cap is refused by the schema, after the body was read.
+    const assistant = await server.inject({
+      method: 'POST',
+      url: '/assistant/conversation/messages',
+      payload: { requestId: 'req-00000001', text: oversized, input: 'text', device: 'phone' },
+    });
+    expect(assistant.statusCode).toBe(400);
   });
 
   it('keeps the streamed upload route off the buffered path entirely', async () => {

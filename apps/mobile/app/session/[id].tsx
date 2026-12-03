@@ -252,10 +252,9 @@ import {
   type AutomationProposalState,
 } from '../../components/SessionAutomation';
 import { ImageLightbox } from '../../components/ImageLightbox';
+import { MessageAttachments } from '../../components/MessageAttachments';
 import {
-  AttachmentImage,
   Composer,
-  FilePreview,
   type SessionComposerProps,
   MAX_ATTACHMENTS_PER_TURN,
 } from '../../components/composer/Composer';
@@ -271,6 +270,7 @@ import { type BranchPullRequest, type UseBranches, useBranches } from '../../hoo
 import { shouldShowPullRequest } from '../../lib/pullRequestVisibility';
 import { useModels } from '../../hooks/useModels';
 import { useAttachmentMenuAnchor } from '../../hooks/useAttachmentMenuAnchor';
+import { useComposerAttachments } from '../../hooks/useComposerAttachments';
 import {
   MockupPager,
   MockupReviewBar,
@@ -290,15 +290,7 @@ import { useOverviewProjects } from '../../lib/overviewProjects';
 import { useVoiceInput } from '../../hooks/useVoiceInput';
 import type { AttachAnchor } from '../../lib/attachMenu';
 import { AttachMenu } from '../../components/AttachMenu';
-import {
-  attachRecentImages,
-  captureImage,
-  pickMeetingAudioAsset,
-  readMeetingAudioUpload,
-  pickFiles,
-  pickImagesFromLibrary,
-  readDroppedAttachments,
-} from '../../lib/attachments';
+import { pickMeetingAudioAsset, readMeetingAudioUpload } from '../../lib/attachments';
 import { getAuthToken } from '../../lib/authToken';
 import { createVerityClient, getVerityBaseUrl } from '../../lib/client';
 import { subscribeVoiceShortcut } from '../../lib/voiceShortcut';
@@ -2492,9 +2484,11 @@ export const SessionChat = memo(function SessionChat({
     highlightMessage,
     syncTailFreeze,
   ]);
-  // Pending image uploads for the NEXT turn (picked but not yet sent, raw base64).
-  // Cleared on send. Kept in screen state (not the draft cache) — transient.
-  const [attachments, setAttachments] = useState<AttachmentUpload[]>([]);
+  // Pending uploads for the NEXT turn (picked but not yet sent, raw base64) and the
+  // add menu that picks them, shared with Verity's panel. Cleared on send. Kept in
+  // screen state (not the draft cache) — transient.
+  const picker = useComposerAttachments();
+  const { attachments, setAttachments, attachingRecent, setMenuOpen: setAttachMenuOpen } = picker;
   const [saveAttachmentsToKnowledge, setSaveAttachmentsToKnowledge] = useState(false);
   useEffect(() => {
     if (attachments.length === 0) setSaveAttachmentsToKnowledge(false);
@@ -2622,7 +2616,6 @@ export const SessionChat = memo(function SessionChat({
   ]);
 
   // Sendable with text OR at least one attachment (a bare screenshot is valid).
-  const [attachingRecent, setAttachingRecent] = useState(false);
   const canSend =
     (draft.trim().length > 0 || attachments.length > 0) &&
     attachments.length <= MAX_ATTACHMENTS_PER_TURN &&
@@ -2770,51 +2763,13 @@ export const SessionChat = memo(function SessionChat({
   // cleanup, then dispatches the agent-facing post-merge turn while keeping the
   // visible transcript prompt compact.
 
-  // Cap on attachments per turn — mirrors the server's MAX_ATTACHMENTS so the UI
-  // never lets the operator build a turn the server will 400.
-  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const {
     connected: googleConnected,
     loading: googleCatalogLoading,
     error: googleCatalogError,
-  } = useGoogleAccountAvailability(client, sessionId, attachMenuOpen);
-  // Screen position of the composer's paperclip, so the attach menu docks to it.
-  const [attachAnchor, setAttachAnchor] = useState<AttachAnchor | null>(null);
-  // Merge a picker's result into `attachments`, capping at MAX_ATTACHMENTS. The
-  const attachmentReadPending = useRef(false);
-  const performPick = useCallback(
-    async (pick: (remaining: number) => Promise<AttachmentUpload[]>, cleanUpDrop = false) => {
-      const busy = attachmentReadPending.current;
-      const remaining = busy ? 0 : Math.max(0, MAX_ATTACHMENTS_PER_TURN - attachments.length);
-      if (busy)
-        Alert.alert('Could not attach', 'Wait for the current attachments to finish loading.');
-      if (remaining === 0 && !cleanUpDrop) return;
-      if (!busy) attachmentReadPending.current = true;
-      try {
-        const picked = await pick(remaining);
-        if (picked.length > 0) setAttachments((current) => [...current, ...picked]);
-      } catch (error) {
-        Alert.alert('Could not attach', error instanceof Error ? error.message : String(error));
-      } finally {
-        if (!busy) attachmentReadPending.current = false;
-      }
-    },
-    [attachments.length],
-  );
-  // iOS can't present the native picker while the attach menu is still animating
-  // away, so on iOS we stash the chosen picker and fire it from the menu's
-  // `onDismiss`. Android has no such collision — run it straight away.
-  const pendingPickRef = useRef<((remaining: number) => Promise<AttachmentUpload[]>) | null>(null);
+  } = useGoogleAccountAvailability(client, sessionId, picker.menuOpen);
   const pendingMeetingAudioRef = useRef(false);
   const uploadMeetingAudioRef = useRef<() => void>(() => undefined);
-  const choosePick = useCallback(
-    (pick: (remaining: number) => Promise<AttachmentUpload[]>) => {
-      setAttachMenuOpen(false);
-      if (Platform.OS === 'ios') pendingPickRef.current = pick;
-      else performPick(pick);
-    },
-    [performPick],
-  );
   const uploadMeetingAudio = useCallback(() => {
     void (async () => {
       let localId: string | undefined;
@@ -3068,28 +3023,14 @@ export const SessionChat = memo(function SessionChat({
       }
     })();
   }, [administrator, client, sessionId]);
+  const { runPendingPick: runPendingAttachmentPick } = picker;
   const runPendingPick = useCallback(() => {
-    const pick = pendingPickRef.current;
-    pendingPickRef.current = null;
-    if (pick) performPick(pick);
+    runPendingAttachmentPick();
     if (pendingMeetingAudioRef.current) {
       pendingMeetingAudioRef.current = false;
       uploadMeetingAudio();
     }
-  }, [performPick, uploadMeetingAudio]);
-  const onCapturePhoto = useCallback(() => choosePick(() => captureImage()), [choosePick]);
-  const onPickPhotos = useCallback(() => choosePick((r) => pickImagesFromLibrary(r)), [choosePick]);
-  const onPickFiles = useCallback(() => choosePick((r) => pickFiles(r)), [choosePick]);
-  const onDropFiles = useCallback(
-    (files: Parameters<typeof readDroppedAttachments>[0]) => {
-      // Read even with zero slots so native temporary copies are removed.
-      void performPick((remaining) => readDroppedAttachments(files, remaining), true);
-    },
-    [performPick],
-  );
-  const onDropRejected = useCallback((errors: string[]) => {
-    if (errors.length > 0) Alert.alert('Could not attach', errors.join('\n'));
-  }, []);
+  }, [runPendingAttachmentPick, uploadMeetingAudio]);
   const onPickMeetingAudio = useCallback(() => {
     setAttachMenuOpen(false);
     if (Platform.OS === 'ios') pendingMeetingAudioRef.current = true;
@@ -3243,29 +3184,11 @@ export const SessionChat = memo(function SessionChat({
       ],
     );
   }, [client, sessionId, workspaceFile, invalidateGoogleStatus]);
-  const onAttachRecent = useCallback(
-    (ids: readonly string[]) => {
-      setAttachMenuOpen(false);
-      setAttachingRecent(true);
-      void performPick((remaining) => attachRecentImages(ids, remaining)).finally(() =>
-        setAttachingRecent(false),
-      );
-    },
-    [performPick],
-  );
   const onToggleConnector = useCallback(
     (service: GoogleService, on: boolean) =>
       on ? onConnectGoogleService(service) : disableGoogleService(service),
     [onConnectGoogleService, disableGoogleService],
   );
-  const onAttach = useCallback((anchor: AttachAnchor) => {
-    setAttachAnchor(anchor);
-    setAttachMenuOpen(true);
-  }, []);
-
-  const onRemoveAttachment = useCallback((index: number) => {
-    setAttachments((cur) => cur.filter((_, i) => i !== index));
-  }, []);
 
   // Quick-Action chips (issue #97): rows reach these through context so a tapped
   // option dispatches a turn, and the "Custom answer" chip focuses the input.
@@ -4710,27 +4633,25 @@ export const SessionChat = memo(function SessionChat({
         knowledgeEnabled={Boolean(projectId)}
         saveAttachmentsToKnowledge={saveAttachmentsToKnowledge}
         onToggleSaveAttachmentsToKnowledge={() => setSaveAttachmentsToKnowledge((value) => !value)}
-        onAttach={onAttach}
-        onDropFiles={onDropFiles}
-        onDropRejected={onDropRejected}
-        onRemoveAttachment={onRemoveAttachment}
+        onAttach={picker.onAttach}
+        onDropFiles={picker.onDropFiles}
+        onDropRejected={picker.onDropRejected}
+        onRemoveAttachment={picker.onRemoveAttachment}
         onFocus={isIpadFocusTarget ? onComposerFocus : undefined}
         onBlur={isIpadFocusTarget ? onComposerBlur : undefined}
       />
       <AttachMenu
-        visible={attachMenuOpen}
-        anchor={attachAnchor}
+        visible={picker.menuOpen}
+        anchor={picker.anchor}
         handlers={{
-          onCapturePhoto,
-          onPickPhotos,
-          onPickFiles,
+          onCapturePhoto: picker.onCapturePhoto,
+          onPickPhotos: picker.onPickPhotos,
+          onPickFiles: picker.onPickFiles,
           onPickMeetingAudio,
           onLiveMeeting,
         }}
-        onAttachRecent={onAttachRecent}
-        remainingAttachments={
-          attachingRecent ? 0 : Math.max(0, MAX_ATTACHMENTS_PER_TURN - attachments.length)
-        }
+        onAttachRecent={picker.onAttachRecent}
+        remainingAttachments={picker.remaining}
         google={{
           connected: googleConnected,
           loading: googleCatalogLoading,
@@ -4942,11 +4863,6 @@ function renderRow(item: Row, isLatest: boolean, bookmarkable = true) {
 
 function UserBubble({ message }: { message: UserTextMessage }) {
   const attachments = message.attachments ?? [];
-  // Only images open the full-screen viewer; files render as (non-tappable) chips.
-  const images = attachments.filter((a) => a.kind !== 'file');
-  // Index (within `images`) of the attachment shown full-screen, or null when closed.
-  const [viewer, setViewer] = useState<number | null>(null);
-  const shown = viewer !== null ? images[viewer] : undefined;
   // A local echo: still in flight, or a send that failed and can be tapped to
   // recover the text. Both render as a normal (dimmed) bubble plus a status line.
   const pending = message.pending;
@@ -4970,29 +4886,7 @@ function UserBubble({ message }: { message: UserTextMessage }) {
             </Text>
           ) : null}
           {sender !== undefined ? <Text style={styles.peerSource}>{sender}</Text> : null}
-          {attachments.length > 0 ? (
-            <View style={styles.userImages}>
-              {attachments.map((a, i) =>
-                a.kind === 'file' ? (
-                  <FilePreview key={i} name={a.fileName} />
-                ) : (
-                  <Pressable
-                    key={i}
-                    onPress={() => setViewer(images.indexOf(a))}
-                    accessibilityRole="imagebutton"
-                    accessibilityLabel={`View attached image ${String(i + 1)} full screen`}
-                  >
-                    <AttachmentImage
-                      attachment={a}
-                      style={styles.userImage}
-                      contentFit="cover"
-                      transition={120}
-                    />
-                  </Pressable>
-                ),
-              )}
-            </View>
-          ) : null}
+          <MessageAttachments attachments={attachments} />
           {message.text.length > 0 ? (
             // Native <Text selectable>, not <UITextView>: the latter is a native
             // iOS UITextView (a UIScrollView subclass) that intermittently
@@ -5033,23 +4927,8 @@ function UserBubble({ message }: { message: UserTextMessage }) {
             </Pressable>
           ) : null}
         </View>
-        {shown ? <ImageViewer attachment={shown} onClose={() => setViewer(null)} /> : null}
       </View>
     </View>
-  );
-}
-
-// Full-screen viewer for a sent attachment. Base64 → data URI (or the stored-blob
-// URL) for <Image>; the zoom/pan/close behaviour lives in ImageLightbox.
-function ImageViewer({ attachment, onClose }: { attachment: Attachment; onClose: () => void }) {
-  const source = useAttachmentImageSource(attachment);
-  if (source === undefined) return null;
-  return (
-    <ImageLightbox
-      source={source}
-      label={attachment.kind === 'file' ? attachment.fileName : undefined}
-      onClose={onClose}
-    />
   );
 }
 
@@ -6797,23 +6676,12 @@ function QueuedMessages({
                   : undefined
               }
             >
-              {item.attachments && item.attachments.length > 0 ? (
-                <View style={styles.userImages}>
-                  {item.attachments.map((attachment, attachmentIndex) =>
-                    attachment.kind === 'file' ? (
-                      <FilePreview key={attachmentIndex} name={attachment.fileName} />
-                    ) : (
-                      <AttachmentImage
-                        key={attachmentIndex}
-                        attachment={attachment}
-                        style={styles.userImage}
-                        contentFit="cover"
-                        transition={120}
-                        accessibilityLabel={`Queued attachment ${String(attachmentIndex + 1)}`}
-                      />
-                    ),
-                  )}
-                </View>
+              {item.attachments ? (
+                <MessageAttachments
+                  attachments={item.attachments}
+                  viewable={false}
+                  label="Queued attachment"
+                />
               ) : null}
               <Text style={styles.queuedText} numberOfLines={3}>
                 {item.text}
@@ -7301,18 +7169,6 @@ const styles = StyleSheet.create((theme) => ({
   // Attached images in a sent user turn: a wrapping row of rounded thumbnails,
   // sized to sit comfortably in the bubble. A trailing margin separates them from
   // the caption text below (when present).
-  userImages: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: theme.spacing.xs,
-    marginBottom: theme.spacing.xs,
-  },
-  userImage: {
-    width: 140,
-    height: 140,
-    borderRadius: theme.radius.md,
-    backgroundColor: theme.colors.surface,
-  },
   agentBlock: {
     gap: theme.spacing.sm,
     // A transparent frame is always reserved so revealing the copy outline can't

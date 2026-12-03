@@ -17,8 +17,9 @@ export interface AttachMenuHandlers {
   onCapturePhoto: () => void;
   onPickPhotos: () => void;
   onPickFiles: () => void;
-  onPickMeetingAudio: () => void;
-  onLiveMeeting: () => void;
+  /** Meetings belong to a session; a composer without them (Verity's panel) leaves both out. */
+  onPickMeetingAudio?: () => void;
+  onLiveMeeting?: () => void;
   onOpenConnectors: () => void;
 }
 
@@ -84,7 +85,7 @@ export function attachMenuRows(
       : [{ icon: 'camera' as IconName, label: 'Take photo', onPress: handlers.onCapturePhoto }]),
     { icon: 'image', label: 'Choose photo', onPress: handlers.onPickPhotos },
     { icon: 'file', label: 'Choose file', onPress: handlers.onPickFiles },
-    ...(meetingAudioEnabled
+    ...(meetingAudioEnabled && handlers.onPickMeetingAudio && handlers.onLiveMeeting
       ? [
           { divider: true } as const,
           {

@@ -75,9 +75,28 @@ export function projectAssistantConversation(
         closeReply();
         failed = false;
         const text = assistantMessageText(event.text).trim();
+        // Only stored refs: an inline legacy attachment would put its bytes in every read.
+        const attachments = (event.attachments ?? []).flatMap((attachment) =>
+          attachment.id === undefined
+            ? []
+            : [
+                {
+                  kind: attachment.kind,
+                  mediaType: attachment.mediaType,
+                  id: attachment.id,
+                  ...(attachment.kind === 'file' ? { fileName: attachment.fileName } : {}),
+                },
+              ],
+        );
         timed = undefined;
-        if (text.length > 0) {
-          timed = { kind: 'message', id: `m-${String(seq)}`, at: ts, text };
+        if (text.length > 0 || attachments.length > 0) {
+          timed = {
+            kind: 'message',
+            id: `m-${String(seq)}`,
+            at: ts,
+            text,
+            ...(attachments.length > 0 ? { attachments } : {}),
+          };
           items.push(timed);
         }
         break;

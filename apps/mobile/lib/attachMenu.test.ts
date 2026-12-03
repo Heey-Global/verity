@@ -34,6 +34,15 @@ const connection = (patch: Partial<GmailSessionConnection>): GmailSessionConnect
 beforeEach(() => jest.clearAllMocks());
 
 describe('attachMenuRows', () => {
+  it("leaves meetings out of a composer that has none, such as Verity's panel", () => {
+    const { onPickMeetingAudio: _audio, onLiveMeeting: _live, ...withoutMeetings } = handlers;
+    expect(labels(attachMenuRows(withoutMeetings, { meetingAudioEnabled: true }))).toEqual([
+      'Take photo',
+      'Choose photo',
+      'Choose file',
+    ]);
+  });
+
   it('folds the Google services into one Connectors row', () => {
     const rows = attachMenuRows(handlers, {
       meetingAudioEnabled: true,

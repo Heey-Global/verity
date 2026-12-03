@@ -759,6 +759,31 @@ const turnAttachment = attachmentUploadSchema.refine(
   { message: 'attachment exceeds the size limit', path: ['data'] },
 );
 
+function base64Padding(data: string): number {
+  return data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
+}
+
+/**
+ * The attachments one turn may carry, with the per-attachment and total size caps
+ * of `POST /sessions/:id/turns`. Routes that send a turn another way (the Verity
+ * assistant's messages) take the same limits from here; an issue keeps its
+ * attachment index, so {@link describeRejectedTurnAttachments} can name the file
+ * when the array sits under `attachments`.
+ */
+export const turnAttachments = z
+  .array(turnAttachment)
+  .max(MAX_ATTACHMENTS)
+  .refine(
+    (attachments) =>
+      isAttachmentBase64TotalSizeAllowed(
+        attachments.map((attachment) => ({
+          base64Length: attachment.data.length,
+          paddingCharacters: base64Padding(attachment.data),
+        })),
+      ),
+    { message: 'attachments exceed the total size limit' },
+  );
+
 /** Ceiling on a file name echoed back in an error. The schema caps a VALID name
  * at 255, but this reads the REJECTED body, where nothing has been validated. */
 const MAX_ECHOED_FILE_NAME_LEN = 255;
