@@ -34,6 +34,17 @@ class KillHelperTests(unittest.TestCase):
             self.assertEqual(events, [(456, signal.SIGKILL), time.CLOCK_BOOTTIME])
             self.assertEqual(result['killedAtBootNs'], '789')
 
+    def test_waits_through_pending_signal_delivery(self):
+        with patch.object(module, 'process_state', side_effect=['R', 'S', 'Z']), patch.object(
+                module.time, 'sleep') as sleep:
+            module.wait_for_exit(456, Path('/proc'))
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_refuses_to_wait_beyond_the_proof_budget(self):
+        with patch.object(module, 'process_state', return_value='R'), patch.object(
+                module.time, 'monotonic', side_effect=[0, 2]), self.assertRaises(TimeoutError):
+            module.wait_for_exit(456, Path('/proc'))
+
     def test_refuses_missing_or_ambiguous_helpers(self):
         for children in ([], [456, 789]):
             with self.subTest(children=children), tempfile.TemporaryDirectory() as directory:
@@ -60,6 +71,7 @@ class KillHelperTests(unittest.TestCase):
                 self.fixture(root, [child.pid])
                 before = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
                 result = module.kill_helper(123, root)
+                module.wait_for_exit(child.pid, Path('/proc'))
                 after = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
                 self.assertEqual(child.wait(timeout=5), -signal.SIGKILL)
                 self.assertLessEqual(before, int(result['killedAtBootNs']))
