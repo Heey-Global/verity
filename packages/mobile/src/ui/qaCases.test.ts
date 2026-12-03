@@ -225,18 +225,29 @@ describe('case history', () => {
 
   it('keeps settled cases of the history window only, newest first, and counts the fixed', () => {
     const window = QA_HISTORY_DAYS * 24 * 60;
-    const { cases, summary } = qaHistory(
+    const { cases, quiet, summary } = qaHistory(
       [
-        issue({ id: 'older', state: 'resolved', updatedAt: ago(60) }),
+        issue({ id: 'older', state: 'resolved', roundsUsed: 1, updatedAt: ago(60) }),
         issue({ id: 'open' }),
-        issue({ id: 'expired', state: 'resolved', updatedAt: ago(window + 1) }),
+        issue({ id: 'expired', state: 'resolved', roundsUsed: 1, updatedAt: ago(window + 1) }),
         issue({ id: 'took', state: 'taken_over', updatedAt: ago(5) }),
-        issue({ id: 'newer', state: 'resolved', updatedAt: ago(20) }),
+        issue({ id: 'newer', state: 'resolved', originSessionId: 's', updatedAt: ago(20) }),
+        issue({ id: 'self', state: 'resolved', updatedAt: ago(30) }),
+        issue({ id: 'self2', state: 'resolved', updatedAt: ago(3) }),
       ],
       NOW,
     );
+    // QA, the owning session and the user each worked on a case; those keep a row.
     expect(cases.map((row) => row.id)).toEqual(['took', 'newer', 'older']);
-    expect(summary).toBe('3 cases · 2 fixed');
+    // Green again by itself: one row for all of them, not one row each.
+    expect(quiet.map((row) => row.id)).toEqual(['self2', 'self']);
+    expect(summary).toBe('5 cases · 2 repaired · 2 fixed on their own');
+  });
+
+  it('leaves out what is zero from the count line', () => {
+    const one = qaHistory([issue({ state: 'resolved', updatedAt: ago(5) })], NOW);
+    expect(one.summary).toBe('1 case · 1 fixed on its own');
+    expect(qaHistory([], NOW).summary).toBe('0 cases');
   });
 });
 

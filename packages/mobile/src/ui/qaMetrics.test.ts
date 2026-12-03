@@ -66,8 +66,9 @@ describe('this week tiles', () => {
       change: '8 points up',
       better: true,
     });
-    // Too few to compare: the number stands, but no verdict.
-    expect(release).toMatchObject({ value: '12m 10s', change: 'Too few runs' });
+    // Releases are rare: too few to compare says nothing, so the tile shows no change line.
+    expect(release).toMatchObject({ value: '12m 10s', basis: 'Median of 6 release runs' });
+    expect(release!.change).toBeUndefined();
     expect(release!.better).toBeUndefined();
     expect(merge).toEqual({
       key: 'mergeToRelease',
@@ -111,6 +112,28 @@ describe('this week tiles', () => {
     // Last week's value still draws.
     expect(green!.weeks?.at(-2)).toBe(0.7);
     expect(qaMetricTiles(metrics({ ciDuration: empty() }))[0]!.weeks).toBeUndefined();
+  });
+});
+
+describe('release tiles', () => {
+  it('show the last release of a quiet week with the week it was in', () => {
+    const [, , release] = qaMetricTiles(
+      metrics({
+        releaseDuration: metric([null, null, null, [252, 1], null, null, null, null], 'too-few'),
+      }),
+    );
+    // A dash after one quiet week once hid the only release number there was.
+    expect(release).toMatchObject({
+      value: '4m 12s',
+      basis: 'Last release · week of Nov 2',
+    });
+    expect(release!.change).toBeUndefined();
+  });
+
+  it('show a dash only without any release in eight weeks', () => {
+    const [, , release] = qaMetricTiles(metrics({ releaseDuration: empty('too-few') }));
+    expect(release).toMatchObject({ value: '–', basis: 'No release runs this week' });
+    expect(release!.change).toBeUndefined();
   });
 });
 

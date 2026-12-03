@@ -866,6 +866,7 @@ export {
   QA_CASE_PHASES,
   QA_HISTORY_DAYS,
   qaCasePhase,
+  qaFixedOnTheirOwn,
   qaHistory,
   qaInProgress,
   qaNextStep,

@@ -261,11 +261,24 @@ export function qaHistoryView(issue: QAIssue, now = Date.now()): QAHistoryView {
   };
 }
 
-/** The settled cases of the last {@link QA_HISTORY_DAYS} days, newest first, with a count line. */
+/**
+ * A settled case green again without a repair by QA or its session. A fix pushed
+ * by hand looks the same; Verity cannot tell it apart.
+ */
+function fixedOnItsOwn(issue: QAIssue): boolean {
+  return issue.state === 'resolved' && issue.roundsUsed === 0 && !issue.originSessionId;
+}
+
+/**
+ * The settled cases of the last {@link QA_HISTORY_DAYS} days, newest first. Only
+ * cases someone worked on (QA, the session that owns the pull request, or the
+ * user) get a row of their own; the ones that turned green by themselves are
+ * gathered in `quiet`, behind one row the page can open.
+ */
 export function qaHistory(
   issues: readonly QAIssue[],
   now = Date.now(),
-): { cases: QAHistoryView[]; summary: string } {
+): { cases: QAHistoryView[]; quiet: QAHistoryView[]; summary: string } {
   const since = now - QA_HISTORY_DAYS * DAY_MS;
   const settled = issues
     .filter(
@@ -274,9 +287,26 @@ export function qaHistory(
     )
     .filter((issue) => Date.parse(issue.updatedAt) >= since)
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-  const fixed = settled.filter((issue) => issue.state === 'resolved').length;
+  const quiet = settled.filter(fixedOnItsOwn);
+  const repaired = settled.filter(
+    (issue) => issue.state === 'resolved' && !fixedOnItsOwn(issue),
+  ).length;
   return {
-    cases: settled.map((issue) => qaHistoryView(issue, now)),
-    summary: `${plural(settled.length, 'case', 'cases')} · ${String(fixed)} fixed`,
+    cases: settled
+      .filter((issue) => !fixedOnItsOwn(issue))
+      .map((issue) => qaHistoryView(issue, now)),
+    quiet: quiet.map((issue) => qaHistoryView(issue, now)),
+    summary: [
+      plural(settled.length, 'case', 'cases'),
+      repaired ? `${String(repaired)} repaired` : null,
+      quiet.length ? qaFixedOnTheirOwn(quiet.length) : null,
+    ]
+      .filter(Boolean)
+      .join(' · '),
   };
+}
+
+/** "41 fixed on their own": the cases that turned green without anyone. */
+export function qaFixedOnTheirOwn(count: number): string {
+  return `${String(count)} fixed on ${count === 1 ? 'its' : 'their'} own`;
 }

@@ -4,6 +4,7 @@ import {
   QA_HISTORY_DAYS,
   qaActivityView,
   qaCasePhase,
+  qaFixedOnTheirOwn,
   qaHistory,
   qaInProgress,
   qaIssueLabel,
@@ -242,12 +243,23 @@ export function QAHistory({
   now?: number;
 }) {
   const [all, setAll] = useState(false);
-  const { cases, summary } = qaHistory(issues, now);
+  const [quietOpen, setQuietOpen] = useState(false);
+  const { cases, quiet, summary } = qaHistory(issues, now);
   const shown = all ? cases : cases.slice(0, HISTORY_SHOWN);
+  const row = (view: (typeof cases)[number]) => (
+    <Row
+      key={view.id}
+      title={view.title}
+      subtitle={view.subtitle}
+      leading={{ dot: view.intent }}
+      navigates
+      onPress={() => onOpenIssue(view.id)}
+    />
+  );
   return (
     <View>
       <SectionHeader title={`History · last ${String(QA_HISTORY_DAYS)} days`} />
-      {cases.length === 0 ? (
+      {cases.length + quiet.length === 0 ? (
         <Text variant="bodySmall" tone="muted" style={styles.empty}>
           No cases yet. When a pull request or CI run fails, QA lists here how each case ended.
         </Text>
@@ -257,16 +269,7 @@ export function QAHistory({
             {summary}
           </Text>
           <Group>
-            {shown.map((view) => (
-              <Row
-                key={view.id}
-                title={view.title}
-                subtitle={view.subtitle}
-                leading={{ dot: view.intent }}
-                navigates
-                onPress={() => onOpenIssue(view.id)}
-              />
-            ))}
+            {shown.map(row)}
             {!all && cases.length > HISTORY_SHOWN ? (
               <Row
                 title={`Show ${String(cases.length - HISTORY_SHOWN)} more`}
@@ -274,6 +277,16 @@ export function QAHistory({
                 onPress={() => setAll(true)}
               />
             ) : null}
+            {quiet.length ? (
+              <Row
+                title={qaFixedOnTheirOwn(quiet.length)}
+                subtitle="Green again without a repair by QA or a session"
+                leading={{ icon: quietOpen ? 'chevron-up' : 'chevron-down', quiet: true }}
+                onPress={() => setQuietOpen((open) => !open)}
+                expanded={quietOpen}
+              />
+            ) : null}
+            {quietOpen ? quiet.map(row) : null}
           </Group>
         </>
       )}

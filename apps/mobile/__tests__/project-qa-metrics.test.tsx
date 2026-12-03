@@ -232,7 +232,7 @@ describe('where time is lost', () => {
     expect(screen.queryByRole('button', { name: 'Create task' })).toBeNull();
   });
 
-  it('says when nothing stands out, and when suggestions come', async () => {
+  it('says when nothing stands out, and stays away before the server judged the week', async () => {
     setSearchParams({ id: 'p' });
     mockCreateVerityClient.mockReturnValue(client({ ...metrics, timeLost: [] }));
     const { unmount } = render(<ProjectQAScreen />);
@@ -240,6 +240,8 @@ describe('where time is lost', () => {
     unmount();
     mockCreateVerityClient.mockReturnValue(client(metrics));
     render(<ProjectQAScreen />);
-    expect(await screen.findByText(/once pull request runs have finished/u)).toBeTruthy();
+    expect(await screen.findByTestId('qa-metric-ciDuration')).toBeTruthy();
+    // A section that only says suggestions will come someday tells the user nothing.
+    expect(screen.queryByText(/^Where time is lost/u)).toBeNull();
   });
 });
