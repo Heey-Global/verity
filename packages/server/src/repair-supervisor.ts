@@ -104,7 +104,13 @@ export function createRepairSupervisor(deps: RepairSupervisorDeps) {
     // each runs only once the earlier ones passed.
     const blocker = await repairBlocker({
       qa_off: async () => !!deps.enabled && !(await deps.enabled()),
-      watching: mandate.mode !== 'automatic',
+      // The user's "Repair now" lets one try through while QA only watches.
+      watching: async () =>
+        mandate.mode !== 'automatic' &&
+        !(
+          mandate.mode === 'monitor' &&
+          (await store.projectQA.repairNowGranted(incident.issue_id ?? null, incident.revision))
+        ),
       // QA's review already skipped projects that do not run (qaRepairsRunIn); a
       // repair it assigned may still wake a sleeping project.
       paused: async () => !permitsBackgroundPr(await deps.store.getProject(incident.project_id)),
@@ -157,7 +163,8 @@ export function createRepairSupervisor(deps: RepairSupervisorDeps) {
         (deps.enabled && !(await deps.enabled())) ||
         (globalRevision !== undefined && (await store.qa()).revision !== globalRevision) ||
         !permitsBackgroundPr(await deps.store.getProject(incident.project_id)) ||
-        latest?.mode !== 'automatic' ||
+        // Automatic, or the monitor mode a user's "Repair now" got past: unchanged.
+        latest?.mode !== mandate.mode ||
         latest.revision !== mandate.revision ||
         !(await deps.authorized(mandate.sponsor_user_id, incident.project_id))
       ) {
@@ -184,7 +191,7 @@ export function createRepairSupervisor(deps: RepairSupervisorDeps) {
               permitsBackgroundPr(await deps.store.getProject(incident.project_id)) &&
               (!deps.enabled || (await deps.enabled())) &&
               (globalRevision === undefined || (await store.qa()).revision === globalRevision) &&
-              current?.mode === 'automatic' &&
+              current?.mode === mandate.mode &&
               current.revision === mandate.revision &&
               (await deps.authorized(mandate.sponsor_user_id, incident.project_id))
             );

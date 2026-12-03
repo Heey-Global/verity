@@ -39,6 +39,7 @@ const issue = (over: Partial<QAIssue> = {}): QAIssue => ({
   detectedAt: ago(40),
   updatedAt: ago(10),
   stage: null,
+  repairNow: false,
   ...over,
 });
 const STATE = {

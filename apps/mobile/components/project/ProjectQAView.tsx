@@ -188,6 +188,9 @@ export function ProjectQAIssueView({
               qa.setState(await client.projectQA.decide(projectId, issue.id, decision));
             }}
             onOpenSession={onOpenSession}
+            onRepairNow={async () => {
+              qa.setState(await client.projectQA.repairNow(projectId, issue.id));
+            }}
             archived={
               qa.state.repairSessions.find((row) => row.session_id === issue.sessionId)
                 ?.archived === true

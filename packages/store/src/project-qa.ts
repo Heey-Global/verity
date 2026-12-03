@@ -30,9 +30,15 @@ export interface QAIssue {
   /** Revisions failing when the user deferred, comma-separated. */
   deferred_revision: string | null;
   notified_at: string | null;
+  /** The revision the user asked to repair now; used up by the repair it starts. */
+  repair_now_revision: string | null;
+  repair_now_at: string | null;
   created_at: string;
   updated_at: string;
 }
+
+/** How long a "Repair now" waits for its repair before it lapses. */
+export const QA_REPAIR_NOW_MS = 3_600_000;
 
 /** What a project's QA row shows without opening QA. */
 export interface ProjectQASummary {
@@ -383,6 +389,62 @@ export class ProjectQAStore {
         this.db,
       )
     ).rows;
+  }
+
+  /**
+   * The user's "Repair now" on a case: one try of the revision failing now,
+   * whatever QA's mode or its next look. A stopped case opens again, and a case
+   * without tries left gets one, as with "Try again". Automatic repairs stay as
+   * they are. False when the case or its revision moved on.
+   */
+  async grantRepairNow(projectId: string, issueId: string, revision: string): Promise<boolean> {
+    return this.db.transaction().execute(async (trx) => {
+      const issue = (
+        await sql<QAIssue>`select * from qa_issues where project_id = ${projectId} and id = ${issueId} and state in ('open', 'needs_you') for update`.execute(
+          trx,
+        )
+      ).rows[0];
+      if (!issue) return false;
+      const incident = (
+        await sql<{
+          resource: string;
+          used: number;
+        }>`select i.resource, coalesce((select used from repair_resource_budgets b where b.project_id = i.project_id and b.resource = i.resource), 0)::int as used from repair_incidents i where i.issue_id = ${issueId} and i.revision = ${revision} and i.state in ('open', 'blocked') and i.owner_session_id is null`.execute(
+          trx,
+        )
+      ).rows[0];
+      if (!incident) return false;
+      const extra =
+        issue.state === 'needs_you' || incident.used >= QA_REPAIR_ROUNDS + issue.extra_rounds
+          ? 1
+          : 0;
+      await sql`update qa_issues set state = 'open', reason = null, detail = null, notified_at = null, extra_rounds = least(extra_rounds + ${extra}, 20), repair_now_revision = ${revision}, repair_now_at = now(), updated_at = now() where id = ${issueId}`.execute(
+        trx,
+      );
+      await sql`update repair_incidents set state = 'open', updated_at = now() where issue_id = ${issueId} and state = 'blocked' and owner_session_id is null`.execute(
+        trx,
+      );
+      await recordQAActivity(trx, {
+        projectId,
+        kind: 'decided',
+        resource: issue.key,
+        issueId,
+        detail: 'repair_now',
+      });
+      return true;
+    });
+  }
+
+  /** Whether the user asked to repair this revision of the case now, within the hour. */
+  async repairNowGranted(issueId: string | null, revision: string): Promise<boolean> {
+    if (!issueId) return false;
+    return (
+      (
+        await sql`select 1 from qa_issues where id = ${issueId} and repair_now_revision = ${revision} and repair_now_at > now() - ${`${String(QA_REPAIR_NOW_MS)} milliseconds`}::interval`.execute(
+          this.db,
+        )
+      ).rows.length > 0
+    );
   }
 
   /** Rounds an incident may still use: the base rounds plus the user's extra ones. */

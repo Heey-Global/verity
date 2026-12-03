@@ -299,6 +299,7 @@ export function QAIssueDetail({
   canDecide,
   onDecide,
   onOpenSession,
+  onRepairNow,
   archived = false,
   activity = [],
   now = Date.now(),
@@ -307,6 +308,8 @@ export function QAIssueDetail({
   canDecide: boolean;
   onDecide: (decision: QAIssueDecision) => Promise<void>;
   onOpenSession: (sessionId: string) => void;
+  /** One try of the case's revision now; offered where the server says it helps. */
+  onRepairNow?: (() => Promise<void>) | undefined;
   /** The case's repair session is archived: settled for two days, kept for its history. */
   archived?: boolean;
   /** QA's recent steps; those of this case make up "What happened". */
@@ -322,6 +325,17 @@ export function QAIssueDetail({
       )
       .finally(() => setPending(undefined));
   };
+  const [repairing, setRepairing] = useState(false);
+  const repairNow = () => {
+    if (!onRepairNow) return;
+    setRepairing(true);
+    void onRepairNow()
+      .catch((caught: unknown) =>
+        Alert.alert('Not started', caught instanceof Error ? caught.message : 'Please try again.'),
+      )
+      .finally(() => setRepairing(false));
+  };
+  const offerRepair = canDecide && issue.repairNow && !!onRepairNow;
   const stopped = issue.state === 'needs_you';
   const resolved = issue.state === 'resolved';
   const failing = issue.state === 'open' || stopped;
@@ -390,8 +404,19 @@ export function QAIssueDetail({
           </Group>
         </>
       ) : null}
-      {issue.url || sessionId ? (
+      {offerRepair || issue.url || sessionId ? (
         <View style={[styles.actions, styles.links]}>
+          {offerRepair ? (
+            <Button
+              label="Repair now"
+              icon="tool"
+              size="compact"
+              loading={repairing}
+              disabled={repairing || pending !== undefined}
+              onPress={repairNow}
+              accessibilityHint="Starts one repair of this revision; QA's mode stays as it is"
+            />
+          ) : null}
           {issue.url ? (
             <Button
               label={forgeLinkLabel(issue.url)}

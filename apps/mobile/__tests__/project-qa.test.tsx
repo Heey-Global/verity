@@ -69,6 +69,7 @@ const issue = (patch: Partial<QAIssue> = {}): QAIssue => ({
   detectedAt: new Date().toISOString(),
   updatedAt: new Date().toISOString(),
   stage: null,
+  repairNow: false,
   ...patch,
 });
 const state = (issues: QAIssue[]): ProjectQAState => ({
@@ -327,6 +328,66 @@ describe('QA page', () => {
     expect(screen.getByText('What happened')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Open on GitHub' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Open session' })).toBeNull();
+  });
+});
+
+describe('Repair now', () => {
+  it('starts one try where the server offers it and shows the case it answers with', async () => {
+    setSearchParams({ id: 'p', issue: 'issue-88' });
+    const watched = issue({
+      state: 'open',
+      reason: null,
+      repairNow: true,
+      stage: { phase: 'failed', blocker: { kind: 'watching' } },
+    });
+    const repairNow = jest.fn().mockResolvedValue({
+      ...state([{ ...watched, repairNow: false, stage: { phase: 'repairing', blocker: null } }]),
+      activity: [],
+    });
+    mockCreateVerityClient.mockReturnValue({
+      getProject: jest.fn().mockRejectedValue(new Error('offline')),
+      projectQA: {
+        state: jest.fn().mockResolvedValue({ ...state([watched]), activity: [] }),
+        repairNow,
+      },
+    } as unknown as VerityClient);
+    render(<ProjectQAIssueScreen />);
+    expect(
+      await screen.findByText('Next: Nothing. Repairs are off, QA only watches this project.'),
+    ).toBeTruthy();
+    await act(async () => {
+      fireEvent.press(screen.getByRole('button', { name: 'Repair now' }));
+    });
+    expect(repairNow).toHaveBeenCalledWith('p', 'issue-88');
+    expect(await screen.findByText('Next: QA is repairing it, try 2 of 2.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Repair now' })).toBeNull();
+  });
+
+  it('is not offered where it cannot help', async () => {
+    setSearchParams({ id: 'p', issue: 'issue-88' });
+    mockCreateVerityClient.mockReturnValue({
+      getProject: jest.fn().mockRejectedValue(new Error('offline')),
+      projectQA: {
+        state: jest.fn().mockResolvedValue({
+          ...state([
+            issue({
+              state: 'open',
+              reason: null,
+              stage: { phase: 'failed', blocker: { kind: 'fork' } },
+            }),
+          ]),
+          activity: [],
+        }),
+      },
+    } as unknown as VerityClient);
+    render(<ProjectQAIssueScreen />);
+    // The page explains the fork instead of offering a repair QA can't push.
+    expect(
+      await screen.findByText(
+        'Next: Nothing. The pull request comes from a fork QA can’t push to.',
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Repair now' })).toBeNull();
   });
 });
 

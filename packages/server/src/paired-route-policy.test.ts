@@ -408,6 +408,7 @@ it('requires Code, not only execute, to add changes to the project code', async 
     ['POST', '/projects/:id/pull-requests/:repositoryId/:number/merge'],
     ['POST', '/projects/:id/pull-requests/:repositoryId/:number/fix'],
     ['POST', '/projects/:id/qa/issues/:issueId/decision'],
+    ['POST', '/projects/:id/qa/issues/:issueId/repair-now'],
     ['POST', '/projects/:id/repairs/approval'],
     ['POST', '/projects/:id/repairs/retry'],
     ['POST', '/projects/:id/vulnerability-fix'],

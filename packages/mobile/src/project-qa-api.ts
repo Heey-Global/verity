@@ -120,6 +120,8 @@ const qaIssueSchema = z.object({
     .nullish()
     .catch(null)
     .transform((value) => value ?? null),
+  /** "Repair now" would start a try now; absent from older servers, which offer none. */
+  repairNow: z.boolean().catch(false).default(false),
 });
 export type QAIssue = z.infer<typeof qaIssueSchema>;
 
@@ -271,6 +273,17 @@ export function projectQAClient(request: Request) {
       const res = await request(
         `${project(projectId)}/qa/issues/${encodeURIComponent(issueId)}/decision`,
         { ...json({ decision }), method: 'POST' },
+      );
+      return z.object({ state: projectQAStateSchema }).parse(await res.json()).state;
+    },
+    /**
+     * "Repair now": one try of the case's current revision, started at once.
+     * QA's mode and automatic repairs stay as they are.
+     */
+    repairNow: async (projectId: string, issueId: string): Promise<ProjectQAState> => {
+      const res = await request(
+        `${project(projectId)}/qa/issues/${encodeURIComponent(issueId)}/repair-now`,
+        { method: 'POST' },
       );
       return z.object({ state: projectQAStateSchema }).parse(await res.json()).state;
     },

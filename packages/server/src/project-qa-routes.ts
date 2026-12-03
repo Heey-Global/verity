@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   OPEN_TASK_STATUSES,
   QA_PARALLEL_REPAIRS,
+  QA_REPAIR_NOW_MS,
   qaEvidenceTitle,
   type EventStore,
   type ProjectPermission,
@@ -51,6 +52,11 @@ interface PublicQAIssue {
   updatedAt: string;
   /** Where an open case stands and why nobody repairs it; null once settled. */
   stage: QACaseStage | null;
+  /**
+   * "Repair now" would start a try: the case failed and only QA's watching, its
+   * used-up tries or its next look hold it back, and a repair slot is free.
+   */
+  repairNow: boolean;
 }
 
 /** Whether QA's sponsor may still run agents in the project. */
@@ -121,7 +127,7 @@ function evidenceFacts(incident: RepairIncident | undefined): {
 }
 
 /** The QA role of one coding project as the app shows it. */
-async function projectQAState(
+export async function projectQAState(
   store: EventStore,
   projectId: string,
   sponsorAllowed?: QASponsorCheck,
@@ -148,6 +154,7 @@ async function projectQAState(
             })
         : Promise.resolve(true));
   const issues: PublicQAIssue[] = [];
+  const repairNowCandidates = new Set<string>();
   for (const issue of await store.repairs.projectQA.issues(projectId)) {
     const own = incidents.filter((i) => i.issue_id === issue.id);
     const latest = own[0];
@@ -179,28 +186,44 @@ async function projectQAState(
       detectedAt: new Date(issue.created_at).toISOString(),
       updatedAt: new Date(issue.updated_at).toISOString(),
       stage: null,
+      repairNow: false,
     });
-    if (issue.state !== 'open') continue;
+    const stoppedOutOfTries = issue.state === 'needs_you' && issue.reason === 'rounds-exhausted';
+    if (issue.state !== 'open' && !stoppedOutOfTries) continue;
     // incidents() returns newest first; the case-stage route test runs on that order.
     const phase = casePhase(own);
+    // A "Repair now" not yet used lets this revision through while QA only watches.
+    const granted =
+      !!latest &&
+      issue.repair_now_revision === latest.revision &&
+      !!issue.repair_now_at &&
+      Date.now() - new Date(issue.repair_now_at).getTime() < QA_REPAIR_NOW_MS;
+    const reasons = {
+      qa_off: !qa.enabled,
+      watching: mandate?.mode !== 'automatic' && !(mandate?.mode === 'monitor' && granted),
+      paused: !qaRepairsRunIn(project),
+      brake: braked,
+      // The same repair_session_origins row the supervisor's sessionOrigin() reads.
+      own_session: !!latest?.originating_session_id,
+      unauthorized: async () => !(await sponsorMayRun()),
+      exhausted: !!latest && used >= allowed,
+      fork: evidenceFork(latest?.evidence),
+    };
+    // What would still stand in the way once the user asked: "Repair now" gets
+    // past watching and used-up tries, nothing else.
+    if (
+      phase === 'failed' &&
+      !granted &&
+      (mandate?.mode === 'automatic' || mandate?.mode === 'monitor') &&
+      !(await repairBlocker({ ...reasons, watching: false, exhausted: false }))
+    )
+      repairNowCandidates.add(issue.id);
+    if (issue.state !== 'open') continue;
     // The supervisor's own reasons, in its order (qa-repair-blocker.ts); a case
     // someone works on or whose checks run has none.
     issues.at(-1)!.stage = {
       phase,
-      blocker:
-        phase === 'failed'
-          ? await repairBlocker({
-              qa_off: !qa.enabled,
-              watching: mandate?.mode !== 'automatic',
-              paused: !qaRepairsRunIn(project),
-              brake: braked,
-              // The same repair_session_origins row the supervisor's sessionOrigin() reads.
-              own_session: !!latest?.originating_session_id,
-              unauthorized: async () => !(await sponsorMayRun()),
-              exhausted: !!latest && used >= allowed,
-              fork: evidenceFork(latest?.evidence),
-            })
-          : null,
+      blocker: phase === 'failed' ? await repairBlocker(reasons) : null,
     };
   }
   const checkedAt = mandate?.checked_at ? new Date(mandate.checked_at).toISOString() : null;
@@ -224,6 +247,13 @@ async function projectQAState(
       now: Date.now(),
     });
   });
+  // "Repair now" cannot make a slot free, and an unknown sponsor check promises nothing.
+  if (!sponsorUnknown && running < QA_PARALLEL_REPAIRS)
+    for (const issue of issues)
+      issue.repairNow =
+        repairNowCandidates.has(issue.id) &&
+        (issue.state === 'needs_you' ||
+          ['watching', 'exhausted', 'next_review'].includes(issue.stage?.blocker?.kind ?? ''));
   const fresh = !!checkedAt && Date.now() - Date.parse(checkedAt) < FRESH_MS;
   const unreadable =
     !mandate || ['unavailable', 'access-revoked', 'pending'].includes(mandate.health);
