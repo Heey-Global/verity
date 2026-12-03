@@ -20,6 +20,7 @@ import {
   type RequestAddressingDeps,
 } from './session-request-addressees.js';
 import { viewerId } from './view-state-routes.js';
+import { personalSessionOrder } from './personal-overview.js';
 
 export interface SessionListRouteDeps {
   store: Pick<EventStore, 'listSessions' | 'sessionSortOrders' | 'linkedSessionIds' | 'viewState'>;
@@ -151,11 +152,12 @@ export function registerSessionListRoute(
   };
   const listAs = async (localUserId: string | null | undefined, projectId?: string) => {
     const viewer = viewerId({ localUserId });
-    const [{ summaries: all, addressing, submissions }, views, scope] = await Promise.all([
-      projectId === undefined ? sharedLoad() : load(projectId),
-      deps.store.viewState.sessionViews(viewer),
-      deps.visibleTo?.(viewer) ?? Promise.resolve({ all: true as const }),
-    ]);
+    const [{ summaries: all, addressing, submissions }, { views, orders }, scope] =
+      await Promise.all([
+        projectId === undefined ? sharedLoad() : load(projectId),
+        deps.store.viewState.sessionOverview(viewer),
+        deps.visibleTo?.(viewer) ?? Promise.resolve({ all: true as const }),
+      ]);
     // A session of a project this person cannot read is not theirs to list.
     const shared = scope.all
       ? all
@@ -214,6 +216,8 @@ export function registerSessionListRoute(
       const left = attention.filter((signal) => signal.code !== 'vulnerability_new');
       return left.length > 0 ? left : undefined;
     };
+    // An administrator sees the central order they keep for everyone.
+    const ordered = personalSessionOrder(shared, scope.all ? new Map() : orders);
     const summaries = await Promise.all(
       shared.map(
         async ({
@@ -228,6 +232,11 @@ export function registerSessionListRoute(
           return {
             ...summary,
             ...planningPresented({ planning: summary.planning, planningPlan }),
+            // Their own star wins; one they never set keeps the shared one.
+            favorite: view?.favorite ?? summary.favorite,
+            ...(ordered.has(summary.sessionId)
+              ? { sortOrder: ordered.get(summary.sessionId)! }
+              : {}),
             lastSeenEventCount: view?.lastSeenEventCount ?? null,
             inboxDismissed: view?.inboxDismissed ?? [],
             ...(await submissionFor(summary)),

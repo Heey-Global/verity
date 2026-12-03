@@ -66,6 +66,7 @@ describe('per-person view state', () => {
     expect(await views().sessionView('view-a', 's1')).toEqual({
       lastSeenEventCount: 4,
       inboxDismissed: ['question:s1:x'],
+      favorite: null,
     });
     expect(await views().setInboxDismissed('view-a', session, 'question:s1:x', false)).toEqual([]);
     const project = { kind: 'project', id: 'p1' } as const;
@@ -102,6 +103,41 @@ describe('per-person view state', () => {
     await expect(
       views().setInboxDismissed('view-a', session, 'x'.repeat(INBOX_KEY_MAX_CHARS + 1), true),
     ).rejects.toBeInstanceOf(RangeError);
+  });
+
+  // A star is how one person finds their sessions again; a shared one would
+  // reorder every member's Favorites whenever someone else starred a session.
+  it('keeps stars separate per person, leaving the shared one as the default', async () => {
+    expect(await views().setSessionFavorite('view-a', 's1', true)).toBe(true);
+    expect((await views().sessionView('view-a', 's1')).favorite).toBe(true);
+    expect((await views().sessionView('view-b', 's1')).favorite).toBeNull();
+    await views().setSessionSeen('view-a', 's1', 2);
+    expect((await views().sessionViews('view-a')).get('s1')?.favorite).toBe(true);
+    await views().setSessionFavorite('view-a', 's1', false);
+    expect((await views().sessionView('view-a', 's1')).favorite).toBe(false);
+    expect(await views().setSessionFavorite('view-a', 'missing', true)).toBe(false);
+  });
+
+  it('keeps a person’s own order of projects and of each project’s sessions', async () => {
+    expect(await views().projectOrder('view-a')).toBeUndefined();
+    await views().setProjectOrder('view-a', ['p2', 'p1']);
+    await views().setSessionOrder('view-a', 'p1', ['s2', 's1']);
+    await views().setSessionOrder('view-a', null, ['s3']);
+    expect(await views().projectOrder('view-a')).toEqual(['p2', 'p1']);
+    expect(await views().projectOrder('view-b')).toBeUndefined();
+    expect(await views().sessionOrders('view-a')).toEqual(
+      new Map<string | null, string[]>([
+        ['p1', ['s2', 's1']],
+        [null, ['s3']],
+      ]),
+    );
+    await views().setSessionOrder('view-a', 'p1', ['s1']);
+    expect((await views().sessionOrders('view-a')).get('p1')).toEqual(['s1']);
+    // A deleted project takes its sessions' order along, and a removed person all of it.
+    await ctx.db.deleteFrom('projects').where('id', '=', 'p1').execute();
+    expect((await views().sessionOrders('view-a')).has('p1')).toBe(false);
+    await ctx.db.deleteFrom('users').where('id', '=', 'view-a').execute();
+    expect(await ctx.db.selectFrom('user_overview_order').selectAll().execute()).toEqual([]);
   });
 
   it('disappears with its session, project or person', async () => {

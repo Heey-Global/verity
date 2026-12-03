@@ -487,12 +487,13 @@ export function ProjectWork({
       .catch(() => [] as ProjectRecord[])
       .then((projects) => setSettings({ session, projects }));
   };
-  // Starring and the settings need Execute in the session's project, deleting
-  // needs Manage (ADR 0023 §1); the row leaves out what the server would refuse.
+  // The settings need Execute in the session's project, deleting needs Manage
+  // (ADR 0023 §1); a star is the person's own. The row leaves out what the
+  // server would refuse.
   const rowActions = (session: SessionSummary) => {
     const access = accessOf(session);
     return {
-      onToggleFavorite: access.execute ? () => toggleFavorite(session) : undefined,
+      onToggleFavorite: () => toggleFavorite(session),
       onEdit: access.execute ? () => openSettings(session) : undefined,
       onDelete: access.manage ? () => confirmRemove(session) : undefined,
     };

@@ -19,6 +19,7 @@ import type { CapacityLeaseDatabase } from './schema-capacity-leases.js';
 import type { ProjectQADatabase } from './schema-project-qa.js';
 import type { WikiDatabase } from './schema-wiki.js';
 import type { ServerMonitoringDatabase } from './schema-server-monitoring.js';
+import type { PersonalOverviewDatabase } from './schema-personal-overview.js';
 import type { AgentEvent, Attachment } from '@verity/events';
 import type { ColumnType, Generated } from 'kysely';
 /**
@@ -1635,16 +1636,6 @@ export interface UserContextTable {
 }
 
 /** A person's view of one project or session (exactly one of the two is set). */
-export interface UserViewStateTable {
-  user_id: string;
-  project_id: string | null;
-  session_id: string | null;
-  collapsed: ColumnType<boolean, boolean | undefined, boolean>;
-  last_seen_event_count: number | null;
-  /** Keys of the Home items this person dismissed, oldest first. */
-  inbox_dismissed: ColumnType<string[], string | undefined, string>;
-}
-
 interface SessionDeletionsTable {
   session_id: string;
   payload: string;
@@ -1675,12 +1666,12 @@ export interface Database
     BrokeredApprovalDatabase,
     ProjectInquiryDatabase,
     WikiDatabase,
-    ServerMonitoringDatabase {
+    ServerMonitoringDatabase,
+    PersonalOverviewDatabase {
   sandbox_repair_intents: SandboxRepairIntentsTable;
   vulnerability_fixes: VulnerabilityFixesTable;
   session_deletions: SessionDeletionsTable;
   user_context: UserContextTable;
-  user_view_state: UserViewStateTable;
   qa_dispatches: QADispatchesTable;
   qa_manual_repairs: QAManualRepairsTable;
   qa_assignments: QAAssignmentsTable;

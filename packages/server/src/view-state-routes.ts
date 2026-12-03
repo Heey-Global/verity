@@ -16,6 +16,8 @@ const body = z
   .object({ key: z.string().min(1).max(INBOX_KEY_MAX_CHARS), dismissed: z.boolean() })
   .strict();
 
+const favoriteBody = z.object({ favorite: z.boolean() }).strict();
+
 /** Home item kinds each subject owns. A key is `<kind>:<subject id>[:<detail>]`. */
 const subjectKinds: Record<ViewSubject['kind'], ReadonlySet<string>> = {
   session: new Set(['permission', 'question', 'crashed', 'merge']),
@@ -63,4 +65,15 @@ export function registerViewStateRoutes(app: FastifyInstance, deps: ViewStateRou
     };
   app.patch('/sessions/:id/inbox-dismissed', handle('session'));
   app.patch('/projects/:id/inbox-dismissed', handle('project'));
+  // A star is the person's own way back to a session, so reading it is enough;
+  // it changes nobody else's Favorites.
+  app.patch('/sessions/:id/favorite', async (request, reply): Promise<unknown> => {
+    const { id } = params.parse(request.params);
+    const { favorite } = favoriteBody.parse(request.body);
+    if (!(await deps.store.viewState.setSessionFavorite(viewerId(request), id, favorite))) {
+      reply.code(404);
+      return { error: `session ${id} not found` };
+    }
+    return { sessionId: id, favorite };
+  });
 }

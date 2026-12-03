@@ -71,7 +71,10 @@ export interface ProjectCollectionRouteDeps {
   forgejoEnabled?: boolean;
   /** `viewer` owns the fold state and dismissed Home items in the answer. */
   listOverview: (userId: string | null, viewer: string) => Promise<unknown[]>;
+  /** Sets the central order every person starts from; an administrator's. */
   reorder: (ids: string[], viewer: string) => Promise<unknown[]>;
+  /** Keeps `ids` as a member's own project order. */
+  reorderOwn: (ids: string[], viewer: string) => Promise<void>;
   listAvailableRepositories: () => Promise<ProjectRecord[]>;
   presentRepositories: (projects: ProjectRecord[]) => Promise<unknown[]>;
   localIdentityReservations: { has(key: string): boolean };
@@ -173,6 +176,13 @@ export function registerProjectCollectionRoutes(
     if (new Set(body.ids).size !== body.ids.length) {
       reply.code(400);
       return { error: 'duplicate project id' };
+    }
+    // A member orders the projects for themselves (ADR 0023 §1); unknown or
+    // unreadable ids in their order are read past when the list is built.
+    const userId = request.localUserId;
+    if (userId != null && !(await deps.store.isActiveAdministrator(userId))) {
+      await deps.reorderOwn(body.ids, viewerId(request));
+      return deps.listOverview(userId, viewerId(request));
     }
     try {
       return await deps.reorder(body.ids, viewerId(request));

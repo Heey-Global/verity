@@ -28,7 +28,8 @@ export function useSessionRowCallbacks({
   sessions: readonly SessionSummary[];
   scope: string;
   reordering: boolean;
-  /** Renaming and starring need Execute in the sessions' project (ADR 0023 §1). */
+  /** Renaming needs Execute in the sessions' project (ADR 0023 §1); a star is
+   *  the person's own and offered to everyone who sees the session. */
   canRun?: boolean;
   /** Deleting needs Manage there. */
   canRemove?: boolean;
@@ -77,7 +78,8 @@ export function useSessionRowCallbacks({
             ? previousRecord.callbacks
             : {
                 onRename: canRun ? () => onRename(session) : undefined,
-                onToggleFavorite: canRun ? () => onFavorite(session) : undefined,
+                // A star is the person's own and needs only read access.
+                onToggleFavorite: () => onFavorite(session),
                 onDelete: canRemove ? () => onDelete(session) : undefined,
                 onSelect: onSelect ? () => onSelect(session.sessionId) : undefined,
                 onOpen: () => onOpen(session),
