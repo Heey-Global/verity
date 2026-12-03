@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { sql, type Kysely } from 'kysely';
 import type { SecretCipher } from './crypto.js';
+import { withAbortablePostgres } from './request-latency.js';
 import type { Database } from './schema.js';
 import { NetworkShareMemberAccessStore } from './network-share-member-access.js';
 
@@ -330,38 +331,51 @@ export class NetworkShareStore {
       check: () => Promise<void>,
     ) => Promise<T>,
   ): Promise<T> {
-    return this.db.transaction().execute(async (tx) => {
-      await lockGrantPaths(tx);
-      const lease = new AbortController();
-      let pending: Promise<void> | undefined;
-      const check = () => {
-        lease.signal.throwIfAborted();
-        pending ??= sql`select 1`
-          .execute(tx)
-          .then(
-            () => {},
-            (error: unknown) => {
-              lease.abort(error);
-              throw error;
-            },
-          )
-          .finally(() => {
-            pending = undefined;
-          });
-        return pending;
-      };
-      // Keep the transaction active while a large SMB checksum is in progress.
-      const heartbeat = setInterval(() => {
-        if (!lease.signal.aborted) void check().catch(() => undefined);
-      }, 10_000);
-      heartbeat.unref();
-      try {
-        return await work(new NetworkShareStore(() => tx, this.getCipher), lease.signal, check);
-      } finally {
-        clearInterval(heartbeat);
-        await pending?.catch(() => undefined);
-      }
-    });
+    const lease = new AbortController();
+    const timeout = () => lease.abort(new Error('The database grant lock stopped responding.'));
+    const total = setTimeout(timeout, 15 * 60_000);
+    total.unref();
+    try {
+      return await withAbortablePostgres(lease.signal, () =>
+        this.db.transaction().execute(async (tx) => {
+          await lockGrantPaths(tx);
+          let pending: Promise<void> | undefined;
+          const check = () => {
+            lease.signal.throwIfAborted();
+            if (!pending) {
+              const deadline = setTimeout(timeout, 5_000);
+              deadline.unref();
+              pending = sql`select 1`
+                .execute(tx)
+                .then(
+                  () => {},
+                  (error: unknown) => {
+                    lease.abort(error);
+                    throw error;
+                  },
+                )
+                .finally(() => {
+                  clearTimeout(deadline);
+                  pending = undefined;
+                });
+            }
+            return pending;
+          };
+          const heartbeat = setInterval(() => {
+            if (!lease.signal.aborted) void check().catch(() => undefined);
+          }, 10_000);
+          heartbeat.unref();
+          try {
+            return await work(new NetworkShareStore(() => tx, this.getCipher), lease.signal, check);
+          } finally {
+            clearInterval(heartbeat);
+            await pending?.catch(() => undefined);
+          }
+        }),
+      );
+    } finally {
+      clearTimeout(total);
+    }
   }
 
   /**

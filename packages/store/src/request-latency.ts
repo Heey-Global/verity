@@ -119,6 +119,12 @@ export function recordRequestQuery(durationMs: number, failed: boolean): void {
   if (failed) trace.queries.errors += 1;
 }
 
+const postgresAbortContext = new AsyncLocalStorage<AbortSignal>();
+
+export function withAbortablePostgres<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
+  return postgresAbortContext.run(signal, work);
+}
+
 /** Preserve the actual clients and pool lifecycle; only time checkout. */
 export function instrumentPostgresPool(
   pool: PostgresPool,
@@ -177,13 +183,27 @@ export function instrumentPostgresPool(
         // Restore the exact method on release; invoke it with its client below.
         // eslint-disable-next-line @typescript-eslint/unbound-method
         const release = client.release;
+        const abortSignal = postgresAbortContext.getStore();
+        let discarded = false;
+        const onAbort = () => {
+          discarded = true;
+          holders.delete(client);
+          release.call(client, true);
+        };
         client.release = (...args: Parameters<typeof release>) => {
+          abortSignal?.removeEventListener('abort', onAbort);
+          if (discarded) return;
           if (holders.get(client) === holder) {
             holders.delete(client);
             client.release = release;
           }
           return release.apply(client, args);
         };
+        if (abortSignal?.aborted) {
+          onAbort();
+          abortSignal.throwIfAborted();
+        }
+        abortSignal?.addEventListener('abort', onAbort, { once: true });
         return client;
       } catch (error) {
         if (trace) trace.poolAcquire.errors += 1;
