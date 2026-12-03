@@ -59,7 +59,9 @@ describe('VerityClient.listProjectAvailableRepositories', () => {
         404,
       ),
     ],
-    ["the gate's refusal of an unknown route", json({ error: 'administrator required' }, 403)],
+    // The gate refuses a member a route it does not know as an administrator's,
+    // with the same body it gives any refusal.
+    ["the gate's refusal of an unknown route", json({ error: 'forbidden' }, 403)],
   ])('answers null to %s from an older server', async (_case, response) => {
     expect(await answering(response).client.listProjectAvailableRepositories('p')).toBeNull();
   });
