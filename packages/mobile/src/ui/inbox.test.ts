@@ -495,6 +495,29 @@ describe('inboxItems', () => {
     });
   });
 
+  // The repair route needs Manage; a member without it would press Repair and be refused.
+  it('leaves the repair of a broken project to those who manage it', () => {
+    const [item] = inboxItems({
+      sessions: [],
+      projects: [
+        project({
+          id: 'broken',
+          state: 'failed',
+          viewer: {
+            canExecute: true,
+            canCode: true,
+            canManage: false,
+            isAdministrator: false,
+            canDelete: false,
+          },
+        }),
+      ],
+      now: NOW,
+    });
+    expect(item?.tag).toBe('Repair');
+    expect(item?.actions.map((action) => action.kind)).toEqual(['open_project']);
+  });
+
   it('orders time-bound and blocking items first, newest first within a kind', () => {
     const items = inboxItems({
       sessions: [

@@ -39,6 +39,8 @@ import { AnswerButtons, AnswerSheet } from './AnswerSheet';
 import { SessionMarkerColumn, sessionMarkers, sessionMarkersLabel } from '../SessionMarkerColumn';
 import { SwipeableSessionRow } from '../SessionRowActions';
 import { SessionSettingsDialog } from '../SessionSettingsDialog';
+import { projectAccess, sessionProjectAccess } from '../../lib/projectAccess';
+import { useIsAdministrator } from '../../lib/useIsAdministrator';
 import type { IconName } from '../Icon';
 import { deleteSessionRequest } from '../../lib/deleteSessionRequest';
 import {
@@ -227,6 +229,7 @@ export function ProjectWork({
   layoutRevision = 0,
   overview = false,
   projects = [],
+  viewer,
   onSectionsChange,
   onOpenSession,
   selectedSessionId,
@@ -253,6 +256,9 @@ export function ProjectWork({
   /** Home reuses the same list without the project-only toolbar. */
   overview?: boolean;
   projects?: readonly ProjectRecord[];
+  /** The person's rights in `projectId`, for a list of one project's sessions;
+   *  a session of a project in `projects` follows that project's rights. */
+  viewer?: ProjectRecord['viewer'];
   onSectionsChange?: (counts: { needs: number; active: number; results: number }) => void;
   /** Explicit refreshes reset order; live reloads update group membership. */
   layoutRevision?: number | undefined;
@@ -459,6 +465,20 @@ export function ProjectWork({
     projects: ProjectRecord[];
   }>();
 
+  // A session follows its project's rights; this page's own project is
+  // `viewer`. Outside any project it is an administrator's (ADR 0023 §1).
+  const administrator = useIsAdministrator();
+  const accessOf = (session: SessionSummary, list: readonly ProjectRecord[] = projects) => {
+    const find = (from: readonly ProjectRecord[]) =>
+      from.find((project) => project.id === session.projectId);
+    const listed = find(list) ?? find(projects);
+    if (listed === undefined && projectId !== undefined && session.projectId === projectId)
+      return projectAccess(viewer);
+    return sessionProjectAccess(listed, administrator);
+  };
+  const settingsAccess = settings
+    ? accessOf(settings.session, settings.projects)
+    : projectAccess(viewer);
   const failed = (title: string) => (caught: unknown) =>
     Alert.alert(title, caught instanceof Error ? caught.message : 'Please try again.');
   const openSettings = (session: SessionSummary) => {
@@ -466,6 +486,16 @@ export function ProjectWork({
       .listProjects()
       .catch(() => [] as ProjectRecord[])
       .then((projects) => setSettings({ session, projects }));
+  };
+  // Starring and the settings need Execute in the session's project, deleting
+  // needs Manage (ADR 0023 §1); the row leaves out what the server would refuse.
+  const rowActions = (session: SessionSummary) => {
+    const access = accessOf(session);
+    return {
+      onToggleFavorite: access.execute ? () => toggleFavorite(session) : undefined,
+      onEdit: access.execute ? () => openSettings(session) : undefined,
+      onDelete: access.manage ? () => confirmRemove(session) : undefined,
+    };
   };
   const toggleFavorite = (session: SessionSummary) =>
     void client
@@ -641,9 +671,7 @@ export function ProjectWork({
         key={session.sessionId}
         favorite={session.favorite === true}
         label={label}
-        onToggleFavorite={() => toggleFavorite(session)}
-        onEdit={() => openSettings(session)}
-        onDelete={() => confirmRemove(session)}
+        {...rowActions(session)}
       >
         <Row
           title={label}
@@ -848,13 +876,15 @@ export function ProjectWork({
               compact
             />
           </View>
-          <IconButton
-            icon="plus"
-            accessibilityLabel="New session"
-            onPress={() =>
-              router.push(projectId ? { pathname: '/new', params: { projectId } } : '/new')
-            }
-          />
+          {projectAccess(viewer).execute ? (
+            <IconButton
+              icon="plus"
+              accessibilityLabel="New session"
+              onPress={() =>
+                router.push(projectId ? { pathname: '/new', params: { projectId } } : '/new')
+              }
+            />
+          ) : null}
         </View>
       ) : null}
       {filter === 'now' ? (
@@ -938,16 +968,20 @@ export function ProjectWork({
             ) ?? 'No project'
           }
           canMove={
+            administrator !== false &&
             settings.session.status !== 'running' &&
             settings.projects.some(
               (project) => project.id === settings.session.projectId && project.kind === 'local',
             )
           }
           moveDisabledReason={
-            settings.session.status === 'running'
-              ? 'Finish the current turn before changing projects.'
-              : 'Moving is available for normal sessions in local projects.'
+            administrator === false
+              ? 'Administrators move sessions between projects.'
+              : settings.session.status === 'running'
+                ? 'Finish the current turn before changing projects.'
+                : 'Moving is available for normal sessions in local projects.'
           }
+          canDelete={settingsAccess.manage}
           client={client}
           projects={settings.projects
             .filter((project) => project.kind === 'local')

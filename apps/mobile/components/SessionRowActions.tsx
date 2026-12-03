@@ -42,7 +42,7 @@ import { SWIPE_ACTION_WIDTH, SwipeActionButton } from './ui/SwipeActions';
 /** Share of the row width past which releasing fires the action directly. */
 const FULL_SWIPE_RATIO = 0.5;
 
-type SwipeSide = 'favorite' | 'delete';
+type SwipeSide = 'favorite' | 'delete' | 'edit';
 
 export function isFullSwipe(side: SwipeSide, translation: number, threshold: number): boolean {
   'worklet';
@@ -93,8 +93,10 @@ export function SwipeableSessionRow({
   onToggleFavorite?: () => void;
   /** Replaces the favorite star on the leading edge; a row with neither has none. */
   leading?: LeadingSwipeAction | undefined;
-  onDelete: () => void;
-  onEdit: () => void;
+  /** Deleting needs Manage in the session's project; absent, the row offers none. */
+  onDelete?: (() => void) | undefined;
+  /** Renaming and the session's settings need Execute; absent, the row offers none. */
+  onEdit?: (() => void) | undefined;
   children: ReactNode;
   disabled?: boolean;
   /** Identifies the row in gesture diagnostics; only read while recording is on. */
@@ -121,9 +123,10 @@ export function SwipeableSessionRow({
       if (disabledRef.current) return;
       swipeable.current?.close();
       if (side === 'favorite') onPrimary?.();
-      else onDelete();
+      else if (side === 'edit') onEdit?.();
+      else onDelete?.();
     },
-    [onDelete, onPrimary],
+    [onDelete, onEdit, onPrimary],
   );
   const onArm = useCallback((side: SwipeSide, on: boolean) => {
     if (disabledRef.current) return;
@@ -132,7 +135,14 @@ export function SwipeableSessionRow({
   }, []);
 
   const container = useRef<View>(null);
-  useContextMenu(container, setMenuAt);
+  // Without any action the row has no menu to open.
+  const hasMenu = (primary ?? onEdit ?? onDelete) !== undefined;
+  const hasMenuRef = useRef(hasMenu);
+  hasMenuRef.current = hasMenu;
+  const openMenu = useCallback((at: { x: number; y: number }) => {
+    if (hasMenuRef.current) setMenuAt(at);
+  }, []);
+  useContextMenu(container, openMenu);
   useEffect(() => {
     if (disabled) {
       armed.current = null;
@@ -250,30 +260,54 @@ export function SwipeableSessionRow({
               ),
             }
           : {})}
-        renderRightActions={(_progress, translation) => (
-          <SwipeAction
-            side="delete"
-            label="Delete"
-            icon="trash-2"
-            translation={translation}
-            fullSwipe={fullSwipeTrailing}
-            onArm={onArm}
-            onPress={() => run('delete')}
-            secondary={{
-              label: 'Edit',
-              icon: 'edit-2',
-              onPress: () => {
-                if (disabledRef.current) return;
-                swipeable.current?.close();
-                onEdit();
-              },
-            }}
-          />
-        )}
+        {...(onDelete !== undefined || onEdit !== undefined
+          ? {
+              renderRightActions: (
+                _progress: SharedValue<number>,
+                translation: SharedValue<number>,
+              ) =>
+                onDelete !== undefined ? (
+                  <SwipeAction
+                    side="delete"
+                    label="Delete"
+                    icon="trash-2"
+                    translation={translation}
+                    fullSwipe={fullSwipeTrailing}
+                    onArm={onArm}
+                    onPress={() => run('delete')}
+                    {...(onEdit !== undefined
+                      ? {
+                          secondary: {
+                            label: 'Edit',
+                            icon: 'edit-2' as const,
+                            onPress: () => {
+                              if (disabledRef.current) return;
+                              swipeable.current?.close();
+                              onEdit();
+                            },
+                          },
+                        }
+                      : {})}
+                  />
+                ) : (
+                  // Edit alone rests one action wide, as the leading lane does, so
+                  // it takes that lane's threshold; the trailing one is for two.
+                  <SwipeAction
+                    side="edit"
+                    label="Edit"
+                    icon="edit-2"
+                    translation={translation}
+                    fullSwipe={fullSwipe}
+                    onArm={onArm}
+                    onPress={() => run('edit')}
+                  />
+                ),
+            }
+          : {})}
       >
         {children}
       </ReanimatedSwipeable>
-      {menuAt ? (
+      {menuAt && hasMenu ? (
         <SessionContextMenu
           at={menuAt}
           title={label}
@@ -400,7 +434,7 @@ function SwipeAction({
   /** A second, non-destructive action resting between the row and this one. */
   secondary?: { label: string; icon: IconName; onPress: () => void };
 }) {
-  const tone = side === 'favorite' ? 'action' : 'destructive';
+  const tone = side === 'delete' ? 'destructive' : 'action';
   const [isArmed, setArmed] = useState(false);
   const arm = useCallback(
     (on: boolean) => {
@@ -479,8 +513,8 @@ export function SessionContextMenu({
   title: string;
   leading: LeadingSwipeAction | undefined;
   onClose: () => void;
-  onEdit: () => void;
-  onDelete: () => void;
+  onEdit?: (() => void) | undefined;
+  onDelete?: (() => void) | undefined;
 }) {
   const { theme } = useUnistyles();
   const window = useWindowDimensions();
@@ -518,14 +552,22 @@ export function SessionContextMenu({
             onPress={pick(leading.onPress)}
           />
         ) : null}
-        <MenuItem icon="edit-2" label="Edit…" color={theme.colors.text} onPress={pick(onEdit)} />
-        <View style={styles.menuDivider} />
-        <MenuItem
-          icon="trash-2"
-          label="Delete…"
-          color={theme.colors.attention}
-          onPress={pick(onDelete)}
-        />
+        {onEdit !== undefined ? (
+          <MenuItem icon="edit-2" label="Edit…" color={theme.colors.text} onPress={pick(onEdit)} />
+        ) : null}
+        {onDelete !== undefined ? (
+          <>
+            {leading !== undefined || onEdit !== undefined ? (
+              <View style={styles.menuDivider} />
+            ) : null}
+            <MenuItem
+              icon="trash-2"
+              label="Delete…"
+              color={theme.colors.attention}
+              onPress={pick(onDelete)}
+            />
+          </>
+        ) : null}
       </View>
     </Modal>
   );

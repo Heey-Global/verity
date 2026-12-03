@@ -294,6 +294,7 @@ export function ProjectPage({
           qaSessions={qaSessions}
           hiddenSessions={qaOwnSessions}
           sessions={detail.sessions}
+          viewer={detail.viewer}
           layoutRevision={layoutRevision}
           selectedSessionId={selectedSessionId}
           feed={feed}

@@ -42,7 +42,6 @@ import {
   projectBadge,
   projectRepoRef,
   sandboxUpdateAlertMessage,
-  sandboxUpdateIndicator,
   sandboxUpdateNeedsAttention,
   sandboxUpdateWaitingLabel,
   sessionBadge,
@@ -53,8 +52,6 @@ import {
   UNAVAILABLE_PROJECT_BADGE,
   UNTRACKED_PROJECT_BADGE,
   type ProjectBadge,
-  providerName,
-  repositoryWebUrl,
   type ForgeConnection,
   type RepoIdentity,
   parseBranchIssue,
@@ -80,7 +77,6 @@ import {
   type LayoutChangeEvent,
   type FlatList,
   type ScrollView,
-  Linking,
   type ListRenderItemInfo,
   Pressable,
   Text,
@@ -94,7 +90,8 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { AttentionMarkers, drawsAttentionMarker } from '../components/AttentionMarkers';
 import { Icon } from '../components/Icon';
-import { CodeHostIcon } from '../components/CodeHostIcon';
+import { ProjectGroupActions } from '../components/home/ProjectGroupActions';
+import { sessionProjectAccess } from '../lib/projectAccess';
 import { ProjectPortChip } from '../components/ProjectPortChip';
 import { ProjectOverviewList } from '../components/ProjectOverviewList';
 import { ProjectSessionsCollapse } from '../components/ProjectSessionsCollapse';
@@ -861,6 +858,7 @@ function SessionList({ client }: { client: VerityClient }) {
           renamingId={projectGroupSessionId(item, renaming?.sessionId)}
           updatingProjectIds={updatingProjectIds}
           repairingProjectIds={repairingProjectIds}
+          administrator={administrator}
         />
       );
     },
@@ -889,6 +887,7 @@ function SessionList({ client }: { client: VerityClient }) {
       updatingProjectIds,
       repairProjectRow,
       repairingProjectIds,
+      administrator,
       newDesign,
       openProject,
       openSessionFromHome,
@@ -1115,15 +1114,24 @@ function SessionList({ client }: { client: VerityClient }) {
             'No project'
           }
           canMove={
+            administrator !== false &&
             renaming.status !== 'running' &&
             projects.some(
               (project) => project.id === renaming.projectId && project.kind === 'local',
             )
           }
           moveDisabledReason={
-            renaming.status === 'running'
-              ? 'Finish the current turn before changing projects.'
-              : 'Moving is available for normal sessions in local projects.'
+            administrator === false
+              ? 'Administrators move sessions between projects.'
+              : renaming.status === 'running'
+                ? 'Finish the current turn before changing projects.'
+                : 'Moving is available for normal sessions in local projects.'
+          }
+          canDelete={
+            sessionProjectAccess(
+              projects.find((project) => project.id === renaming.projectId),
+              administrator,
+            ).manage
           }
           client={client}
           projects={projects
@@ -1492,6 +1500,7 @@ const ProjectGroup = memo(function ProjectGroup({
   renamingId,
   updatingProjectIds,
   repairingProjectIds,
+  administrator,
 }: {
   group: SessionProjectGroup;
   floating?: boolean;
@@ -1524,6 +1533,8 @@ const ProjectGroup = memo(function ProjectGroup({
   renamingId?: string | null;
   updatingProjectIds?: ReadonlySet<string>;
   repairingProjectIds?: ReadonlySet<string>;
+  /** The person's role from their profile, `undefined` until it answered. */
+  administrator: boolean | undefined;
 }) {
   const finishGroupWork = beginRenderWork('sidebar-group-body');
   const { theme } = useUnistyles();
@@ -1540,10 +1551,13 @@ const ProjectGroup = memo(function ProjectGroup({
     floating,
   });
   const sessionDragOrder = useSessionDragOrder(group.sessions);
+  const groupAccess = sessionProjectAccess(group.project, administrator);
   const rowCallbacks = useSessionRowCallbacks({
     sessions: group.sessions,
     scope: group.id,
     reordering: sessionReordering,
+    canRun: groupAccess.execute,
+    canRemove: groupAccess.manage,
     onRename: onRenameSession,
     onFavorite: onToggleFavoriteSession,
     onDelete: onDeleteSession,
@@ -1603,23 +1617,7 @@ const ProjectGroup = memo(function ProjectGroup({
     : group.inactiveProjectId
       ? UNAVAILABLE_PROJECT_BADGE
       : UNTRACKED_PROJECT_BADGE;
-  const repairProjectId = badge.needsRepair
-    ? (group.project?.id ?? group.inactiveProjectId)
-    : undefined;
-  const repairing =
-    repairProjectId !== undefined && repairingProjectIds?.has(repairProjectId) === true;
-  const controlPlane = group.project ? isVerityControlPlaneProject(group.project) : false;
   const sessionCount = group.sessions.length;
-  // Undefined unless there is something to report, so the button below is gated on
-  // the glyph itself rather than on a separate boolean that has to be kept in
-  // agreement with it — and the tone is resolved into the same object, so the JSX
-  // has no second `string | undefined` to narrow.
-  const indicator = controlPlane ? undefined : sandboxUpdateIndicator(group.project?.sandboxUpdate);
-  const updateGlyph = indicator
-    ? { ...indicator, color: toneColor(theme.colors, indicator.tone) }
-    : undefined;
-  const updating =
-    group.project !== undefined && updatingProjectIds?.has(group.project.id) === true;
   // Both heights are reported as the row's pitch — the measured height plus the
   // gap to the next row and, on wide layouts, the card border — so that their
   // difference is exactly the session block a fold removes. The compact one is
@@ -1731,140 +1729,19 @@ const ProjectGroup = memo(function ProjectGroup({
               ) : null}
             </View>
           </Pressable>
-          <View style={[styles.projectActions, reordering ? styles.projectActionsHidden : null]}>
-            {/* Repair is only offered for a live project row whose reconciled state is
-              failed. Missing rows may be soft-deleted and cannot use this endpoint. */}
-            {repairProjectId && onRepairProject ? (
-              <Pressable
-                style={[
-                  styles.projectIconButton,
-                  styles.projectRepairButton,
-                  repairing ? styles.projectActionDisabled : null,
-                ]}
-                accessibilityRole="button"
-                accessibilityLabel={`Repair ${group.title}`}
-                onPress={() => onRepairProject(repairProjectId)}
-                disabled={repairing}
-              >
-                {repairing ? (
-                  <ActivityIndicator size="small" color={theme.colors.attention} />
-                ) : (
-                  <Icon name="tool" size={16} color={theme.colors.attention} />
-                )}
-              </Pressable>
-            ) : null}
-            {group.project ? (
-              <>
-                {updateGlyph ? (
-                  <Pressable
-                    style={[
-                      styles.projectIconButton,
-                      styles.projectUpdateButton,
-                      {
-                        borderColor: tint(updateGlyph.color, 'border'),
-                        backgroundColor: tint(updateGlyph.color, 'fill'),
-                      },
-                      updating ? styles.projectActionDisabled : null,
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${updateGlyph.label} for ${group.title}`}
-                    onPress={() => onUpdateProject(group.project!)}
-                    disabled={updating}
-                  >
-                    {updating ? (
-                      <ActivityIndicator size="small" color={updateGlyph.color} />
-                    ) : (
-                      <Icon name={updateGlyph.icon} size={18} color={updateGlyph.color} />
-                    )}
-                  </Pressable>
-                ) : null}
-                {!controlPlane &&
-                group.project.viewerCanCode !== false &&
-                group.repo?.owner &&
-                group.repo.repo ? (
-                  <Pressable
-                    style={styles.projectIconButton}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Open ${group.title} on ${providerName(group.repo.host?.provider ?? 'github')}`}
-                    onPress={() =>
-                      void Linking.openURL(
-                        repositoryWebUrl(
-                          { baseUrl: group.repo?.host?.baseUrl ?? 'https://github.com' },
-                          group.repo!.owner!,
-                          group.repo!.repo!,
-                        ),
-                      ).catch(() => undefined)
-                    }
-                  >
-                    <CodeHostIcon
-                      provider={group.repo.host?.provider ?? 'github'}
-                      color={theme.colors.textMuted}
-                    />
-                  </Pressable>
-                ) : null}
-                {onNewSession ? (
-                  <Pressable
-                    style={styles.projectIconButton}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Start new session in ${group.title}`}
-                    onPress={() => onNewSession(group.project!)}
-                  >
-                    <Icon name="plus" size={20} color={theme.colors.action} />
-                  </Pressable>
-                ) : (
-                  <Link
-                    href={{
-                      pathname: '/new',
-                      params: { projectId: group.project.id },
-                    }}
-                    accessibilityLabel={`Start new session in ${group.title}`}
-                    asChild
-                  >
-                    <Pressable style={styles.projectIconButton} accessibilityRole="button">
-                      <Icon name="plus" size={20} color={theme.colors.action} />
-                    </Pressable>
-                  </Link>
-                )}
-                {!controlPlane ? (
-                  <Link
-                    href={{ pathname: '/project/[id]/settings', params: { id: group.project.id } }}
-                    accessibilityLabel={`Open project settings for ${group.title}`}
-                    asChild
-                  >
-                    <Pressable style={styles.projectOpenButton} accessibilityRole="button">
-                      <Icon name="more-horizontal" size={20} color={theme.colors.textMuted} />
-                    </Pressable>
-                  </Link>
-                ) : null}
-              </>
-            ) : group.inactiveProjectId ? null : defaultNewSessionProject ? (
-              onNewSession ? (
-                <Pressable
-                  style={styles.projectIconButton}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Start new session in ${projectTitle(defaultNewSessionProject)}`}
-                  onPress={() => onNewSession(defaultNewSessionProject)}
-                >
-                  <Icon name="plus" size={20} color={theme.colors.action} />
-                </Pressable>
-              ) : (
-                <Link
-                  href={{
-                    pathname: '/new',
-                    params: {
-                      projectId: defaultNewSessionProject.id,
-                    },
-                  }}
-                  accessibilityLabel={`Start new session in ${projectTitle(defaultNewSessionProject)}`}
-                  asChild
-                >
-                  <Pressable style={styles.projectIconButton} accessibilityRole="button">
-                    <Icon name="plus" size={20} color={theme.colors.action} />
-                  </Pressable>
-                </Link>
-              )
-            ) : null}
-          </View>
+          <ProjectGroupActions
+            group={group}
+            hidden={reordering}
+            needsRepair={badge.needsRepair}
+            controlPlane={group.project ? isVerityControlPlaneProject(group.project) : false}
+            administrator={administrator}
+            repairingProjectIds={repairingProjectIds}
+            updatingProjectIds={updatingProjectIds}
+            onRepairProject={onRepairProject}
+            onUpdateProject={onUpdateProject}
+            onNewSession={onNewSession}
+            defaultNewSessionProject={defaultNewSessionProject}
+          />
         </View>
         {group.sessions.length > 0 ? (
           <ProjectSessionsCollapse collapsed={collapsed}>{sessionRows}</ProjectSessionsCollapse>
@@ -1906,9 +1783,10 @@ const SessionRow = memo(function SessionRow({
   onMoveDown,
 }: {
   session: SessionSummary;
-  onRename: () => void;
-  onToggleFavorite: () => void;
-  onDelete: () => void;
+  /** Absent where the person may not rename or star (Execute) or delete (Manage). */
+  onRename: (() => void) | undefined;
+  onToggleFavorite: (() => void) | undefined;
+  onDelete: (() => void) | undefined;
   onSelect?: () => void;
   onOpen?: () => void;
   unread?: boolean;
@@ -2476,45 +2354,6 @@ const styles = StyleSheet.create((theme) => ({
   // container stopped" look like just another progress step.
   projectStatusDanger: {
     color: theme.colors.attention,
-  },
-  projectActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-  },
-  projectActionsHidden: {
-    opacity: 0,
-  },
-  projectOpenButton: {
-    width: 34,
-    height: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: theme.radius.sm,
-    backgroundColor: 'transparent',
-  },
-  projectIconButton: {
-    width: 34,
-    height: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: theme.radius.sm,
-    backgroundColor: 'transparent',
-  },
-  projectUpdateButton: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: tint(theme.colors.action, 'border'),
-    backgroundColor: tint(theme.colors.action, 'fill'),
-  },
-  // Outlined in the same attention tone as the row's status dot, so the broken
-  // project and the action that fixes it read as one signal.
-  projectRepairButton: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: tint(theme.colors.attention, 'border'),
-    backgroundColor: tint(theme.colors.attention, 'fill'),
-  },
-  projectActionDisabled: {
-    opacity: 0.6,
   },
   projectSessions: {
     marginTop: 2,

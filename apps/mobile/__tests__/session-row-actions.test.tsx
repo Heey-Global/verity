@@ -153,6 +153,67 @@ describe('SwipeableSessionRow', () => {
   });
 });
 
+// Starring and editing need Execute in the session's project, deleting needs
+// Manage (ADR 0023 §1). A lane the server would refuse fails only after the
+// member swiped it.
+describe('SwipeableSessionRow by the person’s rights', () => {
+  const lanes = () =>
+    screen.UNSAFE_queryAllByType(SwipeActionButton).map(({ props }) => [props.label, props.tone]);
+
+  it('offers a member who runs sessions Favorite and Edit, but not Delete', () => {
+    const onEdit = jest.fn();
+    render(
+      <SwipeableSessionRow label="Fix login" onToggleFavorite={jest.fn()} onEdit={onEdit}>
+        <Text>row content</Text>
+      </SwipeableSessionRow>,
+    );
+    expect(lanes()).toEqual([
+      ['Favorite', 'action'],
+      ['Edit', 'action'],
+    ]);
+    fireEvent.press(screen.getByLabelText('Edit'));
+    expect(onEdit).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers a reader no swipe action at all', () => {
+    render(
+      <SwipeableSessionRow label="Fix login">
+        <Text>row content</Text>
+      </SwipeableSessionRow>,
+    );
+    expect(lanes()).toEqual([]);
+    expect(screen.getByText('row content')).toBeTruthy();
+  });
+
+  it('leaves Edit and Delete out of the menu when they are not offered', () => {
+    render(
+      <SessionContextMenu
+        at={{ x: 40, y: 80 }}
+        title="Fix login"
+        leading={undefined}
+        onClose={jest.fn()}
+        onEdit={jest.fn()}
+      />,
+    );
+    expect(screen.getByLabelText('Edit…')).toBeTruthy();
+    expect(screen.queryByLabelText('Delete…')).toBeNull();
+  });
+
+  it('offers a manager who may not edit only Delete, without a divider above it', () => {
+    render(
+      <SessionContextMenu
+        at={{ x: 40, y: 80 }}
+        title="Fix login"
+        leading={undefined}
+        onClose={jest.fn()}
+        onDelete={jest.fn()}
+      />,
+    );
+    expect(screen.queryByLabelText('Edit…')).toBeNull();
+    expect(screen.getByLabelText('Delete…')).toBeTruthy();
+  });
+});
+
 describe('SwipeableSessionRow gesture diagnostics', () => {
   afterEach(() => act(() => setGestureDiagnosticsEnabled(false)));
 
@@ -321,6 +382,13 @@ describe('full swipe direction', () => {
     expect(isFullSwipe('delete', -200, 160)).toBe(true);
     expect(isFullSwipe('favorite', 100, 160)).toBe(false);
     expect(isFullSwipe('delete', -100, 160)).toBe(false);
+  });
+
+  // Without Manage the trailing edge holds Edit alone; a full swipe there must
+  // open the settings, not arm a lane on the other side.
+  it('arms an Edit lane on the trailing edge', () => {
+    expect(isFullSwipe('edit', -200, 160)).toBe(true);
+    expect(isFullSwipe('edit', 200, 160)).toBe(false);
   });
 });
 

@@ -3,9 +3,9 @@ import { useMemo, useRef } from 'react';
 import { moveProjectIdToIndex } from '../lib/projectReorder';
 
 type RowCallbacks = {
-  onRename: () => void;
-  onToggleFavorite: () => void;
-  onDelete: () => void;
+  onRename: (() => void) | undefined;
+  onToggleFavorite: (() => void) | undefined;
+  onDelete: (() => void) | undefined;
   onSelect: (() => void) | undefined;
   onOpen: () => void;
   onMoveUp: (() => void) | undefined;
@@ -16,6 +16,8 @@ export function useSessionRowCallbacks({
   sessions,
   scope,
   reordering,
+  canRun = true,
+  canRemove = true,
   onRename,
   onFavorite,
   onDelete,
@@ -26,6 +28,10 @@ export function useSessionRowCallbacks({
   sessions: readonly SessionSummary[];
   scope: string;
   reordering: boolean;
+  /** Renaming and starring need Execute in the sessions' project (ADR 0023 §1). */
+  canRun?: boolean;
+  /** Deleting needs Manage there. */
+  canRemove?: boolean;
   onRename: (session: SessionSummary) => void;
   onFavorite: (session: SessionSummary) => void;
   onDelete: (session: SessionSummary) => void;
@@ -46,6 +52,8 @@ export function useSessionRowCallbacks({
     const context = [
       scope,
       reordering,
+      canRun,
+      canRemove,
       onRename,
       onFavorite,
       onDelete,
@@ -68,9 +76,9 @@ export function useSessionRowCallbacks({
           previousRecord?.session === session
             ? previousRecord.callbacks
             : {
-                onRename: () => onRename(session),
-                onToggleFavorite: () => onFavorite(session),
-                onDelete: () => onDelete(session),
+                onRename: canRun ? () => onRename(session) : undefined,
+                onToggleFavorite: canRun ? () => onFavorite(session) : undefined,
+                onDelete: canRemove ? () => onDelete(session) : undefined,
                 onSelect: onSelect ? () => onSelect(session.sessionId) : undefined,
                 onOpen: () => onOpen(session),
                 onMoveUp:
@@ -88,5 +96,17 @@ export function useSessionRowCallbacks({
     );
     previous.current = { context, order, records };
     return actions;
-  }, [sessions, scope, reordering, onRename, onFavorite, onDelete, onSelect, onOpen, onReorder]);
+  }, [
+    sessions,
+    scope,
+    reordering,
+    canRun,
+    canRemove,
+    onRename,
+    onFavorite,
+    onDelete,
+    onSelect,
+    onOpen,
+    onReorder,
+  ]);
 }
