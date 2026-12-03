@@ -1,6 +1,6 @@
 {
   "apps/mobile/__tests__/static-preview-sheet.test.tsx": 1967,
-  "apps/mobile/app/index.tsx": 2468,
+  "apps/mobile/app/index.tsx": 2466,
   "apps/mobile/app/meeting/[sessionId].tsx": 3389,
   "apps/mobile/app/session/[id].tsx": 7560,
   "apps/mobile/components/project/StaticPreviewSheet.tsx": 2530,
@@ -46,7 +46,7 @@
   "packages/session/src/runner-supervisor-client.ts": 2373,
   "packages/store/src/migrations.ts": 5586,
   "packages/store/src/projects.test.ts": 1766,
-  "packages/store/src/schema.ts": 2063,
+  "packages/store/src/schema.ts": 2062,
   "packages/store/src/store.test.ts": 2605,
   "scripts/ci-workflow.test.ts": 4656,
   "scripts/probes/project-egress/host-smoke.ts": 1523,

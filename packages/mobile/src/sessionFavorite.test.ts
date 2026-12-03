@@ -21,7 +21,15 @@ describe('VerityClient.setSessionFavorite on an older server', () => {
   // fallback nobody could star a session there.
   it('stars through the session PATCH when the route is missing', async () => {
     const { client, urls } = sequence(
-      json({ error: 'Not Found' }, 404),
+      // Fastify's own answer for a route it does not have.
+      json(
+        {
+          message: 'Route PATCH:/sessions/s1/favorite not found',
+          error: 'Not Found',
+          statusCode: 404,
+        },
+        404,
+      ),
       json({ sessionId: 's1', favorite: true }),
     );
     expect(await client.setSessionFavorite('s1', true)).toEqual({

@@ -1635,7 +1635,6 @@ export interface UserContextTable {
   revision: number;
 }
 
-/** A person's view of one project or session (exactly one of the two is set). */
 interface SessionDeletionsTable {
   session_id: string;
   payload: string;

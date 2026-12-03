@@ -104,4 +104,9 @@ it('leaves out the actions the person may not use in the project', () => {
   expect(actions.onRename).toBeInstanceOf(Function);
   expect(actions.onToggleFavorite).toBeInstanceOf(Function);
   expect(actions.onDelete).toBeUndefined();
+  // A session outside a project is an administrator's, its star included.
+  const loose = renderHook(() =>
+    useSessionRowCallbacks({ ...props, canRun: false, canRemove: false, canStar: false }),
+  );
+  expect(loose.result.current.get('a')?.onToggleFavorite).toBeUndefined();
 });
