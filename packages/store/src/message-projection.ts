@@ -154,6 +154,10 @@ export interface MessageSearchInput {
   query: string;
   sessionId?: string;
   projectId?: string;
+  /** Only sessions in these projects; absent searches everything. A member's
+   *  search passes the projects they may read, which also leaves out sessions
+   *  without a project. */
+  projectIds?: readonly string[];
   limit?: number;
   cursor?: { rank: number; createdAt: number; id: number };
 }
@@ -413,6 +417,10 @@ export class MessageProjectionStore {
       );
     if (input.sessionId !== undefined) select = select.where('m.session_id', '=', input.sessionId);
     if (input.projectId !== undefined) select = select.where('s.project_id', '=', input.projectId);
+    if (input.projectIds !== undefined) {
+      if (input.projectIds.length === 0) return [];
+      select = select.where('s.project_id', 'in', [...input.projectIds]);
+    }
     if (input.cursor !== undefined) {
       const cursorDate = new Date(input.cursor.createdAt);
       select = select.where(

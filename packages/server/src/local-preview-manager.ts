@@ -104,6 +104,10 @@ export class LocalPreviewManager {
   list(sessionId: string): LocalPreviewShare[] {
     return this.visibleShares().filter((share) => share.sessionId === sessionId);
   }
+  /** A visible share by id, for authorizing a request that names only the share. */
+  find(id: string): LocalPreviewShare | undefined {
+    return this.visibleShares().find((share) => share.id === id);
+  }
   listProject(projectId: string): LocalPreviewShare[] {
     return this.visibleShares().filter((share) => share.projectId === projectId);
   }
