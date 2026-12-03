@@ -92,6 +92,14 @@ export function qaMetricSeconds(seconds: number): string {
   return `${String(Math.floor(hours / 24))}d ${String(hours % 24)}h`;
 }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** "Nov 23": the day a week starts, as the server dates it (UTC). */
+function weekOf(start: string): string {
+  const date = new Date(start);
+  return `${MONTHS[date.getUTCMonth()]!} ${String(date.getUTCDate())}`;
+}
+
 const percent = (share: number) => Math.round(share * 100);
 const format = (kind: Kind, value: number) =>
   kind.percent ? `${String(percent(value))}%` : qaMetricSeconds(value);
@@ -134,24 +142,39 @@ function tile(key: QAMetricKey, metrics: QAMetrics): QAMetricTileView {
   const week = metric.weeks.at(-1);
   const weeks = metric.weeks.map((w) => w.value);
   const shown = weeks.some((value) => value !== null) ? { weeks } : {};
-  if (!week || week.value === null)
+  if (!week || week.value === null) {
+    // Releases are rare: a quiet week shows the last one rather than nothing.
+    const last = kind.release
+      ? metric.weeks.findLast((w): w is typeof w & { value: number } => w.value !== null)
+      : undefined;
+    if (last)
+      return {
+        key,
+        label: kind.label,
+        value: format(kind, last.value),
+        basis: `Last release · week of ${weekOf(last.start)}`,
+        ...shown,
+      };
     return {
       key,
       label: kind.label,
       value: '–',
       basis: `No ${kind.unit[1]} this week`,
-      ...change(kind, metric),
+      ...(kind.release ? {} : change(kind, metric)),
       ...shown,
     };
+  }
   const basis = kind.percent
     ? `${String(Math.round(week.value * week.count))} of ${count(week.count, kind.unit)}`
     : `Median of ${count(week.count, kind.unit)}`;
+  // A release tile says nothing about too few runs to compare; it simply shows none.
+  const compared = change(kind, metric);
   return {
     key,
     label: kind.label,
     value: format(kind, week.value),
     basis,
-    ...change(kind, metric),
+    ...(kind.release && metric.comparison === 'too-few' ? {} : compared),
     ...shown,
   };
 }

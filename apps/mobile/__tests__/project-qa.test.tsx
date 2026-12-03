@@ -220,6 +220,14 @@ describe('QA page', () => {
               roundsUsed: 1,
             }),
             issue({ id: 'done', key: 'pr:90', title: 'Bump glob', state: 'resolved' }),
+            issue({
+              id: 'self',
+              key: 'pr:89',
+              title: 'Flaky e2e',
+              state: 'resolved',
+              roundsUsed: 0,
+              sessionId: null,
+            }),
           ]),
         ),
       },
@@ -233,8 +241,12 @@ describe('QA page', () => {
     expect(screen.getByLabelText('Phase 2 of 4: Repairing')).toBeTruthy();
     expect(screen.queryByText('PR #91 “Login flow” failed')).toBeNull();
     expect(screen.getByText('History · last 30 days')).toBeTruthy();
-    expect(screen.getByText('1 case · 1 fixed')).toBeTruthy();
+    expect(screen.getByText('2 cases · 1 repaired · 1 fixed on its own')).toBeTruthy();
     expect(screen.getByText('Bump glob')).toBeTruthy();
+    // A case nobody worked on waits behind one row instead of filling the history.
+    expect(screen.queryByText('Flaky e2e')).toBeNull();
+    fireEvent.press(screen.getByText('1 fixed on its own'));
+    expect(screen.getByText('Flaky e2e')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
     fireEvent.press(screen.getByText('PR #88 “Update sigstore to v5”'));
     expect(mockPush).toHaveBeenCalledWith({

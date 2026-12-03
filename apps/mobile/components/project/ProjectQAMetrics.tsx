@@ -108,29 +108,19 @@ export function QAThisWeek({
  * "Where time is lost" (decision 9af64707): up to three places QA's rules found
  * CI time going over the last seven days, largest first. Each names its
  * evidence, when it counts as solved, and offers the task that would solve it;
- * QA changes nothing itself. Before there is a pull request run to judge, it
- * says when suggestions come, and only while QA watches.
+ * QA changes nothing itself. It appears only once the server judged the week.
  */
 export function QATimeLostSection({
   data,
-  watching,
   onCreateTask,
 }: {
   data: ProjectQAMetrics | undefined;
-  watching: boolean;
   onCreateTask: (found: QATimeLost) => Promise<void>;
 }) {
   if (!data?.metrics) return null;
   const found = data.timeLost;
-  if (!found)
-    return watching ? (
-      <>
-        <SectionHeader title="Where time is lost" />
-        <Text variant="bodySmall" tone="muted">
-          QA names where CI time goes once pull request runs have finished.
-        </Text>
-      </>
-    ) : null;
+  // Without a finding from the server (none yet, or an older server) the section stays away.
+  if (!found) return null;
   return (
     <>
       <SectionHeader title="Where time is lost · last 7 days" />

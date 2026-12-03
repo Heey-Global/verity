@@ -163,7 +163,11 @@ repairs, skips such a project, while a repair already assigned may still wake
 it. "History" shows the cases
 settled in the last 30 days, newest first, with how each ended: fixed and how
 long it took, taken over by the user, or put off until the pull request
-changes. A case's page shows its title and author, the same phase bar as the
+changes. Only cases someone worked on get a row of their own: QA, the session
+that owns the pull request, or the user. Cases that turned green again without
+anyone are gathered in one row, "41 fixed on their own", that opens them; the
+count line reads, for example, "48 cases · 7 repaired · 41 fixed on their
+own". A case's page shows its title and author, the same phase bar as the
 list and one sentence "Next: …" on what happens next and, where known, when.
 Below it are the failed checks by name, as the forge last reported them (at
 most 20; older observations name only how many failed), and the ways to the
@@ -389,7 +393,11 @@ than three observations.
 The QA page shows them under "This week" as four tiles, each with its basis,
 its change against last week and a line over the eight weeks. A change reads
 as better when a duration got shorter or the first-try share rose; "First
-week", "Too few runs" (or revisions, or merges) and "No change" carry no verdict. A number with nothing to
+week", "Too few runs" (or revisions) and "No change" carry no verdict. Releases
+are rare, so the two release tiles never say "too few": a week without a
+release shows the last one of the eight weeks with its week, such as "4m 12s"
+over "Last release · week of Nov 23", and only eight weeks without any release
+show "–". A number with nothing to
 measure shows "–" and says why. Each tile opens the number's own page: the
 eight weeks as a chart, the first-try share per workflow, the release workflows
 found, and how the number is counted. Before the first collection the section
@@ -409,9 +417,11 @@ a release workflow by its trigger.
 Below "This week", the QA page names up to three places where CI time went
 over the last seven days (decision 9af64707). Fixed rules read the stored runs
 and the sessions' process reports; no model takes part. The answer of
-`GET /projects/:id/qa/metrics` carries them as `timeLost`, which is empty
+`GET /projects/:id/qa/metrics` carries them as `timeLost`, which is null
 before the first collection or while no pull request run finished in the
-window. The rules:
+window. The page shows the section only once the server judged the window:
+with its suggestions, or "Nothing stands out in the last 7 days". Without a
+judgment, or from an older server, the section stays away. The rules:
 
 - **Failures on the first run** by kind (lint, tests, build), named from the
   failed jobs the same way process reports name them. A kind counts when at

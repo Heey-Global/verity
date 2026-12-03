@@ -132,7 +132,6 @@ export function ProjectQAView({
           />
           <QATimeLostSection
             data={metrics.data}
-            watching={watching}
             onCreateTask={async (found) => {
               await client.saveTask(found.taskId, {
                 projectId,

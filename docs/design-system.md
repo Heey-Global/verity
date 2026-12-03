@@ -380,7 +380,9 @@ title; a log list keeps them dense and scannable.
   value, basis and change; pressed, it takes the 6 % neutral tint.
 - The change is `ready` when it is an improvement, `needsSetup` when it is not, and
   `unknown` when it carries no verdict (`First week`, `Too few runs`, `No change`). A
-  number with nothing to measure shows `–` and says why in its basis, never a zero.
+  number with nothing to measure shows `–` and says why in its basis, never a zero. A
+  rare number, such as a release, shows its last value with its week in the basis
+  (`Last release · week of Nov 23`) and no change line.
 - A `WeekLine` draws weekly values oldest first as an `action` line over a faint
   `action` wash, scaled between its lowest and highest week; the current week is a
   `text` dot at its end. A week without data breaks the line; a week alone between such
