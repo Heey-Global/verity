@@ -54,7 +54,10 @@ export function mcpAppDownloads(
       typeof resource.mimeType === 'string' && /^[\w.+-]+\/[\w.+-]+$/.test(resource.mimeType)
         ? resource.mimeType
         : 'application/octet-stream';
-    files.push({ name: downloadName(resource.uri), mimeType, bytes });
+    let name = downloadName(resource.uri);
+    // Two files of one request share a folder; a repeated name must not overwrite the first.
+    if (files.some((file) => file.name === name)) name = `${files.length + 1}-${name}`;
+    files.push({ name, mimeType, bytes });
   }
   return files;
 }
@@ -67,10 +70,11 @@ export function downloadName(uri: string): string {
   } catch {
     // Keep the raw segment; it is sanitized below.
   }
+  // Shortened first, so the cut cannot leave a leading dot (a hidden file) behind.
   const name = segment
     .replace(/[^\w.-]/g, '_')
-    .replace(/^\.+/, '')
-    .slice(-120);
+    .slice(-120)
+    .replace(/^\.+/, '');
   return name || 'download';
 }
 
@@ -82,6 +86,11 @@ export async function downloadMcpAppFiles(
   if (typeof files === 'string') return { isError: true, content: [{ type: 'text', text: files }] };
   try {
     if (Platform.OS === 'web') {
+      // The browser saves without asking, so the host asks: the app, not the person,
+      // starts the request and picks the names.
+      const names = files.map((file) => file.name).join(', ');
+      if (!window.confirm(`Download ${names}?`))
+        return { isError: true, content: [{ type: 'text', text: 'Download cancelled.' }] };
       for (const file of files) {
         const url = URL.createObjectURL(
           new Blob([file.bytes as Uint8Array<ArrayBuffer>], { type: file.mimeType }),

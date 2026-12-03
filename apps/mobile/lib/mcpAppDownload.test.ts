@@ -95,6 +95,14 @@ it('keeps file names to one plain segment', () => {
   expect(downloadName('https://example.com/report%20Q4.pdf?token=1')).toBe('report_Q4.pdf');
   expect(downloadName('ui://app/')).toBe('download');
   expect(downloadName('file:///..')).toBe('download');
+  // A cut long name must not start with a dot either.
+  expect(downloadName(`file:///${'a'.repeat(10)}.${'b'.repeat(119)}`)).toBe('b'.repeat(119));
+});
+
+it('numbers repeated names within one request', () => {
+  const one = embedded({ uri: 'file:///a.txt', text: 'a' });
+  const files = mcpAppDownloads(request(one, one));
+  expect(Array.isArray(files) && files.map((file) => file.name)).toEqual(['a.txt', '2-a.txt']);
 });
 
 it('saves each file and hands it to the share sheet, reporting failures to the app', async () => {
