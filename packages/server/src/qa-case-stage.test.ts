@@ -82,6 +82,12 @@ it('names the reason the supervisor would skip a failed case', async () => {
   expect(found.get('pr:1')?.stage).toEqual({ phase: 'failed', blocker: { kind: 'fork' } });
   expect(found.get('pr:2')?.stage).toEqual({ phase: 'failed', blocker: { kind: 'own_session' } });
 
+  // A sponsor check that fails names no reason rather than failing the page.
+  found = await stages(async () => {
+    throw new Error('directory unavailable');
+  });
+  expect(found.get('pr:1')?.stage).toEqual({ phase: 'failed', blocker: { kind: 'fork' } });
+
   found = await stages(async () => false);
   expect(found.get('pr:1')?.stage).toEqual({ phase: 'failed', blocker: { kind: 'unauthorized' } });
 
@@ -100,22 +106,24 @@ it('takes the phase from the live incident, whatever came before it', () => {
   expect(casePhase([incident('awaiting_merge')])).toBe('checking');
 });
 
-it('queues a free case while every slot runs, and otherwise names QA next review', () => {
+it('queues the cases the free slots cannot take, and otherwise names QA next review', () => {
   const now = Date.parse('2026-12-03T05:30:00Z');
-  expect(waitingBlocker({ running: 3, capacity: 3, ahead: 1, checkedAt: null, now })).toEqual({
-    kind: 'queued',
-    ahead: 1,
-  });
-  expect(
-    waitingBlocker({ running: 1, capacity: 3, ahead: 0, checkedAt: '2026-12-03T05:29:00Z', now }),
-  ).toEqual({
+  const wait = (running: number, earlier: number, checkedAt: string | null = null) =>
+    waitingBlocker({ running, capacity: 3, earlier, checkedAt, now });
+  // Two slots free, four cases: the first two get one, the others queue in order.
+  expect(wait(1, 0, '2026-12-03T05:29:00Z')).toEqual({
     kind: 'next_review',
     at: new Date(Date.parse('2026-12-03T05:29:00Z') + QA_REVIEW_INTERVAL_MS).toISOString(),
   });
+  expect(wait(1, 1).kind).toBe('next_review');
+  expect(wait(1, 2)).toEqual({ kind: 'queued', ahead: 0 });
+  expect(wait(1, 3)).toEqual({ kind: 'queued', ahead: 1 });
+  expect(wait(3, 0)).toEqual({ kind: 'queued', ahead: 0 });
   // A review that is overdue happens now, never in the past.
-  expect(
-    waitingBlocker({ running: 0, capacity: 3, ahead: 0, checkedAt: '2026-12-03T05:00:00Z', now }),
-  ).toEqual({ kind: 'next_review', at: new Date(now).toISOString() });
+  expect(wait(0, 0, '2026-12-03T05:00:00Z')).toEqual({
+    kind: 'next_review',
+    at: new Date(now).toISOString(),
+  });
 });
 
 it('gives the app a label for every reason the server can send', () => {

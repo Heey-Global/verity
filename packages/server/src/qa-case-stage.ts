@@ -40,19 +40,21 @@ export function casePhase(
 
 /**
  * The reason a failed case waits when nothing about the case itself stands in
- * the way: every repair slot is taken, or QA's next review decides.
+ * the way: the free repair slots go to earlier cases first, and a case that gets
+ * one waits for QA's next review.
  */
 export function waitingBlocker(input: {
   /** Repairs and assignments running in the project now. */
   running: number;
   capacity: number;
   /** Failed cases free to repair that were detected before this one. */
-  ahead: number;
+  earlier: number;
   /** When QA last read the project's checks; its review follows. */
   checkedAt: string | null;
   now: number;
 }): QARepairBlocker {
-  if (input.running >= input.capacity) return { kind: 'queued', ahead: input.ahead };
+  const free = Math.max(0, input.capacity - input.running);
+  if (input.earlier >= free) return { kind: 'queued', ahead: input.earlier - free };
   const checked = input.checkedAt ? Date.parse(input.checkedAt) : Number.NaN;
   const at = Number.isFinite(checked) ? checked + QA_REVIEW_INTERVAL_MS : input.now;
   return { kind: 'next_review', at: new Date(Math.max(at, input.now)).toISOString() };

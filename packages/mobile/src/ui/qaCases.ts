@@ -75,7 +75,7 @@ const join = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).
 const BLOCKER_LABELS: Record<QARepairBlockerKind, (blocker: QARepairBlocker) => string> = {
   qa_off: () => 'QA is off in settings',
   watching: () => 'repairs are off, QA only watches',
-  paused: () => 'the project is paused',
+  paused: () => 'the project isn’t running',
   brake: () => 'the emergency stop holds repairs',
   own_session: () => 'waiting for its session',
   unauthorized: () => 'QA may not repair in this project',

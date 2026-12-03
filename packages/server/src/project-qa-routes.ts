@@ -11,10 +11,9 @@ import {
 } from '@verity/store';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { permitsBackgroundPr } from './pr-background-policy.js';
 import { casePhase, waitingBlocker, type QACaseStage } from './qa-case-stage.js';
 import { projectQAMetrics } from './qa-metrics-weeks.js';
-import { evidenceFork, repairBlocker } from './qa-repair-blocker.js';
+import { evidenceFork, qaRepairsRunIn, repairBlocker } from './qa-repair-blocker.js';
 import { QA_TIME_LOST_WINDOW_MS, qaTimeLostTaskId } from './qa-time-lost.js';
 import { ownerId } from './tasks-routes.js';
 
@@ -109,6 +108,14 @@ async function projectQAState(
   const role = await store.repairs.projectQA.role(projectId);
   const incidents = await store.repairs.incidents(projectId);
   const braked = (await store.repairs.projectQA.brake()) !== null;
+  // Asked once per page, and only when a failed case gets that far. A check that
+  // fails names no reason rather than failing the page.
+  let sponsor: Promise<boolean> | undefined;
+  const sponsorMayRun = () =>
+    (sponsor ??=
+      mandate && sponsorAllowed
+        ? sponsorAllowed(mandate.sponsor_user_id, projectId).catch(() => true)
+        : Promise.resolve(true));
   const issues: PublicQAIssue[] = [];
   for (const issue of await store.repairs.projectQA.issues(projectId)) {
     const own = incidents.filter((i) => i.issue_id === issue.id);
@@ -137,30 +144,28 @@ async function projectQAState(
       originSessionId: latest?.originating_session_id ?? null,
       detectedAt: new Date(issue.created_at).toISOString(),
       updatedAt: new Date(issue.updated_at).toISOString(),
-      stage:
-        issue.state === 'open'
-          ? {
-              phase: casePhase(own),
-              // The supervisor's own reasons, in its order (qa-repair-blocker.ts).
-              blocker: repairBlocker({
-                qaEnabled: qa.enabled,
-                mode: mandate?.mode ?? null,
-                // QA reviews only active projects, so a sleeping one waits too.
-                projectRunning:
-                  permitsBackgroundPr(project) && project?.state === 'active' && !project.archived,
-                braked,
-                ownSession: !!latest?.originating_session_id,
-                authorized:
-                  !mandate ||
-                  !sponsorAllowed ||
-                  (await sponsorAllowed(mandate.sponsor_user_id, projectId)),
-                roundsUsed: used,
-                roundsAllowed: allowed,
-                fork: evidenceFork(latest?.evidence),
-              }),
-            }
-          : null,
+      stage: null,
     });
+    if (issue.state !== 'open') continue;
+    const phase = casePhase(own);
+    // The supervisor's own reasons, in its order (qa-repair-blocker.ts); a case
+    // someone works on or whose checks run has none.
+    issues.at(-1)!.stage = {
+      phase,
+      blocker:
+        phase === 'failed'
+          ? await repairBlocker({
+              qa_off: !qa.enabled,
+              watching: mandate?.mode !== 'automatic',
+              paused: !qaRepairsRunIn(project),
+              brake: braked,
+              own_session: !!latest?.originating_session_id,
+              unauthorized: async () => !(await sponsorMayRun()),
+              exhausted: !!latest && used >= allowed,
+              fork: evidenceFork(latest?.evidence),
+            })
+          : null,
+    };
   }
   const checkedAt = mandate?.checked_at ? new Date(mandate.checked_at).toISOString() : null;
   // A failed case nothing else holds back waits for a free slot or QA's next review;
@@ -171,11 +176,11 @@ async function projectQAState(
   const free = issues
     .filter((i) => i.stage?.phase === 'failed' && !i.stage.blocker)
     .sort((a, b) => Date.parse(a.detectedAt) - Date.parse(b.detectedAt));
-  free.forEach((issue, ahead) => {
+  free.forEach((issue, earlier) => {
     issue.stage!.blocker = waitingBlocker({
       running,
       capacity: QA_PARALLEL_REPAIRS,
-      ahead,
+      earlier,
       checkedAt,
       now: Date.now(),
     });

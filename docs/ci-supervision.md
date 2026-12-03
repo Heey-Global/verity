@@ -151,7 +151,7 @@ its try, or the session that owns the pull request. The server derives the
 phase from the case's live revision: checks that came back red after a try make
 the case Failed again, and Checking means a try ended or a newer revision's
 checks still run. A failed case also names why nobody repairs it yet: QA is off
-or only watches, the project is paused, the emergency brake holds, the session
+or only watches, the project is paused, asleep or archived, the emergency brake holds, the session
 that owns the pull request repairs it, the sponsor may no longer run agents, no
 tries are left, the pull request comes from a fork, its branch is in use, every
 repair slot is taken, or QA's next review decides at a given time. The repair
