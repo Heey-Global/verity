@@ -115,10 +115,12 @@ async function projectQAState(
   const sponsorMayRun = () =>
     (sponsor ??=
       mandate && sponsorAllowed
-        ? sponsorAllowed(mandate.sponsor_user_id, projectId).catch(() => {
-            sponsorUnknown = true;
-            return true;
-          })
+        ? Promise.resolve()
+            .then(() => sponsorAllowed(mandate.sponsor_user_id, projectId))
+            .catch(() => {
+              sponsorUnknown = true;
+              return true;
+            })
         : Promise.resolve(true));
   const issues: PublicQAIssue[] = [];
   for (const issue of await store.repairs.projectQA.issues(projectId)) {
