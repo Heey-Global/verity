@@ -283,11 +283,8 @@ export function QAHistory({
 
 /** "Open on GitHub" for github.com, otherwise the plain browser. */
 function forgeLinkLabel(url: string): string {
-  try {
-    return new URL(url).hostname === 'github.com' ? 'Open on GitHub' : 'Open in browser';
-  } catch {
-    return 'Open in browser';
-  }
+  // React Native's URL has no hostname without a polyfill; the scheme is checked already.
+  return /^https:\/\/github\.com\//i.test(url) ? 'Open on GitHub' : 'Open in browser';
 }
 
 /**

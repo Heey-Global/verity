@@ -421,7 +421,7 @@ export class ProjectQAStore {
       await sql`update qa_issues set state = 'open', reason = null, detail = null, notified_at = null, extra_rounds = least(extra_rounds + ${extra}, 20), repair_now_revision = ${revision}, repair_now_at = now(), updated_at = now() where id = ${issueId}`.execute(
         trx,
       );
-      await sql`update repair_incidents set state = 'open', updated_at = now() where issue_id = ${issueId} and state = 'blocked' and owner_session_id is null`.execute(
+      await sql`update repair_incidents set state = 'open', updated_at = now() where issue_id = ${issueId} and revision = ${revision} and state = 'blocked' and owner_session_id is null`.execute(
         trx,
       );
       await recordQAActivity(trx, {

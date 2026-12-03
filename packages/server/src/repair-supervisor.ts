@@ -133,6 +133,8 @@ export function createRepairSupervisor(deps: RepairSupervisorDeps) {
       if (blocker.kind === 'exhausted') await store.blockExhausted(incident.id);
       return;
     }
+    const admittedMode = (mode: RepairMandate['mode'] | undefined) =>
+      (mode === 'automatic' || mode === 'monitor') && mode === mandate.mode;
     const globalRevision = deps.enabled ? (await store.qa()).revision : undefined;
     // One case, one session: every try and every later failure of the case goes
     // back to the session QA repaired it in, as long as that session exists.
@@ -163,9 +165,10 @@ export function createRepairSupervisor(deps: RepairSupervisorDeps) {
         (deps.enabled && !(await deps.enabled())) ||
         (globalRevision !== undefined && (await store.qa()).revision !== globalRevision) ||
         !permitsBackgroundPr(await deps.store.getProject(incident.project_id)) ||
-        // Automatic, or the monitor mode a user's "Repair now" got past: unchanged.
-        latest?.mode !== mandate.mode ||
-        latest.revision !== mandate.revision ||
+        // Automatic, or the monitor mode a user's "Repair now" got past (the
+        // watching check above), unchanged since then.
+        !admittedMode(latest?.mode) ||
+        latest?.revision !== mandate.revision ||
         !(await deps.authorized(mandate.sponsor_user_id, incident.project_id))
       ) {
         await store.cancelReservedDispatch(claim.dispatch_id);
@@ -191,8 +194,8 @@ export function createRepairSupervisor(deps: RepairSupervisorDeps) {
               permitsBackgroundPr(await deps.store.getProject(incident.project_id)) &&
               (!deps.enabled || (await deps.enabled())) &&
               (globalRevision === undefined || (await store.qa()).revision === globalRevision) &&
-              current?.mode === mandate.mode &&
-              current.revision === mandate.revision &&
+              admittedMode(current?.mode) &&
+              current?.revision === mandate.revision &&
               (await deps.authorized(mandate.sponsor_user_id, incident.project_id))
             );
           },
