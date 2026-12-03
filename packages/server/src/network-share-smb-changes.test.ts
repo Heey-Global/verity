@@ -214,13 +214,15 @@ describe('metadata-based deletion', () => {
     expect(fake.entries()).toEqual({ 'notes.md': 'original text\n', Empty: '/' });
   });
 
-  it('restores the remaining folder and reports a partial delete if SMB drops', async () => {
-    const tree = await fake.client().inspectDeleteTree(FAKE_TARGET, 'Reviews');
-    // Command 21 is rmdir after the single file has already been removed.
-    const client = fake.client([{ at: 21, drop: 'before' }]);
-    await expect(client.deleteTree(FAKE_TARGET, 'Reviews', tree.digest)).rejects.toThrow(
-      'after confirming 1 removals',
-    );
+  it('restores the remaining folder and reports a partial delete if authority ends', async () => {
+    const client = fake.client();
+    const tree = await client.inspectDeleteTree(FAKE_TARGET, 'Reviews');
+    let checks = 0;
+    await expect(
+      client.deleteTree(FAKE_TARGET, 'Reviews', tree.digest, undefined, async () => {
+        if (++checks === 4) throw new Error('Turn ended after the first removal');
+      }),
+    ).rejects.toThrow('after confirming 1 removals');
     expect(fake.entries()).toEqual(without('Reviews/q1.md'));
   });
 

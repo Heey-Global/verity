@@ -154,6 +154,10 @@ connection. Remove the entry before changing the server's link policy.
 Verity checks the configured endpoint at inventory time and at execution.
 
 Recursive deletion compares file contents with SHA-256 as well as SMB metadata.
+The final content check and deletion use one exclusive SMB file handle. If the
+file is already open through SMB and the handle cannot be acquired, Verity
+stops. This operation requires SMB port 445 and Samba's Python bindings
+(`python3-samba` on Debian, included in the Verity server image).
 It asks for one approval and shows the target, file and subfolder
 counts, and total size. The operation supports up to 500 entries, including the
 target folder. Verity checks the inventory again before removing its entries

@@ -1,5 +1,6 @@
 // A stand-in smbclient over a local folder, for driving SmbClient through
 // dropped connections and concurrent writers without a Samba server.
+import { createHash } from 'node:crypto';
 import {
   chmodSync,
   mkdirSync,
@@ -8,6 +9,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -149,6 +151,20 @@ export function createFakeShare(): FakeShare {
       new SmbClient({
         binary,
         timeoutMs: 20_000,
+        lockedDelete: async (_target, path, size, digest, authorize, signal) => {
+          const local = join(root, path);
+          const matches = () => {
+            const bytes = readFileSync(local);
+            return (
+              bytes.length === size && createHash('sha256').update(bytes).digest('hex') === digest
+            );
+          };
+          if (!matches()) throw new Error('The approved file contents changed.');
+          await authorize();
+          signal?.throwIfAborted();
+          if (!matches()) throw new Error('The approved file contents changed.');
+          unlinkSync(local);
+        },
         env: {
           FAKE_ROOT: root,
           FAKE_STATE: join(dir, 'state'),

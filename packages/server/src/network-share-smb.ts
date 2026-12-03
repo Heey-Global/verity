@@ -11,6 +11,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 
+import { lockedSmbDelete, type LockedSmbDelete } from './network-share-locked-delete.js';
+
 export const NETWORK_SHARE_MAX_FILE_BYTES = 10_000_000;
 export const DEFAULT_TIMEOUT_MS = 30_000;
 // The agent's tool call travels through the internal MCP proxy, which gives up
@@ -152,6 +154,7 @@ export interface SmbClientOptions {
   timeoutMs?: number;
   /** Timeout for a binary download; separate because transfers run far longer. */
   downloadTimeoutMs?: number;
+  lockedDelete?: LockedSmbDelete;
 }
 
 /**
@@ -943,6 +946,8 @@ export class SmbClient {
   }
 
   private requireRecursiveDelete(target: SmbTarget): void {
+    if (!this.options.lockedDelete && target.port !== null && target.port !== 445)
+      throw new NetworkShareError('failed', undefined, 'Recursive deletion requires SMB port 445.');
     requireNoLinkTraversal(
       target,
       this.options.env?.VERITY_SMB_NO_LINK_SHARES ?? process.env.VERITY_SMB_NO_LINK_SHARES,
@@ -1014,11 +1019,14 @@ export class SmbClient {
           await guard();
           deleting = true;
           if (entry.kind === 'file')
-            await deleteMatchingMetadata(run, target, item, entry.version, async (staged) => {
-              if ((await remoteDigest(scoped, target, staged, dir, entry.size)) !== entry.digest)
-                throw conflict;
-              await guard();
-            });
+            await (this.options.lockedDelete ?? lockedSmbDelete)(
+              target,
+              item,
+              entry.size,
+              entry.digest,
+              guard,
+              signal,
+            );
           else succeeded((await run(target, [`rmdir ${remote(item)}`]))[0]);
           removed++;
         }
