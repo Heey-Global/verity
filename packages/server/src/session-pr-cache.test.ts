@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SessionRecord } from '@verity/store';
 import type { PullRequestStatus } from './github.js';
-import { SETTLED_MERGED_READ_MS, createSessionPrCache } from './session-pr-cache.js';
+import { SETTLED_MERGED_READ_MS } from './forge-status-cache.js';
+import { createSessionPrCache } from './session-pr-cache.js';
 
 const session: SessionRecord = {
   sessionId: 's1',
