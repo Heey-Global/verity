@@ -7,6 +7,7 @@ import type { ContainerSpec } from '../docker.js';
 import {
   POSTGRES_UPGRADE_FILE,
   POSTGRES_UPGRADE_SCRIPTS,
+  postgresUpgradeFor,
   pullRequestedPostgresUpgrade,
   readPostgresUpgrade,
   releasePostgresMajorUpgrade,
@@ -66,6 +67,10 @@ function host(
   const state = temporary();
   mkdirSync(join(volume, '18', 'docker'), { recursive: true });
   writeFileSync(join(volume, '18', 'docker', 'PG_VERSION'), '18\n');
+  writeFileSync(
+    join(volume, '18', 'docker', 'pg_hba.conf'),
+    'host all all 10.0.0.0/8 scram-sha-256\n',
+  );
   const containers = new Map<string, Container>();
   const replaced: Array<{ image: string; env: Record<string, string> }> = [];
   const steps: string[] = [];
@@ -241,6 +246,11 @@ describe('a guided PostgreSQL major upgrade', () => {
     // The old cluster is untouched and still in place until the Server is activated.
     expect(listing(h.volume)).toEqual(['18', '19']);
     expect(readFileSync(join(h.volume, '19', 'docker', 'PG_VERSION'), 'utf8')).toBe('19\n');
+    // Host access rules are files, not dump content; the entrypoint's defaults must not
+    // replace them.
+    expect(readFileSync(join(h.volume, '19', 'docker', 'pg_hba.conf'), 'utf8')).toBe(
+      'host all all 10.0.0.0/8 scram-sha-256\n',
+    );
     // PGDATA and PG_MAJOR come from the TARGET image, never inherited from the old
     // container: an inherited 18 path would have 19 initialise an empty cluster there.
     expect(h.replaced).toEqual([
@@ -268,6 +278,17 @@ describe('a guided PostgreSQL major upgrade', () => {
     expect(
       execFileSync('sh', ['-c', `cd ${h.volume} && echo */docker`], { encoding: 'utf8' }).trim(),
     ).toBe('18/docker 19/docker');
+  });
+
+  it('puts back whatever reference the old container ran on', async () => {
+    const h = host({ servedMajorAfterSwitch: 18 });
+    h.postgres.image = 'docker.io/library/postgres:18-alpine';
+    await writePostgresUpgrade(h.state, h.record);
+    await expect(runPostgresMajorUpgrade(await h.options())).rejects.toThrow(/after the switch/);
+    expect(h.replaced.map((entry) => entry.image)).toEqual([
+      NEW,
+      'docker.io/library/postgres:18-alpine',
+    ]);
   });
 
   it('refuses a copy whose fingerprint differs and leaves the old major serving', async () => {
@@ -478,10 +499,15 @@ describe('a guided PostgreSQL major upgrade', () => {
     ).rejects.toThrow('registry unreachable');
   });
 
-  it('treats a damaged record as a stop, never as "no upgrade"', async () => {
+  it('treats a damaged record as a stop for its own operation, never as "no upgrade"', async () => {
     const h = host();
-    writeFileSync(join(h.state, POSTGRES_UPGRADE_FILE), '{"format":1}');
+    writeFileSync(join(h.state, POSTGRES_UPGRADE_FILE), `{"format":1,"updateId":"${UPDATE_ID}"`);
     await expect(readPostgresUpgrade(h.state)).rejects.toThrow(/damaged/);
+    await expect(postgresUpgradeFor(h.state, UPDATE_ID)).rejects.toThrow(/damaged/);
+    // Another operation, such as a repair, is not held hostage by a leftover.
+    expect(
+      await postgresUpgradeFor(h.state, '11111111-1111-4111-8111-111111111111'),
+    ).toBeUndefined();
     expect(existsSync(join(h.state, POSTGRES_UPGRADE_FILE))).toBe(true);
   });
 });

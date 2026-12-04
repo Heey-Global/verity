@@ -92,6 +92,11 @@ export interface PostgresUpgradeRecord {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const IMAGE = /^postgres:[A-Za-z0-9_][A-Za-z0-9._-]{0,127}@sha256:[a-f0-9]{64}$/;
+/**
+ * Whatever reference Docker reports for the running container: a pin, a tag, a mirror's
+ * name or an image ID. It is only ever handed back to Docker to put that image back.
+ */
+const RUNNING_IMAGE = /^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,511}$/;
 const isMajor = (value: unknown): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value >= 10 && value <= 999;
 
@@ -110,7 +115,7 @@ export function parsePostgresUpgradeRecord(value: unknown): PostgresUpgradeRecor
     record.toMajor !== record.fromMajor + 1 ||
     !(
       record.fromImage === null ||
-      (typeof record.fromImage === 'string' && IMAGE.test(record.fromImage))
+      (typeof record.fromImage === 'string' && RUNNING_IMAGE.test(record.fromImage))
     ) ||
     typeof record.toImage !== 'string' ||
     !IMAGE.test(record.toImage) ||
@@ -184,8 +189,16 @@ export async function postgresUpgradeFor(
   root: string,
   updateId: string,
 ): Promise<PostgresUpgradeRecord | undefined> {
-  const record = await readPostgresUpgrade(root);
-  return record?.updateId === updateId ? record : undefined;
+  try {
+    const record = await readPostgresUpgrade(root);
+    return record?.updateId === updateId ? record : undefined;
+  } catch (error) {
+    // A damaged record stops only the operation it names: a repair or a rollback of
+    // another operation must not be blocked by a leftover it has nothing to do with.
+    const text = await readFile(join(root, POSTGRES_UPGRADE_FILE), 'utf8').catch(() => '');
+    if (text.includes(updateId)) throw error;
+    return undefined;
+  }
 }
 
 /**
@@ -320,6 +333,11 @@ const SWITCH = `set -eu
 cd "${DATA_ROOT}"
 if [ -d ".verity-upgrade-$TO" ]; then
   [ ! -e "$TO" ] || { echo "the data volume already holds a PostgreSQL $TO directory"; exit 3; }
+  # Host-level access and ALTER SYSTEM settings are files, not dump content: carry them
+  # over, so the new cluster grants exactly what the old one did.
+  for file in pg_hba.conf pg_ident.conf postgresql.auto.conf; do
+    if [ -f "$FROM/docker/$file" ]; then cp -p "$FROM/docker/$file" ".verity-upgrade-$TO/docker/$file"; fi
+  done
   mv ".verity-upgrade-$TO" "$TO"
 fi
 [ -s "$TO/docker/PG_VERSION" ] && [ "$(cat "$TO/docker/PG_VERSION")" = "$TO" ] \\
@@ -452,7 +470,6 @@ function contextOf(options: PostgresMajorUpgradeOptions): Context {
   };
 }
 
-/** Remove a container of ours by name; a foreign one on the name is a conflict. */
 /**
  * Remove this operation's staging server, whatever generation named it: a rollback runs
  * under the OLD generation and must still find one an interrupted handoff left running.
@@ -474,6 +491,7 @@ async function reclaimStaging(context: Context): Promise<void> {
   await reclaim(context, context.stagingName);
 }
 
+/** Remove a container of ours by name; a foreign one on the name is a conflict. */
 async function reclaim(context: Context, name: string): Promise<void> {
   const docker = context.options.docker;
   for (const item of await docker.listContainers!()) {

@@ -115,6 +115,9 @@ export async function acceptPostgresUpgrade(
   const begin = async (): Promise<UpdateJournal> => {
     const sealed = await readManagedDeployment(options.managedRoot);
     if (!sealed.managed) throw new RequestError(503, 'unmanaged');
+    // The offer was read from this release's catalog; a Server update since then is
+    // another release, whose catalog has not been asked.
+    if (sealed.spec.image !== state.spec.image) throw new RequestError(409, 'not-offered');
     const current = await readUpdateJournal(root);
     if (current !== null && !isTerminalOperationState(projectUpdateOperation(current).state))
       throw new RequestError(409, 'operation-in-progress');
