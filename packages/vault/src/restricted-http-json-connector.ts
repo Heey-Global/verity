@@ -410,11 +410,13 @@ export function redactionOrder(credentials: readonly RedactedCredential[]): Reda
     if (value.length === 0) continue;
     const marker = `[REDACTED:${alias}]`;
     const base64 = Buffer.from(value, 'utf8').toString('base64');
+    // Node's Base64 encoder adds at most two padding characters.
+    const paddingLength = Number(base64.endsWith('=')) + Number(base64.endsWith('=='));
     const exact = new Set([
       value,
       JSON.stringify(value).slice(1, -1),
       base64,
-      base64.replace(/=+$/u, ''),
+      base64.slice(0, base64.length - paddingLength),
       Buffer.from(value, 'utf8').toString('base64url'),
     ]);
     for (const needle of exact) {

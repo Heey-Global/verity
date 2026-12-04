@@ -28,11 +28,7 @@ const utf8 = new TextDecoder('utf-8', { fatal: true });
 
 import type { SecretResolver } from './secret-grant-broker.js';
 
-export {
-  DopplerSecretResolutionError,
-  resolveDopplerProjectSecret,
-  type DopplerSecretResolutionPhase,
-} from '@verity/vault';
+export { DopplerSecretResolutionError, resolveDopplerProjectSecret } from '@verity/vault';
 
 export interface DopplerSecretCatalog {
   resolveAlias(ref: SecretAliasRef, projectId: string): Promise<SecretAliasRecord | undefined>;
