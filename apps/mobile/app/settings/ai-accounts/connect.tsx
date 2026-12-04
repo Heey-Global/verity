@@ -1,7 +1,7 @@
 // Connecting Claude or Codex as the signed-in person's own account: the
 // provider's own sign-in, with its device code, and — for Claude — the code the
 // sign-in page hands back. The login belongs to this person alone.
-import type { AgentLogin, AgentLoginProvider, VerityClient } from '@verity/mobile';
+import type { AccountSignIn, AgentLogin, AgentLoginProvider, VerityClient } from '@verity/mobile';
 import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -20,7 +20,13 @@ const NAMES: Record<AgentLoginProvider, { name: string; lead: string }> = {
 
 export default function ConnectProviderScreen() {
   const client = useMemo(() => createVerityClient(), []);
-  const { provider } = useLocalSearchParams<{ provider?: string }>();
+  const { provider, account, managed } = useLocalSearchParams<{
+    provider?: string;
+    /** `add` for another account, or the id of one to sign in again. */
+    account?: string;
+    /** `1`: the administrator signs in a managed account. */
+    managed?: string;
+  }>();
   if (!client || (provider !== 'claude' && provider !== 'codex')) {
     return (
       <SettingsMessage
@@ -30,7 +36,16 @@ export default function ConnectProviderScreen() {
       />
     );
   }
-  return <ConnectProviderView client={client} provider={provider} />;
+  const target: AccountSignIn | undefined =
+    account === undefined ? undefined : account === 'add' ? 'add' : { connectionId: account };
+  return (
+    <ConnectProviderView
+      client={client}
+      provider={provider}
+      target={target}
+      managed={managed === '1'}
+    />
+  );
 }
 
 /**
@@ -48,10 +63,16 @@ function signInHost(uri: string): string {
 export function ConnectProviderView({
   client,
   provider,
+  target,
+  managed = false,
   onDone = () => router.back(),
 }: {
   client: VerityClient;
   provider: AgentLoginProvider;
+  /** Another account, or one to sign in again; absent: the provider's one account. */
+  target?: AccountSignIn | undefined;
+  /** The administrator signs in an account to hand to a team member. */
+  managed?: boolean;
   onDone?: () => void;
 }) {
   const { theme } = useUnistyles();
@@ -62,12 +83,20 @@ export function ConnectProviderView({
   const [copied, setCopied] = useState(false);
   const attempt = useRef(0);
 
+  // By value, so a re-render with an equal target never starts a second sign-in.
+  const targetKey = target === undefined ? '' : target === 'add' ? 'add' : target.connectionId;
   const start = useCallback(() => {
     const generation = ++attempt.current;
     setError(undefined);
     setLogin(null);
-    client
-      .startProviderConnectionLogin(provider)
+    const signIn: AccountSignIn | undefined =
+      targetKey === '' ? undefined : targetKey === 'add' ? 'add' : { connectionId: targetKey };
+    const begin = managed
+      ? client.providerAccounts.startManagedLogin(provider, signIn ?? 'add')
+      : signIn === undefined
+        ? client.startProviderConnectionLogin(provider)
+        : client.providerAccounts.startOwnLogin(provider, signIn);
+    begin
       .then((started) => {
         if (generation === attempt.current) setLogin(started);
       })
@@ -75,7 +104,7 @@ export function ConnectProviderView({
         if (generation === attempt.current)
           setError(caught instanceof Error ? caught.message : 'Could not start the sign-in');
       });
-  }, [client, provider]);
+  }, [client, provider, managed, targetKey]);
   useEffect(() => {
     start();
     return () => {
@@ -119,7 +148,7 @@ export function ConnectProviderView({
   const failed = login?.status === 'failed';
   return (
     <SettingsScaffold
-      title={`Connect ${name}`}
+      title={typeof target === 'object' ? `Sign in to ${name} again` : `Connect ${name}`}
       detail
       state={{ error, saving: false }}
       onRetry={start}

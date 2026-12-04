@@ -1,0 +1,223 @@
+// One of the signed-in person's AI accounts (ADR 0023 §3a). A managed account
+// was signed in by the administrator and handed to them: they can use it and
+// make it their default, but signing it in again and removing it are the
+// administrator's. Their own accounts they rename, sign in again or remove.
+import type { ProviderConnectionKind, ProviderConnections, VerityClient } from '@verity/mobile';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useMemo, useState } from 'react';
+import { useUnistyles } from 'react-native-unistyles';
+
+import { AgentProviderIcon } from '../../../components/AgentProviderIcon';
+import {
+  SettingsGroup,
+  SettingsListPanel,
+  SettingsMessage,
+  SettingsScaffold,
+} from '../../../components/settings/SettingsChrome';
+import {
+  Button,
+  Group,
+  Row,
+  StatusTag,
+  Text,
+  Toggle,
+  useConfirm,
+  useTextPrompt,
+} from '../../../components/ui';
+import { createVerityClient } from '../../../lib/client';
+
+const TITLES: Record<ProviderConnectionKind, string> = {
+  claude: 'Claude',
+  codex: 'Codex',
+  opencode: 'OpenCode',
+};
+
+export default function AiAccountScreen() {
+  const client = useMemo(() => createVerityClient(), []);
+  const { id } = useLocalSearchParams<{ id?: string }>();
+  if (!client || id === undefined) {
+    return (
+      <SettingsMessage
+        title="Not available"
+        subtitle="Open this from AI Account."
+        screenTitle="AI Account"
+      />
+    );
+  }
+  return <AiAccountView client={client} id={id} />;
+}
+
+export function AiAccountView({ client, id }: { client: VerityClient; id: string }) {
+  const { theme } = useUnistyles();
+  const [accounts, setAccounts] = useState<ProviderConnections | null>(null);
+  const [error, setError] = useState<string | undefined>();
+  const [busy, setBusy] = useState(false);
+  const [confirm, confirmSheet] = useConfirm();
+  const { prompt, dialog: promptDialog } = useTextPrompt();
+
+  const load = useCallback(() => {
+    setError(undefined);
+    client
+      .listProviderConnections()
+      .then(setAccounts)
+      .catch((caught: unknown) =>
+        setError(caught instanceof Error ? caught.message : 'Could not load the account'),
+      );
+  }, [client]);
+  useFocusEffect(load);
+
+  const run = (action: () => Promise<void>, failure: string) => {
+    setBusy(true);
+    setError(undefined);
+    action()
+      .then(load)
+      .catch((caught: unknown) => setError(caught instanceof Error ? caught.message : failure))
+      .finally(() => setBusy(false));
+  };
+
+  const account = accounts?.connections.find((connection) => connection.id === id);
+  if (accounts !== null && account === undefined) {
+    return (
+      <SettingsMessage
+        title="Account not found"
+        subtitle="It was removed, or it went to someone else."
+        screenTitle="AI Account"
+      />
+    );
+  }
+  const provider = account?.provider ?? 'claude';
+  const providerTitle = TITLES[provider];
+  const name = account?.label ?? providerTitle;
+  const others = accounts?.connections.filter((c) => c.provider === provider && c.id !== id) ?? [];
+  // The administrator's default falls back to the instance sign-in; anyone
+  // else always has one of their accounts as the default.
+  const canUnsetDefault = accounts?.usesInstanceLogins === true;
+
+  const toggleDefault = () => {
+    if (account === undefined) return;
+    if (!account.isDefault) {
+      run(() => client.providerAccounts.setDefault(provider, id), 'Could not change the default');
+    } else if (canUnsetDefault) {
+      run(() => client.providerAccounts.setDefault(provider, null), 'Could not change the default');
+    }
+  };
+  const rename = () =>
+    prompt(
+      'Rename account',
+      'A name such as its plan, so you can tell your accounts apart.',
+      (value) => {
+        const label = value.trim();
+        run(
+          () => client.providerAccounts.renameOwn(id, label === '' ? null : label),
+          'Could not rename the account',
+        );
+      },
+      'plain-text',
+      account?.label ?? '',
+    );
+  const remove = () =>
+    confirm({
+      title: `Remove ${name}?`,
+      message:
+        others.length > 0
+          ? `Your turns stop using this account. Sessions on it continue on your default ${providerTitle} account.`
+          : `Your turns can no longer use ${providerTitle} until you connect an account again.`,
+      confirmLabel: 'Remove',
+      destructive: true,
+      onConfirm: async () => {
+        setBusy(true);
+        try {
+          await client.providerAccounts.removeOwn(id);
+          router.back();
+        } catch (caught) {
+          setError(caught instanceof Error ? caught.message : 'Could not remove the account');
+        } finally {
+          setBusy(false);
+        }
+      },
+    });
+
+  const managed = account?.managed === true;
+  return (
+    <SettingsScaffold
+      title={providerTitle}
+      detail
+      state={{ error, saving: busy }}
+      onRetry={load}
+      footer={
+        account !== undefined && !managed ? (
+          <Button label="Remove account" variant="destructive" onPress={remove} fullWidth />
+        ) : undefined
+      }
+    >
+      {account === undefined ? null : (
+        <>
+          <Group>
+            <Row
+              leading={{
+                element: (
+                  <AgentProviderIcon provider={provider} color={theme.colors.action} size={18} />
+                ),
+              }}
+              title={name}
+              subtitle={
+                managed
+                  ? 'Managed by the server administrator'
+                  : provider === 'opencode'
+                    ? (account.baseUrl ?? 'Personal')
+                    : 'Personal'
+              }
+              trailing={<StatusTag intent="ready" label="Connected" />}
+            />
+            {managed ? null : (
+              <>
+                <Row leading={{ icon: 'edit-2' }} title="Rename" onPress={rename} />
+                {provider === 'opencode' ? (
+                  <Row
+                    leading={{ icon: 'refresh-cw' }}
+                    title="Change address and key"
+                    onPress={() => router.push('/settings/ai-accounts/opencode')}
+                  />
+                ) : (
+                  <Row
+                    leading={{ icon: 'refresh-cw' }}
+                    title="Sign in again"
+                    onPress={() =>
+                      router.push({
+                        pathname: '/settings/ai-accounts/connect',
+                        params: { provider, account: id },
+                      })
+                    }
+                  />
+                )}
+              </>
+            )}
+          </Group>
+          {managed ? (
+            <Text variant="bodySmall" tone="muted">
+              The administrator signed this account in for you. Signing in again and removing it
+              happen there; you can use it and make it your default.
+            </Text>
+          ) : null}
+          <SettingsGroup title="Use">
+            <SettingsListPanel>
+              <Row
+                title={`Default for ${providerTitle}`}
+                subtitle="New sessions start on this account"
+                trailing={
+                  <Toggle
+                    value={account.isDefault}
+                    disabled={busy || (account.isDefault && !canUnsetDefault)}
+                  />
+                }
+                onPress={toggleDefault}
+              />
+            </SettingsListPanel>
+          </SettingsGroup>
+        </>
+      )}
+      {confirmSheet}
+      {promptDialog}
+    </SettingsScaffold>
+  );
+}

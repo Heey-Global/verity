@@ -73,6 +73,7 @@ interface PendingEntry extends PendingMessage {
   sinceSeq: number;
 }
 
+type SharedField = 'people' | 'viewerUserId' | 'sendRefusal' | 'viewer' | 'account';
 /** The render state the chat screen consumes, with what the person may do (`viewer`). */
 export interface SessionModelState extends Pick<SessionDetail, 'viewer'> {
   googleStatus?: SessionDetail['googleStatus'];
@@ -81,6 +82,7 @@ export interface SessionModelState extends Pick<SessionDetail, 'viewer'> {
   viewerUserId?: SessionDetail['viewerUserId'];
   /** Why sending would be refused to this person; absent when it would not. */
   sendRefusal?: SessionDetail['sendRefusal'];
+  account?: SessionDetail['account']; // their chosen AI account; absent: their default
   /** The detail read has answered, with the session or with a refusal. */
   detailLoaded?: boolean;
   /** Live transcript + status + usage (from the stream's reducer). */
@@ -286,7 +288,7 @@ export class SessionModel {
   private _model: string | undefined;
   private _modelSwitched = false;
   private _googleStatus: SessionDetail['googleStatus'];
-  private _shared: Pick<SessionDetail, 'people' | 'viewerUserId' | 'sendRefusal' | 'viewer'> = {};
+  private _shared: Pick<SessionDetail, SharedField> = {};
   private _detailLoaded = false;
   private detailRead: AbortController | undefined;
   private detailRetry: { timer?: ReturnType<typeof setTimeout>; ms: number } = {
@@ -1147,8 +1149,8 @@ export class SessionModel {
       });
       if (controller.signal.aborted) return;
       this._googleStatus = detail.googleStatus;
-      const { people, viewerUserId, sendRefusal, viewer } = detail;
-      this._shared = { people, viewerUserId, sendRefusal, viewer };
+      const { people, viewerUserId, sendRefusal, viewer, account } = detail;
+      this._shared = { people, viewerUserId, sendRefusal, viewer, account };
       this._detailLoaded = true;
       reconcileSessionPermissions(this.stream, detail, seqAtRequest);
       this._name = detail.name;
@@ -1208,25 +1210,22 @@ export class SessionModel {
   }
 
   /**
-   * Switch the engine/model this session uses. The choice is persisted server-side
-   * (`PATCH /sessions/:id`), so it sticks instead of being a one-turn override that
-   * reverts to the spawn model; the model string is the backend-routing contract
-   * (ADR 0001 — `codex/…` → Codex, `claude-*` → Claude).
+   * Switch the engine/model this session uses, persisted server-side (`PATCH
+   * /sessions/:id`) rather than for one turn; the model string routes to a backend
+   * (ADR 0001). `account` also picks which of the person's AI accounts runs it.
    *
-   * A turn already in flight IS interrupted: two backends may never own the worktree
-   * at once, so the server cancels the running agent and only writes the new model
-   * once that process is confirmed gone. The PATCH therefore resolves after the
-   * handover, not before it — which is also why it can take a few seconds on a busy
-   * session. `deferred` no longer comes back true from a current server.
+   * A turn in flight IS interrupted: the server cancels the running agent and writes
+   * the new model only once that process is confirmed gone, so the PATCH resolves
+   * after the handover and can take a few seconds on a busy session.
    *
-   * The header chip reflects the new engine on success; a 400 (a project session
-   * given a non-Claude/Codex model) / 404 / 503 (the old agent's exit could not be
-   * confirmed — nothing was changed, retry) sets {@link
-   * SessionModelState.switchModelError}. No-op when already on `model` or a switch is
-   * in flight (the picker guards too, but mirror sendTurn's re-entrancy guard).
+   * The header chip reflects the new engine on success; a 400 / 404 / 503 (the old
+   * agent's exit could not be confirmed — nothing changed, retry) sets {@link
+   * SessionModelState.switchModelError}. No-op when nothing would change or a switch
+   * is in flight (the picker guards too, but mirror sendTurn's re-entrancy guard).
    */
-  async switchModel(model: string): Promise<void> {
-    if (this._switchingModel || model === this._model) return;
+  async switchModel(model: string, account?: string): Promise<void> {
+    const sameAccount = account === undefined || account === this._shared.account;
+    if (this._switchingModel || (model === this._model && sameAccount)) return;
     this._switchingModel = true;
     this._switchModelError = undefined;
     this.emit();
@@ -1234,7 +1233,7 @@ export class SessionModel {
       // The header chip is live from the first frame, so the engine can be switched
       // while the session is still being created — hold the PATCH until it exists.
       await this._ready;
-      const result = await this.opts.client.setSessionModel(this.opts.sessionId, model);
+      const result = await this.opts.client.setSessionModel(this.opts.sessionId, model, account);
       this._model = result.model;
       this._modelSwitched = true;
       this._modelSwitchPending = result.deferred === true;

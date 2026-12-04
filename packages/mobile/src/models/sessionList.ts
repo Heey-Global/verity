@@ -21,6 +21,7 @@ import {
   FIVE_HOUR_WINDOW_SECONDS,
   rateLimitNotice,
   type RateLimit,
+  type RateLimitAccountRef,
   type RateLimitNotice,
   type RateLimitWindow,
 } from '../ui/rateLimit.js';
@@ -34,10 +35,24 @@ export interface ProviderLimitState {
   observedAt?: number;
 }
 
+/** Which of a person's accounts of one provider a limit row belongs to. */
+export interface ProviderLimitAccount {
+  /** Absent for the administrator's instance sign-in. */
+  id?: string;
+  /** The account's name, such as its plan ("Max 20x"). */
+  label: string;
+  /** Provided by the server's administrator rather than the person's own. */
+  managed: boolean;
+  /** The account new sessions start on; the overview's rings show only this one. */
+  isDefault: boolean;
+}
+
 export interface ProviderLimitRow {
   providerLabel: string;
   fiveHour: ProviderLimitState | null;
   weekly: ProviderLimitState | null;
+  /** Present when the person has more than one account of this provider. */
+  account?: ProviderLimitAccount;
 }
 
 /** The render state the session-list screen consumes. */
@@ -1026,28 +1041,83 @@ function strongerLimit(
   return (b.usedPercent ?? -1) > (a.usedPercent ?? -1) ? b : a;
 }
 
+type LimitBucket = {
+  account: RateLimitAccountRef | undefined;
+  limits: Partial<Record<RateLimitWindow, ProviderLimitState>>;
+};
+
+/** One provider's readings, per account; readings without one go to `''`. */
+type ProviderBuckets = Map<string, LimitBucket>;
+
+const accountKey = (account: RateLimitAccountRef | undefined): string =>
+  account === undefined ? '' : (account.id ?? 'instance');
+
 function addProviderLimit(
-  byProvider: Map<string, Partial<Record<RateLimitWindow, ProviderLimitState>>>,
+  byProvider: Map<string, ProviderBuckets>,
   rateLimit: RateLimit,
   nowSeconds: number,
 ): void {
   const providerLabel = rateLimit.providerLabel ?? 'Claude';
   // Any reading proves the provider is connected — an expired window or a
   // model-scoped limit too — so it keeps its row; only the meters go blank.
-  const bucket = byProvider.get(providerLabel) ?? {};
-  byProvider.set(providerLabel, bucket);
+  const buckets = byProvider.get(providerLabel) ?? new Map<string, LimitBucket>();
+  byProvider.set(providerLabel, buckets);
+  const key = accountKey(rateLimit.account);
+  const bucket = buckets.get(key) ?? { account: rateLimit.account, limits: {} };
+  buckets.set(key, bucket);
   if (!isLimitVisible(rateLimit, nowSeconds)) return;
   // The overview rows represent the provider-wide quota. Model-specific weekly
   // limits remain available in session data but must not replace "all models".
   if (rateLimit.scope !== undefined && rateLimit.scope !== 'all_models') return;
   const window = providerLimitWindow(rateLimit);
-  bucket[window] = strongerLimit(bucket[window], {
+  bucket.limits[window] = strongerLimit(bucket.limits[window], {
     status: rateLimit.status,
     resetsAt: rateLimit.resetsAt,
     window,
     ...(rateLimit.usedPercent !== undefined ? { usedPercent: rateLimit.usedPercent } : {}),
     ...(rateLimit.observedAt !== undefined ? { observedAt: rateLimit.observedAt } : {}),
   });
+}
+
+function mergeLimits(
+  into: Partial<Record<RateLimitWindow, ProviderLimitState>>,
+  from: Partial<Record<RateLimitWindow, ProviderLimitState>>,
+): void {
+  for (const window of ['five_hour', 'weekly'] as const) {
+    const limit = from[window];
+    if (limit !== undefined) into[window] = strongerLimit(into[window], limit);
+  }
+}
+
+/**
+ * A provider's rows: one per account. A reading that names no account — from a
+ * session, or an older server — is the default account's, since that is what
+ * the person's turns run on unless they chose another.
+ */
+function providerRows(providerLabel: string, buckets: ProviderBuckets): ProviderLimitRow[] {
+  const unlabelled = buckets.get('');
+  const accounts = [...buckets.values()].filter((bucket) => bucket.account !== undefined);
+  const home = accounts.find((bucket) => bucket.account!.isDefault) ?? accounts[0];
+  if (unlabelled !== undefined && home !== undefined) mergeLimits(home.limits, unlabelled.limits);
+  const rows = accounts.length > 0 ? accounts : unlabelled === undefined ? [] : [unlabelled];
+  return rows
+    .sort((a, b) => Number(b.account?.isDefault ?? false) - Number(a.account?.isDefault ?? false))
+    .map(({ account, limits }) => ({
+      providerLabel,
+      fiveHour: limits.five_hour ?? null,
+      weekly: limits.weekly ?? null,
+      // Named only when there is more than one to tell apart.
+      ...(account !== undefined && rows.length > 1
+        ? {
+            account: {
+              ...(account.id !== undefined ? { id: account.id } : {}),
+              label: account.label ?? (account.id === undefined ? 'Server sign-in' : providerLabel),
+              managed: account.managed,
+              isDefault: account.isDefault,
+            },
+          }
+        : {}),
+    }));
 }
 
 /** Provider quota rows from server probes plus any per-session readings. */
@@ -1057,7 +1127,7 @@ export function overviewProviderLimitRows(
   nowMs: number,
 ): ProviderLimitRow[] {
   const nowSeconds = Math.floor(nowMs / 1000);
-  const byProvider = new Map<string, Partial<Record<RateLimitWindow, ProviderLimitState>>>();
+  const byProvider = new Map<string, ProviderBuckets>();
   for (const rateLimit of providerLimits) addProviderLimit(byProvider, rateLimit, nowSeconds);
   for (const session of sessions) {
     const rateLimits = session.rateLimits ?? (session.rateLimit ? [session.rateLimit] : []);
@@ -1068,11 +1138,7 @@ export function overviewProviderLimitRows(
   // show an empty meter for an agent that was never connected.
   return [...byProvider.entries()]
     .sort(([a], [b]) => compareProviderLabels(a, b))
-    .map(([providerLabel, limits]) => ({
-      providerLabel,
-      fiveHour: limits.five_hour ?? null,
-      weekly: limits.weekly ?? null,
-    }));
+    .flatMap(([providerLabel, buckets]) => providerRows(providerLabel, buckets));
 }
 
 function defaultSchedule(poll: () => void, intervalMs: number): CancelPoll {
@@ -1090,6 +1156,8 @@ function overviewRateLimitNotice(
   let latest: RateLimitNotice | null = null;
   const nowSeconds = Math.floor(nowMs / 1000);
   for (const row of overviewProviderLimitRows(sessions, providerLimits, nowMs)) {
+    // Home warns about the accounts new work runs on, not a spare one at its limit.
+    if (row.account !== undefined && !row.account.isDefault) continue;
     for (const rateLimit of [row.fiveHour, row.weekly]) {
       if (rateLimit === null) continue;
       const notice = rateLimitNotice({ ...rateLimit, providerLabel: row.providerLabel }, nowMs);

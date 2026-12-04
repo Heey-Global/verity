@@ -63,6 +63,18 @@ export class UserProfileStore {
     return new Map(rows.map((row) => [row.id, row.display_name]));
   }
 
+  /** Every active person with their name, for an administrator to choose from. */
+  async listActive(): Promise<{ userId: string; displayName: string | null }[]> {
+    const rows = await this.db
+      .selectFrom('users')
+      .select(['id', 'display_name'])
+      .where('status', '=', 'active')
+      .orderBy('created_at')
+      .orderBy('id')
+      .execute();
+    return rows.map((row) => ({ userId: row.id, displayName: row.display_name }));
+  }
+
   async nonBlankDisplayNames(userIds: readonly string[]): Promise<Map<string, string>> {
     const names = await this.displayNames(userIds);
     const result = new Map<string, string>();

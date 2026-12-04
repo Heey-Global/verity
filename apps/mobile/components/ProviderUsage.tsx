@@ -6,6 +6,7 @@
 import {
   pacePercent,
   quotaMeterLevel,
+  type ProviderLimitAccount,
   type ProviderLimitRow,
   type ProviderLimitState,
 } from '@verity/mobile';
@@ -24,7 +25,7 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { formatResetDisplay, formatTimeUntil } from '../lib/time';
 import { AgentProviderIcon } from './AgentProviderIcon';
-import { Sheet, UsageRing, type UsageRingLevel } from './ui';
+import { Sheet, StatusTag, UsageRing, type UsageRingLevel } from './ui';
 
 type QuotaWindow = 'five_hour' | 'weekly';
 
@@ -43,6 +44,8 @@ interface UsageWindow {
 
 interface ProviderUsage {
   providerLabel: string;
+  /** Set when the person has several accounts of this provider. */
+  account?: ProviderLimitAccount;
   windows: UsageWindow[];
 }
 
@@ -94,6 +97,7 @@ function providerUsage(
   return rows
     .map((row) => ({
       providerLabel: row.providerLabel,
+      ...(row.account ? { account: row.account } : {}),
       windows: [
         ...(row.fiveHour ? [usageWindow('five_hour', row.fiveHour, nowMs)] : []),
         ...(row.weekly ? [usageWindow('weekly', row.weekly, nowMs)] : []),
@@ -109,6 +113,12 @@ function paceStatus(window: UsageWindow): string | null {
   if (ahead > PACE_TOLERANCE) return `${ahead}% ahead of even pace`;
   if (ahead < -PACE_TOLERANCE) return `${-ahead}% of room to even pace`;
   return 'On even pace';
+}
+
+function usageKey(usage: ProviderUsage): string {
+  return usage.account === undefined
+    ? usage.providerLabel
+    : `${usage.providerLabel}:${usage.account.label}`;
 }
 
 /** The figure next to a ring: only once it matters, from 90 % or when spent. */
@@ -219,15 +229,29 @@ function UsageDetails({
   return (
     <View style={styles.details}>
       {usage.map((provider, index) => {
-        const settings = PROVIDER_SETTINGS[provider.providerLabel];
+        // One settings link per provider, under its default account.
+        const settings =
+          provider.account === undefined || provider.account.isDefault
+            ? PROVIDER_SETTINGS[provider.providerLabel]
+            : undefined;
         return (
           <View
-            key={provider.providerLabel}
+            key={usageKey(provider)}
             style={[styles.detailsBlock, index > 0 ? styles.detailsBlockSeparated : null]}
           >
             <View style={styles.detailsHead}>
               <ProviderMark label={provider.providerLabel} size={16} />
               <Text style={styles.detailsProvider}>{provider.providerLabel}</Text>
+              {provider.account !== undefined ? (
+                <>
+                  <Text style={styles.detailsAccount} numberOfLines={1}>
+                    {`${provider.account.label} · ${provider.account.managed ? 'Managed' : 'Personal'}`}
+                  </Text>
+                  {provider.account.isDefault ? (
+                    <StatusTag intent="action" label="Default" />
+                  ) : null}
+                </>
+              ) : null}
             </View>
             {provider.windows.map((window) => {
               const status = paceStatus(window);
@@ -300,7 +324,9 @@ export function ProviderUsageGroup({
     const timer = setInterval(() => setNow(Date.now()), CLOCK_TICK_MS);
     return () => clearInterval(timer);
   }, []);
-  const usage = providerUsage(rows, now);
+  // The rings show each provider's default account; the details list every account.
+  const accounts = providerUsage(rows, now);
+  const usage = accounts.filter((entry) => entry.account?.isDefault ?? true);
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const anchorRef = useRef<View>(null);
   const [open, setOpen] = useState(false);
@@ -378,7 +404,7 @@ export function ProviderUsageGroup({
       </View>
       {presentation === 'sheet' ? (
         <Sheet visible={open} title="Agent usage" onClose={close}>
-          <UsageDetails usage={usage} now={now} onNavigate={close} />
+          <UsageDetails usage={accounts} now={now} onNavigate={close} />
         </Sheet>
       ) : anchor !== null ? (
         <Modal visible={open} transparent animationType="fade" onRequestClose={close}>
@@ -399,13 +425,29 @@ export function ProviderUsageGroup({
                 <Text style={styles.popoverTitle} accessibilityRole="header">
                   Agent usage
                 </Text>
-                <UsageDetails usage={usage} now={now} onNavigate={close} />
+                <UsageDetails usage={accounts} now={now} onNavigate={close} />
               </ScrollView>
             </View>
           </View>
         </Modal>
       ) : null}
     </View>
+  );
+}
+
+/** The details sheet on its own, open, as the strip shows it after a tap. */
+export function ProviderUsageDetailsSheet({
+  rows,
+  onClose,
+}: {
+  rows: readonly ProviderLimitRow[];
+  onClose: () => void;
+}) {
+  const [now] = useState(() => Date.now());
+  return (
+    <Sheet visible title="Agent usage" onClose={onClose}>
+      <UsageDetails usage={providerUsage(rows, now)} now={now} onNavigate={onClose} />
+    </Sheet>
   );
 }
 
@@ -528,6 +570,11 @@ const styles = StyleSheet.create((theme) => ({
   detailsProvider: {
     ...theme.typography.row,
     color: theme.colors.text,
+  },
+  detailsAccount: {
+    ...theme.typography.subtitle,
+    color: theme.colors.textMuted,
+    flexShrink: 1,
   },
   detailsRow: {
     flexDirection: 'row',
