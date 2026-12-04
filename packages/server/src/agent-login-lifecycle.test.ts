@@ -56,6 +56,9 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
+// Process trees are read from /proc, so these regressions only run on Linux.
+const linux = process.platform === 'linux';
+
 function alive(pid: number): boolean {
   try {
     return readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1]?.[0] !== 'Z';
@@ -90,35 +93,38 @@ async function started(service: AgentLoginService, owner: string) {
   return { login, dir, pids };
 }
 
-it('times out a stubborn login tree, removes its home, and preserves another person’s login', async () => {
-  const expiring = createProcessAgentLoginService({
-    updateSettings: async () => {},
-    sessionTtlMs: 1200,
-  });
-  const other = createProcessAgentLoginService({ updateSettings: async () => {} });
-  services.push(expiring, other);
-  const first = await started(expiring, 'first');
-  const second = await started(other, 'second');
-  await vi.waitFor(
-    async () =>
-      expect(await expiring.get(first.login.sessionId, 'first')).toMatchObject({
-        status: 'failed',
-        message: expect.stringContaining('timed out'),
-      }),
-    { timeout: 4000 },
-  );
-  await vi.waitFor(
-    () => {
-      expect(first.pids.map(alive)).toEqual([false, false]);
-      expect(existsSync(first.dir)).toBe(false);
-    },
-    { timeout: 4000 },
-  );
-  expect(second.pids.map(alive)).toEqual([true, true]);
-  expect(await other.get(second.login.sessionId, 'second')).toMatchObject({ status: 'ready' });
-});
+it.skipIf(!linux)(
+  'times out a stubborn login tree, removes its home, and preserves another person’s login',
+  async () => {
+    const expiring = createProcessAgentLoginService({
+      updateSettings: async () => {},
+      sessionTtlMs: 1200,
+    });
+    const other = createProcessAgentLoginService({ updateSettings: async () => {} });
+    services.push(expiring, other);
+    const first = await started(expiring, 'first');
+    const second = await started(other, 'second');
+    await vi.waitFor(
+      async () =>
+        expect(await expiring.get(first.login.sessionId, 'first')).toMatchObject({
+          status: 'failed',
+          message: expect.stringContaining('timed out'),
+        }),
+      { timeout: 4000 },
+    );
+    await vi.waitFor(
+      () => {
+        expect(first.pids.map(alive)).toEqual([false, false]);
+        expect(existsSync(first.dir)).toBe(false);
+      },
+      { timeout: 4000 },
+    );
+    expect(second.pids.map(alive)).toEqual([true, true]);
+    expect(await other.get(second.login.sessionId, 'second')).toMatchObject({ status: 'ready' });
+  },
+);
 
-it('tears down a stubborn login tree and its home on service shutdown', async () => {
+it.skipIf(!linux)('tears down a stubborn login tree and its home on service shutdown', async () => {
   const service = createProcessAgentLoginService({ updateSettings: async () => {} });
   services.push(service);
   const attempt = await started(service, 'person');
@@ -137,7 +143,7 @@ const nativeExpect = process.env.VERITY_TEST_EXPECT_PATH ?? '/usr/bin/expect';
 const nativeAvailable =
   existsSync(nativeExpect) &&
   spawnSync(nativeExpect, ['-c', 'spawn /bin/true; expect eof'], { stdio: 'ignore' }).status === 0;
-it.skipIf(!nativeAvailable)('ends a real Expect/PTY login after timeout', async () => {
+it.skipIf(!linux || !nativeAvailable)('ends a real Expect/PTY login after timeout', async () => {
   const path = join(root, 'bin', 'expect');
   writeFileSync(path, `#!/bin/sh\nexec '${nativeExpect}' "$@"\n`);
   const service = createProcessAgentLoginService({
@@ -155,7 +161,7 @@ it.skipIf(!nativeAvailable)('ends a real Expect/PTY login after timeout', async 
   );
 });
 
-it('cleans up immediately when the submitted Claude code times out', async () => {
+it.skipIf(!linux)('cleans up immediately when the submitted Claude code times out', async () => {
   const service = createProcessAgentLoginService({
     updateSettings: async () => {},
     codeSubmitTimeoutMs: 50,
