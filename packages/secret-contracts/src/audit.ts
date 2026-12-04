@@ -202,7 +202,7 @@ export type SecretAuditGatewayCall = z.infer<typeof secretAuditGatewayCallSchema
 
 const secretAuditUsageSchema = z
   .object({
-    references: z.array(brokeredSecretReferenceSchema).min(1),
+    references: z.array(brokeredSecretReferenceSchema).min(1).max(16),
     delivery: z.enum(['http', 'cli', 'dev-server']),
     targetHost: z
       .string()
