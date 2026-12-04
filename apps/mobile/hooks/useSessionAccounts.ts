@@ -113,16 +113,15 @@ export function useSessionAccounts({
 
   // Picking the default clears the session's choice rather than pinning that
   // account by id: the session then follows a default changed later, too.
+  // A default pinned by id is left as the default, so its limit is filed where
+  // the way back (null) looks for it.
+  const from = pinned === defaultId ? null : (pinned ?? null);
   const switchTo = useCallback(
     (next: string, account?: string) =>
       account === undefined
         ? switchModel(next)
-        : account === defaultId
-          ? switchModel(next, null, pinned ?? null)
-          : // Leaving a default pinned by id files its limit as the default's, where
-            // the way back (null) looks for it.
-            switchModel(next, account, pinned === defaultId ? null : (pinned ?? null)),
-    [switchModel, defaultId, pinned],
+        : switchModel(next, account === defaultId ? null : account, from),
+    [switchModel, defaultId, from],
   );
 
   // A session pinned to the default by id (as older versions did on every pick)

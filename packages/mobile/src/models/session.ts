@@ -1221,7 +1221,7 @@ export class SessionModel {
    * is in flight. */
   async switchModel(model: string, account?: string | null, from?: string | null) {
     const previous = from === undefined ? this._shared.account : (from ?? undefined);
-    const sameAccount = account === undefined || (account ?? undefined) === previous;
+    const sameAccount = account === undefined || (account ?? undefined) === this._shared.account;
     if (this._switchingModel || (model === this._model && sameAccount)) return;
     this._switchingModel = true;
     this._switchModelError = undefined;

@@ -317,17 +317,20 @@ it('returns to the default account with an explicit null', async () => {
 it('counts the default account’s limit again after a round trip through null', async () => {
   const resetsAt = Math.floor(Date.now() / 1000) + 3600;
   const blocked = { status: 'rejected', resetsAt, window: 'five_hour', providerLabel: 'Claude' };
+  let chosen: string | undefined;
   const model = new SessionModel({
     client: {
-      getSession: vi.fn().mockResolvedValue({
+      getSession: vi.fn().mockImplementation(async () => ({
         resumable: true,
         status: 'idle',
         model: 'claude-opus-5-5',
         rateLimits: [blocked],
+        ...(chosen === undefined ? {} : { account: chosen }),
+      })),
+      setSessionModel: vi.fn().mockImplementation(async (_id, _model, account) => {
+        chosen = account ?? undefined;
+        return { sessionId: 's1', model: 'claude-opus-5-5', deferred: false };
       }),
-      setSessionModel: vi
-        .fn()
-        .mockResolvedValue({ sessionId: 's1', model: 'claude-opus-5-5', deferred: false }),
       getActivity: vi.fn().mockResolvedValue({ busy: false, queued: [] }),
       getBoundedHistory: vi.fn().mockReturnValue(new Promise(() => undefined)),
     } as unknown as VerityClient,
@@ -342,6 +345,48 @@ it('counts the default account’s limit again after a round trip through null',
     await vi.waitFor(() => expect(model.state.session.rateLimit).toBeUndefined());
     await model.switchModel('claude-opus-5-5', null, 'pro');
     await vi.waitFor(() => expect(model.state.session.rateLimit?.status).toBe('rejected'));
+  } finally {
+    model.stop();
+  }
+});
+
+// A session pinned to the default by id that picks the default stays on the same
+// account: the pin must be cleared, but the account's real limit must not be
+// filed away as one it left, or the banner would vanish before a refused turn.
+it('clears a pin on the default without hiding its limit', async () => {
+  const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+  const blocked = { status: 'rejected', resetsAt, window: 'five_hour', providerLabel: 'Claude' };
+  let chosen: string | undefined = 'max';
+  const setSessionModel = vi.fn().mockImplementation(async (_id, _model, account) => {
+    chosen = account ?? undefined;
+    return { sessionId: 's1', model: 'claude-opus-5-5', deferred: false };
+  });
+  const getSession = vi.fn().mockImplementation(async () => ({
+    resumable: true,
+    status: 'idle',
+    model: 'claude-opus-5-5',
+    rateLimits: [blocked],
+    ...(chosen === undefined ? {} : { account: chosen }),
+  }));
+  const model = new SessionModel({
+    client: {
+      getSession,
+      setSessionModel,
+      getActivity: vi.fn().mockResolvedValue({ busy: false, queued: [] }),
+      getBoundedHistory: vi.fn().mockReturnValue(new Promise(() => undefined)),
+    } as unknown as VerityClient,
+    sessionId: 's1',
+    transport: new FakeTransport(),
+    activityPollMs: 0,
+  });
+  try {
+    model.start();
+    await vi.waitFor(() => expect(model.state.account).toBe('max'));
+    await model.switchModel('claude-opus-5-5', null, null);
+    expect(setSessionModel).toHaveBeenCalledWith('s1', 'claude-opus-5-5', null);
+    await vi.waitFor(() => expect(getSession).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(model.state.session.rateLimit?.status).toBe('rejected'));
+    expect(model.state.account).toBeUndefined();
   } finally {
     model.stop();
   }

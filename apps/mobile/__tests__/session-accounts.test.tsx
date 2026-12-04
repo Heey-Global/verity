@@ -148,7 +148,8 @@ describe('the session’s AI accounts', () => {
     await waitFor(() => expect(result.current.picker).toBeDefined());
     expect(result.current.changes('max20')).toBe(true);
     result.current.switchTo('claude-opus-5-5', 'max20');
-    expect(switchModel).toHaveBeenLastCalledWith('claude-opus-5-5', null, 'max20');
+    // Sent to clear the pin; the limit stays filed as the default's.
+    expect(switchModel).toHaveBeenLastCalledWith('claude-opus-5-5', null, null);
     // Leaving it for another account files its limit as the default's, where the
     // way back (null) looks for it.
     result.current.switchTo('claude-opus-5-5', 'pro');
