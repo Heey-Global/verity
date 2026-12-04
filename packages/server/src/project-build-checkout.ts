@@ -319,13 +319,16 @@ function writePack(repo: string, file: string, revisions: string): Promise<void>
       closeSync(output);
     }
     // pack-objects may exit before reading its input; report that through its exit code.
-    child.stdin.on('error', () => undefined);
+    child.stdin?.on('error', () => undefined);
     let stderr = '';
-    child.stderr.on('data', (chunk: Buffer) => (stderr = (stderr + chunk.toString()).slice(-4096)));
+    child.stderr?.on(
+      'data',
+      (chunk: Buffer) => (stderr = (stderr + chunk.toString()).slice(-4096)),
+    );
     child.on('error', reject);
     child.on('close', (code) =>
       code === 0 ? resolve() : reject(new Error(stderr.trim() || 'git pack-objects failed')),
     );
-    child.stdin.end(revisions);
+    child.stdin?.end(revisions);
   });
 }
