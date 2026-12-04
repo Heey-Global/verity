@@ -190,7 +190,10 @@ export function installManagedProviderAccounts(
     const holders = accounts.flatMap((account) =>
       account.assigneeId === null ? [] : [account.assigneeId],
     );
-    const names = await store.userProfiles.displayNames(holders);
+    const [names, people] = await Promise.all([
+      store.userProfiles.displayNames(holders),
+      store.userProfiles.listActive(),
+    ]);
     return {
       accounts: accounts.map((account) => ({
         id: account.id,
@@ -202,6 +205,8 @@ export function installManagedProviderAccounts(
             : { id: account.assigneeId, name: names.get(account.assigneeId) ?? null },
         updatedAt: account.updatedAt.toISOString(),
       })),
+      // Whom an account can go to: every active person, the administrator too.
+      people: people.map((person) => ({ id: person.userId, name: person.displayName })),
     };
   });
 

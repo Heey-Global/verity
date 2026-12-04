@@ -144,3 +144,45 @@ it('settles on what the server did before once it refused the detail', async () 
     vi.useRealTimers();
   }
 });
+
+// Picking another account for the model already running must still reach the
+// server: were `switchModel` to treat the same model as a no-op, the picker
+// would close and the person's turns would stay on the account at its limit.
+it('switches only the account when the model stays, and shows the chosen one', async () => {
+  const setSessionModel = vi
+    .fn()
+    .mockResolvedValue({ sessionId: 's1', model: 'claude-opus-5-5', deferred: false });
+  const getSession = vi
+    .fn()
+    .mockResolvedValueOnce({ resumable: true, status: 'idle', model: 'claude-opus-5-5' })
+    .mockResolvedValue({
+      resumable: true,
+      status: 'idle',
+      model: 'claude-opus-5-5',
+      account: 'pro',
+    });
+  const model = new SessionModel({
+    client: {
+      getSession,
+      setSessionModel,
+      getActivity: vi.fn().mockResolvedValue({ busy: false, queued: [] }),
+      getBoundedHistory: vi.fn().mockReturnValue(new Promise(() => undefined)),
+    } as unknown as VerityClient,
+    sessionId: 's1',
+    transport: new FakeTransport(),
+    activityPollMs: 0,
+  });
+  try {
+    model.start();
+    await flush();
+    expect(model.state.account).toBeUndefined();
+    await model.switchModel('claude-opus-5-5');
+    expect(setSessionModel).not.toHaveBeenCalled();
+    await model.switchModel('claude-opus-5-5', 'pro');
+    expect(setSessionModel).toHaveBeenCalledWith('s1', 'claude-opus-5-5', 'pro');
+    // At once, not only after the detail is read again: the picker marks it from here.
+    expect(model.state.account).toBe('pro');
+  } finally {
+    model.stop();
+  }
+});

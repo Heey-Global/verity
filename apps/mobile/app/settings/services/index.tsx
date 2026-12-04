@@ -137,6 +137,7 @@ function ConnectionsView({ client }: { client: VerityClient }) {
   const [mcpCount, setMcpCount] = useState(0);
   const [dopplerCount, setDopplerCount] = useState(0);
   const [shareCount, setShareCount] = useState(0);
+  const [managedCount, setManagedCount] = useState(0);
   const [forge, setForge] = useState<ForgeConnectionList | null>(null);
   const [usage, setUsage] = useState<Awaited<
     ReturnType<VerityClient['getConnectionUsage']>
@@ -158,6 +159,7 @@ function ConnectionsView({ client }: { client: VerityClient }) {
         Promise.resolve().then(() => client.getAttendeeSettings()),
         Promise.resolve().then(() => client.doppler.listConnections()),
         Promise.resolve().then(() => client.networkShares.listConnections()),
+        Promise.resolve().then(() => client.providerAccounts.listManaged()),
       ]).then(
         ([
           integrations,
@@ -168,8 +170,10 @@ function ConnectionsView({ client }: { client: VerityClient }) {
           attendee,
           doppler,
           shares,
+          managed,
         ]) => {
           if (!active) return;
+          if (managed.status === 'fulfilled') setManagedCount(managed.value.accounts.length);
           if (shares.status === 'fulfilled') setShareCount(shares.value.length);
           if (doppler.status === 'fulfilled') setDopplerCount(doppler.value.length);
           if (forgeConnections.status === 'fulfilled') setForge(forgeConnections.value);
@@ -199,6 +203,17 @@ function ConnectionsView({ client }: { client: VerityClient }) {
     }, [client, retry]),
   );
   const rows: Connection[] = [
+    {
+      title: 'Managed AI accounts',
+      group: 'AI',
+      icon: 'users',
+      subtitle: 'Accounts you sign in and hand to team members',
+      route: '/settings/services/managed-ai-accounts' as Href,
+      connected: managedCount > 0,
+      ...(managedCount > 0
+        ? { status: managedCount === 1 ? '1 account' : `${managedCount} accounts` }
+        : {}),
+    },
     {
       title: 'Google',
       usageKey: 'google',
@@ -299,7 +314,7 @@ function ConnectionsView({ client }: { client: VerityClient }) {
         setRetry((value) => value + 1);
       }}
     >
-      {['Code', 'Files & documents', 'Communication', 'Secrets', 'Advanced'].map((group) => (
+      {['Code', 'AI', 'Files & documents', 'Communication', 'Secrets', 'Advanced'].map((group) => (
         <SettingsGroup key={group} title={group}>
           {group === 'Code' ? (
             <CodeHostRows

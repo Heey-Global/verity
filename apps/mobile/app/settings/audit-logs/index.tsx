@@ -37,6 +37,7 @@ const FILTERS: readonly { value: Filter; label: string }[] = [
   { value: 'builds', label: 'Builds' },
   { value: 'images', label: 'Images' },
   { value: 'resources', label: 'Projects' },
+  { value: 'accounts', label: 'AI accounts' },
   { value: 'system', label: 'System' },
 ];
 function dayLabel(at: string | null) {

@@ -12,6 +12,11 @@ const EVENT_TITLES: Record<string, string> = {
   'image.removed': 'Image removed',
   'project.deleted': 'Project deleted',
   'audit.write_gap': 'Audit events could not be recorded',
+  'account.managed.signed_in': 'Managed AI account signed in',
+  'account.managed.assigned': 'Managed AI account assigned',
+  'account.managed.unassigned': 'Managed AI account unassigned',
+  'account.managed.removed': 'Managed AI account removed',
+  'account.managed.offered': 'Managed AI account offered with an invitation',
 };
 export function EventRow({
   message,

@@ -1,0 +1,154 @@
+// Which of the person's AI accounts their turns in a session run on (ADR 0023
+// §3a): the accounts the model picker groups by, and — when the account in use
+// reached its limit — another of the same provider that still has room.
+import {
+  engineLabel,
+  type ProviderConnections,
+  type RateLimitNotice,
+  type VerityClient,
+} from '@verity/mobile';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert } from 'react-native';
+
+import type { EngineAccounts } from '../components/session/SessionSwitchers';
+
+type Connection = ProviderConnections['connections'][number];
+type ProviderLimitSummary = Awaited<ReturnType<VerityClient['listProviderLimits']>>[number];
+
+const PROVIDER_BY_ENGINE: Record<string, Connection['provider']> = {
+  Claude: 'claude',
+  Codex: 'codex',
+  OpenCode: 'opencode',
+};
+
+/** An account's name with whose it is, as the picker and the banner show it. */
+function accountName(connection: Connection, engine: string): string {
+  const name = connection.label ?? (connection.id === undefined ? 'Server sign-in' : engine);
+  return `${name} · ${connection.managed ? 'Managed' : 'Personal'}`;
+}
+
+/** Whether a quota reading of this account says it cannot take a turn now. */
+function atLimit(limits: readonly ProviderLimitSummary[], id: string, nowSeconds: number) {
+  return limits.some(
+    (limit) =>
+      limit.account?.id === id &&
+      limit.status !== 'allowed' &&
+      limit.status !== 'allowed_warning' &&
+      limit.resetsAt > nowSeconds &&
+      (limit.scope === undefined || limit.scope === 'all_models'),
+  );
+}
+
+export interface SessionAccountChoice {
+  /** The picker's account groups; absent with fewer than two accounts. */
+  picker: EngineAccounts | undefined;
+  /** Whether picking `account` would change the account the turns run on. */
+  changes: (account: string | undefined) => boolean;
+  /** The limit banner's offer of another account with room. */
+  limitAction: { label: string; onPress: () => void } | undefined;
+}
+
+/**
+ * The person's accounts for the session's model. `chosen` is the account they
+ * picked in this session (absent: their default); `switchTo` applies a pick.
+ * Accounts and limits are read again whenever the picker opens or a limit shows.
+ */
+export function useSessionAccounts({
+  client,
+  model,
+  chosen,
+  refresh,
+  notice,
+  running = false,
+  switchTo,
+}: {
+  client: VerityClient;
+  model: string | undefined;
+  chosen: string | undefined;
+  /** Changes when the accounts should be read again, such as the picker opening. */
+  refresh: unknown;
+  notice: RateLimitNotice | null;
+  /** A turn is running that a switch would interrupt; the offer asks first, as the picker does. */
+  running?: boolean;
+  switchTo: (model: string, account: string) => void;
+}): SessionAccountChoice {
+  const [connections, setConnections] = useState<Connection[]>([]);
+  const [limits, setLimits] = useState<ProviderLimitSummary[]>([]);
+  const blocked = notice?.level === 'blocked';
+  useEffect(() => {
+    let current = true;
+    void Promise.allSettled([
+      Promise.resolve().then(() => client.listProviderConnections()),
+      Promise.resolve().then(() => client.listProviderLimits()),
+    ]).then(([listed, read]) => {
+      if (!current) return;
+      if (listed.status === 'fulfilled') setConnections(listed.value.connections);
+      if (read.status === 'fulfilled') setLimits(read.value);
+    });
+    return () => {
+      current = false;
+    };
+  }, [client, refresh, blocked]);
+
+  const engine = engineLabel(model);
+  const own = useMemo(
+    () =>
+      connections.filter(
+        (connection) =>
+          connection.id !== undefined && connection.provider === PROVIDER_BY_ENGINE[engine],
+      ),
+    [connections, engine],
+  );
+  const current = chosen ?? own.find((connection) => connection.isDefault)?.id;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+
+  const changes = useCallback(
+    (account: string | undefined) => account !== undefined && account !== current,
+    [current],
+  );
+  if (own.length < 2 || model === undefined)
+    return { picker: undefined, changes, limitAction: undefined };
+
+  const picker: EngineAccounts = {
+    engine,
+    items: own.map((connection) => ({
+      id: connection.id!,
+      label: accountName(connection, engine),
+      selected: connection.id === current,
+      limitReached: atLimit(limits, connection.id!, nowSeconds),
+    })),
+  };
+  // Only for the provider whose limit the banner names, and only an account
+  // no reading shows at its limit.
+  const spare =
+    blocked && notice.providerLabel === engine
+      ? own.find(
+          (connection) => connection.id !== current && !atLimit(limits, connection.id!, nowSeconds),
+        )
+      : undefined;
+  return {
+    picker,
+    changes,
+    limitAction:
+      spare === undefined
+        ? undefined
+        : {
+            label: `Use ${spare.label ?? engine}`,
+            onPress: () => {
+              if (!running) return switchTo(model, spare.id!);
+              Alert.alert(
+                'Interrupt the running turn?',
+                'Switching the account stops the agent that is working right now. Its progress so far stays in the transcript.',
+                [
+                  { text: 'Keep working', style: 'cancel' },
+                  {
+                    text: 'Switch anyway',
+                    style: 'destructive',
+                    onPress: () => switchTo(model, spare.id!),
+                  },
+                ],
+              );
+            },
+          },
+  };
+}

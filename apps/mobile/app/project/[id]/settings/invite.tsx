@@ -1,8 +1,10 @@
 // Inviting a person to one project: who is invited and the inviter's own name
 // (asked once), their rights (reading always, sending messages and working with
 // code as chosen) and, with Edit, what their agents may do in each of the
-// project's network folders. Invitations never grant managing.
+// project's network folders. An administrator may give a free managed AI
+// account with it. Invitations never grant managing.
 import type {
+  ManagedProviderAccount,
   NetworkShareAccessMode,
   ProjectNetworkShareFolder,
   TeamRights,
@@ -12,10 +14,17 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 
 import { NetworkShareAccessRow } from '../../../../components/settings/NetworkShareAccess';
-import { SettingsMessage, SettingsScaffold } from '../../../../components/settings/SettingsChrome';
+import {
+  SettingsChoiceRow,
+  SettingsGroup,
+  SettingsListPanel,
+  SettingsMessage,
+  SettingsScaffold,
+} from '../../../../components/settings/SettingsChrome';
 import { TeamRightsGroup } from '../../../../components/settings/TeamRightsGroup';
 import { Button, Group, Row, SectionHeader, Text, TextField } from '../../../../components/ui';
 import { createVerityClient } from '../../../../lib/client';
+import { managedAccountTitle } from '../../../../lib/managedAccounts';
 import { projectIdParam, useProjectDetail } from '../../../../lib/useProjectDetail';
 
 export default function InviteScreen() {
@@ -76,6 +85,24 @@ export function InviteView({
       current = false;
     };
   }, [client, projectId]);
+  /** Free managed accounts; only an administrator gets any, and only they can give one. */
+  const [freeAccounts, setFreeAccounts] = useState<ManagedProviderAccount[]>([]);
+  const [managedAccount, setManagedAccount] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    Promise.resolve()
+      .then(() => client.providerAccounts.listManaged())
+      .then(({ accounts }) => {
+        if (current) setFreeAccounts(accounts.filter((account) => account.assignee === null));
+      })
+      // A manager who is not an administrator brings no account to give.
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [client]);
+  // An account runs turns, which need Edit; without it none is given.
+  const givenAccount = canExecute ? managedAccount : null;
   const networkShareAccess = canExecute
     ? folders
         .map((folder) => ({ folderId: folder.id, accessMode: folderAccess[folder.id] ?? 'none' }))
@@ -95,6 +122,7 @@ export function InviteView({
         // Only when given: a server that predates folder levels refuses the field.
         ...(networkShareAccess.length > 0 ? { networkShareAccess } : {}),
         ...(inviterName.trim() === '' ? {} : { inviterName: inviterName.trim() }),
+        ...(givenAccount === null ? {} : { managedConnectionId: givenAccount }),
       })
       .then(({ invitation }) =>
         router.replace({
@@ -164,14 +192,42 @@ export function InviteView({
           )}
         </>
       ) : null}
-      <SectionHeader title={`${invitee} bring${invitee === 'They' ? '' : 's'}`} />
-      <Group>
-        <Row
-          leading={{ icon: 'cpu' }}
-          title="Their own AI connection"
-          subtitle={canExecute ? 'Required to send messages' : 'Not needed to only read'}
-        />
-      </Group>
+      {canExecute && freeAccounts.length > 0 ? (
+        <SettingsGroup
+          title="AI account"
+          description={`${invitee === 'They' ? 'They' : invitee} can add personal AI accounts at any time.`}
+        >
+          <SettingsListPanel>
+            {freeAccounts.map((account) => (
+              <SettingsChoiceRow
+                key={account.id}
+                title={managedAccountTitle(account)}
+                subtitle="Managed"
+                selected={managedAccount === account.id}
+                disabled={saving}
+                onPress={() => setManagedAccount(account.id)}
+              />
+            ))}
+            <SettingsChoiceRow
+              title="Their own AI connection"
+              selected={managedAccount === null}
+              disabled={saving}
+              onPress={() => setManagedAccount(null)}
+            />
+          </SettingsListPanel>
+        </SettingsGroup>
+      ) : (
+        <>
+          <SectionHeader title={`${invitee} bring${invitee === 'They' ? '' : 's'}`} />
+          <Group>
+            <Row
+              leading={{ icon: 'cpu' }}
+              title="Their own AI connection"
+              subtitle={canExecute ? 'Required to send messages' : 'Not needed to only read'}
+            />
+          </Group>
+        </>
+      )}
     </SettingsScaffold>
   );
 }

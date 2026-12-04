@@ -1579,7 +1579,7 @@ describe('SessionModel — switchModel (engine switch)', () => {
 
     await model.switchModel('codex/default');
 
-    expect(setSessionModel).toHaveBeenCalledWith('s1', 'codex/default');
+    expect(setSessionModel).toHaveBeenCalledWith('s1', 'codex/default', undefined);
     expect(model.state.model).toBe('codex/default');
     expect(model.state.switchingModel).toBe(false);
     expect(model.state.modelSwitchPending).toBe(false);

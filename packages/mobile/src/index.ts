@@ -175,6 +175,7 @@ export {
   type QuotaMeterLevel,
   type RateLimit,
   type RateLimitLevel,
+  type RateLimitAccountRef,
   type RateLimitNotice,
   type RateLimitWindow,
 } from './ui/rateLimit.js';
@@ -371,6 +372,7 @@ export {
   overviewProviderLimitRows,
   SessionListModel,
   type CancelPoll,
+  type ProviderLimitAccount,
   type ProviderLimitRow,
   type ProviderLimitState,
   type SessionListModelOptions,
@@ -657,6 +659,14 @@ export {
   type NetworkShareText,
 } from './network-share-files-api.js';
 export { signingKeyGenerateSchema, type SigningKeyGenerateResult } from './api.js';
+export {
+  managedProviderAccountSchema,
+  rateLimitAccountSchema,
+  type AccountSignIn,
+  type ManagedProviderAccount,
+  type ManagedProviderAccounts,
+  type RateLimitAccount,
+} from './provider-accounts-api.js';
 export {
   driveFileSchema,
   driveFileListSchema,

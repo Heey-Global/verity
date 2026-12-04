@@ -170,6 +170,7 @@ import {
 } from './sessionSwitchTiming.js';
 import { taskSchema, type Task, type TaskCapture, type TaskPatch } from './tasks.js';
 import { networkSharesClient } from './network-shares-api.js';
+import { providerAccountsClient, rateLimitAccountSchema } from './provider-accounts-api.js';
 import { liveResourceInterval, type LiveResource, selectedOpenCodeModels } from '@verity/events';
 import {
   agentEventSchema,
@@ -246,6 +247,7 @@ const rateLimitStateSchema = z.object({
   scope: z.string().min(1).optional(),
   providerLabel: z.string().min(1).optional(),
   observedAt: z.number().int().nonnegative().optional(),
+  account: rateLimitAccountSchema.optional(), // whose quota, when a person has several
 });
 export type ProviderLimitSummary = z.infer<typeof rateLimitStateSchema>;
 
@@ -519,6 +521,7 @@ export const sessionDetailSchema = sessionSummarySchema.safeExtend({
    *  messages can say who sent them. Absent when one person works alone. */
   people: z.record(z.string(), z.string()).optional(),
   viewerUserId: z.string().optional(), // the signed-in person, beside `people`
+  account: z.string().optional(), // the AI account they chose here; absent: their default
   sendRefusal: z.string().optional(), // why the server would refuse their message, if it would
   viewer: projectViewerSchema.optional(), // their rights in the session's project, as project detail
 });
@@ -2396,6 +2399,7 @@ export class VerityClient {
   readonly projectMcp = projectMcpClient(this.send);
   readonly doppler = dopplerClient((path, init) => this.request(path, init));
   readonly networkShares = networkSharesClient(this.send, this.uploadSend, () => this.baseUrl);
+  readonly providerAccounts = providerAccountsClient(this.send);
   readonly getHostResources = hostResourcesClient((path, init) => this.request(path, init));
   readonly monitoring = serverMonitoringClient((path, init) => this.request(path, init));
   readonly listDopplerConnections = this.doppler.listConnections;
@@ -5939,33 +5943,27 @@ export class VerityClient {
     return sessionRenamedSchema.parse(await res.json());
   }
 
-  /** Switch the engine/model a session uses (the operator's pick is persisted, not a
-   * one-turn override). The model string routes to a backend per ADR 0001 (`codex/…`
-   * → Codex, `claude-*` → Claude).
+  /** Switch the engine/model a session uses, persisted rather than for one turn; the
+   * model routes to a backend per ADR 0001. `account` picks which of the person's AI
+   * accounts runs their turns with it (ADR 0023 §3a); without it their default does.
    *
-   * A switch INTERRUPTS a turn that is running: the old agent process has to be gone
-   * before the new one may touch the worktree, so the server cancels it, waits for the
-   * termination to be confirmed, and only then persists the new model. That holds for
-   * every switch, including Claude→Claude. A resolved call therefore means the switch
-   * is fully applied and `deferred` is always false; the field is kept for wire
-   * compatibility with servers that deferred the backend close to the next turn
-   * boundary, and the pending-notice path it drives stays for those.
+   * A switch INTERRUPTS a running turn: the server cancels it, waits until its
+   * termination is confirmed and only then persists the new model, so a resolved call
+   * is fully applied and `deferred` is always false (kept for older servers). Sending
+   * the current model skips the handover, so re-sending it is safe.
    *
-   * Sending the model the session already runs is a no-op: it skips the handover
-   * entirely rather than interrupting the turn, so a settings save that re-sends the
-   * current model is safe.
-   *
-   * 400 if the session belongs to a project and the model isn't Claude/Codex; 404
-   * (unknown session), 409 (the session is held by another operation — ordinary
-   * contention) and 503 (the old backend's termination could not be confirmed) throw a
-   * {@link VerityApiError}. On both 409 and 503 the session is left on its old backend
-   * and the call is safe to retry — they carry `Retry-After` — and a rename sent in the
-   * same request is applied regardless. */
-  async setSessionModel(id: string, model: string): Promise<SessionModelSwitched> {
+   * 400 (a model a project session may not use, or an account not the person's), 404,
+   * 409 (contention) and 503 (termination unconfirmed) throw a {@link VerityApiError};
+   * on 409 and 503 nothing changed apart from a rename sent along, and a retry is safe. */
+  async setSessionModel(
+    id: string,
+    model: string,
+    account?: string,
+  ): Promise<SessionModelSwitched> {
     const res = await this.request(`/sessions/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model }),
+      body: JSON.stringify(account === undefined ? { model } : { model, account }),
     });
     return sessionModelSwitchedSchema.parse(await res.json());
   }

@@ -24,6 +24,16 @@ export interface RateLimit {
   providerLabel?: string | undefined;
   /** Epoch milliseconds when this quota state was observed by Verity. */
   observedAt?: number | undefined;
+  /** Which of the person's accounts of the provider; absent when they have one. */
+  account?: RateLimitAccountRef | undefined;
+}
+
+/** An account a quota reading belongs to; `id` is absent for an instance sign-in. */
+export interface RateLimitAccountRef {
+  id?: string | undefined;
+  label: string | null;
+  managed: boolean;
+  isDefault: boolean;
 }
 
 /**

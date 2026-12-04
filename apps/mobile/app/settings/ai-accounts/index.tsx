@@ -1,9 +1,11 @@
-// AI Account: the signed-in person's own Claude, Codex and OpenCode
-// accounts. Their turns run only on these (ADR 0023 §3); no credential ever
-// reaches this screen, only which providers are connected.
+// AI Account: the signed-in person's Claude, Codex and OpenCode accounts —
+// several per provider, their own and those an administrator handed them. Their
+// turns run only on these (ADR 0023 §3, §3a); no credential ever reaches this
+// screen, only which accounts are connected and which one is the default.
 import type { ProviderConnectionKind, ProviderConnections, VerityClient } from '@verity/mobile';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
+import { View } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 
 import { AgentProviderIcon } from '../../../components/AgentProviderIcon';
@@ -36,6 +38,16 @@ function ProviderMark({ provider }: { provider: ProviderConnectionKind }) {
   return <AgentProviderIcon provider={provider} color={theme.colors.action} size={18} />;
 }
 
+type Connection = ProviderConnections['connections'][number];
+
+/** What a row says about an account: its plan, then whose it is. */
+function accountSubtitle(connection: Connection): string | undefined {
+  if (connection.id === undefined)
+    return connection.provider === 'opencode' ? (connection.baseUrl ?? undefined) : undefined;
+  if (connection.managed) return 'Managed';
+  return connection.provider === 'opencode' ? (connection.baseUrl ?? undefined) : 'Personal';
+}
+
 export function AiAccountsView({ client }: { client: VerityClient }) {
   const [accounts, setAccounts] = useState<ProviderConnections | null>(null);
   const [error, setError] = useState<string | undefined>();
@@ -53,11 +65,7 @@ export function AiAccountsView({ client }: { client: VerityClient }) {
   }, [client]);
   useFocusEffect(load);
 
-  const connected = PROVIDERS.filter(({ provider }) =>
-    accounts?.connections.some((connection) => connection.provider === provider),
-  );
-  const notConnected = PROVIDERS.filter((entry) => !connected.includes(entry));
-
+  // An older server names no accounts: a member there has one per provider to disconnect.
   const disconnect = (provider: ProviderConnectionKind, title: string) =>
     confirm({
       title: `Disconnect ${title}?`,
@@ -76,64 +84,77 @@ export function AiAccountsView({ client }: { client: VerityClient }) {
         }
       },
     });
-
-  const open = (provider: ProviderConnectionKind) =>
+  const open = (connection: Connection, title: string) =>
+    connection.id !== undefined
+      ? router.push({ pathname: '/settings/ai-accounts/account', params: { id: connection.id } })
+      : accounts?.usesInstanceLogins
+        ? // The administrator's instance sign-in keeps its own controls.
+          router.push(`/settings/ai-accounts/${connection.provider}`)
+        : disconnect(connection.provider, title);
+  const connect = (provider: ProviderConnectionKind, another: boolean) =>
     provider === 'opencode'
       ? router.push('/settings/ai-accounts/opencode')
-      : router.push({ pathname: '/settings/ai-accounts/connect', params: { provider } });
+      : router.push({
+          pathname: '/settings/ai-accounts/connect',
+          params: another ? { provider, account: 'add' } : { provider },
+        });
 
   return (
     <SettingsScaffold title="AI Account" detail state={{ error, saving: busy }} onRetry={load}>
-      {connected.length > 0 ? (
-        <>
-          <SectionHeader title="Connected" />
-          <Group>
-            {connected.map(({ provider, title }) => (
-              <Row
-                key={provider}
-                leading={{ element: <ProviderMark provider={provider} /> }}
-                title={title}
-                subtitle={
-                  provider === 'opencode'
-                    ? (accounts?.connections.find((c) => c.provider === 'opencode')?.baseUrl ??
-                      undefined)
-                    : undefined
-                }
-                trailing={<StatusTag intent="ready" label="Connected" />}
-                navigates
-                onPress={() =>
-                  accounts?.usesInstanceLogins
-                    ? router.push(`/settings/ai-accounts/${provider}`)
-                    : disconnect(provider, title)
-                }
-              />
-            ))}
-          </Group>
-        </>
-      ) : null}
-      {accounts !== null && notConnected.length > 0 ? (
-        <>
-          <SectionHeader title="Not connected" />
-          <Group>
-            {notConnected.map(({ provider, title, connect }) => (
-              <Row
-                key={provider}
-                leading={{ element: <ProviderMark provider={provider} /> }}
-                title={title}
-                subtitle={connect}
-                trailing={
-                  <Button
-                    label={provider === 'opencode' ? 'Set up' : 'Connect'}
-                    size="small"
-                    variant="secondary"
-                    onPress={() => open(provider)}
-                  />
-                }
-              />
-            ))}
-          </Group>
-        </>
-      ) : null}
+      {accounts === null
+        ? null
+        : PROVIDERS.map(({ provider, title, connect: connectText }) => {
+            const own = accounts.connections.filter((c) => c.provider === provider);
+            // OpenCode is one provider address per person; the others take several
+            // accounts — on a server that names them. An older one has one each.
+            const canAdd =
+              own.length === 0 ||
+              (provider !== 'opencode' &&
+                (own.some((c) => c.id !== undefined) || accounts.usesInstanceLogins));
+            return (
+              <View key={provider}>
+                <SectionHeader title={title} />
+                <Group>
+                  {own.map((connection) => (
+                    <Row
+                      key={connection.id ?? `instance-${provider}`}
+                      leading={{ element: <ProviderMark provider={provider} /> }}
+                      title={connection.label ?? title}
+                      subtitle={accountSubtitle(connection)}
+                      trailing={
+                        own.length > 1 && connection.isDefault ? (
+                          <StatusTag intent="action" label="Default" />
+                        ) : (
+                          <StatusTag intent="ready" label="Connected" />
+                        )
+                      }
+                      navigates
+                      onPress={() => open(connection, title)}
+                    />
+                  ))}
+                  {canAdd ? (
+                    <Row
+                      leading={
+                        own.length === 0
+                          ? { element: <ProviderMark provider={provider} /> }
+                          : { icon: 'plus', quiet: true }
+                      }
+                      title={own.length === 0 ? title : `Another ${title} account`}
+                      subtitle={connectText}
+                      trailing={
+                        <Button
+                          label="Connect"
+                          size="small"
+                          variant="secondary"
+                          onPress={() => connect(provider, own.length > 0)}
+                        />
+                      }
+                    />
+                  ) : null}
+                </Group>
+              </View>
+            );
+          })}
       {confirmSheet}
     </SettingsScaffold>
   );

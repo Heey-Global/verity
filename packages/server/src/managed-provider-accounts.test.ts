@@ -83,6 +83,7 @@ const as = (
 
 type Listed = {
   accounts: Array<{ id: string; label: string | null; assignee: { id: string } | null }>;
+  people: Array<{ id: string; name: string | null }>;
 };
 
 it('signs in, assigns, frees and removes a managed account, audited each time', async () => {
@@ -126,6 +127,12 @@ it('signs in, assigns, frees and removes a managed account, audited each time', 
   const listed = (await as(app, ADMIN, 'GET', '/managed-provider-accounts')).json<Listed>();
   expect(listed.accounts).toMatchObject([{ id, label: 'Max 20x', assignee: { id: 'mia' } }]);
   expect(JSON.stringify(listed)).not.toMatch(/secret-login|renewed/u);
+  // Whom the account can go to: active people only, a disabled one never offered.
+  expect(listed.people).toEqual([
+    { id: ADMIN, name: null },
+    { id: 'lena', name: 'Lena' },
+    { id: 'mia', name: null },
+  ]);
 
   expect((await assign(null)).statusCode).toBe(204);
   expect(audited.at(-1)).toMatchObject({ action: 'unassigned', previousAssigneeId: 'mia' });

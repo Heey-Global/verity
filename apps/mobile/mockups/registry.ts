@@ -18,6 +18,7 @@ import { homeVerityEntrySpec } from './home-verity-entry';
 import { fileExplorerSpec } from './file-explorer';
 import { instructionSourcesSpec } from './instruction-sources';
 import { mcpOAuthDetectionSpec } from './mcp-oauth-detection';
+import { managedAiAccountsSpec } from './managed-ai-accounts';
 import { memberAccessSpec } from './member-access';
 import { mockupReviewSpec } from './mockup-review';
 import { networkSharesSpec } from './network-shares';
@@ -36,6 +37,7 @@ import { wikiMaintenanceSpec } from './wiki-maintenance';
 
 /** Every spec with mockups. A new spec folder is added here. */
 export const MOCKUP_SPECS: readonly MockupSpec[] = [
+  managedAiAccountsSpec,
   homeServerWidgetSpec,
   permissionOverviewSpec,
   assistantHandoffResultsSpec,

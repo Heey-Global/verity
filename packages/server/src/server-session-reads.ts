@@ -332,6 +332,8 @@ export function installSessionReads(
               : 'completed'
             : projectedStatus;
       const ownModel = await personSessionModel(session, viewer);
+      // The account the viewer chose for their turns here; absent: their default.
+      const account = await deps.eventStore.userProviderConnections.sessionConnection(id, viewer);
       const people = await projectPeopleNames(session.projectId);
       // What sending would answer, asked before the person types: in a shared
       // project a turn runs only on its sender's own account (ADR 0023 §3), and
@@ -347,6 +349,7 @@ export function installSessionReads(
         // In a shared session the composer shows the viewer's own model, and each
         // message can be labelled with its sender's name.
         ...(ownModel === undefined ? {} : { model: ownModel }),
+        ...(account === null ? {} : { account }),
         ...(people === undefined ? {} : { people, viewerUserId: viewer }),
         ...(sendRefusal === undefined ? {} : { sendRefusal }),
         ...(await deps.eventStore.viewState
