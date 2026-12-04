@@ -20,7 +20,7 @@ import { liveConnectionFor, useLiveHints } from '../lib/liveConnection';
 import {
   onOverviewFollowsChanged,
   overviewFollows,
-  useOverviewStore,
+  useOverviewSelection,
   useOverviewTopics,
 } from '../lib/overviewTopics';
 
@@ -50,7 +50,9 @@ export interface UseSessionList extends SessionListState {
 export function useSessionList(client: VerityClient): UseSessionList {
   // The same copy of the sessions as the project page and its settings
   // (ADR 0033): Home lists each session as it holds it.
-  const store = useOverviewStore(getVerityBaseUrl());
+  // The model publishes session changes through onChange. Subscribing React to
+  // the store's version as well would also redraw Home for every project event.
+  const [store] = useOverviewSelection(getVerityBaseUrl(), (overview) => overview);
   const storeRef = useRef(store);
   storeRef.current = store;
   // `onChange` is the React setter, wrapped so it resolves lazily (it's declared
@@ -101,7 +103,13 @@ export function useSessionList(client: VerityClient): UseSessionList {
       if (focused.current) void model.refresh({ silent: true });
     }
     model.storeChanged();
-    return store.subscribe(() => model.storeChanged());
+    let sessions = store.sessions();
+    return store.subscribe(() => {
+      const next = store.sessions();
+      if (next === sessions) return;
+      sessions = next;
+      model.storeChanged();
+    });
   }, [model, store]);
 
   // The list refetches when the server says a session changed; its own poll is

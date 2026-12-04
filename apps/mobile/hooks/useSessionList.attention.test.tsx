@@ -1,9 +1,17 @@
-import { act, renderHook } from '@testing-library/react-native';
+import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { AppState } from 'react-native';
-import { SessionListModel, type LiveTopicSink, type VerityClient } from '@verity/mobile';
+import {
+  SessionListModel,
+  type LiveTopicSink,
+  type ProjectRecord,
+  type SessionSummary,
+  type VerityClient,
+} from '@verity/mobile';
+import { useOverviewStore } from '../lib/overviewTopics';
 import { useSessionList } from './useSessionList';
 
 const mockSinks = new Map<string, LiveTopicSink>();
+const initialAppState = AppState.currentState;
 jest.mock('../lib/client', () => ({ getVerityBaseUrl: () => 'https://core.example' }));
 jest.mock('../lib/liveConnection', () => ({
   subscribeLiveRefresh: () => () => undefined,
@@ -28,7 +36,37 @@ beforeEach(() => {
   mockSinks.clear();
 });
 
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => {
+  AppState.currentState = initialAppState;
+  jest.restoreAllMocks();
+});
+
+it('publishes session changes without rendering for project-only catch-up', async () => {
+  AppState.currentState = 'active';
+  const client = { listSessions: jest.fn().mockResolvedValue([]) } as unknown as VerityClient;
+  const render = jest.fn();
+  const home = renderHook(() => {
+    render();
+    return useSessionList(client);
+  });
+  await waitFor(() => expect(home.result.current.loading).toBe(false));
+  const view = renderHook(() => useOverviewStore('https://core.example'));
+  const store = view.result.current;
+  render.mockClear();
+  act(() => {
+    store.applyProjects(store.beginRead(), [{ id: 'p1' } as ProjectRecord], { covers: () => true });
+  });
+  expect(render).not.toHaveBeenCalled();
+
+  act(() => {
+    store.applySessions(store.beginRead(), [{ sessionId: 's1' } as SessionSummary], {
+      covers: () => true,
+    });
+  });
+  expect(home.result.current.sessions.map(({ sessionId }) => sessionId)).toEqual(['s1']);
+  view.unmount();
+  home.unmount();
+});
 
 describe('useSessionList server attention', () => {
   // Home followed the server's conditions only through its list read; an
