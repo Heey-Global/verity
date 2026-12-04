@@ -615,6 +615,9 @@ export function createCodexUsageService(opts: CodexUsageOptions = {}): CodexUsag
   async function refresh(): Promise<void> {
     if (!doFetch || credentialProvider === undefined) return;
     const startedAt = new Date(now());
+    // Only 401s on consecutive attempts count; any other outcome breaks the run.
+    const earlierRefusals = refusals;
+    refusals = 0;
     const signIn = (state: 'ok' | 'expired'): void => {
       try {
         opts.onSignIn?.(state, startedAt);
@@ -695,11 +698,9 @@ export function createCodexUsageService(opts: CodexUsageOptions = {}): CodexUsag
         }
         if (res.status !== 404) break;
       }
-      if (res?.ok === true) {
-        refusals = 0;
-        signIn('ok');
-      } else if (res?.status === 401) {
-        refusals += 1;
+      if (res?.ok === true) signIn('ok');
+      else if (res?.status === 401) {
+        refusals = earlierRefusals + 1;
         if (refusals >= CODEX_SIGN_IN_REFUSALS) signIn('expired');
       }
       if (res === undefined || !res.ok) {

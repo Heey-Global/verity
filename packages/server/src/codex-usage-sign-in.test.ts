@@ -70,6 +70,18 @@ it('ignores a single rejection between good readings', async () => {
   ]);
 });
 
+// Attempts that say nothing in between still break the run: two 401s hours
+// apart, with an outage between, are not a refusal.
+it('counts only 401s on consecutive attempts', async () => {
+  const down = () => Promise.reject(new Error('network down'));
+  expect(await observed([answer(401), answer(503), answer(401)])).toEqual([]);
+  expect(await observed([answer(401), answer(403), answer(401)])).toEqual([]);
+  expect(await observed([answer(401), down, answer(401)])).toEqual([]);
+  expect(await observed([answer(401), answer(503), answer(401), answer(401)])).toEqual([
+    ['expired', STARTED + 3 * STEP],
+  ]);
+});
+
 it('reports a sign-in the gateway refused as expired at once', async () => {
   expect(
     await observed([answer(200)], () => Promise.reject(new CodexSignInUnusableError())),
