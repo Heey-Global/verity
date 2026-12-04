@@ -206,8 +206,14 @@ it('keeps the public front ends of a mixed protected answer and reports configur
 
 it('keeps exa.ai broker-only for project grants while its search endpoint is a system target', () => {
   expect(mandatoryEgressRoute('mcp.exa.ai')).toBe('search');
-  expect(SYSTEM_DIRECT_TARGETS).toEqual([{ host: 'mcp.exa.ai', protocol: 'tcp', port: 443 }]);
+  expect(SYSTEM_DIRECT_TARGETS).toContainEqual({ host: 'mcp.exa.ai', protocol: 'tcp', port: 443 });
   expect(PROTECTED_ADDRESS_HOSTS).not.toContain('mcp.exa.ai');
+});
+
+it('allows OSV HTTPS as a system destination', () => {
+  expect(SYSTEM_DIRECT_TARGETS.filter(({ host }) => host === 'api.osv.dev')).toEqual([
+    { host: 'api.osv.dev', protocol: 'tcp', port: 443 },
+  ]);
 });
 
 it('denies direct admission when configured-host resolution is missing or stale', async () => {

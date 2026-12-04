@@ -89,6 +89,7 @@ export const PROTECTED_ADDRESS_HOSTS: readonly string[] = [
  */
 export const SYSTEM_DIRECT_TARGETS: readonly EgressTarget[] = [
   { host: 'mcp.exa.ai', protocol: 'tcp', port: 443 },
+  { host: 'api.osv.dev', protocol: 'tcp', port: 443 },
 ];
 
 const covers = (domain: string, host: string): boolean =>
