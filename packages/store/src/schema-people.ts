@@ -52,6 +52,9 @@ interface ProviderConnectionsTable {
   models: ColumnType<string | null, string | null | undefined, string | null>;
   /** The administrator who signed a managed account in. */
   managed_by: ColumnType<string | null, string | null | undefined, string | null>;
+  /** Whether the provider still accepts the account's sign-in (ADR 0023 §3a). */
+  sign_in_state: ColumnType<'ok' | 'expired', 'ok' | 'expired' | undefined, 'ok' | 'expired'>;
+  sign_in_checked_at: ColumnType<Date | null, string | null | undefined, string | null>;
   created_at: ColumnType<Date, string | undefined, never>;
   updated_at: ColumnType<Date, string | undefined, string | undefined>;
 }

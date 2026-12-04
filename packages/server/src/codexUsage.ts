@@ -487,6 +487,13 @@ export interface CodexUsageOptions {
    * with every test still green.
    */
   maxBackoffMs?: number;
+  /**
+   * Hears what the attempt learned about the account's sign-in: `expired` when
+   * the gateway refused the sign-in or ChatGPT rejected the token (401/403),
+   * `ok` on any 2xx. Rate limits, network and server errors say nothing.
+   * `observedAt` is when the attempt started.
+   */
+  onSignIn?: (state: 'ok' | 'expired', observedAt: Date) => void;
 }
 
 export interface CodexUsageService {
@@ -598,6 +605,14 @@ export function createCodexUsageService(opts: CodexUsageOptions = {}): CodexUsag
 
   async function refresh(): Promise<void> {
     if (!doFetch || credentialProvider === undefined) return;
+    const startedAt = new Date(now());
+    const signIn = (state: 'ok' | 'expired'): void => {
+      try {
+        opts.onSignIn?.(state, startedAt);
+      } catch {
+        // The reading stands whatever a listener does with it.
+      }
+    };
     try {
       // A rejected SIGN-IN gets its own state; anything else the provider throws
       // (control socket down, network) falls through to the catch-all, which is
@@ -618,6 +633,7 @@ export function createCodexUsageService(opts: CodexUsageOptions = {}): CodexUsag
         // also therefore true across a restart, which is when this is most likely
         // to be read.
         health = { state: 'sign-in-rejected', at, since: failingSince(at, 'sign-in-rejected') };
+        signIn('expired');
         lastUnreadable = null;
         backOff();
         return;
@@ -670,6 +686,8 @@ export function createCodexUsageService(opts: CodexUsageOptions = {}): CodexUsag
         }
         if (res.status !== 404) break;
       }
+      if (res?.ok === true) signIn('ok');
+      else if (res?.status === 401 || res?.status === 403) signIn('expired');
       if (res === undefined || !res.ok) {
         // 401/403 (token rejected), 429 (rate-limited), 404 on every candidate, or
         // any other non-2xx: back off, keep last-good. The status distinguishes a

@@ -3,10 +3,12 @@ import { z } from 'zod';
 import type { TransportRequestInit } from './api.js';
 import {
   agentLoginResponseSchema,
+  signInStateSchema,
   type AgentLogin,
   type AgentLoginProvider,
   type ProviderConnectionKind,
 } from './people-api.js';
+export type { SignInState } from './people-api.js';
 
 // Several AI accounts per person, and the managed accounts an administrator
 // signs in and hands to one person each (ADR 0023 §3a). `VerityClient` carries
@@ -30,6 +32,7 @@ export const managedProviderAccountSchema = z.object({
   provider: z.enum(['claude', 'codex']),
   label: z.string().nullable(),
   assignee: z.object({ id: z.string(), name: z.string().nullable() }).nullable(),
+  signIn: signInStateSchema,
   updatedAt: z.string(),
 });
 export type ManagedProviderAccount = z.infer<typeof managedProviderAccountSchema>;

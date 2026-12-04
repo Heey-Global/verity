@@ -13,6 +13,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { useUnistyles } from 'react-native-unistyles';
 
 import { AgentProviderIcon } from '../../../components/AgentProviderIcon';
+import { accountSignInTag } from '../../../components/settings/AccountSignInTag';
 import {
   SettingsGroup,
   SettingsListPanel,
@@ -23,7 +24,6 @@ import {
   Button,
   Group,
   Row,
-  StatusTag,
   Text,
   Toggle,
   useConfirm,
@@ -146,6 +146,9 @@ export function AiAccountView({ client, id }: { client: VerityClient; id: string
     });
 
   const managed = account?.managed === true;
+  // An expired account is signed in again first; renaming can wait.
+  const expired = account?.signIn === 'expired';
+  const renameRow = <Row leading={{ icon: 'edit-2' }} title="Rename" onPress={rename} />;
   return (
     <SettingsScaffold
       title={providerTitle}
@@ -175,11 +178,11 @@ export function AiAccountView({ client, id }: { client: VerityClient; id: string
                     ? (account.baseUrl ?? 'Personal')
                     : 'Personal'
               }
-              trailing={<StatusTag intent="ready" label="Connected" />}
+              trailing={accountSignInTag(account.signIn)}
             />
             {managed ? null : (
               <>
-                <Row leading={{ icon: 'edit-2' }} title="Rename" onPress={rename} />
+                {expired ? null : renameRow}
                 {provider === 'opencode' ? (
                   <Row
                     leading={{ icon: 'refresh-cw' }}
@@ -198,13 +201,15 @@ export function AiAccountView({ client, id }: { client: VerityClient; id: string
                     }
                   />
                 )}
+                {expired ? renameRow : null}
               </>
             )}
           </Group>
           {managed ? (
             <Text variant="bodySmall" tone="muted">
-              The administrator signed this account in for you. Signing in again and removing it
-              happen there; you can use it and make it your default.
+              {expired
+                ? 'Its sign-in expired. Ask your administrator to sign it in again; until then your turns cannot use it.'
+                : 'The administrator signed this account in for you. Signing in again and removing it happen there; you can use it and make it your default.'}
             </Text>
           ) : null}
           <SettingsGroup title="Use">

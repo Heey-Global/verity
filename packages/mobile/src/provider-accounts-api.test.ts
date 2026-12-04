@@ -199,4 +199,40 @@ describe('provider accounts', () => {
       { model: 'claude-opus-5-5' },
     ]);
   });
+
+  // An older server reports no sign-in state, and a newer one may report a state
+  // this client does not know; both read as working, since calling an account
+  // expired sends someone to sign in again for nothing.
+  it('reads the sign-in state of each account, working when unknown', async () => {
+    const managed = (signIn?: string) => ({
+      id: ACCOUNT,
+      provider: 'claude',
+      label: null,
+      assignee: null,
+      updatedAt: '2026-11-01T00:00:00.000Z',
+      ...(signIn === undefined ? {} : { signIn }),
+    });
+    const own = (id: string, signIn?: string) => ({
+      id,
+      provider: 'claude',
+      baseUrl: null,
+      models: [],
+      updatedAt: '2026-11-01T00:00:00.000Z',
+      managed: false,
+      ...(signIn === undefined ? {} : { signIn }),
+    });
+    const { client } = clientAnswering(
+      { accounts: [managed('expired'), managed(), managed('revoked')] },
+      { connections: [own('a', 'expired'), own('b')], usesInstanceLogins: false },
+    );
+    expect((await client.providerAccounts.listManaged()).accounts.map((a) => a.signIn)).toEqual([
+      'expired',
+      'ok',
+      'ok',
+    ]);
+    expect((await client.listProviderConnections()).connections.map((c) => c.signIn)).toEqual([
+      'expired',
+      'ok',
+    ]);
+  });
 });

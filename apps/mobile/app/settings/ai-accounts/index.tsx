@@ -14,6 +14,7 @@ import { View } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 
 import { AgentProviderIcon } from '../../../components/AgentProviderIcon';
+import { accountSignInTag } from '../../../components/settings/AccountSignInTag';
 import { SettingsMessage, SettingsScaffold } from '../../../components/settings/SettingsChrome';
 import { Button, Group, Row, SectionHeader, StatusTag, useConfirm } from '../../../components/ui';
 import { createVerityClient } from '../../../lib/client';
@@ -45,12 +46,22 @@ function ProviderMark({ provider }: { provider: ProviderConnectionKind }) {
 
 type Connection = ProviderConnections['connections'][number];
 
-/** What a row says about an account: its plan, then whose it is. */
-function accountSubtitle(connection: Connection): string | undefined {
+/**
+ * What a row says about an account: whose it is. An expired one also says what
+ * to do — a managed one is signed in again by the administrator — and, as its
+ * tag then reads "Expired", whether it is the default.
+ */
+function accountSubtitle(connection: Connection, several: boolean): string | undefined {
   if (connection.id === undefined)
     return connection.provider === 'opencode' ? (connection.baseUrl ?? undefined) : undefined;
-  if (connection.managed) return 'Managed';
-  return connection.provider === 'opencode' ? (connection.baseUrl ?? undefined) : 'Personal';
+  const whose = connection.managed
+    ? 'Managed'
+    : connection.provider === 'opencode'
+      ? (connection.baseUrl ?? undefined)
+      : 'Personal';
+  if (connection.signIn !== 'expired') return whose;
+  if (connection.managed) return 'Managed · ask your administrator';
+  return several && connection.isDefault && whose !== undefined ? `${whose} · Default` : whose;
 }
 
 export function AiAccountsView({ client }: { client: VerityClient }) {
@@ -126,14 +137,13 @@ export function AiAccountsView({ client }: { client: VerityClient }) {
                       key={connection.id ?? `instance-${provider}`}
                       leading={{ element: <ProviderMark provider={provider} /> }}
                       title={accountDisplayName(connection, title, own.length > 1)}
-                      subtitle={accountSubtitle(connection)}
-                      trailing={
+                      subtitle={accountSubtitle(connection, own.length > 1)}
+                      trailing={accountSignInTag(
+                        connection.signIn,
                         own.length > 1 && connection.isDefault ? (
                           <StatusTag intent="action" label="Default" />
-                        ) : (
-                          <StatusTag intent="ready" label="Connected" />
-                        )
-                      }
+                        ) : undefined,
+                      )}
                       navigates
                       onPress={() => open(connection, title)}
                     />

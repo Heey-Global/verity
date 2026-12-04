@@ -375,6 +375,7 @@ export {
   type ProviderConnectionKind,
   type UserProviderConnection,
   type UserProviderConnectionStatus,
+  type ProviderSignInState,
   type ProviderConnection,
   type ProviderConnectionInput,
   type ProviderConnectionOwnership,

@@ -104,6 +104,8 @@ export function registerProviderConnectionRoutes(
           label: connection.label,
           managed: connection.kind === 'managed',
           isDefault: connection.isDefault,
+          // Instance logins carry none: the administrator's own controls show theirs.
+          signIn: connection.signIn,
         })),
       ],
       // The administrator's turns fall back to the instance login, which was theirs.

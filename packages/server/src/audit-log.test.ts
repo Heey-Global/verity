@@ -118,6 +118,28 @@ describe('audit log', () => {
     expect((await log.listOperations({ search: '%' })).operations).toHaveLength(0);
   });
 
+  // Written by the system when a provider refuses a managed account's sign-in;
+  // a payload or trigger the schema refused would drop the event silently.
+  it('keeps an expired managed sign-in among the account events', async () => {
+    await log.append({
+      kind: 'account.managed.sign_in_expired',
+      operationId: 'op-expired',
+      streamId: AUDIT_INSTALLATION_STREAM,
+      initiator: { kind: 'system', trigger: 'sign_in_check' },
+      server,
+      payload: {
+        connectionId: '00000000-0000-4000-8000-00000000000a',
+        provider: 'claude',
+        assigneeId: 'lena',
+        previousAssigneeId: 'lena',
+      },
+    });
+    const accounts = await log.listOperations({ domain: 'accounts' });
+    expect(accounts.operations.map((ops) => ops[0]!.kind)).toEqual([
+      'account.managed.sign_in_expired',
+    ]);
+  });
+
   it('pages with a cursor and reports the retention boundary', async () => {
     for (const id of ['op-1', 'op-2', 'op-3']) await log.append(requested(id));
     const first = await log.listOperations({ limit: 2 });

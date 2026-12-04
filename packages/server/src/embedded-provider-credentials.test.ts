@@ -51,6 +51,7 @@ function fixture(secretRoot = '/unused') {
       persist: vi.fn<Bindings['personalProviderCredentials']['persist']>(
         async (_userId, _provider, write) => write(),
       ),
+      onSignIn: vi.fn(() => () => undefined),
     },
     refreshAgentGatewayCredential: vi.fn(async () => {}),
     codexModelCatalog: { refresh: vi.fn(async () => {}) },

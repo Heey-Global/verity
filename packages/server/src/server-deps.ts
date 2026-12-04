@@ -71,6 +71,7 @@ import type { RemoteControlDescriptor } from './uplink-control-client.js';
 import type { TeamAvailability } from './uplink-feature-state.js';
 import type { WorktreeProvisioner } from './worktree.js';
 import type { InspectionTrust } from './sandbox-updates.js';
+import type { SignInRecorder } from './provider-sign-in-recorder.js';
 
 export interface ServerDeps {
   dependencyCapacity?: DependencyCapacity | undefined;
@@ -274,6 +275,8 @@ export interface ServerDeps {
   /** A person's own Codex access token from the gateway (ADR 0023 §3). */
   codexGatewayCredentialFor?:
     ((userId: string, connectionId?: string) => CodexUsageCredentialProvider) | undefined;
+  /** Subscribes to sign-in states observed while resolving personal Claude tokens. */
+  onProviderSignIn?: ((listener: SignInRecorder) => () => void) | undefined;
   /** Runs after a successful first initialization or unlock. Used by services whose
    * encrypted runtime material could not be loaded while the store was sealed. */
   onSecretUnlocked?: (() => Promise<void>) | undefined;

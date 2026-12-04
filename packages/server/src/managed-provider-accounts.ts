@@ -203,6 +203,7 @@ export function installManagedProviderAccounts(
           account.assigneeId === null
             ? null
             : { id: account.assigneeId, name: names.get(account.assigneeId) ?? null },
+        signIn: account.signIn,
         updatedAt: account.updatedAt.toISOString(),
       })),
       // Whom an account can go to: every active person, the administrator too.

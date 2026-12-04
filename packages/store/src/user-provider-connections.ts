@@ -8,6 +8,13 @@ export type ProviderConnectionKind = 'claude' | 'codex' | 'opencode';
 /** A person's own account, or one an administrator provides and assigned to them. */
 export type ProviderConnectionOwnership = 'personal' | 'managed';
 
+/**
+ * Whether the provider still accepts an account's sign-in: `expired` once it
+ * refused the account's token, `ok` again after a new sign-in or a token it
+ * accepted.
+ */
+export type ProviderSignInState = 'ok' | 'expired';
+
 /** One provider account (ADR 0023 §3, §3a). */
 export interface ProviderConnection {
   id: string;
@@ -40,6 +47,7 @@ export interface UserProviderConnectionStatus {
   baseUrl: string | null;
   models: string | null;
   isDefault: boolean;
+  signIn: ProviderSignInState;
   updatedAt: Date;
 }
 
@@ -51,6 +59,7 @@ export interface ManagedProviderConnectionStatus {
   /** The one person it serves, or null while it is free. */
   assigneeId: string | null;
   managedBy: string | null;
+  signIn: ProviderSignInState;
   updatedAt: Date;
 }
 
@@ -79,6 +88,7 @@ type Row = {
   base_url: string | null;
   models: string | null;
   managed_by: string | null;
+  sign_in_state: ProviderSignInState;
   updated_at: Date;
   default_id: string | null;
 };
@@ -113,6 +123,7 @@ export class UserProviderConnectionStore {
         'c.base_url',
         'c.models',
         'c.managed_by',
+        'c.sign_in_state',
         'c.updated_at',
         'd.connection_id as default_id',
       ]);
@@ -196,6 +207,7 @@ export class UserProviderConnectionStore {
       baseUrl: row.base_url,
       models: row.models,
       isDefault: row.default_id !== null,
+      signIn: row.sign_in_state,
       updatedAt: row.updated_at,
     }));
   }
@@ -287,12 +299,37 @@ export class UserProviderConnectionStore {
           credential: this.cipher.encrypt(input.credential),
           ...(input.baseUrl === undefined ? {} : { base_url: input.baseUrl }),
           ...(input.models === undefined ? {} : { models: input.models }),
+          // A new login, or a refreshed one, is one the provider just issued.
+          sign_in_state: 'ok',
+          sign_in_checked_at: sql`now()`,
           updated_at: sql`now()`,
         })
         .where('id', '=', id)
         .executeTakeFirst();
       return result.numUpdatedRows > 0n;
     });
+  }
+
+  /**
+   * Record what the provider said about the account's sign-in. Returns the
+   * state it had before when this changed it, so a caller can report the
+   * change once; undefined when it was already so or the account is gone.
+   * With `observedAt`, an account changed since then — signed in again while
+   * the provider was answering the old token — keeps its state.
+   */
+  async markSignIn(
+    id: string,
+    state: ProviderSignInState,
+    observedAt?: Date,
+  ): Promise<ProviderSignInState | undefined> {
+    let update = this.db
+      .updateTable('provider_connections')
+      .set({ sign_in_state: state, sign_in_checked_at: sql`now()` })
+      .where('id', '=', id)
+      .where('sign_in_state', '<>', state);
+    if (observedAt !== undefined) update = update.where('updated_at', '<=', observedAt);
+    const changed = await update.returning('id').executeTakeFirst();
+    return changed === undefined ? undefined : state === 'ok' ? 'expired' : 'ok';
   }
 
   async rename(id: string, label: string | null): Promise<void> {
@@ -371,7 +408,15 @@ export class UserProviderConnectionStore {
   async listManaged(): Promise<ManagedProviderConnectionStatus[]> {
     const rows = await this.db
       .selectFrom('provider_connections')
-      .select(['id', 'provider', 'label', 'assignee_id', 'managed_by', 'updated_at'])
+      .select([
+        'id',
+        'provider',
+        'label',
+        'assignee_id',
+        'managed_by',
+        'sign_in_state',
+        'updated_at',
+      ])
       .where('kind', '=', 'managed')
       .orderBy('created_at')
       .orderBy('id')
@@ -382,6 +427,7 @@ export class UserProviderConnectionStore {
       label: row.label,
       assigneeId: row.assignee_id,
       managedBy: row.managed_by,
+      signIn: row.sign_in_state,
       updatedAt: row.updated_at,
     }));
   }

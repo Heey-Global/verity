@@ -38,7 +38,13 @@ const auditInitiatorSchema = z.discriminatedUnion('kind', [
   z
     .object({
       kind: z.literal('system'),
-      trigger: z.enum(['sandbox_wake', 'sandbox_reconcile', 'welcome_project', 'image_cleanup']),
+      trigger: z.enum([
+        'sandbox_wake',
+        'sandbox_reconcile',
+        'welcome_project',
+        'image_cleanup',
+        'sign_in_check',
+      ]),
     })
     .strict(),
   z.object({ kind: z.literal('unknown') }).strict(),
@@ -102,6 +108,9 @@ const payloads = {
   'account.managed.assigned': managedAccountPayload,
   'account.managed.unassigned': managedAccountPayload,
   'account.managed.removed': managedAccountPayload,
+  /** The provider refused the account's sign-in; recorded once per expiry. The
+   *  holder is named before and after, since it did not change. */
+  'account.managed.sign_in_expired': managedAccountPayload,
   /** Given with an invitation; whoever redeems it holds the account once they join. */
   'account.managed.offered': z
     .object({
@@ -134,6 +143,7 @@ const DOMAINS: Record<AuditEventKind, AuditDomain> = {
   'account.managed.assigned': 'accounts',
   'account.managed.unassigned': 'accounts',
   'account.managed.removed': 'accounts',
+  'account.managed.sign_in_expired': 'accounts',
   'account.managed.offered': 'accounts',
   'audit.write_gap': 'integrity',
 };

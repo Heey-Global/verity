@@ -8,16 +8,9 @@ import { useUnistyles } from 'react-native-unistyles';
 
 import { AgentProviderIcon } from '../../../../components/AgentProviderIcon';
 import { AdministratorOnly } from '../../../../components/settings/AdministratorOnly';
+import { accountSignInTag } from '../../../../components/settings/AccountSignInTag';
 import { SettingsMessage, SettingsScaffold } from '../../../../components/settings/SettingsChrome';
-import {
-  Button,
-  Group,
-  Row,
-  SectionHeader,
-  Sheet,
-  StatusTag,
-  Text,
-} from '../../../../components/ui';
+import { Button, Group, Row, SectionHeader, Sheet, Text } from '../../../../components/ui';
 import { createVerityClient } from '../../../../lib/client';
 import { managedAccountTitle, personName, signedInLabel } from '../../../../lib/managedAccounts';
 
@@ -97,7 +90,7 @@ export function ManagedAiAccountsView({ client }: { client: VerityClient }) {
                 leading={{ element: <ProviderMark provider={account.provider} /> }}
                 title={managedAccountTitle(account)}
                 subtitle={personName(account.assignee?.name ?? null)}
-                trailing={<StatusTag intent="ready" label="Connected" />}
+                trailing={accountSignInTag(account.signIn)}
                 navigates
                 onPress={() => open(account.id)}
               />
@@ -114,7 +107,11 @@ export function ManagedAiAccountsView({ client }: { client: VerityClient }) {
                 key={account.id}
                 leading={{ element: <ProviderMark provider={account.provider} /> }}
                 title={managedAccountTitle(account)}
-                subtitle={signedInLabel(account.updatedAt)}
+                subtitle={
+                  account.signIn === 'expired'
+                    ? 'Sign-in expired'
+                    : signedInLabel(account.updatedAt)
+                }
                 trailing={
                   <Button
                     label="Assign"
