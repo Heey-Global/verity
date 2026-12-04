@@ -97,7 +97,10 @@ describe('the released Server image and its PostgreSQL pins', () => {
     // Every maintained major, so a host one major behind the new-install default
     // keeps receiving its own fixes (deploy/postgres/support.json).
     expect(resolve?.run).toContain('node scripts/postgres-support.mjs check');
-    expect(resolve?.run).toContain('support=$(node scripts/postgres-support.mjs label)');
+    // Assigned before `echo`, so a failing script fails the step instead of baking
+    // an empty label.
+    expect(resolve?.run).toContain('support="$(node scripts/postgres-support.mjs label)"');
+    expect(resolve?.run).toContain('echo "support=${support}"');
     expect(build?.with?.['build-args']).toContain(
       'VERITY_BUNDLED_POSTGRES_SUPPORT=${{ steps.postgres.outputs.support }}',
     );

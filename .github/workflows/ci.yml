@@ -1580,7 +1580,10 @@ jobs:
             exit 1
           fi
           echo "image=${pins[0]}" >> "$GITHUB_OUTPUT"
-          echo "support=$(node scripts/postgres-support.mjs label)" >> "$GITHUB_OUTPUT"
+          # Assigned first so `set -e` sees a failure; inside `echo` it would bake an
+          # empty label, which the Updater reads as "no catalog".
+          support="$(node scripts/postgres-support.mjs label)"
+          echo "support=${support}" >> "$GITHUB_OUTPUT"
 
       - name: Build Verity server image
         # renovate: datasource=github-actions depName=docker/build-push-action

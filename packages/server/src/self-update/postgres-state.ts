@@ -2,6 +2,8 @@ import { UNKNOWN_POSTGRES_STATE, type ControlPlanePostgresState } from './postgr
 
 /** The exact field set; an Updater that answers anything else is not understood. */
 const POSTGRES_STATE_KEYS = Object.keys(UNKNOWN_POSTGRES_STATE).sort().join(',');
+/** What an Updater from before the support catalog answers. */
+const LEGACY_POSTGRES_STATE_KEYS = 'blocked,bundled,running,upToDate';
 
 /**
  * The Server's reading of the Updater's `/v1/postgres` answer (ADR 0008 D14).
@@ -9,14 +11,20 @@ const POSTGRES_STATE_KEYS = Object.keys(UNKNOWN_POSTGRES_STATE).sort().join(',')
  * Every field is checked, and the answer is taken whole or not at all: the state is
  * shown to an operator deciding whether to touch a database, and a payload that
  * contradicts itself is worse than none. An Updater from before the support catalog
- * answers the four-field shape, which lands here as unknown — honest, and different
- * from telling the operator the database is current.
+ * answers the four-field shape; Server and Updater run different versions for the
+ * length of every self-update, so that shape is read too, with the newer fields
+ * unknown.
  */
 export function parseControlPlanePostgresState(value: unknown): ControlPlanePostgresState {
   if (typeof value !== 'object' || value === null || Array.isArray(value))
     return UNKNOWN_POSTGRES_STATE;
-  const record = value as Record<string, unknown>;
-  if (Object.keys(record).sort().join(',') !== POSTGRES_STATE_KEYS) return UNKNOWN_POSTGRES_STATE;
+  const keys = Object.keys(value).sort().join(',');
+  if (keys !== POSTGRES_STATE_KEYS && keys !== LEGACY_POSTGRES_STATE_KEYS)
+    return UNKNOWN_POSTGRES_STATE;
+  const record: Record<string, unknown> = {
+    ...UNKNOWN_POSTGRES_STATE,
+    ...(value as Record<string, unknown>),
+  };
   const image = (field: unknown): string | null | undefined =>
     field === null
       ? null

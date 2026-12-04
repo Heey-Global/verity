@@ -90,10 +90,24 @@ describe('the reported control-plane PostgreSQL state', () => {
     await expect(readUpdaterPostgres(await serve(async () => state))).resolves.toEqual(state);
   });
 
+  it('reads an Updater from before the support catalog, with the newer fields unknown', async () => {
+    // Server and Updater run different versions for the length of every self-update.
+    const legacy = {
+      running: `postgres:18-alpine@sha256:${'a'.repeat(64)}`,
+      bundled: `postgres:19-alpine@sha256:${'b'.repeat(64)}`,
+      upToDate: false,
+      blocked: 'major-version-change',
+    };
+    await expect(readUpdaterPostgres(await serve(async () => legacy))).resolves.toEqual({
+      ...UNKNOWN_POSTGRES_STATE,
+      ...legacy,
+    });
+  });
+
   // The Server shows these to an operator deciding whether to touch a database, so a
   // payload that contradicts itself is worse than none: it lands as "unknown".
   it.each([
-    ['the pre-catalog shape', { running: null, bundled: null, upToDate: null, blocked: null }],
+    ['an unknown field', { ...UNKNOWN_POSTGRES_STATE, extra: 1 }],
     ['a skipped major', { ...UNKNOWN_POSTGRES_STATE, runningMajor: 18, upgradeTo: 20 }],
     ['an unknown support value', { ...UNKNOWN_POSTGRES_STATE, support: 'forever' }],
     ['a version that is not one', { ...UNKNOWN_POSTGRES_STATE, runningVersion: '18.6; drop' }],

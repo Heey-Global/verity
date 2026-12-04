@@ -12,6 +12,7 @@
 // what a fresh install bootstraps from; it has to be the catalog's new-install image, and
 // `check` refuses a tree where the two disagree, so a Renovate major bump of the compose
 // file cannot silently change what new installs run without a reviewed catalog change.
+import { Buffer } from 'node:buffer';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
@@ -22,6 +23,8 @@ export const COMPOSE_FILE = 'deploy/docker-compose.yml';
 const IMAGE = /^postgres:([1-9][0-9]{0,2})(?:[.-][A-Za-z0-9._-]*)?@sha256:[a-f0-9]{64}$/u;
 const SUPPORT = new Set(['supported', 'ending']);
 const PLATFORMS = ['amd64', 'arm64'];
+/** Mirrors MAX_LABEL_BYTES in packages/server/src/self-update/postgres-support.ts. */
+const MAX_LABEL_BYTES = 8 * 1024;
 
 /**
  * @typedef {{ major: number, support: 'supported' | 'ending', image: string }} Major
@@ -50,7 +53,9 @@ export function parseCatalog(text) {
   for (const entry of list(value.majors)) {
     const record = isRecord(entry) ? entry : {};
     const major = record.major;
-    if (typeof major !== 'number' || !Number.isInteger(major) || major < 10) {
+    // The same bounds the Updater applies (postgres-support.ts); a catalog this accepts
+    // and the host rejects would stop all PostgreSQL maintenance.
+    if (typeof major !== 'number' || !Number.isInteger(major) || major < 10 || major > 999) {
       problems.push(`major ${JSON.stringify(major)} is not a PostgreSQL major`);
       continue;
     }
@@ -96,9 +101,12 @@ export function parseCatalog(text) {
   for (const entry of majors)
     if (entry.support === 'ending' && !upgrades.some((path) => path.from === entry.major))
       problems.push(`major ${entry.major} is ending but has no upgrade path`);
+  const catalog = { schemaVersion: 1, newInstallMajor: newInstall?.major ?? 0, majors, upgrades };
+  if (Buffer.byteLength(JSON.stringify(catalog)) > MAX_LABEL_BYTES)
+    problems.push(`the label would exceed ${MAX_LABEL_BYTES} bytes, which the Updater refuses`);
   if (problems.length > 0 || newInstall === undefined)
     throw new Error(`${CATALOG_FILE}:\n  ${problems.join('\n  ')}`);
-  return { schemaVersion: 1, newInstallMajor: newInstall.major, majors, upgrades };
+  return /** @type {Catalog} */ (catalog);
 }
 
 /** @param {Catalog} catalog */

@@ -18,16 +18,25 @@ import { desiredSpec } from '../packages/server/src/self-update/managed-control-
 
 const rawExecFileAsync = promisify(execFile);
 const wrapperPath = join('deploy/bin', `.verity-compose-test-${process.pid}`);
+/** Swap a guarded line, and fail loudly when it has moved: a silent no-op would run
+ *  the real step against the host's own Docker. */
+const isolate = (text: string, from: string, to: string): string => {
+  if (!text.includes(from)) throw new Error(`verity-compose no longer contains: ${from}`);
+  return text.replace(from, to);
+};
 writeFileSync(
   wrapperPath,
-  readFileSync('deploy/bin/verity-compose', 'utf8')
-    .replace(
+  isolate(
+    isolate(
+      readFileSync('deploy/bin/verity-compose', 'utf8'),
       '"$script_dir/verity-gvisor-smoke"',
       ': # gVisor itself has dedicated tests; other wrapper tests isolate their subject.',
-    )
+    ),
     // The installed-major check has its own suite (verity-postgres-image.test.ts),
     // which also runs this wrapper with it in place.
-    .replace('[ -x "$script_dir/verity-postgres-image" ] || return 0', 'return 0'),
+    '[ -x "$script_dir/verity-postgres-image" ] || return 0',
+    'return 0',
+  ),
   { mode: 0o755 },
 );
 const execFileAsync: typeof rawExecFileAsync = (file, args, options) =>

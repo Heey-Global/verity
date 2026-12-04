@@ -634,7 +634,7 @@ describe('maintaining every supported major', () => {
     const h = withCatalog(harness());
     h.docker.createContainer = vi.fn(async (spec: ContainerSpec) => {
       h.created.push(spec);
-      return { id: `probe-${String(h.created.length)}` };
+      return { id: `probe-${String(h.created.length)}`, warnings: [] };
     });
     h.docker.containerLogs = vi.fn(async () => '170004\n');
     const outcome = await reconcile(h);

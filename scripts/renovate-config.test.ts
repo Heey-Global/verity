@@ -294,8 +294,10 @@ describe('Renovate PostgreSQL support lines', () => {
   });
 
   it('never moves a support line to another major', () => {
-    const rule = config.packageRules.find((candidate) =>
-      (candidate.matchFileNames ?? []).includes(catalogFile),
+    const rule = config.packageRules.find(
+      (candidate) =>
+        (candidate.matchFileNames ?? []).includes(catalogFile) &&
+        (candidate.matchUpdateTypes ?? []).includes('major'),
     );
     expect(rule).toMatchObject({
       matchPackageNames: ['postgres'],

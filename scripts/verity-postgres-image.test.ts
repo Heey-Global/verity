@@ -9,9 +9,12 @@ import { newInstallImage, parseCatalog } from './postgres-support.mjs';
 
 const run = promisify(execFile);
 const catalog = parseCatalog(readFileSync('deploy/postgres/support.json', 'utf8'));
-const imageFor = (major: number) => catalog.majors.find((entry) => entry.major === major)!.image;
-const older = catalog.majors.find((entry) => entry.major !== catalog.newInstallMajor)!;
+// The guards below need a supported major other than the new-install one; a catalog
+// with a single major makes them meaningless, so say so instead of failing oddly.
+const older = catalog.majors.find((entry) => entry.major !== catalog.newInstallMajor);
+if (older === undefined) throw new Error('these tests need a second supported PostgreSQL major');
 const unsupported = Math.min(...catalog.majors.map((entry) => entry.major)) - 1;
+const PROJECT = 'verity';
 
 let root: string | undefined;
 afterEach(() => {
@@ -21,12 +24,12 @@ afterEach(() => {
 
 /**
  * A docker CLI that answers from a small description of the host: the postgres
- * containers Compose created (each with an image and the major it bakes), and the
- * majors found in the data volume when no container is left.
+ * containers Compose created for this project (each with an image and the major it
+ * bakes), and what a read of the data volume finds when no container is left.
  */
 function host(options: {
-  containers?: Array<{ image: string; major: number }>;
-  volumeMajors?: number[];
+  containers?: Array<{ image: string; major?: number }>;
+  volume?: string[] | 'unreadable';
   broken?: boolean;
 }) {
   root = mkdtempSync(join(tmpdir(), 'verity-pg-image-'));
@@ -34,12 +37,19 @@ function host(options: {
   mkdirSync(bin);
   const log = join(root, 'docker.log');
   const containers = options.containers ?? [];
+  const ids = containers.map((_c, index) => `c${String(index)}`).join(' ');
+  const volume = options.volume;
   const lines = [
     '#!/bin/sh',
     `printf '%s\\n' "$*" >> '${log}'`,
     options.broken ? 'exit 1' : ':',
+    'case "$*" in',
+    // Only this project's postgres service; anything else is another installation.
+    `  "ps -aq --filter label=com.docker.compose.project=${PROJECT} --filter label=com.docker.compose.service=postgres")`,
+    ids === '' ? '    : ;;' : `    printf '%s\\n' ${ids} ;;`,
+    "  'ps '*) exit 0 ;;",
+    'esac',
     'case "$1 $2" in',
-    `  'ps -aq') printf '%s\\n' ${containers.map((_c, index) => `c${String(index)}`).join(' ')} ;;`,
     "  'inspect --format')",
     '    case "$4" in',
     ...containers.map((c, index) => `      c${String(index)}) echo '${c.image}' ;;`),
@@ -47,11 +57,12 @@ function host(options: {
     "  'image inspect')",
     '    case "$5" in',
     ...containers.map(
-      (c) => `      '${c.image}') echo 'PG_MAJOR=${String(c.major)}'; echo 'PG_VERSION=x' ;;`,
+      (c) =>
+        `      '${c.image}') ${c.major === undefined ? 'echo PATH=/usr/bin' : `echo 'PG_MAJOR=${String(c.major)}'`} ;;`,
     ),
     '    esac ;;',
-    `  'volume inspect') ${options.volumeMajors === undefined ? 'exit 1' : 'exit 0'} ;;`,
-    `  'run --rm') printf '%s\\n' ${(options.volumeMajors ?? []).join(' ')} ;;`,
+    `  'volume inspect') ${volume === undefined ? 'exit 1' : 'exit 0'} ;;`,
+    `  'run --rm') ${volume === 'unreadable' ? 'exit 125' : `printf '%s\\n' ${(volume ?? []).join(' ')}`} ;;`,
     'esac',
   ];
   writeFileSync(join(bin, 'docker'), `${lines.join('\n')}\n`);
@@ -59,7 +70,7 @@ function host(options: {
   const env = {
     ...process.env,
     PATH: `${bin}:${process.env.PATH ?? ''}`,
-    COMPOSE_PROJECT_NAME: 'verity',
+    COMPOSE_PROJECT_NAME: PROJECT,
   };
   return {
     log,
@@ -81,6 +92,13 @@ describe('the PostgreSQL image an installation keeps', () => {
     await expect(host({}).run()).resolves.toMatchObject({ code: 0, stdout: '' });
   });
 
+  it('leaves an initialised but empty data volume to the compose file', async () => {
+    await expect(host({ volume: ['empty'] }).run()).resolves.toMatchObject({
+      code: 0,
+      stdout: '',
+    });
+  });
+
   it('leaves a host on the new-install major to the compose file', async () => {
     const h = host({ containers: [{ image: 'postgres:running', major: catalog.newInstallMajor }] });
     await expect(h.run()).resolves.toMatchObject({ code: 0, stdout: '' });
@@ -95,26 +113,41 @@ describe('the PostgreSQL image an installation keeps', () => {
   });
 
   it('reads the major from the data volume when no container is left', async () => {
-    const h = host({ volumeMajors: [older.major] });
-    await expect(h.run()).resolves.toMatchObject({ code: 0, stdout: imageFor(older.major) });
-    expect(readFileSync(h.log, 'utf8')).toContain('dst=/var/lib/postgresql,readonly');
+    const h = host({ volume: [String(older.major)] });
+    await expect(h.run()).resolves.toMatchObject({ code: 0, stdout: older.image });
+    expect(readFileSync(h.log, 'utf8')).toContain(
+      `src=${PROJECT}_verity-db,dst=/var/lib/postgresql,readonly`,
+    );
   });
 
-  it('refuses a major this release does not support', async () => {
-    const h = host({ containers: [{ image: 'postgres:old', major: unsupported }] });
-    const result = await h.run();
-    expect(result.code).toBe(65);
-    expect(result.stderr).toContain(`PostgreSQL ${String(unsupported)} is installed`);
+  it('refuses a major this release does not support, including the pre-18 layout', async () => {
+    for (const evidence of [
+      { containers: [{ image: 'postgres:old', major: unsupported }] },
+      { volume: [String(unsupported)] },
+    ]) {
+      const result = await host(evidence).run();
+      expect(result.code).toBe(65);
+      expect(result.stderr).toContain(`PostgreSQL ${String(unsupported)} is installed`);
+    }
   });
 
-  it('refuses to choose between installations that disagree', async () => {
-    const h = host({
-      containers: [
-        { image: 'postgres:a', major: older.major },
-        { image: 'postgres:b', major: catalog.newInstallMajor },
-      ],
-    });
-    await expect(h.run()).resolves.toMatchObject({ code: 69 });
+  // Fail-closed: a newer PostgreSQL on the same volume would initialise an empty
+  // cluster beside the old one, and the Server would migrate an empty database.
+  it.each([
+    [
+      'installations that disagree',
+      {
+        containers: [
+          { image: 'postgres:a', major: older.major },
+          { image: 'postgres:b', major: catalog.newInstallMajor },
+        ],
+      },
+    ],
+    ['a container whose image declares no major', { containers: [{ image: 'postgres:pruned' }] }],
+    ['a data volume that cannot be read', { volume: 'unreadable' as const }],
+    ['a data volume with unrecognisable content', { volume: ['unknown'] }],
+  ])('refuses to guess for %s', async (_name, evidence) => {
+    await expect(host(evidence).run()).resolves.toMatchObject({ code: 69, stdout: '' });
   });
 
   it('stays out of the way when Docker itself does not answer', async () => {
@@ -136,13 +169,18 @@ describe('verity-compose on a host that runs an older major', () => {
       (error: { code: number }) => error.code,
     );
 
-  it('adds an overlay that pins the installed major for Compose', async () => {
+  it('adds an overlay after the base files that pins the installed major', async () => {
     const h = host({ containers: [{ image: 'postgres:running', major: older.major }] });
     await compose(h, ['config']);
-    const call = readFileSync(h.log, 'utf8').trim().split('\n').at(-1)!;
-    const overlay = /-f (\S*verity-postgres-image\.\w+)/.exec(call)?.[1];
-    expect(overlay).toBeDefined();
-    expect(readFileSync(overlay!, 'utf8')).toBe(
+    const call = readFileSync(h.log, 'utf8').trim().split('\n').at(-1)!.split(' ');
+    const files = call.flatMap((arg, index) => (call[index - 1] === '-f' ? [arg] : []));
+    // Compose merges in order, so only a LAST file's `image:` wins over the base.
+    expect(files.slice(0, 2)).toEqual([
+      join(process.cwd(), 'deploy/docker-compose.yml'),
+      join(process.cwd(), 'deploy/docker-compose.runner-supervisor.yml'),
+    ]);
+    expect(files.at(-1)).toMatch(/verity-postgres-image-\d+\.yml$/);
+    expect(readFileSync(files.at(-1)!, 'utf8')).toBe(
       `services:\n  postgres:\n    image: ${older.image}\n`,
     );
   });
