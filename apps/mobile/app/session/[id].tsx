@@ -2645,6 +2645,7 @@ export const SessionChat = memo(function SessionChat({
     chosen: sessionAccount,
     refresh: enginePickerOpen,
     notice: rateNotice,
+    running: busy && !terminationUnconfirmed,
     switchTo: switchModel,
   });
 
@@ -4120,10 +4121,9 @@ export const SessionChat = memo(function SessionChat({
               setEnginePickerOpen(false);
               return;
             }
-            // Switching hands the worktree to the next agent and interrupts a running
-            // turn, so ask exactly when that costs something. Not on a session fenced
-            // by an unconfirmed termination: nothing runs there, the switch fails with
-            // a 503 instead, and its banner is where that state gets acted on.
+            // A switch interrupts a running turn, so ask exactly when that costs something;
+            // not when fenced by an unconfirmed termination: nothing runs, the switch gets
+            // a 503, and that state is acted on in its own banner.
             if (busy && !terminationUnconfirmed) {
               Alert.alert(
                 'Interrupt the running turn?',

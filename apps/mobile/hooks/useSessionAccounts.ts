@@ -8,6 +8,7 @@ import {
   type VerityClient,
 } from '@verity/mobile';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert } from 'react-native';
 
 import type { EngineAccounts } from '../components/session/SessionSwitchers';
 
@@ -58,6 +59,7 @@ export function useSessionAccounts({
   chosen,
   refresh,
   notice,
+  running = false,
   switchTo,
 }: {
   client: VerityClient;
@@ -66,6 +68,8 @@ export function useSessionAccounts({
   /** Changes when the accounts should be read again, such as the picker opening. */
   refresh: unknown;
   notice: RateLimitNotice | null;
+  /** A turn is running that a switch would interrupt; the offer asks first, as the picker does. */
+  running?: boolean;
   switchTo: (model: string, account: string) => void;
 }): SessionAccountChoice {
   const [connections, setConnections] = useState<Connection[]>([]);
@@ -130,7 +134,21 @@ export function useSessionAccounts({
         ? undefined
         : {
             label: `Use ${spare.label ?? engine}`,
-            onPress: () => switchTo(model, spare.id!),
+            onPress: () => {
+              if (!running) return switchTo(model, spare.id!);
+              Alert.alert(
+                'Interrupt the running turn?',
+                'Switching the account stops the agent that is working right now. Its progress so far stays in the transcript.',
+                [
+                  { text: 'Keep working', style: 'cancel' },
+                  {
+                    text: 'Switch anyway',
+                    style: 'destructive',
+                    onPress: () => switchTo(model, spare.id!),
+                  },
+                ],
+              );
+            },
           },
   };
 }

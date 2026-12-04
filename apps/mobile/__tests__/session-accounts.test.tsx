@@ -1,6 +1,7 @@
-import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react-native';
 jest.mock('expo-router', () => require('./support/settingsHarness').expoRouterMock());
 import type { RateLimitNotice, VerityClient } from '@verity/mobile';
+import { Alert } from 'react-native';
 
 import { EngineSwitcherSheet } from '../components/session/SessionSwitchers';
 import { useSessionAccounts } from '../hooks/useSessionAccounts';
@@ -93,10 +94,36 @@ describe('the session’s AI accounts', () => {
     expect(switchTo).toHaveBeenCalledWith('claude-opus-5-5', 'pro');
   });
 
-  it('offers nothing for a provider the person has one account of', async () => {
+  // The banner switches the account the running turn uses; like the picker it
+  // must ask before stopping that turn.
+  it('asks before the offer interrupts a running turn', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const switchTo = jest.fn();
     const { result } = renderHook(() =>
       useSessionAccounts({
         client: client(),
+        model: 'claude-opus-5-5',
+        chosen: 'max20',
+        refresh: false,
+        notice: blocked,
+        running: true,
+        switchTo,
+      }),
+    );
+    await waitFor(() => expect(result.current.limitAction).toBeDefined());
+    result.current.limitAction?.onPress();
+    expect(switchTo).not.toHaveBeenCalled();
+    const buttons = alert.mock.calls[0]![2]!;
+    buttons.find((button) => button.text === 'Switch anyway')?.onPress?.();
+    expect(switchTo).toHaveBeenCalledWith('claude-opus-5-5', 'pro');
+    alert.mockRestore();
+  });
+
+  it('offers nothing for a provider the person has one account of', async () => {
+    const api = client();
+    const { result } = renderHook(() =>
+      useSessionAccounts({
+        client: api,
         model: 'codex/default',
         chosen: undefined,
         refresh: false,
@@ -104,7 +131,10 @@ describe('the session’s AI accounts', () => {
         switchTo: jest.fn(),
       }),
     );
-    await waitFor(() => expect(result.current.picker).toBeUndefined());
+    // Only once both reads answered: before that the picker is empty anyway.
+    await waitFor(() => expect(api.listProviderLimits).toHaveBeenCalled());
+    await act(async () => undefined);
+    expect(result.current.picker).toBeUndefined();
     expect(result.current.limitAction).toBeUndefined();
   });
 
