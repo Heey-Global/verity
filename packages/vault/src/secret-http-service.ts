@@ -53,11 +53,12 @@ const CLIENT_TIMEOUT_MS = 120_000;
 const MAX_CONNECTIONS = 32;
 /**
  * Every Doppler download of one connection shares this budget: a JWT can read four values,
- * each allowed three 15 s attempts, which alone would outlast the Server's wait. Ending
- * here leaves the address check, the approval and the 15 s upstream call inside it, and
- * reports a Doppler timeout instead of a Server-side give-up.
+ * each allowed three 15 s attempts, which alone would outlast the Server's wait. The budget
+ * starts at connect and still covers one download's full retry schedule (about 46 s). With
+ * the 30 s decision window and the 15 s upstream call it stays inside the Server's 120 s,
+ * so a slow Doppler surfaces as a Doppler timeout rather than a Server-side give-up.
  */
-const RESOLUTION_BUDGET_MS = 75_000;
+const RESOLUTION_BUDGET_MS = 60_000;
 /** How long the Safe holds a built credential while the Server commits the approval. */
 const DECISION_TIMEOUT_MS = 30_000;
 const JWT_MESSAGE = /^[A-Za-z0-9 _.,:;()'`/-]{1,300}$/u;
