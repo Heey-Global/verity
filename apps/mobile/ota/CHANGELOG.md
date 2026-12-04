@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.99.5](https://github.com/Heey-Global/verity/compare/mobile-v1.99.4...mobile-v1.99.5) (2026-12-04)
+
+
+### Features
+
+* **accounts:** manage several and managed AI accounts in the app ([#3263](https://github.com/Heey-Global/verity/issues/3263)) ([64e3fe4](https://github.com/Heey-Global/verity/commit/64e3fe46ae25c73900a21542c73d215b2d8ce7e2))
+* **accounts:** managed AI accounts assigned by an administrator, and given with invitations ([#3253](https://github.com/Heey-Global/verity/issues/3253)) ([aad6b00](https://github.com/Heey-Global/verity/commit/aad6b00347cfd59694a829ac4ba5fca79e98ffb7))
+
 ## [1.99.4](https://github.com/Heey-Global/verity/compare/mobile-v1.99.3...mobile-v1.99.4) (2026-12-04)
 
 
