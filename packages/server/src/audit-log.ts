@@ -49,6 +49,16 @@ export const UNKNOWN_INITIATOR: AuditInitiator = { kind: 'unknown' };
 
 const digest = z.string().min(1).max(200);
 
+const userId = z.string().min(1).max(200);
+const managedAccountPayload = z
+  .object({
+    connectionId: z.string().uuid(),
+    provider: z.enum(['claude', 'codex']),
+    assigneeId: userId.nullable(),
+    previousAssigneeId: userId.nullable(),
+  })
+  .strict();
+
 /** Allowlisted payloads per event kind. Nothing else is persisted: no build output,
  *  environment, registry credential or error text. */
 const payloads = {
@@ -86,6 +96,20 @@ const payloads = {
     .object({ imageRef: z.string().min(1).max(500), reason: z.literal('cleanup') })
     .strict(),
   'project.deleted': z.object({}).strict(),
+  /** A managed AI account (ADR 0023 §3a): ids only, never an upstream account
+   *  identifier or label. Assignment events name the holder before and after. */
+  'account.managed.signed_in': managedAccountPayload,
+  'account.managed.assigned': managedAccountPayload,
+  'account.managed.unassigned': managedAccountPayload,
+  'account.managed.removed': managedAccountPayload,
+  /** Given with an invitation; whoever redeems it holds the account once they join. */
+  'account.managed.offered': z
+    .object({
+      connectionId: z.string().uuid(),
+      provider: z.enum(['claude', 'codex']),
+      invitationId: z.string().uuid(),
+    })
+    .strict(),
   /** Best-effort writes of this process that failed; counted on the process clock. */
   'audit.write_gap': z
     .object({
@@ -106,10 +130,21 @@ const DOMAINS: Record<AuditEventKind, AuditDomain> = {
   'build.failed': 'builds',
   'image.removed': 'images',
   'project.deleted': 'resources',
+  'account.managed.signed_in': 'accounts',
+  'account.managed.assigned': 'accounts',
+  'account.managed.unassigned': 'accounts',
+  'account.managed.removed': 'accounts',
+  'account.managed.offered': 'accounts',
   'audit.write_gap': 'integrity',
 };
-export type AuditDomain = 'builds' | 'images' | 'resources' | 'integrity';
-export const AUDIT_DOMAINS: readonly AuditDomain[] = ['builds', 'images', 'resources', 'integrity'];
+export type AuditDomain = 'builds' | 'images' | 'resources' | 'accounts' | 'integrity';
+export const AUDIT_DOMAINS: readonly AuditDomain[] = [
+  'builds',
+  'images',
+  'resources',
+  'accounts',
+  'integrity',
+];
 
 export interface AuditServerIdentity {
   release: string;

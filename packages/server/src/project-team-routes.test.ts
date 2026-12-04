@@ -47,6 +47,7 @@ beforeEach(async () => {
 function server(
   onMemberRemoved = vi.fn(async () => undefined),
   teamSharing?: () => TeamAvailability,
+  auditOffer = vi.fn(async () => undefined),
 ) {
   const app = Fastify();
   app.decorateRequest('localUserId', null);
@@ -68,6 +69,7 @@ function server(
     store: ctx.store,
     projectName: async () => 'app',
     onMemberRemoved,
+    auditOffer,
     ...(teamSharing === undefined ? {} : { teamSharing }),
     linkIdentity: () => ({
       serverId: 'srv_EREREREREREREREREREREQ',
@@ -278,5 +280,38 @@ describe('project team routes', () => {
     const read = await as(app, ADMIN, 'GET', `/projects/p1/invitations/${id}`);
     expect(read.json()).toMatchObject({ teamSharing: 'not_entitled', linkFields: null });
     expect((await as(app, ADMIN, 'DELETE', `/projects/p1/invitations/${id}`)).statusCode).toBe(204);
+  });
+});
+
+// ADR 0023 §3a: the administrator's offer is the audited act; the invitation
+// then names whoever redeemed it.
+it('audits a managed AI account given with an invitation, and refuses one already held', async () => {
+  const auditOffer = vi.fn(async () => undefined);
+  const { app } = server(undefined, undefined, auditOffer);
+  const accounts = ctx.store.userProviderConnections;
+  const free = await accounts.addManaged(ADMIN, 'claude', { credential: 'm' });
+  const held = await accounts.addManaged(ADMIN, 'codex', { credential: 'n' });
+  await accounts.assign(held, 'reader', { promotePrevious: () => true, newDefault: 'ifNone' });
+
+  const refused = await as(app, ADMIN, 'POST', '/projects/p1/invitations', {
+    inviteeName: 'Lena',
+    canExecute: true,
+    managedConnectionId: held,
+  });
+  expect(refused.statusCode).toBe(400);
+  expect(auditOffer).not.toHaveBeenCalled();
+
+  const created = await as(app, ADMIN, 'POST', '/projects/p1/invitations', {
+    inviteeName: 'Lena',
+    canExecute: true,
+    managedConnectionId: free,
+  });
+  expect(created.statusCode).toBe(201);
+  expect(auditOffer).toHaveBeenCalledWith({
+    connectionId: free,
+    provider: 'claude',
+    invitationId: created.json<{ invitation: { id: string } }>().invitation.id,
+    projectId: 'p1',
+    initiator: { kind: 'user', userId: ADMIN },
   });
 });

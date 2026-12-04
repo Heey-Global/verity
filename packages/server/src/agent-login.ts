@@ -44,10 +44,15 @@ export interface AgentLoginService {
 
 /**
  * Where a person's finished login goes (ADR 0023 §3a): another account of
- * theirs, or a new sign-in of one account they already have. Without a target
+ * theirs, a new sign-in of one account they already have, or for an
+ * administrator a managed account. Without a target
  * it replaces their default account, as before accounts existed.
  */
-export type AgentLoginTarget = { kind: 'add' } | { kind: 'replace'; connectionId: string };
+export type AgentLoginTarget =
+  | { kind: 'add' }
+  | { kind: 'replace'; connectionId: string }
+  /** An administrator's sign-in of a new managed account, or of one again. */
+  | { kind: 'managed'; connectionId?: string };
 
 export type AgentLoginSettingsUpdater = (patch: VeritySettingsPatch) => Promise<void>;
 

@@ -1,3 +1,7 @@
+import {
+  installManagedProviderAccounts,
+  managedProviderAccounts,
+} from './managed-provider-accounts.js';
 import { installDopplerBindings } from './project-doppler-binding-routes.js';
 import type { administratorProviderConnections } from './administrator-provider-connections.js';
 import { fetchOpenCodeModels } from './opencode-model-catalog.js';
@@ -330,6 +334,15 @@ export function installPeople(
     listOpenCodeModels: (baseUrl, apiKey) => fetchOpenCodeModels(baseUrl, apiKey),
     persist: persistPersonal,
   });
+  installManagedProviderAccounts(app, ctx, {
+    agentLogin,
+    accounts: managedProviderAccounts({
+      store: deps.eventStore,
+      persist: persistPersonal,
+      ownsInstance: (userId) => administratorAccounts.owns(userId),
+      audit: (event) => deps.audit?.recorder.managedAccount(event) ?? Promise.resolve(),
+    }),
+  });
   const revokeMember = createMemberRevocation({
     store: deps.eventStore,
     dequeue: (sessionId, id) => conductor.dequeue(sessionId, id),
@@ -355,6 +368,7 @@ export function installPeople(
       await revokeMember(projectId, userId);
       await deps.onMemberRemoved?.(projectId, userId);
     },
+    auditOffer: (event) => deps.audit?.recorder.managedAccountOffered(event) ?? Promise.resolve(),
   });
   registerDopplerConnectionRoutes(app, {
     store: deps.eventStore,

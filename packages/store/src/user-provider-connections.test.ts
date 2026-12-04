@@ -154,12 +154,13 @@ it('preserves existing defaults on upgrade and refuses a lossy rollback', async 
       isDefault: true,
     });
     const secondary = await store.add('max', 'claude', { credential: 'secondary' });
-    const blocked = await migrator.migrateDown();
+    // Named, not one step down: later migrations stack on top of this one.
+    const blocked = await migrator.migrateTo('0256_secret_usage_audit');
     expect(blocked.error).toMatchObject({ message: expect.stringContaining('would be lost') });
     expect(await store.getById(secondary)).toMatchObject({ credential: 'secondary' });
 
     await store.remove('max', secondary);
-    const rollback = await migrator.migrateDown();
+    const rollback = await migrator.migrateTo('0256_secret_usage_audit');
     if (rollback.error) throw new Error('Rollback failed', { cause: rollback.error });
     const rows = await sql<{ credential: string }>`select credential from user_provider_connections
       where user_id = 'max' and provider = 'claude'`.execute(raw.db);

@@ -2,6 +2,7 @@ import { administratorProviderConnections } from './administrator-provider-conne
 import type { FastifyInstance } from 'fastify';
 import { SealedError, type ProviderConnectionKind, type VeritySettingsPatch } from '@verity/store';
 import { createProcessAgentLoginService } from './agent-login.js';
+import { managedProviderAccounts } from './managed-provider-accounts.js';
 import {
   createClaudeOAuthTokenProvider,
   createClaudeUsageService,
@@ -40,6 +41,12 @@ export function createServerAgentCredentials(ctx: ServerContext) {
     connectionId?: string | null,
   ): Promise<void> =>
     deps.persistPersonalProviderCredentials?.(userId, provider, write, connectionId) ?? write();
+  const managedAccounts = managedProviderAccounts({
+    store: deps.eventStore,
+    persist: persistPersonal,
+    ownsInstance: (userId) => administratorAccounts.owns(userId),
+    audit: (event) => deps.audit?.recorder.managedAccount(event) ?? Promise.resolve(),
+  });
   const agentLogin =
     deps.agentLogin ??
     createProcessAgentLoginService({
@@ -47,6 +54,13 @@ export function createServerAgentCredentials(ctx: ServerContext) {
       storePersonal: async (userId, provider, credential, target) => {
         if (deps.secretCipher?.isSealed() === true) throw new SealedError();
         const connections = deps.eventStore.userProviderConnections;
+        if (target?.kind === 'managed') {
+          // Still theirs to sign in when the login finishes.
+          if (!(await deps.eventStore.isActiveAdministrator(userId)))
+            throw new Error('only an administrator can sign in a managed account');
+          await managedAccounts.signedIn(userId, provider, credential, target.connectionId);
+          return;
+        }
         const label = providerAccountLabel(provider, credential);
         if (target?.kind === 'add') {
           // Another account of theirs (ADR 0023 §3a). The administrator's turns

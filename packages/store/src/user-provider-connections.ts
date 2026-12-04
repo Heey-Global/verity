@@ -43,6 +43,17 @@ export interface UserProviderConnectionStatus {
   updatedAt: Date;
 }
 
+/** A managed account as its administrators see it; never the credential. */
+export interface ManagedProviderConnectionStatus {
+  id: string;
+  provider: ProviderConnectionKind;
+  label: string | null;
+  /** The one person it serves, or null while it is free. */
+  assigneeId: string | null;
+  managedBy: string | null;
+  updatedAt: Date;
+}
+
 export interface ProviderConnectionInput {
   credential: string;
   baseUrl?: string | null;
@@ -353,6 +364,127 @@ export class UserProviderConnectionStore {
       // Only a removed default is replaced; a person without one keeps it so.
       if (promote && wasDefault) await promoteDefault(tx, userId, removed.provider);
       return true;
+    });
+  }
+
+  /** Every managed account, assigned or free, oldest first (ADR 0023 §3a). */
+  async listManaged(): Promise<ManagedProviderConnectionStatus[]> {
+    const rows = await this.db
+      .selectFrom('provider_connections')
+      .select(['id', 'provider', 'label', 'assignee_id', 'managed_by', 'updated_at'])
+      .where('kind', '=', 'managed')
+      .orderBy('created_at')
+      .orderBy('id')
+      .execute();
+    return rows.map((row) => ({
+      id: row.id,
+      provider: row.provider,
+      label: row.label,
+      assigneeId: row.assignee_id,
+      managedBy: row.managed_by,
+      updatedAt: row.updated_at,
+    }));
+  }
+
+  /** Sign in a new managed account, free until it is assigned; returns its id. */
+  async addManaged(
+    managedBy: string,
+    provider: ProviderConnectionKind,
+    input: ProviderConnectionInput & { label?: string | null },
+  ): Promise<string> {
+    const id = randomUUID();
+    await this.db
+      .insertInto('provider_connections')
+      .values({
+        id,
+        provider,
+        kind: 'managed',
+        label: input.label ?? null,
+        credential: this.cipher.encrypt(input.credential),
+        base_url: input.baseUrl ?? null,
+        models: input.models ?? null,
+        managed_by: managedBy,
+      })
+      .execute();
+    return id;
+  }
+
+  /**
+   * Give a managed account to exactly one person, or with `null` free it. The
+   * previous holder loses it as their default — when `promotePrevious` holds
+   * for them their oldest remaining account takes over — and the new one gets
+   * it as theirs per `newDefault`. Returns the previous holder, or undefined when no
+   * managed account has this id.
+   */
+  async assign(
+    connectionId: string,
+    assigneeId: string | null,
+    options: { promotePrevious: (userId: string) => boolean; newDefault: DefaultChoice },
+  ): Promise<{ previous: string | null } | undefined> {
+    return this.db.transaction().execute(async (tx) => {
+      const row = await tx
+        .selectFrom('provider_connections')
+        .select(['provider', 'assignee_id'])
+        .where('id', '=', connectionId)
+        .where('kind', '=', 'managed')
+        .forUpdate()
+        .executeTakeFirst();
+      if (row === undefined) return undefined;
+      const previous = row.assignee_id;
+      if (previous === assigneeId) return { previous };
+      await tx
+        .updateTable('provider_connections')
+        .set({ assignee_id: assigneeId, updated_at: sql`now()` })
+        .where('id', '=', connectionId)
+        .execute();
+      // A default row is not tied to its holder by a key; left behind it would
+      // point the previous holder at an account that no longer serves them.
+      await tx
+        .deleteFrom('user_provider_defaults')
+        .where('connection_id', '=', connectionId)
+        .execute();
+      if (previous !== null && options.promotePrevious(previous))
+        await promoteDefault(tx, previous, row.provider);
+      if (assigneeId !== null && options.newDefault !== 'never') {
+        const insert = tx
+          .insertInto('user_provider_defaults')
+          .values({ user_id: assigneeId, provider: row.provider, connection_id: connectionId });
+        await (
+          options.newDefault === 'always'
+            ? insert.onConflict((conflict) =>
+                conflict
+                  .columns(['user_id', 'provider'])
+                  .doUpdateSet({ connection_id: connectionId }),
+              )
+            : insert.onConflict((conflict) => conflict.columns(['user_id', 'provider']).doNothing())
+        ).execute();
+      }
+      return { previous };
+    });
+  }
+
+  /**
+   * Remove a managed account. Its holder, if any, gets their oldest remaining
+   * account as default when `promoteHolder` holds. Returns the holder, or
+   * undefined when no managed account has this id.
+   */
+  async removeManaged(
+    connectionId: string,
+    promoteHolder: (userId: string) => boolean,
+  ): Promise<{ holder: string | null; provider: ProviderConnectionKind } | undefined> {
+    return this.db.transaction().execute(async (tx) => {
+      const removed = await tx
+        .deleteFrom('provider_connections')
+        .where('id', '=', connectionId)
+        .where('kind', '=', 'managed')
+        .returning(['provider', 'assignee_id'])
+        .executeTakeFirst();
+      if (removed === undefined) return undefined;
+      const holder = removed.assignee_id;
+      // Its default row went with it (on delete cascade).
+      if (holder !== null && promoteHolder(holder))
+        await promoteDefault(tx, holder, removed.provider);
+      return { holder, provider: removed.provider };
     });
   }
 
