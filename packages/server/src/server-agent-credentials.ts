@@ -80,7 +80,9 @@ export function createServerAgentCredentials(ctx: ServerContext) {
               )
                 throw new Error('this account is not yours to sign in again');
               await connections.updateCredential(target.connectionId, { credential });
-              if (label !== null) await connections.rename(target.connectionId, label);
+              // A name the person gave the account stays theirs.
+              if (label !== null && current.label === null)
+                await connections.rename(target.connectionId, label);
             },
             target.connectionId,
           );

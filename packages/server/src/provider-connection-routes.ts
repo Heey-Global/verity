@@ -24,6 +24,7 @@ const accountParams = z.object({ connectionId }).strict();
 /** Another account, or a new sign-in of one the person already has. */
 const loginBody = z
   .union([
+    z.object({}).strict(),
     z.object({ account: z.literal('add') }).strict(),
     z.object({ account: connectionId }).strict(),
   ])
@@ -113,7 +114,9 @@ export function registerProviderConnectionRoutes(
   app.post('/me/provider-connections/:provider/login', async (request, reply) => {
     unsealed();
     const { provider } = loginProvider.parse(request.params);
-    const body = loginBody.parse(request.body ?? undefined);
+    const parsed = loginBody.parse(request.body ?? undefined);
+    // An empty body is the plain sign-in of the default account.
+    const body = parsed !== undefined && 'account' in parsed ? parsed : undefined;
     const userId = viewerId(request);
     reply.header('cache-control', 'no-store');
     if (body !== undefined && body.account !== 'add') {

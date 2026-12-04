@@ -88,9 +88,11 @@ export type TurnAccount =
 /**
  * Which of the initiator's accounts a turn runs on (ADR 0023 §3a): the one
  * chosen for the session, otherwise their default for the provider. A chosen
- * account that no longer serves them — removed, reassigned, or of another
- * provider — refuses the turn rather than running it on a different account.
- * Everything `personalTurnRefusal` refuses is refused here too.
+ * account of this provider that no longer serves them refuses the turn rather
+ * than running it on a different account. Without a usable choice this is
+ * `personalTurnRefusal`; with one, the only check that applies differently is
+ * the default-login requirement, which the chosen account satisfies — a turn
+ * without a person or in the project's original sandbox never reaches it.
  */
 export async function resolveTurnAccount(
   store: Pick<EventStore, 'userProviderConnections' | 'projectSandboxes' | 'projectTeam'>,
