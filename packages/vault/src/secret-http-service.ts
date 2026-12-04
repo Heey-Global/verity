@@ -56,7 +56,8 @@ const MAX_CONNECTIONS = 32;
  * each allowed three 15 s attempts, which alone would outlast the Server's wait. The budget
  * starts at connect and still covers one download's full retry schedule (about 46 s). With
  * the 30 s decision window and the 15 s upstream call it stays inside the Server's 120 s,
- * so a slow Doppler surfaces as a Doppler timeout rather than a Server-side give-up.
+ * so the Safe ends a slow Doppler itself before the Server gives up: as a Doppler timeout on
+ * `release`, and as a rejection on brokered HTTP, which reports every resolution failure so.
  */
 const RESOLUTION_BUDGET_MS = 60_000;
 /** How long the Safe holds a built credential while the Server commits the approval. */

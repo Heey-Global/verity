@@ -95,6 +95,8 @@ describe('Safe Doppler budget', () => {
         authorize: async () => (asked = true),
       }),
     ).rejects.toBeInstanceOf(RestrictedHttpJsonRejectedError);
+    // Not the invalid key: a key that fails to sign surfaces as BrokeredJwtError, and
+    // signing starts only after every value resolved. The rejection is the budget's.
     expect(signals).toHaveLength(2);
     expect(signals[1]).toBe(signals[0]);
     expect(signals[0]!.aborted).toBe(true);
