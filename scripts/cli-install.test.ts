@@ -83,6 +83,8 @@ function fixture(version = '1.0.0') {
     }),
   );
   const shim = path.join(prefix, 'shim');
+  const temp = path.join(prefix, 'tmp');
+  mkdirSync(temp);
   mkdirSync(shim);
   writeFileSync(
     path.join(shim, 'npm'),
@@ -92,6 +94,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const args=process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(path.join(prefix, 'calls'))}, JSON.stringify(args)+'\\n');
+fs.appendFileSync(${JSON.stringify(path.join(prefix, 'caches'))}, process.env.npm_config_cache+'\\n');
 if(args[0]==='root') {console.log(${JSON.stringify(path.join(prefix, 'lib/node_modules'))});process.exit(0)}
 if(args[0]==='prefix') {console.log(${JSON.stringify(prefix)});process.exit(0)}
 if(args[0]==='install') args[args.indexOf('verity-test-cli@2.0.0')]=${JSON.stringify(tarballs['2.0.0'])};
@@ -110,6 +113,7 @@ process.exit(result.status ?? 1);
   return {
     prefix,
     tarball,
+    temp,
     run(override?: string, id = 'fixture') {
       return spawnSync(
         process.execPath,
@@ -123,6 +127,7 @@ process.exit(result.status ?? 1);
           env: {
             ...process.env,
             PATH: `${shim}:${process.env.PATH}`,
+            TMPDIR: temp,
             npm_config_cache: path.join(prefix, 'cache'),
             npm_config_ignore_scripts: 'true',
           },
@@ -215,6 +220,26 @@ describe('locked CLI installation', () => {
     expect(repeat.status, repeat.stderr).toBe(0);
     expect(repeat.stdout).toContain('Reusing verified CLI');
     expect(spawnSync(command, [], { encoding: 'utf8' }).stdout.trim()).toBe('1.0.0');
+  });
+
+  it('leaves no npm cache behind, whether the install succeeds or fails', () => {
+    // An image build commits whatever npm caches into the install's layer; the
+    // Server image carried about 1 GB of fetched tarballs nobody reads again.
+    const assertNoCacheLeft = (item: ReturnType<typeof fixture>) => {
+      const caches = readFileSync(path.join(item.prefix, 'caches'), 'utf8').trim().split('\n');
+      expect(new Set(caches).size).toBe(1);
+      expect(caches[0]!.startsWith(`${item.temp}${path.sep}`)).toBe(true);
+      expect(existsSync(caches[0]!)).toBe(false);
+      expect(existsSync(path.join(item.prefix, 'cache'))).toBe(false);
+    };
+    const installed = fixture();
+    const result = installed.run();
+    expect(result.status, result.stderr).toBe(0);
+    assertNoCacheLeft(installed);
+    const rejected = fixture();
+    copyFileSync(tarballs['2.0.0']!, rejected.tarball);
+    expect(rejected.run().status).not.toBe(0);
+    assertNoCacheLeft(rejected);
   });
 
   it('rejects modified tarballs before exposing a CLI', () => {

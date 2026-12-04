@@ -11,6 +11,7 @@ import {
   symlinkSync,
   readdirSync,
   lstatSync,
+  mkdtempSync,
   readlinkSync,
   openSync,
   readSync,
@@ -19,6 +20,7 @@ import {
   realpathSync,
   constants,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 import console from 'node:console';
@@ -116,6 +118,25 @@ export function installCli(
   override,
   bundleRoot = fileURLToPath(new URL('../npm/', import.meta.url)),
 ) {
+  // npm otherwise keeps every tarball it fetched, plus its debug logs, in the
+  // user cache. Nothing reads that cache again, yet an image build bakes it into
+  // the install's layer: about 1 GB across the agent CLIs of the Server image.
+  const cache = mkdtempSync(path.join(tmpdir(), 'verity-cli-npm-cache-'));
+  const removeCache = () => rmSync(cache, { recursive: true, force: true });
+  try {
+    installLocked(id, override, bundleRoot, { ...process.env, npm_config_cache: cache });
+  } catch (error) {
+    try {
+      removeCache();
+    } catch {
+      /* Report the install's own failure rather than a follow-on one. */
+    }
+    throw error;
+  }
+  removeCache();
+}
+
+function installLocked(id, override, bundleRoot, env) {
   if (!/^[a-z][a-z0-9-]*$/.test(id)) throw new Error('Invalid CLI bundle name');
   const source = path.join(bundleRoot, id);
   const manifest = JSON.parse(readFileSync(path.join(source, 'package.json'), 'utf8'));
@@ -136,9 +157,9 @@ export function installCli(
   if (!/^\d+\.\d+\.\d+(?:-[\da-zA-Z.-]+)?(?:\+[\da-zA-Z.-]+)?$/.test(version)) {
     throw new Error('CLI version must be exact');
   }
-  const npm = (args, cwd) => execFileSync('npm', args, { cwd, stdio: 'inherit' });
-  const globalRoot = execFileSync('npm', ['root', '-g'], { encoding: 'utf8' }).trim();
-  const prefix = execFileSync('npm', ['prefix', '-g'], { encoding: 'utf8' }).trim();
+  const npm = (args, cwd) => execFileSync('npm', args, { cwd, env, stdio: 'inherit' });
+  const globalRoot = execFileSync('npm', ['root', '-g'], { env, encoding: 'utf8' }).trim();
+  const prefix = execFileSync('npm', ['prefix', '-g'], { env, encoding: 'utf8' }).trim();
   const destination = path.join(globalRoot, '.verity-cli', id);
   const fillOnly = FILL_ONLY_BUNDLES.has(id);
   const receipt = path.join(destination, 'verity-install.json');
