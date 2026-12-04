@@ -11,6 +11,7 @@ import {
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { DopplerSecretResolutionError } from './doppler-secret-resolver.js';
+import { createBrokeredHttpTool } from './brokered-http-tool.js';
 import { createSecretAccess } from './secret-access.js';
 import { createInMemorySecretAuditLog } from './secret-audit-log.js';
 
@@ -95,8 +96,44 @@ describe('brokered HTTP through the Safe service', () => {
     expect(approvals).toHaveLength(1);
     expect(result.status).toBe(200);
     expect(JSON.stringify(result)).not.toContain('secret-value-marker');
-    // The Server's copy of the decrypted Doppler token is wiped once it is handed over.
+    // The decrypted token buffer is wiped once handed over; the JSON frame's string
+    // copy cannot be, which secret-access.ts records as an accepted exposure.
     expect(decrypted.every((token) => token.every((byte) => byte === 0))).toBe(true);
+  });
+
+  it('still audits the use once the approval is committed, naming secret and host', async () => {
+    root = await mkdtemp(join(tmpdir(), 'vsa-'));
+    const socketPath = join(root, 'secret-http.sock');
+    safe = await startSecretHttpServer({
+      socketPath,
+      resolveSecret: async () => Buffer.from('secret-value-marker'),
+      transport: async (input) => {
+        await input.authorizeRequest();
+        return { status: 204, body: null };
+      },
+    });
+    const audit = createInMemorySecretAuditLog();
+    const tool = createBrokeredHttpTool({
+      getProjectBindings: async () => [binding],
+      secretAccess: createSecretAccess(
+        async () => Buffer.from('dp.st.prod.person-token'),
+        async () => 'user-1',
+        audit,
+        socketPath,
+      ),
+      consumeApproval: async () => true,
+    });
+    await tool('project-1', 'session-1', 'turn-1', {
+      id: 'call-1',
+      name: 'verity_http_request',
+      input: request,
+    });
+    const events = await audit.query({ projectId: 'project-1' });
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      kind: 'secret_used',
+      usage: { references: ['API_TOKEN'], delivery: 'http', targetHost: 'api.example.com' },
+    });
   });
 
   // No silent fallback: without the Safe no secret value is resolved in the Server,

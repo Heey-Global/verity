@@ -162,6 +162,9 @@ async function useHttpViaSafe(
         dopplerProject: scope.dopplerProject,
         dopplerConfig: scope.dopplerConfig,
         secretName: name,
+        // The frame is JSON, so the token crosses as a string. Strings cannot be wiped;
+        // that copy lives until this call returns and is accepted (ADR 0034: the Server
+        // still decrypts each Doppler credential a request needs).
         token: Buffer.from(token).toString('utf8'),
       });
     }

@@ -261,7 +261,14 @@ async function serveConnection(
         const decision = decisionFrameSchema.safeParse(await frames.next());
         return decision.success && decision.data.type === 'proceed';
       },
-      transport: (request) => transport({ ...request, signal: aborted.signal }),
+      transport: (request) =>
+        transport({
+          ...request,
+          signal:
+            request.signal === undefined
+              ? aborted.signal
+              : AbortSignal.any([request.signal, aborted.signal]),
+        }),
     });
     const result = await connector.execute(frame.request);
     writeFrame(socket, { type: 'result', ...result }, true);
