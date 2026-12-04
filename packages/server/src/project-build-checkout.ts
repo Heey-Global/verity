@@ -115,6 +115,11 @@ check_head() {
     fail 'The project checkout changed before the fast-forward'
 }
 check_head "$1" "$2"
+if [ "$2" != "$3" ]; then
+  git index-pack --stdin --fix-thin >/dev/null
+  git rev-list --objects --quiet "$3" --not "$2" >/dev/null 2>&1 ||
+    fail 'The transferred history is incomplete'
+fi
 tracked=$(git status --porcelain --untracked-files=no --ignore-submodules=none)
 [ -z "$tracked" ] ||
   fail 'The project checkout has uncommitted changes'
@@ -126,9 +131,6 @@ untracked=$(git ls-files --others -- .devcontainer)
 [ -z "$untracked" ] ||
   fail 'The project checkout has untracked devcontainer files'
 if [ "$2" != "$3" ]; then
-  git index-pack --stdin --fix-thin >/dev/null
-  git rev-list --objects --quiet "$3" --not "$2" >/dev/null 2>&1 ||
-    fail 'The transferred history is incomplete'
   check_head "$1" "$2"
   git merge --ff-only --no-autostash --no-overwrite-ignore --quiet "$3"
 fi
