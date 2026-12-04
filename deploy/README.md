@@ -441,11 +441,20 @@ service key, the container name and the DNS identity are all
 
 The gateway also performs brokered HTTP requests (`verity_http_request`): it
 fetches the referenced Doppler values, builds the credential header or signs the
-JWT, refuses internal destinations and redacts the response. The Server talks to
-it over `secret-http.sock`, next to the control socket on the same volume, and
-keeps the approval itself. Run the gateway from the same image as the Server. A
-gateway from an older release does not offer this socket, and brokered HTTP then
-fails with a Secret Safe connection error instead of falling back to the Server.
+JWT, refuses internal destinations and redacts the response. It also fetches the
+values the trusted CLI (`verity_secret_run`) and managed dev servers receive;
+those still pass through the Server, because they are delivered into the sandbox.
+The Server talks to it over `secret-http.sock`, next to the control socket on the
+same volume, and keeps approvals and the audit record itself.
+
+Run the gateway from the same image as the Server. Before it decrypts a Doppler
+token, the Server asks the gateway which operations it offers. A gateway that is
+missing, or from a release that lacks the operation, fails the call with a
+Secret Safe connection error instead of falling back to the Server, and the
+Server log names the socket and the missing operation. Both services take their
+image from `VERITY_SERVER_IMAGE`. On a manual Compose installation, recreate both
+after changing it, with `docker compose up -d` rather than restarting only the
+Server service.
 
 After unlocking Verity, verify connector forwarding, stable-name TLS, exact
 provisioning, and non-member denial from the Docker host. Supplying a second,

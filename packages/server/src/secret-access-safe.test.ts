@@ -1,14 +1,16 @@
 import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
   RestrictedHttpJsonRejectedError,
+  SecretSafeOutdatedError,
   SecretSafeUnavailableError,
   startSecretHttpServer,
   type SecretHttpServer,
 } from '@verity/vault';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DopplerSecretResolutionError } from './doppler-secret-resolver.js';
 import { createBrokeredHttpTool } from './brokered-http-tool.js';
@@ -31,9 +33,13 @@ const request = {
 
 let root: string | undefined;
 let safe: SecretHttpServer | undefined;
+let oldSafe: Server | undefined;
 afterEach(async () => {
+  vi.restoreAllMocks();
   await safe?.close();
   safe = undefined;
+  await new Promise<void>((resolve) => (oldSafe ? oldSafe.close(() => resolve()) : resolve()));
+  oldSafe = undefined;
   if (root !== undefined) await rm(root, { recursive: true, force: true });
   root = undefined;
 });
@@ -161,5 +167,106 @@ describe('brokered HTTP through the Safe service', () => {
       }),
     ).rejects.toBeInstanceOf(RestrictedHttpJsonRejectedError);
     expect(decrypted).toEqual([]);
+  });
+});
+
+/** A Safe from the release before `status`: it rejects every frame it does not know. */
+async function startOldSafe(socketPath: string): Promise<void> {
+  const server = createServer((socket) => {
+    socket.once('data', () => socket.end('{"type":"error","kind":"rejected"}\n'));
+  });
+  await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+  oldSafe = server;
+}
+
+const releaseInput = {
+  projectId: 'project-1',
+  reference: 'API_TOKEN',
+  person: { sessionId: 'session-1', turnId: 'turn-1' },
+};
+
+describe('secret release through the Safe service', () => {
+  it('fetches the value in the Safe with the person token and wipes the decrypted copy', async () => {
+    root = await mkdtemp(join(tmpdir(), 'vsa-'));
+    const socketPath = join(root, 'secret-http.sock');
+    const seen: unknown[] = [];
+    safe = await startSecretHttpServer({
+      socketPath,
+      resolveSecret: async (source) => {
+        seen.push(source);
+        return Buffer.from('secret-value-marker');
+      },
+    });
+    const { secretAccess, decrypted } = access(socketPath);
+    const value = await secretAccess.release([binding], releaseInput);
+    expect(Buffer.from(value).toString('utf8')).toBe('secret-value-marker');
+    expect(seen).toEqual([
+      {
+        projectId: 'project-1',
+        dopplerProject: 'acme-api',
+        dopplerConfig: 'prod',
+        secretName: 'API_TOKEN',
+        token: 'dp.st.prod.person-token',
+      },
+    ]);
+    expect(decrypted.every((token) => token.every((byte) => byte === 0))).toBe(true);
+  });
+
+  // The agent-facing message is built from the phase; losing it in transit would turn a
+  // revoked Doppler token into an unexplained failure of the trusted CLI.
+  it('keeps the Doppler failure phase the Safe reports', async () => {
+    root = await mkdtemp(join(tmpdir(), 'vsa-'));
+    const socketPath = join(root, 'secret-http.sock');
+    safe = await startSecretHttpServer({
+      socketPath,
+      resolveSecret: async () => {
+        throw new DopplerSecretResolutionError(
+          'Secret resolution failed during Doppler authentication (HTTP 401). No secret value was exposed.',
+          'Doppler authentication',
+          401,
+          'project-settings@v1',
+        );
+      },
+    });
+    const { secretAccess } = access(socketPath);
+    await expect(secretAccess.release([binding], releaseInput)).rejects.toMatchObject({
+      name: 'DopplerSecretResolutionError',
+      phase: 'Doppler authentication',
+      httpStatus: 401,
+      projectConfiguration: 'project-settings@v1',
+      message:
+        'Secret resolution failed during Doppler authentication (HTTP 401), project ' +
+        'configuration `project-settings@v1`. No secret value was exposed.',
+    });
+  });
+
+  // No silent fallback, and nothing decrypted for a Safe that cannot do the work.
+  it.each([
+    ['release', (a: ReturnType<typeof access>) => a.secretAccess.release([binding], releaseInput)],
+    ['use-http', (a: ReturnType<typeof access>) => a.secretAccess.useHttp(call(async () => true))],
+  ] as const)('refuses %s against a Safe from an older release', async (operation, run) => {
+    root = await mkdtemp(join(tmpdir(), 'vsa-'));
+    const socketPath = join(root, 'secret-http.sock');
+    await startOldSafe(socketPath);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const subject = access(socketPath);
+    const failure = run(subject);
+    await expect(failure).rejects.toBeInstanceOf(SecretSafeOutdatedError);
+    await expect(failure).rejects.toMatchObject({ phase: 'Secret Safe connection' });
+    expect(subject.decrypted).toEqual([]);
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining(
+        `does not offer \`${operation}\`; update the agent gateway container`,
+      ),
+    );
+  });
+
+  it('fails release with a Safe connection error when no gateway is configured', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const subject = access(undefined);
+    await expect(subject.secretAccess.release([binding], releaseInput)).rejects.toBeInstanceOf(
+      SecretSafeUnavailableError,
+    );
+    expect(subject.decrypted).toEqual([]);
   });
 });

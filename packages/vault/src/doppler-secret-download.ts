@@ -38,18 +38,22 @@ export const DOPPLER_MAX_TIMEOUT_MS = 2 ** 32 - 1;
 export const DOPPLER_SECRET_NAME = /^[A-Z][A-Z0-9_]*$/;
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 
-export type DopplerSecretResolutionPhase =
-  | 'project configuration'
-  | 'secret alias'
-  | 'Doppler connection'
-  | 'Doppler binding'
-  | 'Doppler authentication'
-  | 'Doppler request start'
-  | 'Doppler request timeout'
-  | 'Doppler response status'
-  | 'Doppler response format'
-  /** The Safe service that fetches the values could not be reached. */
-  | 'Secret Safe connection';
+/** Every phase a secret resolution can fail in; the Safe's error frames carry one. */
+export const DOPPLER_SECRET_RESOLUTION_PHASES = [
+  'project configuration',
+  'secret alias',
+  'Doppler connection',
+  'Doppler binding',
+  'Doppler authentication',
+  'Doppler request start',
+  'Doppler request timeout',
+  'Doppler response status',
+  'Doppler response format',
+  /** The Safe service that fetches the values could not be reached or is outdated. */
+  'Secret Safe connection',
+] as const;
+
+export type DopplerSecretResolutionPhase = (typeof DOPPLER_SECRET_RESOLUTION_PHASES)[number];
 
 export class DopplerSecretResolutionError extends Error {
   constructor(

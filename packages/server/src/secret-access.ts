@@ -1,18 +1,19 @@
 import { createHash } from 'node:crypto';
 import { brokeredHttpRequestAliases } from '@verity/secret-contracts';
 import {
+  assertSecretSafeOperation,
+  releaseSecretValue,
   restrictedHttpRequestHash,
+  SecretSafeOutdatedError,
   SecretSafeUnavailableError,
   useSecretHttp,
   type SecretHttpSource,
+  type SecretSafeOperation,
 } from '@verity/vault';
 import type { BrokeredHttpProjectBinding } from './brokered-http-tool.js';
 import type { createStoreDopplerCredentials, DopplerPerson } from './doppler-credential.js';
 import { resolveSecretReference } from './doppler-secret-reference.js';
-import {
-  resolveDopplerProjectSecret,
-  listDopplerProjectSecretNames,
-} from './doppler-secret-resolver.js';
+import { listDopplerProjectSecretNames } from './doppler-secret-resolver.js';
 import {
   assertProjectTransportAuthority,
   projectTransportSignal,
@@ -133,7 +134,7 @@ async function useHttpViaSafe(
   }
   // Validates the request first, so an invalid call never decrypts a token.
   const expectedHash = restrictedHttpRequestHash(input.request);
-  if (deps.socketPath === undefined) throw new SecretSafeUnavailableError();
+  const socketPath = await requireSafe(deps.socketPath, 'use-http');
   const tokens: Uint8Array[] = [];
   let secrets: SecretHttpSource[];
   try {
@@ -165,7 +166,7 @@ async function useHttpViaSafe(
         // The frame is JSON, so the token crosses as a string. Strings cannot be wiped;
         // that copy lives until this call returns and is accepted (ADR 0034: the Server
         // still decrypts each Doppler credential a request needs).
-        token: Buffer.from(token).toString('utf8'),
+        token: Buffer.from(token.buffer, token.byteOffset, token.byteLength).toString('utf8'),
       });
     }
   } catch {
@@ -176,7 +177,7 @@ async function useHttpViaSafe(
   }
   try {
     return await useSecretHttp({
-      socketPath: deps.socketPath,
+      socketPath,
       projectId: input.projectId,
       request: input.request,
       secrets,
@@ -190,13 +191,52 @@ async function useHttpViaSafe(
       signal: projectTransportSignal(AbortSignal.timeout(SAFE_HTTP_TIMEOUT_MS)),
     });
   } catch (error) {
-    if (error instanceof SecretSafeUnavailableError) {
-      console.error(
-        `verity: the Secret Safe service is unreachable at ${deps.socketPath}; brokered HTTP ` +
-          'needs an agent gateway container from the same release as the Server',
-      );
-    }
+    reportSafeFailure(error, socketPath, 'use-http');
     throw error;
+  }
+}
+
+/**
+ * Checks that the Safe offers `operation` before anything is decrypted for it. There is
+ * no fallback: an unreachable or outdated Safe fails the call with a Secret Safe
+ * connection error, and the operator log says what to do.
+ */
+async function requireSafe(
+  socketPath: string | undefined,
+  operation: SecretSafeOperation,
+): Promise<string> {
+  if (socketPath === undefined) {
+    console.error(
+      'verity: no agent gateway is configured, so the Secret Safe service cannot ' +
+        `${SAFE_OPERATION_PURPOSE[operation]}`,
+    );
+    throw new SecretSafeUnavailableError();
+  }
+  try {
+    await assertSecretSafeOperation(socketPath, operation);
+  } catch (error) {
+    reportSafeFailure(error, socketPath, operation);
+    throw error;
+  }
+  return socketPath;
+}
+
+const SAFE_OPERATION_PURPOSE: Record<SecretSafeOperation, string> = {
+  'use-http': 'perform brokered HTTP requests',
+  release: 'release secrets for the trusted CLI and managed dev servers',
+};
+
+function reportSafeFailure(error: unknown, socketPath: string, operation: SecretSafeOperation) {
+  if (error instanceof SecretSafeOutdatedError) {
+    console.error(
+      `verity: the Secret Safe service at ${socketPath} does not offer \`${operation}\`; ` +
+        'update the agent gateway container to the same release as the Server',
+    );
+  } else if (error instanceof SecretSafeUnavailableError) {
+    console.error(
+      `verity: the Secret Safe service is unreachable at ${socketPath}; it needs an agent ` +
+        `gateway container from the same release as the Server to ${SAFE_OPERATION_PURPOSE[operation]}`,
+    );
   }
 }
 
@@ -207,20 +247,40 @@ export function createSecretAccess(
   dopplerCredentialFor: ReturnType<typeof createStoreDopplerCredentials>,
   dopplerPersonId: (person: DopplerPerson) => Promise<string | null>,
   audit: SecretAuditLog,
-  /** The Safe service's brokered HTTP socket; undefined when no gateway is configured. */
+  /** The Safe service's socket; undefined when no gateway is configured. */
   secretHttpSocketPath?: string,
 ) {
+  // Values for the trusted CLI and managed dev servers still pass through the Server,
+  // because they are delivered into the sandbox, but the Safe fetches them (ADR 0034).
   const resolveSecret: BrokeredSecretResolver = async ({ person, connectionId, ...input }) => {
+    const socketPath = await requireSafe(secretHttpSocketPath, 'release');
     const token = await dopplerCredentialFor(
       await dopplerPersonId(person),
       input.projectId,
       connectionId,
       input,
     );
+    let tokenText: string;
     try {
-      return await resolveDopplerProjectSecret({ ...input, token });
+      // As for brokered HTTP, the token crosses the socket as a string (see above).
+      tokenText = Buffer.from(token.buffer, token.byteOffset, token.byteLength).toString('utf8');
     } finally {
       token.fill(0);
+    }
+    try {
+      return await releaseSecretValue({
+        socketPath,
+        projectId: input.projectId,
+        source: {
+          dopplerProject: input.dopplerProject,
+          dopplerConfig: input.dopplerConfig,
+          secretName: input.secretName,
+          token: tokenText,
+        },
+      });
+    } catch (error) {
+      reportSafeFailure(error, socketPath, 'release');
+      throw error;
     }
   };
   const recordUse: RecordSecretUse = async ({
