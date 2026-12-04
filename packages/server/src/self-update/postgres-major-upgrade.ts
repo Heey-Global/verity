@@ -52,7 +52,7 @@ const UPGRADE_ROLE = 'postgres-upgrade';
 const DATA_ROOT = '/var/lib/postgresql';
 const MAX_RECORD_BYTES = 16 * 1024;
 
-export type PostgresUpgradePhase =
+type PostgresUpgradePhase =
   | 'requested'
   | 'staging'
   | 'staged'
@@ -101,7 +101,7 @@ const RUNNING_IMAGE = /^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,511}$/;
 const isMajor = (value: unknown): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value >= 10 && value <= 999;
 
-export function parsePostgresUpgradeRecord(value: unknown): PostgresUpgradeRecord | undefined {
+function parsePostgresUpgradeRecord(value: unknown): PostgresUpgradeRecord | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
   const keys = Object.keys(record).sort().join(',');
@@ -402,7 +402,7 @@ export const POSTGRES_UPGRADE_SCRIPTS = {
 } as const;
 
 /** One fingerprint line for a cluster; equal lines mean the same logical content. */
-export const FINGERPRINT_QUERY = `with items(x) as (
+const FINGERPRINT_QUERY = `with items(x) as (
   select 'table:' || n.nspname || '.' || c.relname || '=' ||
     (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', n.nspname, c.relname), false, true, '')))[1]::text
   from pg_class c join pg_namespace n on n.oid = c.relnamespace
