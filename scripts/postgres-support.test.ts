@@ -46,7 +46,7 @@ describe('the PostgreSQL support catalog', () => {
   it('keeps every supported major on its own digest pin', () => {
     for (const entry of catalog.majors)
       expect(entry.image).toMatch(
-        new RegExp(`^postgres:${String(entry.major)}[.-][^@]*@sha256:[a-f0-9]{64}$`),
+        new RegExp(`^postgres:${String(entry.major)}(?:[.-][^@]*)?@sha256:[a-f0-9]{64}$`),
       );
   });
 

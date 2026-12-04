@@ -573,7 +573,10 @@ major.
 - **Status.** `/v1/postgres` reports the running major and version, the
   maintained target and its version, the support state, the new-install major and
   the offered upgrade. `bundled` now names the maintained target for the running
-  major.
+  major. The Server reads both this and the earlier four-field answer, because
+  Server and Updater run different versions during every self-update. A Server
+  from before this amendment reads the wider answer as unknown; no release uses
+  that route to decide anything.
 - **Compose.** `verity-compose` keeps an installation on the major its data was
   written by. `deploy/bin/verity-postgres-image` pins that major's image for
   Compose, and a re-run installer no longer recreates an 18 database from a 19

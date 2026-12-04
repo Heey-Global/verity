@@ -51,6 +51,7 @@ ids="$(docker ps -aq --filter "label=com.docker.compose.project=$project" \
   --filter 'label=com.docker.compose.service=postgres' 2>/dev/null)" || exit 0
 
 majors=''
+running_images=''
 if [ -n "$ids" ]; then
   for id in $ids; do
     image="$(docker inspect --format '{{.Config.Image}}' "$id" 2>/dev/null)" \
@@ -58,6 +59,8 @@ if [ -n "$ids" ]; then
     major="$(image_major "$image")"
     [ -n "$major" ] || undetermined "the image of container $id ($image) declares no PG_MAJOR"
     majors="$majors$major
+"
+    running_images="$running_images$image
 "
   done
 else
@@ -106,4 +109,17 @@ if [ -z "$image" ]; then
     "$new_major" "$majors" >&2
   exit 65
 fi
+# Keep the digest the container already runs when it is an official pin of that major:
+# the Updater moves it forward with every Server update (ADR 0008 D14), and this host's
+# installer payload may be older than the Server image that did so. Recreating it from
+# an older catalog would step the database back within its major.
+running="$(printf '%s' "$running_images" | sed '/^$/d' | sort -u)"
+case "$running" in
+  postgres:"$majors"[.-]*@sha256:* | postgres:"$majors"@sha256:*)
+    if [ "$(printf '%s\n' "$running" | wc -l | tr -d ' ')" = 1 ] \
+      && printf '%s\n' "$running" | grep -Eq '^postgres:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$'; then
+      image="$running"
+    fi
+    ;;
+esac
 printf '%s\n' "$image"

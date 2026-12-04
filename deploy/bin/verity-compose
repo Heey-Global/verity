@@ -40,10 +40,10 @@ fi
 
 # An installation keeps the PostgreSQL major its data was written by: Compose must not
 # recreate the database from the new-install pin when a host runs an older supported
-# major (deploy/bin/verity-postgres-image, ADR 0008 D14). Resolved right before the
-# first Compose call, so input validation still runs before Docker is touched, and a
-# refusal blocks only the commands that start workloads: teardown and diagnostics
-# stay available.
+# major (deploy/bin/verity-postgres-image, ADR 0008 D14). Resolved once in the main
+# shell before any Compose call, never inside `$(…)`, so a refusal really ends this
+# script. A refusal blocks only the commands that start workloads: teardown and
+# diagnostics stay available.
 postgres_overlay=''
 postgres_overlay_dir=''
 postgres_resolved=0
@@ -53,6 +53,9 @@ cleanup_postgres_overlay() {
 }
 # Set once, before managed-up installs its own handlers, which call it as well.
 trap cleanup_postgres_overlay EXIT
+trap 'cleanup_postgres_overlay; exit 129' HUP
+trap 'cleanup_postgres_overlay; exit 130' INT
+trap 'cleanup_postgres_overlay; exit 143' TERM
 resolve_postgres_overlay() {
   [ "$postgres_resolved" = 0 ] || return 0
   postgres_resolved=1
@@ -122,6 +125,8 @@ if [ "$requires_gvisor_smoke" = 1 ]; then
   "$script_dir/verity-gvisor-smoke"
 fi
 
+
+resolve_postgres_overlay
 
 if [ -z "${VERITY_DOCKER_SOCKET_GID:-}" ] && [ -S "$socket" ]; then
   gid="$(stat -c '%g' "$socket" 2>/dev/null || stat -f '%g' "$socket" 2>/dev/null || true)"

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 
 import { newInstallImage, parseCatalog } from './postgres-support.mjs';
 
@@ -112,6 +113,26 @@ describe('the PostgreSQL image an installation keeps', () => {
     const h = host({ containers: [{ image: 'postgres:running', major: older.major }] });
     await expect(h.run()).resolves.toMatchObject({ code: 0, stdout: older.image });
     expect(older.image).not.toBe(newInstallImage(catalog));
+  });
+
+  it('keeps the digest an older-major container already runs', async () => {
+    // The Updater moves that digest forward on every Server update; this host's
+    // installer payload, and so its catalog, may be older.
+    const newer = `postgres:${String(older.major)}-alpine@sha256:${'9'.repeat(64)}`;
+    const h = host({ containers: [{ image: newer, major: older.major }] });
+    await expect(h.run()).resolves.toMatchObject({ code: 0, stdout: newer });
+  });
+
+  it('assumes the project and volume names Compose derives itself', () => {
+    // The check looks for `<project>_verity-db` under the same project name Compose
+    // uses. A top-level `name:` or a fixed volume name would make the two disagree,
+    // and the check would miss an existing installation.
+    const compose = parse(readFileSync('deploy/docker-compose.yml', 'utf8')) as {
+      name?: unknown;
+      volumes: Record<string, { name?: unknown } | null>;
+    };
+    expect(compose.name).toBeUndefined();
+    expect(compose.volumes['verity-db']?.name).toBeUndefined();
   });
 
   it('reads the major from the data volume when no container is left', async () => {
