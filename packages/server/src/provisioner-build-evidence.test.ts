@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -22,7 +23,7 @@ afterEach(async () => {
 });
 afterAll(async () => ctx.close());
 
-async function fixture(protectedBuild = false) {
+async function fixture(protectedBuild = false, sourceMode?: 'remote' | 'local') {
   const root = mkdtempSync(join(tmpdir(), 'verity-provision-evidence-'));
   roots.push(root);
   const source = join(root, 'example-org-example-repo');
@@ -47,7 +48,9 @@ async function fixture(protectedBuild = false) {
     repo: 'example-repo',
     containerName: 'dev-example-org-example-repo',
     state: 'active',
+    ...(sourceMode === 'local' ? { kind: 'local' } : {}),
   });
+  const remotePath = join(root, 'origin');
   const docker = fakeDocker({
     inspectImageIdentity: async () => ({
       id: 'sha256:evidence-image',
@@ -63,6 +66,20 @@ async function fixture(protectedBuild = false) {
     db: ctx.db,
     docker: docker.client,
     hostCloneRoot: root,
+    ...(sourceMode === 'remote'
+      ? {
+          git: async (args) => ({
+            stdout: execFileSync(
+              'git',
+              args.map((arg) =>
+                arg === 'https://github.com/example-org/example-repo' ? remotePath : arg,
+              ),
+              { encoding: 'utf8' },
+            ),
+            stderr: '',
+          }),
+        }
+      : {}),
     defaultImageRef: 'base:current',
     devcontainerBuild: build,
     projectEgressEnabled: async () => protectedBuild,
@@ -77,7 +94,7 @@ async function fixture(protectedBuild = false) {
       server: async () => ({ release: 'test', generation: null }),
     }),
   });
-  return { id, source, build, docker, provisioner, command, log };
+  return { id, source, remotePath, build, docker, provisioner, command, log };
 }
 
 describe('provisioner build evidence', () => {
@@ -142,5 +159,101 @@ describe('provisioner build evidence', () => {
       snapshotFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
     });
     expect(events[1]!.imageId).toBe('sha256:evidence-image');
+  });
+});
+
+describe('manual rebuild from the remote default branch', () => {
+  function git(path: string, ...args: string[]) {
+    return execFileSync(
+      'git',
+      [
+        '-C',
+        path,
+        '-c',
+        'user.name=Verity Test',
+        '-c',
+        'user.email=test@example.com',
+        '-c',
+        'commit.gpgsign=false',
+        ...args,
+      ],
+      { encoding: 'utf8' },
+    ).trim();
+  }
+
+  async function remoteFixture(configureBranch = false) {
+    const f = await fixture(false, 'remote');
+    git(f.source, 'init', '-b', 'release');
+    git(f.source, 'add', '.');
+    git(f.source, 'commit', '-m', 'Initial project');
+    const before = git(f.source, 'rev-parse', 'HEAD');
+    const session = join(f.source, '.verity-sessions', 'test');
+    git(f.source, 'worktree', 'add', '-b', 'session-test', session);
+    git(f.source, 'clone', f.source, f.remotePath);
+    writeFileSync(join(f.remotePath, 'input'), 'after merge');
+    git(f.remotePath, 'commit', '-am', 'Externally merged change');
+    const after = git(f.remotePath, 'rev-parse', 'HEAD');
+    if (configureBranch) {
+      await ctx.store.updateProjectSettings(f.id, { defaultBranch: 'release' });
+      git(f.remotePath, 'branch', 'other', before);
+      git(f.remotePath, 'symbolic-ref', 'HEAD', 'refs/heads/other');
+    }
+    return { ...f, before, after, session };
+  }
+
+  it.each([false, true])(
+    'builds the fetched bytes and leaves the session alone (configured branch=%s)',
+    async (configured) => {
+      const f = await remoteFixture(configured);
+      const hash = (contents: Buffer) => createHash('sha256').update(contents).digest('hex');
+      f.build.mockImplementation(async ({ workspaceFolder, noCache }) => {
+        expect(noCache).toBe(true);
+        expect(hash(readFileSync(join(workspaceFolder, 'input')))).toBe(
+          hash(readFileSync(join(f.remotePath, 'input'))),
+        );
+        return { stdout: '', stderr: '' };
+      });
+      writeFileSync(join(f.source, 'untracked'), 'keep');
+      await f.provisioner.recreateContainer(f.id, { forceRebuild: true });
+      expect(f.build).toHaveBeenCalledOnce();
+      expect(git(f.source, 'rev-parse', 'HEAD')).toBe(f.after);
+      expect(git(f.session, 'rev-parse', 'HEAD')).toBe(f.before);
+      expect(readFileSync(join(f.source, 'untracked'), 'utf8')).toBe('keep');
+    },
+  );
+
+  it('builds the existing checkout for a project without a remote', async () => {
+    const f = await fixture(false, 'local');
+    git(f.source, 'init', '-b', 'main');
+    git(f.source, 'add', '.');
+    git(f.source, 'commit', '-m', 'Initial project');
+    const before = git(f.source, 'rev-parse', 'HEAD');
+
+    await f.provisioner.recreateContainer(f.id, { forceRebuild: true });
+    expect(f.build).toHaveBeenCalledOnce();
+    expect(git(f.source, 'rev-parse', 'HEAD')).toBe(before);
+  });
+
+  it.each([
+    ['unavailable remote', 'Could not update the project checkout'],
+    ['local edits', 'uncommitted changes'],
+    ['divergent branch', 'commits outside the remote default branch'],
+  ])('keeps the active sandbox and local checkout on %s', async (failure, message) => {
+    const f = await remoteFixture();
+    if (failure === 'unavailable remote') rmSync(f.remotePath, { recursive: true });
+    if (failure === 'local edits') writeFileSync(join(f.source, 'input'), 'local edit');
+    if (failure === 'divergent branch')
+      git(f.source, 'commit', '--allow-empty', '-m', 'Local commit');
+    const originalHead = git(f.source, 'rev-parse', 'HEAD');
+    const original = readFileSync(join(f.source, 'input'), 'utf8');
+
+    await expect(f.provisioner.recreateContainer(f.id, { forceRebuild: true })).rejects.toThrow(
+      message,
+    );
+    expect((await ctx.store.getProject(f.id))?.provisionWarning).toContain(message);
+    expect(git(f.source, 'rev-parse', 'HEAD')).toBe(originalHead);
+    expect(readFileSync(join(f.source, 'input'), 'utf8')).toBe(original);
+    expect(f.build).not.toHaveBeenCalled();
+    expect(f.docker.calls.some((call) => call.method === 'stopContainer')).toBe(false);
   });
 });
