@@ -103,7 +103,9 @@ export type SessionPullRequestStatus = z.infer<typeof sessionPullRequestStatusSc
  */
 export const sessionIssueSchema = z.object({
   number: z.number().int().positive(),
-  source: z.enum(['branch', 'chosen']).catch('branch'),
+  // A source this client does not know is not the branch's: it is shown as
+  // it is, never hidden as the issue of a branch the session left.
+  source: z.enum(['branch', 'chosen']).catch('chosen'),
   repositoryId: z.string().min(1).optional(),
   kind: z.enum(['github', 'forgejo']).optional().catch(undefined),
   owner: z.string().min(1).optional(),

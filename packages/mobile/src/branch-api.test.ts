@@ -45,9 +45,10 @@ it("tells an older server's missing issue apart from none, and drops a malformed
   ).toMatchObject({ number: 128, source: 'chosen' });
   // A field this client cannot read must not fail the whole branch list.
   expect(branchListSchema.parse({ ...base, issue: { number: 'x' } }).issue).toBeUndefined();
-  // An unknown source from a newer server still shows the number.
+  // An unknown source from a newer server still shows the number, also when the
+  // branch names another one: only a `branch` source follows the branch.
   expect(branchListSchema.parse({ ...base, issue: { number: 7, source: 'later' } }).issue).toEqual({
     number: 7,
-    source: 'branch',
+    source: 'chosen',
   });
 });
