@@ -87,6 +87,8 @@ async function deployment() {
       entrypoint: ['psql'],
       command: [
         '-X',
+        // Quiet: no command tag after `insert ... returning`.
+        '-q',
         '-w',
         '-v',
         'ON_ERROR_STOP=1',
@@ -250,6 +252,18 @@ try {
   });
   console.log('PostgreSQL major upgrade smoke passed.');
 } finally {
-  for (const name of owned.containers) await ignoreMissing(() => docker.removeContainer(name));
-  for (const volume of owned.volumes) await ignoreMissing(() => docker.removeVolume(volume));
+  // Best effort, each on its own: a cleanup failure must neither hide the scenario's
+  // own error nor stop the removals after it.
+  const remove = async (what, work) => {
+    try {
+      await work();
+    } catch (error) {
+      if (!(error instanceof DockerError) || !/not_found/.test(error.kind))
+        console.error(
+          `cleanup of ${what} failed: ${error instanceof Error ? error.message : error}`,
+        );
+    }
+  };
+  for (const name of owned.containers) await remove(name, () => docker.removeContainer(name));
+  for (const volume of owned.volumes) await remove(volume, () => docker.removeVolume(volume));
 }
