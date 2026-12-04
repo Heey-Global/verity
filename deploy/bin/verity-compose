@@ -74,7 +74,9 @@ resolve_postgres_overlay() {
       printf 'verity-compose: %s is not a private directory of this user\n' "$postgres_overlay_dir" >&2
       exit 70
     fi
-    postgres_overlay="$postgres_overlay_dir/postgres-image.yml"
+    # One file per Compose project, so two installations never read each other's pin.
+    overlay_project="$(printf '%s' "${postgres_project:-${COMPOSE_PROJECT_NAME:-default}}" | tr -cd 'A-Za-z0-9_-')"
+    postgres_overlay="$postgres_overlay_dir/postgres-image-${overlay_project:-default}.yml"
     printf 'services:\n  postgres:\n    image: %s\n' "$postgres_image" >"$postgres_overlay.$$" \
       && mv -f "$postgres_overlay.$$" "$postgres_overlay" || exit 70
     printf 'verity-compose: keeping the installed PostgreSQL major: %s\n' "$postgres_image" >&2

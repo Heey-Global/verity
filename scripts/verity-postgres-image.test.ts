@@ -160,7 +160,7 @@ describe('the PostgreSQL image an installation keeps', () => {
     },
   );
 
-  it('refuses a major this release does not support, including the pre-18 layout', async () => {
+  it('refuses a major this release does not support, from a container or the data volume', async () => {
     for (const evidence of [
       { containers: [{ image: 'postgres:old', major: unsupported }] },
       { volume: [String(unsupported)] },
@@ -224,7 +224,7 @@ describe.skipIf(olderEntry === undefined)(
         join(process.cwd(), 'deploy/docker-compose.runner-supervisor.yml'),
       ]);
       const overlay = files.at(-1)!;
-      expect(overlay).toMatch(/verity-postgres-image-\d+\/postgres-image\.yml$/);
+      expect(overlay).toMatch(/verity-postgres-image-\d+\/postgres-image-verity\.yml$/);
       expect(readFileSync(overlay, 'utf8')).toBe(
         `services:\n  postgres:\n    image: ${older.image}\n`,
       );

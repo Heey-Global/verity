@@ -427,7 +427,7 @@ LABEL org.verity.postgres-image=${VERITY_BUNDLED_POSTGRES_IMAGE}
 # `node scripts/postgres-support.mjs label`. The label above keeps naming the
 # image new installs start on, which is all Updaters from before the catalog
 # understand; this one lets a host on an older supported major keep receiving
-# that major's fixes. Empty on PR/local builds, like the label above.
+# that major's fixes. Empty on local builds, which the Updater reads as no claim.
 ARG VERITY_BUNDLED_POSTGRES_SUPPORT=
 LABEL org.verity.postgres-support=${VERITY_BUNDLED_POSTGRES_SUPPORT}
 
