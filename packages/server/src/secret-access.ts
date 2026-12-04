@@ -128,6 +128,9 @@ async function useHttpViaSafe(
     dopplerPersonId: (person: DopplerPerson) => Promise<string | null>;
   },
 ) {
+  if (input.transport !== undefined) {
+    throw new Error('brokered HTTP through the Safe service does not accept a local transport');
+  }
   // Validates the request first, so an invalid call never decrypts a token.
   restrictedHttpRequestHash(input.request);
   if (deps.socketPath === undefined) throw new SecretSafeUnavailableError();

@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -242,6 +243,41 @@ describe('Safe brokered HTTP dialogue', () => {
         authorize: async () => true,
       }),
     ).rejects.toBeInstanceOf(BrokeredJwtError);
+  });
+
+  // The Server owns the approval: a Safe that answers without asking for it, or asks
+  // for a different request's fence, must not get its result accepted.
+  it.each([
+    ['answers without asking for the approval', () => ({ type: 'result', status: 200, body: {} })],
+    [
+      'asks for the fence of another request',
+      () => ({ type: 'ready', requestHash: 'a'.repeat(64) }),
+    ],
+  ])('refuses a Safe that %s', async (_case, firstReply) => {
+    root = await mkdtemp(join(tmpdir(), 'vsh-'));
+    const socketPath = join(root, 'secret-http.sock');
+    const fake: Server = createServer((socket) => {
+      socket.once('data', () => {
+        socket.write(`${JSON.stringify(firstReply())}\n`);
+        socket.write(`${JSON.stringify({ type: 'result', status: 200, body: {} })}\n`);
+      });
+    });
+    await new Promise<void>((resolve) => fake.listen(socketPath, resolve));
+    let asked = false;
+    try {
+      await expect(
+        useSecretHttp({
+          socketPath,
+          projectId: 'p',
+          request,
+          secrets,
+          authorize: async () => (asked = true),
+        }),
+      ).rejects.toBeInstanceOf(RestrictedHttpJsonRejectedError);
+    } finally {
+      await new Promise((resolve) => fake.close(resolve));
+    }
+    expect(asked).toBe(false);
   });
 
   // No silent fallback: a Server whose gateway predates this socket must say so.

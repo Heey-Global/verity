@@ -311,19 +311,24 @@ export async function useSecretHttp(options: {
         });
         let frame = await frames.next();
         const ready = readyFrameSchema.safeParse(frame);
+        // A result is accepted only after this side sent `proceed`: the approval is the
+        // Server's to commit, and a Safe that skipped asking for it gets nothing through.
+        let proceeded = false;
         if (ready.success) {
-          let proceed = false;
           try {
-            proceed =
-              ready.data.requestHash === expectedHash && (await options.authorize(expectedHash));
+            proceeded =
+              ready.data.requestHash === expectedHash &&
+              options.signal?.aborted !== true &&
+              !socket.destroyed &&
+              (await options.authorize(expectedHash));
           } finally {
-            writeFrame(socket, { type: proceed ? 'proceed' : 'refuse' });
+            writeFrame(socket, { type: proceeded ? 'proceed' : 'refuse' });
           }
-          if (!proceed) throw new RestrictedHttpJsonRejectedError();
+          if (!proceeded) throw new RestrictedHttpJsonRejectedError();
           frame = await frames.next();
         }
         const result = resultFrameSchema.safeParse(frame);
-        if (result.success) {
+        if (result.success && proceeded) {
           const { status, body, truncated, note } = result.data;
           return {
             status,
