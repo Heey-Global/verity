@@ -1,4 +1,4 @@
-import type { RateLimitState } from '@verity/events';
+import type { RateLimitAccount, RateLimitState } from '@verity/events';
 import type { FastifyInstance } from 'fastify';
 
 import { viewerId } from './view-state-routes.js';
@@ -17,7 +17,13 @@ export interface ProviderLimitsRouteDeps {
    */
   probesFor?: (
     viewer: string,
-  ) => { claudeUsage: ProviderLimitsProbe; codexUsage: ProviderLimitsProbe } | undefined;
+  ) => Promise<AccountLimitsProbe[] | undefined> | AccountLimitsProbe[] | undefined;
+}
+
+/** One account's quota probe; `account` labels its windows when set. */
+export interface AccountLimitsProbe {
+  probe: ProviderLimitsProbe;
+  account?: RateLimitAccount;
 }
 
 /** Registers the combined account-global quota view for configured providers. */
@@ -26,11 +32,17 @@ export function registerProviderLimitsRoute(
   deps: ProviderLimitsRouteDeps,
 ): void {
   app.get('/provider-limits', async (request): Promise<RateLimitState[]> => {
-    const probes = deps.probesFor?.(viewerId(request)) ?? deps;
-    const [claude, codex] = await Promise.all([
-      probes.claudeUsage.getLimits(),
-      probes.codexUsage.getLimits(),
-    ]);
-    return [...claude, ...codex];
+    const probes = (await deps.probesFor?.(viewerId(request))) ?? [
+      { probe: deps.claudeUsage },
+      { probe: deps.codexUsage },
+    ];
+    const limits = await Promise.all(
+      probes.map(async ({ probe, account }) =>
+        (await probe.getLimits()).map((limit) =>
+          account === undefined ? limit : { ...limit, account },
+        ),
+      ),
+    );
+    return limits.flat();
   });
 }

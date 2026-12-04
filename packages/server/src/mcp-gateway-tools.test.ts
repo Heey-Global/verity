@@ -1,3 +1,4 @@
+import { createLocalSecretAccess } from './secret-access.js';
 import { createHash } from 'node:crypto';
 import { createServer, type Server, type Socket } from 'node:net';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -68,11 +69,11 @@ describe('MCP gateway trusted CLI integration', () => {
         });
         return true;
       },
-      resolveSecret: async ({ secretName }) => {
+      secretAccess: createLocalSecretAccess(async ({ secretName }) => {
         order.push('resolve');
         expect(secretName).toBe('KUBECONFIG_PROD');
         return Buffer.from('kubeconfig-marker');
-      },
+      }),
     });
     const invoke = createMcpGatewayToolExecutor({
       brokeredHttpTool: vi.fn(async () => ({ status: 200, body: null })),

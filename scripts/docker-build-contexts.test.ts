@@ -181,4 +181,38 @@ describe('selective Docker build contexts', () => {
     expect(dockerignore).toMatch(/^\.env\.\*$/mu);
     expect(dockerignore).toMatch(/^\*\*\/\.env\.\*$/mu);
   });
+
+  it('keeps the agent CLI platform binaries out of the cached build dependencies', () => {
+    const dockerfile = readFileSync('deploy/Dockerfile', 'utf8');
+    const stage = dockerfile.split(' AS builder-deps\n')[1]?.split('\nFROM ')[0] ?? '';
+    const install = stage
+      .replaceAll('\\\n', ' ')
+      .split('\n')
+      .find((line) => line.startsWith('RUN npm ci '));
+    expect(install).toBeDefined();
+    // Removed in a later instruction, the binaries would still be in the npm ci layer.
+    const removed = (install?.split(' && rm -rf ')[1] ?? '')
+      .trim()
+      .split(/\s+/u)
+      .filter(Boolean)
+      .map((glob) => new RegExp(`^${glob.replaceAll('.', '\\.').replaceAll('*', '[^/]+')}$`, 'u'));
+    const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')) as {
+      packages: Record<string, { os?: string[] }>;
+    };
+    // Derived from the lockfile so a re-hoisted or renamed binary package
+    // fails here instead of silently returning to the layer.
+    const binaries = Object.entries(lock.packages)
+      .filter(
+        ([path, entry]) =>
+          /\/(?:@openai\/codex|@anthropic-ai\/claude-agent-sdk)-linux-[^/]+$/u.test(path) &&
+          entry.os?.includes('linux'),
+      )
+      .map(([path]) => path);
+    expect(binaries.length).toBeGreaterThan(0);
+    for (const path of binaries)
+      expect(
+        removed.some((glob) => glob.test(path)),
+        path,
+      ).toBe(true);
+  });
 });

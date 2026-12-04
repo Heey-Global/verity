@@ -181,6 +181,7 @@ export {
   latestRateLimit,
   latestRateLimits,
   type RateLimitState,
+  type RateLimitAccount,
   type UsageTotals,
 } from './usage.js';
 export {

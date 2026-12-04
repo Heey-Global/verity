@@ -86,8 +86,8 @@ export async function startAgentGatewayRuntime(options: {
   );
   const codexSpillPath = options.codexSpillPath ?? `${options.spillPath}.codex`;
   const personal = new AgentGatewayPersonalCredentials(
-    (userId) =>
-      `${codexSpillPath}.p-${createHash('sha256').update(userId, 'utf8').digest('hex').slice(0, 16)}`,
+    (spillKey) =>
+      `${codexSpillPath}.p-${createHash('sha256').update(spillKey, 'utf8').digest('hex').slice(0, 16)}`,
   );
   /** The person behind an authenticated peer; see {@link AgentGatewayPersonalCredentials}. */
   const peerUser = (socket: Socket): string | null | undefined =>
@@ -113,6 +113,7 @@ export async function startAgentGatewayRuntime(options: {
           opencodeReady: opencodeCredential !== undefined,
         }),
     perUserCredentials: true,
+    perConnectionCredentials: true,
   });
   const control = await startAgentGatewayControlServer({
     socketPath: options.controlSocketPath,
@@ -227,8 +228,8 @@ export async function startAgentGatewayRuntime(options: {
             tls: next.claude.tls,
             authenticatePeer: (socket): string | undefined =>
               authenticateClaudeEgressPeer(socket, peerBindings),
-            accessToken: (_projectId, socket): Promise<string> => {
-              const choice = personal.claude(peerUser(socket));
+            accessToken: (_projectId, socket, connectionId): Promise<string> => {
+              const choice = personal.claude(peerUser(socket), connectionId);
               if (choice.kind === 'own') return Promise.resolve(choice.value);
               if (choice.kind === 'none') {
                 return Promise.reject(
@@ -264,8 +265,8 @@ export async function startAgentGatewayRuntime(options: {
             tls: claudeEgressMtlsServerOptions(next.claude.tls),
             authenticatePeer: (socket): string | undefined =>
               authenticateClaudeEgressPeer(socket, peerBindings),
-            credential: (socket) => {
-              const choice = personal.codex(peerUser(socket));
+            credential: (socket, connectionId) => {
+              const choice = personal.codex(peerUser(socket), connectionId);
               if (choice.kind === 'own') return choice.value.resolve();
               if (choice.kind === 'none') {
                 return Promise.reject(
@@ -279,8 +280,8 @@ export async function startAgentGatewayRuntime(options: {
               }
               return codexAuthority.resolve();
             },
-            refreshAfterUnauthorized: (previousAccessToken, socket) => {
-              const choice = personal.codex(peerUser(socket));
+            refreshAfterUnauthorized: (previousAccessToken, socket, connectionId) => {
+              const choice = personal.codex(peerUser(socket), connectionId);
               if (choice.kind === 'own')
                 return choice.value.refreshAfterUnauthorized(previousAccessToken);
               if (choice.kind === 'none') return Promise.resolve();
@@ -385,12 +386,12 @@ export async function startAgentGatewayRuntime(options: {
     // The Server's usage probe reads the account-global quota straight from the
     // ChatGPT backend. It gets a short-lived access token here rather than a copy
     // of the rotating refresh token, so this stays the only writer (ADR 0010).
-    readCodexAccessToken: async (userId) => {
+    readCodexAccessToken: async (userId, connectionId) => {
       // A person's own login, or the instance login when it is theirs.
       // Before the Server sent the personal section, nobody's login is known to
       // be a person's; answer nothing rather than the instance login.
       if (userId !== undefined && !personal.enforced) return undefined;
-      const choice = userId === undefined ? undefined : personal.codex(userId);
+      const choice = userId === undefined ? undefined : personal.codex(userId, connectionId);
       if (choice?.kind === 'none') return undefined;
       const authority = choice?.kind === 'own' ? choice.value : codexAuthority;
       if (authority === undefined) return undefined;
@@ -418,9 +419,9 @@ export async function startAgentGatewayRuntime(options: {
         throw error;
       }
     },
-    ackCodexCredentialUpdate(sourceRevision, updatedRevision, userId): void {
+    ackCodexCredentialUpdate(sourceRevision, updatedRevision, userId, connectionId): void {
       if (userId !== undefined) {
-        personal.ackCodexUpdate(userId, sourceRevision, updatedRevision);
+        personal.ackCodexUpdate(userId, sourceRevision, updatedRevision, connectionId);
         return;
       }
       if (

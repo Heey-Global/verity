@@ -113,6 +113,25 @@ describe('agent gateway Unix control channel', () => {
         personal([{ userId: 'lena', claude: { accessToken: 'a\nb' } }]),
       ),
     ).rejects.toThrow('invalid gateway configuration');
+    // One account serves one person: the same id twice, for two people or for
+    // one, would make whose login a turn gets depend on order.
+    const id = '11111111-1111-4111-8111-111111111111';
+    for (const people of [
+      [
+        { userId: 'lena', claude: { accessToken: 'a', connectionId: id } },
+        { userId: 'mia', claude: { accessToken: 'b', connectionId: id } },
+      ],
+      [
+        {
+          userId: 'lena',
+          claude: { accessToken: 'a', connectionId: id },
+          accounts: [{ connectionId: id, claude: { accessToken: 'b' } }],
+        },
+      ],
+    ])
+      await expect(configureAgentGateway(socketPath, personal(people))).rejects.toThrow(
+        'invalid gateway configuration',
+      );
     expect(configured).toHaveLength(1);
 
     await ackCodexCredentialUpdate(socketPath, {

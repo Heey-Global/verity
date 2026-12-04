@@ -16,6 +16,9 @@ import { CODEX_DEFAULT_MODEL } from '@verity/session';
 import type { EventStore, ProviderConnectionKind } from '@verity/store';
 import { createClaudeUsageService } from './claudeUsage.js';
 import { createCodexUsageService } from './codexUsage.js';
+import type { AccountLimitsProbe } from './provider-limits-route.js';
+
+type ProviderLimitsProbe = AccountLimitsProbe['probe'];
 import { createLiveMeetingAnalysisQuery } from './live-meeting-analysis-query.js';
 import { selectedOpenCodeModels } from './opencode-model-selection.js';
 import { isModelAllowedForProject } from './project-agent-policy.js';
@@ -41,35 +44,78 @@ type AvailableModels = (options?: {
 }) => Promise<ModelList>;
 
 /**
- * Each person's own quota probes (ADR 0023 §3): the instance probes are the
- * administrator's, every other person gets one probe pair for the server's lifetime.
+ * Each account's own quota probe (ADR 0023 §3, §3a): the instance probes serve
+ * the administrator's instance login, every account of anyone gets a probe of
+ * its own for as long as it exists. Windows carry their account only when the
+ * person holds more than one account of the provider.
  */
-export function personalUsageProbes(ctx: ServerContext) {
+export function personalUsageProbes(
+  ctx: ServerContext,
+  instance: { claudeUsage: ProviderLimitsProbe; codexUsage: ProviderLimitsProbe },
+) {
   const { app, deps } = ctx;
-  const personalUsage = new Map<
-    string,
-    {
-      claudeUsage: ReturnType<typeof createClaudeUsageService>;
-      codexUsage: ReturnType<typeof createCodexUsageService>;
+  const byAccount = new Map<string, { probe: ProviderLimitsProbe; userId: string }>();
+  const probeOf = (userId: string, connectionId: string, provider: 'claude' | 'codex') => {
+    const known = byAccount.get(connectionId);
+    if (known?.userId === userId) return known.probe;
+    const probe =
+      provider === 'claude'
+        ? createClaudeUsageService({
+            log: app.log,
+            tokenProvider: () =>
+              deps.personalClaudeAccessToken?.(userId, connectionId).catch(() => undefined) ??
+              Promise.resolve(undefined),
+          })
+        : createCodexUsageService({
+            log: app.log,
+            credentialProvider: deps.codexGatewayCredentialFor?.(userId, connectionId),
+          });
+    byAccount.set(connectionId, { probe, userId });
+    return probe;
+  };
+  return async (viewer: string): Promise<AccountLimitsProbe[] | undefined> => {
+    const administrator = viewer === legacyAdministratorId;
+    const own = (await deps.eventStore.userProviderConnections.status(viewer)).filter(
+      (connection) => connection.provider !== 'opencode',
+    );
+    // The administrator without accounts of their own: the instance probes.
+    if (administrator && own.length === 0) return undefined;
+    // Probes of accounts that are gone, or serve someone else now, go with them.
+    for (const [id, entry] of byAccount)
+      if (entry.userId === viewer && !own.some((connection) => connection.id === id))
+        byAccount.delete(id);
+    const probes: AccountLimitsProbe[] = [];
+    for (const provider of ['claude', 'codex'] as const) {
+      const accounts = own.filter((connection) => connection.provider === provider);
+      const labelled = accounts.length + (administrator ? 1 : 0) > 1;
+      if (administrator)
+        probes.push({
+          probe: provider === 'claude' ? instance.claudeUsage : instance.codexUsage,
+          ...(labelled
+            ? {
+                account: {
+                  label: null,
+                  managed: false,
+                  isDefault: !accounts.some((connection) => connection.isDefault),
+                },
+              }
+            : {}),
+        });
+      for (const connection of accounts)
+        probes.push({
+          probe: probeOf(viewer, connection.id, provider),
+          ...(labelled
+            ? {
+                account: {
+                  id: connection.id,
+                  label: connection.label,
+                  managed: connection.kind === 'managed',
+                  isDefault: connection.isDefault,
+                },
+              }
+            : {}),
+        });
     }
-  >();
-  return (viewer: string) => {
-    if (viewer === legacyAdministratorId) return undefined;
-    const known = personalUsage.get(viewer);
-    if (known !== undefined) return known;
-    const probes = {
-      claudeUsage: createClaudeUsageService({
-        log: app.log,
-        tokenProvider: () =>
-          deps.personalClaudeAccessToken?.(viewer).catch(() => undefined) ??
-          Promise.resolve(undefined),
-      }),
-      codexUsage: createCodexUsageService({
-        log: app.log,
-        credentialProvider: deps.codexGatewayCredentialFor?.(viewer),
-      }),
-    };
-    personalUsage.set(viewer, probes);
     return probes;
   };
 }
@@ -264,6 +310,7 @@ export function installPeople(
       userId: string,
       provider: ProviderConnectionKind,
       write: () => Promise<void>,
+      connectionId?: string | null,
     ) => Promise<void>;
   },
 ): void {

@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { EventStore, ProviderConnectionKind } from '@verity/store';
-import type { AgentGatewayPerson, CodexCredentialUpdate } from './agent-gateway-control.js';
+import type {
+  AgentGatewayAccount,
+  AgentGatewayPerson,
+  CodexCredentialUpdate,
+} from './agent-gateway-control.js';
 import {
   ClaudeOAuthResolutionError,
   createClaudeOAuthTokenProvider,
@@ -54,79 +58,126 @@ export function createPersonalProviderCredentials(options: {
     }
   };
 
-  const claudeProvider = (userId: string): ClaudeOAuthTokenProvider => {
-    const existing = claude.get(userId);
-    if (existing !== undefined) return existing;
+  /** Which person each Claude refresher's account serves, so a sign-in or
+   *  sign-out drops exactly the refreshers it affects. */
+  const claudeOwners = new Map<string, { userId: string }>();
+
+  const claudeProvider = (userId: string, connectionId: string): ClaudeOAuthTokenProvider => {
+    const existing = claude.get(connectionId);
+    // An account that now serves someone else gets a refresher of its own for
+    // them; the old one reads nothing for a person it no longer serves.
+    if (existing !== undefined && claudeOwners.get(connectionId)?.userId === userId)
+      return existing;
+    if (existing !== undefined) dropClaude(connectionId);
     // The login this refresher last read. Its refresh is written back only while
-    // it is still the stored one.
+    // it is still the stored one, and only to this account.
     let source: string | undefined;
     const provider = createProvider({
       // Never a file on this host: the person's login lives only in the store.
       credentialsPath: '/dev/null',
       expirySkewMs: 10 * 60_000,
       credentialsJsonProvider: async () => {
-        source = (await options.store.userProviderConnections.get(userId, 'claude'))?.credential;
+        const connection = await options.store.userProviderConnections.getById(connectionId);
+        source =
+          connection?.userId === userId && connection.provider === 'claude'
+            ? connection.credential
+            : undefined;
         return source !== undefined && source.trim().length > 0 ? source : undefined;
       },
       credentialsJsonUpdater: async (credentialsJson) => {
-        const current = (await options.store.userProviderConnections.get(userId, 'claude'))
-          ?.credential;
-        if (current === undefined || current !== source) return;
-        await options.store.userProviderConnections.set(userId, 'claude', {
-          credential: credentialsJson,
-        });
-        source = credentialsJson;
-        changed();
+        if (source === undefined) return;
+        if (
+          await options.store.userProviderConnections.updateCredential(
+            connectionId,
+            { credential: credentialsJson },
+            source,
+          )
+        ) {
+          source = credentialsJson;
+          changed();
+        }
       },
     });
-    claude.set(userId, provider);
+    claude.set(connectionId, provider);
+    claudeOwners.set(connectionId, { userId });
     return provider;
   };
 
-  const claudeAccessToken = (userId: string): Promise<string | undefined> =>
-    exclusive(userId, () => claudeProvider(userId)());
+  const dropClaude = (connectionId: string): void => {
+    // The old refresher holds the old account's pending rotation; it must never
+    // be retried over a new login.
+    claude.get(connectionId)?.discardPendingCredentials?.();
+    claude.delete(connectionId);
+    claudeOwners.delete(connectionId);
+  };
+
+  /** A fresh Claude access token for one of this person's accounts, or their default. */
+  const claudeAccessToken = (userId: string, connectionId?: string): Promise<string | undefined> =>
+    exclusive(userId, async () => {
+      const id =
+        connectionId ?? (await options.store.userProviderConnections.get(userId, 'claude'))?.id;
+      return id === undefined ? undefined : claudeProvider(userId, id)();
+    });
 
   return {
-    /** A fresh Claude access token for this person's own login, if they have one. */
     claudeAccessToken,
 
-    /** Run a sign-in or sign-out of this person's login in their queue. */
+    /**
+     * Run a sign-in or sign-out of this person's login in their queue.
+     * `connectionId` names the account the write replaces or removes; `null` for
+     * a write that touches no existing account (a new one); absent for one that
+     * may touch any of theirs for the provider.
+     */
     persist(
       userId: string,
       provider: ProviderConnectionKind,
       write: () => Promise<void>,
+      connectionId?: string | null,
     ): Promise<void> {
       return exclusive(userId, async () => {
         await write();
-        if (provider === 'claude') {
-          // The old refresher holds the old account's pending rotation; it must
-          // never be retried over the new login.
-          claude.get(userId)?.discardPendingCredentials?.();
-          claude.delete(userId);
+        if (provider !== 'claude' || connectionId === null) return;
+        if (connectionId !== undefined) {
+          dropClaude(connectionId);
+          return;
         }
+        for (const [id, owner] of claudeOwners) if (owner.userId === userId) dropClaude(id);
       }).finally(changed);
     },
 
     /** Store a Codex rotation the gateway made for this person, if it still applies. */
     persistCodexUpdate(update: CodexCredentialUpdate & { userId: string }): Promise<boolean> {
       return exclusive(update.userId, async () => {
-        const current = await options.store.userProviderConnections.get(update.userId, 'codex');
-        if (current === undefined || digest(current.credential) !== update.sourceRevision)
+        const connections = options.store.userProviderConnections;
+        // A gateway that predates accounts reports its person's default.
+        const current =
+          update.connectionId === undefined
+            ? await connections.get(update.userId, 'codex')
+            : await connections.getById(update.connectionId);
+        if (
+          current === undefined ||
+          current.userId !== update.userId ||
+          current.provider !== 'codex' ||
+          digest(current.credential) !== update.sourceRevision
+        )
           return false;
         if (digest(update.authJson) !== update.updatedRevision)
           throw new Error('Codex gateway credential update revision mismatch');
-        await options.store.userProviderConnections.set(update.userId, 'codex', {
-          credential: update.authJson,
-        });
-        changed();
-        return true;
+        const written = await connections.updateCredential(
+          current.id,
+          { credential: update.authJson },
+          current.credential,
+        );
+        if (written) changed();
+        return written;
       });
     },
 
     /**
-     * Every active person's own logins, as the gateway's personal section. A
+     * Every active person's own accounts, as the gateway's personal section. A
      * person whose Claude login cannot be refreshed keeps their other logins; a
-     * transient failure keeps the token projected last time.
+     * transient failure keeps the token projected last time. `previous` and the
+     * returned tokens are keyed by account id.
      */
     async people(previous: ReadonlyMap<string, string> = new Map()): Promise<{
       people: AgentGatewayPerson[];
@@ -138,40 +189,52 @@ export function createPersonalProviderCredentials(options: {
         byUser.set(userId, entry);
         return entry;
       };
+      const account = (userId: string, entry: AgentGatewayAccount): void => {
+        const target = person(userId);
+        target.accounts = [...(target.accounts ?? []), entry];
+      };
+      const connections = options.store.userProviderConnections;
       const claudeTokens = new Map<string, string>();
-      for (const connection of await options.store.userProviderConnections.listByProvider(
-        'claude',
-      )) {
+      const claudeConnections = await connections.listByProvider('claude');
+      for (const connection of claudeConnections) {
         let token: string | undefined;
         try {
-          token = await claudeAccessToken(connection.userId);
+          token = await claudeAccessToken(connection.userId, connection.id);
         } catch (error) {
           if (!(error instanceof ClaudeOAuthResolutionError && error.state === 'relogin_required'))
-            token = previous.get(connection.userId);
+            token = previous.get(connection.id);
           options.onError?.(error);
         }
-        if (token !== undefined) {
-          claudeTokens.set(connection.userId, token);
-          person(connection.userId).claude = { accessToken: token };
-        }
+        if (token === undefined) continue;
+        claudeTokens.set(connection.id, token);
+        if (connection.isDefault)
+          person(connection.userId).claude = { accessToken: token, connectionId: connection.id };
+        else
+          account(connection.userId, {
+            connectionId: connection.id,
+            claude: { accessToken: token },
+          });
       }
-      for (const connection of await options.store.userProviderConnections.listByProvider(
-        'codex',
-      )) {
+      for (const connection of await connections.listByProvider('codex')) {
         if (connection.credential.trim().length === 0) continue;
-        person(connection.userId).codex = {
+        const login = {
           sourceRevision: digest(connection.credential),
           authJson: connection.credential,
         };
+        if (connection.isDefault)
+          person(connection.userId).codex = { ...login, connectionId: connection.id };
+        else account(connection.userId, { connectionId: connection.id, codex: login });
       }
-      for (const connection of await options.store.userProviderConnections.listByProvider(
-        'opencode',
-      )) {
+      // OpenCode is one account per person: their default.
+      for (const connection of await connections.listByProvider('opencode')) {
         const baseUrl = connection.baseUrl?.trim();
         const apiKey = connection.credential.trim();
-        if (!baseUrl || apiKey.length === 0) continue;
+        if (!connection.isDefault || !baseUrl || apiKey.length === 0) continue;
         person(connection.userId).opencode = { baseUrl, apiKey };
       }
+      // Accounts no longer projected drop their refreshers.
+      const live = new Set(claudeConnections.map((c) => c.id));
+      for (const id of [...claude.keys()]) if (!live.has(id)) dropClaude(id);
       const people: AgentGatewayPerson[] = [];
       for (const entry of byUser.values()) {
         // A removed or disabled person's logins serve nothing.

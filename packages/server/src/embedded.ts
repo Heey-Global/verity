@@ -193,7 +193,7 @@ import { createPostgresSecretAuditLog } from './secret-audit-log.js';
 import { createGatewayRequestMacKeyring } from './gateway-request-mac.js';
 import { createTurnCredentials } from './turn-credentials.js';
 import { createGitHubUserAuthorization } from './github-user-authorization.js';
-import { listDopplerProjectSecretNames } from './doppler-secret-resolver.js';
+import { listSecretNames } from './secret-access.js';
 
 import {
   createEmbeddedSessionCleanup,
@@ -302,12 +302,12 @@ export async function buildEmbeddedServer(
     getBrokeredProjectBindings,
     brokeredGrantBindingIds,
     brokeredGrantBindingIdFor,
-    resolveBrokerDopplerSecret,
+    secretAccess,
     brokeredHttpTool,
   } = createEmbeddedBrokeredHttp(db, eventStore, dopplerCredentialFor, dopplerPersonId);
   const { trustedCliOutput, trustedCliTool } = createEmbeddedTrustedCli(db, secretCipher, {
     getBrokeredProjectBindings,
-    resolveBrokerDopplerSecret,
+    secretAccess,
     brokeredHttpConsumptions,
   });
   // ── Loopback MCP gateway (ADR 0014) ───────────────────────────────────────
@@ -347,7 +347,7 @@ export async function buildEmbeddedServer(
   const brokeredSecretAliases = createBrokeredSecretAliases({
     getProjectBindings: getBrokeredProjectBindings,
     credentialFor: dopplerCredentialFor,
-    listNames: listDopplerProjectSecretNames,
+    listNames: listSecretNames,
   });
   const secretKeyMeta = await eventStore.getSecretKeyMeta();
   const hasMasterPassword = secretKeyMeta !== undefined;
@@ -897,7 +897,7 @@ export async function buildEmbeddedServer(
         ),
       resolveSecrets: devServerSecrets.createManagedDevServerSecretResolver({
         getProjectBindings: getBrokeredProjectBindings,
-        resolveSecret: resolveBrokerDopplerSecret,
+        secretAccess,
       }),
       sandboxContainer: async (project, userId, start) => {
         const sandbox = await resolveTurnSandbox(

@@ -9,6 +9,7 @@ import {
 } from './claudeUsage.js';
 import { registerProviderLimitsRoute } from './provider-limits-route.js';
 import { personalUsageProbes } from './server-people.js';
+import { providerAccountLabel } from './provider-account-label.js';
 import { createCodexUsageService } from './codexUsage.js';
 import type { ServerContext } from './server-context.js';
 import { hasVeritySettingsStore, veritySettingsStore } from './server-support.js';
@@ -36,23 +37,65 @@ export function createServerAgentCredentials(ctx: ServerContext) {
     userId: string,
     provider: ProviderConnectionKind,
     write: () => Promise<void>,
-  ): Promise<void> => deps.persistPersonalProviderCredentials?.(userId, provider, write) ?? write();
+    connectionId?: string | null,
+  ): Promise<void> =>
+    deps.persistPersonalProviderCredentials?.(userId, provider, write, connectionId) ?? write();
   const agentLogin =
     deps.agentLogin ??
     createProcessAgentLoginService({
       updateSettings: storeAgentCredentials,
-      storePersonal: async (userId, provider, credential) => {
+      storePersonal: async (userId, provider, credential, target) => {
         if (deps.secretCipher?.isSealed() === true) throw new SealedError();
+        const connections = deps.eventStore.userProviderConnections;
+        const label = providerAccountLabel(provider, credential);
+        if (target?.kind === 'add') {
+          // Another account of theirs (ADR 0023 §3a). The administrator's turns
+          // keep the instance login until they choose this one.
+          await persistPersonal(
+            userId,
+            provider,
+            async () => {
+              await connections.add(
+                userId,
+                provider,
+                { credential, label },
+                administratorAccounts.owns(userId) ? 'never' : 'ifNone',
+              );
+            },
+            null,
+          );
+          return;
+        }
+        if (target?.kind === 'replace') {
+          await persistPersonal(
+            userId,
+            provider,
+            async () => {
+              // Checked in the person's queue, so a removal cannot slip in between.
+              const current = await connections.getById(target.connectionId);
+              if (
+                current?.kind !== 'personal' ||
+                current.userId !== userId ||
+                current.provider !== provider
+              )
+                throw new Error('this account is not yours to sign in again');
+              await connections.updateCredential(target.connectionId, { credential });
+              // A name the person gave the account stays theirs.
+              if (label !== null && current.label === null)
+                await connections.rename(target.connectionId, label);
+            },
+            target.connectionId,
+          );
+          return;
+        }
         await persistPersonal(userId, provider, () =>
           administratorAccounts.owns(userId)
             ? administratorAccounts.set(provider, { credential })
-            : deps.eventStore.userProviderConnections.set(userId, provider, { credential }),
+            : connections.set(userId, provider, { credential }),
         );
       },
     });
-  lifecycle.onClose(() => {
-    agentLogin.close();
-  });
+  lifecycle.onClose(() => agentLogin.close());
   return { storeAgentCredentials, persistPersonal, agentLogin, administratorAccounts };
 }
 
@@ -119,6 +162,6 @@ export function installProviderUsage(
     claudeUsage: usage.claudeUsage,
     codexUsage: usage.codexUsage,
     // Each person sees the quota of their own accounts.
-    probesFor: personalUsageProbes(ctx),
+    probesFor: personalUsageProbes(ctx, usage),
   });
 }

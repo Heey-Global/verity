@@ -1,7 +1,8 @@
 import type { Database, EventStore } from '@verity/store';
 import type { Kysely } from 'kysely';
 import type { createStoreDopplerCredentials, DopplerPerson } from './doppler-credential.js';
-import { resolveDopplerProjectSecret } from './doppler-secret-resolver.js';
+import { createSecretAccess } from './secret-access.js';
+import { createPostgresSecretAuditLog } from './secret-audit-log.js';
 import { createBrokeredHttpConsumptionStore } from './brokered-http-consumption.js';
 import { createBrokeredHttpGrantStore } from './brokered-http-grants.js';
 import {
@@ -56,30 +57,15 @@ export function createEmbeddedBrokeredHttp(
       return undefined;
     }
   };
-  const resolveBrokerDopplerSecret = async ({
-    person,
-    connectionId,
-    ...input
-  }: Omit<Parameters<typeof resolveDopplerProjectSecret>[0], 'token'> & {
-    connectionId: string;
-    person: DopplerPerson;
-  }): Promise<Uint8Array> => {
-    const token = await dopplerCredentialFor(
-      await dopplerPersonId(person),
-      input.projectId,
-      connectionId,
-      input,
-    );
-    try {
-      return await resolveDopplerProjectSecret({ ...input, token });
-    } finally {
-      token.fill(0);
-    }
-  };
+  const secretAccess = createSecretAccess(
+    dopplerCredentialFor,
+    dopplerPersonId,
+    createPostgresSecretAuditLog(db),
+  );
   const brokeredHttpTool = createBrokeredHttpTool({
     requireApprovalBinding: true,
     getProjectBindings: getBrokeredProjectBindings,
-    resolveSecret: resolveBrokerDopplerSecret,
+    secretAccess,
     consumeApproval: (input) => brokeredHttpConsumptions.consume(input),
     transport: restrictedHttpTransport,
   });
@@ -90,7 +76,7 @@ export function createEmbeddedBrokeredHttp(
     getBrokeredProjectBindings,
     brokeredGrantBindingIds,
     brokeredGrantBindingIdFor,
-    resolveBrokerDopplerSecret,
+    secretAccess,
     brokeredHttpTool,
   };
 }

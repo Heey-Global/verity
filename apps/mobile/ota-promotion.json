@@ -1,17 +1,18 @@
 {
   "schema": 1,
-  "version": "1.99.1",
+  "version": "1.99.3",
   "runtime": "1.99.0",
   "channel": "production",
-  "commit": "877847f0afe7839895dbfb02c6e9c918747cf4b6",
-  "tag": "mobile-v1.99.1",
-  "branch": "staging-mobile-v1.99.1-877847f0afe7839895dbfb02c6e9c918747cf4b6",
-  "baseline": "mobile-v1.99.0",
-  "group": "3dac8a3b-0b9f-4580-891f-92b5001bfd50",
+  "commit": "31b1335f04e04de849e280997d8d0b70e101403a",
+  "tag": "mobile-v1.99.3",
+  "branch": "staging-mobile-v1.99.3-31b1335f04e04de849e280997d8d0b70e101403a",
+  "baseline": "mobile-v1.99.1",
+  "group": "cf4b92f8-f96b-47fc-b258-c3278b988ad2",
   "notes": [
-    "offer project screens by the viewer's project rights (#3228)",
-    "stream workspace transfers and verified recursive deletion (#3224)",
-    "run app actions without approval and keep the card result (#3223)",
-    "keep favorites and overview order per person (#3220)"
+    "reduce overview renders during live catch-up (#3244)",
+    "draw every section heading in the grey label style (#3243)",
+    "let a session's issue link end, change or be removed (#3241)",
+    "let the server's answer replace a just-started fix, and drop dropped tasks (#3237)",
+    "start a fix session from \"Where time is lost\" (#3231)"
   ]
 }

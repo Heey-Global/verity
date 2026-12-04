@@ -1,9 +1,10 @@
+import { createLocalSecretAccess, type BrokeredSecretResolver } from './secret-access.js';
 import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import type { BrokeredSecretResolver, BrokeredToolCall } from './brokered-http-tool.js';
+import type { BrokeredToolCall } from './brokered-http-tool.js';
 
 import { runAgentSpawnBroker } from '../../../features/verity-sandbox-toolkit/bin/verity-agent-spawn-broker.mjs';
 import { runTrustedCliViaBroker } from '../../../features/verity-sandbox-toolkit/bin/verity-runner-supervisor.mjs';
@@ -46,7 +47,7 @@ const resolveSecret = (input: Parameters<BrokeredSecretResolver>[0]) =>
 
 const httpTool = createBrokeredHttpTool({
   getProjectBindings: () => Promise.resolve([binding]),
-  resolveSecret,
+  secretAccess: createLocalSecretAccess(resolveSecret),
   consumeApproval: () => Promise.resolve(true),
   transport: async (request) => {
     await request.authorizeRequest();
@@ -63,7 +64,7 @@ const httpTool = createBrokeredHttpTool({
 
 const cliTool = createTrustedCliTool({
   getProjectBindings: () => Promise.resolve([binding]),
-  resolveSecret,
+  secretAccess: createLocalSecretAccess(resolveSecret),
   consumeApproval: () => Promise.resolve(true),
 });
 const httpCall: BrokeredToolCall = {

@@ -122,10 +122,10 @@ export function createEmbeddedProviderCredentialBindings({
       if (patch.codexAuthJson !== undefined) await codexModelCatalog?.refresh();
     },
     claudeOAuthTokenProvider: claudeCredentialSync.getAccessToken,
-    personalClaudeAccessToken: (userId: string) =>
-      personalProviderCredentials.claudeAccessToken(userId),
-    persistPersonalProviderCredentials: (userId, provider, write) =>
-      personalProviderCredentials.persist(userId, provider, write),
+    personalClaudeAccessToken: (userId: string, connectionId?: string) =>
+      personalProviderCredentials.claudeAccessToken(userId, connectionId),
+    persistPersonalProviderCredentials: (userId, provider, write, connectionId) =>
+      personalProviderCredentials.persist(userId, provider, write, connectionId),
     // The Codex quota probe reads its token from the gateway, the single refresh
     // authority for the rotating Codex login (ADR 0010) — deliberately not from the
     // stored `codexAuthJson`, which would make the Server a second writer. Without a
@@ -135,9 +135,9 @@ export function createEmbeddedProviderCredentialBindings({
       ? {}
       : {
           codexGatewayCredentialFor:
-            (userId: string): CodexUsageCredentialProvider =>
+            (userId: string, connectionId?: string): CodexUsageCredentialProvider =>
             () =>
-              readCodexAccessToken(codexGatewayControlSocket, userId),
+              readCodexAccessToken(codexGatewayControlSocket, userId, connectionId),
         }),
   };
 }

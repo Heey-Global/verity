@@ -6,6 +6,26 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.121.0](https://github.com/Heey-Global/verity/compare/v4.120.0...v4.121.0) (2026-12-04)
+
+
+### Features
+
+* **accounts:** several AI accounts per person, chosen per session ([#3248](https://github.com/Heey-Global/verity/issues/3248)) ([ecc76ce](https://github.com/Heey-Global/verity/commit/ecc76ceff1f149d461ea005c2dc6ce1cb04bda9c))
+* **qa:** start a fix session from "Where time is lost" ([#3231](https://github.com/Heey-Global/verity/issues/3231)) ([d3aa8a1](https://github.com/Heey-Global/verity/commit/d3aa8a199aace494cc96964a11e51cd0e7de7f16))
+* **server:** route secret use through one access module and audit each use ([#3246](https://github.com/Heey-Global/verity/issues/3246)) ([248f741](https://github.com/Heey-Global/verity/commit/248f741caafb4b0f51eae4f19d883412c32c9313))
+* **sessions:** let a session's issue link end, change or be removed ([#3241](https://github.com/Heey-Global/verity/issues/3241)) ([cc083cc](https://github.com/Heey-Global/verity/commit/cc083cc88a4801242a8b84037c5d20119e9021b9))
+
+
+### Bug Fixes
+
+* **auth:** show the Claude sign-in link again and reap stalled login processes ([#3247](https://github.com/Heey-Global/verity/issues/3247)) ([0de1730](https://github.com/Heey-Global/verity/commit/0de1730e85caed0c649296148baad4c72e19ea39))
+* **deps:** update dependency @anthropic-ai/claude-code to v2.1.333 ([#3233](https://github.com/Heey-Global/verity/issues/3233)) ([4cedd39](https://github.com/Heey-Global/verity/commit/4cedd397748d5df6c240a290610b291fcd43bbe7))
+* **deps:** update dependency minimatch to v11.0.10 ([#3234](https://github.com/Heey-Global/verity/issues/3234)) ([197e47b](https://github.com/Heey-Global/verity/commit/197e47b8d95578975619eb8921849811a311f62a))
+* **qa:** let the server's answer replace a just-started fix, and drop dropped tasks ([#3237](https://github.com/Heey-Global/verity/issues/3237)) ([c7cd07a](https://github.com/Heey-Global/verity/commit/c7cd07a858e65cb359f848e1a8688dd5376d1db6))
+* **sandbox:** update the project checkout from the remote before a manual rebuild ([#3242](https://github.com/Heey-Global/verity/issues/3242)) ([0b912df](https://github.com/Heey-Global/verity/commit/0b912df8a4adf703c07b375416a3317b852b88bb))
+* **self-update:** keep every supported PostgreSQL major maintained ([#3245](https://github.com/Heey-Global/verity/issues/3245)) ([21e4b78](https://github.com/Heey-Global/verity/commit/21e4b78172e345cbfe992e2fbbff77a8f4ccff9e))
+
 ## [4.120.0](https://github.com/Heey-Global/verity/compare/v4.119.0...v4.120.0) (2026-12-03)
 
 

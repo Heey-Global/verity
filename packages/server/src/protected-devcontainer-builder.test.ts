@@ -148,9 +148,16 @@ describe('protected devcontainer Server executor', () => {
   it('persists an early resolver mount failure under the audit operation id', async () => {
     const f = fixture();
     const text = 'Protected build phase=resolver_mount failed: command_exit=32\n';
+    const correlationId = '22222222-2222-4222-8222-222222222222';
     f.run.mockImplementation(async () => {
       writeFileSync(join(f.directory, 'protected-build/build.log'), text, { mode: 0o600 });
-      return { stdout: '{"success":false}', stderr: '' };
+      return {
+        stdout: JSON.stringify({
+          success: false,
+          failure: { reason: 'renew_failed', correlationId },
+        }),
+        stderr: '',
+      };
     });
     const diagnostics = createBuildDiagnosticStore(join(f.root, 'diagnostics'));
     const operationId = '11111111-1111-4111-8111-111111111111';
@@ -159,7 +166,7 @@ describe('protected devcontainer Server executor', () => {
     });
     expect(await diagnostics.read(operationId)).toMatchObject({
       operationId,
-      text,
+      text: expect.stringContaining(`(renew_failed; reference ${correlationId})\n${text}`),
       truncated: false,
     });
     expect(f.run).toHaveBeenCalledTimes(1);

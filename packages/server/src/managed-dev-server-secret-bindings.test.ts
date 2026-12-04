@@ -1,3 +1,4 @@
+import { createLocalSecretAccess } from './secret-access.js';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import type { ProjectRecord } from '@verity/store';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -308,7 +309,7 @@ describe('managed servers with secret bindings', () => {
         await withResolver(
           createManagedDevServerSecretResolver({
             getProjectBindings: (projectId) => ctx.store.projectDopplerBindings.list(projectId),
-            resolveSecret,
+            secretAccess: createLocalSecretAccess(resolveSecret),
           }),
         );
         const entry = await manager.add('s1', {

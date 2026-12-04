@@ -32788,7 +32788,11 @@ var TURN_CAPABILITY_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
 var SESSION_RUNTIME_ENV_KEYS = [
   "VERITY_SESSION_BACKEND",
   "VERITY_SESSION_MODEL",
-  "VERITY_SESSION_ID"
+  "VERITY_SESSION_ID",
+  // Which of the person's AI accounts the turn runs on (ADR 0023 §3a). A Sandbox
+  // toolkit that predates it rejects the key, so such a turn fails rather than
+  // running on the default account.
+  "VERITY_SESSION_ACCOUNT"
 ];
 function sessionRuntimeEnv(env) {
   const forwarded = {};
@@ -34020,7 +34024,8 @@ var startTurnRequestSchema = import_zod22.z.strictObject({
   sessionEnv: import_zod22.z.strictObject({
     VERITY_SESSION_BACKEND: boundedString(256).optional(),
     VERITY_SESSION_MODEL: boundedString(256).optional(),
-    VERITY_SESSION_ID: boundedString(256).optional()
+    VERITY_SESSION_ID: boundedString(256).optional(),
+    VERITY_SESSION_ACCOUNT: boundedString(256).optional()
   }).optional()
 }).superRefine((request2, context) => {
   const worktree = resolve3(request2.worktree);
@@ -34071,7 +34076,12 @@ if (request.mcpGatewayToken !== void 0 && request.backend !== "claude-acp" && re
 }
 if (request.sessionEnv !== void 0) {
   const entries = Object.entries(request.sessionEnv);
-  if (entries.length > 8 || entries.some(([key, value]) => !["VERITY_SESSION_BACKEND", "VERITY_SESSION_MODEL", "VERITY_SESSION_ID"].includes(key) || typeof value !== "string" || value.length > 256)) {
+  if (entries.length > 8 || entries.some(([key, value]) => ![
+    "VERITY_SESSION_BACKEND",
+    "VERITY_SESSION_MODEL",
+    "VERITY_SESSION_ID",
+    "VERITY_SESSION_ACCOUNT"
+  ].includes(key) || typeof value !== "string" || value.length > 256)) {
     throw new Error("runner worker received an unsupported session env");
   }
 }

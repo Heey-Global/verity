@@ -243,6 +243,8 @@ export interface ServerDeps {
         userId: string,
         provider: ProviderConnectionKind,
         write: () => Promise<void>,
+        /** The account the write touches; `null` for a new one, absent for any. */
+        connectionId?: string | null,
       ) => Promise<void>)
     | undefined;
   /** Single serialized Claude OAuth provider shared by turns and usage polling. */
@@ -267,9 +269,11 @@ export interface ServerDeps {
   /** Ends a removed member's access to a project at once (ADR 0023 §6). */
   onMemberRemoved?: ((projectId: string, userId: string) => Promise<void>) | undefined;
   /** A fresh access token for a person's own Claude login, if they have one. */
-  personalClaudeAccessToken?: ((userId: string) => Promise<string | undefined>) | undefined;
+  personalClaudeAccessToken?:
+    ((userId: string, connectionId?: string) => Promise<string | undefined>) | undefined;
   /** A person's own Codex access token from the gateway (ADR 0023 §3). */
-  codexGatewayCredentialFor?: ((userId: string) => CodexUsageCredentialProvider) | undefined;
+  codexGatewayCredentialFor?:
+    ((userId: string, connectionId?: string) => CodexUsageCredentialProvider) | undefined;
   /** Runs after a successful first initialization or unlock. Used by services whose
    * encrypted runtime material could not be loaded while the store was sealed. */
   onSecretUnlocked?: (() => Promise<void>) | undefined;

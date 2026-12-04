@@ -3,6 +3,8 @@ import {
   authorizeClaudeEgress,
   CLAUDE_EGRESS_PLACEHOLDER,
   ClaudeEgressPolicyError,
+  injectClaudeEgressCredential,
+  validateClaudeEgress,
 } from './claude-egress-policy.js';
 
 const identity = {
@@ -35,6 +37,29 @@ describe('Claude credential-injection egress policy', () => {
     expect(authorized.headers.get('anthropic-version')).toBe('2023-06-01');
     expect(authorized.redirect).toBe('manual');
     expect(input.get('authorization')).toBe(`Bearer ${CLAUDE_EGRESS_PLACEHOLDER}`);
+  });
+
+  // The account a turn runs on travels in the bearer; the gateway decides
+  // whether that account is the peer's.
+  it('reads the account a placeholder names and never forwards it', () => {
+    const authorized = validateClaudeEgress(
+      request('https://api.anthropic.com/v1/messages', {
+        authorization: `Bearer ${CLAUDE_EGRESS_PLACEHOLDER}.0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e`,
+      }),
+      identity,
+    );
+    expect(authorized.connectionId).toBe('0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e');
+    expect(injectClaudeEgressCredential(authorized, 'real').headers.get('authorization')).toBe(
+      'Bearer real',
+    );
+    expect(
+      validateClaudeEgress(
+        request('https://api.anthropic.com/v1/messages', {
+          authorization: `Bearer ${CLAUDE_EGRESS_PLACEHOLDER}`,
+        }),
+        identity,
+      ).connectionId,
+    ).toBeUndefined();
   });
 
   it.each([
@@ -128,6 +153,12 @@ describe('Claude credential-injection egress policy', () => {
     'Bearer real-token-from-sandbox',
     `Basic ${CLAUDE_EGRESS_PLACEHOLDER}`,
     `Bearer  ${CLAUDE_EGRESS_PLACEHOLDER}`,
+    // An account suffix is only ever a lowercase UUID; anything else could
+    // smuggle another value through as an account id.
+    `Bearer ${CLAUDE_EGRESS_PLACEHOLDER}.`,
+    `Bearer ${CLAUDE_EGRESS_PLACEHOLDER}.not-an-id`,
+    `Bearer ${CLAUDE_EGRESS_PLACEHOLDER}.0F1E2D3C-4B5A-4968-8778-695A4B3C2D1E`,
+    `Bearer ${CLAUDE_EGRESS_PLACEHOLDER}x0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e`,
   ])('rejects a missing or altered placeholder: %s', (authorization) => {
     const headers = authorization === undefined ? {} : { authorization };
     expect(() =>
