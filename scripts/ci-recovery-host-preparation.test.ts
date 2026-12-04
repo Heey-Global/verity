@@ -75,6 +75,49 @@ describe('restore host preparation', () => {
     expect(definition('cleanup')).toContain('kill "$pid"');
   });
 
+  it('parks the installation before the ownership driver opens its repository', () => {
+    // A live server runs maintenance under the repository lock right after the
+    // capture verify-api waits for; the driver then fails on a busy lock, but
+    // only when the timing lines up, so the leg flakes instead of failing.
+    const lines = source.split('\n');
+    const sites = lines.flatMap((line, index) =>
+      line === 'run_driver owned-maintenance' ? [index] : [],
+    );
+    // One site per accepted host: the first and the second ownership host.
+    expect(sites).toHaveLength(2);
+    for (const site of sites) expect(lines[site - 1]).toBe('park_installation');
+  });
+
+  it('parks only once no container is left running', () => {
+    const park = (afterStop: string, psFails = false) =>
+      spawnSync(
+        'bash',
+        [
+          '-c',
+          [
+            'set -euo pipefail',
+            'stopped=0',
+            `inner() { case $1 in ps) ${psFails ? 'return 1' : ':'}; if [[ $stopped = 0 ]]; then printf 'c1\\nc2\\n'; else printf '%s' '${afterStop}'; fi ;; stop) shift; printf 'stop %s\\n' "$*" >&2; stopped=1 ;; esac; }`,
+            definition('park_installation'),
+            'park_installation',
+          ].join('\n'),
+        ],
+        { encoding: 'utf8' },
+      );
+    const parked = park('');
+    expect(parked.status).toBe(0);
+    expect(parked.stderr).toBe('stop c1 c2\n');
+    // A container that survives the stop (or a restart policy bringing one
+    // back) would still hold the lock the ownership driver needs.
+    const survivor = park('c3');
+    expect(survivor.status).not.toBe(0);
+    expect(survivor.stderr).toContain('still running after stop: c3');
+    // An unreachable daemon lists nothing; that must not pass as parked.
+    const unlisted = park('', true);
+    expect(unlisted.status).not.toBe(0);
+    expect(unlisted.stderr).not.toContain('stop ');
+  });
+
   it('keeps restore daemon sockets within the Linux Unix-socket path limit', () => {
     const assignment = source.match(/^ {2}local socket_dir=(.+)$/m)?.[0];
     expect(assignment).toBeDefined();
