@@ -10,10 +10,8 @@ import { newInstallImage, parseCatalog } from './postgres-support.mjs';
 
 const run = promisify(execFile);
 const catalog = parseCatalog(readFileSync('deploy/postgres/support.json', 'utf8'));
-// The guards below need a supported major other than the new-install one; a catalog
-// with a single major makes them meaningless, so say so instead of failing oddly.
 // A catalog with a single major is a normal state between retiring one major and adding
-// the next; the cases that need an older line skip then instead of failing collection.
+// the next; only the cases that need an older line skip then.
 const olderEntry = catalog.majors.find((entry) => entry.major !== catalog.newInstallMajor);
 const older = olderEntry ?? catalog.majors[0]!;
 const unsupported = Math.min(...catalog.majors.map((entry) => entry.major)) - 1;
@@ -31,7 +29,9 @@ afterEach(() => {
  * bakes), and what a read of the data volume finds when no container is left.
  */
 function host(options: {
-  containers?: Array<{ image: string; major?: number }>;
+  containers?: Array<{ image: string; major?: number; version?: string }>;
+  /** PG_VERSION of images the daemon holds besides the containers' own, e.g. pins. */
+  versions?: Record<string, string>;
   volume?: string[] | 'unreadable';
   broken?: boolean;
 }) {
@@ -63,7 +63,10 @@ function host(options: {
     '    case "$5" in',
     ...containers.map(
       (c) =>
-        `      '${c.image}') ${c.major === undefined ? 'echo PATH=/usr/bin' : `echo 'PG_MAJOR=${String(c.major)}'`} ;;`,
+        `      '${c.image}') ${c.major === undefined ? 'echo PATH=/usr/bin' : `echo 'PG_MAJOR=${String(c.major)}'`}; ${c.version === undefined ? ':' : `echo 'PG_VERSION=${c.version}'`} ;;`,
+    ),
+    ...Object.entries(options.versions ?? {}).map(
+      ([image, version]) => `      '${image}') echo 'PG_VERSION=${version}' ;;`,
     ),
     '    esac ;;',
     `  'volume ls') ${volume === undefined ? ':' : `echo ${PROJECT}_verity-db`} ;;`,
@@ -92,7 +95,7 @@ function host(options: {
   };
 }
 
-describe.skipIf(olderEntry === undefined)('the PostgreSQL image an installation keeps', () => {
+describe('the PostgreSQL image an installation keeps', () => {
   it('leaves a fresh host to the compose file', async () => {
     await expect(host({}).run()).resolves.toMatchObject({ code: 0, stdout: '' });
   });
@@ -109,21 +112,45 @@ describe.skipIf(olderEntry === undefined)('the PostgreSQL image an installation 
     await expect(h.run()).resolves.toMatchObject({ code: 0, stdout: '' });
   });
 
-  it('keeps an older supported major on its own catalog pin', async () => {
-    // The incident this guards: an 18 host re-running the installer after the
-    // compose pin moved to 19, and PostgreSQL 19 refusing the 18 data directory.
-    const h = host({ containers: [{ image: 'postgres:running', major: older.major }] });
-    await expect(h.run()).resolves.toMatchObject({ code: 0, stdout: older.image });
-    expect(older.image).not.toBe(newInstallImage(catalog));
-  });
+  it.skipIf(olderEntry === undefined)(
+    'keeps an older supported major on its own catalog pin',
+    async () => {
+      // The incident this guards: an 18 host re-running the installer after the
+      // compose pin moved to 19, and PostgreSQL 19 refusing the 18 data directory.
+      const h = host({ containers: [{ image: 'postgres:running', major: older.major }] });
+      await expect(h.run()).resolves.toMatchObject({ code: 0, stdout: older.image });
+      expect(older.image).not.toBe(newInstallImage(catalog));
+    },
+  );
 
-  it('keeps the digest an older-major container already runs', async () => {
-    // The Updater moves that digest forward on every Server update; this host's
-    // installer payload, and so its catalog, may be older.
-    const newer = `postgres:${String(older.major)}-alpine@sha256:${'9'.repeat(64)}`;
-    const h = host({ containers: [{ image: newer, major: older.major }] });
-    await expect(h.run()).resolves.toMatchObject({ code: 0, stdout: newer });
-  });
+  it.skipIf(olderEntry === undefined)(
+    'keeps a newer digest an older-major container already runs',
+    async () => {
+      // The Updater moves that digest forward on every Server update; this host's
+      // installer payload, and so its catalog, may be older.
+      const newer = `postgres:${String(older.major)}-alpine@sha256:${'9'.repeat(64)}`;
+      const h = host({
+        containers: [{ image: newer, major: older.major, version: `${String(older.major)}.99` }],
+        versions: { [older.image]: `${String(older.major)}.1` },
+      });
+      await expect(h.run()).resolves.toMatchObject({ code: 0, stdout: newer });
+    },
+  );
+
+  it.skipIf(olderEntry === undefined)(
+    'moves an older-major container forward to the payload pin',
+    async () => {
+      // A host without the Updater receives database fixes only this way.
+      const stale = `postgres:${String(older.major)}-alpine@sha256:${'7'.repeat(64)}`;
+      for (const version of [`${String(older.major)}.0`, undefined]) {
+        const h = host({
+          containers: [{ image: stale, major: older.major, ...(version ? { version } : {}) }],
+          versions: { [older.image]: `${String(older.major)}.1` },
+        });
+        await expect(h.run()).resolves.toMatchObject({ code: 0, stdout: older.image });
+      }
+    },
+  );
 
   it('assumes the project and volume names Compose derives itself', () => {
     // The check looks for `<project>_verity-db` under the same project name Compose
@@ -137,13 +164,16 @@ describe.skipIf(olderEntry === undefined)('the PostgreSQL image an installation 
     expect(compose.volumes['verity-db']?.name).toBeUndefined();
   });
 
-  it('reads the major from the data volume when no container is left', async () => {
-    const h = host({ volume: [String(older.major)] });
-    await expect(h.run()).resolves.toMatchObject({ code: 0, stdout: older.image });
-    expect(readFileSync(h.log, 'utf8')).toContain(
-      `src=${PROJECT}_verity-db,dst=/var/lib/postgresql,readonly`,
-    );
-  });
+  it.skipIf(olderEntry === undefined)(
+    'reads the major from the data volume when no container is left',
+    async () => {
+      const h = host({ volume: [String(older.major)] });
+      await expect(h.run()).resolves.toMatchObject({ code: 0, stdout: older.image });
+      expect(readFileSync(h.log, 'utf8')).toContain(
+        `src=${PROJECT}_verity-db,dst=/var/lib/postgresql,readonly`,
+      );
+    },
+  );
 
   it('refuses a major this release does not support, including the pre-18 layout', async () => {
     for (const evidence of [
@@ -181,10 +211,17 @@ describe.skipIf(olderEntry === undefined)('the PostgreSQL image an installation 
     await expect(host({ broken: true }).run()).resolves.toMatchObject({ code: 69, stdout: '' });
   });
 
-  it('keeps a newer digest the Updater gave the new-install major', async () => {
-    const newer = `postgres:${String(catalog.newInstallMajor)}-alpine@sha256:${'8'.repeat(64)}`;
-    const h = host({ containers: [{ image: newer, major: catalog.newInstallMajor }] });
-    await expect(h.run()).resolves.toMatchObject({ code: 0, stdout: newer });
+  it('keeps a newer digest the Updater gave the new-install major, never an older one', async () => {
+    const pin = newInstallImage(catalog);
+    const major = catalog.newInstallMajor;
+    const other = `postgres:${String(major)}-alpine@sha256:${'8'.repeat(64)}`;
+    const run = (version: string) =>
+      host({
+        containers: [{ image: other, major, version }],
+        versions: { [pin]: `${String(major)}.1` },
+      }).run();
+    await expect(run(`${String(major)}.2`)).resolves.toMatchObject({ code: 0, stdout: other });
+    await expect(run(`${String(major)}.0`)).resolves.toMatchObject({ code: 0, stdout: '' });
   });
 });
 

@@ -20,7 +20,7 @@ export const POSTGRES_IMAGE_LABEL = 'org.verity.postgres-image';
  * The major an official pin announces in its own tag.
  *
  * Advisory only, and used only where nothing is about to be changed — the
- * status read below, which has to answer for an image that may never have been
+ * status read in postgres-image.ts, which has to answer for an image that may never have been
  * pulled and so has no inspectable `PG_MAJOR`. The gate that actually guards a
  * swap does not use this; it compares the running server's `server_version_num`
  * against the target image's baked `PG_MAJOR`, because a tag is a claim and

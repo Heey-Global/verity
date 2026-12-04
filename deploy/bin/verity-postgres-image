@@ -32,6 +32,8 @@ if [ -z "${COMPOSE_PROJECT_NAME:-}" ] && [ -f "$deploy_dir/.env" ]; then
   env_project="$(sed -n 's/^[[:space:]]*COMPOSE_PROJECT_NAME=["'"'"']\{0,1\}\([^"'"'"']*\)["'"'"']\{0,1\}[[:space:]]*$/\1/p' "$deploy_dir/.env" | tail -n 1)"
 fi
 project="${COMPOSE_PROJECT_NAME:-${env_project:-$(basename -- "$deploy_dir")}}"
+# Compose normalises the name the same way: lower case, then only [a-z0-9_-].
+project="$(printf '%s' "$project" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9_-')"
 
 new_install="$(sed -nE 's/^[[:space:]]*image:[[:space:]]*(postgres:[^[:space:]]+@sha256:[0-9a-f]{64})[[:space:]]*$/\1/p' "$compose")"
 case "$new_install" in
@@ -79,7 +81,9 @@ else
   volumes="$(docker volume ls -q --filter "name=^${volume}\$" 2>/dev/null)" \
     || undetermined "the volumes of $project could not be listed"
   printf '%s\n' "$volumes" | grep -Fxq "$volume" || exit 0
-  probe="$(docker run --rm --network none --user 0:0 --entrypoint sh \
+  # Only reads PG_VERSION, so it never pulls: on an offline host the image Compose is
+  # about to start is the one that has to be present anyway.
+  probe="$(docker run --rm --pull never --network none --user 0:0 --entrypoint sh \
     --mount "type=volume,src=$volume,dst=/var/lib/postgresql,readonly" "$new_install" \
     -c 'found=0
         for f in /var/lib/postgresql/*/docker/PG_VERSION /var/lib/postgresql/data/PG_VERSION /var/lib/postgresql/PG_VERSION; do
@@ -105,20 +109,35 @@ if [ "$(printf '%s\n' "$majors" | wc -l | tr -d ' ')" != 1 ]; then
   exit 69
 fi
 running="$(printf '%s' "$running_images" | sed '/^$/d' | sort -u)"
-# Keep the digest the container already runs when it is an official pin of its major:
-# the Updater moves it forward with every Server update (ADR 0008 D14), and this host's
-# installer payload may be older than the Server image that did so. Recreating it from
-# an older compose file or catalog would step the database back within its major.
+image_version() {
+  docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null \
+    | sed -n 's/^PG_VERSION=\([0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' | head -n 1
+}
+# 0 when version $1 is at least version $2 (both major.minor).
+version_at_least() {
+  awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, ".");
+    exit !((x[1] > y[1]) || (x[1] == y[1] && x[2] >= y[2])) }'
+}
+# Keep the digest the container already runs only when it is an official pin of its
+# major AND at least as new as the pin this payload offers: the Updater moves it
+# forward with every Server update (ADR 0008 D14) and this host's installer payload may
+# be older, but a host without the Updater must still receive the payload's fixes.
+# Anything unknown falls back to the pin.
 keep_running() {
   case "$running" in
     postgres:"$majors"[.-]*@sha256:* | postgres:"$majors"@sha256:*) ;;
     *) return 1 ;;
   esac
-  [ "$(printf '%s\n' "$running" | wc -l | tr -d ' ')" = 1 ] \
-    && printf '%s\n' "$running" | grep -Eq '^postgres:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$'
+  [ "$(printf '%s\n' "$running" | wc -l | tr -d ' ')" = 1 ] || return 1
+  printf '%s\n' "$running" | grep -Eq '^postgres:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$' || return 1
+  [ "$running" != "$1" ] || return 1
+  running_version="$(image_version "$running")"
+  pin_version="$(image_version "$1")"
+  [ -n "$running_version" ] && [ -n "$pin_version" ] || return 1
+  version_at_least "$running_version" "$pin_version"
 }
 if [ "$majors" = "$new_major" ]; then
-  if keep_running && [ "$running" != "$new_install" ]; then printf '%s\n' "$running"; fi
+  if keep_running "$new_install"; then printf '%s\n' "$running"; fi
   exit 0
 fi
 
@@ -130,5 +149,5 @@ if [ -z "$image" ]; then
     "$new_major" "$majors" >&2
   exit 65
 fi
-if keep_running; then image="$running"; fi
+if keep_running "$image"; then image="$running"; fi
 printf '%s\n' "$image"
