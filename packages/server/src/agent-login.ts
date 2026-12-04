@@ -305,6 +305,9 @@ export function createProcessAgentLoginService(options: {
     session.cleanupDone = child
       ? stopLoginProcess(child).then(removeDirectorySafely, (error: unknown) => {
           console.warn('verity: could not stop provider login process', error);
+          // Every captured process has been SIGKILLed; an escaped holder of the
+          // pipes must not keep a home that can contain credentials on disk.
+          removeDirectorySafely();
           child.once('close', removeDirectorySafely);
         })
       : Promise.resolve().then(removeDirectorySafely);
