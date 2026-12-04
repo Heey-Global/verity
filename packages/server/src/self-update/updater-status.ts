@@ -46,7 +46,8 @@ import {
   type UpdateOperation,
 } from './update-operation.js';
 import { generationOperationId } from './docker-update-preparation.js';
-import type { ControlPlanePostgresState } from './postgres-image.js';
+import { UNKNOWN_POSTGRES_STATE, type ControlPlanePostgresState } from './postgres-image.js';
+import { parseControlPlanePostgresState } from './postgres-state.js';
 import { FORWARD_UPDATE_RECOVERY_VERSION } from './compat.js';
 import {
   createSecretKeyHandoffMailbox,
@@ -977,16 +978,10 @@ async function serveUpdaterRequest(
     return;
   }
   if (path === '/v1/postgres') {
-    // A separate route for the same reason `/v1/agent-seed` is one: `/v1/deployment`
-    // is parsed with exact key counts on the Server side, and a cutover runs two
-    // Server generations at once, so widening it would make the outgoing
-    // generation reject the authority it is handing over to.
-    const unknown: ControlPlanePostgresState = {
-      running: null,
-      bundled: null,
-      upToDate: null,
-      blocked: null,
-    };
+    // A separate route, like `/v1/agent-seed`: `/v1/deployment` is parsed with exact
+    // key counts, and widening it would make an outgoing generation reject it. This one
+    // is advisory, and its reader takes both field sets (postgres-state.ts).
+    const unknown = UNKNOWN_POSTGRES_STATE;
     const state = await (options.postgres?.() ?? Promise.resolve(unknown)).catch(() => unknown);
     res.writeHead(200).end(JSON.stringify(state));
     return;
@@ -1323,13 +1318,6 @@ export async function readUpdaterAgentSeed(options: UpdaterCallOptions): Promise
   };
 }
 
-const UNKNOWN_POSTGRES: ControlPlanePostgresState = {
-  running: null,
-  bundled: null,
-  upToDate: null,
-  blocked: null,
-};
-
 /**
  * What the Updater knows about the control-plane PostgreSQL image (ADR 0008 D14).
  *
@@ -1347,31 +1335,7 @@ export async function readUpdaterPostgres(
     method: 'GET',
     path: '/v1/postgres',
   }).catch(() => ({ status: 0, value: undefined }));
-  if (status !== 200) return UNKNOWN_POSTGRES;
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return UNKNOWN_POSTGRES;
-  const record = value as Record<string, unknown>;
-  if (Object.keys(record).sort().join(',') !== 'blocked,bundled,running,upToDate')
-    return UNKNOWN_POSTGRES;
-  const image = (field: unknown): string | null | undefined =>
-    field === null
-      ? null
-      : typeof field === 'string' && /@sha256:[0-9a-f]{64}$/u.test(field)
-        ? field
-        : undefined;
-  const running = image(record.running);
-  const bundled = image(record.bundled);
-  const upToDate = record.upToDate;
-  const blocked = record.blocked;
-  if (
-    running === undefined ||
-    bundled === undefined ||
-    (upToDate !== null && typeof upToDate !== 'boolean') ||
-    (blocked !== null && blocked !== 'major-version-change') ||
-    (upToDate === true && (running === null || bundled === null || running !== bundled)) ||
-    (upToDate === true && blocked !== null)
-  )
-    return UNKNOWN_POSTGRES;
-  return { running, bundled, upToDate, blocked };
+  return status === 200 ? parseControlPlanePostgresState(value) : UNKNOWN_POSTGRES_STATE;
 }
 
 function parseOperationEnvelope(value: unknown): UpdateOperation | null | undefined {

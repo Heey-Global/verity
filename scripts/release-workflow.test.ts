@@ -247,40 +247,6 @@ describe('release relay digest output', () => {
     const compose = readFileSync('deploy/docker-compose.yml', 'utf8');
     expect(compose).not.toContain('VERITY_PROJECT_RELAY_IMAGE');
   });
-
-  it('labels the Server image with the PostgreSQL pin the compose file carries', () => {
-    // ADR 0008 D14. Without this wiring a Renovate bump to the compose pin
-    // reaches an installed host exactly once, at bootstrap, and its database is
-    // never patched again — which is precisely the state this test exists to
-    // stop the release workflow from silently returning to.
-    const server = workflow.jobs['build-server'];
-    const resolve = server.steps.find((step) => step.name === 'Resolve the bundled PostgreSQL pin');
-    expect(resolve?.id).toBe('postgres');
-    // Read out of the compose file, so the line Renovate bumps stays the one
-    // source of truth and cannot drift from what a fresh install bootstraps.
-    expect(resolve?.run).toContain('deploy/docker-compose.yml');
-
-    const build = server.steps.find((step) => step.name?.startsWith('Build + push'));
-    expect(build?.with?.['build-args']).toContain(
-      'VERITY_BUNDLED_POSTGRES_IMAGE=${{ steps.postgres.outputs.image }}',
-    );
-
-    const dockerfile = readFileSync('deploy/Dockerfile', 'utf8');
-    expect(dockerfile).toContain('ARG VERITY_BUNDLED_POSTGRES_IMAGE=');
-    // A LABEL and not an ENV: `managed-server-owner.ts` keeps exactly one
-    // image-provided environment exemption, and a second one re-opens the
-    // spec/image disagreement that once stopped the Updater starting its Server.
-    expect(dockerfile).toContain(
-      'LABEL org.verity.postgres-image=${VERITY_BUNDLED_POSTGRES_IMAGE}',
-    );
-    expect(dockerfile).not.toContain('ENV VERITY_BUNDLED_POSTGRES_IMAGE');
-
-    // The extractor's own contract: exactly one digest-pinned postgres image in
-    // the file it reads, or the release fails rather than guessing.
-    const compose = readFileSync('deploy/docker-compose.yml', 'utf8');
-    const pins = compose.match(/^\s*image:\s*postgres:\S+@sha256:[0-9a-f]{64}\s*$/gm);
-    expect(pins).toHaveLength(1);
-  });
 });
 
 describe('multi-architecture runtime image publication', () => {

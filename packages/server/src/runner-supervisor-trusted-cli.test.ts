@@ -1,3 +1,4 @@
+import { createLocalSecretAccess } from './secret-access.js';
 import { chmod, lstat, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { chmodSync } from 'node:fs';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -654,7 +655,7 @@ describe('verity-runner supervisor runtime', () => {
             isDefault: false,
           },
         ],
-        resolveSecret,
+        secretAccess: createLocalSecretAccess(resolveSecret),
         consumeApproval: async () => true,
       });
       const defaultHash = createHash('sha256').update(defaultSecret).digest('hex');

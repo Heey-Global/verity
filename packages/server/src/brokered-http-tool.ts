@@ -1,3 +1,4 @@
+import type { SecretAccess } from './secret-access.js';
 import {
   brokeredHttpRequestAliases,
   brokeredHttpRequestSchema,
@@ -9,31 +10,14 @@ import {
   brokeredDopplerSnapshot,
   type BrokeredDopplerBinding,
 } from './brokered-doppler-binding.js';
-import type { DopplerPerson } from './doppler-credential.js';
+import { referencedBindings, type ProjectDopplerBinding } from './doppler-secret-reference.js';
 import {
-  referencedBindings,
-  resolveSecretReference,
-  type ProjectDopplerBinding,
-} from './doppler-secret-reference.js';
-import {
-  createRestrictedHttpJsonConnector,
   restrictedHttpJsonRequestSchema,
   type RestrictedHttpJsonTransport,
 } from './restricted-http-json-connector.js';
 
 /** One of the project's Doppler bindings (ADR 0031). */
 export type BrokeredHttpProjectBinding = ProjectDopplerBinding;
-
-/** Resolves one secret name inside one binding with the calling person's token. */
-export type BrokeredSecretResolver = (input: {
-  projectId: string;
-  connectionId: string;
-  dopplerProject: string;
-  dopplerConfig: string;
-  secretName: string;
-  /** The calling turn; its person's Doppler connection resolves the secret. */
-  person: DopplerPerson;
-}) => Promise<Uint8Array>;
 
 /** The bindings a call's references read from, as its approval is bound to them. */
 export function referencedSnapshot(
@@ -52,23 +36,6 @@ export function brokeredSecretReferences(
   if (toolName === 'verity_http_request')
     return brokeredHttpRequestAliases(brokeredHttpRequestSchema.parse(request));
   return trustedCliRequestSchema.parse(request).secrets.map((entry) => entry.secretAlias);
-}
-
-/** Resolves a reference (`NAME` or `project/config/NAME`) against the bindings. */
-export function resolveReferencedSecret(
-  resolveSecret: BrokeredSecretResolver,
-  bindings: readonly ProjectDopplerBinding[],
-  input: { projectId: string; reference: string; person: DopplerPerson },
-): Promise<Uint8Array> {
-  const { binding, name } = resolveSecretReference(bindings, input.reference);
-  return resolveSecret({
-    projectId: input.projectId,
-    connectionId: binding.connectionId,
-    dopplerProject: binding.dopplerProject,
-    dopplerConfig: binding.dopplerConfig,
-    secretName: name,
-    person: input.person,
-  });
 }
 
 export type BrokeredToolCall = {
@@ -110,7 +77,7 @@ function boundRelayResult(result: BrokeredHttpToolResult): BrokeredHttpToolResul
 export function createBrokeredHttpTool(options: {
   requireApprovalBinding?: boolean;
   getProjectBindings: (projectId: string) => Promise<readonly ProjectDopplerBinding[]>;
-  resolveSecret: BrokeredSecretResolver;
+  secretAccess: Pick<SecretAccess, 'useHttp' | 'recordUse'>;
   consumeApproval: (input: {
     projectId: string;
     sessionId: string;
@@ -138,21 +105,13 @@ export function createBrokeredHttpTool(options: {
     const bindings = await options.getProjectBindings(projectId);
     const binding = referencedSnapshot(bindings, references);
     assertBrokeredDopplerBinding(binding, call.approvedBinding);
-    const connector = createRestrictedHttpJsonConnector({
-      profile: {
-        id: 'project-http',
-        projectId,
-        secretPolicy: { mode: 'per-request-approval' },
-        timeoutMs: 15_000,
-        maxRequestBytes: 65_536,
-        maxResponseBytes: 65_536,
-      },
-      resolveSecret: (reference) =>
-        resolveReferencedSecret(options.resolveSecret, bindings, {
-          projectId,
-          reference,
-          person: { sessionId, turnId },
-        }),
+    const result = await options.secretAccess.useHttp({
+      request,
+      projectId,
+      sessionId,
+      turnId,
+      bindings,
+      transport: options.transport,
       consumeApproval: async (requestHash) => {
         assertBrokeredDopplerBinding(await current(), binding);
         const consumed = await options.consumeApproval({
@@ -163,11 +122,19 @@ export function createBrokeredHttpTool(options: {
           requestHash,
         });
         assertBrokeredDopplerBinding(await current(), binding);
+        if (consumed && options.secretAccess.recordUse !== undefined) {
+          await options.secretAccess.recordUse({
+            projectId,
+            person: { sessionId, turnId },
+            references,
+            delivery: 'http',
+            targetHost: new URL(request.url).hostname,
+          });
+          assertBrokeredDopplerBinding(await current(), binding);
+        }
         return consumed;
       },
-      transport: options.transport,
     });
-    const result = await connector.execute(request);
     return boundRelayResult({
       status: result.status,
       body: result.body ?? null,

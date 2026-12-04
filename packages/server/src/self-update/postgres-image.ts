@@ -1,6 +1,18 @@
 import { CONTROL_PLANE_RECONNECT_BUDGET_MS } from '@verity/store';
 import type { ContainerSpec, DockerClient } from '../docker.js';
 import { MANAGED_DEPLOYMENT_LABEL, MANAGED_ROLE_LABEL } from './managed-server-owner.js';
+import { POSTGRES_IMAGE_LABEL, postgresMajorFromRef } from './postgres-image-ref.js';
+import {
+  maintainedImage,
+  newInstallImage,
+  readPostgresTargets,
+  supportOf,
+  upgradeFrom,
+  type PostgresSupportState,
+  type PostgresTargets,
+} from './postgres-support.js';
+
+export { POSTGRES_IMAGE_LABEL, postgresMajorFromRef };
 
 /**
  * Keeping the control-plane PostgreSQL image current (ADR 0008 D14).
@@ -22,25 +34,15 @@ import { MANAGED_DEPLOYMENT_LABEL, MANAGED_ROLE_LABEL } from './managed-server-o
  * - A MAJOR UPGRADE (18 → 19) rewrites the cluster: the new server refuses to
  *   start on the old `PGDATA` at all, recovery is a restore from backup rather
  *   than a digest, and a backup is a hard prerequisite. This module REFUSES it,
- *   says so, and leaves it to the operator. Verity has no backup facility to
- *   build that on yet, and inventing one inside a cutover window is the wrong
- *   place for it.
+ *   says so, and leaves it to the operator: a major upgrade is a guided
+ *   operation with a verified backup, never a side effect of a Server update.
+ *   What this module does instead is keep EVERY supported major patched — the
+ *   target is the release's pin for the major the host runs
+ *   (`org.verity.postgres-support`), not the one new installs start on.
  *
  * The CVE exposure everybody actually cares about lives entirely in the first
  * column, which is also the one that is safe to automate.
  */
-
-/**
- * The PostgreSQL image a Server release was built against.
- *
- * An OCI LABEL rather than an environment variable, and that is not a style
- * choice. `managed-server-owner.ts` documents at length why
- * Only bundled sibling-image references are allowed to reach a managed Server
- * from its image instead of from the sealed spec. A label is read off the
- * pulled target image by the Updater and never enters any container's
- * environment, so it adds nothing to that comparison.
- */
-export const POSTGRES_IMAGE_LABEL = 'org.verity.postgres-image';
 
 /**
  * `postgres:<tag>@sha256:<digest>` on the official Docker Hub library repo, and
@@ -53,21 +55,6 @@ const POSTGRES_IMAGE = /^postgres:[A-Za-z0-9_][A-Za-z0-9._-]{0,127}@sha256:[a-f0
 /** `PG_MAJOR` as the official image bakes it: the major, and only the major. */
 const PG_MAJOR_ENV = 'PG_MAJOR';
 const PG_MAJOR = /^([1-9][0-9]{0,2})$/;
-
-/**
- * The major an official pin announces in its own tag.
- *
- * Advisory only, and used only where nothing is about to be changed — the
- * status read below, which has to answer for an image that may never have been
- * pulled and so has no inspectable `PG_MAJOR`. The gate that actually guards a
- * swap does not use this; it compares the running server's `server_version_num`
- * against the target image's baked `PG_MAJOR`, because a tag is a claim and
- * those two are facts.
- */
-export function postgresMajorFromRef(ref: string): number | undefined {
-  const match = /^postgres:([1-9][0-9]{0,2})(?:[.-]|@)/.exec(ref);
-  return match === null ? undefined : Number(match[1]);
-}
 
 const PROBE_ROLE = 'postgres-probe';
 const COMPOSE_SERVICE_LABEL = 'com.docker.compose.service';
@@ -294,14 +281,13 @@ export async function reconcileControlPlanePostgres(
 ): Promise<PostgresReconcileOutcome> {
   const docker = options.docker;
   const log = options.log ?? (() => undefined);
-  const bundled = await readBundledPostgresImage(docker, options.targetServerImage);
-  if (bundled.kind === 'absent') return { kind: 'not-bundled' };
-  if (bundled.kind === 'invalid')
+  const targets = await readPostgresTargets(docker, options.targetServerImage);
+  if (targets.kind === 'absent') return { kind: 'not-bundled' };
+  if (targets.kind === 'invalid')
     return {
       kind: 'refused',
-      reason: `the target Server image declares an unusable PostgreSQL pin: ${bundled.value}`,
+      reason: `the target Server image declares an unusable PostgreSQL pin: ${targets.value}`,
     };
-  const target = bundled.image;
 
   if (
     docker.listContainers === undefined ||
@@ -346,6 +332,38 @@ export async function reconcileControlPlanePostgres(
     return { id: current.id, image: current.image };
   };
 
+  // THE TARGET is the pin for the major this host RUNS, not the one new installs start on.
+  // A release maintains every supported major separately (`org.verity.postgres-support`),
+  // so a host on 18 keeps receiving 18.x fixes after new installs have moved to 19. The
+  // running major is read from the live server, `server_version_num`, because a tag is a
+  // claim — except when the running image IS one of this release's pins, where the pin's
+  // own entry already says which line it maintains and a probe would only repeat it.
+  let target: string | undefined = pinnedBy(targets, running) ? running : undefined;
+  let runningMajor: number | undefined;
+  if (target === undefined) {
+    const serverVersionNum = await probe.serverVersionNum(running);
+    if (serverVersionNum === undefined)
+      return { kind: 'refused', reason: 'the running PostgreSQL did not report its version' };
+    runningMajor = majorOfServerVersionNum(serverVersionNum);
+    if (runningMajor === undefined)
+      return {
+        kind: 'refused',
+        reason: `the running PostgreSQL reported an unusable version ${String(serverVersionNum)}`,
+      };
+    target = maintainedImage(targets, runningMajor);
+    if (target === undefined) {
+      const offered = newInstallImage(targets) ?? 'no image';
+      return {
+        kind: 'refused',
+        reason:
+          `operator action required: PostgreSQL ${String(runningMajor)} is running and this ` +
+          `release maintains no image for that major (it offers ${offered}). A major change ` +
+          'rewrites the cluster and needs a backup and a maintenance workflow, so the Updater ' +
+          'will not do it as part of a Server update.',
+      };
+    }
+  }
+
   if (running === target) {
     // NOT a shortcut, and the difference matters on a resumed operation. The
     // phase is journalled before it runs, so an Updater that died between a
@@ -378,23 +396,14 @@ export async function reconcileControlPlanePostgres(
     };
 
   // THE GATE. Both sides of it are read from what actually exists: the major the
-  // LIVE server reports, and the major the TARGET binaries were built as. A
-  // difference means `pg_upgrade` or a dump/restore, which is an operator's
-  // decision with a backup behind it, and is refused here in both directions —
-  // an accidental downgrade destroys a cluster just as thoroughly as an
-  // unprepared upgrade.
+  // LIVE server reports, and the major the TARGET binaries were built as. The
+  // target was chosen for the running major, so a difference here means the pin's
+  // tag lied about its binaries — and a different major means `pg_upgrade` or a
+  // dump/restore, which is refused here in both directions: an accidental
+  // downgrade destroys a cluster just as thoroughly as an unprepared upgrade.
   const targetMajor = await postgresImageMajor(docker, target);
   if (targetMajor === undefined)
     return { kind: 'refused', reason: `${target} does not declare its PostgreSQL major version` };
-  const serverVersionNum = await probe.serverVersionNum(running);
-  if (serverVersionNum === undefined)
-    return { kind: 'refused', reason: 'the running PostgreSQL did not report its version' };
-  const runningMajor = majorOfServerVersionNum(serverVersionNum);
-  if (runningMajor === undefined)
-    return {
-      kind: 'refused',
-      reason: `the running PostgreSQL reported an unusable version ${String(serverVersionNum)}`,
-    };
   if (runningMajor !== targetMajor)
     return {
       kind: 'refused',
@@ -449,19 +458,76 @@ const CONTROL_PLANE_POSTGRES_SERVICE = 'postgres';
 export interface ControlPlanePostgresState {
   /** The digest-pinned image the deployment's PostgreSQL is running. */
   readonly running: string | null;
-  /** The pin the INSTALLED Server release was built against. */
+  /**
+   * The pin the installed Server release maintains for the RUNNING major.
+   *
+   * Before the support catalog this was the release's single pin, which is the
+   * new-install major; on a host one major behind that compared an 18 database
+   * against a 19 image and could only ever say "blocked". It now names the image
+   * the next Server update would actually swap in.
+   */
   readonly bundled: string | null;
   /** `null` whenever either side is unknown, which is not the same as equal. */
   readonly upToDate: boolean | null;
   /**
    * Why the Updater will not close the gap on its own.
    *
-   * The only value today is a major-version difference, which needs a backup and
-   * a maintenance workflow rather than a digest swap. It is surfaced here rather
-   * than only in an update's log because the hosts that most need to know are
-   * exactly the ones that are not updating.
+   * A major-version difference — a release from before the support catalog whose
+   * only pin is another major, or a running major the release does not maintain —
+   * needs a backup and a maintenance workflow rather than a digest swap. It is
+   * surfaced here rather than only in an update's log because the hosts that most
+   * need to know are exactly the ones that are not updating.
    */
   readonly blocked: 'major-version-change' | null;
+  /** The major the running binaries were built as (`PG_MAJOR`, else the tag). */
+  readonly runningMajor: number | null;
+  /** `PG_VERSION` of the running image, e.g. `18.6`. */
+  readonly runningVersion: string | null;
+  /** `PG_VERSION` of {@link bundled}, once the daemon holds that image. */
+  readonly bundledVersion: string | null;
+  /**
+   * Whether the installed release maintains the running major: `supported`,
+   * `ending` (still maintained, with a move announced), or `unsupported`.
+   */
+  readonly support: PostgresSupportState | 'unsupported' | null;
+  /** The major new installs of the installed release start on. */
+  readonly newInstallMajor: number | null;
+  /** The next major this host can move to with a guided upgrade, if one is offered. */
+  readonly upgradeTo: number | null;
+}
+
+export const UNKNOWN_POSTGRES_STATE: ControlPlanePostgresState = {
+  running: null,
+  bundled: null,
+  upToDate: null,
+  blocked: null,
+  runningMajor: null,
+  runningVersion: null,
+  bundledVersion: null,
+  support: null,
+  newInstallMajor: null,
+  upgradeTo: null,
+};
+
+/** `PG_VERSION` as the official image bakes it, e.g. `18.7` or `19.0`. */
+const PG_VERSION = /^[1-9][0-9]{0,2}\.[0-9]{1,3}$/;
+
+async function imageEnvValue(
+  docker: Pick<DockerClient, 'inspectImageEnv'>,
+  image: string,
+  name: string,
+): Promise<string | undefined> {
+  if (docker.inspectImageEnv === undefined) return undefined;
+  const environment = await docker.inspectImageEnv(image).catch(() => undefined);
+  return environment?.find((item) => item.startsWith(`${name}=`))?.slice(name.length + 1);
+}
+
+async function imageVersion(
+  docker: Pick<DockerClient, 'inspectImageEnv'>,
+  image: string,
+): Promise<string | null> {
+  const value = await imageEnvValue(docker, image, 'PG_VERSION');
+  return value !== undefined && PG_VERSION.test(value) ? value : null;
 }
 
 /**
@@ -472,15 +538,96 @@ export interface ControlPlanePostgresState {
  * a deployment that is not being updated would otherwise have no way to learn
  * that its database is behind, which is precisely the situation this whole
  * decision exists to end.
+ *
+ * Reporting only: nothing here is used to decide a swap. The running major comes
+ * from the running image's baked `PG_MAJOR`, which is what the binaries are; the
+ * reconcile itself asks the live server.
  */
 export async function readControlPlanePostgresState(options: {
-  readonly docker: Pick<DockerClient, 'inspectContainer' | 'inspectImageLabels' | 'listContainers'>;
+  readonly docker: Pick<
+    DockerClient,
+    'inspectContainer' | 'inspectImageEnv' | 'inspectImageLabels' | 'listContainers'
+  >;
   readonly serverImage: string;
   readonly network: string;
   readonly service?: string;
 }): Promise<ControlPlanePostgresState> {
-  const bundledImage = await readBundledPostgresImage(options.docker, options.serverImage);
-  const bundled = bundledImage.kind === 'image' ? bundledImage.image : null;
+  const docker = options.docker;
+  const targets = await readPostgresTargets(docker, options.serverImage);
+  const newInstall = newInstallImage(targets);
+  const newInstallMajor =
+    targets.kind === 'catalog'
+      ? targets.catalog.newInstallMajor
+      : newInstall === undefined
+        ? null
+        : (postgresMajorFromRef(newInstall) ?? null);
+  const found =
+    docker.listContainers === undefined
+      ? undefined
+      : await findControlPlanePostgres(
+          docker,
+          options.service ?? CONTROL_PLANE_POSTGRES_SERVICE,
+          options.network,
+        );
+  const running = found?.image ?? null;
+  if (running === null) return { ...UNKNOWN_POSTGRES_STATE, newInstallMajor };
+  const bakedMajor = await imageEnvValue(docker, running, 'PG_MAJOR');
+  const runningMajor =
+    bakedMajor !== undefined && PG_MAJOR.test(bakedMajor)
+      ? Number(bakedMajor)
+      : (postgresMajorFromRef(running) ?? null);
+  const runningVersion = await imageVersion(docker, running);
+  const base = {
+    ...UNKNOWN_POSTGRES_STATE,
+    running,
+    runningMajor,
+    runningVersion,
+    newInstallMajor,
+  };
+  if (runningMajor === null || targets.kind === 'absent' || targets.kind === 'invalid') return base;
+  const bundled = maintainedImage(targets, runningMajor) ?? null;
+  const support = supportOf(targets, runningMajor) ?? null;
+  const upgradeTo = upgradeFrom(targets, runningMajor) ?? null;
+  if (bundled === null)
+    return {
+      ...base,
+      bundled: newInstall ?? null,
+      upToDate: false,
+      blocked: 'major-version-change',
+      support,
+      upgradeTo,
+    };
+  return {
+    ...base,
+    bundled,
+    upToDate: running === bundled,
+    bundledVersion: running === bundled ? runningVersion : await imageVersion(docker, bundled),
+    support,
+    upgradeTo,
+  };
+}
+
+/**
+ * The PostgreSQL image preparation should pull for a Server update to `serverImage`.
+ *
+ * The swap itself never pulls (it runs inside the maintenance window), so whatever the
+ * cutover will want has to be on the daemon before the window opens. That is the pin for
+ * the major this host RUNS, read off the running image's baked `PG_MAJOR`. When the running
+ * database cannot be identified the new-install pin is pulled, as before the catalog: the
+ * reconcile then decides on its own probe, and an image it does not use costs disk, not
+ * correctness.
+ */
+export async function selectPostgresPrefetch(options: {
+  readonly docker: Pick<
+    DockerClient,
+    'inspectContainer' | 'inspectImageEnv' | 'inspectImageLabels' | 'listContainers'
+  >;
+  readonly serverImage: string;
+  readonly network: string;
+  readonly service?: string;
+}): Promise<string | undefined> {
+  const targets = await readPostgresTargets(options.docker, options.serverImage);
+  if (targets.kind === 'absent' || targets.kind === 'invalid') return undefined;
   const found =
     options.docker.listContainers === undefined
       ? undefined
@@ -488,17 +635,22 @@ export async function readControlPlanePostgresState(options: {
           options.docker,
           options.service ?? CONTROL_PLANE_POSTGRES_SERVICE,
           options.network,
-        );
-  const running = found?.image ?? null;
-  if (running === null || bundled === null)
-    return { running, bundled, upToDate: null, blocked: null };
-  const runningMajor = postgresMajorFromRef(running);
-  const bundledMajor = postgresMajorFromRef(bundled);
-  const blocked =
-    runningMajor !== undefined && bundledMajor !== undefined && runningMajor !== bundledMajor
-      ? 'major-version-change'
-      : null;
-  return { running, bundled, upToDate: running === bundled, blocked };
+        ).catch(() => undefined);
+  const runningMajor =
+    found?.image === undefined
+      ? undefined
+      : await postgresImageMajor(options.docker, found.image).catch(() => undefined);
+  return (
+    (runningMajor === undefined ? undefined : maintainedImage(targets, runningMajor)) ??
+    newInstallImage(targets)
+  );
+}
+
+/** Whether `running` is one of the pins this release maintains. */
+function pinnedBy(targets: PostgresTargets, running: string): boolean {
+  if (targets.kind === 'catalog')
+    return targets.catalog.majors.some((entry) => entry.image === running);
+  return targets.kind === 'single' && targets.image === running;
 }
 
 /**

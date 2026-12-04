@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { brokeredSecretReferenceSchema } from './tool.js';
 import {
   brokeredSecretsProtocolVersionSchema,
   canonicalJson,
@@ -64,6 +65,7 @@ export const secretAuditEventKindSchema = z.enum([
   'gateway_call_received',
   'gateway_call_served',
   'gateway_call_rejected',
+  'secret_used',
 ]);
 export type SecretAuditEventKind = z.infer<typeof secretAuditEventKindSchema>;
 
@@ -198,6 +200,18 @@ export const secretAuditGatewayCallSchema = z
   .strict();
 export type SecretAuditGatewayCall = z.infer<typeof secretAuditGatewayCallSchema>;
 
+const secretAuditUsageSchema = z
+  .object({
+    references: z.array(brokeredSecretReferenceSchema).min(1).max(16),
+    delivery: z.enum(['http', 'cli', 'dev-server']),
+    targetHost: z
+      .string()
+      .regex(/^[a-z0-9._:[\]-]+$/)
+      .optional(),
+  })
+  .strict()
+  .refine((usage) => (usage.delivery === 'http') === (usage.targetHost !== undefined));
+
 /** The safe, non-secret fields a caller supplies; the log assigns sequence, prevHash, eventHash. */
 export const secretAuditEventInputSchema = z
   .object({
@@ -215,6 +229,7 @@ export const secretAuditEventInputSchema = z
     /** Hash of the deciding actor's identity — never the raw actor id. */
     actorHash: sha256HexSchema.optional(),
     gateway: secretAuditGatewayCallSchema.optional(),
+    usage: secretAuditUsageSchema.optional(),
     recordedAt: isoUtcTimestampSchema,
   })
   .strict()
@@ -238,6 +253,7 @@ export const secretAuditEventSchema = z
     providerBindings: z.array(providerBindingRefSchema).max(16),
     actorHash: sha256HexSchema.optional(),
     gateway: secretAuditGatewayCallSchema.optional(),
+    usage: secretAuditUsageSchema.optional(),
     recordedAt: isoUtcTimestampSchema,
     prevHash: sha256HexSchema,
     eventHash: sha256HexSchema,
@@ -255,6 +271,7 @@ function requireKindReferences(
     jobId?: string | undefined;
     approvalId?: string | undefined;
     gateway?: SecretAuditGatewayCall | undefined;
+    usage?: z.infer<typeof secretAuditUsageSchema> | undefined;
   },
   ctx: z.RefinementCtx,
 ): void {
@@ -264,6 +281,14 @@ function requireKindReferences(
   const requireField = (field: 'grantId' | 'jobId' | 'approvalId'): void => {
     if (event[field] === undefined) reject([field], `requires ${field}`);
   };
+  if ((event.kind === 'secret_used') !== (event.usage !== undefined)) {
+    reject(['usage'], 'requires usage only for secret_used');
+  }
+  if (event.kind === 'secret_used') {
+    if (event.requestHash !== undefined) reject(['requestHash'], 'does not carry a requestHash');
+    if (event.gateway !== undefined) reject(['gateway'], 'does not carry a gateway call');
+    return;
+  }
   if (event.kind.startsWith('approval_')) requireField('approvalId');
   if (event.kind.startsWith('grant_')) requireField('grantId');
   if (event.kind.startsWith('job_') || event.kind.startsWith('cleanup_')) {

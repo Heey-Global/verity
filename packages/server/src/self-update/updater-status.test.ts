@@ -47,7 +47,6 @@ import {
   readUpdaterDeployment,
   readUpdaterHandoff,
   readUpdaterOperation,
-  readUpdaterPostgres,
   readUpdaterStandby,
   requestUpdaterOperation,
   requestUpdaterRetry,
@@ -396,61 +395,6 @@ describe('managed Updater status boundary', () => {
         managedRoot: join(root, 'managed-deployment'),
       }),
     ).rejects.toThrow('at least 32 bytes');
-  });
-});
-
-/**
- * The PostgreSQL delta (ADR 0008 D14).
- *
- * Advisory reporting, so the client's whole contract is that it never turns a
- * fact it could not learn into a failure of whatever asked. A missing socket, a
- * route an older Updater does not know, and a payload that makes no sense all
- * have to arrive as the same all-null answer.
- */
-describe('the reported control-plane PostgreSQL state', () => {
-  const unknown = { running: null, bundled: null, upToDate: null, blocked: null };
-
-  it('answers unknown rather than throwing when the Updater is not there', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'verity-updater-absent-'));
-    await expect(
-      readUpdaterPostgres({ socketPath: join(root, 'nothing.sock'), token: 'a'.repeat(32) }),
-    ).resolves.toEqual(unknown);
-  });
-
-  it('answers unknown for a source that fails', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'verity-updater-failing-'));
-    const socketPath = join(root, 'control', 'updater.sock');
-    const token = 'a'.repeat(32);
-    servers.push(
-      await startUpdaterStatusServer({
-        socketPath,
-        token,
-        managedRoot: root,
-        postgres: () => Promise.reject(new Error('no docker socket')),
-      }),
-    );
-    await expect(readUpdaterPostgres({ socketPath, token })).resolves.toEqual(unknown);
-  });
-
-  it('reports the pin, the running digest and the operator block', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'verity-updater-pg-'));
-    const socketPath = join(root, 'control', 'updater.sock');
-    const token = 'a'.repeat(32);
-    const state = {
-      running: `postgres:18-alpine@sha256:${'a'.repeat(64)}`,
-      bundled: `postgres:19-alpine@sha256:${'b'.repeat(64)}`,
-      upToDate: false,
-      blocked: 'major-version-change' as const,
-    };
-    servers.push(
-      await startUpdaterStatusServer({
-        socketPath,
-        token,
-        managedRoot: root,
-        postgres: async () => state,
-      }),
-    );
-    await expect(readUpdaterPostgres({ socketPath, token })).resolves.toEqual(state);
   });
 });
 

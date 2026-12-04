@@ -38,7 +38,7 @@ import {
   specImageEnvironment,
 } from './managed-server-owner.js';
 import { reconcileHostRuntimes, readTargetHostRuntimes } from './host-runtimes.js';
-import { readBundledPostgresImage } from './postgres-image.js';
+import { selectPostgresPrefetch } from './postgres-image.js';
 import { pullWithRetry } from './pull-retry.js';
 import type { StandbyCandidate, UpdatePreparationDeps } from './update-preparation.js';
 import type { UpdateJournal } from './update-journal.js';
@@ -397,9 +397,15 @@ export async function dockerUpdatePreparation(
         ...(options.pullRetrySleep === undefined ? {} : { sleep: options.pullRetrySleep }),
         log: progressLog,
       });
-      const bundled = await readBundledPostgresImage(docker, digest);
-      if (bundled.kind !== 'image') return;
-      await docker.pullImage!(bundled.image, pullOptions).catch(() => undefined);
+      // The PostgreSQL pin for the major this host runs (ADR 0008 D14). Best effort: a
+      // pull that fails here only means the swap is skipped in the window.
+      const postgres = await selectPostgresPrefetch({
+        docker,
+        serverImage: digest,
+        network: state.spec.network,
+      }).catch(() => undefined);
+      if (postgres === undefined) return;
+      await docker.pullImage!(postgres, pullOptions).catch(() => undefined);
     },
     verifyImage: async (journal) => {
       if (journal.deploymentId !== state.spec.deploymentId)
