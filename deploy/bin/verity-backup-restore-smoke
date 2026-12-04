@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
 # Full capture and installer recovery on separate disposable Docker hosts.
 set -euo pipefail
-image=${1:?usage: verity-backup-restore-smoke <server-image> <daemon-fixture-image> <image-archive>}
-fixture_image=${2:?daemon fixture image required}
-archive=${3:?server image archive required}
+if [[ $# != 4 || ( $1 != rejection && $1 != acceptance ) ]]; then
+  echo 'usage: verity-backup-restore-smoke <rejection|acceptance> <server-image> <daemon-fixture-image> <image-archive>' >&2
+  exit 2
+fi
+part=$1
+image=${2:?server image required}
+fixture_image=${3:?daemon fixture image required}
+archive=${4:?server image archive required}
 : "${GITHUB_RUN_ID:?CI run identity required}"
 : "${GITHUB_RUN_ATTEMPT:?CI attempt required}"
 : "${RUNNER_TEMP:?private CI temporary directory required}"
 outer=unix:///var/run/docker.sock
 work=$(mktemp -d "$RUNNER_TEMP/verity-backup-restore.XXXXXXXX")
 chmod 0700 "$work"
-prefix="verity-backup-restore-dind-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+prefix="verity-backup-restore-dind-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$part"
 original="$prefix-original"
 fresh="$prefix-fresh"
 first_fresh=$fresh
@@ -174,7 +179,7 @@ original_digest=$digest
 # host is gone, so the restore below still runs without it.
 begin_host "$fresh"
 run_driver capture
-echo '--- recovery: actual ENOSPC on a private destination'
+echo '--- recovery setup: actual ENOSPC on a private destination'
 run_driver destination-full
 mkdir -m 0700 "$work/copied"
 host_docker cp "$original:$root/backup" "$work/copied/backup"
@@ -186,6 +191,7 @@ host_docker rm -f "$original" >/dev/null
 host_docker volume rm "$original-data" >/dev/null
 finish_host "$fresh"
 [[ $daemon_id != "$original_id" && $digest = "$original_digest" ]]
+printf 'Recovery %s candidate: %s\n' "$part" "$digest"
 host_docker cp "$work/copied/." "$fresh:$root"
 inner load --input "$work/unsupported-release.tar" >/dev/null
 inner push --quiet "$repo:restore-unsupported" >/dev/null
@@ -194,6 +200,8 @@ inside test ! -e "$root/original-index"
 
 run_driver seed-compose
 
+case "$part" in
+rejection)
 echo '--- recovery: wrong recovery key and retry'
 run_driver begin
 run_driver wrong-key
@@ -212,6 +220,7 @@ run_driver rejected-snapshot
 inside cp "$root/snapshot-original" "$snapshot"
 run_driver abort
 # The verification root is a genuinely constrained filesystem, below its 64 MiB reserve.
+echo '--- recovery: insufficient storage and unsupported recovery release'
 run_driver no-space
 run_driver unsupported
 run_driver abort
@@ -237,6 +246,9 @@ for effect in verify stage trial review; do
   run_driver advance
   run_driver abort
 done
+echo 'Recovery rejection passed: capture and ENOSPC, wrong key, unauthenticated release, damaged snapshot, insufficient storage, unsupported release, missing revocation history and interrupted preparation.'
+;;
+acceptance)
 echo '--- recovery: interrupted publication and abort restore only owned resources'
 prepare_reviewed
 expect_interruption promote
@@ -398,7 +410,7 @@ if (( ${#parked_containers[@]} )); then inner stop "${parked_containers[@]}" >/d
 fresh=$second
 new_identity=0
 finish_host "$fresh"
-[[ $daemon_id != "$first_daemon_id" && $daemon_id != "$original_id" ]]
+[[ $daemon_id != "$first_daemon_id" && $daemon_id != "$original_id" && $digest = "$original_digest" ]]
 host_docker cp "$work/copied/." "$fresh:$root"
 host_docker cp "$work/peer-repositories" "$fresh:$root/peer-repositories"
 run_driver seed-compose
@@ -425,4 +437,6 @@ daemon_name=$first_fresh
 socket="unix://$work/fresh/docker.sock"
 daemon_id=$first_daemon_id
 run_driver verify-owned-unchanged
-echo 'Separate-host capture, restore, interruption, abort, acceptance and identity checks passed.'
+echo 'Recovery acceptance passed: capture and ENOSPC, interrupted publication and abort, preserved identity, root helper, identity rotation, interrupted rollback, new identity and two-host repository ownership.'
+;;
+esac

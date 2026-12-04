@@ -27,6 +27,16 @@ Sigstore service. Retained API-token authentication is not a native device TLS
 reconnection or a new pairing handshake. An interrupted restore returning to its
 previous installation is not the pre-update same-host snapshot rollback.
 
+The current CI workflow runs the Docker recovery smoke in parallel as
+`server-image (recovery-rejection)` and `server-image (recovery-acceptance)`.
+Both jobs load the same server image archive from the workflow run. Each job
+captures its own backup, checks ENOSPC, deletes the original Docker host and
+restores from the copied backup on a disposable host. The rejection job covers
+invalid inputs and interrupted preparation. The acceptance job checks abort
+after interrupted publication before accepting a restore, then checks identity
+and repository ownership across isolated hosts. The aggregate `ci-checks`
+requires the server-image matrix to pass.
+
 ## Evidence index
 
 Paths below are relative to the repository root; test names and scenario names
