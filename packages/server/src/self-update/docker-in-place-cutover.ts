@@ -623,7 +623,7 @@ export async function dockerStandbyPromotion(
       // fails the cutover when it cannot finish: the operation exists only for it.
       if (
         await postgresUpgrade.handoff(
-          await databaseUrlOf(state.candidateContainerId),
+          () => databaseUrlOf(state.candidateContainerId),
           state.candidateGeneration,
         )
       )
@@ -635,7 +635,7 @@ export async function dockerStandbyPromotion(
     /** Advance durable authority and ensure the prepared candidate is running. */
     activateCandidate: async (state) => {
       await postgresUpgrade.activate(
-        await databaseUrlOf(state.candidateContainerId),
+        () => databaseUrlOf(state.candidateContainerId),
         state.candidateGeneration,
       );
       await advanceManagedDeploymentImage({
@@ -818,7 +818,10 @@ export async function dockerStandbyPromotion(
       if (!database || database === 'DATABASE_URL=')
         throw new Error('rollback schema proof requires the retained Server database');
       // Before the proof: an upgrade the Server never activated against is put back.
-      await postgresUpgrade.rollback(database.slice('DATABASE_URL='.length), state.oldGeneration);
+      await postgresUpgrade.rollback(
+        () => Promise.resolve(database.slice('DATABASE_URL='.length)),
+        state.oldGeneration,
+      );
       await probe(
         state,
         'rollback-schema',

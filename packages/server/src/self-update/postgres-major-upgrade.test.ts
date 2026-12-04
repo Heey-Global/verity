@@ -379,6 +379,25 @@ describe('a guided PostgreSQL major upgrade', () => {
     expect((await readPostgresUpgrade(h.state))?.phase).toBe('reverted');
   });
 
+  it('rolls back an untouched upgrade even when Docker does not answer', async () => {
+    const h = host();
+    await writePostgresUpgrade(h.state, h.record);
+    h.docker.listContainers = async () => {
+      throw new Error('Docker is not answering');
+    };
+    await revertPostgresMajorUpgrade(await h.options());
+    expect(await readPostgresUpgrade(h.state)).toMatchObject({ phase: 'reverted' });
+  });
+
+  it('fails a resumed handoff whose upgrade was already put back', async () => {
+    const h = host({ failTransfer: true });
+    await writePostgresUpgrade(h.state, h.record);
+    await expect(runPostgresMajorUpgrade(await h.options())).rejects.toThrow(/exited 3/);
+    await expect(runPostgresMajorUpgrade(await h.options())).rejects.toThrow(
+      /upgrade was put back: .*exited 3/,
+    );
+  });
+
   it('refuses to put the old image back onto a cluster that is not there', async () => {
     const h = host();
     await writePostgresUpgrade(h.state, h.record);

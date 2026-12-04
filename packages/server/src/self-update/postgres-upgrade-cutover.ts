@@ -22,9 +22,10 @@ import {
  * ordinary behaviour.
  */
 export interface PostgresUpgradeHooks {
-  handoff(databaseUrl: string, generation: number): Promise<boolean>;
-  activate(databaseUrl: string, generation: number): Promise<boolean>;
-  rollback(databaseUrl: string, generation: number): Promise<boolean>;
+  /** The database URL is read only when the operation is an upgrade. */
+  handoff(databaseUrl: () => Promise<string>, generation: number): Promise<boolean>;
+  activate(databaseUrl: () => Promise<string>, generation: number): Promise<boolean>;
+  rollback(databaseUrl: () => Promise<string>, generation: number): Promise<boolean>;
 }
 
 export interface PostgresUpgradeHooksOptions extends Omit<
@@ -49,7 +50,7 @@ export function createPostgresUpgradeHooks(
 ): PostgresUpgradeHooks {
   const { journal, managedRoot, run, release, revert, ...rest } = options;
   const upgradeOptions = async (
-    databaseUrl: string,
+    databaseUrl: () => Promise<string>,
     generation: number,
   ): Promise<PostgresMajorUpgradeOptions | undefined> => {
     // An upgrade only ever rides on a cutover to the Server it already runs: that is
@@ -63,7 +64,7 @@ export function createPostgresUpgradeHooks(
       root: managedRoot,
       record,
       serverImage: journal.targetDigest,
-      databaseUrl,
+      databaseUrl: await databaseUrl(),
       generation,
     };
   };

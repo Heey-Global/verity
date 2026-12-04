@@ -224,8 +224,8 @@ export type PostgresUpgradeDocker = Pick<
 
 /**
  * Decide whether the installed release offers `toMajor` to a host running `fromMajor`.
- * Returns the image to move to, or why not. Shared by the request and the cutover so the
- * two can never disagree about what is offered.
+ * Returns the image to move to, or why not. The request checks it; the record then
+ * carries the image to the cutover, which proves its `PG_MAJOR` before staging.
  */
 export async function offeredPostgresUpgrade(
   docker: Pick<DockerClient, 'inspectImageLabels'>,
@@ -233,6 +233,10 @@ export async function offeredPostgresUpgrade(
   fromMajor: number,
   toMajor: number,
 ): Promise<{ readonly image: string } | { readonly refused: string }> {
+  // The copy is built beside the old cluster in the `<major>/docker` layout PostgreSQL
+  // 18 introduced; an older volume keeps its data elsewhere and is not upgraded here.
+  if (fromMajor < 18)
+    return { refused: `PostgreSQL ${String(fromMajor)} predates the layout the upgrade needs` };
   const targets = await readPostgresTargets(docker, serverImage);
   if (upgradeFrom(targets, fromMajor) !== toMajor)
     return {
@@ -651,7 +655,7 @@ async function provenMajor(context: Context, containerId: string, image: string)
 }
 
 async function save(
-  context: Context,
+  context: Pick<Context, 'options'>,
   record: PostgresUpgradeRecord,
   phase: PostgresUpgradePhase,
   changes: Partial<Pick<PostgresUpgradeRecord, 'fromImage' | 'failure'>> = {},
@@ -765,11 +769,7 @@ async function switchOver(context: Context, record: PostgresUpgradeRecord): Prom
 }
 
 /** Put the old major back on its untouched cluster and move the new one aside. */
-async function putBack(
-  context: Context,
-  record: PostgresUpgradeRecord,
-  switched: boolean,
-): Promise<void> {
+async function putBack(context: Context, record: PostgresUpgradeRecord): Promise<void> {
   const { docker } = context.options;
   await reclaimStaging(context);
   const current = await serving(context);
@@ -786,9 +786,7 @@ async function putBack(
     });
   }
   const now = await serving(context);
-  await onVolume(context, 'upgrade-revert', now.image, now.volume, REVERT, [
-    `SWITCHED=${switched ? '1' : '0'}`,
-  ]);
+  await onVolume(context, 'upgrade-revert', now.image, now.volume, REVERT, ['SWITCHED=1']);
   const major = await provenMajor(context, now.id, now.image);
   if (major !== record.fromMajor)
     throw new Error(
@@ -804,8 +802,13 @@ async function putBack(
 export async function runPostgresMajorUpgrade(options: PostgresMajorUpgradeOptions): Promise<void> {
   const context = contextOf(options);
   let record = options.record;
-  if (record.phase === 'releasing' || record.phase === 'released' || record.phase === 'reverted')
-    return;
+  if (record.phase === 'releasing' || record.phase === 'released') return;
+  // Put back by an earlier attempt: the handoff must fail again, not let the cutover
+  // activate a Server as if the upgrade had happened.
+  if (record.phase === 'reverted')
+    throw new Error(
+      `the PostgreSQL ${String(record.toMajor)} upgrade was put back: ${record.failure ?? 'unknown failure'}`,
+    );
   if (record.phase === 'reverting')
     throw new Error('the PostgreSQL upgrade is being put back; it is not resumed');
   try {
@@ -879,12 +882,28 @@ export async function revertPostgresMajorUpgrade(
     await releasePostgresMajorUpgrade(options);
     return;
   }
-  const context = contextOf(options);
+  const reason = (failure ?? record.failure ?? 'the Server update was rolled back').slice(0, 2048);
   // `reverting` is resumed with the phase it came from unknown, so it assumes the switch.
-  const switched = !['requested', 'staging', 'staged'].includes(record.phase);
-  record = await save(context, record, 'reverting', {
-    failure: (failure ?? record.failure ?? 'the Server update was rolled back').slice(0, 2048),
-  });
-  await putBack(context, record, switched);
+  if (['requested', 'staging', 'staged'].includes(record.phase)) {
+    // Before the switch the old cluster and its container were never touched, so there
+    // is nothing to restore and nothing to prove. Cleanup is best effort: the rollback of
+    // the Server must not depend on a database or Docker that may be what failed. A
+    // staging directory left behind is hidden and removed by the next attempt.
+    try {
+      const context = contextOf(options);
+      await reclaimStaging(context);
+      const current = await serving(context);
+      await onVolume(context, 'upgrade-revert', current.image, current.volume, REVERT, [
+        'SWITCHED=0',
+      ]);
+    } catch (error) {
+      options.log?.(`PostgreSQL upgrade cleanup left work behind: ${describe(error)}`);
+    }
+    await save({ options }, record, 'reverted', { failure: reason });
+    return;
+  }
+  const context = contextOf(options);
+  record = await save(context, record, 'reverting', { failure: reason });
+  await putBack(context, record);
   await save(context, record, 'reverted');
 }

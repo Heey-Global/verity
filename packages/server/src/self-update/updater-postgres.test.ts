@@ -4,7 +4,11 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { initializeManagedDeployment, readManagedDeployment } from './managed-deployment.js';
 import { UNKNOWN_POSTGRES_STATE } from './postgres-image.js';
-import { readPostgresUpgrade, writePostgresUpgrade } from './postgres-major-upgrade.js';
+import {
+  offeredPostgresUpgrade,
+  readPostgresUpgrade,
+  writePostgresUpgrade,
+} from './postgres-major-upgrade.js';
 import { createPostgresUpgradeHooks } from './postgres-upgrade-cutover.js';
 import { failUpdate, readUpdateJournal, type UpdateJournal } from './update-journal.js';
 import {
@@ -133,6 +137,12 @@ describe('the PostgreSQL upgrade request', () => {
     ).rejects.toMatchObject({ code: 'not-offered' });
   });
 
+  it('never offers an upgrade from before the PostgreSQL 18 data layout', async () => {
+    expect(await offeredPostgresUpgrade({}, SERVER, 17, 18)).toEqual({
+      refused: 'PostgreSQL 17 predates the layout the upgrade needs',
+    });
+  });
+
   it('shares the single operation slot with Server updates', async () => {
     const { options } = await fixture();
     await acceptPostgresUpgrade(options, { idempotencyKey: 'k1', toMajor: 19 });
@@ -189,7 +199,11 @@ describe('the cutover hooks', () => {
         },
       });
     const other = `ghcr.io/heey-global/verity/verity-server@sha256:${'b'.repeat(64)}`;
-    const url = 'postgres://verity:x@postgres:5432/verity';
+    let reads = 0;
+    const url = async () => {
+      reads += 1;
+      return 'postgres://verity:x@postgres:5432/verity';
+    };
     expect(
       await hooks({ updateId, previousDigest: SERVER, targetDigest: other }).handoff(url, 2),
     ).toBe(false);
@@ -200,6 +214,8 @@ describe('the cutover hooks', () => {
         targetDigest: SERVER,
       }).handoff(url, 2),
     ).toBe(false);
+    // An ordinary update never asks for the database URL.
+    expect(reads).toBe(0);
     const bound = hooks({ updateId, previousDigest: SERVER, targetDigest: SERVER });
     expect(await bound.handoff(url, 2)).toBe(true);
     expect(await bound.activate(url, 2)).toBe(true);
