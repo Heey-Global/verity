@@ -34,11 +34,11 @@ archive from the workflow run. Each job captures its own backup, checks ENOSPC,
 deletes the original Docker host and restores from the copied backup on a
 disposable host.
 
-- Rejection covers invalid inputs, interrupted preparation and interrupted
-  publication, then accepts a restore on the same host after all aborts.
-- Acceptance covers preserved identity with the bundled installer and test
-  images, the root helper, live identity rotation, interrupted rollback and
-  restoring with a new identity on the same host.
+- Rejection covers invalid inputs and interrupted preparation, then accepts a
+  restore on the same host after all aborts.
+- Acceptance covers interrupted publication and abort, then preserved identity
+  with the bundled installer and test images, the root helper, live identity
+  rotation, interrupted rollback and restoring with a new identity on the same host.
 - Ownership accepts separate restores with new and preserved identities on two
   hosts and verifies that repository maintenance respects ownership on both.
 
@@ -52,7 +52,7 @@ are the anchors, so a later line-number shift does not silently change scope.
 | ID  | Source and scope                                                                                                                                                                                                                                                                                                                                                                        |
 | --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | E01 | [Docker fixture](../.github/scripts/backup-restore-docker.mjs): `capture`, `restore`, `assert-restored`, `assert-aborted`, `verify-api`; one active project, one linked worktree, one knowledge insight and one encrypted credential.                                                                                                                                                   |
-| E02 | [Docker smoke](../deploy/bin/verity-backup-restore-smoke): original-host-free restore and ENOSPC in three parallel jobs. Rejection covers invalid input and interrupted restore followed by acceptance. Acceptance covers installer, identity and rollback on one host. Ownership covers separate restores and repository maintenance on two hosts. |
+| E02 | [Docker smoke](../deploy/bin/verity-backup-restore-smoke): original-host-free restore and ENOSPC in three parallel jobs. Rejection covers invalid input and interrupted restore followed by acceptance. Acceptance covers interrupted publication and abort, installer, identity and rollback on one host. Ownership covers separate restores and repository maintenance on two hosts. |
 | E03 | [Capture](../packages/server/src/backup/capture.test.ts), [inventory](../packages/server/src/backup/inventory.test.ts), [filesystem](../packages/server/src/backup/filesystem.test.ts), [lifecycle](../packages/server/src/backup/lifecycle.test.ts): content inventory, ownership, schema check, live copy and lifecycle leases.                                                       |
 | E04 | [Database](../packages/server/src/backup/database.test.ts), [capture implementation](../packages/server/src/backup/capture.ts), [database implementation](../packages/server/src/backup/database.ts): consistent export/import, sequences and trigger behavior.                                                                                                                         |
 | E05 | [Crypto](../packages/server/src/backup/crypto.test.ts), [format](../packages/server/src/backup/format.ts), [fixture](../packages/server/src/backup/fixture.test.ts): recovery keys, authenticated metadata, streaming frames, chunking and committed v1 compatibility fixture.                                                                                                          |
