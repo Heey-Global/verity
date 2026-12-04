@@ -806,12 +806,13 @@ async function putBack(context: Context, record: PostgresUpgradeRecord): Promise
     });
   }
   const now = await serving(context);
-  await onVolume(context, 'upgrade-revert', now.image, now.volume, REVERT, ['SWITCHED=1']);
+  // Proven BEFORE the new cluster moves aside: until then it can still be switched back.
   const major = await provenMajor(context, now.id, now.image);
   if (major !== record.fromMajor)
     throw new Error(
       `PostgreSQL ${String(major)} is serving after putting ${String(record.fromMajor)} back`,
     );
+  await onVolume(context, 'upgrade-revert', now.image, now.volume, REVERT, ['SWITCHED=1']);
 }
 
 /**
@@ -932,7 +933,16 @@ export async function revertPostgresMajorUpgrade(
     // so the rollback can still bring the Server back instead of holding it down.
     let kept = false;
     try {
-      const now = await serving(context);
+      let now = await serving(context);
+      // The old image may have been started and failed to serve; the new cluster is
+      // still in place, so the new image goes back onto it.
+      if (now.image !== record.toImage) {
+        await context.options.docker.replaceContainerImage!(now.id, record.toImage, undefined, {
+          env: await imageEnvironment(context, record.toImage),
+          portBindings: {},
+        });
+        now = await serving(context);
+      }
       if (
         now.image === record.toImage &&
         (await provenMajor(context, now.id, now.image)) === record.toMajor

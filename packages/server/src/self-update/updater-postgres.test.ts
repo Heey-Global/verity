@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -221,5 +221,12 @@ describe('the cutover hooks', () => {
     expect(await bound.activate(url, 2)).toBe(true);
     expect(await bound.rollback(url, 1)).toBe(true);
     expect(calls).toEqual([`run:${updateId}:2`, 'release', 'revert']);
+
+    // A damaged record must not hold the Server rollback down; the volume is left alone.
+    await writeFile(join(managedRoot, 'postgres-upgrade.json'), `{"updateId":"${updateId}"`);
+    calls.length = 0;
+    expect(await bound.rollback(url, 1)).toBe(true);
+    expect(calls).toEqual([]);
+    await expect(bound.handoff(url, 2)).rejects.toThrow(/damaged/);
   });
 });

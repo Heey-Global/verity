@@ -82,7 +82,19 @@ export function createPostgresUpgradeHooks(
       return true;
     },
     rollback: async (databaseUrl, generation) => {
-      const upgrade = await upgradeOptions(databaseUrl, generation);
+      let upgrade: PostgresMajorUpgradeOptions | undefined;
+      try {
+        upgrade = await upgradeOptions(databaseUrl, generation);
+      } catch (error) {
+        // An unreadable record must not hold the Server down: the image is the same on
+        // both sides, so it serves whichever major is running. The volume is left alone.
+        options.log?.(
+          `the PostgreSQL upgrade record cannot be read; the database is left as it is: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+        return true;
+      }
       if (upgrade === undefined) return false;
       await (revert ?? revertPostgresMajorUpgrade)(upgrade);
       return true;

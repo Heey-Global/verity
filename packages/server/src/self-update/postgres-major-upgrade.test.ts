@@ -61,6 +61,7 @@ function host(
     servedMajorAfterSwitch?: number;
     failTransfer?: boolean;
     targetPulled?: boolean;
+    oldBrokenAfterSwitch?: boolean;
   } = {},
 ) {
   const volume = temporary();
@@ -131,7 +132,12 @@ function host(
       const major =
         postgres.image === NEW ? (options.servedMajorAfterSwitch ?? 19) : majorOf(postgres.image);
       container.output = `${String(major)}0001`;
-    } else if (role === 'proof') container.output = '1';
+    } else if (role === 'proof') {
+      if (options.oldBrokenAfterSwitch === true && postgres.image === OLD && replaced.length > 0) {
+        container.exitCode = 2;
+        container.output = 'psql: error: connection refused';
+      } else container.output = '1';
+    }
   };
 
   const docker: PostgresUpgradeDocker = {
@@ -417,6 +423,17 @@ describe('a guided PostgreSQL major upgrade', () => {
     await expect(runPostgresMajorUpgrade(await h.options())).rejects.toThrow(
       /upgrade was put back: .*exited 3/,
     );
+  });
+
+  it('switches the new major back in when the old one starts but does not serve', async () => {
+    const h = host({ oldBrokenAfterSwitch: true });
+    await writePostgresUpgrade(h.state, h.record);
+    await runPostgresMajorUpgrade(await h.options());
+    await revertPostgresMajorUpgrade(await h.options());
+    expect(h.replaced.map((entry) => entry.image)).toEqual([NEW, OLD, NEW]);
+    // The new cluster was not moved aside before the old major had proven itself.
+    expect(listing(h.volume)).toEqual(['.verity-previous-18-0b5e7d2c', '19']);
+    expect((await readPostgresUpgrade(h.state))?.phase).toBe('released');
   });
 
   it('keeps the proven new major when the old cluster cannot be put back', async () => {
