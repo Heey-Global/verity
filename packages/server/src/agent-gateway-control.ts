@@ -546,6 +546,9 @@ function isPersonal(value: unknown): value is AgentGatewayPersonalConfiguration 
   )
     return false;
   const seen = new Set<string>();
+  // Each account once in the whole section: it serves one person, and its spill
+  // and pending rotation are keyed by its id alone.
+  const ids = new Set<string>();
   return value.people.every((person: unknown) => {
     if (!isRecord(person) || typeof person.userId !== 'string' || person.userId.length === 0)
       return false;
@@ -554,9 +557,6 @@ function isPersonal(value: unknown): value is AgentGatewayPersonalConfiguration 
     if (seen.has(person.userId)) return false;
     seen.add(person.userId);
     const { claude, codex, opencode, accounts } = person;
-    // Each account once per person: a duplicate would make which login a turn
-    // gets depend on order.
-    const ids = new Set<string>();
     const unique = (id: unknown): boolean => {
       if (id === undefined) return true;
       if (typeof id !== 'string' || !isProviderConnectionId(id) || ids.has(id)) return false;

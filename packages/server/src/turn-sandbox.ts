@@ -122,7 +122,9 @@ export async function resolveTurnAccount(
   if (connection !== undefined && connection.provider !== provider) return unchosen();
   if (connection?.userId !== sandbox.userId) return { refusal: SESSION_ACCOUNT_UNAVAILABLE };
   // Their own account, chosen for this session: it serves the turn whether or
-  // not they have a default.
+  // not they have a default. Every other refusal still stands.
+  const refusal = await personalTurnRefusal(store, sandbox, provider);
+  if (refusal !== undefined && refusal !== personalLoginMissing(provider)) return { refusal };
   return { connectionId: connection.id };
 }
 
