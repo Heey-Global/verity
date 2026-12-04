@@ -96,6 +96,26 @@ const sessionPullRequestStatusSchema = pullRequestSchema.unwrap().extend({
 });
 export type SessionPullRequestStatus = z.infer<typeof sessionPullRequestStatusSchema>;
 
+/**
+ * The issue a session works on (docs/session-issue-links.md): read off its
+ * `<type>/<issue>-<slug>` branch (`branch`) or picked by hand (`chosen`). The
+ * repository fields are absent for a session without a code host.
+ */
+export const sessionIssueSchema = z.object({
+  number: z.number().int().positive(),
+  source: z.enum(['branch', 'chosen']).catch('branch'),
+  repositoryId: z.string().min(1).optional(),
+  kind: z.enum(['github', 'forgejo']).optional().catch(undefined),
+  owner: z.string().min(1).optional(),
+  repo: z.string().min(1).optional(),
+  title: z.string().optional(),
+});
+export type SessionIssue = z.infer<typeof sessionIssueSchema>;
+
+/** `null`: the session is linked to no issue. ABSENT: an older server, whose
+ * client reads the issue off the branch as before. */
+export const sessionIssueFieldSchema = sessionIssueSchema.nullable().optional().catch(undefined);
+
 export const branchListSchema = z.preprocess(
   withKnownCodeHost,
   z.object({
@@ -129,6 +149,7 @@ export const branchListSchema = z.preprocess(
     localMerge: z
       .object({ base: z.string().min(1), hasChanges: z.boolean().optional() })
       .optional(),
+    issue: sessionIssueFieldSchema,
   }),
 );
 export type BranchList = z.infer<typeof branchListSchema>;

@@ -1,28 +1,32 @@
-import { forgeRefUrl, parseBranchIssue, providerName, type RepoIdentity } from '@verity/mobile';
+import type { RepoIdentity, SessionSummary } from '@verity/mobile';
 import type { RefCallback } from 'react';
 import { Linking, Pressable, Text, type View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
+import { shownSessionIssue } from '../lib/sessionIssue';
+
 /**
- * The issue a session works on, as a bare `#123` on its overview row — read off
- * the `<type>/<issue>-<slug>` branch the same way the session header does.
- * Renders nothing for a branch without an issue number. Tappable (opens the
- * issue on its code host) only when the repo is known, so a local project never gets a
- * broken link.
+ * The issue a session works on, as a bare `#123` on its overview row — the one
+ * the server names, or on an older server the one its `<type>/<issue>-<slug>`
+ * branch names, as the session header shows it. Renders nothing without an
+ * issue. Tappable (opens the issue on its code host) only when its repository
+ * is known, so a local project never gets a broken link.
  */
 export function SessionIssueRef({
-  branch,
+  session,
   repo,
   dragExcludedRef,
 }: {
   dragExcludedRef?: RefCallback<View>;
-  branch: string | undefined;
+  session: Pick<SessionSummary, 'branch' | 'issue'>;
+  /** The project's default repository. */
   repo: RepoIdentity | undefined;
 }) {
-  const issue = parseBranchIssue(branch);
-  if (issue === null) return null;
+  const shown = shownSessionIssue(session.issue, session.branch, repo);
+  if (shown === null) return null;
+  const issue = shown.number;
   const label = `#${String(issue)}`;
-  const url = forgeRefUrl('issue', repo ?? {}, issue);
+  const { url, hostName } = shown;
   if (url === null) {
     return (
       <Text style={styles.text} accessibilityLabel={`Issue ${String(issue)}`}>
@@ -36,7 +40,7 @@ export function SessionIssueRef({
       collapsable={false}
       hitSlop={8}
       accessibilityRole="link"
-      accessibilityLabel={`Issue ${String(issue)}. Open on ${providerName(repo?.host?.provider ?? 'github')}.`}
+      accessibilityLabel={`Issue ${String(issue)}. Open on ${hostName}.`}
       onPress={(event) => {
         // The row around it opens the session; on web that is a link the click
         // would otherwise bubble up to, navigating away instead of opening the issue.

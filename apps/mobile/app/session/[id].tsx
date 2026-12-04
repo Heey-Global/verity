@@ -46,6 +46,7 @@ import { MatrixSendPreview } from '../../components/ui/MatrixSendPreview';
 import { Button } from '../../components/ui/Button';
 import { SessionBanner } from '../../components/session/SessionBanner';
 import { SessionHeaderTitle } from '../../components/session/SessionHeaderTitle';
+import { useSessionIssueLink } from '../../components/session/SessionIssueLink';
 import { useProjectName } from '../../hooks/useProjectName';
 import { useDeferredSessionWork } from '../../hooks/useDeferredSessionWork';
 import { meetingSavedCard, latestMeetingCards } from '../../lib/meetingSavedCard';
@@ -129,8 +130,6 @@ import {
   schedulingCardDecision,
   schedulingCardEdit,
   type SchedulingCardEdit,
-  forgeRefUrl,
-  providerName,
   isSessionImageFilePath,
   groupRows,
   reconcileTranscriptRows,
@@ -139,7 +138,6 @@ import {
   excludedAgentsNote,
   orderModels,
   publishSessionAutomationMutation,
-  parseBranchIssue,
   rateLimitNotice,
   rateLimitNoticeText,
   rateLimitNoticeTone,
@@ -1026,16 +1024,16 @@ export const SessionChat = memo(function SessionChat({
   // also falls back to the load-once value rather than winning as ''.
   const effectiveBranch = liveBranch || branches.current;
   const currentLabel = effectiveBranch?.trim() || sessionFallback;
-  // Issue # comes from the branch name (#125, works before any PR). The PR chip has
-  // moved out of the header — the bottom PR status bar surfaces the PR now.
-  const issueNumber = parseBranchIssue(effectiveBranch);
-  // Tappable Issue chip (#161): build the code-host URL from the server-surfaced owner/
-  // repo and, for Forgejo, its host. `forgeRefUrl` returns null when owner/repo is
-  // unknown (no remote / older server) — the chip then renders non-tappable, never
-  // linking to a broken URL.
-  const repoIdentity = { owner: branches.owner, repo: branches.repo, host: branches.codeHost };
-  const issueUrl = forgeRefUrl('issue', repoIdentity, issueNumber);
-  const codeHostName = providerName(branches.codeHost?.provider ?? 'github');
+  // The issue chip and its menu: the server's link, or on an older server the issue
+  // the branch names (#125). The PR now sits in the bottom PR status bar instead.
+  const issueLink = useSessionIssueLink({
+    client,
+    sessionId,
+    projectId,
+    branch: effectiveBranch,
+    branches,
+    editable: !readOnly,
+  });
   // Open PRs cannot be dismissed, so they can render immediately. Wait for the
   // dismissed-state cache only for terminal PRs to avoid flashing a hidden bar.
   const [pullRequestBarReady, setPullRequestBarReady] = useState(() =>
@@ -3677,11 +3675,8 @@ export const SessionChat = memo(function SessionChat({
           hint={headerHint}
           branchLabel={currentLabel}
           onOpenBranches={() => setSwitcherOpen(true)}
-          issue={
-            issueNumber !== null
-              ? { number: issueNumber, url: issueUrl, hostName: codeHostName }
-              : null
-          }
+          issue={issueLink.issue}
+          onAddIssue={issueLink.onAddIssue}
         />
         {/* Actions sit on the title row as large round buttons, so the header needs a
             single row and the targets are big enough to hit and recognise. */}
@@ -4082,6 +4077,7 @@ export const SessionChat = memo(function SessionChat({
         />
       ) : null}
       {deleteSheet}
+      {issueLink.overlays}
       {filesOpen ? (
         <SessionFilesSheet
           client={client}

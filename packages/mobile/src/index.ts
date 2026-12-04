@@ -201,6 +201,8 @@ export {
   type InboxView,
 } from './ui/inbox.js';
 export { parseBranchIssue, forgeRefUrl, type RefHost, type RepoIdentity } from './ui/branchRef.js';
+export { sessionIssueSchema, type SessionIssue } from './branch-api.js';
+export type { SessionIssueLinkChange } from './session-issue-api.js';
 export {
   LEGACY_GITHUB_CONNECTION_ID,
   codeHostForProject,

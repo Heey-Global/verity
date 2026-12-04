@@ -63,6 +63,7 @@ import {
 import type { createServerSessionOverview } from './server-session-overview.js';
 import type { registerServerMcpRoutes } from './server-mcp-routes.js';
 import type { PrRepairTurns } from './server-pr-repair.js';
+import type { SessionIssueLinks } from './session-issue-links.js';
 
 type SessionOverview = ReturnType<typeof createServerSessionOverview>;
 
@@ -102,6 +103,8 @@ export interface SessionRoutesWiring {
     session: { sessionId: string; projectId: string | null; model: string },
     viewer: string,
   ) => Promise<string | undefined>;
+  /** The issue the branch list names (docs/session-issue-links.md). */
+  issueFor?: SessionIssueLinks['issueFor'];
 }
 
 /**
@@ -123,6 +126,7 @@ export function installSessionRoutes(
     isConfiguredProjectSessionModel,
     sharedProject,
     personSessionModel,
+    issueFor,
   }: SessionRoutesWiring,
 ): void {
   const { deps, conductor, liveHub, projectsBeingDeleted, sessionsBeingReaped } = ctx;
@@ -737,6 +741,11 @@ export function installSessionRoutes(
       });
       if (repair !== undefined && rawPullRequest !== undefined)
         await withinBranchReadBudget(repair.done, 100);
+      // Absent from an older server, where the app reads the branch itself.
+      const issue = await issueFor?.(session, current, { viewing: true }).catch((err: unknown) => {
+        request.log.warn({ err, sessionId: id }, 'verity: session issue unavailable');
+        return undefined;
+      });
       return {
         current,
         switchable,
@@ -753,6 +762,7 @@ export function installSessionRoutes(
           ? { codeHost: { provider: 'forgejo' as const, baseUrl: forgeHost.baseUrl } }
           : {}),
         ...(localBase !== null ? { localMerge: { base: localBase, hasChanges } } : {}),
+        ...(issue !== undefined ? { issue } : {}),
       };
     },
   });
