@@ -133,3 +133,40 @@ it('discards and zeroizes values when the provider changes during resolution', a
   );
   expect(raw.every((byte) => byte === 0)).toBe(true);
 });
+
+describe('managed dev server secret auditing', () => {
+  it('records the started-by person and secret names, and starts nothing when the record fails', async () => {
+    const uses: unknown[] = [];
+    const resolve = createManagedDevServerSecretResolver({
+      getProjectBindings: async () => projectBindings(),
+      secretAccess: createLocalSecretAccess(
+        async () => new TextEncoder().encode('synthetic-key'),
+        async (use) => {
+          uses.push(use);
+        },
+      ),
+    });
+    await resolve('p1', bindings, authority(), 'lena');
+    expect(uses).toEqual([
+      {
+        projectId: 'p1',
+        person: { userId: 'lena' },
+        references: ['ATTENDEE_API_KEY', 'EXPO_TOKEN'],
+        delivery: 'dev-server',
+      },
+    ]);
+    // A server started without its audit record would be an unattributed secret use.
+    const failing = createManagedDevServerSecretResolver({
+      getProjectBindings: async () => projectBindings(),
+      secretAccess: createLocalSecretAccess(
+        async () => new TextEncoder().encode('synthetic-key'),
+        async () => {
+          throw new Error('audit unavailable');
+        },
+      ),
+    });
+    await expect(failing('p1', bindings, authority(), 'lena')).rejects.toThrow(
+      'No server was started',
+    );
+  });
+});

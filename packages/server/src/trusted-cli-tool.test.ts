@@ -295,3 +295,67 @@ describe('trusted CLI tool', () => {
     });
   });
 });
+
+describe('trusted CLI tool auditing', () => {
+  const run = (recordUse: Parameters<typeof createLocalSecretAccess>[1], order: string[]) =>
+    createTrustedCliTool({
+      getProjectBindings: async () => [
+        {
+          id: 'default',
+          connectionId: 'conn',
+          isDefault: true,
+          dopplerProject: 'acme',
+          dopplerConfig: 'prod',
+        },
+      ],
+      consumeApproval: async () => true,
+      secretAccess: createLocalSecretAccess(
+        async () => Buffer.from('private-key-marker'),
+        recordUse,
+      ),
+    })(
+      'project-1',
+      'session-1',
+      'turn-1',
+      {
+        id: 'call-audit',
+        name: 'verity_secret_run',
+        input: {
+          secrets: [{ secretAlias: 'APP_STORE_CONNECT_PRIVATE_KEY', env: 'ASC_PRIVATE_KEY' }],
+          command: ['/usr/local/bin/fastlane', 'deliver'],
+        },
+      },
+      async () => {
+        order.push('execute');
+        return { exitCode: 0, stdout: '', stderr: '' };
+      },
+    );
+
+  it('records the use before the command runs', async () => {
+    const order: string[] = [];
+    const uses: unknown[] = [];
+    await run(async (use) => {
+      order.push('record');
+      uses.push(use);
+    }, order);
+    expect(order).toEqual(['record', 'execute']);
+    expect(uses).toEqual([
+      {
+        projectId: 'project-1',
+        person: { sessionId: 'session-1', turnId: 'turn-1' },
+        references: ['APP_STORE_CONNECT_PRIVATE_KEY'],
+        delivery: 'cli',
+      },
+    ]);
+  });
+
+  it('never runs the command when the record cannot be written', async () => {
+    const order: string[] = [];
+    await expect(
+      run(async () => {
+        throw new Error('audit unavailable');
+      }, order),
+    ).rejects.toThrow();
+    expect(order).toEqual([]);
+  });
+});
