@@ -1728,6 +1728,7 @@ jobs:
             printf '%s\n' "$status" >"$fixture_dir/status.partial"
             mv "$fixture_dir/status.partial" "$fixture_dir/status"
           ) </dev/null >"$fixture_dir/build.log" 2>&1 &
+          printf '%s\n' "$!" >"$fixture_dir/pid"
       - name: Download Server image archive
         # renovate: datasource=github-actions depName=actions/download-artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1993,12 +1994,13 @@ jobs:
             docker --host unix:///var/run/docker.sock image rm --force "$recovery_dind_image" "$gvisor_image" >/dev/null 2>&1 || true
           }
           trap cleanup_recovery_images EXIT
-          for _ in $(seq 1 600); do
-            [[ ! -e $fixture_dir/status ]] || break
+          # Bounded by the job timeout, like the inline build this replaces.
+          builder_pid=$(cat "$fixture_dir/pid" 2>/dev/null || true)
+          while [[ ! -e $fixture_dir/status && $builder_pid =~ ^[0-9]+$ ]] && kill -0 "$builder_pid" 2>/dev/null; do
             sleep 1
           done
           cat "$fixture_dir/build.log" 2>/dev/null || true
-          # A missing status is a build still running or one that never started.
+          # A missing status is a build that died without recording one or never started.
           if [[ "$(cat "$fixture_dir/status" 2>/dev/null)" != 0 ]]; then
             echo 'recovery daemon fixture build failed or did not finish' >&2
             exit 1

@@ -176,7 +176,8 @@ describe('recovery matrix legs', () => {
             runner?.run,
           ].join('\n'),
         ],
-        { encoding: 'utf8', env },
+        // A wait that never ends must fail here rather than block the suite.
+        { encoding: 'utf8', env, timeout: 20_000 },
       );
       const tags = join(temp, 'tags');
       const built = existsSync(tags) ? readFileSync(tags, 'utf8').trim().split('\n') : [];
@@ -230,6 +231,15 @@ describe('recovery matrix legs', () => {
     // Without the recorded status, the smoke would start daemons from a stale
     // or missing fixture image and fail far from the cause, or not at all.
     const result = await runLeg(legs[0] ?? '', 'return 3');
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('recovery daemon fixture build failed or did not finish');
+  });
+
+  it('refuses a fixture build that ended without a status', async () => {
+    // Killing the builder before it records a status must neither hang the
+    // step until the job timeout nor let the smoke run.
+    const result = await runLeg(legs[0] ?? '', 'kill -KILL $BASHPID');
     expect(result.status).not.toBe(0);
     expect(result.stdout).toBe('');
     expect(result.stderr).toContain('recovery daemon fixture build failed or did not finish');
