@@ -8,7 +8,7 @@ import { Avatar, ignore, Page } from './parts';
 export function TeamPage() {
   return (
     <Page>
-      <SectionHeader title="Members · 3" variant="eyebrow" />
+      <SectionHeader title="Members · 3" />
       <Group>
         <Row
           leading={{ element: <Avatar initials="HT" you /> }}
@@ -33,7 +33,7 @@ export function TeamPage() {
           onPress={ignore}
         />
       </Group>
-      <SectionHeader title="Open invitations · 2" variant="eyebrow" />
+      <SectionHeader title="Open invitations · 2" />
       <Group>
         <Row
           leading={{ icon: 'link', quiet: true }}

@@ -992,6 +992,9 @@ describe('SessionReducer — live per-tool permission (#149)', () => {
       input: {},
       riskClass: 'ask',
     });
+    // The oldest prompt leads; the second shows once the first is answered.
+    r.resolvePermission('tu_acp');
+    expect(r.pendingPermission?.toolUseId).toBe('tu_old');
     expect(r.pendingPermission).not.toHaveProperty('grantChannel');
   });
 
@@ -1086,26 +1089,6 @@ describe('SessionReducer — live per-tool permission (#149)', () => {
     });
     r.apply(2, { t: 'prompt', text: 'do something else' });
     expect(r.pendingPermission).toBeUndefined();
-  });
-
-  it('replaces the prompt when a second permission arrives (latest wins)', () => {
-    const r = new SessionReducer();
-    r.apply(1, {
-      t: 'permission',
-      id: 'tu_1',
-      tool: 'Bash',
-      input: { command: 'ls' },
-      riskClass: 'ask',
-    });
-    r.apply(2, {
-      t: 'permission',
-      id: 'tu_2',
-      tool: 'Write',
-      input: { file_path: '/z' },
-      riskClass: 'ask',
-    });
-    expect(r.pendingPermission?.toolUseId).toBe('tu_2');
-    expect(r.pendingPermission?.tool).toBe('Write');
   });
 });
 
@@ -1415,7 +1398,10 @@ it('refreshes a saved meeting notice in place during live updates and history re
 });
 
 describe('MCP Apps replay', () => {
-  it('restores one card with the latest result without relying on backend tool ids', () => {
+  // Older servers stored the answer of every call made from inside the app as another
+  // event for the same card. Taking it as the card's result handed the view a
+  // preview or save result where it expected the result of the tool that opened it.
+  it('keeps the result of the tool call that created the card', () => {
     const event: Extract<AgentEvent, { t: 'mcp_app' }> = {
       t: 'mcp_app',
       appId: '00000000-0000-4000-8000-000000000001',
@@ -1429,19 +1415,21 @@ describe('MCP Apps replay', () => {
       input: {},
       result: { content: [], structuredContent: { count: 1 } },
     };
+    const followUp = { ...event, result: { content: [], structuredContent: { preview: 'p' } } };
     const live = new SessionReducer();
     live.apply(1, event);
     const initial = live.messages[0];
-    live.apply(2, { ...event, result: { content: [], structuredContent: { count: 2 } } });
+    live.apply(2, followUp);
     const replayed = new SessionReducer();
     replayed.apply(1, event);
-    replayed.apply(2, { ...event, result: { content: [], structuredContent: { count: 2 } } });
+    replayed.apply(2, followUp);
     expect(live.messages).toEqual(replayed.messages);
     expect(live.messages).toHaveLength(1);
-    expect(live.messages[0]).not.toBe(initial);
+    // Same object: the chat row is not re-rendered, so the list does not move.
+    expect(live.messages[0]).toBe(initial);
     expect(live.messages[0]).toMatchObject({
       kind: 'agent-event',
-      event: { result: { structuredContent: { count: 2 } } },
+      event: { result: { structuredContent: { count: 1 } } },
     });
     expect(live.running).toBe(false);
   });

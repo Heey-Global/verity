@@ -7,6 +7,21 @@ import type { WorktreeProvisioner } from './worktree.js';
 
 export const VERITY_CONTROL_SESSION_NAME = 'Verity Control';
 
+/**
+ * The one session that may exist without a project: Verity Control outside
+ * advanced mode, which runs on the instance itself (`Concierge` is its former
+ * name). Every other session belongs to a project.
+ */
+export function isVerityControlSession(session: {
+  name: string | null;
+  projectId: string | null;
+}): boolean {
+  return (
+    session.projectId === null &&
+    (session.name === VERITY_CONTROL_SESSION_NAME || session.name === 'Concierge')
+  );
+}
+
 export interface VerityControlSessionRouteDeps {
   eventStore: EventStore;
   defaultModel: string;
@@ -27,11 +42,7 @@ export function registerVerityControlSessionRoute(
     const sessions = await deps.eventStore.listSessions();
     const newestFirst = [...sessions].reverse();
     for (const session of newestFirst) {
-      if (
-        (session.name !== VERITY_CONTROL_SESSION_NAME && session.name !== 'Concierge') ||
-        session.projectId !== null
-      )
-        continue;
+      if (!isVerityControlSession(session)) continue;
       if (await worktreeExists(session.worktree)) {
         if (session.name !== VERITY_CONTROL_SESSION_NAME) {
           await deps.eventStore.renameSession(session.sessionId, VERITY_CONTROL_SESSION_NAME);
@@ -83,6 +94,7 @@ export function registerVerityControlSessionRoute(
             worktree,
             model,
             projectId: project.id,
+            ...(request.localUserId ? { createdByUserId: request.localUserId } : {}),
           });
           reply.code(201);
           return { sessionId };

@@ -6,6 +6,7 @@ jest.mock('../lib/verityConversation', () => ({
   retryOutgoing: jest.fn(),
   discardOutgoing: jest.fn(),
   dismissVerityNotice: jest.fn(),
+  decideVerityApproval: jest.fn(async () => undefined),
 }));
 const mockVoice = {
   state: 'idle',
@@ -15,10 +16,28 @@ const mockVoice = {
   onComposerEdit: jest.fn(),
 };
 jest.mock('../hooks/useVoiceInput', () => ({ useVoiceInput: () => mockVoice }));
+jest.mock('../hooks/useAttachmentImageSource', () => ({ useAttachmentImageSource: () => null }));
+jest.mock('../hooks/useAttachmentMenuAnchor', () => ({
+  useAttachmentMenuAnchor: (_button: unknown, onOpen: (anchor: object) => void) => () =>
+    onOpen({ x: 12, y: 700, width: 40, height: 40 }),
+}));
+// No photo library here, so the menu lists "Take photo" instead of its camera tile.
+jest.mock('../lib/recentImages', () => ({
+  useRecentImages: () => ({ state: { kind: 'unavailable' }, openSettings: jest.fn() }),
+}));
+jest.mock('../lib/attachments', () => ({
+  ...jest.requireActual('../lib/attachments'),
+  pickFiles: jest.fn(),
+  pickImagesFromLibrary: jest.fn(),
+  captureImage: jest.fn(),
+}));
 
-import { fireEvent, render, within } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import type { AssistantConversationItem } from '@verity/mobile';
 import { router } from 'expo-router';
+import { Modal } from 'react-native';
+
+import { pickFiles } from '../lib/attachments';
 
 import { answerVerity, sendToVerity, useVerity, type VerityState } from '../lib/verityConversation';
 import { dayLabel, VerityPanel } from './VerityPanel';
@@ -94,18 +113,20 @@ it('answers her question with the question’s id, so a stale tap is caught', ()
   expect(answerVerity).toHaveBeenCalledWith('q-4', ['Müller']);
 });
 
-it('sends approvals to the conversation instead of deciding them here', () => {
+it('sends an approval it cannot show in full to the conversation instead of deciding it', () => {
   const onClose = jest.fn();
   jest.mocked(useVerity).mockReturnValue({
     ...ready,
     conversation: {
       ...ready.conversation!,
       state: 'needs_you',
+      // No input: too large to carry, or from an older server.
       approvals: [{ id: 'perm-1', tool: 'verity_gmail' }],
     },
   });
   const screen = render(<VerityPanel mode="text" projectId={null} onClose={onClose} />);
-  fireEvent.press(screen.getByText('Review'));
+  expect(screen.queryByText('Allow')).toBeNull();
+  fireEvent.press(screen.getByText('Review in session'));
   expect(onClose).toHaveBeenCalled();
   expect(router.push).toHaveBeenCalledWith('/session/assistant');
 });
@@ -381,4 +402,146 @@ it('marks a waiting question as a normal next step, not as a problem', () => {
   });
   const screen = render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
   expect(screen.getByLabelText('Needs you, waiting for you')).toBeTruthy();
+});
+
+it('shows a handoff’s published result on its card: Done, or Open with the blocker', () => {
+  const card = (
+    id: string,
+    result: Extract<AssistantConversationItem, { kind: 'assignment' }>['result'],
+  ) =>
+    ({
+      kind: 'assignment',
+      id,
+      at: 1,
+      title: `Backup check ${id}`,
+      project: 'heey-global/deep-ocr',
+      state: 'sent',
+      sessionId: 't1',
+      result,
+    }) as const;
+  jest.mocked(useVerity).mockReturnValue({
+    ...ready,
+    conversation: {
+      ...ready.conversation!,
+      items: [
+        card('a', undefined),
+        card('b', { delivered: true, summary: 'Documents are excluded.', at: 2 }),
+        card('c', {
+          delivered: false,
+          summary: 'Prepared, not deployed.',
+          blocker: 'Needs your approval.',
+          at: 3,
+        }),
+      ],
+    },
+  });
+  const screen = render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+  // Without a result the card keeps saying where the work went.
+  expect(screen.getByText('Handed over')).toBeTruthy();
+  expect(screen.getByText('Done')).toBeTruthy();
+  expect(screen.getByText('Open')).toBeTruthy();
+  expect(screen.getAllByTestId('handoff-result').map((node) => node.props.children)).toEqual([
+    'Documents are excluded.',
+    'Prepared, not deployed.',
+  ]);
+  expect(screen.getByText('Blocker: Needs your approval.')).toBeTruthy();
+});
+
+it('dates a result that arrived on another day than its handoff', () => {
+  const handedOff = new Date(2026, 10, 20, 9).getTime();
+  const answered = new Date(2026, 10, 21, 14, 32).getTime();
+  jest.mocked(useVerity).mockReturnValue({
+    ...ready,
+    conversation: {
+      ...ready.conversation!,
+      items: [
+        {
+          kind: 'assignment',
+          id: 'a',
+          at: handedOff,
+          title: 'Backup check',
+          project: 'heey-global/deep-ocr',
+          state: 'sent',
+          sessionId: 't1',
+          result: { delivered: true, summary: 'Excluded.', at: answered },
+        },
+      ],
+    },
+  });
+  const screen = render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+  const day = new Date(answered).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  expect(screen.getByText(new RegExp(`Result from the session · ${day}, `))).toBeTruthy();
+});
+
+it('uses the session composer without an engine chip, its plus adding photos and files', async () => {
+  const lease = {
+    kind: 'file',
+    mediaType: 'application/pdf',
+    fileName: 'Lease.pdf',
+    data: 'JVBERi0=',
+  } as const;
+  jest.mocked(pickFiles).mockResolvedValue([lease]);
+  const screen = render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+  expect(screen.queryByText(/sonnet|opus|codex/i)).toBeNull();
+  // The unsent draft outlives the panel, so an earlier test's text may still be there.
+  fireEvent.changeText(screen.getByLabelText('Message to Verity'), '');
+  expect(
+    screen.getByRole('button', { name: 'Send to Verity' }).props.accessibilityState,
+  ).toMatchObject({ disabled: true });
+
+  fireEvent.press(screen.getByRole('button', { name: 'Add content or connect a service' }));
+  // The session chat's sources; meetings and connectors belong to a session.
+  for (const label of ['Take photo', 'Choose photo', 'Choose file'])
+    expect(screen.getByRole('button', { name: label })).toBeTruthy();
+  expect(screen.queryByText('Live Meeting')).toBeNull();
+  expect(screen.queryByText('Transcribe audio file')).toBeNull();
+  expect(screen.queryByText('Connectors')).toBeNull();
+
+  fireEvent.press(screen.getByRole('button', { name: 'Choose file' }));
+  // iOS opens the picker once the menu has gone, as in a session chat.
+  const menu = screen.UNSAFE_getAllByType(Modal).find((modal) => modal.props.onDismiss);
+  await act(async () => menu!.props.onDismiss());
+  await waitFor(() => expect(screen.getByLabelText('File Lease.pdf')).toBeTruthy());
+
+  // A file needs no caption.
+  fireEvent.press(screen.getByRole('button', { name: 'Send to Verity' }));
+  await waitFor(() =>
+    expect(sendToVerity).toHaveBeenCalledWith({
+      text: '',
+      input: 'text',
+      projectId: null,
+      attachments: [lease],
+    }),
+  );
+  expect(screen.queryByLabelText('File Lease.pdf')).toBeNull();
+});
+
+it('shows what was attached to a message, as a session chat does', () => {
+  jest.mocked(useVerity).mockReturnValue({
+    ...ready,
+    conversation: {
+      ...ready.conversation!,
+      items: [
+        {
+          kind: 'message',
+          id: 'm-1',
+          at: 1,
+          text: 'Compare these',
+          attachments: [
+            { kind: 'image', mediaType: 'image/png', id: 'a'.repeat(64) },
+            {
+              kind: 'file',
+              mediaType: 'application/pdf',
+              fileName: 'Lease.pdf',
+              id: 'b'.repeat(64),
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const screen = render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+  expect(screen.getByText('Compare these')).toBeTruthy();
+  expect(screen.getByLabelText('View attached image 1 full screen')).toBeTruthy();
+  expect(screen.getByLabelText('File Lease.pdf')).toBeTruthy();
 });

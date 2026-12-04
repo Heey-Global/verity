@@ -4,6 +4,7 @@ import type { InternalConnectionIdentity } from './internal-listener.js';
 /** Supplied by the project Unix listener and trusted session authorizer, never tool JSON. */
 export interface ProjectTransportAuthority extends InternalConnectionIdentity {
   signal: AbortSignal;
+  continuationSignal?: AbortSignal;
   authorize(): Promise<void>;
 }
 const authorityScope = new AsyncLocalStorage<ProjectTransportAuthority>();
@@ -49,6 +50,8 @@ export function projectTransportSignal(timeout: AbortSignal): AbortSignal {
 export async function withProjectTransportAuthority<T>(
   authority: ProjectTransportAuthority,
   execute: () => Promise<T>,
+  /** A successful atomic write remains committed if cancellation arrives after publication. */
+  options?: { committedResult?: boolean },
 ): Promise<T> {
   const abort = new AbortController();
   const scoped = { ...authority, signal: AbortSignal.any([authority.signal, abort.signal]) };
@@ -72,7 +75,7 @@ export async function withProjectTransportAuthority<T>(
     return await authorityScope.run(scoped, async () => {
       await assertProjectTransportAuthority();
       const result = await execute();
-      scoped.signal.throwIfAborted();
+      if (!options?.committedResult) scoped.signal.throwIfAborted();
       return result;
     });
   } finally {
@@ -80,6 +83,22 @@ export async function withProjectTransportAuthority<T>(
     if (deadline !== undefined) clearTimeout(deadline);
     abort.abort();
   }
+}
+
+/**
+ * A managed job can outlive its request, while remaining bound to the same
+ * transport generation and running turn. Its own signal cancels the job.
+ */
+export function projectTransportContinuation() {
+  const authority = authorityScope.getStore();
+  if (!authority?.continuationSignal) return undefined;
+  const lifetime = authority.continuationSignal;
+  return <T>(signal: AbortSignal, work: () => Promise<T>) =>
+    withProjectTransportAuthority(
+      { ...authority, signal: AbortSignal.any([lifetime, signal]) },
+      work,
+      { committedResult: true },
+    );
 }
 
 /** Shared by Google adapters so their follow-up requests cannot escape the scope. */
@@ -93,4 +112,10 @@ export async function projectTransportFetch<T, I extends { signal?: AbortSignal 
     ...init,
     signal: projectTransportSignal(init.signal ?? AbortSignal.timeout(20_000)),
   });
+}
+
+/** Aborts when any of the given signals does; `undefined` when none is given. */
+export function anyAbortSignal(...signals: (AbortSignal | undefined)[]): AbortSignal | undefined {
+  const present = signals.filter((signal): signal is AbortSignal => signal !== undefined);
+  return present.length > 1 ? AbortSignal.any(present) : present[0];
 }

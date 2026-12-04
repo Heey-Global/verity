@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { LocalPreviewManager } from './local-preview-manager.js';
 import type { PreviewSharingCapability } from './preview-capability.js';
+import { mayStopPreviewShare } from './preview-share-access.js';
 import {
   PreviewShareConflictError,
   PreviewShareInputError,
@@ -69,7 +70,15 @@ export function registerLocalPreviewRoutes(
   });
   app.delete('/local-shares/:shareId', async (request, reply) => {
     const { shareId } = z.object({ shareId: z.string().min(1) }).parse(request.params);
-    if (!deps.manager || !(await deps.manager.stop(shareId)))
+    if (!deps.manager) return reply.code(404).send({ error: 'local preview not found' });
+    // Only a visible share names its project; one still starting is an
+    // administrator's to stop, as every share was before members could.
+    const share = deps.manager.find(shareId);
+    if (!(await mayStopPreviewShare(deps.eventStore, request, () => share?.projectId)))
+      return share === undefined
+        ? reply.code(404).send({ error: 'local preview not found' })
+        : reply.code(403).send({ error: 'forbidden' });
+    if (!(await deps.manager.stop(shareId)))
       return reply.code(404).send({ error: 'local preview not found' });
     return reply.code(204).send();
   });

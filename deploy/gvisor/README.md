@@ -90,3 +90,44 @@ fails any other pull request whose pins do not match (`node scripts/gvisor-pins.
 Updater then installs the release on each host before activating it (ADR 0008 Amendments 2 and
 5). Never point the runtime registration at an unversioned `runsc` symlink and never fall back to
 `runc`.
+
+## Seccomp inside a project Sandbox
+
+From release-20261123.1 on, runsc enforces a container's OCI seccomp profile inside the Sandbox
+(`--oci-seccomp` is on by default). Docker's default profile allows `unshare`, `mount` and `umount2`
+only to a container holding `CAP_SYS_ADMIN`, and refuses `pivot_root` entirely. A project Sandbox
+never holds that capability, yet `verity-script-sandbox` builds the isolation of every agent and
+entry script from user and mount namespaces. Under Docker's default, no agent can start (`unshare
+user namespace: Operation not permitted`).
+
+The Server therefore creates every `runsc-project` Sandbox with its own profile
+(`packages/server/src/project-sandbox-seccomp.ts`). The profile is Docker's default, vendored
+unchanged in `packages/server/src/seccomp/docker-default.json`, plus exactly the namespace calls
+the helper makes. gVisor's Sentry implements those calls itself, so they never reach the host
+kernel, and runsc's own host filters are unchanged. A runc Sandbox keeps Docker's default. Each
+Sandbox carries the profile's identity in the `verity.sandbox-seccomp-profile` label. When the
+label is missing or out of date, the Server asks the Sandbox's Runner whether script isolation
+still works:
+
+- **Broken** (the Runner reports isolation failed): no agent can start, so the Sandbox is replaced
+  at once — a project Sandbox by the reconciler or the turn that needs it, a personal Sandbox on
+  its next start, a sleeping one when it wakes.
+- **Stale** (isolation works, or the Runner cannot say): the Sandbox keeps working. A project
+  Sandbox is replaced as drift once it is idle, at most `ENV_DRIFT_RECREATES_PER_TICK` per
+  reconcile pass and under the `VERITY_RECREATE_ENV_DRIFTED_SANDBOXES` kill switch, so a later
+  profile change rolls through the fleet a few Sandboxes at a time. A running personal Sandbox
+  is kept and receives the profile at its next start.
+
+Three checks keep this from regressing:
+
+- `project-sandbox-seccomp.test.ts` reads every syscall out of `verity-script-sandbox.c` and fails
+  when the profile refuses one of them under the Sandbox's capabilities, or when the profile allows
+  more than the helper needs.
+- The `verity-secret-job-worker` workflow (required check `image-smoke`) runs
+  `scripts/probes/script-sandbox-gvisor/run.sh` on amd64 and arm64. The script starts the attested
+  helper under the pinned runsc with the project Sandbox's exact capabilities, `no-new-privileges`
+  and this profile. It runs on every gVisor bump, so a release that changes what the Sentry allows
+  fails the bump's pull request instead of every agent turn.
+- A Sandbox whose helper probe fails reports that boundary as unavailable. The turn then fails with
+  a message naming the runtime, not a request to recreate the Sandbox, which would fail the same
+  probe again.

@@ -4,12 +4,32 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { sql, type Kysely, type Transaction } from 'kysely';
 
 import type { SecretCipher } from './crypto.js';
+import type { ProjectChangeFeed } from './project-changes.js';
 import type { Database } from './schema.js';
 
 /** An invitation is valid for 7 days by default and at most (Uplink team contract). */
 export const INVITATION_MAX_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** A team operation is retried for 7 days before it is given up. */
 const TEAM_OUTBOX_RETRY_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** What a project member may do. Reading comes with membership; "Code" needs "Edit"
+ *  (`execute`), and managing a project includes every other right. */
+export type ProjectPermission = 'read' | 'execute' | 'code' | 'manage';
+
+/** The rights a member can be given. Valid only when each right's prerequisites hold. */
+export interface MemberRights {
+  canExecute: boolean;
+  canCode: boolean;
+  canManage: boolean;
+}
+
+/** Code needs Edit; managing includes Edit and Code (a manager could grant both anyway). */
+export function rightsAreConsistent(rights: MemberRights): boolean {
+  return (
+    (!rights.canCode || rights.canExecute) &&
+    (!rights.canManage || (rights.canExecute && rights.canCode))
+  );
+}
 
 export type InvitationState = 'creating' | 'open' | 'redeemed' | 'revoked' | 'expired' | 'failed';
 
@@ -23,6 +43,8 @@ export interface ProjectInvitation {
   inviteeName: string;
   /** "Can edit": read and send messages. Without it the person can read. */
   canExecute: boolean;
+  /** "Can work with code"; only together with `canExecute`. */
+  canCode: boolean;
   /** Uplink's invitation id, once Uplink created the invitation. */
   invitationId: string | null;
   state: InvitationState;
@@ -36,6 +58,7 @@ export interface ProjectMember {
   displayName: string | null;
   canRead: boolean;
   canExecute: boolean;
+  canCode: boolean;
   canManage: boolean;
   /** The project's creator, whose membership nobody can change or remove. */
   creator: boolean;
@@ -56,7 +79,8 @@ export class ProjectTeamError extends Error {
       | 'project_not_shareable'
       | 'invitation_unavailable'
       | 'member_not_found'
-      | 'creator_unchangeable',
+      | 'creator_unchangeable'
+      | 'invalid_rights',
     message: string,
   ) {
     super(message);
@@ -72,6 +96,7 @@ type Row = {
   inviter_user_id: string;
   invitee_name: string;
   can_execute: boolean;
+  can_code: boolean;
   invitation_id: string | null;
   state: 'creating' | 'open' | 'redeemed' | 'revoked' | 'failed';
   expires_at: Date;
@@ -88,6 +113,7 @@ function invitation(row: Row, now: Date): ProjectInvitation {
     inviterUserId: row.inviter_user_id,
     inviteeName: row.invitee_name,
     canExecute: row.can_execute,
+    canCode: row.can_code,
     invitationId: row.invitation_id,
     state: lapsed ? 'expired' : row.state,
     expiresAt: row.expires_at,
@@ -103,24 +129,58 @@ function invitation(row: Row, now: Date): ProjectInvitation {
  * the team outbox, so it is delivered even after a restart.
  */
 export class ProjectTeamStore {
+  /** Each collaborator is read when used, so the store follows the facade's
+   * current database and cipher. */
   constructor(
-    private readonly db: Kysely<Database>,
-    private readonly cipher: SecretCipher,
+    private readonly dbOf: () => Kysely<Database>,
+    private readonly cipherOf: () => SecretCipher,
+    private readonly changesOf: () => ProjectChangeFeed | undefined = () => undefined,
   ) {}
+
+  private get db(): Kysely<Database> {
+    return this.dbOf();
+  }
+
+  private get cipher(): SecretCipher {
+    return this.cipherOf();
+  }
+
+  private get changes(): ProjectChangeFeed | undefined {
+    return this.changesOf();
+  }
 
   /**
    * Create an invitation and return it with its link secret, which is never
    * stored and cannot be read again. An invitation grants reading, or reading
-   * and sending messages; never management.
+   * and sending messages, optionally with Code; never management. Uplink learns
+   * only read and execute: Code stays on this server and is applied on joining.
    */
   async createInvitation(input: {
     projectId: string;
     inviterUserId: string;
     inviteeName: string;
     canExecute: boolean;
+    canCode?: boolean;
+    /** Levels in the project's network share folders, given on joining; others are no access. */
+    networkShareAccess?: readonly {
+      folderId: string;
+      accessMode: 'none' | 'read-only' | 'read-write';
+    }[];
     ttlMs?: number;
     now?: Date;
   }): Promise<{ invitation: ProjectInvitation; secret: string }> {
+    const canCode = input.canCode ?? false;
+    if (canCode && !input.canExecute)
+      throw new ProjectTeamError('invalid_rights', 'Working with code needs the right to edit.');
+    const folderAccess = (input.networkShareAccess ?? []).filter(
+      (entry): entry is { folderId: string; accessMode: 'read-only' | 'read-write' } =>
+        entry.accessMode !== 'none',
+    );
+    if (folderAccess.length > 0 && !input.canExecute)
+      throw new ProjectTeamError(
+        'invalid_rights',
+        'Network folders are used through agents, which needs the right to edit.',
+      );
     const now = input.now ?? new Date();
     const ttl = Math.min(input.ttlMs ?? INVITATION_MAX_TTL_MS, INVITATION_MAX_TTL_MS);
     const expiresAt = new Date(now.getTime() + ttl);
@@ -136,6 +196,7 @@ export class ProjectTeamStore {
           inviter_user_id: input.inviterUserId,
           invitee_name: input.inviteeName.trim(),
           can_execute: input.canExecute,
+          can_code: canCode,
           secret_hash: sha256(secret),
           secret_encrypted: this.cipher.encrypt(secret),
           state: 'creating',
@@ -143,6 +204,33 @@ export class ProjectTeamStore {
         })
         .returningAll()
         .executeTakeFirstOrThrow();
+      if (folderAccess.length > 0) {
+        const folders = new Set(
+          (
+            await tx
+              .selectFrom('project_network_share_folders')
+              .select('id')
+              .where('project_id', '=', input.projectId)
+              .execute()
+          ).map((folder) => folder.id),
+        );
+        if (folderAccess.some((entry) => !folders.has(entry.folderId)))
+          throw new ProjectTeamError(
+            'invalid_rights',
+            'A network folder is no longer shared with this project.',
+          );
+        await tx
+          .insertInto('project_invitation_network_share_access')
+          .values(
+            folderAccess.map((entry) => ({
+              invitation_id: id,
+              folder_id: entry.folderId,
+              access_mode: entry.accessMode,
+            })),
+          )
+          .onConflict((conflict) => conflict.columns(['invitation_id', 'folder_id']).doNothing())
+          .execute();
+      }
       await this.enqueue(
         tx,
         'team.invite.create',
@@ -234,14 +322,43 @@ export class ProjectTeamStore {
   async revokeInvitation(projectId: string, id: string, now = new Date()): Promise<boolean> {
     return this.db.transaction().execute(async (tx) => {
       const row = await tx
+        .selectFrom('project_invitations')
+        .selectAll()
+        .where('id', '=', id)
+        .where('project_id', '=', projectId)
+        .forUpdate()
+        .executeTakeFirst();
+      if (row === undefined) return false;
+      if (row.state === 'redeemed' && row.redeemed_by_user_id !== null) {
+        const user = await tx
+          .selectFrom('users')
+          .select(['status', 'team_membership_ref'])
+          .where('id', '=', row.redeemed_by_user_id)
+          .executeTakeFirst();
+        if (user?.status !== 'disabled') return false;
+        await tx
+          .deleteFrom('project_memberships')
+          .where('user_id', '=', row.redeemed_by_user_id)
+          .execute();
+        await tx.deleteFrom('auth_tokens').where('user_id', '=', row.redeemed_by_user_id).execute();
+        // The commit may already have consumed a seat while its answer was lost.
+        // Uplink's removal tombstone also fences a commit that arrives later.
+        if (user.team_membership_ref !== null)
+          await this.enqueue(
+            tx,
+            'team.membership.remove',
+            {
+              membershipRef: user.team_membership_ref,
+              reason: 'membership_removed',
+            },
+            now,
+          );
+      } else if (!['creating', 'open'].includes(row.state)) return false;
+      await tx
         .updateTable('project_invitations')
         .set({ state: 'revoked', revoked_at: now, secret_encrypted: null })
         .where('id', '=', id)
-        .where('project_id', '=', projectId)
-        .where('state', 'in', ['creating', 'open'])
-        .returning(['id', 'invitation_id'])
-        .executeTakeFirst();
-      if (row === undefined) return false;
+        .execute();
       // One Uplink has not created yet is cancelled when its creation is answered.
       if (row.invitation_id !== null)
         await this.enqueue(tx, 'team.invite.cancel', { invitationId: row.invitation_id }, now);
@@ -291,6 +408,38 @@ export class ProjectTeamStore {
         .where('invitation_id', '=', input.invitationId)
         .forUpdate()
         .executeTakeFirst();
+      const saved = await tx
+        .selectFrom('team_join_admissions')
+        .selectAll()
+        .where('redemption_id', '=', input.redemptionId)
+        .forUpdate()
+        .executeTakeFirst();
+      if (
+        saved !== undefined &&
+        saved.invitation_id === input.invitationId &&
+        saved.decision === 'accepted' &&
+        saved.expires_at.getTime() > now.getTime() &&
+        row !== undefined &&
+        (row.state === 'open' ||
+          (row.state === 'redeemed' && row.redemption_id === input.redemptionId)) &&
+        row.project_id === input.projectId &&
+        row.expires_at.getTime() > now.getTime() &&
+        (await this.managesProject(tx, row.project_id, row.inviter_user_id)) &&
+        input.permissions.join(',') === (row.can_execute ? ['read', 'execute'] : ['read']).join(',')
+      ) {
+        try {
+          await this.requireShareable(tx, row.project_id);
+        } catch {
+          return 'refused';
+        }
+        input.signal?.throwIfAborted();
+        await tx
+          .updateTable('team_join_admissions')
+          .set({ session_id: input.sessionId })
+          .where('redemption_id', '=', input.redemptionId)
+          .execute();
+        return 'accepted';
+      }
       const expected = row?.can_execute ? ['read', 'execute'] : ['read'];
       let decision: 'accepted' | 'refused' = 'refused';
       if (
@@ -332,6 +481,7 @@ export class ProjectTeamStore {
       .deleteFrom('team_join_admissions')
       .where('session_id', '=', input.sessionId)
       .where('redemption_id', '=', input.redemptionId)
+      .where('device_token_id', 'is', null)
       .execute();
   }
 
@@ -408,6 +558,7 @@ export class ProjectTeamStore {
     userId: string;
     projectId: string;
     replay: boolean;
+    completionExpiresAt: number;
     token: string;
     tokenId: string;
   }> {
@@ -428,6 +579,7 @@ export class ProjectTeamStore {
         .select(['invitation_id', 'expires_at', 'device_token_encrypted', 'device_token_id'])
         .where('redemption_id', '=', input.redemptionId)
         .where('decision', '=', 'accepted')
+        .forUpdate()
         .executeTakeFirst();
       if (
         admission === undefined ||
@@ -458,7 +610,13 @@ export class ProjectTeamStore {
           .where('token_hash', '=', createHash('sha256').update(paired.token).digest('hex'))
           .executeTakeFirst();
         if (user?.status !== 'disabled' || token === undefined) throw unavailable();
-        return { userId, projectId: row.project_id, replay: true, ...paired };
+        return {
+          userId,
+          projectId: row.project_id,
+          replay: true,
+          completionExpiresAt: admission.expires_at.getTime(),
+          ...paired,
+        };
       }
       if (row.state !== 'open' || row.expires_at.getTime() <= now.getTime()) throw unavailable();
       await this.requireShareable(tx, row.project_id);
@@ -487,9 +645,31 @@ export class ProjectTeamStore {
           user_id: userId,
           can_read: true,
           can_execute: row.can_execute,
+          can_code: row.can_code,
           can_manage: false,
         })
         .execute();
+      // The network folder levels chosen with the invitation, for folders the
+      // project still has; only someone who may work with agents uses them.
+      if (row.can_execute)
+        await tx
+          .insertInto('project_network_share_member_access')
+          .columns(['folder_id', 'project_id', 'user_id', 'access_mode'])
+          .expression((eb) =>
+            eb
+              .selectFrom('project_invitation_network_share_access as a')
+              .innerJoin('project_network_share_folders as f', 'f.id', 'a.folder_id')
+              .select([
+                'a.folder_id',
+                'f.project_id',
+                eb.val(userId).as('user_id'),
+                'a.access_mode',
+              ])
+              .where('a.invitation_id', '=', row.id)
+              .where('f.project_id', '=', row.project_id),
+          )
+          .onConflict((conflict) => conflict.columns(['folder_id', 'user_id']).doNothing())
+          .execute();
       await tx
         .updateTable('project_invitations')
         .set({
@@ -501,12 +681,6 @@ export class ProjectTeamStore {
         })
         .where('id', '=', row.id)
         .execute();
-      await this.enqueue(
-        tx,
-        'team.join.commit',
-        { invitationId: input.invitationId, redemptionId: input.redemptionId, membershipRef },
-        now,
-      );
       // The invitation holder cannot derive this permanent device credential.
       // Keep an encrypted replay copy only with the short-lived admission.
       const paired = {
@@ -530,7 +704,79 @@ export class ProjectTeamStore {
           label: input.deviceLabel ?? null,
         })
         .execute();
-      return { userId, projectId: row.project_id, replay: false, ...paired };
+      return {
+        userId,
+        projectId: row.project_id,
+        replay: false,
+        completionExpiresAt: admission.expires_at.getTime(),
+        ...paired,
+      };
+    });
+  }
+
+  /** Only the device which durably received its credential may authorize activation. */
+  async completeJoin(
+    token: string,
+    now = new Date(),
+  ): Promise<{ projectId: string; confirmed: boolean }> {
+    return this.db.transaction().execute(async (tx) => {
+      const row = await tx
+        .selectFrom('project_invitations as i')
+        .innerJoin('auth_tokens as t', 't.user_id', 'i.redeemed_by_user_id')
+        .innerJoin('users as u', 'u.id', 't.user_id')
+        .innerJoin('team_join_admissions as a', 'a.redemption_id', 'i.redemption_id')
+        .select([
+          'i.project_id',
+          'i.invitation_id',
+          'i.redemption_id',
+          'i.expires_at',
+          'i.inviter_user_id',
+          't.user_id',
+          'u.status',
+          'u.team_membership_ref',
+          'a.expires_at as admission_expires_at',
+        ])
+        .where('t.token_hash', '=', createHash('sha256').update(token).digest('hex'))
+        .whereRef('a.device_token_id', '=', 't.id')
+        .where('i.state', '=', 'redeemed')
+        .forUpdate('i')
+        .executeTakeFirst();
+      const unavailable = () =>
+        new ProjectTeamError('invitation_unavailable', 'This invitation can no longer be used.');
+      if (row === undefined) throw unavailable();
+      const member = await tx
+        .selectFrom('project_memberships')
+        .select('user_id')
+        .where('project_id', '=', row.project_id)
+        .where('user_id', '=', row.user_id)
+        .executeTakeFirst();
+      if (member === undefined) throw unavailable();
+      if (row.status === 'active') return { projectId: row.project_id, confirmed: true };
+      const queued = await tx
+        .selectFrom('team_outbox')
+        .select('operation_id')
+        .where('kind', '=', 'team.join.commit')
+        .where(sql<string>`payload::jsonb ->> 'redemptionId'`, '=', row.redemption_id)
+        .executeTakeFirst();
+      if (queued !== undefined) return { projectId: row.project_id, confirmed: false };
+      if (
+        row.admission_expires_at.getTime() <= now.getTime() ||
+        row.expires_at.getTime() <= now.getTime() ||
+        !(await this.managesProject(tx, row.project_id, row.inviter_user_id))
+      )
+        throw unavailable();
+      await this.requireShareable(tx, row.project_id);
+      await this.enqueue(
+        tx,
+        'team.join.commit',
+        {
+          invitationId: row.invitation_id,
+          redemptionId: row.redemption_id,
+          membershipRef: row.team_membership_ref,
+        },
+        now,
+      );
+      return { projectId: row.project_id, confirmed: false };
     });
   }
 
@@ -547,6 +793,18 @@ export class ProjectTeamStore {
       .limit(1)
       .executeTakeFirst();
     if (open !== undefined) return true;
+    const recovering = await this.db
+      .selectFrom('project_invitations as i')
+      .innerJoin('team_join_admissions as a', 'a.redemption_id', 'i.redemption_id')
+      .innerJoin('users as u', 'u.id', 'i.redeemed_by_user_id')
+      .select('i.id')
+      .where('i.state', '=', 'redeemed')
+      .where('u.status', '=', 'disabled')
+      .where('a.expires_at', '>', now)
+      .where('i.expires_at', '>', now)
+      .limit(1)
+      .executeTakeFirst();
+    if (recovering !== undefined) return true;
     const queued = await this.db
       .selectFrom('team_outbox')
       .select('operation_id')
@@ -562,7 +820,8 @@ export class ProjectTeamStore {
   async confirmJoin(redemptionId: string): Promise<boolean> {
     // Under the invitation's row lock, like failJoin: a confirmation racing a
     // fence must never activate the fenced person.
-    return this.db.transaction().execute(async (tx) => {
+    let joined: string | undefined;
+    const confirmed = await this.db.transaction().execute(async (tx) => {
       const row = await tx
         .selectFrom('project_invitations')
         .select(['redeemed_by_user_id', 'state'])
@@ -571,6 +830,13 @@ export class ProjectTeamStore {
         .executeTakeFirst();
       // A join fenced as failed stays fenced, whatever arrives late.
       if (row?.state !== 'redeemed' || row.redeemed_by_user_id == null) return false;
+      const authorized = await tx
+        .selectFrom('team_outbox')
+        .select('operation_id')
+        .where('kind', '=', 'team.join.commit')
+        .where(sql<string>`payload::jsonb ->> 'redemptionId'`, '=', redemptionId)
+        .executeTakeFirst();
+      if (authorized === undefined) return false;
       // A replayed confirmation must not bring back someone removed since:
       // only a person still pending, and still a member, becomes active.
       const pending = await tx
@@ -582,12 +848,21 @@ export class ProjectTeamStore {
         .executeTakeFirst();
       if (pending === undefined) return false;
       await tx
+        .updateTable('team_join_admissions')
+        .set({ device_token_encrypted: null })
+        .where('redemption_id', '=', redemptionId)
+        .execute();
+      await tx
         .updateTable('users')
         .set({ status: 'active' })
         .where('id', '=', row.redeemed_by_user_id)
         .execute();
+      joined = row.redeemed_by_user_id;
       return true;
     });
+    // After commit: the person now reads the projects they joined.
+    if (joined !== undefined) this.changes?.announceAccess(joined);
+    return confirmed;
   }
 
   async listMembers(projectId: string, db: Kysely<Database> = this.db): Promise<ProjectMember[]> {
@@ -600,6 +875,7 @@ export class ProjectTeamStore {
         'u.display_name',
         'm.can_read',
         'm.can_execute',
+        'm.can_code',
         'm.can_manage',
         'm.created_at',
         'p.created_by_user_id',
@@ -613,23 +889,43 @@ export class ProjectTeamStore {
       displayName: row.display_name,
       canRead: row.can_read,
       canExecute: row.can_execute,
+      canCode: row.can_code,
       canManage: row.can_manage,
       creator: row.user_id === row.created_by_user_id,
       joinedAt: row.created_at,
     }));
   }
 
-  /** Change a member's rights; reading always stays. The creator's never change. */
+  /**
+   * Change a member's rights; reading always stays. The creator's never change.
+   * Without `canCode` (an app that predates it) the member keeps their Code where
+   * the other rights still allow it, and managing brings it along.
+   */
   async setMemberRights(
     projectId: string,
     userId: string,
-    rights: { canExecute: boolean; canManage: boolean },
+    rights: { canExecute: boolean; canCode?: boolean | undefined; canManage: boolean },
   ): Promise<ProjectMember> {
-    return this.db.transaction().execute(async (tx) => {
-      await this.requireChangeable(tx, projectId, userId);
+    const member = await this.db.transaction().execute(async (tx) => {
+      const current = await this.requireChangeable(tx, projectId, userId);
+      const next: MemberRights = {
+        canExecute: rights.canExecute,
+        canCode: rights.canCode ?? (rights.canManage || (rights.canExecute && current.can_code)),
+        canManage: rights.canManage,
+      };
+      if (!rightsAreConsistent(next))
+        throw new ProjectTeamError(
+          'invalid_rights',
+          'Working with code needs the right to edit, and managing needs both.',
+        );
       await tx
         .updateTable('project_memberships')
-        .set({ can_read: true, can_execute: rights.canExecute, can_manage: rights.canManage })
+        .set({
+          can_read: true,
+          can_execute: next.canExecute,
+          can_code: next.canCode,
+          can_manage: next.canManage,
+        })
         .where('project_id', '=', projectId)
         .where('user_id', '=', userId)
         .execute();
@@ -640,6 +936,8 @@ export class ProjectTeamStore {
         throw new ProjectTeamError('member_not_found', 'This person is not on the project.');
       return member;
     });
+    this.changes?.announceAccess(userId, projectId);
+    return member;
   }
 
   /**
@@ -651,7 +949,7 @@ export class ProjectTeamStore {
     userId: string,
     now = new Date(),
   ): Promise<{ lastProject: boolean }> {
-    return this.db.transaction().execute(async (tx) => {
+    const removed = await this.db.transaction().execute(async (tx) => {
       await this.requireChangeable(tx, projectId, userId);
       await tx
         .deleteFrom('project_memberships')
@@ -679,6 +977,73 @@ export class ProjectTeamStore {
         );
       return { lastProject };
     });
+    // After commit: the project leaves the person's overview.
+    this.changes?.announceAccess(userId, projectId);
+    return removed;
+  }
+
+  /** Retire expired replay secrets and fence joins that never authorized completion. */
+  async clearExpiredJoinCredentials(now = new Date()): Promise<void> {
+    await this.db
+      .updateTable('team_join_admissions')
+      .set({ device_token_encrypted: null })
+      .where('expires_at', '<=', now)
+      .where('device_token_encrypted', 'is not', null)
+      .execute();
+    const expired = await this.db
+      .selectFrom('project_invitations as i')
+      .innerJoin('team_join_admissions as a', 'a.redemption_id', 'i.redemption_id')
+      .innerJoin('users as u', 'u.id', 'i.redeemed_by_user_id')
+      .select('i.id')
+      .where('i.state', '=', 'redeemed')
+      .where('u.status', '=', 'disabled')
+      .where(
+        sql<boolean>`not exists (select 1 from team_outbox o where o.kind = 'team.join.commit' and o.payload::jsonb ->> 'redemptionId' = i.redemption_id)`,
+      )
+      .where((eb) => eb.or([eb('a.expires_at', '<=', now), eb('i.expires_at', '<=', now)]))
+      .limit(20)
+      .execute();
+    for (const candidate of expired) {
+      await this.db.transaction().execute(async (tx) => {
+        // Completion takes the same lock: cleanup cannot erase an authorization
+        // queued after the expiry scan but before this transaction acquired it.
+        const row = await tx
+          .selectFrom('project_invitations')
+          .select(['state', 'redemption_id', 'redeemed_by_user_id'])
+          .where('id', '=', candidate.id)
+          .forUpdate()
+          .executeTakeFirst();
+        if (row?.state !== 'redeemed' || row.redeemed_by_user_id === null) return;
+        const authorized = await tx
+          .selectFrom('team_outbox')
+          .select('operation_id')
+          .where('kind', '=', 'team.join.commit')
+          .where(sql<string>`payload::jsonb ->> 'redemptionId'`, '=', row.redemption_id)
+          .executeTakeFirst();
+        if (authorized !== undefined) return;
+        const person = await tx
+          .selectFrom('users')
+          .select('status')
+          .where('id', '=', row.redeemed_by_user_id)
+          .executeTakeFirst();
+        if (person?.status !== 'disabled') return;
+        await tx
+          .updateTable('project_invitations')
+          .set({ state: 'failed' })
+          .where('id', '=', candidate.id)
+          .execute();
+        await tx
+          .updateTable('team_join_admissions')
+          .set({ device_token_encrypted: null })
+          .where('redemption_id', '=', row.redemption_id)
+          .execute();
+        await tx
+          .deleteFrom('project_memberships')
+          .where('user_id', '=', row.redeemed_by_user_id)
+          .execute();
+        await tx.deleteFrom('auth_tokens').where('user_id', '=', row.redeemed_by_user_id).execute();
+      });
+    }
   }
 
   /** Team operations due for delivery to Uplink, oldest first. */
@@ -794,17 +1159,20 @@ export class ProjectTeamStore {
     tx: Transaction<Database>,
     projectId: string,
     userId: string,
-  ): Promise<void> {
+  ): Promise<{ can_code: boolean }> {
     const row = await tx
       .selectFrom('project_memberships as m')
       .innerJoin('projects as p', 'p.id', 'm.project_id')
-      .select(['p.created_by_user_id'])
+      .select(['p.created_by_user_id', 'm.can_code'])
       .where('m.project_id', '=', projectId)
       .where('m.user_id', '=', userId)
+      // A concurrent change must not leave this one deriving Code from a stale value.
+      .forUpdate('m')
       .executeTakeFirst();
     if (row === undefined)
       throw new ProjectTeamError('member_not_found', 'This person is not on the project.');
     if (row.created_by_user_id === userId)
       throw new ProjectTeamError('creator_unchangeable', "The project's creator stays on it.");
+    return row;
   }
 }

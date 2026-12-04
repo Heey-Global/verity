@@ -1,9 +1,19 @@
+import { ManagedPreviewAuthorityError } from './managed-dev-server-secrets.js';
+import { withPreviewProjectMutation } from './preview-project-mutation.js';
+import { DockerError } from './docker.js';
+import { observeProjectActivity } from './project-idle-sleep.js';
+import { createSandboxUpdateRecovery } from './sandbox-update-recovery.js';
+import type { EventStore } from '@verity/store';
 import { withPreviewStorageMutation } from './preview-storage-mutation.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { PreviewEdge } from '@verity/preview-tunnel';
 import { LocalPreviewManager, type LocalPreviewManagerOptions } from './local-preview-manager.js';
 import { containerGenerationOf } from './project-relay-migration.js';
-import { PreviewShareManager, PreviewNetworkProtectionError } from './preview-share-manager.js';
+import {
+  PreviewShareManager,
+  PreviewNetworkProtectionError,
+  PreviewShareConflictError,
+} from './preview-share-manager.js';
 
 const managers: LocalPreviewManager[] = [];
 afterEach(async () => {
@@ -18,12 +28,15 @@ function fixture() {
     labels: { 'verity.container-generation': 'generation-1' },
   };
   const project = { id: 'p1', containerName: 'sandbox', state: 'active' };
-  vi.spyOn(PreviewShareManager.prototype, 'prepareLocalTarget').mockResolvedValue({
+  const prepared: Awaited<ReturnType<PreviewShareManager['prepareLocalTarget']>> = {
     project: project as never,
     session: {} as never,
     generation: containerGenerationOf(sandbox)!,
     staticMount: undefined,
-  });
+  };
+  const prepareTarget = vi
+    .spyOn(PreviewShareManager.prototype, 'prepareLocalTarget')
+    .mockResolvedValue(prepared);
   const docker = {
     createContainer: vi.fn(async () => ({ id: 'c1' })),
     startContainer: vi.fn(async () => {}),
@@ -62,7 +75,7 @@ function fixture() {
   } as unknown as LocalPreviewManagerOptions;
   const manager = new LocalPreviewManager(options);
   managers.push(manager);
-  return { manager, docker, options };
+  return { manager, docker, options, prepared, prepareTarget };
 }
 it('deduplicates simultaneous creation and waits for connector readiness', async () => {
   const { manager, docker } = fixture();
@@ -155,11 +168,24 @@ it('retries Docker cleanup after the edge has already closed', async () => {
   expect(new URL((await manager.create('s1', { targetPort: 3000 })).url).port).toBe('18100');
 });
 
+it('suspends an ad hoc local share when the managed listener cannot be authorized', async () => {
+  const { manager, options, docker } = fixture();
+  const share = await manager.create('s1', { targetPort: 3000 });
+  vi.spyOn(PreviewShareManager.prototype, 'prepareLocalTarget').mockRejectedValue(
+    new ManagedPreviewAuthorityError('Doppler access changed'),
+  );
+  await manager.reconcile();
+  expect(docker.removeContainer).toHaveBeenCalledWith('c1');
+  expect(await options.store.listLocalPreviewShares()).toEqual([
+    expect.objectContaining({ id: share.id, state: 'active' }),
+  ]);
+});
+
 it('revokes immediately when another process takes over the target', async () => {
   const { manager, options } = fixture();
   const share = await manager.create('s1', { targetPort: 3000 });
   vi.spyOn(PreviewShareManager.prototype, 'prepareLocalTarget').mockRejectedValueOnce(
-    new Error('ownership changed'),
+    new PreviewShareConflictError('nothing in this session listens on that port'),
   );
   options.listListeningProcesses = async () => [
     { port: 3000, pid: 42, cwd: '/other-session', command: 'node', bind: 'any' },
@@ -332,18 +358,30 @@ it('waits for restoration before removing an explicitly stopped connector', asyn
 });
 
 it('follows a managed instance new target port while keeping local URL and credentials', async () => {
-  const { manager, options, docker } = fixture();
+  const { manager, options, docker, prepared, prepareTarget } = fixture();
+  const preparePort = vi.fn(async (_project: { containerName: string }, port: number) => port);
+  options.prepareTargetPort = preparePort;
+  prepareTarget.mockResolvedValue({
+    ...prepared,
+    project: {
+      ...prepared.project,
+      containerName: 'personal-sandbox',
+      previewNetwork: 'personal-network',
+    },
+  });
   const instance = {
     id: 'managed',
     serverId: 'definition',
     localAccess: true,
     lastRunCommand: 'npm start',
     lastRunWorkdir: '.',
+    lastRunSecretBindings: [],
     sessionId: 's1',
     projectId: 'p1',
     sandboxPort: 3000,
     networkPort: 18100,
     desired: 'running',
+    state: 'running' as 'running' | 'starting',
   };
   Object.assign(options.store, {
     managedDevServers: {
@@ -364,19 +402,28 @@ it('follows a managed instance new target port while keeping local URL and crede
   instance.sandboxPort = 4000;
   const restored = new LocalPreviewManager(options);
   managers.push(restored);
+  instance.state = 'starting';
+  await restored.reconcile();
+  expect(restored.list('s1')).toEqual([share]);
+  instance.state = 'running';
   await restored.reconcile();
   expect(restored.list('s1')).toEqual([{ ...share, targetPort: 4000 }]);
+  await restored.reconcile();
+  expect(preparePort).toHaveBeenLastCalledWith(
+    expect.objectContaining({ containerName: 'personal-sandbox' }),
+    4000,
+  );
   expect(docker.createContainer).toHaveBeenLastCalledWith(
     expect.objectContaining({
       env: expect.arrayContaining([
         credentials,
-        'VERITY_PREVIEW_TARGET_ORIGIN=http://sandbox:4000',
+        'VERITY_PREVIEW_TARGET_ORIGIN=http://personal-sandbox:4000',
       ]),
     }),
   );
 });
 
-it.each(['access', 'approval'] as const)(
+it.each(['access', 'approval', 'legacy provider'] as const)(
   'does not restore managed sharing when %s is revoked',
   async (reason) => {
     const { manager, options, docker } = fixture();
@@ -388,9 +435,12 @@ it.each(['access', 'approval'] as const)(
       sandboxPort: 3000,
       networkPort: 18100,
       desired: 'running',
+      state: 'running',
       localAccess: true,
       lastRunCommand: 'npm start',
       lastRunWorkdir: '.',
+      lastRunSecretBindings:
+        reason === 'legacy provider' ? [{ secretAlias: 'KEY', env: 'KEY' }] : [],
     };
     let approved = true;
     Object.assign(options.store, {
@@ -407,7 +457,7 @@ it.each(['access', 'approval'] as const)(
     });
     await manager.close();
     if (reason === 'access') instance.localAccess = false;
-    else approved = false;
+    else if (reason === 'approval') approved = false;
     docker.createContainer.mockClear();
     const restored = new LocalPreviewManager(options);
     managers.push(restored);
@@ -417,6 +467,7 @@ it.each(['access', 'approval'] as const)(
     if (reason === 'approval') {
       approved = true;
       await restored.reconcile();
+      expect(docker.createContainer).toHaveBeenCalledOnce();
       expect(restored.list('s1')).toEqual([share]);
     }
   },
@@ -435,6 +486,7 @@ it('releases an active managed connector when command approval is removed', asyn
     localAccess: true,
     lastRunCommand: 'npm start',
     lastRunWorkdir: '.',
+    lastRunSecretBindings: [],
   };
   let approved = true;
   Object.assign(options.store, {
@@ -532,6 +584,33 @@ it('storage maintenance preserves active previews and does not remove their conn
   expect(mutation).not.toHaveBeenCalled();
   expect(manager.listProject('p1').map((item) => item.id)).toContain(share.id);
   expect(docker.removeContainer).not.toHaveBeenCalled();
+  // A mutation scoped to another session's worktree is not that preview's business.
+  await expect(
+    manager.withProjectStorageMutation('p1', mutation, { sessionId: 's2' }),
+  ).resolves.toBeUndefined();
+  await expect(
+    manager.withProjectStorageMutation('p1', mutation, { sessionId: 's1' }),
+  ).rejects.toThrow('active preview');
+  expect(mutation).toHaveBeenCalledOnce();
+});
+
+// Storage collection of one session used the project-wide fence, which refuses
+// while any session of the project has a preview: one previewing session kept
+// every idle sibling's worktree in place.
+it('fences storage work per session, leaving sibling previews alone', async () => {
+  const { manager } = fixture();
+  await manager.create('s1', { targetPort: 3000 });
+  const sibling = vi.fn(async () => {
+    // While the fence holds, no preview of this session may start.
+    await expect(manager.create('s2', { targetPort: 4000 })).rejects.toThrow();
+    return 'collected';
+  });
+  await expect(manager.withSessionStorageMutation('s2', sibling)).resolves.toBe('collected');
+  const own = vi.fn(async () => {});
+  await expect(manager.withSessionStorageMutation('s1', own)).rejects.toThrow('active preview');
+  expect(own).not.toHaveBeenCalled();
+  // The fence is lifted afterwards.
+  await expect(manager.create('s2', { targetPort: 4000 })).resolves.toBeDefined();
 });
 
 it('rejects protected local preview creation before opening an edge or connector', async () => {
@@ -854,3 +933,259 @@ it.each(['local creation', 'public lifecycle'] as const)(
     expect(mutation).toHaveBeenCalledOnce();
   },
 );
+
+it('counts only live local targets while keeping offline URLs available for recovery', async () => {
+  const { manager } = fixture();
+  const share = await manager.create('s1', { targetPort: 3000 });
+  expect(manager.hasProjectShares('p1')).toBe(true);
+  vi.spyOn(PreviewShareManager.prototype, 'prepareLocalTarget').mockRejectedValueOnce(
+    new PreviewShareConflictError('nothing in this session listens on that port'),
+  );
+  await manager.reconcile();
+  expect(manager.hasProjectShares('p1')).toBe(false);
+  expect(manager.list('s1')).toEqual([share]);
+  await manager.reconcile();
+  await manager.reconcile();
+  expect(manager.hasProjectShares('p1')).toBe(true);
+  expect(manager.list('s1')).toEqual([share]);
+});
+
+it('does not count a durable link while its project resources are released', async () => {
+  const { manager } = fixture();
+  const share = await manager.create('s1', { targetPort: 3000 });
+  await manager.withProjectMutation('p1', async () => {
+    expect(manager.hasProjectShares('p1')).toBe(false);
+    expect(manager.list('s1')).toEqual([share]);
+  });
+});
+
+it('exempts managed local shares from activity while retaining their URL', async () => {
+  const { manager } = fixture();
+  const share = await manager.create('s1', {
+    targetPort: 3000,
+    managedInstanceId: 'managed',
+    networkPort: 18100,
+  });
+  expect(manager.hasProjectShares('p1')).toBe(false);
+  expect(manager.list('s1')).toEqual([share]);
+});
+
+it.each([false, true])(
+  'fences activity and capture for unknown targets (managed: %s)',
+  async (managed) => {
+    const { manager, docker, options } = fixture();
+    Object.assign(options.store, {
+      managedDevServers: {
+        getInstance: async () => ({
+          id: 'managed',
+          serverId: 'web',
+          sessionId: 's1',
+          projectId: 'p1',
+          localAccess: true,
+          desired: 'running',
+          state: 'running',
+          sandboxPort: 3000,
+          networkPort: 18100,
+          lastRunCommand: 'npm start',
+          lastRunWorkdir: '.',
+          lastRunSecretBindings: [],
+        }),
+        isApproved: async () => true,
+        listInstances: async () => [],
+      },
+    });
+    const share = await manager.create('s1', {
+      targetPort: 3000,
+      ...(managed ? { managedInstanceId: 'managed', networkPort: 18100 } : {}),
+    });
+    // A second known-live share must not mask the first one's uncertain target.
+    await manager.create('s2', { targetPort: 3001 });
+    const prepare = vi.spyOn(PreviewShareManager.prototype, 'prepareLocalTarget');
+    const healthy = await prepare('s2', { targetPort: 3001 });
+    prepare.mockImplementation(async (sessionId) => {
+      if (sessionId === 's1') throw new Error('runtime listener inspection timed out');
+      return healthy;
+    });
+    await manager.reconcile();
+    expect(() => manager.hasProjectShares('p1')).toThrow('could not be verified');
+    const activity = await observeProjectActivity({
+      projectId: 'p1',
+      listSessions: async () => [],
+      isTurnBusy: () => false,
+      hasRunningDevServers: () => false,
+      hasLocalPreviewShares: () => manager.hasProjectShares('p1'),
+      listShares: async () => [],
+    });
+    expect(activity.observations).toEqual([{ reason: 'unknown', source: 'local_preview' }]);
+    const recovery = createSandboxUpdateRecovery({
+      store: {
+        managedDevServers: { listInstances: async () => [] },
+        listPublicPreviewShares: async () => [],
+      } as unknown as EventStore,
+      devServers: () => undefined,
+      public: () => undefined,
+      local: () => manager,
+    });
+    await expect(recovery.capture('p1')).rejects.toThrow('could not be verified');
+    expect(manager.list('s1')).toEqual([share]);
+    expect(docker.removeContainer).not.toHaveBeenCalled();
+    prepare.mockResolvedValue(healthy);
+    await manager.reconcile();
+    expect(manager.hasProjectShares('p1')).toBe(true);
+  },
+);
+
+it('keeps a serving connector and marks activity unknown on transient Docker failure', async () => {
+  const { manager, docker } = fixture();
+  const share = await manager.create('s1', { targetPort: 3000 });
+  docker.inspectContainer.mockRejectedValueOnce(new Error('Docker timed out'));
+  await manager.reconcile();
+  expect(() => manager.hasProjectShares('p1')).toThrow('could not be verified');
+  expect(manager.list('s1')).toEqual([share]);
+  expect(docker.removeContainer).not.toHaveBeenCalled();
+  await manager.reconcile();
+  expect(manager.hasProjectShares('p1')).toBe(true);
+});
+
+it('clears uncertain restore evidence when Docker confirms the sandbox is absent', async () => {
+  const { manager, docker, options } = fixture();
+  const share = await manager.create('s1', { targetPort: 3000 });
+  await manager.close();
+  const restored = new LocalPreviewManager(options);
+  managers.push(restored);
+  docker.inspectContainer.mockRejectedValueOnce(new Error('Docker unavailable'));
+  await restored.reconcile();
+  expect(() => restored.hasProjectShares('p1')).toThrow('could not be verified');
+  docker.inspectContainer.mockRejectedValueOnce(
+    new DockerError({ kind: 'container_not_found', id: 'sandbox' }),
+  );
+  await restored.reconcile();
+  expect(restored.hasProjectShares('p1')).toBe(false);
+  expect(restored.liveProjectShares('p1')).toEqual([]);
+  expect(restored.list('s1')).toEqual([share]);
+});
+
+it('captures a concurrent public creation under both preview fences before retiring connectors', async () => {
+  const { manager, options } = fixture();
+  const localShare = await manager.create('s1', { targetPort: 3000 });
+  let publicShare: { id: string; state: string } | undefined;
+  let online = false;
+  Object.assign(options.store, {
+    listPublicPreviewShares: async () => (publicShare ? [publicShare] : []),
+    getPublicPreviewShare: async () => publicShare,
+    managedDevServers: { listInstances: async () => [] },
+  });
+  const publicManager = new PreviewShareManager({
+    ...options,
+    edge: {
+      create: async () => {
+        throw new Error('unused edge');
+      },
+      remove: async () => {},
+    },
+  });
+  let finishCreation!: () => void;
+  let entered!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const creationDone = new Promise<void>((resolve) => {
+    finishCreation = resolve;
+  });
+  // Retain the manager's real project lifecycle lock around a delayed creation.
+  vi.spyOn(
+    publicManager as unknown as { createTimed: () => Promise<unknown> },
+    'createTimed',
+  ).mockImplementation(async () => {
+    entered();
+    await creationDone;
+    publicShare = { id: 'late-public', state: 'active' };
+    online = true;
+    return publicShare;
+  });
+  vi.spyOn(publicManager, 'isOnline').mockImplementation(async () => online);
+  vi.spyOn(
+    publicManager as unknown as { replaceConnector: () => Promise<void> },
+    'replaceConnector',
+  ).mockImplementation(async () => {
+    online = false;
+  });
+  vi.spyOn(publicManager, 'reconcile').mockResolvedValue(undefined);
+  const creating = publicManager.create({ projectId: 'p1', pin: '123456', ttlSeconds: 3600 });
+  await started;
+  const recovery = createSandboxUpdateRecovery({
+    store: options.store,
+    local: () => manager,
+    public: () => publicManager,
+    devServers: () => undefined,
+    timeoutMs: 5,
+    pollMs: 1,
+  });
+  await recovery.prepare();
+  vi.spyOn(manager, 'reconcile').mockImplementation(async () => {
+    await publicManager.beginSessionMove('p1').then((release) => release());
+  });
+  const capture = vi.fn(async () => {
+    expect(manager.liveProjectShares('p1').map((share) => share.id)).toEqual([localShare.id]);
+    expect(online).toBe(true);
+    return recovery.capture('p1');
+  });
+  let check: Awaited<ReturnType<typeof recovery.capture>> | undefined;
+  const replacing = withPreviewProjectMutation(
+    'p1',
+    async () => {
+      expect(manager.liveProjectShares('p1')).toEqual([]);
+      expect(online).toBe(false);
+    },
+    { local: manager, public: publicManager },
+    async () => {
+      check = await capture();
+    },
+  );
+  await Promise.resolve();
+  expect(capture).not.toHaveBeenCalled();
+  finishCreation();
+  await creating;
+  await replacing;
+  expect(capture).toHaveBeenCalledOnce();
+  expect(await check!()).toMatchObject({
+    state: 'failed',
+    detail: expect.stringContaining('Public preview late-public is offline'),
+  });
+  // Recovery reconciliation reacquires the fence after replacement releases it.
+  const release = await publicManager.beginSessionMove('p1');
+  release();
+});
+
+it('releases both fences without retiring serving shares when recovery capture fails', async () => {
+  const { manager, options, docker } = fixture();
+  const share = await manager.create('s1', { targetPort: 3000 });
+  Object.assign(options.store, { listPublicPreviewShares: async () => [] });
+  const publicManager = new PreviewShareManager({
+    ...options,
+    edge: {
+      create: async () => {
+        throw new Error('unused edge');
+      },
+      remove: async () => {},
+    },
+  });
+  const replace = vi.fn(async () => {});
+  await expect(
+    withPreviewProjectMutation(
+      'p1',
+      replace,
+      { local: manager, public: publicManager },
+      async () => {
+        throw new Error('identity capture failed');
+      },
+    ),
+  ).rejects.toThrow('identity capture failed');
+  expect(replace).not.toHaveBeenCalled();
+  expect(docker.removeContainer).not.toHaveBeenCalled();
+  expect(manager.liveProjectShares('p1').map((entry) => entry.id)).toEqual([share.id]);
+  const releaseLocal = await manager.beginSessionMove('p1');
+  const releasePublic = await publicManager.beginSessionMove('p1');
+  releasePublic();
+  releaseLocal();
+});

@@ -9,15 +9,45 @@ import type { Commit } from 'release-please/build/src/commit.js';
 import type { PullRequest } from 'release-please/build/src/pull-request.js';
 import type { Update } from 'release-please/build/src/update.js';
 import {
+  closeUndeliverableOtaReleasePrs,
   createOtaManifest,
+  hasOtaProductionProposal,
   otaConfigPath,
   otaManifestPath,
   otaReleasePlan,
   otaPlanningBaseline,
   otaSourcePath,
   otaVersionPath,
+  pullListingFilter,
   releasePatchId,
 } from './mobile-ota-proposal.mjs';
+
+/**
+ * What `gh api --paginate --jq <filter>` prints for these pages. Real jq applies
+ * the production filter, so a field the projection drops fails the checks that
+ * read it instead of passing against a hand-written listing.
+ */
+function pullListing(pages: unknown[][]): string {
+  return pages
+    .map((page) => {
+      const result = spawnSync('jq', ['-r', pullListingFilter], {
+        input: JSON.stringify(page),
+        encoding: 'utf8',
+      });
+      if (result.status !== 0) throw new Error(result.stderr || 'jq failed');
+      return result.stdout;
+    })
+    .join('');
+}
+
+/** The tail of a fake `gh`: print `response` as gh would, honouring `--jq` per page. */
+const fakeGhOutput = `const jq=args.indexOf('--jq');
+if (jq < 0) process.stdout.write(JSON.stringify(response));
+else for (const page of response) {
+  const result=require('node:child_process').spawnSync('jq',['-r',args[jq+1]],{input:JSON.stringify(page),encoding:'utf8'});
+  if (result.status !== 0) throw new Error(result.stderr);
+  process.stdout.write(result.stdout);
+}`;
 
 it('allocates patches from the latest staged release even before production catches up', () => {
   expect(
@@ -211,10 +241,12 @@ if (args.includes('Accept: application/vnd.github.diff')) { process.stdout.write
 if (args[0] === 'label' || args[0] === 'pr') response={};
 else if (endpoint.includes('/releases?')) response=[[${options.released ? JSON.stringify({ tag_name: 'mobile-v1.52.4', draft: false, prerelease: !options.production }) : ''}]];
 else if (endpoint.endsWith('/pulls')) response=${options.missingAssociation ? '[]' : JSON.stringify([pr])};
+else if (endpoint.includes('/pulls?') && endpoint.includes('automation')) response=[[]];
 else if (endpoint.includes('/pulls?')) response=[[${JSON.stringify(pr)}]];
 else if (endpoint.includes('/contents/')) response={content: ${JSON.stringify(Buffer.from(options.reviewedVersion ?? '1.52.4').toString('base64'))}};
+else if (endpoint.endsWith('/pulls/2992')) response={state:'closed',merged_at:null};
 else throw new Error('Unexpected gh invocation: '+args.join(' '));
-process.stdout.write(JSON.stringify(response));
+${fakeGhOutput}
 `;
   const git = `#!${process.execPath}
 const command = process.argv[2];
@@ -472,4 +504,274 @@ it('compares real Git patch identities across changed commit metadata and reject
   expect(releasePatchId(spaced)).not.toBe(
     releasePatchId(spaced.replace('+hello world', '+helloworld')),
   );
+});
+
+it('repairs a missing Production proposal on dispatch despite completed Staging labels', () => {
+  const result = detectFixture({ released: true, complete: true, event: 'workflow_dispatch' });
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.output).toContain(`mode=stage\nversion=1.52.4\ncommit=${result.commit}`);
+});
+
+it('checks exact Production proposal ownership and candidate at its immutable head', () => {
+  vi.stubEnv('GITHUB_REPOSITORY', 'example/verity');
+  const runtime = '1.52.0';
+  const source = 'c'.repeat(40);
+  const candidate = {
+    schema: 1,
+    runtime,
+    version: '1.52.4',
+    tag: 'mobile-v1.52.4',
+    commit: source,
+    group: 'a'.repeat(36),
+  };
+  const pull = {
+    user: { login: 'github-actions[bot]' },
+    base: { ref: 'main' },
+    head: { ref: `automation/promote-mobile-ota-${runtime}`, sha: 'd'.repeat(40) },
+  };
+  const check = (pulls: unknown[], artifact = candidate) =>
+    hasOtaProductionProposal(runtime, candidate.tag, source, (command, args) => {
+      if (command === 'git') return args[0] === 'for-each-ref' ? JSON.stringify(candidate) : source;
+      if (args.some((arg) => arg.includes('/pulls?'))) return pullListing([pulls]);
+      expect(args.at(-1)).toContain(`?ref=${pull.head.sha}`);
+      return JSON.stringify({ content: Buffer.from(JSON.stringify(artifact)).toString('base64') });
+    });
+  expect(check([])).toBe(false);
+  expect(check([pull])).toBe(true);
+  expect(check([pull], { ...candidate, commit: 'e'.repeat(40) })).toBe(false);
+  expect(check([pull], { ...candidate, group: 'b'.repeat(36) })).toBe(false);
+  expect(() => check([pull, pull])).toThrow('Ambiguous');
+  expect(() => check([{ ...pull, user: { login: 'unknown[bot]' } }])).toThrow('workflow-owned');
+  vi.unstubAllEnvs();
+});
+
+function planFixture(options: { nativeChange: boolean; author?: string; history?: number }) {
+  const cwd = mkdtempSync(join(tmpdir(), 'verity-ota-plan-'));
+  mkdirSync(join(cwd, 'bin'));
+  const head = 'a'.repeat(40);
+  const calls = join(cwd, 'calls');
+  writeFileSync(calls, '');
+  const pull = {
+    number: 2992,
+    base: { ref: 'main' },
+    head: { ref: 'release-please--branches--main--components--mobile-ota', sha: 'b'.repeat(40) },
+    user: { login: options.author ?? 'verity-release-bot-2[bot]' },
+  };
+  // Merged release PRs as GitHub lists them: full objects with bodies.
+  const history = Array.from({ length: options.history ?? 0 }, (_, index) => ({
+    ...pull,
+    number: 1000 + index,
+    state: 'closed',
+    merged_at: '2026-11-01T00:00:00Z',
+    body: 'x'.repeat(20_000),
+  }));
+  const gh = `#!${process.execPath}
+const fs=require('node:fs');
+const args=process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args)+'\\n');
+const endpoint=args.at(-1);
+let response;
+if (args[0] === 'pr') response={};
+else if (endpoint.endsWith('/git/ref/heads/main')) response={object:{sha:'${head}'}};
+else if (endpoint.includes('/releases?')) response=[[{tag_name:'mobile-v1.96.0',draft:false,prerelease:true},{tag_name:'mobile-v1.96.2',draft:false,prerelease:true}]];
+else if (endpoint.includes('/pulls?state=all')) response=[[${JSON.stringify(pull)}, ...${JSON.stringify(history)}]];
+else if (endpoint.endsWith('/pulls/2992')) response={state:'closed',merged_at:null};
+else throw new Error('Unexpected gh invocation: '+args.join(' '));
+${fakeGhOutput}
+`;
+  const git = `#!${process.execPath}
+process.stdout.write(process.argv[2] === 'rev-parse' || process.argv[2] === 'rev-list' ? '${head}' : '');
+`;
+  // The compatibility check is the only node child plan spawns.
+  const node = `#!${process.execPath}
+process.stdout.write(${JSON.stringify(options.nativeChange ? 'Native input changed: apps/mobile/native/VerityLiveSTT.swift' : '')});
+`;
+  for (const [name, source] of Object.entries({ gh, git, node })) {
+    writeFileSync(join(cwd, 'bin', name), source);
+    chmodSync(join(cwd, 'bin', name), 0o755);
+  }
+  try {
+    const result = spawnSync(
+      process.execPath,
+      [resolve('scripts/mobile-ota-proposal.mjs'), 'plan', '1.96.0'],
+      {
+        cwd,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          // Past the gate planning reaches Release Please; it must not hold a real token.
+          GH_TOKEN: '',
+          GITHUB_TOKEN: '',
+          GH_ENTERPRISE_TOKEN: '',
+          PATH: `${join(cwd, 'bin')}:${process.env.PATH}`,
+          GITHUB_REPOSITORY: 'example/verity',
+          RELEASE_BOT_LOGINS: 'verity-release-bot-2[bot]',
+        },
+      },
+    );
+    const invocations = readFileSync(calls, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as string[]);
+    return {
+      ...result,
+      prCommands: invocations.filter((args) => args[0] === 'pr'),
+      listings: invocations.filter((args) => args.at(-1)?.includes('/pulls?')),
+    };
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+// #2992: a native change merged while the OTA release PR was open. Planning
+// skipped it, the stale PR stayed green, and its merge consumed 1.96.3 on main
+// as an OTA version publication could only refuse.
+it('closes the open OTA release PR when main gains native changes', () => {
+  const result = planFixture({ nativeChange: true });
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.prCommands).toEqual([
+    [
+      'pr',
+      'close',
+      '2992',
+      '--repo',
+      'example/verity',
+      '--comment',
+      expect.stringContaining('native mobile changes'),
+    ],
+    [
+      'pr',
+      'edit',
+      '2992',
+      '--repo',
+      'example/verity',
+      '--remove-label',
+      'autorelease: pending-mobile-ota',
+    ],
+  ]);
+  expect(result.stdout).toContain('Closed undeliverable Staging OTA release PR #2992.');
+  // A wrong head/base filter would list nothing and close nothing: the #2992 failure.
+  expect(result.listings).toEqual([
+    [
+      'api',
+      '--paginate',
+      '--jq',
+      pullListingFilter,
+      'repos/example/verity/pulls?state=all&base=main&head=example%3Arelease-please--branches--main--components--mobile-ota&per_page=100',
+    ],
+  ]);
+});
+
+// Every merged OTA release stays in the state=all listing. Once the full objects
+// passed 1 MiB, execFileSync failed with ENOBUFS before any PR was checked.
+it('lists a release PR history larger than the child output buffer', () => {
+  const result = planFixture({ nativeChange: true, history: 100 });
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.listings).toEqual([
+    expect.arrayContaining(['--paginate', '--jq', pullListingFilter]),
+  ]);
+  expect(result.stdout).toContain('Closed undeliverable Staging OTA release PR #2992.');
+});
+
+it('leaves an OTA release PR it does not own open', () => {
+  const result = planFixture({ nativeChange: true, author: 'someone' });
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.prCommands).toEqual([]);
+  expect(result.stdout).toContain('Leaving OTA release PR #2992 open');
+});
+
+it('keeps the OTA release PR open while main stays OTA-compatible', () => {
+  const result = planFixture({ nativeChange: false });
+  // Planning passed the native gate and stopped at the OTA marker this fixture
+  // omits, so an earlier crash cannot pass for "nothing closed".
+  expect(result.stderr).toContain('apps/mobile/ota/version.txt');
+  expect(result.listings).toEqual([]);
+  expect(result.prCommands).toEqual([]);
+});
+
+it.each([false, true])(
+  'preserves publication labels if merge wins closure (merged=%s)',
+  (merged) => {
+    vi.stubEnv('GITHUB_REPOSITORY', 'example/verity');
+    const calls: string[][] = [];
+    try {
+      const result = closeUndeliverableOtaReleasePrs((_command, args) => {
+        calls.push(args);
+        if (args.includes('--paginate'))
+          return pullListing([
+            [
+              {
+                number: 2992,
+                state: 'open',
+                merged_at: null,
+                base: { ref: 'main' },
+                head: { ref: 'release-please--branches--main--components--mobile-ota' },
+                user: { login: 'github-actions[bot]' },
+              },
+            ],
+          ]);
+        if (args[0] === 'api')
+          return JSON.stringify({
+            state: 'closed',
+            merged_at: merged ? '2026-11-27T00:00:00Z' : null,
+          });
+        return '';
+      });
+      expect(calls.some((args) => args.includes('--remove-label'))).toBe(!merged);
+      expect(result).toEqual(merged ? [] : [2992]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);
+
+it('retries pending label cleanup on a closed unmerged OTA PR', () => {
+  vi.stubEnv('GITHUB_REPOSITORY', 'example/verity');
+  const calls: string[][] = [];
+  try {
+    closeUndeliverableOtaReleasePrs((_command, args) => {
+      calls.push(args);
+      if (args.includes('--paginate'))
+        return pullListing([
+          [
+            {
+              number: 2992,
+              state: 'closed',
+              merged_at: null,
+              base: { ref: 'main' },
+              head: { ref: 'release-please--branches--main--components--mobile-ota' },
+              user: { login: 'github-actions[bot]' },
+              labels: [{ name: 'autorelease: pending-mobile-ota' }],
+            },
+          ],
+        ]);
+      if (args[0] === 'api') return JSON.stringify({ state: 'closed', merged_at: null });
+      return '';
+    });
+    expect(calls.some((args) => args[1] === 'close')).toBe(false);
+    expect(calls.some((args) => args.includes('--remove-label'))).toBe(true);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Even after projection, the complete paginated output can exceed the
+// default 1 MiB buffer. Pad an empty listing with blank lines to isolate
+// the buffer limit from projection and PR matching.
+it('reads a pull request listing larger than the default output buffer', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'verity-ota-buffer-'));
+  try {
+    mkdirSync(join(cwd, 'bin'));
+    writeFileSync(
+      join(cwd, 'bin/gh'),
+      `#!${process.execPath}\nprocess.stdout.write('\\n'.repeat(2 * 1024 * 1024));\n`,
+    );
+    chmodSync(join(cwd, 'bin/gh'), 0o755);
+    vi.stubEnv('PATH', `${join(cwd, 'bin')}:${process.env.PATH ?? ''}`);
+    vi.stubEnv('GITHUB_REPOSITORY', 'acme/app');
+    expect(hasOtaProductionProposal('runtime', 'mobile-ota-v1.0.0', 'a'.repeat(40))).toBe(false);
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(cwd, { recursive: true, force: true });
+  }
 });

@@ -578,6 +578,23 @@ describe('proposed Wiki changes', () => {
     expect(decideWikiProposal).toHaveBeenCalledWith('p', 'a1', 'reject', ['faq.md', 'roles.md']);
   });
 
+  it('shows someone without manage what is proposed, with nothing to decide', async () => {
+    // Applying and rejecting need manage (ADR 0023 §1).
+    client(catalog, {
+      getWikiProposal: jest.fn().mockResolvedValue({
+        ...head,
+        changes: [{ ...pending, path: 'faq.md', summary: 'Add FAQ', current: null, content: 'x' }],
+      }),
+      decideWikiProposal: jest.fn(),
+    });
+    render(<KnowledgeScreen scope={{ ...PROJECT, readOnly: true }} proposal="a1" />);
+    expect(await screen.findByText('faq · Add FAQ')).toBeTruthy();
+    expect(screen.getByText('Changes · project managers decide')).toBeTruthy();
+    expect(screen.queryByText(/^Apply/)).toBeNull();
+    expect(screen.queryByText('Reject')).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
+  });
+
   it('keeps a failed decision on screen while the proposal is read again', async () => {
     client(catalog, {
       getWikiProposal: jest.fn().mockResolvedValue({
@@ -626,4 +643,22 @@ describe('proposed Wiki changes', () => {
     fireEvent.press(screen.getByText(/Show \d+ more/));
     expect(screen.getByText('New 5')).toBeTruthy();
   });
+});
+
+it('renames a topic page from its file name, not its title', async () => {
+  // Rename starts from what is typed over: a title there would save the page
+  // without its .md, and it would fall out of the Wiki.
+  const { AccessibilityInfo } = jest.requireActual<typeof import('react-native')>('react-native');
+  const reader = jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled').mockResolvedValue(true);
+  client();
+  render(<KnowledgeScreen scope={PROJECT} folder={topicFolder('Product concept')} />);
+  try {
+    fireEvent.press(await screen.findByLabelText('Actions for Assistant and roles'));
+    // A topic view lists no files to select among.
+    expect(screen.queryByRole('menuitem', { name: 'Select' })).toBeNull();
+    fireEvent.press(screen.getByRole('menuitem', { name: 'Rename…' }));
+    expect(screen.getByLabelText('File name').props.value).toBe('roles.md');
+  } finally {
+    reader.mockRestore();
+  }
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { VerityClient } from './api.js';
+import { teamSharingUnavailable } from './people-api.js';
 
 interface Call {
   url: string;
@@ -60,6 +61,37 @@ const login = {
   message: null,
 };
 
+describe('personal account calls', () => {
+  it('reads the signed-in profile and manages its GitHub connection', async () => {
+    const profile = { userId: 'lena', role: 'member', displayName: 'Lena' };
+    const github = { configured: true, connected: true, login: 'lena' };
+    const authorization = { authorizeUrl: 'https://github.com/login/oauth/authorize' };
+    const callback = { code: 'oauth-code', state: 'oauth-state' };
+    const { client, calls } = clientAnswering(
+      profile,
+      github,
+      authorization,
+      { login: 'lena' },
+      undefined,
+    );
+
+    await expect(client.people.myProfile()).resolves.toEqual(profile);
+    await expect(client.people.myGitHub()).resolves.toEqual(github);
+    await expect(client.people.authorizeMyGitHub()).resolves.toEqual(authorization);
+    await expect(client.people.completeMyGitHub(callback)).resolves.toEqual({ login: 'lena' });
+    await client.people.disconnectMyGitHub();
+
+    expect(calls.map((call) => `${call.init?.method} ${call.url}`)).toEqual([
+      'GET http://host/me/profile',
+      'GET http://host/me/github',
+      'POST http://host/me/github/authorize',
+      'POST http://host/me/github/authorize/complete',
+      'DELETE http://host/me/github',
+    ]);
+    expect(body(calls[3])).toEqual(callback);
+  });
+});
+
 describe('project team calls', () => {
   // The calls `VerityClient` carries from people-api.ts must keep reaching the
   // project's own team routes, escaping every id they put into the path.
@@ -99,8 +131,30 @@ describe('project team calls', () => {
     expect(body(calls[4])).toEqual({ canExecute: true, canManage: true });
   });
 
+  // Inviting is hidden on a definitive reason only. A newer server's unknown
+  // reason must not break the team page, and must hide nothing.
+  it('reads why team sharing is unavailable, and ignores a reason it does not know', async () => {
+    const { client } = clientAnswering(
+      { members: [member], invitations: [], teamSharing: 'not_entitled' },
+      { invitation, linkFields: null, teamSharing: 'teleported' },
+    );
+    const team = await client.getProjectTeam('p1');
+    expect(team.teamSharing).toBe('not_entitled');
+    expect(teamSharingUnavailable(team.teamSharing)).toBe(true);
+    const read = await client.getProjectInvitation('p1', 'inv-1');
+    expect(read.teamSharing).toBeUndefined();
+    for (const waits of [undefined, 'available', 'uplink_offline'] as const)
+      expect(teamSharingUnavailable(waits)).toBe(false);
+  });
+
   it('joins a team with the invitation it was handed', async () => {
-    const joined = { token: 't', tokenId: 'tid', userId: 'mia', projectId: 'p' };
+    const joined = {
+      completionExpiresAt: Date.now() + 600_000,
+      token: 't',
+      tokenId: 'tid',
+      userId: 'mia',
+      projectId: 'p',
+    };
     const { client, calls } = clientAnswering(joined);
     const request = {
       invitationId: 'inv',
@@ -110,7 +164,7 @@ describe('project team calls', () => {
     };
     await expect(client.joinTeam(request)).resolves.toEqual(joined);
     expect(calls[0]?.url).toBe('http://host/team/join');
-    expect(body(calls[0])).toEqual(request);
+    expect(body(calls[0])).toEqual({ ...request, completionProtocol: 1 });
   });
 });
 

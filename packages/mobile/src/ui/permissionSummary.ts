@@ -13,9 +13,20 @@ import {
   knowledgePublishSummary,
 } from './knowledgePublishSummary.js';
 import { matrixSendSummary } from './matrixSendSummary.js';
+import {
+  NETWORK_SHARE_DELETE_WARNING,
+  NETWORK_SHARE_FOLDER_DELETE_WARNING,
+  networkShareDeleteScope,
+  networkShareApprovalEffect,
+  networkShareApprovalSummary,
+  networkShareApprovalTitle,
+  networkShareItemName,
+  networkSharePlace,
+} from './networkShareApprovalSummary.js';
 import { packageInstallSummary } from './packageInstallSummary.js';
 import { schedulingApprovalSummary } from './schedulingSummary.js';
 import {
+  listSessionsSentence,
   listSessionsSummary,
   listSessionsTitle,
   recentSessionMessagesSummary,
@@ -184,7 +195,11 @@ function summarize(
       ),
     };
   const listing = tool === 'verity_list_sessions' ? listSessionsSummary(input) : null;
-  if (listing !== null) return { title: listSessionsTitle(listing), lines: [] };
+  if (listing !== null)
+    return {
+      title: listSessionsTitle(listing),
+      lines: [{ kind: 'text', text: listSessionsSentence(listing) }],
+    };
   const progress = tool === 'verity_session_progress' ? sessionProgressSummary(input) : null;
   if (progress !== null)
     return { title: `Read progress for session ${progress.sessionId}?`, lines: [] };
@@ -205,6 +220,41 @@ function summarize(
       title: `Send Matrix message to ${spellOutBidiControls(matrix.roomName)}?`,
       lines: [{ kind: 'text', text: spellOutBidiControls(matrix.body) }],
     };
+  const share = tool === 'verity_network_shares' ? networkShareApprovalSummary(input) : null;
+  if (share !== null) {
+    const scope = networkShareDeleteScope(share);
+    return {
+      title: spellOutBidiControls(networkShareApprovalTitle(share)),
+      lines: [
+        { kind: 'text', text: spellOutBidiControls(networkSharePlace(share.location)) },
+        ...(share.destination === null
+          ? []
+          : [
+              {
+                kind: 'text' as const,
+                text: spellOutBidiControls(
+                  share.action === 'rename'
+                    ? `New name: ${networkShareItemName(share.destination)}`
+                    : `To ${networkSharePlace(share.destination)}`,
+                ),
+              },
+            ]),
+        ...(scope === undefined ? [] : [{ kind: 'text' as const, text: scope }]),
+        { kind: 'text', text: networkShareApprovalEffect(share) },
+        ...(share.action === 'delete'
+          ? [
+              {
+                kind: 'text' as const,
+                text:
+                  share.kind === 'file'
+                    ? NETWORK_SHARE_DELETE_WARNING
+                    : NETWORK_SHARE_FOLDER_DELETE_WARNING,
+              },
+            ]
+          : []),
+      ],
+    };
+  }
   const gmail = tool === 'verity_gmail' ? gmailSendSummary(input) : null;
   if (gmail !== null)
     return {

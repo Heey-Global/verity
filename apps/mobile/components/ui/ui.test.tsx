@@ -9,6 +9,7 @@ import {
   IconButton,
   ConfirmSheet,
   Row,
+  SectionHeader,
   useConfirm,
   StatusDot,
   StatusTag,
@@ -18,6 +19,20 @@ import {
 } from './index';
 import { darkTheme, lightTheme, toneColor } from '../../theme/tokens';
 import { tint } from './tint';
+
+describe('SectionHeader', () => {
+  // Section headings are structure, not brand: a pink heading here would spend the
+  // signature color the design system reserves for brand moments (§ 3).
+  it('is a grey label heading, never the signature color', () => {
+    render(<SectionHeader title="Claude" />);
+    const heading = screen.getByRole('header', { name: 'Claude' });
+    expect(heading).toHaveStyle({
+      color: lightTheme.colors.textMuted,
+      fontFamily: lightTheme.typography.label.fontFamily,
+      letterSpacing: lightTheme.typography.label.letterSpacing,
+    });
+  });
+});
 
 describe('Button', () => {
   // A second tap on a loading button would run the action twice.
@@ -154,6 +169,71 @@ describe('Row', () => {
     expect(StyleSheet.flatten(container.props.style)).toBeUndefined();
   });
 
+  // The pressable stops short of the action and the answers; lighting only it
+  // splits the card into a lit and a dark part while the finger is down.
+  it.each([
+    ['answers', { answers: <Button label="Answer" onPress={jest.fn()} /> }],
+    [
+      'an action',
+      { action: <IconButton icon="x" accessibilityLabel="Answer" onPress={jest.fn()} /> },
+    ],
+    [
+      'an action and answers',
+      {
+        action: <IconButton icon="x" accessibilityLabel="Dismiss" onPress={jest.fn()} />,
+        answers: <Button label="Answer" onPress={jest.fn()} />,
+      },
+    ],
+  ])('lights the whole row while a row with %s is pressed', (_, extra) => {
+    render(<Row title="Question" onPress={jest.fn()} {...extra} />);
+    const row = screen.getByRole('button', { name: 'Question' });
+    let container = row.parent!;
+    while (container.findAllByProps({ accessibilityLabel: 'Answer' }).length === 0) {
+      container = container.parent!;
+    }
+    const pressedColor = tint(lightTheme.colors.text, 'neutral');
+    const background = (node: typeof row) =>
+      (StyleSheet.flatten(node.props.style) as { backgroundColor?: string } | undefined)
+        ?.backgroundColor;
+    expect(background(container)).toBeUndefined();
+    fireEvent(row, 'pressIn');
+    expect(background(container)).toBe(pressedColor);
+    // Lit once, on the outside: a second translucent layer would show as a step.
+    // Asked of the style function itself, since a fired event does not set the
+    // pressed state Pressable hands to it.
+    let pressable = row;
+    while (typeof pressable.props.style !== 'function') pressable = pressable.parent!;
+    const style = pressable.props.style as (state: { pressed: boolean }) => unknown;
+    expect(
+      (StyleSheet.flatten(style({ pressed: true }) as never) as { backgroundColor?: string })
+        .backgroundColor,
+    ).toBeUndefined();
+    fireEvent(row, 'pressOut');
+    expect(background(container)).toBeUndefined();
+  });
+
+  // A plain row keeps its active highlight while pressed; a wrapped one must
+  // not trade it for the pressed tint, or the selection flickers on every tap.
+  it('keeps the active highlight while an active row with answers is pressed', () => {
+    render(
+      <Row
+        title="Question"
+        active
+        onPress={jest.fn()}
+        answers={<Button label="Answer" onPress={jest.fn()} />}
+      />,
+    );
+    const row = screen.getByRole('button', { name: 'Question' });
+    let container = row.parent!;
+    while (container.findAllByProps({ accessibilityLabel: 'Answer' }).length === 0) {
+      container = container.parent!;
+    }
+    fireEvent(row, 'pressIn');
+    expect(StyleSheet.flatten(container.props.style)).toMatchObject({
+      backgroundColor: lightTheme.colors.surfaceAlt,
+    });
+  });
+
   // The chevron promises navigation; a row that only acts in place must not show it.
   it('shows the chevron only for rows that navigate', () => {
     // Count the drawn glyph (the mocked Feather host), not the wrappers around it.
@@ -247,6 +327,24 @@ describe('Row', () => {
         .filter((node) => (node.type as unknown) === 'Feather');
     expect(glyphs('check')).toHaveLength(1);
     expect(glyphs('chevron-right')).toHaveLength(0);
+  });
+
+  // Several rights can hold at once: announced as radios, a screen reader would
+  // promise that checking one clears the others.
+  it('announces an option of a multiple-choice list as a checkbox', () => {
+    render(
+      <>
+        <Row title="Can edit" selected multiple onPress={jest.fn()} />
+        <Row title="Can manage" selected={false} multiple onPress={jest.fn()} />
+      </>,
+    );
+    expect(screen.queryAllByRole('radio')).toHaveLength(0);
+    expect(
+      screen.getByRole('checkbox', { name: 'Can edit' }).props.accessibilityState,
+    ).toMatchObject({ checked: true });
+    expect(
+      screen.getByRole('checkbox', { name: 'Can manage' }).props.accessibilityState,
+    ).toMatchObject({ checked: false });
   });
 
   // Cyan marks what can be tapped (docs/design-system.md § 2): a row icon in
@@ -697,6 +795,14 @@ describe('toneColor', () => {
 });
 
 describe('CardHead', () => {
+  it('shows an approval subject in full when requested', () => {
+    const title = `Send to session ${'destination'.repeat(8)}?`;
+    const view = render(<CardHead title={title} wrapTitle />);
+    expect(screen.getByText(title).props.numberOfLines).toBeUndefined();
+    view.rerender(<CardHead title={title} />);
+    expect(screen.getByText(title).props.numberOfLines).toBe(2);
+  });
+
   it('draws a leading mark in the same tile a row uses', () => {
     render(<CardHead title="acme/api" leading={{ element: <View testID="host-mark" /> }} />);
     let tile = screen.getByTestId('host-mark').parent;

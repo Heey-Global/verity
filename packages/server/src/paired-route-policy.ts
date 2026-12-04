@@ -1,6 +1,7 @@
+import type { ProjectPermission } from '@verity/store';
+
 import { routeScopeKey } from './route-scopes.js';
 
-type ProjectPermission = 'read' | 'execute' | 'manage';
 type ResourceRule =
   | {
       readonly kind: 'project' | 'session';
@@ -14,7 +15,10 @@ type PairedRoutePolicy =
 
 /** Routes become available to members only after their resource and required
  * permission are declared here. Everything else remains administrator-only,
- * including collections and cross-project actions. */
+ * including collections and cross-project actions. Adding a session's changes
+ * to the project's code (merging, saving, switching or opening repositories,
+ * scanning for and acting on QA and vulnerability findings) needs the Code
+ * permission, not only execute (ADR 0023 §1). */
 const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, ResourceRule>([
   // Deleting a project, or tearing down its sandboxes, ends everyone's work in it:
   // only the person who created it or an administrator may (members with manage
@@ -23,6 +27,25 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
   [
     routeScopeKey('POST', '/projects/:id/deprovision'),
     { kind: 'project_creator', parameter: 'id' },
+  ],
+  // Every session shows the QA approval card, so anyone who can read the session
+  // may ask; the handler lists proposals only to people with Code, the right that
+  // decides them (ADR 0023 §1), and an empty list to everyone else.
+  [
+    routeScopeKey('GET', '/sessions/:id/qa-approvals'),
+    { kind: 'session', parameter: 'id', permission: 'read' },
+  ],
+  [
+    routeScopeKey('GET', '/sessions/:id/secret-approvals'),
+    { kind: 'session', parameter: 'id', permission: 'read' },
+  ],
+  [
+    routeScopeKey('POST', '/sessions/:id/secret-approvals/:approvalId/reopen'),
+    { kind: 'session', parameter: 'id', permission: 'execute' },
+  ],
+  [
+    routeScopeKey('GET', '/sessions/:id/mockup-attachments/:hash'),
+    { kind: 'session', parameter: 'id', permission: 'read' },
   ],
   [
     routeScopeKey('POST', '/sessions/:id/mockups'),
@@ -44,13 +67,19 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
     routeScopeKey('GET', '/sessions/:id/project-inquiries'),
     { kind: 'session', parameter: 'id', permission: 'read' },
   ],
+  // Peers are filtered per project inside the handler, so a member sees only
+  // collaborators in projects they may work in.
+  [
+    routeScopeKey('GET', '/sessions/:id/collaboration'),
+    { kind: 'session', parameter: 'id', permission: 'read' },
+  ],
   [
     routeScopeKey('POST', '/sessions/:id/project-inquiries'),
     { kind: 'session', parameter: 'id', permission: 'execute' },
   ],
   [
-    routeScopeKey('POST', '/sessions/:id/project-inquiries/:inquiryId/decision'),
-    { kind: 'session', parameter: 'id', permission: 'execute' },
+    routeScopeKey('POST', '/projects/:id/project-inquiries/:inquiryId/decision'),
+    { kind: 'project', parameter: 'id', permission: 'execute' },
   ],
   // Working in a shared project (ADR 0023 §1): reading a session, sending its
   // turns and handling its files and servers follow the project permission.
@@ -151,16 +180,20 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
     { kind: 'session', parameter: 'id', permission: 'execute' },
   ],
   [
-    routeScopeKey('POST', '/sessions/:id/branch'),
+    routeScopeKey('POST', '/sessions/:id/files/folders'),
     { kind: 'session', parameter: 'id', permission: 'execute' },
+  ],
+  [
+    routeScopeKey('POST', '/sessions/:id/branch'),
+    { kind: 'session', parameter: 'id', permission: 'code' },
   ],
   [
     routeScopeKey('POST', '/sessions/:id/merge'),
-    { kind: 'session', parameter: 'id', permission: 'execute' },
+    { kind: 'session', parameter: 'id', permission: 'code' },
   ],
   [
     routeScopeKey('POST', '/sessions/:id/pull-request/merge'),
-    { kind: 'session', parameter: 'id', permission: 'execute' },
+    { kind: 'session', parameter: 'id', permission: 'code' },
   ],
   [
     routeScopeKey('POST', '/sessions/:id/recover-worktree'),
@@ -168,10 +201,23 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
   ],
   [
     routeScopeKey('POST', '/sessions/:id/code-workspace/restore'),
-    { kind: 'session', parameter: 'id', permission: 'execute' },
+    { kind: 'session', parameter: 'id', permission: 'code' },
   ],
   [
     routeScopeKey('POST', '/sessions/:id/save-to-project'),
+    { kind: 'session', parameter: 'id', permission: 'code' },
+  ],
+  // Submitting is how a member without Code hands changes to those with it.
+  [
+    routeScopeKey('GET', '/sessions/:id/change-submission'),
+    { kind: 'session', parameter: 'id', permission: 'read' },
+  ],
+  [
+    routeScopeKey('POST', '/sessions/:id/change-submission'),
+    { kind: 'session', parameter: 'id', permission: 'execute' },
+  ],
+  [
+    routeScopeKey('DELETE', '/sessions/:id/change-submission'),
     { kind: 'session', parameter: 'id', permission: 'execute' },
   ],
   [
@@ -200,6 +246,10 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
   ],
   [
     routeScopeKey('PATCH', '/sessions/:id'),
+    { kind: 'session', parameter: 'id', permission: 'execute' },
+  ],
+  [
+    routeScopeKey('PUT', '/sessions/:id/issue-link'),
     { kind: 'session', parameter: 'id', permission: 'execute' },
   ],
   [
@@ -312,6 +362,11 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
     routeScopeKey('PUT', '/projects/:id/knowledge-grants'),
     { kind: 'project', parameter: 'id', permission: 'manage' },
   ],
+  // The MCP servers the reader's own turns may call there, by name only.
+  [
+    routeScopeKey('GET', '/projects/:id/mcp-servers'),
+    { kind: 'project', parameter: 'id', permission: 'execute' },
+  ],
   [
     routeScopeKey('GET', '/projects/:id/mcp-bindings'),
     { kind: 'project', parameter: 'id', permission: 'manage' },
@@ -392,9 +447,61 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
     routeScopeKey('DELETE', '/projects/:id/doppler/connection'),
     { kind: 'project', parameter: 'id', permission: 'execute' },
   ],
+  // Which network share folders a project's agents may use, and how.
+  [
+    routeScopeKey('GET', '/projects/:id/network-shares/folders'),
+    { kind: 'project', parameter: 'id', permission: 'read' },
+  ],
+  // The files in those folders, for the people working with agents there; the
+  // handlers apply each person's own level in the folder (none, read, write).
+  [
+    routeScopeKey('GET', '/projects/:id/network-shares/folders/:folderId/entries'),
+    { kind: 'project', parameter: 'id', permission: 'execute' },
+  ],
+  [
+    routeScopeKey('GET', '/projects/:id/network-shares/folders/:folderId/content'),
+    { kind: 'project', parameter: 'id', permission: 'execute' },
+  ],
+  [
+    routeScopeKey('GET', '/projects/:id/network-shares/folders/:folderId/download'),
+    { kind: 'project', parameter: 'id', permission: 'execute' },
+  ],
+  [
+    routeScopeKey('PUT', '/projects/:id/network-shares/folders/:folderId/content'),
+    { kind: 'project', parameter: 'id', permission: 'execute' },
+  ],
+  [
+    routeScopeKey('POST', '/projects/:id/network-shares/folders/:folderId/files'),
+    { kind: 'project', parameter: 'id', permission: 'execute' },
+  ],
+  [
+    routeScopeKey('POST', '/projects/:id/network-shares/folders/:folderId/directories'),
+    { kind: 'project', parameter: 'id', permission: 'execute' },
+  ],
+  [
+    routeScopeKey('POST', '/projects/:id/network-shares/folders/:folderId/rename'),
+    { kind: 'project', parameter: 'id', permission: 'execute' },
+  ],
+  [
+    routeScopeKey('POST', '/projects/:id/network-shares/folders/:folderId/move'),
+    { kind: 'project', parameter: 'id', permission: 'execute' },
+  ],
+  [
+    routeScopeKey('POST', '/projects/:id/network-shares/folders/:folderId/delete'),
+    { kind: 'project', parameter: 'id', permission: 'execute' },
+  ],
+  // Which Doppler configs a project reads from (ADR 0031); members with Code see
+  // them next to their own tokens, without the administrator's connection
+  // label. Changing them stays with administrators, see below.
+  [
+    routeScopeKey('GET', '/projects/:id/doppler/bindings'),
+    { kind: 'project', parameter: 'id', permission: 'code' },
+  ],
+  // Managing the project's repositories; sessions pick theirs through
+  // `/sessions/:id/repositories`.
   [
     routeScopeKey('GET', '/projects/:id/repositories'),
-    { kind: 'project', parameter: 'id', permission: 'read' },
+    { kind: 'project', parameter: 'id', permission: 'manage' },
   ],
   [
     routeScopeKey('GET', '/projects/:id/repository-instructions'),
@@ -406,14 +513,19 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
   ],
   [
     routeScopeKey('POST', '/projects/:id/pull-requests/:repositoryId/:number/merge'),
-    { kind: 'project', parameter: 'id', permission: 'execute' },
+    { kind: 'project', parameter: 'id', permission: 'code' },
   ],
   [
     routeScopeKey('POST', '/projects/:id/pull-requests/:repositoryId/:number/fix'),
-    { kind: 'project', parameter: 'id', permission: 'execute' },
+    { kind: 'project', parameter: 'id', permission: 'code' },
   ],
   [
     routeScopeKey('POST', '/projects/:id/repositories'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  // What the add sheet offers; the instance-wide lists stay administrators'.
+  [
+    routeScopeKey('GET', '/projects/:id/available-repositories'),
     { kind: 'project', parameter: 'id', permission: 'manage' },
   ],
   [
@@ -426,7 +538,7 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
   ],
   [
     routeScopeKey('POST', '/sessions/:id/repositories/:repositoryId/open'),
-    { kind: 'session', parameter: 'id', permission: 'execute' },
+    { kind: 'session', parameter: 'id', permission: 'code' },
   ],
   // The person's own view of a project or session (fold, read mark, dismissed
   // Home items) is stored per user and changes nothing anyone else sees, so
@@ -446,6 +558,10 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
   ],
   [
     routeScopeKey('PATCH', '/sessions/:id/inbox-dismissed'),
+    { kind: 'session', parameter: 'id', permission: 'read' },
+  ],
+  [
+    routeScopeKey('PATCH', '/sessions/:id/favorite'),
     { kind: 'session', parameter: 'id', permission: 'read' },
   ],
   [
@@ -473,7 +589,23 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
     { kind: 'project', parameter: 'id', permission: 'manage' },
   ],
   [
+    routeScopeKey('GET', '/projects/:id/knowledge/files/backlinks'),
+    { kind: 'project', parameter: 'id', permission: 'read' },
+  ],
+  [
     routeScopeKey('POST', '/projects/:id/knowledge/files/rename'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  [
+    routeScopeKey('POST', '/projects/:id/knowledge/files/move'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  [
+    routeScopeKey('POST', '/projects/:id/knowledge/files'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  [
+    routeScopeKey('POST', '/projects/:id/knowledge/folders'),
     { kind: 'project', parameter: 'id', permission: 'manage' },
   ],
   // Proposed Wiki changes are read like the Wiki and decided like an edit of it.
@@ -514,6 +646,10 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
     { kind: 'project', parameter: 'id', permission: 'manage' },
   ],
   [
+    routeScopeKey('POST', '/sessions/:id/mcp-apps/:appId/document'),
+    { kind: 'session', parameter: 'id', permission: 'read' },
+  ],
+  [
     routeScopeKey('GET', '/sessions/:id/mcp-apps/:appId'),
     { kind: 'session', parameter: 'id', permission: 'read' },
   ],
@@ -527,11 +663,11 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
   ],
   [
     routeScopeKey('PUT', '/projects/:id/assistant'),
-    { kind: 'project', parameter: 'id', permission: 'execute' },
+    { kind: 'project', parameter: 'id', permission: 'manage' },
   ],
   [
     routeScopeKey('POST', '/projects/:id/repairs/approval'),
-    { kind: 'project', parameter: 'id', permission: 'execute' },
+    { kind: 'project', parameter: 'id', permission: 'code' },
   ],
   [
     routeScopeKey('GET', '/projects/:id/repairs'),
@@ -539,11 +675,31 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
   ],
   [
     routeScopeKey('PUT', '/projects/:id/repairs'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  [
+    routeScopeKey('GET', '/projects/:id/qa'),
+    { kind: 'project', parameter: 'id', permission: 'read' },
+  ],
+  [
+    routeScopeKey('GET', '/projects/:id/qa/metrics'),
+    { kind: 'project', parameter: 'id', permission: 'read' },
+  ],
+  [
+    routeScopeKey('POST', '/projects/:id/qa/chat'),
     { kind: 'project', parameter: 'id', permission: 'execute' },
   ],
   [
+    routeScopeKey('POST', '/projects/:id/qa/issues/:issueId/decision'),
+    { kind: 'project', parameter: 'id', permission: 'code' },
+  ],
+  [
+    routeScopeKey('POST', '/projects/:id/qa/issues/:issueId/repair-now'),
+    { kind: 'project', parameter: 'id', permission: 'code' },
+  ],
+  [
     routeScopeKey('POST', '/projects/:id/repairs/retry'),
-    { kind: 'project', parameter: 'id', permission: 'execute' },
+    { kind: 'project', parameter: 'id', permission: 'code' },
   ],
   [
     routeScopeKey('POST', '/projects/:id/egress/remove-request'),
@@ -575,7 +731,7 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
   ],
   [
     routeScopeKey('GET', '/projects/:id/vulnerability-scan/ignores'),
-    { kind: 'project', parameter: 'id', permission: 'read' },
+    { kind: 'project', parameter: 'id', permission: 'code' },
   ],
   [
     routeScopeKey('POST', '/projects/:id/vulnerability-scan/ignores'),
@@ -587,15 +743,15 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
   ],
   [
     routeScopeKey('GET', '/projects/:id/vulnerability-scan'),
-    { kind: 'project', parameter: 'id', permission: 'read' },
+    { kind: 'project', parameter: 'id', permission: 'code' },
   ],
   [
     routeScopeKey('POST', '/projects/:id/vulnerability-fix'),
-    { kind: 'project', parameter: 'id', permission: 'execute' },
+    { kind: 'project', parameter: 'id', permission: 'code' },
   ],
   [
     routeScopeKey('POST', '/projects/:id/vulnerability-scan'),
-    { kind: 'project', parameter: 'id', permission: 'execute' },
+    { kind: 'project', parameter: 'id', permission: 'code' },
   ],
   [
     routeScopeKey('POST', '/sessions/:id/live-meetings/online'),
@@ -624,7 +780,7 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
   ],
   [
     routeScopeKey('GET', '/sessions/:id/vulnerability-scan'),
-    { kind: 'session', parameter: 'id', permission: 'read' },
+    { kind: 'session', parameter: 'id', permission: 'code' },
   ],
   [routeScopeKey('GET', '/sessions/:id'), { kind: 'session', parameter: 'id', permission: 'read' }],
   [
@@ -679,6 +835,17 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
 ]);
 
 const activeUserRoutes = new Set([
+  // A device registers only its own push token: the handler refuses any id but
+  // the authenticated device's. What it is then sent is targeted per user.
+  routeScopeKey('POST', '/devices/:id/push-token'),
+  // Whether public sharing is available on this server; nothing per project.
+  routeScopeKey('GET', '/preview-capabilities'),
+  // A share is named by its own id; the handler resolves its project and needs
+  // execute there, the right that started it.
+  routeScopeKey('DELETE', '/local-shares/:shareId'),
+  routeScopeKey('DELETE', '/public-shares/:shareId'),
+  // Results are limited to the projects the person may read inside the handler.
+  routeScopeKey('GET', '/search/messages'),
   routeScopeKey('GET', '/project-inquiries/pending'),
   // Personal context is bound to the authenticated identity inside the handlers.
   routeScopeKey('GET', '/me/context'),
@@ -706,11 +873,19 @@ const activeUserRoutes = new Set([
   // to is authorized individually, like `GET /sessions/:id`. The WebSocket
   // handshake consumes the ticket, not a paired-device bearer.
   routeScopeKey('POST', '/live/ticket'),
+  // Control is filtered out for everyone but administrators inside the handler.
   routeScopeKey('GET', '/projects'),
+  // Models are narrowed to the person's own accounts inside the handler; with a
+  // `projectId` the handler also checks execute permission in that project.
+  routeScopeKey('GET', '/models'),
   // Sessions are filtered to readable projects inside the handler, and creating
   // one is checked against the target project there.
   routeScopeKey('GET', '/sessions'),
   routeScopeKey('POST', '/sessions'),
+  // An administrator orders the overview for everyone; a member keeps an order of
+  // their own, for projects they may read, decided inside the handlers.
+  routeScopeKey('PATCH', '/projects/order'),
+  routeScopeKey('PATCH', '/sessions/order'),
   routeScopeKey('GET', '/auth/session'),
   routeScopeKey('POST', '/auth/logout'),
   // Tasks are owner-scoped inside the handler (docs/TASKS_AND_QUICK_CAPTURE_CONCEPT.md §7.2).
@@ -737,17 +912,21 @@ export const ADMINISTRATOR_ONLY_RESOURCE_ROUTES: ReadonlySet<string> = new Set([
   // A project's settings include instance-wide choices; managers rename projects
   // and set their own default model through their own routes.
   routeScopeKey('PATCH', '/projects/:id/settings'),
+  // Adding a Doppler binding reads Doppler with a connection's instance token.
+  routeScopeKey('POST', '/projects/:id/doppler/bindings'),
+  routeScopeKey('PATCH', '/projects/:id/doppler/bindings/:bindingId'),
+  routeScopeKey('DELETE', '/projects/:id/doppler/bindings/:bindingId'),
+  // Granting a network share folder browses the share with its stored account;
+  // the access level decides what every agent of the project may write there.
+  routeScopeKey('POST', '/projects/:id/network-shares/folders'),
+  routeScopeKey('PATCH', '/projects/:id/network-shares/folders/:folderId'),
+  routeScopeKey('DELETE', '/projects/:id/network-shares/folders/:folderId'),
   routeScopeKey('POST', '/projects'),
   routeScopeKey('POST', '/projects/:id/link'),
   routeScopeKey('POST', '/projects/:id/link-github'),
-  routeScopeKey('PATCH', '/projects/order'),
-  routeScopeKey('PATCH', '/sessions/order'),
   routeScopeKey('POST', '/sessions/:id/project'),
-  routeScopeKey('POST', '/sessions/:id/links'),
-  routeScopeKey('DELETE', '/sessions/:id/links/:targetId'),
   routeScopeKey('GET', '/sessions/:id/links'),
   routeScopeKey('GET', '/sessions/:id/linked-message-approvals'),
-  routeScopeKey('GET', '/sessions/:id/qa-approvals'),
   routeScopeKey('GET', '/sessions/:id/diagnostics'),
   routeScopeKey('POST', '/sessions/:id/debug/scroll'),
   routeScopeKey('POST', '/sessions/:id/google-drive/import'),

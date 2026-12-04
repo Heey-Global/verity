@@ -1,9 +1,10 @@
 import { sql } from 'kysely';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { createSecretCipher } from './crypto.js';
+import { createSecretCipher, createSealableSecretCipher, SealedError } from './crypto.js';
 import { migrateToLatest } from './db.js';
 import { EventStore } from './store.js';
+import { LEGACY_DOPPLER_CONNECTION_ID } from './doppler-connections-migration.js';
 import { createRawDb, truncateAll, type RawTestDb } from './testing.js';
 
 // Test-only 32-byte key, built at runtime so no secret-shaped literal lands in
@@ -190,6 +191,23 @@ describe('EventStore — secret encryption at rest (ADR 0002 D3)', () => {
     const rawRead = await store.getVeritySettingsRaw();
     expect(rawRead?.dopplerServiceToken?.startsWith('enc:v1:')).toBe(true);
     expect(rawRead?.dopplerServiceToken).not.toBe(dopplerSecret);
+  });
+
+  it('keeps legacy settings and the runtime token in sync on conflicting writes', async () => {
+    await store.updateVeritySettings({ dopplerServiceToken: 'original-token-fixture' });
+    await store.dopplerConnections.add({
+      label: 'Other account',
+      token: 'other-token-fixture',
+      workplace: { slug: null, name: null },
+    });
+
+    await expect(
+      store.updateVeritySettings({ dopplerServiceToken: 'replacement-token-fixture' }),
+    ).rejects.toThrow('Doppler connection picker');
+    expect((await store.getVeritySettings())?.dopplerServiceToken).toBe('original-token-fixture');
+    expect(
+      (await store.dopplerConnections.tokenBytes(LEGACY_DOPPLER_CONNECTION_ID))?.toString(),
+    ).toBe('original-token-fixture');
   });
 
   it('encrypts the transcription API key while keeping URL and model plaintext', async () => {
@@ -439,4 +457,30 @@ it('removes Attendee configuration and recovery credentials during a test reset'
   await truncateAll(raw.db);
   expect(await store.getAttendeeState('config')).toBeUndefined();
   expect(await store.listAttendeeState()).toEqual([]);
+});
+
+it('keeps inherited raw settings readable while the shared cipher is sealed', async () => {
+  const cipher = createSealableSecretCipher();
+  cipher.unlock(KEY);
+  const encryptedStore = new EventStore(raw.db, cipher);
+  const projectId = randomUUID();
+  await encryptedStore.upsertProject({
+    id: projectId,
+    owner: 'fixture',
+    repo: 'settings',
+    containerName: 'settings',
+    state: 'active',
+  });
+  await encryptedStore.updateVeritySettings({ githubAppPrivateKey: 'global-fixture' });
+  await encryptedStore.updateProjectSettings(projectId, { dopplerToken: 'project-fixture' });
+  cipher.seal();
+  expect((await encryptedStore.getVeritySettingsRaw())?.githubAppPrivateKey).toMatch(/^enc:v1:/);
+  expect((await encryptedStore.getProjectSettingsRaw(projectId))?.dopplerToken).toMatch(/^enc:v1:/);
+  await expect(encryptedStore.getVeritySettings()).rejects.toBeInstanceOf(SealedError);
+  await expect(encryptedStore.getProjectSettings(projectId)).rejects.toBeInstanceOf(SealedError);
+  cipher.unlock(KEY);
+  expect((await encryptedStore.getVeritySettings())?.githubAppPrivateKey).toBe('global-fixture');
+  expect((await encryptedStore.getProjectSettings(projectId))?.dopplerToken).toBe(
+    'project-fixture',
+  );
 });

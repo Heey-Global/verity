@@ -1,4 +1,15 @@
+import {
+  workspaceDependencyLinks,
+  type WorkspaceDependencyLinks,
+} from './dependency-workspace-links.js';
 import { dependencyInputIdentity } from './dependency-inputs.js';
+import {
+  recordRecoveryHolds,
+  readDependencyCopyObservation,
+  type RecoveryHolds,
+  type DependencyCopyObservation,
+} from './dependency-recovery.js';
+import { digest, shareDependencyFiles } from './dependency-sharing.js';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   lstat,
@@ -20,10 +31,11 @@ import { linkWorkspacePackages, WORKTREE_SIDECAR } from './worktree.js';
 
 const WEEK = 7 * 24 * 60 * 60_000;
 /** A session without a turn for this long gives up its private dependency
- *  installation and preserved copies of earlier ones. Both are regenerated from
- *  the session's own lockfile by `verity-dependencies install`; edits made
- *  directly inside them are not kept. */
+ *  installation only after its contents have been verified against a known
+ *  installation. Age never proves that local edits can be regenerated. */
 const IDLE_DEPENDENCIES = 3 * 24 * 60 * 60_000;
+/** Spacing of the follow-up passes after one stopped at its 60-second budget. */
+const CONTINUE_AFTER = 15 * 60_000;
 const inputs =
   /(^|\/)(package.json|package-lock.json|npm-shrinkwrap.json|yarn.lock|pnpm-lock.yaml|pnpm-workspace.yaml|\.npmrc)$/;
 export interface SessionStoragePassSummary {
@@ -33,6 +45,7 @@ export interface SessionStoragePassSummary {
   dependenciesRemoved: number;
   worktreesRetired: number;
   blockers: number;
+  sessions: SessionCoverage;
   /** The most frequent blocker reasons, most frequent first. */
   topBlockers: Array<{ reason: string; count: number }>;
 }
@@ -49,6 +62,7 @@ function summarizePass(
     dependenciesRemoved: report.dependenciesRemoved.length,
     worktreesRetired: report.worktreesRetired.length,
     blockers: report.blockers.length,
+    sessions: { ...report.sessions },
     topBlockers: [...counts]
       .sort((a, b) => b[1] - a[1])
       .slice(0, 5)
@@ -56,14 +70,75 @@ function summarizePass(
   };
 }
 
+/** The bounded projection of a pass that runtime diagnostics expose. */
+export function sessionStorageDiagnostics(report: SessionStorageReport) {
+  return {
+    observedAt: report.observedAt,
+    completed: report.completed === true,
+    sessions: { ...report.sessions },
+    ...(report.cycle ? { cycle: { ...report.cycle } } : {}),
+    dependenciesRemoved: report.dependenciesRemoved.length,
+    worktreesRetired: report.worktreesRetired.length,
+    comparedDependencyBytes: report.comparedDependencyBytes,
+    sharedDependencyBytes: report.sharedDependencyBytes,
+    recoveryHolds: report.recoveryHolds,
+    dependencyCopies: report.dependencyCopies,
+    worktreeSampledBytes: report.worktreeSampledBytes,
+    dependencySampledBytes: report.dependencySampledBytes,
+    usageComplete: report.usageComplete,
+    dryRun: report.dryRun,
+    blockers: report.blockers
+      .slice(0, 100)
+      .map((b) => ({ path: b.path, reason: b.reason.slice(0, 500) })),
+  };
+}
+
+interface SessionCoverage {
+  /** Sessions of collectable projects when the pass started. */
+  total: number;
+  /** Sessions the pass reached before it finished or stopped at its budget. */
+  visited: number;
+  /** Held by a dev server, preview, spawn or project teardown. */
+  held: number;
+  /** No recorded activity, so no idle age can be established. */
+  noActivity: number;
+  /** Running a turn, moving or in a meeting job: the claim was refused. */
+  busy: number;
+  /** Worktrees outside the project's `.verity-sessions` (Documents sessions and
+   *  other layouts this collector never manages). Skipped, not blocked. */
+  unmanaged?: number;
+}
+
+/** Totals since the pass that last reached every project. One pass stops at
+ *  its budget and the next continues where it stopped, so a single pass shows
+ *  only a share of the work; these show whether the cycle makes progress. */
+export interface SessionStorageCycle {
+  startedAt: string;
+  passes: number;
+  sessionsVisited: number;
+  dependenciesRemoved: number;
+  worktreesRetired: number;
+  /** Allocation of the dependency trees removed: verified before removal. */
+  dependencyBytesRemoved: number;
+}
+
 export interface SessionStorageReport {
+  cycle?: SessionStorageCycle;
+  recoveryHolds?: RecoveryHolds;
+  dependencyCopies?: DependencyCopyObservation[];
   observedAt: string;
   /** Set once a pass has visited every project; absent while running or after a cut-short pass. */
   completed?: boolean;
   dependenciesRemoved: string[];
   worktreesRetired: string[];
   blockers: Array<{ path: string; reason: string }>;
+  /** Sessions this pass reached and how many of them it could not work on.
+   *  A skipped session is not a blocker on a path, but a pass that skips the
+   *  same sessions every time reclaims nothing from them. */
+  sessions: SessionCoverage;
   comparedDependencyBytes: number;
+  /** Private copies of central dependency files replaced by links to them. */
+  sharedDependencyBytes: number;
   worktreeSampledBytes: number | null;
   dependencySampledBytes: number | null;
   usageComplete: boolean;
@@ -122,28 +197,17 @@ async function exists(path: string): Promise<boolean> {
     throw error;
   }
 }
-async function digest(path: string, signal: AbortSignal): Promise<string> {
-  const file = await open(path, 'r');
-  try {
-    const hash = createHash('sha256');
-    const buffer = Buffer.alloc(128 * 1024);
-    for (;;) {
-      signal.throwIfAborted();
-      const { bytesRead } = await file.read(buffer);
-      if (!bytesRead) return hash.digest('hex');
-      hash.update(buffer.subarray(0, bytesRead));
-    }
-  } finally {
-    await file.close();
-  }
-}
 /** A file is disposable only if another compatible installation still holds the same bytes. */
 /**
  * What keeps storage collection away from a worktree. A session's pass is held
- * only by what serves from that session, plus any project-level public share,
- * whose path belongs to no session. Holding the whole project kept every idle
- * worktree of a project in place while any one session ran a dev server. The
- * orphan pass (`sessionId` undefined) keeps the project-wide check.
+ * only by what serves from that session's worktree. Holding the whole project
+ * kept every idle worktree of a project in place while any one session ran a dev
+ * server or shared a preview. A public share serves a session when it names it,
+ * or when its dev server previews that session; one that names neither serves
+ * the main checkout. A share whose dev server is unknown holds every session.
+ * The orphan pass (`sessionId` undefined) keeps the project-wide dev server and
+ * local preview checks; its public shares are decided by the storage fence,
+ * which counts only links that serve content now.
  */
 export function storageHold(input: {
   projectId: string;
@@ -151,6 +215,7 @@ export function storageHold(input: {
   devServers:
     | {
         hasRunningServers(projectId: string): boolean;
+        hasUnverifiedServers(projectId: string): boolean;
         hasRunningSessionServers(sessionId: string): boolean;
       }
     | undefined;
@@ -160,23 +225,34 @@ export function storageHold(input: {
         listProject(projectId: string): readonly unknown[];
       }
     | undefined;
-  publicShares: readonly { state: string; sessionId?: string | null }[];
+  publicShares: readonly {
+    state: string;
+    sessionId?: string | null;
+    devServerId?: string | null;
+  }[];
+  /** `previewSessionId` of the project's dev servers, keyed by id. */
+  devServerSessions?: ReadonlyMap<string, string | null>;
 }): string | undefined {
   const { projectId, sessionId } = input;
   if (
     sessionId
       ? input.devServers?.hasRunningSessionServers(sessionId)
-      : input.devServers?.hasRunningServers(projectId)
+      : input.devServers?.hasRunningServers(projectId) ||
+        input.devServers?.hasUnverifiedServers(projectId)
   )
     return 'Managed dev server is active';
   const local = sessionId
     ? (input.localPreviews?.list(sessionId).length ?? 0)
     : (input.localPreviews?.listProject(projectId).length ?? 0);
-  const publicShare = input.publicShares.some(
-    (share) =>
-      ['creating', 'active', 'revoking'].includes(share.state) &&
-      (!sessionId || !share.sessionId || share.sessionId === sessionId),
-  );
+  const publicShare =
+    sessionId !== undefined &&
+    input.publicShares.some((share) => {
+      if (!['creating', 'active', 'revoking'].includes(share.state)) return false;
+      if (share.sessionId) return share.sessionId === sessionId;
+      if (!share.devServerId) return false;
+      const served = input.devServerSessions?.get(share.devServerId);
+      return served === undefined || served === sessionId;
+    });
   return local > 0 || publicShare ? 'Public preview is active' : undefined;
 }
 
@@ -185,6 +261,28 @@ function rotateAfter<T>(items: readonly T[], key: (item: T) => string, cursor?: 
   const ordered = [...items].sort((a, b) => key(a).localeCompare(key(b)));
   const at = cursor === undefined ? -1 : ordered.findIndex((item) => key(item) === cursor);
   return at < 0 ? ordered : [...ordered.slice(at + 1), ...ordered.slice(0, at + 1)];
+}
+
+/** Ignored paths a build or install recreates from tracked sources. Anything
+ *  else ignored (an `.env`, local notes, data) still keeps a worktree. */
+const REGENERABLE_DIRECTORIES = new Set([
+  'node_modules',
+  'dist',
+  'build',
+  'coverage',
+  '.turbo',
+  '.next',
+  '.nuxt',
+  '.vite',
+  '.cache',
+  '.expo',
+]);
+export function regenerableOutput(path: string): boolean {
+  if (path.endsWith('.tsbuildinfo')) return true;
+  return path
+    .split('/')
+    .slice(0, -1)
+    .some((part) => REGENERABLE_DIRECTORIES.has(part));
 }
 
 /** Whether a `node_modules` holds nothing but package links, as
@@ -199,13 +297,39 @@ async function linksOnly(modules: string): Promise<boolean> {
   return true;
 }
 
+/** Beside `verity-dependencies-preserved` in a worktree's Git directory, so it
+ *  goes with the worktree: when this collector first saw each preserved copy. */
+const PRESERVED_JOURNAL = 'verity-dependencies-preserved.observed.json';
+async function readObservations(path: string): Promise<Record<string, number>> {
+  try {
+    const stat = await lstat(path);
+    // A journal that is not a regular file is replaced, never read through.
+    if (!stat.isFile()) return {};
+    const value = JSON.parse(await readFile(path, 'utf8')) as unknown;
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return {};
+    return Object.fromEntries(
+      Object.entries(value).filter(
+        ([name, at]) =>
+          PRESERVED_COPY.test(name) && typeof at === 'number' && Number.isFinite(at) && at > 0,
+      ),
+    );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    // A corrupt journal restarts the window; it never shortens it.
+    if (error instanceof SyntaxError) return {};
+    throw error;
+  }
+}
 const PRESERVED_COPY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
 export async function compareDependencyTrees(
   privatePath: string,
   sharedPath: string,
   signal: AbortSignal,
-  roots = { local: privatePath, shared: sharedPath },
+  roots: { local: string; shared: string; workspaceLinks?: WorkspaceDependencyLinks } = {
+    local: privatePath,
+    shared: sharedPath,
+  },
   links: 'exact' | 'content-free' = 'exact',
 ): Promise<number> {
   signal.throwIfAborted();
@@ -218,6 +342,16 @@ export async function compareDependencyTrees(
     return 0;
   }
   if (local.isSymbolicLink()) {
+    const workspace = roots.workspaceLinks?.get(relative(roots.local, privatePath));
+    if (workspace) {
+      if (
+        !shared.isSymbolicLink() ||
+        (await realpath(privatePath)) !== workspace.local ||
+        (await realpath(sharedPath)) !== workspace.shared
+      )
+        throw new Error('Workspace dependency link differs from its declared source');
+      return 0;
+    }
     if (!shared.isSymbolicLink() || (await readlink(privatePath)) !== (await readlink(sharedPath)))
       throw new Error('Dependency link differs');
     const target = await readlink(privatePath);
@@ -261,7 +395,8 @@ export async function compareDependencyTrees(
     !local.isFile() ||
     !shared.isFile() ||
     local.size !== shared.size ||
-    (local.mode & 0o777) !== (shared.mode & 0o777) ||
+    // Shared inventories are read-only; write bits never carry an edit.
+    (local.mode & 0o555) !== (shared.mode & 0o555) ||
     (await digest(privatePath, signal)) !== (await digest(sharedPath, signal))
   ) {
     throw new Error('Dependency has local edits or no shared copy');
@@ -280,7 +415,10 @@ export class SessionStorage {
   private flight: Promise<void> | undefined;
   private readonly shutdown = new AbortController();
   private projectCursor: string | undefined;
+  private passStartedAt = 0;
+  private continuation: ReturnType<typeof setTimeout> | undefined;
   private readonly sessionCursors = new Map<string, string>();
+  private cycle: SessionStorageCycle | undefined;
   lastReport?: SessionStorageReport;
   constructor(
     private readonly deps: {
@@ -295,11 +433,26 @@ export class SessionStorage {
         operation: () => Promise<void>,
         signal?: AbortSignal,
       ) => Promise<void>;
+      /**
+       * Holds what collecting one session touches (that session's dev servers
+       * and previews) without the project-wide barrier of {@link mutate}, which
+       * waits for every other session to be idle. Used for running projects;
+       * throws when the project's sandbox is not running.
+       */
+      mutateSession?: (
+        projectId: string,
+        sessionId: string,
+        operation: () => Promise<void>,
+        signal?: AbortSignal,
+      ) => Promise<void>;
       pr: (project: ProjectRecord, branch: string) => Promise<{ phase: string } | null>;
       wake?: (project: ProjectRecord, sessionId: string) => Promise<void>;
       now?: () => number;
       dryRun?: boolean;
       gitRoot?: string;
+      /** Delay before a pass cut short at its budget continues on its own;
+       *  0 disables continuation. */
+      continueAfterMs?: number;
       /** One line per pass. Without it a pass that removes nothing and one that
        *  never finishes look the same from outside. */
       log?: (summary: SessionStoragePassSummary) => void;
@@ -344,7 +497,16 @@ export class SessionStorage {
       '\0',
     )) {
       if (field.startsWith('worktree ')) {
-        current = this.hostGitPath(root, field.slice(9));
+        // A worktree registered outside the sandbox's checkout (created by hand
+        // on the host, or by another tool) is never one this collector made or
+        // may touch. Skipping it keeps the rest of the list usable: throwing
+        // here held every worktree and the orphan pass of the whole project.
+        try {
+          current = this.hostGitPath(root, field.slice(9));
+        } catch {
+          current = undefined;
+          continue;
+        }
         entries.set(current, undefined);
       } else if (current && (field === 'locked' || field.startsWith('locked ')))
         entries.set(current, field.slice(7));
@@ -515,18 +677,58 @@ export class SessionStorage {
   }
   stop(): Promise<void> {
     this.shutdown.abort();
+    clearTimeout(this.continuation);
+    this.continuation = undefined;
     return this.flight ?? Promise.resolve();
   }
   runOnce(): Promise<void> {
     if (this.shutdown.signal.aborted) return Promise.resolve();
     if (this.flight) return this.flight;
+    clearTimeout(this.continuation);
+    this.continuation = undefined;
     const startedAt = Date.now();
+    const previous = this.lastReport;
     this.flight = this.sweep().finally(() => {
       this.flight = undefined;
       const report = this.lastReport;
+      // Only a report this pass produced: one that failed before starting its
+      // own would otherwise count the previous pass twice.
+      if (report && report !== previous) this.foldCycle(report);
       if (report && this.deps.log) this.deps.log(summarizePass(report, Date.now() - startedAt));
+      // The daily maintenance pass alone reached only the sessions one budget
+      // covers, so a project with many sessions was collected over weeks. A
+      // pass cut short continues on its own, spaced so it stays a small share
+      // of the time, until one reaches every project.
+      if (report && !report.completed && !this.shutdown.signal.aborted) this.scheduleContinuation();
     });
     return this.flight;
+  }
+  private foldCycle(report: SessionStorageReport): void {
+    const cycle = this.cycle ?? {
+      startedAt: report.observedAt,
+      passes: 0,
+      sessionsVisited: 0,
+      dependenciesRemoved: 0,
+      worktreesRetired: 0,
+      dependencyBytesRemoved: 0,
+    };
+    cycle.passes++;
+    // Skipped layouts are visited on every pass and say nothing about progress.
+    cycle.sessionsVisited += report.sessions.visited - (report.sessions.unmanaged ?? 0);
+    cycle.dependenciesRemoved += report.dependenciesRemoved.length;
+    cycle.worktreesRetired += report.worktreesRetired.length;
+    cycle.dependencyBytesRemoved += report.comparedDependencyBytes;
+    report.cycle = { ...cycle };
+    this.cycle = report.completed ? undefined : cycle;
+  }
+  private scheduleContinuation(): void {
+    const delay = this.deps.continueAfterMs ?? CONTINUE_AFTER;
+    if (delay <= 0 || this.continuation !== undefined) return;
+    this.continuation = setTimeout(() => {
+      this.continuation = undefined;
+      void this.runOnce().catch(() => undefined);
+    }, delay);
+    this.continuation.unref?.();
   }
   private async sweep(): Promise<void> {
     if (!this.claim) return;
@@ -537,15 +739,21 @@ export class SessionStorage {
       dependenciesRemoved: [],
       worktreesRetired: [],
       blockers: [],
+      sessions: { total: 0, visited: 0, held: 0, noActivity: 0, busy: 0, unmanaged: 0 },
       comparedDependencyBytes: 0,
+      sharedDependencyBytes: 0,
       worktreeSampledBytes: null,
       dependencySampledBytes: null,
       usageComplete: false,
       dryRun: this.deps.dryRun ?? false,
     };
     this.lastReport = report;
+    this.passStartedAt = now;
     const projects = await this.deps.listProjects();
     const sessions = await this.deps.listSessions();
+    report.sessions.total = sessions.filter((s) =>
+      projects.some((p) => p.id === s.projectId && p.kind !== 'control_plane'),
+    ).length;
     // A pass stops at its budget. Starting the next one where this one stopped
     // (past the entry it was working on) lets every session be reached in turn,
     // instead of the same first entries consuming every budget.
@@ -558,15 +766,51 @@ export class SessionStorage {
         (s) => s.sessionId,
         this.sessionCursors.get(project.id),
       );
+      // Canonical where the paths exist: a symlinked data root spells the same
+      // directory differently from the stored worktree path.
+      const canonical = (path: string) => realpath(path).catch(() => resolve(path));
+      const managedRoot = await canonical(join(this.deps.root(project), '.verity-sessions'));
       for (const session of owned) {
         if (signal.aborted) return;
         this.sessionCursors.set(project.id, session.sessionId);
-        if (this.blocked(project.id, session.sessionId)) continue;
+        report.sessions.visited++;
+        // Documents sessions and other layouts live outside `.verity-sessions`;
+        // `safeRoot` refuses them anyway. Claiming the session, waking Git and
+        // then reporting a blocker for each spent the pass budget on worktrees
+        // this collector may never touch.
+        // Resolved first: a path that merely is not normalized still belongs
+        // here and reaches `safeRoot`, which reports it rather than hiding it.
+        if ((await canonical(dirname(session.worktree))) !== managedRoot) {
+          report.sessions.unmanaged = (report.sessions.unmanaged ?? 0) + 1;
+          // Documents sessions are expected there; any other layout (or a root
+          // spelled differently from the session's path) stays visible.
+          if (basename(dirname(resolve(session.worktree))) !== '.verity-document-sessions')
+            report.blockers.push({
+              path: session.worktree,
+              reason: 'Unknown or symlinked worktree root',
+            });
+          continue;
+        }
+        if (this.blocked(project.id, session.sessionId)) {
+          report.sessions.held++;
+          continue;
+        }
         const activity = await this.deps.activity(session.sessionId);
-        if (activity === null) continue;
-        await this.claim(session.sessionId, async () => {
+        if (activity === null) {
+          report.sessions.noActivity++;
+          continue;
+        }
+        const claimed = await this.claim(session.sessionId, async () => {
+          // A running project's session is collected under its own hold only.
+          // The project-wide barrier needs every other session idle, which a busy
+          // project never is: behind it, a project whose sessions always work
+          // somewhere never gave up an installation or retired a worktree.
+          const mutate =
+            this.deps.mutateSession && project.state === 'active'
+              ? this.deps.mutateSession
+              : this.deps.mutate;
           try {
-            await this.deps.mutate(
+            await mutate(
               project.id,
               session.sessionId,
               async () => {
@@ -598,10 +842,17 @@ export class SessionStorage {
             });
           }
         });
+        if (!claimed.ran) report.sessions.busy++;
       }
       if (!signal.aborted) this.sessionCursors.delete(project.id);
-      // Orphans are registered Git worktrees, never directory-name guesses.
-      if (!signal.aborted && !this.blocked(project.id, null))
+      // Orphans are registered Git worktrees, never directory-name guesses. A
+      // project whose checkout has no Git directory (a Documents-only local
+      // project) has no registrations: asking Git only produced a failure.
+      if (
+        !signal.aborted &&
+        !this.blocked(project.id, null) &&
+        (await exists(join(resolve(this.deps.root(project)), '.git')).catch(() => true))
+      )
         try {
           await this.deps.mutate(
             project.id,
@@ -698,6 +949,39 @@ export class SessionStorage {
     report.worktreeSampledBytes = total;
     report.dependencySampledBytes = dependencies;
   }
+  /** The dependency steps of {@link reclaim}: preserved copies, then either
+   *  removal of an idle session's installation or sharing of an active one's. */
+  private async reclaimDependencies(
+    root: string,
+    path: string,
+    git: GitOutput,
+    report: SessionStorageReport,
+    signal: AbortSignal,
+    idleDependencies: boolean,
+  ): Promise<void> {
+    // Separate steps: a preserved copy that fails must not keep the private
+    // installation of an idle session in place, nor the other way round.
+    for (const step of [
+      () => this.reclaimPreservedDependencies(root, path, git, report, signal),
+      // An idle session gives its installation up; an active one shares it.
+      async () => {
+        if (idleDependencies) await this.removeIdleDependencies(root, path, git, report, signal);
+        else
+          report.sharedDependencyBytes += (
+            await shareDependencyFiles(root, path, signal, this.deps.dryRun)
+          ).bytes;
+      },
+    ])
+      try {
+        await step();
+      } catch (error) {
+        report.blockers.push({
+          path,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+        if (signal.aborted) break;
+      }
+  }
   private async reclaim(
     project: ProjectRecord,
     path: string,
@@ -710,18 +994,75 @@ export class SessionStorage {
   ): Promise<void> {
     const root = await this.safeRoot(project, path);
     const firstRemoval = report.dependenciesRemoved.length;
+    const firstBlocker = report.blockers.length;
     try {
-      await this.reclaimPreservedDependencies(root, path, git, report, signal, idleDependencies);
-      if (idleDependencies) await this.removeIdleDependencies(path, git, report);
-    } catch (error) {
-      signal.throwIfAborted();
-      report.blockers.push({
-        path,
-        reason: error instanceof Error ? error.message : String(error),
-      });
-    }
-    try {
-      await this.reclaimContents(project, path, sessionId, git, report, signal, retireWorktree);
+      await this.reclaimDependencies(root, path, git, report, signal, idleDependencies);
+      if (!(await exists(path))) return;
+      const holds = report.blockers.slice(firstBlocker).map((hold) => ({
+        ...hold,
+        path: hold.path === path ? join(path, 'node_modules') : hold.path,
+      }));
+      const gitDir = this.hostGitPath(
+        root,
+        (await git(['-C', path, 'rev-parse', '--absolute-git-dir'])).trim(),
+      );
+      if (
+        dirname(gitDir) !== join(root, '.git', 'worktrees') ||
+        (await realpath(gitDir)) !== gitDir
+      )
+        throw new Error('Worktree Git directory is unknown or symlinked');
+      if ((report.dependencyCopies?.length ?? 0) < 20) {
+        const copy = await readDependencyCopyObservation(gitDir, path);
+        if (copy) (report.dependencyCopies ??= []).push(copy);
+      }
+      const recovery = await recordRecoveryHolds(
+        gitDir,
+        holds,
+        this.passStartedAt,
+        signal,
+        this.deps.dryRun,
+      );
+      const previous = report.recoveryHolds;
+      report.recoveryHolds = {
+        count: (previous?.count ?? 0) + recovery.count,
+        sampledBytes: (previous?.sampledBytes ?? 0) + recovery.sampledBytes,
+        oldestObservedAt: Math.min(
+          previous?.oldestObservedAt ?? Infinity,
+          recovery.oldestObservedAt ?? Infinity,
+        ),
+        complete: (previous?.complete ?? true) && recovery.complete,
+      };
+      if (!Number.isFinite(report.recoveryHolds.oldestObservedAt))
+        report.recoveryHolds.oldestObservedAt = null;
+      // Retiring a worktree removes its Git recovery directory as well. A hold
+      // therefore protects the entire graph, including preserved workspace links.
+      if (holds.length) return;
+      try {
+        await this.reclaimContents(project, path, sessionId, git, report, signal, retireWorktree);
+      } catch (error) {
+        const lateHolds = report.blockers
+          .slice(firstBlocker)
+          .filter((hold) => hold.path === join(path, 'node_modules'));
+        if (lateHolds.length) {
+          const late = await recordRecoveryHolds(
+            gitDir,
+            lateHolds,
+            this.passStartedAt,
+            signal,
+            this.deps.dryRun,
+          );
+          report.recoveryHolds = {
+            count: (report.recoveryHolds?.count ?? 0) + late.count,
+            sampledBytes: (report.recoveryHolds?.sampledBytes ?? 0) + late.sampledBytes,
+            oldestObservedAt: Math.min(
+              report.recoveryHolds?.oldestObservedAt ?? Infinity,
+              late.oldestObservedAt ?? Infinity,
+            ),
+            complete: (report.recoveryHolds?.complete ?? true) && late.complete,
+          };
+        }
+        throw error;
+      }
     } finally {
       // Restore wiring only for installations this pass verified and removed.
       // A rejected private graph can contain intentionally customized workspace links.
@@ -733,20 +1074,15 @@ export class SessionStorage {
         linkWorkspacePackages(root, path);
     }
   }
-  /**
-   * `verity-dependencies` moves a session's previous installation into its
-   * worktree Git directory before activating a new one, as recovery for local
-   * package edits, and never removes it. A copy whose files are byte-identical
-   * to the central installation named by its own receipt holds no such edits
-   * and is removed; any other copy is kept and reported.
-   */
+  /** A preserved tree is recovery data until comparison proves it redundant.
+   * Missing receipts and retired inventories never become deletion authority
+   * merely because a session or an observation has grown old. */
   private async reclaimPreservedDependencies(
     root: string,
     path: string,
     git: GitOutput,
     report: SessionStorageReport,
     signal: AbortSignal,
-    idle = false,
   ): Promise<void> {
     if (!(await exists(path))) return;
     const gitDir = this.hostGitPath(
@@ -756,60 +1092,77 @@ export class SessionStorage {
     if (dirname(gitDir) !== join(root, '.git', 'worktrees') || (await realpath(gitDir)) !== gitDir)
       throw new Error('Worktree Git directory is unknown or symlinked');
     const preserved = join(gitDir, 'verity-dependencies-preserved');
-    if (!(await exists(preserved))) return;
+    const journal = join(gitDir, PRESERVED_JOURNAL);
+    if (!(await exists(preserved))) {
+      if (!this.deps.dryRun && (await exists(journal))) await rm(journal);
+      return;
+    }
     if ((await realpath(preserved)) !== preserved)
       throw new Error('Preserved dependency directory is symlinked');
-    for (const entry of await readdir(preserved, { withFileTypes: true })) {
-      signal.throwIfAborted();
-      if (!entry.isDirectory() || !PRESERVED_COPY.test(entry.name)) continue;
-      const copy = join(preserved, entry.name);
-      if (idle) {
-        // The session has been idle past the dependency window: no copy is kept.
-        if (!this.deps.dryRun) await rm(copy, { recursive: true });
-        report.dependenciesRemoved.push(copy);
-        continue;
-      }
-      try {
-        const receipt = await optionalFile(join(copy, '.verity-install.json'));
-        const identity = (JSON.parse(receipt ?? 'null') as { identity?: unknown } | null)?.identity;
-        if (typeof identity !== 'string' || !/^[a-f0-9]{64}$/u.test(identity))
-          throw new Error('Preserved dependencies have no installation receipt');
-        const central = join(root, '.git', 'verity-dependencies', identity, 'node_modules');
-        if (!(await exists(central)) || (await realpath(central)) !== central)
-          throw new Error('Central installation for preserved dependencies is unavailable');
-        const before = await lstat(copy);
-        const bytes = await compareDependencyTrees(
-          copy,
-          central,
-          signal,
-          { local: copy, shared: central },
-          'content-free',
-        );
+    const seen = await readObservations(journal);
+    const observed: Record<string, number> = {};
+    const now = this.passStartedAt;
+    let reachedAll = false;
+    try {
+      for (const entry of await readdir(preserved, { withFileTypes: true })) {
         signal.throwIfAborted();
-        const latest = await lstat(copy);
-        if (latest.ino !== before.ino || latest.dev !== before.dev)
-          throw new Error('Dependency root changed');
-        report.comparedDependencyBytes += bytes;
-        if (!this.deps.dryRun) await rm(copy, { recursive: true });
-        report.dependenciesRemoved.push(copy);
-      } catch (error) {
-        signal.throwIfAborted();
-        report.blockers.push({
-          path: copy,
-          reason: error instanceof Error ? error.message : String(error),
-        });
+        if (!entry.isDirectory() || !PRESERVED_COPY.test(entry.name)) continue;
+        const copy = join(preserved, entry.name);
+        // A clock that moved backwards must not extend the window indefinitely.
+        const since = Math.min(seen[entry.name] ?? now, now);
+        observed[entry.name] = since;
+        try {
+          const receipt = await optionalFile(join(copy, '.verity-install.json'));
+          const identity = (JSON.parse(receipt ?? 'null') as { identity?: unknown } | null)
+            ?.identity;
+          if (typeof identity !== 'string' || !/^[a-f0-9]{64}$/u.test(identity))
+            throw new Error('Preserved dependencies have no installation receipt');
+          const central = join(root, '.git', 'verity-dependencies', identity, 'node_modules');
+          if (!(await exists(central)) || (await realpath(central)) !== central)
+            throw new Error('Central installation for preserved dependencies is unavailable');
+          const before = await lstat(copy);
+          const bytes = await compareDependencyTrees(
+            copy,
+            central,
+            signal,
+            { local: copy, shared: central },
+            'content-free',
+          );
+          signal.throwIfAborted();
+          const latest = await lstat(copy);
+          if (latest.ino !== before.ino || latest.dev !== before.dev)
+            throw new Error('Dependency root changed');
+          report.comparedDependencyBytes += bytes;
+          if (!this.deps.dryRun) await rm(copy, { recursive: true });
+          report.dependenciesRemoved.push(copy);
+          delete observed[entry.name];
+        } catch (error) {
+          report.blockers.push({
+            path: copy,
+            reason: error instanceof Error ? error.message : String(error),
+          });
+          signal.throwIfAborted();
+        }
       }
+      reachedAll = true;
+    } finally {
+      // Keep first observations of copies not yet reached when a pass stops at
+      // its budget or fails, so an interrupted pass never resets their clock.
+      const next = { ...(reachedAll ? {} : seen), ...observed };
+      // Rewrite only on change: continuation passes would otherwise sync every journal.
+      if (!this.deps.dryRun && JSON.stringify(next) !== JSON.stringify(seen))
+        await atomicJson(journal, next);
     }
   }
-  /** Removes the private top-level installation of a session idle past
-   *  {@link IDLE_DEPENDENCIES}. Tracked files under it and a symlinked or
-   *  non-directory `node_modules` keep it in place. Workspace links are restored
-   *  afterwards by {@link reclaim}, so workspace imports keep resolving to the
-   *  session's own sources until it installs again. */
+  /** Idle age permits comparison, never deletion of unknown package edits.
+   *  Only a byte-identical reference permits removing a private installation;
+   *  tracked files and symlinked roots remain protected. */
   private async removeIdleDependencies(
+    root: string,
     path: string,
     git: GitOutput,
     report: SessionStorageReport,
+    signal: AbortSignal,
   ): Promise<void> {
     if (!(await exists(path))) return;
     const modules = join(path, 'node_modules');
@@ -820,6 +1173,32 @@ export class SessionStorage {
     if (await linksOnly(modules)) return;
     if ((await git(['-C', path, 'ls-files', '-z', '--', 'node_modules'])).trim())
       throw new Error('Tracked dependency files');
+    const receipt = JSON.parse(
+      (await optionalFile(join(modules, '.verity-install.json'))) ?? 'null',
+    ) as { identity?: unknown } | null;
+    const identity = receipt?.identity;
+    if (
+      identity !== undefined &&
+      (typeof identity !== 'string' || !/^[a-f0-9]{64}$/u.test(identity))
+    )
+      throw new Error('Private dependencies have an invalid installation receipt');
+    const central =
+      typeof identity === 'string'
+        ? join(root, '.git', 'verity-dependencies', identity, 'node_modules')
+        : join(root, 'node_modules');
+    if ((await realpath(central)) !== central)
+      throw new Error('Private dependency reference is unavailable or symlinked');
+    const workspaceLinks = await workspaceDependencyLinks(path, dirname(central), root);
+    const bytes = await compareDependencyTrees(modules, central, signal, {
+      local: modules,
+      shared: central,
+      workspaceLinks,
+    });
+    signal.throwIfAborted();
+    const latest = await lstat(modules);
+    if (latest.ino !== stat.ino || latest.dev !== stat.dev)
+      throw new Error('Dependency root changed');
+    report.comparedDependencyBytes += bytes;
     if (!this.deps.dryRun) await rm(modules, { recursive: true });
     report.dependenciesRemoved.push(modules);
   }
@@ -836,6 +1215,16 @@ export class SessionStorage {
     const root = await this.safeRoot(project, path);
     if (!(await exists(path))) return;
     const files = (await git(['-C', path, 'ls-files', '-z'])).split('\0').filter(Boolean);
+    // Comparing with the base checkout only decides whether a private
+    // installation may go. Without one (removed while idle, or only restored
+    // workspace links) differing manifests must not stop retirement below.
+    const installation = join(path, 'node_modules');
+    if (
+      !(await exists(installation)) ||
+      !(await lstat(installation)).isDirectory() ||
+      (await linksOnly(installation))
+    )
+      return this.retireIfSettled(project, root, path, sessionId, git, report, retireWorktree);
     const dependencyInputs = files.filter((f) => inputs.test(f));
     const baseFiles = (await git(['-C', root, 'ls-files', '-z']))
       .split('\0')
@@ -913,6 +1302,17 @@ export class SessionStorage {
       if (!(await removeVerified(local, join(root, modules)))) dependencyMismatch = true;
     }
     if (dependencyMismatch) throw new Error('Private dependency differences remain');
+    return this.retireIfSettled(project, root, path, sessionId, git, report, retireWorktree);
+  }
+  private async retireIfSettled(
+    project: ProjectRecord,
+    root: string,
+    path: string,
+    sessionId: string | null,
+    git: GitOutput,
+    report: SessionStorageReport,
+    retireWorktree: boolean,
+  ): Promise<void> {
     // Dependency slimming needs no idle-age grace; retiring source still does.
     if (!retireWorktree) return;
     const sha = (await git(['-C', path, 'rev-parse', 'HEAD'])).trim();
@@ -955,8 +1355,8 @@ export class SessionStorage {
     )
       .split('\0')
       .filter(Boolean);
-    if (ignored.some((f) => f !== WORKTREE_SIDECAR))
-      throw new Error('Unknown ignored files remain');
+    const unknown = ignored.filter((f) => f !== WORKTREE_SIDECAR && !regenerableOutput(f));
+    if (unknown.length) throw new Error('Unknown ignored files remain');
     const registrations = await this.registrations(root, git);
     if (!registrations.has(path)) throw new Error('Worktree registration is unknown');
     const reason = registrations.get(path);

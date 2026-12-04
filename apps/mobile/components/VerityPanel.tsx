@@ -1,9 +1,14 @@
-import type { AssistantConversationItem, AssistantQuestion } from '@verity/mobile';
+import type {
+  AssistantApproval,
+  AssistantConversationItem,
+  AssistantQuestion,
+} from '@verity/mobile';
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
+import { useComposerAttachments } from '../hooks/useComposerAttachments';
 import { useVoiceInput } from '../hooks/useVoiceInput';
 import { taskAccountScope } from '../lib/tasksStore';
 import {
@@ -16,19 +21,14 @@ import {
   type Outgoing,
   type VerityState,
 } from '../lib/verityConversation';
+import { outboxAttachmentShown } from '../lib/verityOutboxFiles';
 import { subscribeVerityShortcut } from '../lib/voiceShortcut';
+import { AttachMenu } from './AttachMenu';
 import { MarkdownText } from './chat/MarkdownText';
-import {
-  Button,
-  CaptureField,
-  Card,
-  CardHead,
-  Sheet,
-  SheetHeaderButton,
-  StatusDot,
-  StatusTag,
-  Text,
-} from './ui';
+import { Composer, MAX_ATTACHMENTS_PER_TURN } from './composer/Composer';
+import { MessageAttachments } from './MessageAttachments';
+import { Button, Card, CardHead, Sheet, SheetHeaderButton, StatusDot, StatusTag, Text } from './ui';
+import { HandoffCard, VerityApprovalCard } from './verity/HandoffCard';
 import { VerityMark } from './VerityMark';
 
 /** How old a meeting still being readied may be to open by itself once it is ready. */
@@ -78,6 +78,8 @@ export function VerityPanel({
   const verity = useVerity(true);
   const [text, setText] = useState(() => (draft.scope === taskAccountScope() ? draft.text : ''));
   const [sending, setSending] = useState(false);
+  // The plus and its add menu, as in a session chat.
+  const picker = useComposerAttachments();
   // State lags a fast double tap; this guards the second one.
   const sendingRef = useRef(false);
   const dictated = useRef(false);
@@ -106,21 +108,26 @@ export function VerityPanel({
       return;
     }
     const message = text.trim();
-    if (!message || sendingRef.current) return;
+    const attachments = picker.attachments;
+    if ((!message && attachments.length === 0) || sendingRef.current) return;
+    if (picker.attachingRecent || attachments.length > MAX_ATTACHMENTS_PER_TURN) return;
     sendingRef.current = true;
     setSending(true);
     try {
       // The outbox holds it from here on, so the field can clear even offline.
       setText('');
+      picker.setAttachments([]);
       draft = { scope: null, text: '' };
       await sendToVerity({
         text: message,
         input: dictated.current ? 'voice' : 'text',
         projectId,
+        ...(attachments.length > 0 ? { attachments } : {}),
       });
       dictated.current = false;
     } catch (error) {
       setText(message);
+      picker.setAttachments((current) => [...attachments, ...current]);
       Alert.alert('Not sent', error instanceof Error ? error.message : 'Try again');
     } finally {
       sendingRef.current = false;
@@ -144,6 +151,20 @@ export function VerityPanel({
     onClose();
     router.push(meetingRoute(sessionId, item));
   };
+  const openSession = (id: string) => {
+    if (voice.state === 'recording') voice.toggle();
+    onClose();
+    router.push(`/session/${id}`);
+  };
+  // Without a session there is nowhere to review; the card then offers no way there.
+  const review = sessionId ? () => openSession(sessionId) : null;
+  // A handoff's approval is decided on its own card; the rest wait at the end.
+  const approvals = conversation?.approvals ?? [];
+  const onCards = new Set(
+    (conversation?.items ?? []).flatMap((item) =>
+      item.kind === 'assignment' && item.approvalId !== undefined ? [item.approvalId] : [],
+    ),
+  );
   // A meeting Verity readies while the panel is open is what the user just asked for:
   // its screen opens by itself. Meetings already settled when the panel opened do not.
   const seenMeetings = useRef<Set<string> | null>(null);
@@ -195,21 +216,52 @@ export function VerityPanel({
         onClose();
       }}
       footer={
-        // The same field as "Tell Verity" on Home; listening shows here, once.
-        <CaptureField
-          value={text}
-          onChangeText={(value) => {
-            voice.onComposerEdit(value);
-            setText(value);
-          }}
-          placeholder={voice.state === 'recording' ? 'Listening…' : 'Ask or tell Verity anything'}
-          listening={voice.state === 'recording'}
-          onMic={voice.toggle}
-          onSend={() => void send()}
-          sendDisabled={!text.trim() || sending}
-          autoFocus={mode === 'text'}
-          accessibilityLabel="Message to Verity"
-        />
+        // The session chat's composer and add menu, without the engine chip (Verity
+        // chooses her engine herself) and without the session's meetings and
+        // connectors. Listening shows here, once.
+        <>
+          <Composer
+            flush
+            value={text}
+            onChangeText={(value) => {
+              voice.onComposerEdit(value);
+              setText(value);
+            }}
+            placeholder={voice.state === 'recording' ? 'Listening…' : 'Ask or tell Verity anything'}
+            voiceState={voice.state}
+            onMic={voice.toggle}
+            onSend={() => void send()}
+            canSend={
+              (text.trim().length > 0 || picker.attachments.length > 0) &&
+              picker.attachments.length <= MAX_ATTACHMENTS_PER_TURN &&
+              !picker.attachingRecent &&
+              !sending
+            }
+            sending={sending}
+            autoFocus={mode === 'text'}
+            accessibilityLabel="Message to Verity"
+            sendAccessibilityLabel="Send to Verity"
+            attachments={picker.attachments}
+            attachingRecent={picker.attachingRecent}
+            onAttach={picker.onAttach}
+            onDropFiles={picker.onDropFiles}
+            onDropRejected={picker.onDropRejected}
+            onRemoveAttachment={picker.onRemoveAttachment}
+          />
+          <AttachMenu
+            visible={picker.menuOpen}
+            anchor={picker.anchor}
+            handlers={{
+              onCapturePhoto: picker.onCapturePhoto,
+              onPickPhotos: picker.onPickPhotos,
+              onPickFiles: picker.onPickFiles,
+            }}
+            onAttachRecent={picker.onAttachRecent}
+            remainingAttachments={picker.remaining}
+            onClose={() => picker.setMenuOpen(false)}
+            onDismiss={picker.runPendingPick}
+          />
+        </>
       }
     >
       <View style={styles.body}>
@@ -219,7 +271,13 @@ export function VerityPanel({
         {(conversation?.items ?? []).map((item, index, items) => (
           <View key={item.id} style={styles.body}>
             <DayHeading at={item.at} previous={items[index - 1]?.at} />
-            <ItemView item={item} onOpenMeeting={sessionId ? openMeeting : null} />
+            <ItemView
+              item={item}
+              approvals={approvals}
+              onOpenMeeting={sessionId ? openMeeting : null}
+              onOpenSession={openSession}
+              onReview={review}
+            />
           </View>
         ))}
         {verity.outbox.map((entry) => (
@@ -234,27 +292,11 @@ export function VerityPanel({
             )}
           />
         ) : null}
-        {conversation && conversation.approvals.length > 0 && sessionId ? (
-          <Card stacked>
-            <CardHead
-              title="Verity needs your approval"
-              subtitle={
-                conversation.approvals.length === 1
-                  ? 'One step waits for you, for example a mail to send.'
-                  : `${String(conversation.approvals.length)} steps wait for you.`
-              }
-              trailing={<StatusTag intent="action" label="Approval" />}
-            />
-            <Button
-              label="Review"
-              size="compact"
-              onPress={() => {
-                onClose();
-                router.push(`/session/${sessionId}`);
-              }}
-            />
-          </Card>
-        ) : null}
+        {approvals
+          .filter((approval) => !onCards.has(approval.id))
+          .map((approval) => (
+            <VerityApprovalCard key={approval.id} approval={approval} onReview={review} />
+          ))}
         {verity.notice ? (
           <Card>
             <Text variant="bodySmall">{verity.notice}</Text>
@@ -324,11 +366,23 @@ function StateLine({ verity, listening }: { verity: VerityState; listening: bool
 
 function OutgoingCard({ entry }: { entry: Outgoing }) {
   const label = entry.kind === 'message' ? entry.text : `Answer: ${entry.labels.join(', ')}`;
+  const attachments = entry.kind === 'message' ? (entry.attachments ?? []) : [];
   return (
     <Card muted>
-      <Text variant="bodySmall" numberOfLines={3}>
-        {label}
-      </Text>
+      {attachments.length > 0 ? (
+        <MessageAttachments
+          attachments={attachments.map((attachment) => ({
+            ...attachment,
+            ...outboxAttachmentShown(attachment),
+          }))}
+          label="waiting image"
+        />
+      ) : null}
+      {label ? (
+        <Text variant="bodySmall" numberOfLines={3}>
+          {label}
+        </Text>
+      ) : null}
       <Text variant="footnote">{entry.error ?? 'Sending…'}</Text>
       {entry.held ? (
         <View style={styles.row}>
@@ -352,16 +406,23 @@ function OutgoingCard({ entry }: { entry: Outgoing }) {
 
 function ItemView({
   item,
+  approvals,
   onOpenMeeting,
+  onOpenSession,
+  onReview,
 }: {
   item: AssistantConversationItem;
+  approvals: readonly AssistantApproval[];
   onOpenMeeting: ((item: MeetingItem) => void) | null;
+  onOpenSession: (sessionId: string) => void;
+  onReview: (() => void) | null;
 }) {
   switch (item.kind) {
     case 'message':
       return (
         <View style={styles.mine}>
-          <Text variant="bodySmall">{item.text}</Text>
+          {item.attachments ? <MessageAttachments attachments={item.attachments} /> : null}
+          {item.text ? <Text variant="bodySmall">{item.text}</Text> : null}
         </View>
       );
     case 'reply':
@@ -405,24 +466,20 @@ function ItemView({
           />
         </Card>
       );
-    // A case Verity handed to a project; while it needs the user it is also on Home.
+    // A case Verity hands to a project: decided on this card while it waits for the user,
+    // then the same card follows the session to its result.
     case 'assignment':
       return (
-        <Card stacked>
-          <CardHead
-            title={item.title}
-            subtitle={item.state === 'failed' ? 'Not handed over' : (item.project ?? 'Project')}
-            trailing={
-              item.state === 'sent' ? (
-                <StatusTag intent="ready" label="Handed over" />
-              ) : item.state === 'failed' ? (
-                <StatusTag intent="needsSetup" label="Failed" />
-              ) : (
-                <StatusDot intent="transient" label="Handing over" />
-              )
-            }
-          />
-        </Card>
+        <HandoffCard
+          item={item}
+          approval={
+            item.approvalId === undefined
+              ? undefined
+              : approvals.find((approval) => approval.id === item.approvalId)
+          }
+          onOpenSession={onOpenSession}
+          onReview={onReview}
+        />
       );
     case 'meeting':
       return (

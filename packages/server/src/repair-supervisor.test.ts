@@ -1,3 +1,4 @@
+import { sql } from 'kysely';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import {
@@ -66,6 +67,14 @@ function harness() {
     dispatch: vi.fn<RepairSupervisorDeps['dispatch']>(
       async (sessionId, prompt, dispatchId, validate) => {
         if (!(await validate())) return false;
+        // Like the conductor's dispatch when idle: a turn the test reports as ended
+        // no longer holds the session.
+        if (await deps.terminated(sessionId, dispatchId))
+          await ctx.db
+            .updateTable('running_turns')
+            .set({ settled: true })
+            .where('session_id', '=', sessionId)
+            .execute();
         return !!(await ctx.store.admitBackgroundDispatch(dispatchId, sessionId, {
           t: 'prompt',
           text: prompt,
@@ -76,6 +85,22 @@ function harness() {
   return { deps, observation, supervisor: createRepairSupervisor(deps) };
 }
 describe('repair supervision', () => {
+  it('skips repository discovery while the forge quota is reserved for interactive reads', async () => {
+    await ctx.store.repairs.configure('a', 'user', 'monitor');
+    const h = harness();
+    // Background monitoring spending the last quota left agents without CI status.
+    const deferred = vi.fn(async () => true);
+    await createRepairSupervisor({ ...h.deps, deferred }).sweep();
+    expect(deferred).toHaveBeenCalledWith('a');
+    expect(h.deps.discover).not.toHaveBeenCalled();
+    deferred.mockResolvedValue(false);
+    await createRepairSupervisor({ ...h.deps, deferred }).sweep();
+    expect(h.deps.discover).toHaveBeenCalledTimes(1);
+    // A failing quota check forgoes the deferral instead of aborting the sweep.
+    deferred.mockRejectedValue(new Error('provider unavailable'));
+    await createRepairSupervisor({ ...h.deps, deferred }).sweep();
+    expect(h.deps.discover).toHaveBeenCalledTimes(2);
+  });
   it('discovers a sessionless Renovate failure without running agents in monitor mode', async () => {
     await ctx.store.repairs.configure('a', 'user', 'monitor');
     const h = harness();
@@ -83,6 +108,26 @@ describe('repair supervision', () => {
     await h.supervisor.sweep();
     expect(await ctx.store.repairs.incidents('a')).toHaveLength(1);
     expect(h.deps.spawn).not.toHaveBeenCalled();
+  });
+  it("repairs once in monitor mode on the user's Repair now, then only watches again", async () => {
+    await ctx.store.repairs.configure('a', 'user', 'monitor');
+    const h = harness();
+    await h.supervisor.sweep();
+    expect(h.deps.dispatch).not.toHaveBeenCalled();
+    const [incident] = await ctx.store.repairs.incidents('a');
+    expect(
+      await ctx.store.repairs.projectQA.grantRepairNow(
+        'a',
+        incident!.issue_id!,
+        incident!.revision,
+      ),
+    ).toBe(true);
+    // The page offered the try; a supervisor still watching would let it lapse unseen.
+    await h.supervisor.sweep();
+    expect(h.deps.dispatch).toHaveBeenCalledTimes(1);
+    vi.mocked(h.deps.terminated).mockResolvedValue(true);
+    for (let n = 0; n < 4; n++) await h.supervisor.sweep();
+    expect(h.deps.dispatch).toHaveBeenCalledTimes(1);
   });
   it('creates one worker and retains its claim until termination is confirmed', async () => {
     await ctx.store.repairs.configure('a', 'user', 'automatic');
@@ -92,6 +137,95 @@ describe('repair supervision', () => {
     expect(h.deps.spawn).toHaveBeenCalledTimes(1);
     expect(h.deps.dispatch).toHaveBeenCalledTimes(1);
     expect((await ctx.store.repairs.incidents('a'))[0]?.state).toBe('working');
+  });
+  it('stops after two repair rounds and tells the user once', async () => {
+    await ctx.store.repairs.configure('a', 'user', 'automatic');
+    const h = harness();
+    const stopped = vi.fn<NonNullable<RepairSupervisorDeps['stopped']>>();
+    h.deps.stopped = stopped;
+    // Every repair attempt ends, and the pull request keeps failing on the same head.
+    vi.mocked(h.deps.terminated).mockResolvedValue(true);
+    const supervisor = createRepairSupervisor(h.deps);
+    for (let n = 0; n < 10; n++) await supervisor.sweep();
+    expect(h.deps.dispatch).toHaveBeenCalledTimes(2);
+    expect(stopped).toHaveBeenCalledTimes(1);
+    const [projectId, issues] = stopped.mock.calls[0]!;
+    expect(projectId).toBe('a');
+    expect(issues).toEqual([
+      expect.objectContaining({ key: 'pr:42', state: 'needs_you', reason: 'rounds-exhausted' }),
+    ]);
+    // Another round from the user lets exactly one more repair start.
+    await ctx.store.repairs.projectQA.decide('a', issues[0]!.id, 'another_round');
+    for (let n = 0; n < 4; n++) await supervisor.sweep();
+    expect(h.deps.dispatch).toHaveBeenCalledTimes(3);
+  });
+  it('repairs a case in one session named after it, across tries and later failures', async () => {
+    await ctx.store.repairs.configure('a', 'user', 'automatic');
+    const h = harness();
+    vi.mocked(h.deps.terminated).mockResolvedValue(true);
+    const supervisor = createRepairSupervisor(h.deps);
+    // Two tries on the failing head: each used to start a session of its own.
+    for (let n = 0; n < 6; n++) await supervisor.sweep();
+    expect(h.deps.dispatch).toHaveBeenCalledTimes(2);
+    expect(h.deps.spawn).toHaveBeenCalledTimes(1);
+    expect(h.deps.spawn).toHaveBeenCalledWith('a', expect.any(String), 'QA · Update');
+    const [session] = vi.mocked(h.deps.spawn).mock.calls[0]!.slice(1);
+    expect(new Set(vi.mocked(h.deps.dispatch).mock.calls.map((call) => call[0]))).toEqual(
+      new Set([session]),
+    );
+    // Green on a new head resolves the case; two days later its session is archived.
+    h.observation.statuses[0]!.status = {
+      ...h.observation.statuses[0]!.status,
+      headSha: 'sha2',
+      pipeline: 'success',
+      mergeState: 'clean',
+      checks: { completed: 1, total: 1, successful: 1, failed: 0, pending: 0 },
+    };
+    await supervisor.sweep();
+    const incidents = await ctx.store.repairs.incidents('a');
+    expect(incidents.find((i) => i.revision === 'sha1')?.state).toBe('superseded');
+    expect(incidents.find((i) => i.revision === 'sha2')?.state).toBe('resolved');
+    const owned = async () => (await ctx.store.repairs.projectQA.repairSessions('a'))[0];
+    expect(await owned()).toMatchObject({ session_id: session, owned: true, archived: false });
+    await sql`update qa_issues set updated_at = now() - interval '3 days'`.execute(ctx.db);
+    await supervisor.sweep();
+    expect(await owned()).toMatchObject({ session_id: session, archived: true });
+    // The case fails again: the archived session takes the repair, nothing new starts.
+    h.observation.statuses[0]!.status = {
+      ...h.observation.statuses[0]!.status,
+      headSha: 'sha3',
+      pipeline: 'failure',
+      checks: { completed: 1, total: 1, successful: 0, failed: 1, pending: 0 },
+    };
+    await supervisor.sweep();
+    expect(h.deps.spawn).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(h.deps.dispatch).mock.calls.at(-1)?.[0]).toBe(session);
+    expect(await owned()).toMatchObject({ session_id: session, archived: false });
+  });
+  it("counts repair sessions from before cases kept one session as QA's own", async () => {
+    await ctx.store.repairs.configure('a', 'user', 'automatic');
+    const h = harness();
+    await h.supervisor.sweep();
+    const [session] = vi.mocked(h.deps.spawn).mock.calls[0]!.slice(1);
+    // Earlier releases started one such session per try and recorded no case for it.
+    await sql`delete from qa_case_sessions`.execute(ctx.db);
+    await sql`update sessions set name = 'QA · CI repair' where session_id = ${session}`.execute(
+      ctx.db,
+    );
+    expect((await ctx.store.repairs.projectQA.repairSessions('a'))[0]).toMatchObject({
+      session_id: session,
+      owned: true,
+    });
+  });
+  it('repairs no pull request from a fork it cannot push to', async () => {
+    // The QA page says "QA can't push here" for the same reason (qa-repair-blocker.ts).
+    await ctx.store.repairs.configure('a', 'user', 'automatic');
+    const h = harness();
+    h.observation.page.pulls[0]!.fork = true;
+    await h.supervisor.sweep();
+    expect(h.deps.spawn).not.toHaveBeenCalled();
+    expect(h.deps.dispatch).not.toHaveBeenCalled();
+    expect((await ctx.store.repairs.incidents('a'))[0]?.state).toBe('open');
   });
   it('respects active project sessions and revoked grants', async () => {
     await ctx.store.repairs.configure('a', 'user', 'automatic');
@@ -130,6 +264,49 @@ describe('repair supervision', () => {
     const incidents = await ctx.store.repairs.incidents('a');
     expect(incidents.find((i) => i.revision === 'sha1')?.state).toBe('superseded');
     expect(incidents.find((i) => i.revision === 'sha2')?.state).toBe('resolved');
+  });
+  it('records a failure and its fix once while the checks stay green', async () => {
+    await ctx.store.repairs.configure('a', 'user', 'monitor');
+    const h = harness();
+    await h.supervisor.sweep();
+    const green = {
+      ...h.observation.statuses[0]!.status,
+      pipeline: 'success' as const,
+      mergeState: 'clean' as const,
+      checks: { completed: 1, total: 1, successful: 1, failed: 0, pending: 0 },
+    };
+    h.observation.statuses[0]!.status = green;
+    // Every sweep sees the same green head; each one used to reopen the resolved
+    // incident and write "failed" and "green again" to the QA page.
+    for (let n = 0; n < 4; n++) await h.supervisor.sweep();
+    const kinds = (await ctx.store.repairs.activity('a')).map((step) => step.kind);
+    expect(kinds.filter((kind) => kind === 'failed')).toHaveLength(1);
+    expect(kinds.filter((kind) => kind === 'fixed')).toHaveLength(1);
+    expect((await ctx.store.repairs.incidents('a'))[0]?.state).toBe('resolved');
+    // A later green push after the fix is not a new failure either.
+    h.observation.statuses[0]!.status = { ...green, headSha: 'sha3' };
+    for (let n = 0; n < 2; n++) await h.supervisor.sweep();
+    const later = (await ctx.store.repairs.activity('a')).map((step) => step.kind);
+    expect(later.filter((kind) => kind === 'failed')).toHaveLength(1);
+    expect(later.filter((kind) => kind === 'fixed')).toHaveLength(1);
+  });
+  it('files no new failure for a green push after a fix on a new head', async () => {
+    const repairs = ctx.store.repairs;
+    await repairs.observe('a', 'pr:42', 'sha1', '{}');
+    await repairs.observePassing('a', 'pr:42', 'sha2', '{}');
+    const fixed = (await repairs.incidents('a')).find((i) => i.revision === 'sha2')!;
+    await repairs.resolve(fixed.id, 'sha2');
+    // The superseded failure is now the most recently touched row; deciding by it
+    // filed every later green push as a fresh case and wrote "fixed" again.
+    await repairs.supersede('a', 'pr:42', 'sha2');
+    await repairs.projectQA.reconcile('a');
+    await repairs.observePassing('a', 'pr:42', 'sha3', '{}');
+    expect((await repairs.incidents('a')).map((i) => i.revision).sort()).toEqual(['sha1', 'sha2']);
+    // The case failing again and a green push superseding that failure still fixes it.
+    await repairs.observe('a', 'pr:42', 'sha4', '{}');
+    await repairs.supersede('a', 'pr:42', 'sha5');
+    await repairs.observePassing('a', 'pr:42', 'sha5', '{}');
+    expect((await repairs.incidents('a')).map((i) => i.revision)).toContain('sha5');
   });
   it('does not dispatch when consent is revoked during session creation', async () => {
     await ctx.store.repairs.configure('a', 'user', 'automatic');

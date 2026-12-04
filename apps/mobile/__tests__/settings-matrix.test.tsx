@@ -3,6 +3,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react-nativ
 
 jest.mock('expo-router', () => require('./support/settingsHarness').expoRouterMock());
 jest.mock('../lib/client', () => require('./support/settingsHarness').clientMock());
+// The Matrix account is an administrator's; administrator-only.test.tsx covers a member.
+jest.mock('../lib/useIsAdministrator', () => ({ useIsAdministrator: () => true }));
 
 import MatrixScreen from '../app/settings/services/matrix';
 import {

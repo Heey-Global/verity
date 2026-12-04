@@ -18,14 +18,25 @@ jest.mock('expo-router', () => ({
 }));
 import { projectGroupSessionId } from '../lib/projectGroups';
 import { ProjectSessionsCollapse } from '../components/ProjectSessionsCollapse';
+import { sessionRowRights } from '../lib/projectAccess';
 
 // Execute the production group in isolation from the authenticated screen and
 // native drag runtime. Counting its children catches work hidden by display:none.
 const source = readFileSync(join(__dirname, '../app/index.tsx'), 'utf8');
-const groupSource = source.slice(
-  source.indexOf('const ProjectSessionEntry ='),
-  source.indexOf('// Delete is destructive', source.indexOf('const ProjectGroup =')),
-);
+const home = ts.createSourceFile('index.tsx', source, ts.ScriptTarget.Latest, true);
+const groupSource = ['ProjectSessionEntry', 'ProjectGroup']
+  .map((name) => {
+    const statement = home.statements.find(
+      (node) =>
+        ts.isVariableStatement(node) &&
+        node.declarationList.declarations.some(
+          ({ name: binding }) => ts.isIdentifier(binding) && binding.text === name,
+        ),
+    );
+    if (statement === undefined) throw new Error(`Missing Home declaration: ${name}`);
+    return statement.getText(home);
+  })
+  .join('\n');
 const compiled = ts.transpileModule(groupSource, {
   compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
 }).outputText;
@@ -51,8 +62,10 @@ const bindings = {
   useSessionDragOrder,
   useSessionRowCallbacks,
   UNTRACKED_PROJECT_BADGE: {},
-  sandboxUpdateIndicator: () => undefined,
   Icon: () => null,
+  ProjectGroupActions: () => null,
+  sessionRowRights,
+  isVerityControlPlaneProject: () => false,
   ProjectStatusDot: () => null,
   ProjectSessionsCollapse,
   SessionDragSlot: ({

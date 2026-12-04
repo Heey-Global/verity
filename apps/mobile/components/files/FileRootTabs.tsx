@@ -4,17 +4,21 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Icon, type IconName } from '../Icon';
 import { Text } from '../ui';
 
-/** The tabs above a session's files: its Code and, in a project, Google Drive.
- * An unavailable Code tab stays visible, so the list below can say why. */
+/** The tabs above a session's files: its Code and, in a project, Google Drive
+ * and, while the person may read one of its folders, Network shares. An
+ * unavailable Code tab stays visible, so the list below can say why. */
 export function FileRootTabs({
   codeIcon,
   codeActive,
   codeDisabled,
   driveActive,
   drive,
+  sharesActive = false,
+  shares = false,
   disabled,
   onCode,
   onDrive,
+  onShares,
 }: {
   codeIcon: IconName;
   codeActive: boolean;
@@ -22,32 +26,89 @@ export function FileRootTabs({
   driveActive: boolean;
   /** Whether the session belongs to a project, which is where Drive folders live. */
   drive: boolean;
+  sharesActive?: boolean;
+  /** Whether a network share folder of the project is readable for the person. */
+  shares?: boolean;
   disabled: boolean;
   onCode: () => void;
   onDrive: () => void;
+  onShares?: () => void;
+}) {
+  return (
+    <FileTabs
+      disabled={disabled}
+      tabs={[
+        {
+          key: 'code',
+          icon: codeIcon,
+          label: 'Code',
+          active: codeActive,
+          disabled: codeDisabled,
+          onPress: onCode,
+        },
+        ...(drive
+          ? [
+              {
+                key: 'drive',
+                icon: 'hard-drive' as const,
+                label: 'Google Drive',
+                active: driveActive,
+                onPress: () => {
+                  if (!driveActive) onDrive();
+                },
+              },
+            ]
+          : []),
+        ...(shares && onShares
+          ? [
+              {
+                key: 'shares',
+                icon: 'server' as const,
+                label: 'Network shares',
+                active: sharesActive,
+                onPress: () => {
+                  if (!sharesActive) onShares();
+                },
+              },
+            ]
+          : []),
+      ]}
+    />
+  );
+}
+
+export interface FileTab {
+  key: string;
+  icon: IconName;
+  label: string;
+  active: boolean;
+  disabled?: boolean;
+  onPress: () => void;
+}
+
+/** The areas one explorer moves between — a session's Code and Google Drive,
+ * a library's Wiki and Sources — underlined, never filled: they are places,
+ * not actions. */
+export function FileTabs({
+  tabs,
+  disabled = false,
+}: {
+  tabs: readonly FileTab[];
+  disabled?: boolean;
 }) {
   return (
     <View style={styles.bar}>
-      <RootTab
-        icon={codeIcon}
-        label="Code"
-        accessibilityLabel="Code"
-        active={codeActive}
-        disabled={disabled || codeDisabled}
-        onPress={onCode}
-      />
-      {drive ? (
+      {tabs.map((tab) => (
         <RootTab
-          icon="hard-drive"
-          label="Google Drive"
-          accessibilityLabel="Google Drive"
-          active={driveActive}
-          disabled={disabled}
-          onPress={() => {
-            if (!driveActive) onDrive();
-          }}
+          key={tab.key}
+          icon={tab.icon}
+          label={tab.label}
+          accessibilityLabel={tab.label}
+          active={tab.active}
+          disabled={disabled || tab.disabled === true}
+          onPress={tab.onPress}
         />
-      ) : null}
+      ))}
     </View>
   );
 }

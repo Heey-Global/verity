@@ -26,7 +26,7 @@ export interface SessionMetadataRouteDeps {
     EventStore,
     | 'getSession'
     | 'renameSession'
-    | 'setSessionFavorite'
+    | 'viewState'
     | 'getSessionBackendStates'
     | 'setSessionModel'
     | 'deleteSessionBackendStates'
@@ -116,8 +116,9 @@ export function registerSessionMetadataRoute(
       }
     }
 
+    // A star is the asking person's own (ADR 0023 §1), as on its own route.
     if (favorite !== undefined) {
-      const marked = await deps.store.setSessionFavorite(id, favorite);
+      const marked = await deps.store.viewState.setSessionFavorite(viewerId(request), id, favorite);
       if (!marked) {
         reply.code(404);
         return { error: `session ${id} not found` };

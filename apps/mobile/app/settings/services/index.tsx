@@ -2,7 +2,6 @@ import {
   codeHostFromConnection,
   forgejoConnection,
   githubRepositoryAccessReady,
-  selectedOpenCodeModels,
   type ForgeConnectionList,
   type VerityClient,
 } from '@verity/mobile';
@@ -20,17 +19,18 @@ import {
   SettingsScaffold,
 } from '../../../components/settings/SettingsChrome';
 import { type ComponentProps } from 'react';
-import { AgentProviderIcon } from '../../../components/AgentProviderIcon';
 import { type StatusIntent } from '../../../components/ui/Status';
 import { settingsStyles as styles } from '../../../components/settings/settingsStyles';
 import { createVerityClient } from '../../../lib/client';
 import { githubActionNeeded, useGithubPermission } from '../../../lib/githubPermission';
 import { useLoadVeritySettings, useVeritySettings } from '../../../lib/settingsStore';
+import { AdministratorOnly } from '../../../components/settings/AdministratorOnly';
 
 type Usage = Awaited<ReturnType<VerityClient['getConnectionUsage']>>;
 
 type Connection = {
-  usageKey: Exclude<keyof Usage, 'forgejo'>;
+  /** Absent for connectors that report their own status instead of a project count. */
+  usageKey?: Exclude<keyof Usage, 'forgejo'>;
   title: string;
   group: string;
   icon: ComponentProps<typeof SettingsNavRow>['icon'];
@@ -41,7 +41,7 @@ type Connection = {
   statusIntent?: StatusIntent;
 };
 
-export default function ConnectionsScreen() {
+function ConnectionsScreenContent() {
   const client = useMemo(() => createVerityClient(), []);
   return client ? (
     <ConnectionsView client={client} />
@@ -126,7 +126,6 @@ function CodeHostRows({
 }
 
 function ConnectionsView({ client }: { client: VerityClient }) {
-  const { theme } = useUnistyles();
   const reload = useLoadVeritySettings(client);
   const { settings } = useVeritySettings();
   const githubConnected = githubRepositoryAccessReady(settings);
@@ -136,6 +135,8 @@ function ConnectionsView({ client }: { client: VerityClient }) {
   });
   const [attendeeConnected, setAttendeeConnected] = useState(false);
   const [mcpCount, setMcpCount] = useState(0);
+  const [dopplerCount, setDopplerCount] = useState(0);
+  const [shareCount, setShareCount] = useState(0);
   const [forge, setForge] = useState<ForgeConnectionList | null>(null);
   const [usage, setUsage] = useState<Awaited<
     ReturnType<VerityClient['getConnectionUsage']>
@@ -155,71 +156,49 @@ function ConnectionsView({ client }: { client: VerityClient }) {
         Promise.resolve().then(() => client.getConnectionUsage()),
         Promise.resolve().then(() => client.listConnections()),
         Promise.resolve().then(() => client.getAttendeeSettings()),
-      ]).then(([integrations, mcp, googleAccount, connectionUsage, forgeConnections, attendee]) => {
-        if (!active) return;
-        if (forgeConnections.status === 'fulfilled') setForge(forgeConnections.value);
-        setError(
-          integrations.status === 'rejected' ||
-            mcp.status === 'rejected' ||
-            googleAccount.status === 'rejected' ||
-            attendee.status === 'rejected',
-        );
-        if (attendee.status === 'fulfilled') setAttendeeConnected(attendee.value.configured);
-        if (connectionUsage.status === 'fulfilled') setUsage(connectionUsage.value);
-        if (googleAccount.status === 'fulfilled')
-          setGoogle({
-            connected: googleAccount.value.connected,
-            accountEmail: googleAccount.value.accountEmail,
-          });
-        if (integrations.status === 'fulfilled') {
-          const account = integrations.value.accounts.find((item) => item.provider === 'matrix');
-          setMatrix(account ? { connected: true, status: account.status } : { connected: false });
-        }
-        if (mcp.status === 'fulfilled') setMcpCount(mcp.value.length);
-      });
+        Promise.resolve().then(() => client.doppler.listConnections()),
+        Promise.resolve().then(() => client.networkShares.listConnections()),
+      ]).then(
+        ([
+          integrations,
+          mcp,
+          googleAccount,
+          connectionUsage,
+          forgeConnections,
+          attendee,
+          doppler,
+          shares,
+        ]) => {
+          if (!active) return;
+          if (shares.status === 'fulfilled') setShareCount(shares.value.length);
+          if (doppler.status === 'fulfilled') setDopplerCount(doppler.value.length);
+          if (forgeConnections.status === 'fulfilled') setForge(forgeConnections.value);
+          setError(
+            integrations.status === 'rejected' ||
+              mcp.status === 'rejected' ||
+              googleAccount.status === 'rejected' ||
+              attendee.status === 'rejected',
+          );
+          if (attendee.status === 'fulfilled') setAttendeeConnected(attendee.value.configured);
+          if (connectionUsage.status === 'fulfilled') setUsage(connectionUsage.value);
+          if (googleAccount.status === 'fulfilled')
+            setGoogle({
+              connected: googleAccount.value.connected,
+              accountEmail: googleAccount.value.accountEmail,
+            });
+          if (integrations.status === 'fulfilled') {
+            const account = integrations.value.accounts.find((item) => item.provider === 'matrix');
+            setMatrix(account ? { connected: true, status: account.status } : { connected: false });
+          }
+          if (mcp.status === 'fulfilled') setMcpCount(mcp.value.length);
+        },
+      );
       return () => {
         active = false;
       };
     }, [client, retry]),
   );
   const rows: Connection[] = [
-    {
-      title: 'Claude',
-      usageKey: 'claude',
-      group: 'Agents',
-      icon: { element: <AgentProviderIcon provider="claude" color={theme.colors.action} /> },
-      subtitle: 'Use your Claude subscription',
-      route: '/settings/services/claude',
-      connected: settings?.claudeCodeOauthCredentialsConfigured === true,
-      ...(settings?.claudeCodeOauthCredentialsConfigured &&
-      settings.claudeCredentialStatus?.state === 'relogin_required'
-        ? { status: 'Re-login needed', statusIntent: 'needsSetup' as const }
-        : settings?.claudeCodeOauthCredentialsConfigured &&
-            settings.claudeCredentialStatus?.state === 'refresh_failed'
-          ? { status: 'Retrying', statusIntent: 'transient' as const }
-          : {}),
-    },
-    {
-      title: 'Codex',
-      usageKey: 'codex',
-      group: 'Agents',
-      icon: { element: <AgentProviderIcon provider="codex" color={theme.colors.action} /> },
-      subtitle: 'Use your Codex subscription',
-      route: '/settings/services/codex',
-      connected: settings?.codexAuthJsonConfigured === true,
-    },
-    {
-      title: 'OpenCode',
-      usageKey: 'opencode',
-      group: 'Agents',
-      icon: { element: <AgentProviderIcon provider="opencode" color={theme.colors.action} /> },
-      subtitle: 'Custom providers and models',
-      route: '/settings/services/opencode',
-      connected:
-        settings?.opencodeApiKeyConfigured === true &&
-        Boolean(settings.opencodeBaseUrl?.trim()) &&
-        selectedOpenCodeModels(settings).length > 0,
-    },
     {
       title: 'Google',
       usageKey: 'google',
@@ -229,6 +208,15 @@ function ConnectionsView({ client }: { client: VerityClient }) {
       route: '/settings/google' as Href,
       connected: google?.connected ?? settings?.googleDriveConnected === true,
       ...(google?.accountEmail ? { status: google.accountEmail } : {}),
+    },
+    {
+      title: 'Network shares',
+      group: 'Files & documents',
+      icon: 'hard-drive',
+      subtitle: 'Folders on a NAS or file server (SMB)',
+      route: '/settings/services/network-shares' as Href,
+      connected: shareCount > 0,
+      ...(shareCount > 0 ? { status: shareCount === 1 ? '1 share' : `${shareCount} shares` } : {}),
     },
     {
       title: 'Matrix',
@@ -247,7 +235,10 @@ function ConnectionsView({ client }: { client: VerityClient }) {
       icon: 'cloud',
       subtitle: 'Managed secrets for your projects',
       route: '/settings/services/doppler' as Href,
-      connected: settings?.dopplerServiceTokenConfigured === true,
+      connected: dopplerCount > 0,
+      ...(dopplerCount > 0
+        ? { status: dopplerCount === 1 ? '1 connection' : `${dopplerCount} connections` }
+        : {}),
     },
     {
       title: 'MCP servers',
@@ -268,7 +259,7 @@ function ConnectionsView({ client }: { client: VerityClient }) {
           icon={item.icon}
           title={item.title}
           subtitle={
-            usage && item.connected
+            usage && item.connected && item.usageKey
               ? `${item.subtitle} · Used in ${usage[item.usageKey]} ${usage[item.usageKey] === 1 ? 'project' : 'projects'}`
               : item.subtitle
           }
@@ -308,29 +299,27 @@ function ConnectionsView({ client }: { client: VerityClient }) {
         setRetry((value) => value + 1);
       }}
     >
-      {['Agents', 'Code', 'Files & documents', 'Communication', 'Secrets', 'Advanced'].map(
-        (group) => (
-          <SettingsGroup key={group} title={group}>
-            {group === 'Code' ? (
-              <CodeHostRows
-                githubConnected={githubConnected}
-                githubStatus={
-                  githubConnected && githubActionNeeded(githubPermission)
-                    ? { intent: 'needsSetup', label: 'Action needed' }
-                    : undefined
-                }
-                forge={forge}
-                usage={usage}
-              />
-            ) : (
-              renderRows(
-                rows.filter((item) => item.group === group),
-                group === 'Communication',
-              )
-            )}
-          </SettingsGroup>
-        ),
-      )}
+      {['Code', 'Files & documents', 'Communication', 'Secrets', 'Advanced'].map((group) => (
+        <SettingsGroup key={group} title={group}>
+          {group === 'Code' ? (
+            <CodeHostRows
+              githubConnected={githubConnected}
+              githubStatus={
+                githubConnected && githubActionNeeded(githubPermission)
+                  ? { intent: 'needsSetup', label: 'Action needed' }
+                  : undefined
+              }
+              forge={forge}
+              usage={usage}
+            />
+          ) : (
+            renderRows(
+              rows.filter((item) => item.group === group),
+              group === 'Communication',
+            )
+          )}
+        </SettingsGroup>
+      ))}
       {error ? (
         <SettingsPanel>
           <Text style={styles.reproHint}>
@@ -339,5 +328,13 @@ function ConnectionsView({ client }: { client: VerityClient }) {
         </SettingsPanel>
       ) : null}
     </SettingsScaffold>
+  );
+}
+
+export default function ConnectionsScreen() {
+  return (
+    <AdministratorOnly service="Connectors" screenTitle="Connectors">
+      <ConnectionsScreenContent />
+    </AdministratorOnly>
   );
 }

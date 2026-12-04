@@ -8,13 +8,14 @@ import {
   type McpUiHostContext,
 } from '@modelcontextprotocol/ext-apps/app-bridge';
 import { createVerityClient } from '../lib/client';
+import { downloadMcpAppFiles } from '../lib/mcpAppDownload.web';
 import { Card } from './ui/Card';
 import { Text } from './ui/Text';
 import { appFallback, type McpAppCardEvent } from './McpAppCard.shared';
 
 export function McpAppCard({ event }: { event: McpAppCardEvent }) {
   const client = useMemo(() => createVerityClient(), []);
-  const [document, setDocument] = useState<string>();
+  const [documentUrl, setDocumentUrl] = useState<string>();
   const [error, setError] = useState<string>();
   const failed = useCallback(
     () => setError('Interactive app unavailable. The last result is shown below.'),
@@ -22,16 +23,16 @@ export function McpAppCard({ event }: { event: McpAppCardEvent }) {
   );
   useEffect(() => {
     const controller = new AbortController();
-    setDocument(undefined);
+    setDocumentUrl(undefined);
     setError(undefined);
     if (!client) {
       failed();
       return;
     }
     void client
-      .getMcpAppDocument(event.sessionId, event.appId, controller.signal)
-      .then((html) => {
-        if (!controller.signal.aborted) setDocument(html);
+      .createMcpAppDocumentUrl(event.sessionId, event.appId, controller.signal)
+      .then((url) => {
+        if (!controller.signal.aborted) setDocumentUrl(url);
       })
       .catch(() => {
         if (!controller.signal.aborted) failed();
@@ -41,9 +42,9 @@ export function McpAppCard({ event }: { event: McpAppCardEvent }) {
   return (
     <Card stacked>
       <Text variant="row">{actionTitle(event.toolName, event.title, event.source)}</Text>
-      {!document && !error ? <Text tone="muted">Loading interactive app…</Text> : null}
-      {document && client && !error ? (
-        <McpAppFrame document={document} event={event} client={client} failed={failed} />
+      {!documentUrl && !error ? <Text tone="muted">Loading interactive app…</Text> : null}
+      {documentUrl && client && !error ? (
+        <McpAppFrame documentUrl={documentUrl} event={event} client={client} failed={failed} />
       ) : null}
       {error ? <Text tone="muted">{error}</Text> : null}
       {error && appFallback(event) ? <Text>{appFallback(event)}</Text> : null}
@@ -52,12 +53,12 @@ export function McpAppCard({ event }: { event: McpAppCardEvent }) {
 }
 
 function McpAppFrame({
-  document,
+  documentUrl,
   event,
   client,
   failed,
 }: {
-  document: string;
+  documentUrl: string;
   event: McpAppCardEvent;
   client: NonNullable<ReturnType<typeof createVerityClient>>;
   failed: () => void;
@@ -98,7 +99,7 @@ function McpAppFrame({
     const bridge = new AppBridge(
       null,
       { name: 'Verity', version: '1.0.0' },
-      { serverTools: {} },
+      { serverTools: {}, downloadFile: {} },
       {
         hostContext: hostContext.current,
       },
@@ -136,11 +137,18 @@ function McpAppFrame({
         params: result,
       }).params;
     };
+    bridge.ondownloadfile = async (params) => {
+      // A closed or replaced frame must not raise a prompt or start a download.
+      if (controller.signal.aborted) throw new Error('MCP app closed');
+      return downloadMcpAppFiles(params);
+    };
     const observer = new ResizeObserver(([entry]) => {
-      if (entry) {
+      const width = entry && Math.round(entry.contentRect.width);
+      const current = hostContext.current.containerDimensions;
+      if (width !== undefined && !(current && 'width' in current && current.width === width)) {
         hostContext.current = {
           ...hostContext.current,
-          containerDimensions: { width: entry.contentRect.width, maxHeight: 800 },
+          containerDimensions: { width, maxHeight: 800 },
         };
         bridge.setHostContext(hostContext.current);
       }
@@ -151,7 +159,7 @@ function McpAppFrame({
       .then(() => {
         if (!controller.signal.aborted) {
           iframe.addEventListener('load', onLoad);
-          iframe.srcdoc = document;
+          iframe.src = documentUrl;
         }
       })
       .catch(failed);
@@ -167,23 +175,11 @@ function McpAppFrame({
         .catch(() => undefined)
         .finally(() => bridge.close());
     };
-  }, [document, client, failed]);
+  }, [documentUrl, client, failed]);
   useEffect(() => {
     hostContext.current = { ...hostContext.current, theme: dark ? 'dark' : 'light' };
     bridgeRef.current?.setHostContext(hostContext.current);
   }, [dark, theme]);
-  useEffect(() => {
-    if (ready.current && bridgeRef.current) {
-      void bridgeRef.current
-        .sendToolResult(
-          McpUiToolResultNotificationSchema.parse({
-            method: 'ui/notifications/tool-result',
-            params: event.result,
-          }).params,
-        )
-        .catch(failed);
-    }
-  }, [event.result, failed]);
   return (
     <iframe
       ref={frame}

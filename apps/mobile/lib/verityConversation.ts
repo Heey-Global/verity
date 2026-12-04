@@ -1,11 +1,23 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { VerityApiError, type AssistantConversation } from '@verity/mobile';
+import {
+  ASSISTANT_HANDOFF_DECLINED,
+  VerityApiError,
+  type AssistantConversation,
+  type AttachmentUpload,
+} from '@verity/mobile';
 import { randomUUID } from 'expo-crypto';
 import { useEffect, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 
 import { createVerityClient } from './client';
 import { taskAccountScope } from './tasksStore';
+import {
+  dropOutboxAttachments,
+  keepOutboxAttachments,
+  readOutboxAttachments,
+  sweepOutboxAttachments,
+  type OutboxAttachment,
+} from './verityOutboxFiles';
 
 /**
  * The conversation with Verity on this phone (docs/assistant.md).
@@ -29,7 +41,14 @@ export type Outgoing = {
   /** Where it was said; the Apple Watch hands its words over through the phone. */
   device?: 'phone' | 'watch';
 } & (
-  | { kind: 'message'; text: string; input: 'voice' | 'text'; projectId?: string }
+  | {
+      kind: 'message';
+      text: string;
+      input: 'voice' | 'text';
+      projectId?: string;
+      /** Kept as files beside the outbox until the message is delivered or discarded. */
+      attachments?: OutboxAttachment[];
+    }
   | { kind: 'answer'; questionId: string; labels: string[] }
 );
 
@@ -54,6 +73,9 @@ function set(next: Partial<VerityState>): void {
   for (const listener of listeners) listener();
 }
 
+/** Messages whose files are written but whose entry is not stored yet. */
+const keeping = new Set<string>();
+
 /** Loads the saved outbox once. A failed read is tried again next time and
  *  fails the caller, so no later save can overwrite words it did not load. */
 function restore(): Promise<void> {
@@ -66,6 +88,9 @@ function restore(): Promise<void> {
         // Unreadable for good: starting empty beats refusing every message from now on.
       }
       if (Array.isArray(saved)) set({ outbox: [...(saved as Outgoing[]), ...state.outbox] });
+      sweepOutboxAttachments(
+        new Set([...state.outbox.map((entry) => entry.requestId), ...keeping]),
+      );
     })
     .catch((error: unknown) => {
       restored = null;
@@ -83,6 +108,15 @@ async function saveOutbox(outbox: Outgoing[]): Promise<void> {
   const write = persisted.then(() => AsyncStorage.setItem(KEY, JSON.stringify(state.outbox)));
   persisted = write.catch(() => undefined);
   await write;
+}
+
+/** Takes an entry out of the outbox, then the files it kept. */
+async function removeOutgoing(requestId: string): Promise<void> {
+  const entry = state.outbox.find((item) => item.requestId === requestId);
+  await saveOutbox(state.outbox.filter((item) => item.requestId !== requestId));
+  // Only an entry that kept files has a folder; answers and watch words never do.
+  if (entry?.kind === 'message' && entry.attachments !== undefined)
+    dropOutboxAttachments(requestId);
 }
 
 /** The account the shown conversation belongs to. */
@@ -126,6 +160,21 @@ export function deliveryOutcome(error: unknown): {
   return { action: 'retry', message: 'Waiting for a connection…' };
 }
 
+/** As {@link deliveryOutcome}, for a message that carried attachments. A server from
+ *  before them refuses the field as a bare invalid request (a current one names
+ *  every refusal with a code), and a body past its general limit outright. */
+function attachmentDeliveryOutcome(error: unknown): ReturnType<typeof deliveryOutcome> {
+  if (error instanceof VerityApiError && error.status === 400 && error.code === undefined)
+    return { action: 'hold', message: 'Update the server to send attachments to Verity.' };
+  if (error instanceof VerityApiError && error.status === 413)
+    return {
+      action: 'hold',
+      message:
+        'The attachments are too large for the server. Send fewer or smaller ones, or update the server if it is older than the app.',
+    };
+  return deliveryOutcome(error);
+}
+
 /** Sends every outbox entry of the current account, oldest first. */
 export function flushVerity(): Promise<void> {
   if (flushing) {
@@ -146,6 +195,13 @@ export function flushVerity(): Promise<void> {
 
 let flushAgain = false;
 
+/** A kept attachment can no longer be read: removed by the system, or never written. */
+class MissingAttachmentError extends Error {
+  constructor() {
+    super('An attachment of this message is no longer on this phone.');
+  }
+}
+
 async function flushOnce(): Promise<void> {
   await restore();
   const scope = taskAccountScope();
@@ -156,28 +212,41 @@ async function flushOnce(): Promise<void> {
     // Discarded or held while this pass was sending an earlier one.
     if (!state.outbox.some((item) => item.requestId === entry.requestId && item.held !== true))
       continue;
+    const attached = entry.kind === 'message' && (entry.attachments?.length ?? 0) > 0;
     try {
-      if (entry.kind === 'message')
+      if (entry.kind === 'message') {
+        let attachments: AttachmentUpload[] | undefined;
+        try {
+          attachments = attached ? await readOutboxAttachments(entry.attachments!) : undefined;
+        } catch {
+          throw new MissingAttachmentError();
+        }
         await client.sendAssistantMessage({
           requestId: entry.requestId,
           text: entry.text,
           input: entry.input,
           device: entry.device ?? 'phone',
           ...(entry.projectId !== undefined ? { projectId: entry.projectId } : {}),
+          ...(attachments !== undefined ? { attachments } : {}),
         });
-      else
+      } else
         await client.answerAssistantQuestion({
           requestId: entry.requestId,
           questionId: entry.questionId,
           labels: entry.labels,
           device: entry.device ?? 'phone',
         });
-      await saveOutbox(state.outbox.filter((item) => item.requestId !== entry.requestId));
+      await removeOutgoing(entry.requestId);
     } catch (error) {
-      const outcome = deliveryOutcome(error);
+      const outcome =
+        error instanceof MissingAttachmentError
+          ? { action: 'hold' as const, message: error.message }
+          : attached
+            ? attachmentDeliveryOutcome(error)
+            : deliveryOutcome(error);
       if (outcome.action === 'drop') {
         set({ notice: outcome.message });
-        await saveOutbox(state.outbox.filter((item) => item.requestId !== entry.requestId));
+        await removeOutgoing(entry.requestId);
         continue;
       }
       await saveOutbox(
@@ -211,6 +280,34 @@ export async function refreshVerity(): Promise<void> {
   }
 }
 
+/**
+ * Decides one of Verity's approvals from the panel, through the same route the session's
+ * own card uses. Declining a handoff sends {@link ASSISTANT_HANDOFF_DECLINED}, which the
+ * conversation reads back as "Not handed over" rather than as a failure.
+ */
+export async function decideVerityApproval(
+  approval: { id: string; tool: string },
+  allow: boolean,
+): Promise<void> {
+  const client = createVerityClient();
+  const sessionId = state.conversation?.sessionId;
+  if (client === null || !sessionId) throw new Error('Verity is not reachable right now.');
+  await client.decidePermission(
+    sessionId,
+    approval.id,
+    allow
+      ? { behavior: 'allow' }
+      : {
+          behavior: 'deny',
+          ...(approval.tool === 'verity_session_handoff' ||
+          approval.tool.endsWith('__verity_session_handoff')
+            ? { message: ASSISTANT_HANDOFF_DECLINED }
+            : {}),
+        },
+  );
+  await refreshVerity();
+}
+
 async function enqueue(entry: Outgoing): Promise<void> {
   await restore();
   // A watch capture handed over twice keeps its first entry.
@@ -234,22 +331,43 @@ export interface Origin {
   device: 'watch';
 }
 
-export function sendToVerity(
-  message: { text: string; input: 'voice' | 'text'; projectId?: string | null },
+export async function sendToVerity(
+  message: {
+    text: string;
+    input: 'voice' | 'text';
+    projectId?: string | null;
+    attachments?: readonly AttachmentUpload[];
+  },
   origin?: Origin,
 ): Promise<void> {
   const scope = taskAccountScope();
-  if (scope === null) return Promise.reject(new Error('Sign in to talk to Verity.'));
-  return enqueue({
-    kind: 'message',
-    requestId: origin?.requestId ?? randomUUID(),
-    ...(origin ? { device: origin.device } : {}),
-    scope,
-    createdAt: Date.now(),
-    text: message.text.trim(),
-    input: message.input,
-    ...(message.projectId ? { projectId: message.projectId } : {}),
-  });
+  if (scope === null) throw new Error('Sign in to talk to Verity.');
+  const requestId = origin?.requestId ?? randomUUID();
+  // Written before the entry, so a stored entry never names a file that is not there.
+  const attached = message.attachments !== undefined && message.attachments.length > 0;
+  if (attached) keeping.add(requestId);
+  let attachments: OutboxAttachment[] | undefined;
+  try {
+    attachments = attached ? keepOutboxAttachments(requestId, message.attachments!) : undefined;
+    await enqueue({
+      kind: 'message',
+      requestId,
+      ...(origin ? { device: origin.device } : {}),
+      scope,
+      createdAt: Date.now(),
+      text: message.text.trim(),
+      input: message.input,
+      ...(message.projectId ? { projectId: message.projectId } : {}),
+      ...(attachments !== undefined ? { attachments } : {}),
+    });
+  } catch (error) {
+    // Not stored, so the caller keeps the message and its attachments.
+    if (attachments !== undefined && !state.outbox.some((item) => item.requestId === requestId))
+      dropOutboxAttachments(requestId);
+    throw error;
+  } finally {
+    keeping.delete(requestId);
+  }
 }
 
 export function answerVerity(questionId: string, labels: string[], origin?: Origin): Promise<void> {
@@ -280,7 +398,7 @@ export async function retryOutgoing(requestId: string): Promise<void> {
 
 export async function discardOutgoing(requestId: string): Promise<void> {
   await restore();
-  await saveOutbox(state.outbox.filter((item) => item.requestId !== requestId));
+  await removeOutgoing(requestId);
 }
 
 export function dismissVerityNotice(): void {

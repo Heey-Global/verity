@@ -119,7 +119,7 @@ function InlineField({
 export function ProjectPageBody() {
   return (
     <>
-      <SectionHeader title="Needs you" variant="eyebrow" />
+      <SectionHeader title="Needs you" />
       <Group>
         <Row
           leading={{ icon: 'message-square' }}
@@ -129,7 +129,7 @@ export function ProjectPageBody() {
           onPress={ignore}
         />
       </Group>
-      <SectionHeader title="Content" variant="eyebrow" />
+      <SectionHeader title="Content" />
       <Group>
         <Row
           leading={{ icon: 'book-open' }}

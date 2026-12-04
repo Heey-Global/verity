@@ -44,6 +44,7 @@ export {
   PermissionDecisionInProgressError,
   QueueFullError,
   SessionBusyError,
+  TERMINAL_ERROR_KINDS,
   UnknownSessionError,
   WorktreeMissingError,
   brokeredGrantTarget,
@@ -128,6 +129,7 @@ export {
   type TrustedCliDispatchStage,
   type TrustedCliBrokerFailurePhase,
 } from './runner-supervisor-client.js';
+export { missingSecurityBoundaryMessage } from './runner-security-boundaries.js';
 export {
   FileTailRunnerClient,
   runnerFrameIngestEnvelope,
@@ -168,3 +170,5 @@ export {
   transcriptPath,
   type TailState,
 } from './transcript-sync.js';
+
+export { secretApprovalNotice } from './detached-permissions.js';

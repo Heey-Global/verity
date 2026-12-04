@@ -1,4 +1,11 @@
-import { execFile, spawn, spawnSync } from 'node:child_process';
+import { createUnmanagedBuildLease } from './unmanaged-build-storage.js';
+import { BuildStorageCapacityError, afterReclamation } from './build-storage-capacity-error.js';
+export { isBuildStorageCapacityRefusal } from './build-storage-capacity-error.js';
+import { readHostStorageEvidence } from './host-storage-evidence.js';
+export { readHostStorageEvidence } from './host-storage-evidence.js';
+import { buildStoragePolicy, estimateBuildStorageBytes } from './build-storage-policy.js';
+export { buildStoragePolicy, estimateBuildStorageBytes } from './build-storage-policy.js';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   closeSync,
   existsSync,
@@ -16,37 +23,17 @@ import {
   statfsSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { dirname, join } from 'node:path';
-import { promisify } from 'node:util';
 import { z } from 'zod';
 import { ProtectedBuildFailure } from './project-egress-build-error.js';
 import { protectedBuildReply, protectedBuildRequest } from './project-egress-build.js';
+import { builderAdmissionMessage, readBuilderAdmissionState } from './builder-admission.js';
+import { BUILD_TIMEOUT_MS } from './build-failure-summary.js';
 
 const GiB = 1024 ** 3;
 /** Marks a rejection whose command exited on its own with a status. */
 const EXITED = Symbol('exited');
-const execFileAsync = promisify(execFile);
-const reportSchema = z.object({
-  schemaVersion: z.literal(1),
-  observedAt: z.iso.datetime(),
-  hostBootId: z.uuid().optional(),
-  hostIdentity: z
-    .string()
-    .regex(/^[a-f0-9]{64}$/)
-    .optional(),
-  roots: z.array(
-    z.object({
-      kind: z.enum(['buildkit', 'docker', 'containerd', 'export', 'project']),
-      observedAt: z.iso.datetime().optional(),
-      state: z.enum(['available', 'unavailable']),
-      availableBytes: z.number().nonnegative().finite().optional(),
-      freeInodes: z.number().nonnegative().finite().optional(),
-      filesystemId: z.string().min(1).optional(),
-    }),
-  ),
-});
 const identitySchema = z.object({
   hostBootId: z.uuid(),
   hostIdentity: z.string().regex(/^[a-f0-9]{64}$/),
@@ -79,6 +66,25 @@ type RemoteOperation = z.infer<typeof remoteRecordSchema>['operation'];
  *  builder update restarts BuildKit in a few minutes; this leaves headroom for a
  *  slow image pull without turning a stuck maintenance run into a hung build. */
 const BUILDER_MAINTENANCE_WAIT_MS = 10 * 60_000;
+/** How long a host drain request holds new admissions, well inside the wait above. */
+const ADMISSION_DRAIN_MS = 4 * 60_000;
+
+/**
+ * The host's native BuildKit retirement needs the admission lock exclusively.
+ * Builds hold it shared for their whole run, so overlapping builds kept it from
+ * ever succeeding. The root-owned helper then requests a drain (at most hourly);
+ * new builds wait as for any maintenance while running ones finish. A stale or
+ * future-dated request is ignored, so a helper that stopped cannot hold builds.
+ */
+export function admissionDrainRequested(directory: string, now = Date.now()): boolean {
+  try {
+    const stat = lstatSync(join(directory, 'admission-drain-requested'));
+    const age = now - stat.mtimeMs;
+    return stat.isFile() && age >= -60_000 && age < ADMISSION_DRAIN_MS;
+  } catch {
+    return false;
+  }
+}
 const BUILDER_MAINTENANCE_POLL_MS = 5_000;
 const BUILDER_MAINTENANCE_REASON = 'builder maintenance is in progress';
 /** `flock --nonblock` exit status when another holder has the lock. */
@@ -191,43 +197,6 @@ function unavailable(detail: string): never {
   );
 }
 
-export interface BuildStoragePolicy {
-  /** Includes all remaining snapshot, archive, import and context growth. */
-  estimateBytes: number;
-  reserveBytes: number;
-  reserveInodes: number;
-}
-
-export function buildStoragePolicy(
-  environment: NodeJS.ProcessEnv = process.env,
-): BuildStoragePolicy {
-  const positive = (name: string, fallback: number, maxDigits = 6): number => {
-    const value = environment[name];
-    if (value === undefined) return fallback;
-    if (!/^[1-9]\d*$/.test(value) || value.length > maxDigits) throw new Error(`Invalid ${name}`);
-    return Number(value);
-  };
-  return {
-    // Used only when no valid project image measurement is available.
-    estimateBytes: positive('VERITY_BUILD_ESTIMATE_GIB', 24) * GiB,
-    reserveBytes: positive('VERITY_BUILD_FREE_GIB', 10) * GiB,
-    reserveInodes: positive('VERITY_BUILD_FREE_INODES', 1_000_000, 12),
-  };
-}
-
-/**
- * Overlayfs admission heuristic: 2 GiB context allowance plus twice the previous
- * uncompressed image size. One image covers an export archive without assuming
- * compression; the other allows changed snapshots and import growth (unchanged
- * layers are shared). Bound the heuristic to 12–96 GiB. This is not a peak-space
- * guarantee: arbitrary build steps can outgrow it, so live reserve checks remain.
- */
-export function estimateBuildStorageBytes(policy: BuildStoragePolicy, imageBytes?: number): number {
-  if (imageBytes === undefined || !Number.isSafeInteger(imageBytes) || imageBytes <= 0)
-    return policy.estimateBytes;
-  return Math.ceil(Math.min(96 * GiB, Math.max(12 * GiB, 2 * GiB + 2 * imageBytes)));
-}
-
 export interface BuildStorageLease {
   directory: string;
   /** Remote work may still use the context or archive; preserve both and admission. */
@@ -250,113 +219,6 @@ export interface BuildStorageLease {
   dispose(): void;
 }
 
-/**
- * What the host has provisioned for build admission. The host builder
- * installation creates the lock and the lease directory together before any
- * snapshotter maintenance can run, so a directory with neither marks a host
- * whose builder predates managed admission, not one in maintenance.
- */
-export type BuilderAdmissionState =
-  | { state: 'provisioned' }
-  | { state: 'migration-pending' }
-  | { state: 'not-provisioned' }
-  | { state: 'incomplete'; missing: string[] };
-
-const NOT_PROVISIONED_MESSAGE =
-  "This host's devcontainer builder predates managed build admission, so builds run without host storage admission. Re-run the verified Verity installer once on the host to provision it.";
-
-export function builderAdmissionMessage(admission: BuilderAdmissionState): string {
-  switch (admission.state) {
-    case 'provisioned':
-      return 'Managed build admission is provisioned.';
-    case 'migration-pending':
-      return 'Builder migration recovery is pending; new builds wait until the host verifies the previous worker.';
-    case 'not-provisioned':
-      return NOT_PROVISIONED_MESSAGE;
-    case 'incomplete':
-      return `Managed build admission is incomplete (missing ${admission.missing.join(', ')}); re-run the verified Verity installer once on the host.`;
-  }
-}
-
-export function readBuilderAdmissionState(directory: string): BuilderAdmissionState {
-  const present = (name: string) => {
-    try {
-      lstatSync(join(directory, name));
-      return true;
-    } catch (cause) {
-      if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return false;
-      // Unreadable is not absent: never relax admission on an error we cannot classify.
-      throw cause;
-    }
-  };
-  if (present('migration-pending')) return { state: 'migration-pending' };
-  const markers = ['build-admission.lock', 'leases'];
-  const missing = markers.filter((name) => !present(name));
-  if (missing.length === 0) return { state: 'provisioned' };
-  if (missing.length === markers.length) return { state: 'not-provisioned' };
-  return { state: 'incomplete', missing };
-}
-
-export interface HostStorageEvidence {
-  /** Lowest measured free bytes across the host roots, when any was measured. */
-  availableBytes?: number;
-  freeInodes?: number;
-  /** Why a root was not measured; empty when every root was. */
-  problems: string[];
-}
-
-const HOST_STORAGE_ROOTS = ['buildkit', 'docker', 'containerd', 'export', 'project'] as const;
-
-/**
- * Reads the host storage report as measurements. A missing, stale or partial
- * report is not evidence of low space: admission then checks what was measured
- * and names the gaps, instead of refusing every build because a reporter or its
- * configuration is missing while the disks have room.
- */
-export function readHostStorageEvidence(
-  reportFile: string,
-  now: number = Date.now(),
-): HostStorageEvidence {
-  let report: z.infer<typeof reportSchema>;
-  try {
-    const input = readFileSync(reportFile, 'utf8');
-    if (input.length > 262144) return { problems: ['host storage report exceeds its size limit'] };
-    report = reportSchema.parse(JSON.parse(input));
-  } catch {
-    return { problems: ['host storage report is missing or invalid'] };
-  }
-  const fresh = (observedAt: string | undefined) => {
-    if (observedAt === undefined) return false;
-    const age = now - Date.parse(observedAt);
-    return age >= -5000 && age <= 120_000;
-  };
-  if (!fresh(report.observedAt)) return { problems: ['host storage report is stale'] };
-  const evidence: HostStorageEvidence = { problems: [] };
-  for (const kind of HOST_STORAGE_ROOTS) {
-    const roots = report.roots.filter((root) => root.kind === kind);
-    const root = roots[0];
-    if (
-      roots.length !== 1 ||
-      root?.state !== 'available' ||
-      root.availableBytes === undefined ||
-      root.freeInodes === undefined ||
-      root.filesystemId === undefined
-    ) {
-      evidence.problems.push(`${kind} filesystem is not established`);
-      continue;
-    }
-    if (!fresh(root.observedAt)) {
-      evidence.problems.push(`${kind} filesystem sample is stale or missing`);
-      continue;
-    }
-    // Treat all roots as aliases for admission. Summing independent free
-    // budgets would over-admit on the common single-host-filesystem layout.
-    evidence.availableBytes = Math.min(evidence.availableBytes ?? Infinity, root.availableBytes);
-    evidence.freeInodes = Math.min(evidence.freeInodes ?? Infinity, root.freeInodes);
-  }
-  return evidence;
-}
-
 /** Attempt directories a lease in this process holds right now, across instances. */
 const activeDirectories = new Set<string>();
 
@@ -367,25 +229,6 @@ const activeDirectories = new Set<string>();
  * longer blocks other builds; {@link BuildStorage.reconcile} releases it once the
  * worker, the boot or the elapsed time proves it ended.
  */
-class BuildStorageCapacityError extends Error {}
-
-/** A capacity refusal that reclamation could not lift says what reclamation did,
- *  so the operator sees why a retry alone will not help. Other errors pass through. */
-function afterReclamation(refusal: unknown, outcome: string | void): unknown {
-  if (!(refusal instanceof BuildStorageCapacityError) || !outcome) return refusal;
-  return new BuildStorageCapacityError(`${refusal.message} ${outcome}`, { cause: refusal });
-}
-
-/** Whether a failure, or anything in its cause chain, is a build-storage
- *  capacity refusal: the one failure that released storage can resolve. */
-export function isBuildStorageCapacityRefusal(error: unknown): boolean {
-  for (let current = error, depth = 0; current !== undefined && depth < 8; depth++) {
-    if (current instanceof BuildStorageCapacityError) return true;
-    current = current instanceof Error ? current.cause : undefined;
-  }
-  return false;
-}
-
 export class BuildStorage {
   private reclaimer?: () => Promise<string | void>;
   private releaseListener?: () => void;
@@ -400,7 +243,53 @@ export class BuildStorage {
     this.reclaimer = reclaim;
   }
 
+  /** Appended to a refusal: whether reclaiming regenerable data could cover the shortfall. */
+  setCapacityDescriber(describe: (shortfallBytes: number) => string): void {
+    this.capacityDescriber = describe;
+  }
+  private capacityDescriber: ((shortfallBytes: number) => string) | undefined;
+
   private held = false;
+  private activeEstimate = 0;
+  private unmanagedCount = 0;
+  private dependencyReservations?: () => { bytes: number; inodes: number };
+
+  /** A synchronous snapshot includes provisional reservations before durable writes await. */
+  setDependencyReservations(read: () => { bytes: number; inodes: number }): void {
+    this.dependencyReservations = read;
+  }
+
+  checkDependencyCapacity(bytes: number, inodes: number): void {
+    if (this.unmanagedCount > 0)
+      throw new Error('Dependency capacity unavailable: an unmanaged build still owns storage.');
+    mkdirSync(this.root, { recursive: true, mode: 0o700 });
+    this.unresolved = this.survey(readlinkSync('/proc/self/ns/pid'));
+    if (this.unresolved.some((attempt) => attempt.attempt.startsWith('attempt-unmanaged-')))
+      throw new Error('Dependency capacity unavailable: an unmanaged build still owns storage.');
+    if (this.admissionDirectory !== undefined) {
+      const markers = join(this.admissionDirectory, 'leases');
+      if (existsSync(markers)) {
+        const accounted = new Set<string>();
+        for (const entry of readdirSync(this.root, { withFileTypes: true })) {
+          if (!entry.name.startsWith('attempt-') || !entry.isDirectory() || entry.isSymbolicLink())
+            continue;
+          try {
+            const owner = ownerSchema.parse(
+              JSON.parse(readFileSync(join(this.root, entry.name, 'owner.json'), 'utf8')),
+            );
+            if (owner.admissionMarker !== undefined) accounted.add(owner.admissionMarker);
+          } catch {
+            /* Unreadable ownership never establishes accounting. */
+          }
+        }
+        if (readdirSync(markers).some((name) => !accounted.has(join(markers, name))))
+          throw new Error(
+            'Dependency capacity unavailable: earlier build admission remains unconfirmed.',
+          );
+      }
+    }
+    this.check(bytes + this.activeEstimate, true, inodes);
+  }
   /** Builds waiting for this Server's one lease, first come first served. */
   private readonly waiting: Array<() => void> = [];
   /** A waiter was woken and has not yet taken its turn; newcomers queue behind it. */
@@ -512,9 +401,13 @@ export class BuildStorage {
     }
   }
 
-  private check(bytes: number, host: boolean): void {
+  private check(bytes: number, host: boolean, requestedInodes = 0): void {
     const unresolvedBytes = this.unresolved.reduce((sum, entry) => sum + entry.reservedBytes, 0);
-    bytes += unresolvedBytes;
+    const dependencies = this.dependencyReservations?.() ?? { bytes: 0, inodes: 0 };
+    bytes += unresolvedBytes + dependencies.bytes;
+    const requiredInodes = this.policy.reserveInodes + requestedInodes + dependencies.inodes;
+    if (![bytes, requiredInodes].every((value) => Number.isSafeInteger(value) && value >= 0))
+      throw new Error('Storage reservation inventory is incomplete or exceeds safe limits.');
     const local = this.localDisk();
     let available = local.availableBytes;
     let inodes = local.freeInodes;
@@ -525,13 +418,20 @@ export class BuildStorage {
       if (evidence.freeInodes !== undefined) inodes = Math.min(inodes, evidence.freeInodes);
       this.reportEvidence(evidence.problems);
     }
-    if (available < bytes + this.policy.reserveBytes || inodes < this.policy.reserveInodes) {
+    if (![available, inodes].every((value) => Number.isSafeInteger(value) && value >= 0))
+      throw new Error('Storage capacity measurement is unavailable or invalid.');
+    if (available < bytes + this.policy.reserveBytes || inodes < requiredInodes) {
       throw new BuildStorageCapacityError(
-        `Build storage admission rejected: available ${Math.floor(available / GiB)} GiB and ${inodes} free inodes; requires ${Math.ceil(bytes / GiB)} GiB estimated growth plus ${Math.ceil(this.policy.reserveBytes / GiB)} GiB reserve and ${this.policy.reserveInodes} free inodes.` +
+        `Build storage admission rejected: available ${Math.floor(available / GiB)} GiB and ${inodes} free inodes; requires ${Math.ceil(bytes / GiB)} GiB estimated growth plus ${Math.ceil(this.policy.reserveBytes / GiB)} GiB reserve and ${requiredInodes} free inodes.` +
+          (dependencies.bytes || dependencies.inodes
+            ? ` Dependency operations hold ${dependencies.bytes} bytes and ${dependencies.inodes} inodes.`
+            : '') +
           (unresolvedBytes > 0
             ? ` ${Math.ceil(unresolvedBytes / GiB)} GiB of that is held by ${this.unresolved.length} earlier build attempt(s) whose end is not yet confirmed (${this.unresolved.map((entry) => entry.attempt).join(', ')}); they are released automatically once the builder confirms they ended.`
             : '') +
-          ' Retry after capacity is available or configure an estimate supported by bounded build measurements.',
+          ' Retry after capacity is available or configure an estimate supported by bounded build measurements.' +
+          (this.capacityDescriber?.(Math.max(0, bytes + this.policy.reserveBytes - available)) ??
+            ''),
       );
     }
   }
@@ -694,7 +594,11 @@ export class BuildStorage {
       });
       // Only "lock held" (exit 1 under --nonblock) is maintenance; a timeout or a
       // failed spawn is a broken check, which must not be waited out as one.
-      if (locked.status === FLOCK_HELD) reason = BUILDER_MAINTENANCE_REASON;
+      if (
+        locked.status === FLOCK_HELD ||
+        (locked.status === 0 && admissionDrainRequested(this.admissionDirectory))
+      )
+        reason = BUILDER_MAINTENANCE_REASON;
       else if (locked.status !== 0) reason = 'the builder admission lock could not be checked';
       else if (existsSync(join(this.admissionDirectory, 'migration-pending')))
         reason = 'builder migration recovery is pending';
@@ -723,140 +627,39 @@ export class BuildStorage {
    * instead of restarting the worker underneath it.
    */
   private unmanagedLease(admissionDirectory: string): BuildStorageLease {
-    let admissionFd: number | undefined;
-    let admissionMarker: string | undefined;
-    let running = false;
-    let disposed = false;
-    const enterProvisionedHost = () => {
-      const admission = this.admissionState(admissionDirectory);
-      if (admission.state === 'not-provisioned') return;
-      if (admission.state !== 'provisioned')
-        throw new Error(`Builder admission unavailable: ${builderAdmissionMessage(admission)}`);
-      const fd = openSync(join(admissionDirectory, 'build-admission.lock'), 'r');
-      try {
-        const locked = spawnSync('flock', ['--shared', '--nonblock', '3'], {
-          stdio: ['ignore', 'ignore', 'pipe', fd],
-          timeout: 5000,
-        });
-        if (locked.status !== 0)
-          throw new Error(
-            'Builder admission unavailable: the host was provisioned during this build and its maintenance is in progress; retry the build',
-          );
-        if (existsSync(join(admissionDirectory, 'migration-pending')))
-          throw new Error(
-            'Builder admission unavailable: builder migration recovery is pending; retry the build',
-          );
-        admissionMarker = this.createAdmissionMarker(admissionDirectory);
-      } catch (cause) {
-        closeSync(fd);
-        throw cause;
-      }
-      admissionFd = fd;
-    };
-    return {
-      directory: tmpdir(),
-      get retainArtifacts() {
-        return (
-          admissionMarker !== undefined &&
-          existsSync(join(admissionMarker, 'remote-operation.json'))
-        );
+    const dependencies = this.dependencyReservations?.();
+    if (dependencies && (dependencies.bytes > 0 || dependencies.inodes > 0))
+      throw new Error(
+        'Build storage admission rejected: dependency operations still hold capacity.',
+      );
+    return createUnmanagedBuildLease({
+      root: this.root,
+      admissionDirectory,
+      hostIdentity: () => this.hostIdentity(),
+      owner: () => ({
+        version: 1,
+        pid: process.pid,
+        namespace: readlinkSync('/proc/self/ns/pid'),
+        start: processStart(process.pid),
+        hostBootId: readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim(),
+      }),
+      acquired: (directory) => {
+        this.unmanagedCount++;
+        activeDirectories.add(directory);
       },
-      reserveBuild: () => {},
-      run: async (command, args, options) => {
-        if (disposed || running) throw new Error('Build storage command lease is not available');
-        if (options.remoteOperation !== undefined && admissionFd === undefined)
-          enterProvisionedHost();
-        const remote =
-          admissionMarker === undefined
-            ? undefined
-            : join(admissionMarker, 'remote-operation.json');
-        if (remote !== undefined && existsSync(remote))
-          throw new Error(
-            'Remote operation termination is unconfirmed; retry after reconciliation',
-          );
-        if (remote !== undefined && options.remoteOperation !== undefined) {
-          const identity = this.hostIdentity();
-          writeFileSync(
-            remote,
-            JSON.stringify(
-              identity === undefined
-                ? {}
-                : {
-                    version: 1,
-                    ...identity,
-                    operation: options.remoteOperation,
-                    ...(options.protectedBuild === undefined
-                      ? {}
-                      : { protectedBuild: protectedBuildReference.parse(options.protectedBuild) }),
-                    startedAt: new Date().toISOString(),
-                  },
-            ),
-            { mode: 0o600, flag: 'wx', flush: true },
-          );
-        }
-        running = true;
-        try {
-          const result = await execFileAsync(
-            'setsid',
-            [
-              'bash',
-              '-c',
-              'set -e; if [ -n "$1" ]; then printf "%s\\n" "$$" > "$1"; fi; shift; exec "$@"',
-              'verity-build-command',
-              admissionMarker === undefined ? '' : join(admissionMarker, 'child-0'),
-              command,
-              ...args,
-            ],
-            {
-              env: options.env,
-              ...(options.signal === undefined ? {} : { signal: options.signal }),
-              timeout: options.timeout,
-              maxBuffer: options.maxBuffer,
-              encoding: 'utf8',
-            },
-          );
-          if (remote !== undefined) rmSync(remote, { force: true });
-          return result;
-        } catch (error) {
-          const failure = error as {
-            code?: unknown;
-            killed?: boolean;
-            stdout?: string;
-            stderr?: string;
-          };
-          if (
-            remote !== undefined &&
-            options.remoteOperation !== undefined &&
-            typeof failure.code === 'number' &&
-            !failure.killed &&
-            remoteOperationEnded(
-              options.remoteOperation,
-              `${failure.stdout ?? ''}\n${failure.stderr ?? ''}`,
-            )
-          )
-            rmSync(remote, { force: true });
-          throw error;
-        } finally {
-          running = false;
-        }
+      disposed: (directory) => {
+        activeDirectories.delete(directory);
+        this.unmanagedCount--;
       },
-      dispose: () => {
-        if (disposed) return;
-        if (running) throw new Error('Cannot release storage while a build command is running');
-        disposed = true;
-        if (
-          admissionMarker !== undefined &&
-          !existsSync(join(admissionMarker, 'remote-operation.json')) &&
-          !this.liveChild(admissionMarker)
-        )
-          rmSync(admissionMarker, { recursive: true });
-        if (admissionFd !== undefined) closeSync(admissionFd);
-        admissionFd = undefined;
-      },
-    };
+      liveChild: (directory) => this.liveChild(directory),
+      admissionState: () => this.admissionState(admissionDirectory),
+      createAdmissionMarker: () => this.createAdmissionMarker(admissionDirectory),
+      remoteOperationEnded,
+      validateProtectedBuild: (value) => protectedBuildReference.parse(value),
+    });
   }
 
-  private admissionState(directory: string): BuilderAdmissionState {
+  private admissionState(directory: string): ReturnType<typeof readBuilderAdmissionState> {
     try {
       return readBuilderAdmissionState(directory);
     } catch (cause) {
@@ -882,6 +685,8 @@ export class BuildStorage {
         if (locked.status === FLOCK_HELD)
           throw new BuilderMaintenanceError(BUILDER_MAINTENANCE_REASON);
         if (locked.status !== 0) throw new Error('the builder admission lock could not be checked');
+        if (admissionDrainRequested(this.admissionDirectory))
+          throw new BuilderMaintenanceError(BUILDER_MAINTENANCE_REASON);
         if (existsSync(join(this.admissionDirectory, 'migration-pending')))
           throw new Error('builder migration recovery is pending');
         // The shared descriptor fences the check/create race with the host's exclusive lock.
@@ -1418,6 +1223,7 @@ export class BuildStorage {
       throw cause;
     }
     this.held = true;
+    this.activeEstimate = 2 * GiB;
     this.currentDirectory = directory;
     activeDirectories.add(directory);
     let commandIndex = 0;
@@ -1441,6 +1247,7 @@ export class BuildStorage {
       if (disposed) throw new Error('Build storage lease was released');
       estimateBytes = estimateBuildStorageBytes(this.policy, imageBytes);
       this.check(estimateBytes, true);
+      this.activeEstimate = estimateBytes;
       reserved = true;
     };
     return {
@@ -1584,7 +1391,9 @@ export class BuildStorage {
                 terminate();
               });
               const timeout = setTimeout(() => {
-                failure ??= new Error('Build command timed out');
+                failure ??= Object.assign(new Error('Build command timed out'), {
+                  [BUILD_TIMEOUT_MS]: options.timeout,
+                });
                 terminate();
               }, options.timeout);
               timeout.unref();
@@ -1664,6 +1473,7 @@ export class BuildStorage {
         else releaseAdmission();
         disposed = true;
         this.held = false;
+        this.activeEstimate = 0;
         this.holder = undefined;
         this.currentDirectory = undefined;
         activeDirectories.delete(directory);

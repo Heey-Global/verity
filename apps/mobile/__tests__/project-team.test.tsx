@@ -40,6 +40,7 @@ const member = (overrides: Record<string, unknown>) => ({
   displayName: 'Lena',
   canRead: true,
   canExecute: true,
+  canCode: false,
   canManage: false,
   creator: false,
   joinedAt: '2026-11-01T10:00:00.000Z',
@@ -91,6 +92,11 @@ it('lists members and open invitations and changes a member right', async () => 
 
   expect(await screen.findByText('Members · 2')).toBeOnTheScreen();
   expect(screen.getByText('Owner of this project')).toBeOnTheScreen();
+  fireEvent.press(screen.getByText('Invite a person'));
+  expect(mockRouter.push).toHaveBeenLastCalledWith({
+    pathname: '/project/[id]/settings/invite',
+    params: { id: 'p1', code: '1' },
+  });
   fireEvent.press(screen.getByText('Invitation for Mia'));
   expect(mockRouter.push).toHaveBeenCalledWith({
     pathname: '/project/[id]/settings/invitation',
@@ -101,7 +107,55 @@ it('lists members and open invitations and changes a member right', async () => 
   fireEvent.press(screen.getByText('Holger'));
   expect(screen.queryByText('Can manage')).not.toBeOnTheScreen();
   fireEvent.press(screen.getByText('Lena'));
+  // Managing includes every right, so Code is checked along with it.
   fireEvent.press(await screen.findByText('Can manage'));
+  await waitFor(() =>
+    expect(setRights).toHaveBeenCalledWith('p1', 'u-lena', {
+      canExecute: true,
+      canCode: true,
+      canManage: true,
+    }),
+  );
+});
+
+// Unchecking Edit must take Code with it: the server refuses Code without Edit,
+// and the person would otherwise keep a right the sheet no longer shows.
+it('clears what builds on a right that is unchecked', async () => {
+  const setRights = jest.fn().mockResolvedValue(member({ canExecute: false }));
+  const client = {
+    getProjectTeam: jest
+      .fn()
+      .mockResolvedValue({ members: [member({ canCode: true })], invitations: [] }),
+    setProjectMemberRights: setRights,
+  } as unknown as VerityClient;
+  render(<ProjectTeamView client={client} projectId="p1" />);
+  expect(await screen.findByText('Code')).toBeOnTheScreen();
+  fireEvent.press(screen.getByText('Lena'));
+  expect(screen.getByRole('checkbox', { name: /Can work with code/ })).toBeChecked();
+  fireEvent.press(screen.getByText('Can edit'));
+  await waitFor(() =>
+    expect(setRights).toHaveBeenCalledWith('p1', 'u-lena', {
+      canExecute: false,
+      canCode: false,
+      canManage: false,
+    }),
+  );
+});
+
+// A server that predates Code reports no `canCode` and refuses the field: the
+// sheet offers no Code row and sends the rights as before.
+it('offers no Code right against a server that predates it', async () => {
+  const setRights = jest.fn().mockResolvedValue(member({ canCode: undefined, canManage: true }));
+  const client = {
+    getProjectTeam: jest
+      .fn()
+      .mockResolvedValue({ members: [member({ canCode: undefined })], invitations: [] }),
+    setProjectMemberRights: setRights,
+  } as unknown as VerityClient;
+  render(<ProjectTeamView client={client} projectId="p1" />);
+  fireEvent.press(await screen.findByText('Lena'));
+  expect(screen.queryByText('Can work with code')).not.toBeOnTheScreen();
+  fireEvent.press(screen.getByText('Can manage'));
   await waitFor(() =>
     expect(setRights).toHaveBeenCalledWith('p1', 'u-lena', { canExecute: true, canManage: true }),
   );
@@ -126,11 +180,16 @@ it('creates an invitation with the chosen right and opens it', async () => {
   const client = {
     getProject: jest.fn().mockResolvedValue({ project: { id: 'p1', name: 'verity' } }),
     createProjectInvitation: create,
+    networkShares: { listProjectFolders: jest.fn().mockResolvedValue([]) },
   } as unknown as VerityClient;
   render(<InviteView client={client} projectId="p1" />);
   fireEvent.changeText(screen.getByLabelText('Your name, as invited people see it'), ' Holger ');
   fireEvent.changeText(screen.getByLabelText('Who are you inviting?'), 'Mia');
-  fireEvent.press(screen.getByText('Can read'));
+  // Edit is checked by default; unchecking it leaves reading. Without word that
+  // the server knows Code, the page does not offer it.
+  expect(screen.queryByText('Can manage')).not.toBeOnTheScreen();
+  expect(screen.queryByText('Can work with code')).not.toBeOnTheScreen();
+  fireEvent.press(screen.getByText('Can edit'));
   fireEvent.press(screen.getByText('Create invitation'));
   await waitFor(() =>
     expect(create).toHaveBeenCalledWith('p1', {
@@ -143,6 +202,75 @@ it('creates an invitation with the chosen right and opens it', async () => {
     expect(mockRouter.replace).toHaveBeenCalledWith({
       pathname: '/project/[id]/settings/invitation',
       params: { id: 'p1', invitationId: invitation.id },
+    }),
+  );
+});
+
+it('gives the invitee the chosen network folder levels, and none without Edit', async () => {
+  const create = jest.fn().mockResolvedValue({ invitation, linkFields: null });
+  const folder = (id: string, name: string) => ({
+    id,
+    connectionId: 'nas',
+    connectionLabel: 'Studio NAS',
+    path: `Projects/${name}`,
+    name,
+    accessMode: 'read-only' as const,
+    stale: false,
+    members: [],
+  });
+  const client = {
+    getProject: jest.fn().mockResolvedValue({ project: { id: 'p1', name: 'verity' } }),
+    createProjectInvitation: create,
+    networkShares: {
+      listProjectFolders: jest
+        .fn()
+        .mockResolvedValue([folder('f1', 'Briefs'), folder('f2', 'Archive')]),
+    },
+  } as unknown as VerityClient;
+  render(<InviteView client={client} projectId="p1" />);
+  fireEvent.changeText(screen.getByLabelText('Who are you inviting?'), 'Jordan');
+  expect(await screen.findByText('Briefs')).toBeOnTheScreen();
+  expect(screen.getByText('Studio NAS › Projects › Archive')).toBeOnTheScreen();
+  // Rows in order: Briefs, Archive; both start without access.
+  fireEvent.press(screen.getAllByText('Read & write')[0]!);
+  fireEvent.press(screen.getByText('Create invitation'));
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith('p1', {
+      inviteeName: 'Jordan',
+      canExecute: true,
+      networkShareAccess: [{ folderId: 'f1', accessMode: 'read-write' }],
+    }),
+  );
+  // Folders are used through agents: without Edit the choice is gone and nothing is sent.
+  fireEvent.press(screen.getByText('Can edit'));
+  expect(screen.queryByText('Read & write')).not.toBeOnTheScreen();
+  expect(screen.getByText(/Needs Edit/)).toBeOnTheScreen();
+  fireEvent.press(screen.getByText('Create invitation'));
+  await waitFor(() =>
+    expect(create).toHaveBeenLastCalledWith('p1', { inviteeName: 'Jordan', canExecute: false }),
+  );
+});
+
+it('invites with Code only when it is chosen, and checks Edit along with it', async () => {
+  const create = jest.fn().mockResolvedValue({ invitation, linkFields: null });
+  const client = {
+    getProject: jest.fn().mockResolvedValue({ project: { id: 'p1', name: 'verity' } }),
+    createProjectInvitation: create,
+    networkShares: { listProjectFolders: jest.fn().mockResolvedValue([]) },
+  } as unknown as VerityClient;
+  render(<InviteView client={client} projectId="p1" code />);
+  fireEvent.changeText(screen.getByLabelText('Who are you inviting?'), 'Kim');
+  expect(screen.getByRole('checkbox', { name: /Can work with code/ })).not.toBeChecked();
+  // Uncheck Edit first: checking Code must bring it back.
+  fireEvent.press(screen.getByText('Can edit'));
+  fireEvent.press(screen.getByText('Can work with code'));
+  expect(screen.getByRole('checkbox', { name: /Can edit/ })).toBeChecked();
+  fireEvent.press(screen.getByText('Create invitation'));
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith('p1', {
+      inviteeName: 'Kim',
+      canExecute: true,
+      canCode: true,
     }),
   );
 });
@@ -192,10 +320,12 @@ it('revokes the invitation after confirming', async () => {
   expect(done).toHaveBeenCalled();
 });
 
+// Against a server that predates Code the invite page must not offer it: that
+// server refuses the field, so the team page passes no word of it along.
 it('offers to invite again where a join did not go through', async () => {
   const client = {
     getProjectTeam: jest.fn().mockResolvedValue({
-      members: [member({})],
+      members: [member({ canCode: undefined })],
       invitations: [{ ...invitation, state: 'failed' }],
     }),
   } as unknown as VerityClient;
@@ -206,4 +336,72 @@ it('offers to invite again where a join did not go through', async () => {
     pathname: '/project/[id]/settings/invite',
     params: { id: 'p1' },
   });
+});
+
+// Without team sharing the invitation page used to say "Preparing the link…"
+// until the invitation expired. Inviting is hidden, without anything to buy.
+it('offers no invitation where team sharing is unavailable, and says so', async () => {
+  const client = {
+    getProjectTeam: jest.fn().mockResolvedValue({
+      members: [member({})],
+      invitations: [{ ...invitation, state: 'failed' }],
+      teamSharing: 'not_entitled',
+    }),
+  } as unknown as VerityClient;
+  render(<ProjectTeamView client={client} projectId="p1" />);
+  expect(
+    await screen.findByText("Team sharing isn't available for this installation"),
+  ).toBeOnTheScreen();
+  expect(screen.queryByText('Invite a person')).not.toBeOnTheScreen();
+  // A failed invitation opens itself, to be revoked, not an invite that is refused.
+  fireEvent.press(screen.getByText('Invitation for Mia'));
+  expect(mockRouter.push).toHaveBeenCalledWith({
+    pathname: '/project/[id]/settings/invitation',
+    params: { id: 'p1', invitationId: invitation.id },
+  });
+});
+
+it('keeps offering invitations while Uplink is only offline', async () => {
+  const client = {
+    getProjectTeam: jest.fn().mockResolvedValue({
+      members: [member({})],
+      invitations: [],
+      teamSharing: 'uplink_offline',
+    }),
+  } as unknown as VerityClient;
+  render(<ProjectTeamView client={client} projectId="p1" />);
+  expect(await screen.findByText('Invite a person')).toBeOnTheScreen();
+  expect(
+    screen.queryByText("Team sharing isn't available for this installation"),
+  ).not.toBeOnTheScreen();
+});
+
+it('explains a link that cannot come instead of preparing it, and still revokes', async () => {
+  const revoke = jest.fn().mockResolvedValue(undefined);
+  const get = jest
+    .fn()
+    .mockResolvedValueOnce({ invitation, linkFields: null, teamSharing: 'uplink_offline' })
+    .mockResolvedValue({ invitation, linkFields: null, teamSharing: 'not_entitled' });
+  const client = {
+    getProjectInvitation: get,
+    revokeProjectInvitation: revoke,
+  } as unknown as VerityClient;
+  jest.useFakeTimers();
+  try {
+    render(<InvitationView client={client} projectId="p1" invitationId={invitation.id} />);
+    // Offline is temporary: the page keeps waiting, and says for what.
+    expect(await screen.findByText('Waiting for the connection to Uplink')).toBeOnTheScreen();
+    await act(async () => {
+      jest.advanceTimersByTime(3_000);
+    });
+    expect(
+      await screen.findByText("Team sharing isn't available for this installation"),
+    ).toBeOnTheScreen();
+    expect(screen.queryByText('Preparing the link…')).not.toBeOnTheScreen();
+  } finally {
+    jest.useRealTimers();
+  }
+  fireEvent.press(screen.getByText('Revoke invitation'));
+  fireEvent.press(await screen.findByText('Revoke'));
+  await waitFor(() => expect(revoke).toHaveBeenCalledWith('p1', invitation.id));
 });

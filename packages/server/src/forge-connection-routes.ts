@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { SealedError, type EventStore } from '@verity/store';
+import { SealedError, type EventStore, type ForgeConnection } from '@verity/store';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { ForgejoRequestError, ForgejoTransport } from './forgejo-transport.js';
@@ -11,6 +11,20 @@ const connectionBody = z.object({
   customCaPem: z.string().max(256_000).nullable().optional(),
 });
 const patchBody = connectionBody.omit({ baseUrl: true }).partial();
+
+/** The repositories a Forgejo connection's token reaches, archived ones left out. */
+export async function forgejoRepositories(
+  store: Pick<EventStore, 'forgeConnections'>,
+  connection: Pick<ForgeConnection, 'id' | 'baseUrl' | 'customCaPem'>,
+) {
+  const transport = new ForgejoTransport(
+    connection.baseUrl,
+    async () =>
+      (await store.forgeConnections.credentials(connection.id))?.personalToken ?? undefined,
+    connection.customCaPem,
+  );
+  return (await transport.repositories()).filter((repository) => !repository.archived);
+}
 
 export function registerForgeConnectionRoutes(
   app: FastifyInstance,
@@ -134,14 +148,7 @@ export function registerForgeConnectionRoutes(
     if (!connection) return reply.code(404).send({ error: 'connection not found' });
     if (connection.provider !== 'forgejo') return { repositories: await githubRepositories() };
     try {
-      const transport = new ForgejoTransport(
-        connection.baseUrl,
-        async () => (await store.forgeConnections.credentials(id))?.personalToken ?? undefined,
-        connection.customCaPem,
-      );
-      return {
-        repositories: (await transport.repositories()).filter((repository) => !repository.archived),
-      };
+      return { repositories: await forgejoRepositories(store, connection) };
     } catch (error) {
       return failure(reply, error);
     }

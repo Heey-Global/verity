@@ -1,6 +1,5 @@
 import { ScrollView, View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
-import { VerityHeader } from '../../components/home/HomeInbox';
 import { HomeTabBar } from '../../components/home/HomeTabBar';
 import {
   Button,
@@ -21,7 +20,7 @@ function Sections({ home = false, selected = false }: { home?: boolean; selected
   const context = (value: string) => (home ? `verity · ${value}` : value);
   return (
     <>
-      <SectionHeader title="Needs you · 1" variant="eyebrow" flush />
+      <SectionHeader title="Needs you · 1" flush />
       <Group>
         <Row
           title="Project status indicators"
@@ -38,7 +37,7 @@ function Sections({ home = false, selected = false }: { home?: boolean; selected
           }
         />
       </Group>
-      <SectionHeader title="In progress · 2" variant="eyebrow" flush />
+      <SectionHeader title="In progress · 2" flush />
       <Group>
         <Row
           title="Agent startup"
@@ -64,7 +63,7 @@ function Sections({ home = false, selected = false }: { home?: boolean; selected
           onPress={ignore}
         />
       </Group>
-      <SectionHeader title="Results · 2" variant="eyebrow" flush />
+      <SectionHeader title="Results · 2" flush />
       <Group>
         <Row
           title="Clarify causes"
@@ -118,7 +117,6 @@ export function HomeGroups() {
   return (
     <View style={styles.root}>
       <ScrollView contentContainerStyle={styles.content}>
-        <VerityHeader summary="1 needs you · 2 in progress · 1 new result" />
         <Sections home />
       </ScrollView>
       <HomeTabBar tab="home" onChange={ignore} count={1} bottomInset={0} />
@@ -131,7 +129,7 @@ export function ProjectGroups() {
       <ScrollView contentContainerStyle={styles.content}>
         <WorkHeader />
         <Sections />
-        <SectionHeader title="Content" variant="eyebrow" />
+        <SectionHeader title="Content" />
         <Group>
           <Row title="Wiki" leading={{ icon: 'book-open' }} navigates />
           <Row title="Sources" leading={{ icon: 'folder' }} navigates />
@@ -146,7 +144,6 @@ export function DesktopGroups() {
     <View style={styles.desktop}>
       <View style={styles.sidebar}>
         <ScrollView contentContainerStyle={styles.content}>
-          <VerityHeader summary="1 needs you · 2 in progress · 1 new result" />
           <Sections home selected />
         </ScrollView>
         <HomeTabBar tab="home" onChange={ignore} count={1} bottomInset={0} />

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { createTestDb, type TestDb } from './testing.js';
+import { createIsolatedTestDb, createTestDb, type TestDb } from './testing.js';
 import { EventStore } from './store.js';
 import { createSealableSecretCipher } from './crypto.js';
 
@@ -156,4 +156,45 @@ it('updates Matrix poll metadata without fencing while fencing every real endpoi
     endpoint: 'https://changed.example.org',
   });
   expect(fenced).toBe(2);
+});
+
+it('reuses the outer transaction across stores sharing a root and isolates a separate root', async () => {
+  const separate = await createIsolatedTestDb();
+  try {
+    const shared = new EventStore(ctx.db);
+    const rollback = new Error('rollback outer transaction');
+    const outerUrl = 'https://outer-transaction.example.org';
+    const separateUrl = 'https://separate-transaction.example.org';
+
+    await expect(
+      ctx.store.withEgressDestinationTransaction(async () => {
+        await shared.withEgressDestinationTransaction(async () => {
+          await shared.updateVeritySettings({ opencodeBaseUrl: outerUrl });
+        });
+        expect(await ctx.store.readEgressDestinationUrls()).toContain(outerUrl);
+
+        const separateRollback = new Error('rollback separate transaction');
+        await expect(
+          separate.store.withEgressDestinationTransaction(async () => {
+            await separate.store.updateVeritySettings({ opencodeBaseUrl: separateUrl });
+            expect(await separate.store.readEgressDestinationUrls()).toContain(separateUrl);
+            throw separateRollback;
+          }),
+        ).rejects.toBe(separateRollback);
+        expect(await separate.store.readEgressDestinationUrls()).not.toContain(separateUrl);
+        expect(await ctx.store.readEgressDestinationUrls()).toContain(outerUrl);
+
+        await separate.store.withEgressDestinationTransaction(async () => {
+          expect(await separate.store.readEgressDestinationUrls()).not.toContain(outerUrl);
+          await separate.store.updateVeritySettings({ opencodeBaseUrl: separateUrl });
+        });
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+
+    expect(await ctx.store.readEgressDestinationUrls()).not.toContain(outerUrl);
+    expect(await separate.store.readEgressDestinationUrls()).toContain(separateUrl);
+  } finally {
+    await separate.close();
+  }
 });

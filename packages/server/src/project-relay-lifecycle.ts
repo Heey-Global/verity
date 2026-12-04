@@ -37,6 +37,8 @@ export interface ProjectRelayRuntime {
    * caller can tell "restarted" from "there is nothing left to restart".
    */
   ensureRunning?(): Promise<void>;
+  /** Notify consumers once an adopted relay that restarted is registered as active. */
+  onRestartedDuringAdoption?: () => void;
 }
 
 /** Start failed after acquiring a retryable runtime resource. */
@@ -161,7 +163,9 @@ export class ProjectRelayLifecycle {
   }
 
   /** Wake a retained relay generation with newly issued capabilities. Unlike
-   * {@link resume}, this follows an intentional sleep that revoked the old ones. */
+   * {@link resume}, this follows an intentional sleep that revoked the old ones.
+   * A registration of the same generation that is still held is retired first;
+   * one of a different generation is refused. */
   async reactivate(binding: ProjectRelayBinding): Promise<ProjectRelayActivation> {
     if (this.closed) throw new Error('project relay lifecycle is closed');
     return this.serialize(sandboxKey(binding), () => this.reactivateExclusive(binding));
@@ -376,7 +380,8 @@ export class ProjectRelayLifecycle {
 
   private async reactivateExclusive(binding: ProjectRelayBinding): Promise<ProjectRelayActivation> {
     validateBinding(binding);
-    if (this.active.has(sandboxKey(binding))) {
+    const held = this.active.get(sandboxKey(binding));
+    if (held !== undefined && held.containerGeneration !== binding.containerGeneration) {
       throw new Error(`project relay already active: ${sandboxKey(binding)}`);
     }
     this.starting.set(sandboxKey(binding), {
@@ -384,6 +389,14 @@ export class ProjectRelayLifecycle {
       containerGeneration: binding.containerGeneration,
     });
     try {
+      // A wake only follows a sleep, so a registration of this very generation is
+      // left over: a health probe that adopted the retained relay while the
+      // Sandbox slept, or a sleep that could not finish. Refusing here failed
+      // every later wake the same way until a deprovision cleared the entry.
+      // Retire it exactly as sleep would (its authority is revoked, the relay
+      // container is kept for adoption) and wake with fresh capabilities. The
+      // claim above already covers the generation, so the GC never sees it unheld.
+      if (held !== undefined) await this.sleepExclusive(binding);
       const activation = await this.startClaimed(binding, true, true);
       if (activation === undefined)
         throw new Error('project relay reactivation returned no capabilities');
@@ -474,6 +487,7 @@ export class ProjectRelayLifecycle {
       }
       throw error;
     }
+    if (!issueCapabilities) runtime?.onRestartedDuringAdoption?.();
   }
 
   private async stopExclusive(sandbox: ProjectRelaySandbox): Promise<void> {

@@ -1,9 +1,14 @@
-import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import {
+  BranchSwitcherSheet,
+  EngineSwitcherSheet,
+} from '../../components/session/SessionSwitchers';
+import { PermissionRequestPreview } from '../../components/session/PermissionRequestPreview';
+import { GmailSendPreview } from '../../components/session/GmailSendPreview';
 import { TranscriptPositionCover } from '../../components/TranscriptPositionCover';
 import { SessionPeopleProvider, useMessageSender } from '../../components/SessionPeople';
-import { SessionRepositories } from '../../components/project/SessionRepositories';
-import { ProjectInquiryCards } from '../../components/project/ProjectInquiryCards';
-import { WikiDetails } from '../../components/WikiDetails';
+import { NetworkApprovalPrompt } from '../../components/NetworkApprovalPrompt';
+import * as Requests from '../../components/session/SessionRequests';
+import { SecretApprovalCard } from '../../components/SecretApprovalCard';
 import { mockupBarView, mockupRoundView, qaAssignmentView } from '@verity/mobile';
 import { connectionFailureKind, projectTitle } from '@verity/mobile';
 import { Card, CardHead } from '../../components/ui/Card';
@@ -19,19 +24,19 @@ import {
 } from '../../components/project/managedServerApproval';
 import { useGoogleAccountAvailability } from '../../hooks/useGoogleAccountAvailability';
 import { useFocusedSessionRead } from '../../hooks/useFocusedSessionRead';
+import { useSessionCollaboration } from '../../hooks/useSessionCollaboration';
 import { useConnectionRecovered, useHidesConnectionError } from '../../hooks/useServerConnection';
 import { useSessionGoogleStatus } from '../../hooks/useSessionGoogleStatus';
 import { reportRecordedScrollDiagnostic } from '../../lib/scrollDiagnostics';
-import { SessionBar, SessionBarContent, SessionBarTarget } from '../../components/ui/SessionBar';
+import { ChangeSubmissionBar } from '../../components/session/ChangeSubmissionBar';
+import { AiAccountRequired } from '../../components/session/AiAccountRequired';
+import { LocalMergeBar } from '../../components/session/LocalMergeBar';
 import {
   VulnerabilityFixSheet,
   VulnerabilityStarterCard,
 } from '../../components/vulnerability/VulnerabilityStarterCard';
 import { SplitScreenRedirect } from '../../components/SplitScreenRedirect';
 import { sessionLayout } from '../../lib/sessionLayout';
-import type { GoogleMenuAccess } from '../../lib/attachMenu';
-import { driveOverview, singleDriveFolderPath } from '../../lib/driveHierarchy';
-import type { ProjectDriveFolder } from '@verity/mobile';
 import type { PackageFindings } from '../../components/vulnerability/PackageFindings';
 import {
   useGoogleAccountPicker,
@@ -39,15 +44,18 @@ import {
 } from '../../components/settings/GoogleAccountPicker';
 import { MatrixSendPreview } from '../../components/ui/MatrixSendPreview';
 import { Button } from '../../components/ui/Button';
+import { SessionBanner } from '../../components/session/SessionBanner';
+import { SessionHeaderTitle } from '../../components/session/SessionHeaderTitle';
+import { useSessionIssueLink } from '../../components/session/SessionIssueLink';
+import { useProjectName } from '../../hooks/useProjectName';
 import { useDeferredSessionWork } from '../../hooks/useDeferredSessionWork';
 import { meetingSavedCard, latestMeetingCards } from '../../lib/meetingSavedCard';
 import { SavedMeetingCard } from '../../components/meeting/SavedMeetingCard';
-import { isLinkableSession } from '../../lib/sessionLinks';
 import { SessionSettingsDialog } from '../../components/SessionSettingsDialog';
-import { CodeHostIcon } from '../../components/CodeHostIcon';
+import { PullRequestBarGroup } from '../../components/session/PullRequestBarGroup';
+import { QueuedMessages } from '../../components/session/QueuedMessages';
 import { useFeatureHint } from '../../components/FeatureHint';
 import { appendHelpQuestion } from '../../lib/featureHints';
-import { TranscriptTimingContext } from '../../components/TranscriptRow';
 import {
   KnowledgeSaveContext,
   KnowledgeSaveProvider,
@@ -63,49 +71,38 @@ import { markSessionSwitch, sessionSwitchTiming } from '@verity/mobile';
 import { PinnedPlan } from '../../components/PinnedPlan';
 import {
   HighlightedSearchText,
-  MarkdownLine,
-  MarkdownTable,
   MarkdownText,
   markdownStyles,
   SearchHighlightContext,
   type OpenAppLink,
   type OpenLocalFile,
 } from '../../components/chat/MarkdownText';
-import { shouldSendWebKey } from '../../lib/composerWebKey';
-import { subscribeLiveRefresh } from '../../lib/liveConnection';
+import { waitForSessionIdle } from '../../lib/waitForSessionIdle';
 import { openTasksPanel } from '../../lib/taskPanelEvents';
 import { ActionMenu } from '../../components/ActionMenu';
-import { SlowSpinner } from '../../components/SlowSpinner';
-import { FileTextEditor } from '../../components/files/FileTextEditor';
-import { FileContentPreview } from '../../components/files/FileContentPreview';
 // Session chat screen: the live transcript for one Claude Code session plus the
 // operator input bar. Binds @verity/mobile's headless SessionModel via useSession
 // (live WS stream → reducer → Message[]) and renders each canonical message kind
 // with our own components — user bubbles, agent text with fenced-code blocks, tool
 // cards, and lifecycle event rows. The input bar (text + mic/attach placeholders)
-// sits inside an animated frame so it rises above the keyboard. All
-// StyleSheet.create-using components live in this file so the Unistyles Babel
-// plugin (root: 'app') processes them.
+// sits inside an animated frame so it rises above the keyboard. The Unistyles
+// Babel plugin processes route styles and extracted sheet components.
 import {
   type AgentTextMessage,
   type Attachment,
   type AutomationProposalMessage,
   type AttachmentUpload,
-  type BranchSwitchRequest,
-  type DriveFile,
   type SessionAutomation,
   VerityApiError,
   type VerityClient,
   type ChoicesMessage,
+  type CollaborationEntry,
   type Message,
   type ChoicesOption,
   type ModeSwitchMessage,
   type PendingMessage,
   type PendingPermission,
   type PermissionDecision,
-  type RateLimitNotice,
-  type SessionFileEntry,
-  type SessionFileContent,
   type SessionFileRoot,
   type SessionGoogleWorkspaceFile,
   type MockupReview,
@@ -115,8 +112,6 @@ import {
   agentEventDescriptor,
   splitNoticeText,
   briefingExtent,
-  engineLabel,
-  groupModelsByEngine,
   formatChoiceAnswer,
   planProposal,
   planProposalRevision,
@@ -128,8 +123,6 @@ import {
   START_PLANNING_TOOL,
   freezeTranscriptTail,
   frozenTranscriptRows,
-  gmailPreviewHtml,
-  formatAttachmentSize,
   gmailSendSummary,
   matrixSendSummary,
   calendarChangeSummary,
@@ -137,32 +130,20 @@ import {
   schedulingCardDecision,
   schedulingCardEdit,
   type SchedulingCardEdit,
-  forgeRefUrl,
-  providerName,
   isSessionImageFilePath,
   groupRows,
   reconcileTranscriptRows,
   withPlanningSnapshot,
-  pullRequestMergeButton,
-  pullRequestStatusText,
-  modelRateLimited,
   modelDisplayName,
   excludedAgentsNote,
   orderModels,
-  partitionModels,
   publishSessionAutomationMutation,
-  parseBranchIssue,
   rateLimitNotice,
   rateLimitNoticeText,
   rateLimitNoticeTone,
   rowKey,
   rowRecycleType,
-  secretGrantScopes,
-  brokeredAuthSentence,
   permissionSummary,
-  trustedCliCommandLine,
-  trustedCliRiskSentence,
-  brokeredHttpSummary,
   listSessionsSentence,
   listSessionsSummary,
   permissionInputText,
@@ -170,20 +151,16 @@ import {
   packageInstallSummary,
   packageInstallDecision,
   KNOWLEDGE_PUBLISH_EXPLANATION,
-  printableFileHtml,
   sessionHandoffCaveats,
   sessionHandoffSummary,
   sessionProgressSummary,
   recentSessionMessagesSummary,
   spellOutBidiControls,
-  trustedCliSecretLabel,
-  trustedCliSummary,
   sessionFileTargetFromLocalLink,
   splitRichText,
   toolCallView,
   planHeadline,
   type PlanView,
-  type PullRequestBlockReason,
   trustedCliUnlockCandidate,
   type FrozenTranscriptTail,
   type GmailSessionConnection,
@@ -197,14 +174,11 @@ import {
 } from '@verity/mobile';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { TranscriptScrollView } from '../../components/TranscriptScrollView';
-import * as Haptics from 'expo-haptics';
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
   createContext,
   memo,
   type ComponentProps,
-  type ReactNode,
-  type RefObject,
   useCallback,
   useContext,
   useEffect,
@@ -218,14 +192,12 @@ import {
   Animated,
   AppState,
   Easing,
-  FlatList,
   InteractionManager,
   Keyboard,
   Linking,
   Modal,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
-  PanResponder,
   Platform,
   Pressable,
   ScrollView,
@@ -238,40 +210,40 @@ import {
   type ViewStyle,
   type ViewToken,
 } from 'react-native';
-import { WebView } from 'react-native-webview';
 import { openLocalPreview } from '../../components/project/previewAccess';
-import { openFailureAlert, RunningServerCard } from '../../components/project/RunningServerCard';
-import { StaticPreviewSheet } from '../../components/project/StaticPreviewSheet';
-import { SessionFolderRow } from '../../components/SessionFolderRow';
-import { type FileAction, FileActionMenu } from '../../components/files/FileActionMenu';
-import { SystemNotice, SystemNoticeIndicator, useConfirm } from '../../components/ui';
-import { deleteSessionRequest } from '../../lib/deleteSessionRequest';
-import { FileRowActions } from '../../components/files/FileRowActions';
-import { FileBreadcrumb } from '../../components/files/FileBreadcrumb';
-import { useCodeWorkspaceAvailability } from '../../components/files/useCodeWorkspaceAvailability';
-import { FileRootTabs } from '../../components/files/FileRootTabs';
-import { CodeWorkspaceNotice } from '../../components/files/CodeWorkspaceNotice';
-import { FileNameDialog } from '../../components/files/FileNameDialog';
 import {
-  FileSheetHeader,
-  HeaderIconButton,
-  HeaderTextButton,
-} from '../../components/files/FileSheetHeader';
+  openFailureAlert,
+  RunningServerCard,
+  runningServerHints,
+} from '../../components/project/RunningServerCard';
+import { StaticPreviewSheet } from '../../components/project/StaticPreviewSheet';
+import {
+  PinnedScroll,
+  pinnedCardLayout,
+  SystemNotice,
+  SystemNoticeIndicator,
+  useConfirm,
+} from '../../components/ui';
+import { deleteSessionRequest } from '../../lib/deleteSessionRequest';
+import { ResizableSheetPanel } from '../../components/files/ResizableSheet';
+import { KNOWLEDGE_ICON } from '../../components/files/knowledgeIcon';
+import { SessionFilesSheet } from '../../components/files/session/SessionFilesSheet';
+import { SessionConnectionBars } from '../../components/session/SessionConnectionBars';
 import { usePermissionHaptic } from '../../components/usePermissionHaptic';
 import * as Clipboard from 'expo-clipboard';
-import { Directory as FsDirectory, File as FsFile, Paths } from 'expo-file-system';
+import { File as FsFile } from 'expo-file-system';
 // expo-image (not RN Image) for attachments: it lazily fetches + disk-caches by
 // URL, so a referenced image loads only when its row is on screen and is cached
 // across reopens — the backlog of images never loads up front.
 import type { ImageSource } from 'expo-image';
 import { Image as ExpoImage } from '../../components/ui/Image';
 import { UITextView } from 'react-native-uitextview';
-import { KeyboardStickyView } from 'react-native-keyboard-controller';
 import Reanimated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { Icon, type IconName } from '../../components/Icon';
+import { CollaborationRow, CollaborationSheet } from '../../components/session/collaboration';
 import {
   AutomationBar,
   AutomationProposalCard,
@@ -279,23 +251,26 @@ import {
   SessionStarterCard,
   type AutomationProposalState,
 } from '../../components/SessionAutomation';
-import { DragSource } from '../../components/DragSource';
-import { DropZone } from '../../components/DropZone';
 import { ImageLightbox } from '../../components/ImageLightbox';
-import { PromptComposerInput } from '../../components/PromptComposerInput';
+import { MessageAttachments } from '../../components/MessageAttachments';
+import {
+  Composer,
+  type SessionComposerProps,
+  MAX_ATTACHMENTS_PER_TURN,
+} from '../../components/composer/Composer';
 import { WorkingDot } from '../../components/WorkingDot';
 import {
   hardwareKeyboardDetection,
   isExternalKeyboardHeight,
   shouldPreserveComposerFocus,
-  shouldSubmitOnReturn,
 } from '../../hardwareKeyboard';
 import { type Bookmarks, useBookmarks } from '../../hooks/useBookmarks';
 import { useSessionPreviewReads } from '../../hooks/useSessionPreviewReads';
-import { type UseBranches, useBranches } from '../../hooks/useBranches';
+import { type BranchPullRequest, type UseBranches, useBranches } from '../../hooks/useBranches';
 import { shouldShowPullRequest } from '../../lib/pullRequestVisibility';
 import { useModels } from '../../hooks/useModels';
 import { useAttachmentMenuAnchor } from '../../hooks/useAttachmentMenuAnchor';
+import { useComposerAttachments } from '../../hooks/useComposerAttachments';
 import {
   MockupPager,
   MockupReviewBar,
@@ -311,28 +286,15 @@ import { TranscriptRow } from '../../components/TranscriptRow';
 import { isProjectSessionModel } from '../../lib/projectSessionModels';
 import { isSameAutomation } from '../../lib/automationText';
 import { useSession } from '../../hooks/useSession';
-import { type VoiceState, useVoiceInput } from '../../hooks/useVoiceInput';
-import { type AttachAnchor, attachMenuRows } from '../../lib/attachMenu';
-import {
-  type DroppedFileDescriptor,
-  captureImage,
-  pickMeetingAudioAsset,
-  droppedFileData,
-  pickSessionFiles,
-  releaseDroppedFile,
-  readMeetingAudioUpload,
-  pickFiles,
-  pickImagesFromLibrary,
-  readDroppedAttachments,
-} from '../../lib/attachments';
+import { useOverviewProjects } from '../../lib/overviewProjects';
+import { useVoiceInput } from '../../hooks/useVoiceInput';
+import type { AttachAnchor } from '../../lib/attachMenu';
+import { AttachMenu } from '../../components/AttachMenu';
+import { pickMeetingAudioAsset, readMeetingAudioUpload } from '../../lib/attachments';
 import { getAuthToken } from '../../lib/authToken';
 import { createVerityClient, getVerityBaseUrl } from '../../lib/client';
-import { isDemoMode } from '../../lib/demoMode';
-import { downloadPinnedFile } from '../../lib/pinnedTransport';
-import { getServerProfile } from '../../lib/serverProfile';
 import { subscribeVoiceShortcut } from '../../lib/voiceShortcut';
 import { MEETING_AUDIO_ENABLED } from '../../lib/featureFlags';
-import { ensureGoogleWorkspaceAccess } from '../../lib/googleDrive';
 import {
   connectSessionGoogleService,
   disconnectSessionGoogleService,
@@ -340,35 +302,13 @@ import {
   GOOGLE_SERVICE_NAMES,
   type GoogleService,
 } from '../../lib/sessionGoogleAccess';
-import {
-  type ClickModifiers,
-  type DragFileItem,
-  dragItemsForRow,
-  fileNameFromPath,
-  isSelectableFile,
-  isTextPreviewCandidate,
-  mimeTypeForFile,
-  retainVisibleSelection,
-  selectionForModifierClick,
-  selectionSummary,
-  toggleFileSelection,
-} from '../../lib/fileSelection';
-import {
-  breadcrumbSegments,
-  cacheDirectoryName,
-  fileEntryMeta,
-  fileIcon,
-  loadPrintModule,
-  loadSharingModule,
-  parentPath,
-  pdfFileName,
-  fileDeletionBatch,
-  renameProblem,
-} from '../../lib/sessionFileUi';
+import { fileNameFromPath } from '../../lib/fileSelection';
+import { useIsAdministrator } from '../../lib/useIsAdministrator';
+import { sessionAccess } from '../../lib/sessionAccess';
 import {
   claimPendingMeetingUpload,
   meetingAudioRequestText,
-  meetingTranscriptionReadiness,
+  meetingUploadReadiness,
   pendingUploadActionAfterBackendChoice,
   restorePendingMeetingUpload,
   shouldShowLocalMeetingUpload,
@@ -409,7 +349,6 @@ import {
 } from '../../lib/transcriptAnchor';
 import { settleTranscriptJump } from '../../lib/transcriptJump';
 import { formatResetDisplay, formatTurnTimestamp } from '../../lib/time';
-import { WEB_NO_FOCUS_RING } from '../../lib/webFocusRing';
 import { toneColor } from '../../theme/tokens';
 import { tint } from '../../components/ui/tint';
 
@@ -419,10 +358,8 @@ import { tint } from '../../components/ui/tint';
 // (Cross-app-restart persistence would need AsyncStorage — a follow-up.)
 const draftStore = new Map<string, string>();
 
-const MAX_ATTACHMENTS_PER_TURN = 8;
 // Points at 72 PPI (~18 mm). iOS takes page margins only from this option; the
 // document's own `@page` rule covers Android.
-const PRINT_MARGINS = { top: 50, bottom: 50, left: 50, right: 50 };
 // A history page is an append behind the viewport, so nothing has to be corrected
 // afterwards — but FlashList still measures the new rows over the following frames.
 // Treat the page as "settling" until then so an automatic follow-up load cannot stack
@@ -431,59 +368,6 @@ const HISTORY_APPEND_SETTLE_MS = 200;
 const HISTORY_APPEND_SETTLE_FALLBACK_MS = 2000;
 /** Upper bound on the jump cover; the passes themselves finish in about two seconds. */
 const JUMP_FAIL_SAFE_MS = 4000;
-
-async function waitForSessionIdle(client: VerityClient, sessionId: string): Promise<void> {
-  await new Promise<void>((resolve, reject) => {
-    let finished = false;
-    let reading = false;
-    let again = false;
-    let detach = () => {};
-    const timeout = setTimeout(
-      () =>
-        finish(
-          new Error(
-            'The session is still busy. The meeting prompt will retry when this chat opens again.',
-          ),
-        ),
-      120_000,
-    );
-    const finish = (error?: unknown): void => {
-      if (finished) return;
-      finished = true;
-      clearTimeout(timeout);
-      detach();
-      if (error) reject(error);
-      else resolve();
-    };
-    const read = async (): Promise<void> => {
-      if (finished) return;
-      if (reading) {
-        again = true;
-        return;
-      }
-      reading = true;
-      try {
-        const activity = await client.getActivity(sessionId);
-        if (!activity.busy && activity.queued.length === 0) finish();
-      } catch (error) {
-        finish(error);
-      } finally {
-        reading = false;
-        if (again && !finished) {
-          again = false;
-          void read();
-        }
-      }
-    };
-    detach = subscribeLiveRefresh(
-      client,
-      read,
-      (path) => path === `/sessions/${encodeURIComponent(sessionId)}/activity`,
-      [{ path: `/sessions/${encodeURIComponent(sessionId)}/activity` }],
-    );
-    void read();
-  });
-}
 
 interface LocalMeetingUploadActivity {
   id: string;
@@ -632,7 +516,7 @@ interface SessionActions {
   sendTurn: (prompt: string) => void;
   /** A turn is in flight — chips deactivate so a stale choice can't be re-sent. */
   sending: boolean;
-  /** Session can't be resumed (worktree gone) — chips are inert. */
+  /** No turn can start here — worktree gone or no Execute — so chips are inert. */
   dead: boolean;
   /** Focus the input bar (the "Custom answer" chip → free-text reply). */
   focusInput: () => void;
@@ -656,35 +540,15 @@ interface SessionActions {
   decidingPlanning: boolean;
   /** The plan card's "Implement plan": the tap itself is the operator's approval. */
   implementPlan: (revision?: number) => void;
-  /** The mockup review, so a presented round shows the current verdicts. */
+  sessionId: string;
   mockupReview: MockupReview | undefined;
-  /** Open the full-screen mockup review at a screen. */
   openMockups: (screen?: string) => void;
 }
 
 const SessionActionsContext = createContext<SessionActions | null>(null);
 
-// Bookmark state (#bookmarks), provided once by `SessionChat` so a deep transcript
-// row (`<AgentMarkdown>`) can toggle its own message's bookmark without threading a
-// callback through `renderRow`. Null outside a provider — the affordance renders
-// nothing rather than crashing (never happens in practice; the FlashList is always
-// wrapped).
+// Transcript rows use this context for bookmark actions.
 const BookmarksContext = createContext<Bookmarks | null>(null);
-// Knowledge — Project and Global alike — has one symbol across the app, so the
-// message "…" sheet, the Explorer tabs and its breadcrumb all read as the same
-// thing; the labels tell the two scopes apart.
-const KNOWLEDGE_ICON: IconName = 'book-open';
-// Where the native drag zone owns the long press; see the row's onLongPress.
-const longPressDrags = Platform.OS === 'ios' && Platform.isPad;
-
-const FILE_ROOT_ICON: Record<SessionFileRoot, IconName> = {
-  worktree: 'folder',
-  knowledge: KNOWLEDGE_ICON,
-  shared: KNOWLEDGE_ICON,
-  documents: KNOWLEDGE_ICON,
-  sources: KNOWLEDGE_ICON,
-  drafts: 'folder',
-};
 
 const SessionFileOpenContext = createContext<OpenLocalFile | null>(null);
 const AppLinkOpenContext = createContext<OpenAppLink | null>(null);
@@ -733,6 +597,7 @@ export const SessionChat = memo(function SessionChat({
     markSessionSwitch(switchTiming, 'session-screen-react-commit');
     return () => markSessionSwitch(switchTiming, 'session-screen-cleanup');
   }, [switchTiming]);
+  const administrator = useIsAdministrator();
   const insets = useSafeAreaInsets();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const { theme } = useUnistyles();
@@ -753,6 +618,8 @@ export const SessionChat = memo(function SessionChat({
     googleStatus,
     people,
     viewerUserId,
+    sendRefusal,
+    viewer,
     detailLoaded,
     switchingModel,
     modelSwitchPending,
@@ -779,7 +646,7 @@ export const SessionChat = memo(function SessionChat({
     completeMockups,
     decidingPermission,
     permissionError,
-    sendTurn,
+    sendTurn: sendSessionTurn,
     cancel,
     cancelWaiting,
     dismissPending,
@@ -793,6 +660,14 @@ export const SessionChat = memo(function SessionChat({
     loadOlder,
     loadOlderUntil,
   } = useSession(client, sessionId, baseUrl);
+  // What this person may do here; the server checks every action again.
+  const access = sessionAccess(viewer, administrator, detailLoaded === true);
+  const readOnly = !access.run;
+  // Every way to start a turn (chips, Try again, a restored draft, voice) ends here.
+  const sendTurn = useCallback<typeof sendSessionTurn>(
+    (...turn) => (readOnly ? Promise.resolve(false) : sendSessionTurn(...turn)),
+    [readOnly, sendSessionTurn],
+  );
   // A server update or outage is the header's connection bar's to show; the
   // stream reconnects by itself, history and metadata reload once it is back.
   const hidesHistoryError = useHidesConnectionError(historyError);
@@ -805,9 +680,6 @@ export const SessionChat = memo(function SessionChat({
     sessionId,
     initialListLoaded || (loaded && session.messages.length === 0) || locallyCreated,
   );
-  const [linkedSessions, setLinkedSessions] = useState<
-    Awaited<ReturnType<VerityClient['listSessionLinks']>>
-  >([]);
   const [pendingLinkedMessages, setPendingLinkedMessages] = useState<
     Awaited<ReturnType<VerityClient['listPendingLinkedMessages']>>
   >([]);
@@ -816,16 +688,8 @@ export const SessionChat = memo(function SessionChat({
     null,
   );
   useEffect(() => {
-    setLinkedSessions([]);
     setPendingLinkedMessages([]);
   }, [client, sessionId]);
-  const readLinks = useCallback(
-    async (signal: AbortSignal) => {
-      const links = await client.listSessionLinks(sessionId, signal);
-      if (!signal.aborted) setLinkedSessions(links);
-    },
-    [client, sessionId],
-  );
   const readApprovals = useCallback(
     async (signal: AbortSignal) => {
       const items = await client.listPendingLinkedMessages(sessionId, signal);
@@ -833,7 +697,7 @@ export const SessionChat = memo(function SessionChat({
     },
     [client, sessionId],
   );
-  useFocusedSessionRead(client, sessionId, 'links', optionalWorkReady, readLinks);
+  const collaboration = useSessionCollaboration(client, sessionId, optionalWorkReady);
   useFocusedSessionRead(
     client,
     sessionId,
@@ -857,29 +721,18 @@ export const SessionChat = memo(function SessionChat({
       })
       .finally(() => setDecidingLinkedMessage(null));
   };
-  const disconnectLinkedSession = (link: (typeof linkedSessions)[number]) => {
-    Alert.alert(
-      'Disconnect sessions?',
-      `Stop sharing agent messages with ${link.name ?? link.sessionId}?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Disconnect',
-          style: 'destructive',
-          onPress: () => {
-            void client
-              .unlinkSessions(sessionId, link.sessionId)
-              .then(() => {
-                setLinkedSessions((current) =>
-                  current.filter((item) => item.sessionId !== link.sessionId),
-                );
-              })
-              .catch(() => Alert.alert('Disconnect failed', 'Please try again.'));
-          },
-        },
-      ],
-    );
-  };
+  // Beside Home the linked session replaces this one in the right pane; on its
+  // own screen it opens on top, so back returns here.
+  const openLinkedSession = (link: { sessionId: string }) =>
+    embedded
+      ? router.setParams({
+          selected: link.sessionId,
+          targetMessageId: undefined,
+          targetSearchQuery: undefined,
+          retrySecret: undefined,
+          mockups: undefined,
+        })
+      : router.push({ pathname: '/session/[id]', params: { id: link.sessionId } });
   const compactLandscape =
     Platform.OS === 'ios' && !Platform.isPad && windowWidth > windowHeight && !embedded;
   usePermissionHaptic(loaded, session.pendingPermission?.toolUseId);
@@ -1171,16 +1024,16 @@ export const SessionChat = memo(function SessionChat({
   // also falls back to the load-once value rather than winning as ''.
   const effectiveBranch = liveBranch || branches.current;
   const currentLabel = effectiveBranch?.trim() || sessionFallback;
-  // Issue # comes from the branch name (#125, works before any PR). The PR chip has
-  // moved out of the header — the bottom PR status bar surfaces the PR now.
-  const issueNumber = parseBranchIssue(effectiveBranch);
-  // Tappable Issue chip (#161): build the code-host URL from the server-surfaced owner/
-  // repo and, for Forgejo, its host. `forgeRefUrl` returns null when owner/repo is
-  // unknown (no remote / older server) — the chip then renders non-tappable, never
-  // linking to a broken URL.
-  const repoIdentity = { owner: branches.owner, repo: branches.repo, host: branches.codeHost };
-  const issueUrl = forgeRefUrl('issue', repoIdentity, issueNumber);
-  const codeHostName = providerName(branches.codeHost?.provider ?? 'github');
+  // The issue chip and its menu: the server's link, or on an older server the issue
+  // the branch names (#125). The PR now sits in the bottom PR status bar instead.
+  const issueLink = useSessionIssueLink({
+    client,
+    sessionId,
+    projectId,
+    branch: effectiveBranch,
+    branches,
+    editable: !readOnly,
+  });
   // Open PRs cannot be dismissed, so they can render immediately. Wait for the
   // dismissed-state cache only for terminal PRs to avoid flashing a hidden bar.
   const [pullRequestBarReady, setPullRequestBarReady] = useState(() =>
@@ -1198,26 +1051,22 @@ export const SessionChat = memo(function SessionChat({
       active = false;
     };
   }, []);
-  const pullRequestKey = branches.pullRequest
-    ? `${sessionId}:${String(branches.pullRequest.number)}:${branches.pullRequest.phase}`
-    : null;
-  const pullRequestDismissed =
-    branches.pullRequest?.phase !== 'open' &&
-    pullRequestKey !== null &&
-    dismissedPullRequests.store.has(pullRequestKey);
-  const visiblePullRequest = shouldShowPullRequest(
-    branches.pullRequest?.phase,
-    pullRequestBarReady,
-    pullRequestDismissed,
-  )
-    ? branches.pullRequest
-    : null;
-  const dismissPullRequest = useCallback(() => {
-    if (pullRequestKey === null) return;
-    dismissedPullRequests.store.add(pullRequestKey);
+  const pullRequestKey = (pr: BranchPullRequest) =>
+    [sessionId, ...(pr.repository ? [pr.repository.id] : []), pr.number, pr.phase].join(':');
+  const visiblePullRequests = branches.pullRequests.filter((pr) =>
+    shouldShowPullRequest(
+      pr,
+      pullRequestBarReady,
+      dismissedPullRequests.store.has(pullRequestKey(pr)) ||
+        (pr.repository?.isDefault === true &&
+          dismissedPullRequests.store.has([sessionId, pr.number, pr.phase].join(':'))),
+    ),
+  );
+  const dismissPullRequest = (pr: BranchPullRequest) => {
+    dismissedPullRequests.store.add(pullRequestKey(pr));
     dismissedPullRequests.persist();
     bumpPullRequestBarVersion((version) => version + 1);
-  }, [pullRequestKey]);
+  };
   // When the live branch diverges from the load-once branch list (an external/agent
   // checkout the switcher didn't initiate), refresh the list so its rows AND the PR
   // chip track the new branch too. Converges in one step (refresh makes them match),
@@ -2437,27 +2286,8 @@ export const SessionChat = memo(function SessionChat({
   // sheet, which jumps back to the message.
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
   const [sessionSettingsOpen, setSessionSettingsOpen] = useState(false);
-  const [settingsProjects, setSettingsProjects] = useState<
-    Awaited<ReturnType<VerityClient['listProjects']>>
-  >([]);
-  const [settingsSessions, setSettingsSessions] = useState<
-    Awaited<ReturnType<VerityClient['listSessions']>>
-  >([]);
-  useEffect(() => {
-    if (!sessionSettingsOpen) return;
-    let active = true;
-    void Promise.all([client.listProjects(), client.listSessions()])
-      .then(([projects, sessions]) => {
-        if (active) {
-          setSettingsProjects(projects);
-          setSettingsSessions(sessions);
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, [client, sessionSettingsOpen]);
+  const settingsProjects = useOverviewProjects(client, sessionSettingsOpen);
+  const headerProjectName = useProjectName(client, projectId);
   const askHelp = (question: string) => {
     voice.abort();
     setDraft((current) => appendHelpQuestion(current, question));
@@ -2664,9 +2494,11 @@ export const SessionChat = memo(function SessionChat({
     highlightMessage,
     syncTailFreeze,
   ]);
-  // Pending image uploads for the NEXT turn (picked but not yet sent, raw base64).
-  // Cleared on send. Kept in screen state (not the draft cache) — transient.
-  const [attachments, setAttachments] = useState<AttachmentUpload[]>([]);
+  // Pending uploads for the NEXT turn (raw base64) and the add menu that picks them,
+  // shared with Verity's panel. Cleared on send; screen state, not the draft cache.
+  const picker = useComposerAttachments();
+  const { attachments, setAttachments, attachingRecent } = picker;
+  const { menuOpen: attachMenuOpen, setMenuOpen: setAttachMenuOpen } = picker;
   const [saveAttachmentsToKnowledge, setSaveAttachmentsToKnowledge] = useState(false);
   useEffect(() => {
     if (attachments.length === 0) setSaveAttachmentsToKnowledge(false);
@@ -2738,7 +2570,7 @@ export const SessionChat = memo(function SessionChat({
   }, [client, embedded, loaded, retrySecret, session.messages, sessionId]);
 
   useEffect(() => {
-    if (!retrySecret || !loaded || sending || busy || dead) return;
+    if (!retrySecret || !loaded || sending || busy || dead || readOnly) return;
     const failedCall = trustedCliUnlockCandidate(session.messages);
     if (failedCall?.id !== retrySecret) {
       router.setParams({ retrySecret: undefined });
@@ -2787,6 +2619,7 @@ export const SessionChat = memo(function SessionChat({
     embedded,
     loaded,
     retrySecret,
+    readOnly,
     sendTurn,
     sending,
     session.messages,
@@ -2798,7 +2631,9 @@ export const SessionChat = memo(function SessionChat({
     (draft.trim().length > 0 || attachments.length > 0) &&
     attachments.length <= MAX_ATTACHMENTS_PER_TURN &&
     !sending &&
-    !dead;
+    !attachingRecent &&
+    !dead &&
+    !readOnly;
   // Show a one-time rate-limit banner only when the 5h window is exhausted
   // (status !== 'allowed'); the common 'allowed' case shows nothing.
   const rateNotice = rateLimitNotice(session.rateLimit);
@@ -2838,13 +2673,19 @@ export const SessionChat = memo(function SessionChat({
     },
     [cancelPendingUserScrollSettle, cancelRestoreTimers, repinToLatestEdge],
   );
+  // A decision held on this session's own card is answered here, not in the peer.
+  const openCollaborator = (entry: CollaborationEntry) =>
+    entry.state === 'waitingForYou' &&
+    pendingLinkedMessages.some((item) => item.targetSessionId === entry.sessionId)
+      ? scrollToLatest(true)
+      : openLinkedSession(entry);
   const onMergePullRequest = useCallback<UseBranches['mergePullRequest']>(
-    (number) => {
+    (number, repositoryId, expectedHeadSha) => {
       // Merging dispatches a server-authored transcript turn for both success and
       // rejection. Treat the button press like sending a prompt: return to the live
       // edge now and keep following until that notification arrives.
       scrollToLatest(true);
-      return branches.mergePullRequest(number);
+      return branches.mergePullRequest(number, repositoryId, expectedHeadSha);
     },
     [branches.mergePullRequest, scrollToLatest],
   );
@@ -2856,7 +2697,7 @@ export const SessionChat = memo(function SessionChat({
   }, [branches.saveToProject, scrollToLatest]);
   const voiceAbort = voice.abort;
   voiceAutoSendRef.current = async (text) => {
-    if (!text || sending || dead || attachments.length > 0) return false;
+    if (!text || sending || attachingRecent || dead || attachments.length > 0) return false;
     const accepted = await sendTurn(text);
     if (!accepted) return false;
     scrollToLatest(true);
@@ -2865,15 +2706,7 @@ export const SessionChat = memo(function SessionChat({
   };
   const onSend = useCallback(() => {
     const prompt = draft.trim();
-    // Enforce the cap here as well as through `canSend`: hardware Enter invokes
-    // this callback directly and can bypass the disabled send button. Restored
-    // queue backlogs may exceed the cap and must remain intact until trimmed.
-    if (
-      (prompt.length === 0 && attachments.length === 0) ||
-      attachments.length > MAX_ATTACHMENTS_PER_TURN ||
-      sending
-    )
-      return;
+    if (!canSend) return; // Hardware Enter can invoke this with the button disabled.
     // End any live dictation FIRST (#133): otherwise the voice hook's next (partial/
     // final) result writes the transcript back into the field right after we clear
     // it, and recording stays on. `abort()` swallows the trailing result; no-op idle.
@@ -2927,7 +2760,7 @@ export const SessionChat = memo(function SessionChat({
   }, [
     draft,
     attachments,
-    sending,
+    canSend,
     sendTurn,
     scrollToLatest,
     setDraft,
@@ -2942,49 +2775,13 @@ export const SessionChat = memo(function SessionChat({
   // cleanup, then dispatches the agent-facing post-merge turn while keeping the
   // visible transcript prompt compact.
 
-  // Cap on attachments per turn — mirrors the server's MAX_ATTACHMENTS so the UI
-  // never lets the operator build a turn the server will 400.
-  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const {
     connected: googleConnected,
     loading: googleCatalogLoading,
     error: googleCatalogError,
   } = useGoogleAccountAvailability(client, sessionId, attachMenuOpen);
-  // Screen position of the composer's paperclip, so the attach menu docks to it.
-  const [attachAnchor, setAttachAnchor] = useState<AttachAnchor | null>(null);
-  // Merge a picker's result into `attachments`, capping at MAX_ATTACHMENTS. The
-  // picker fns throw a user-facing message on failure — a silent no-op would look
-  // like a dead button.
-  const performPick = useCallback(
-    (pick: (remaining: number) => Promise<AttachmentUpload[]>) => {
-      void (async () => {
-        const remaining = MAX_ATTACHMENTS_PER_TURN - attachments.length;
-        if (remaining <= 0) return;
-        try {
-          const picked = await pick(remaining);
-          if (picked.length === 0) return;
-          setAttachments((cur) => [...cur, ...picked].slice(0, MAX_ATTACHMENTS_PER_TURN));
-        } catch (error) {
-          Alert.alert('Could not attach', error instanceof Error ? error.message : String(error));
-        }
-      })();
-    },
-    [attachments.length],
-  );
-  // iOS can't present the native picker while the attach menu is still animating
-  // away, so on iOS we stash the chosen picker and fire it from the menu's
-  // `onDismiss`. Android has no such collision — run it straight away.
-  const pendingPickRef = useRef<((remaining: number) => Promise<AttachmentUpload[]>) | null>(null);
   const pendingMeetingAudioRef = useRef(false);
   const uploadMeetingAudioRef = useRef<() => void>(() => undefined);
-  const choosePick = useCallback(
-    (pick: (remaining: number) => Promise<AttachmentUpload[]>) => {
-      setAttachMenuOpen(false);
-      if (Platform.OS === 'ios') pendingPickRef.current = pick;
-      else performPick(pick);
-    },
-    [performPick],
-  );
   const uploadMeetingAudio = useCallback(() => {
     void (async () => {
       let localId: string | undefined;
@@ -2992,8 +2789,7 @@ export const SessionChat = memo(function SessionChat({
       let clearLocalImmediately = false;
       let scheduleLocalFallbackClear = false;
       try {
-        const settings = await client.getMeetingTranscriptionBackendStatus();
-        const readiness = meetingTranscriptionReadiness(settings);
+        const readiness = await meetingUploadReadiness(client, administrator);
         if (readiness.state === 'choose') {
           const choose = (mode: 'local' | 'external') => {
             void client
@@ -3104,7 +2900,7 @@ export const SessionChat = memo(function SessionChat({
         }
       }
     })();
-  }, [client, sessionId]);
+  }, [administrator, client, sessionId]);
   uploadMeetingAudioRef.current = uploadMeetingAudio;
   useEffect(() => {
     if (!MEETING_AUDIO_ENABLED) return;
@@ -3173,18 +2969,15 @@ export const SessionChat = memo(function SessionChat({
         await resumePending();
         return;
       }
-      let status: Awaited<ReturnType<typeof client.getMeetingTranscriptionBackendStatus>>;
-      try {
-        status = await client.getMeetingTranscriptionBackendStatus();
-      } catch (error) {
+      const readiness = await meetingUploadReadiness(client, administrator).catch((error) => {
         restorePendingMeetingUpload(sessionId, { ...pending, transcriptUploaded: false });
         Alert.alert(
           'Could not check transcription backend',
           error instanceof Error ? error.message : String(error),
         );
-        return;
-      }
-      const readiness = meetingTranscriptionReadiness(status);
+        return null;
+      });
+      if (readiness === null) return;
       if (readiness.state === 'ready') {
         await resumePending();
         return;
@@ -3241,40 +3034,15 @@ export const SessionChat = memo(function SessionChat({
         );
       }
     })();
-  }, [client, sessionId]);
+  }, [administrator, client, sessionId]);
+  const { runPendingPick: runPendingAttachmentPick } = picker;
   const runPendingPick = useCallback(() => {
-    const pick = pendingPickRef.current;
-    pendingPickRef.current = null;
-    if (pick) performPick(pick);
+    runPendingAttachmentPick();
     if (pendingMeetingAudioRef.current) {
       pendingMeetingAudioRef.current = false;
       uploadMeetingAudio();
     }
-  }, [performPick, uploadMeetingAudio]);
-  const onCapturePhoto = useCallback(() => choosePick(() => captureImage()), [choosePick]);
-  const onPickPhotos = useCallback(() => choosePick((r) => pickImagesFromLibrary(r)), [choosePick]);
-  const onPickFiles = useCallback(() => choosePick((r) => pickFiles(r)), [choosePick]);
-  const onDropFiles = useCallback(
-    (files: Parameters<typeof readDroppedAttachments>[0]) => {
-      void (async () => {
-        // Unlike an interactive picker, native drop loading may finish after
-        // another attachment source has filled the remaining slots. Always run
-        // the reader so its `finally` removes every native temporary copy.
-        const remaining = Math.max(0, MAX_ATTACHMENTS_PER_TURN - attachments.length);
-        try {
-          const dropped = await readDroppedAttachments(files, remaining);
-          if (dropped.length === 0) return;
-          setAttachments((current) => [...current, ...dropped].slice(0, MAX_ATTACHMENTS_PER_TURN));
-        } catch (error) {
-          Alert.alert('Could not attach', error instanceof Error ? error.message : String(error));
-        }
-      })();
-    },
-    [attachments.length],
-  );
-  const onDropRejected = useCallback((errors: string[]) => {
-    if (errors.length > 0) Alert.alert('Could not attach', errors.join('\n'));
-  }, []);
+  }, [runPendingAttachmentPick, uploadMeetingAudio]);
   const onPickMeetingAudio = useCallback(() => {
     setAttachMenuOpen(false);
     if (Platform.OS === 'ios') pendingMeetingAudioRef.current = true;
@@ -3290,7 +3058,7 @@ export const SessionChat = memo(function SessionChat({
   }, [sessionId, voice, featureHint.confirm]);
   const onConnectGoogleService = useCallback(
     (service: GoogleService) => {
-      const isCurrent = invalidateGoogleStatus();
+      const isCurrent = invalidateGoogleStatus(service);
       if (!isCurrent()) return;
       setAttachMenuOpen(false);
       void (async () => {
@@ -3323,19 +3091,18 @@ export const SessionChat = memo(function SessionChat({
           inheriting: status.mode === 'inherit' && status.enabled,
         });
         if (action === 'none') return;
+        const setConnection = {
+          gmail: setGmailConnection,
+          calendar: setCalendarConnection,
+          contacts: setContactsConnection,
+        }[service];
         if (action === 'inherit') {
-          await client.setSessionGoogleAccess(sessionId, service, { mode: 'inherit' });
+          const connection = await client.setSessionGoogleAccess(sessionId, service, {
+            mode: 'inherit',
+          });
           if (!isCurrent()) return;
-          const [gmail, calendar, contacts] = await Promise.all([
-            client.getSessionGmailConnection(sessionId),
-            client.getSessionCalendarConnection(sessionId),
-            client.getSessionContactsConnection(sessionId),
-          ]);
-          if (!isCurrent()) return;
-          invalidateGoogleStatus();
-          setGmailConnection(gmail);
-          setCalendarConnection(calendar);
-          setContactsConnection(contacts);
+          invalidateGoogleStatus('refresh');
+          setConnection(connection);
           return;
         }
         const result = await connectSessionGoogleService(
@@ -3346,12 +3113,8 @@ export const SessionChat = memo(function SessionChat({
           isCurrent,
         );
         if (!isCurrent()) return;
-        invalidateGoogleStatus();
-        if (result.kind === 'session') {
-          setGmailConnection(result.connections.gmail);
-          setCalendarConnection(result.connections.calendar);
-          setContactsConnection(result.connections.contacts);
-        }
+        invalidateGoogleStatus('refresh');
+        if (result.kind === 'session') setConnection(result.connection);
       })().catch((error: unknown) => {
         if (!isCurrent()) return;
         Alert.alert(
@@ -3362,79 +3125,36 @@ export const SessionChat = memo(function SessionChat({
     },
     [client, projectId, sessionId, chooseGoogleAccount, invalidateGoogleStatus],
   );
-  const onConnectGmail = useCallback(
-    () => onConnectGoogleService('gmail'),
-    [onConnectGoogleService],
-  );
-  const onConnectCalendar = useCallback(
-    () => onConnectGoogleService('calendar'),
-    [onConnectGoogleService],
-  );
-  const onConnectContacts = useCallback(
-    () => onConnectGoogleService('contacts'),
-    [onConnectGoogleService],
-  );
   const disableGoogleService = useCallback(
     (service: GoogleService) => {
-      const isCurrent = invalidateGoogleStatus();
+      const isCurrent = invalidateGoogleStatus(service);
+      if (!isCurrent()) return;
       void disconnectSessionGoogleService(client, sessionId, projectId, service)
         .then(() => {
           if (!isCurrent()) return;
-          invalidateGoogleStatus();
-          if (service === 'gmail')
-            setGmailConnection((current) =>
-              current === null
-                ? null
-                : {
-                    ...current,
-                    enabled: false,
-                    mode: 'disabled',
-                    source: null,
-                    accountEmail: null,
-                  },
-            );
-          else if (service === 'calendar')
-            setCalendarConnection((current) =>
-              current === null
-                ? null
-                : {
-                    ...current,
-                    enabled: false,
-                    mode: 'disabled',
-                    source: null,
-                    accountEmail: null,
-                  },
-            );
-          else
-            setContactsConnection((current) =>
-              current === null
-                ? null
-                : {
-                    ...current,
-                    enabled: false,
-                    mode: 'disabled',
-                    source: null,
-                    accountEmail: null,
-                  },
-            );
+          invalidateGoogleStatus('refresh');
+          const disable = <
+            T extends
+              GmailSessionConnection | CalendarSessionConnection | ContactsSessionConnection,
+          >(
+            current: T | null,
+          ): T | null =>
+            current === null
+              ? null
+              : { ...current, enabled: false, mode: 'disabled', source: null, accountEmail: null };
+          if (service === 'gmail') setGmailConnection(disable);
+          else if (service === 'calendar') setCalendarConnection(disable);
+          else setContactsConnection(disable);
         })
-        .catch((error: unknown) =>
+        .catch((error: unknown) => {
+          if (!isCurrent()) return;
           Alert.alert(
             'Could not disconnect Google service',
             error instanceof Error ? error.message : String(error),
-          ),
-        );
+          );
+        });
     },
     [client, projectId, sessionId, invalidateGoogleStatus],
-  );
-  const disableGmail = useCallback(() => disableGoogleService('gmail'), [disableGoogleService]);
-  const disableCalendar = useCallback(
-    () => disableGoogleService('calendar'),
-    [disableGoogleService],
-  );
-  const disableContacts = useCallback(
-    () => disableGoogleService('contacts'),
-    [disableGoogleService],
   );
   const clearWorkspaceFile = useCallback(() => {
     if (workspaceFile === null) return;
@@ -3467,14 +3187,11 @@ export const SessionChat = memo(function SessionChat({
       ],
     );
   }, [client, sessionId, workspaceFile, invalidateGoogleStatus]);
-  const onAttach = useCallback((anchor: AttachAnchor) => {
-    setAttachAnchor(anchor);
-    setAttachMenuOpen(true);
-  }, []);
-
-  const onRemoveAttachment = useCallback((index: number) => {
-    setAttachments((cur) => cur.filter((_, i) => i !== index));
-  }, []);
+  const onToggleConnector = useCallback(
+    (service: GoogleService, on: boolean) =>
+      on ? onConnectGoogleService(service) : disableGoogleService(service),
+    [onConnectGoogleService, disableGoogleService],
+  );
 
   // Quick-Action chips (issue #97): rows reach these through context so a tapped
   // option dispatches a turn, and the "Custom answer" chip focuses the input.
@@ -3663,7 +3380,7 @@ export const SessionChat = memo(function SessionChat({
     () => ({
       sendTurn: sendQuickReply,
       sending,
-      dead,
+      dead: dead || readOnly,
       focusInput,
       recoverPending: onDismissPendingEcho,
       lastUserPrompt,
@@ -3676,6 +3393,7 @@ export const SessionChat = memo(function SessionChat({
       planningPlan,
       decidingPlanning,
       implementPlan,
+      sessionId,
       mockupReview,
       openMockups,
     }),
@@ -3683,6 +3401,7 @@ export const SessionChat = memo(function SessionChat({
       sendQuickReply,
       sending,
       dead,
+      readOnly,
       focusInput,
       onDismissPendingEcho,
       lastUserPrompt,
@@ -3695,6 +3414,7 @@ export const SessionChat = memo(function SessionChat({
       planningPlan,
       decidingPlanning,
       implementPlan,
+      sessionId,
       mockupReview,
       openMockups,
     ],
@@ -3912,8 +3632,8 @@ export const SessionChat = memo(function SessionChat({
   // read as a tappable Back-style button. Rendering our own header lets the branch be
   // plain inline text (no box) while keeping it tappable to open the switcher. Back
   // chevron + title replace the native equivalents.
-  // One row: back, a left-aligned title block (name over branch) that truncates, and
-  // the round action buttons pinned right.
+  // One row: back, a centred title block (name over project, branch and issue)
+  // that truncates, and the round action buttons pinned right.
   // When `embedded`, this renders inline in a two-pane layout (the embedding screen
   // owns the route header): no back button (no pane-local back nav) and `theme.spacing.sm`
   // top padding instead of the safe-area inset (the pane sits below the app header).
@@ -3949,39 +3669,19 @@ export const SessionChat = memo(function SessionChat({
             </Pressable>
           </View>
         )}
-        {/* Title block: the session name with quiet context underneath — the branch
-            as a bare glyph that opens the switcher (#91, where its full name is
-            shown) and the issue as a bare `#123`. A long-press on a header action
-            briefly swaps this line for the action's name. */}
-        <View style={styles.headerTitleBlock}>
-          <Text style={styles.headerTitle} numberOfLines={1} accessibilityRole="header">
-            {sessionFallback}
-          </Text>
-          {headerHint !== null ? (
-            <Text style={[styles.headerBranch, styles.headerHintText]} numberOfLines={1}>
-              {headerHint}
-            </Text>
-          ) : (
-            <View style={styles.headerSubtitle}>
-              <Pressable
-                onPress={() => setSwitcherOpen(true)}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel={`Current branch ${currentLabel}. Tap to switch branch.`}
-                style={styles.headerBranchBtn}
-              >
-                <Icon name="git-branch" size={13} color={theme.colors.textFaint} />
-              </Pressable>
-              {issueNumber !== null ? (
-                <IssueRef number={issueNumber} url={issueUrl} hostName={codeHostName} />
-              ) : null}
-            </View>
-          )}
-        </View>
+        <SessionHeaderTitle
+          title={sessionFallback}
+          projectName={headerProjectName}
+          hint={headerHint}
+          branchLabel={currentLabel}
+          onOpenBranches={() => setSwitcherOpen(true)}
+          issue={issueLink.issue}
+          onAddIssue={issueLink.onAddIssue}
+        />
         {/* Actions sit on the title row as large round buttons, so the header needs a
             single row and the targets are big enough to hit and recognise. */}
         <View style={styles.headerActions}>
-          {projectId ? (
+          {projectId && !readOnly ? (
             <HeaderActionButton
               icon="monitor"
               label="Preview"
@@ -4021,31 +3721,16 @@ export const SessionChat = memo(function SessionChat({
           ) : null}
         </View>
       </View>
-      {linkedSessions.length > 0 ? (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.headerLinks}
-          accessibilityLabel="Linked sessions"
-        >
-          {linkedSessions.map((link) => (
-            <View key={link.sessionId} style={styles.headerLinkChip}>
-              <Icon name="link" size={13} color={theme.colors.action} />
-              <Text style={styles.headerLinkText} numberOfLines={1}>
-                {link.projectName} · {link.name ?? link.sessionId}
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Disconnect ${link.name ?? link.sessionId}`}
-                hitSlop={8}
-                onPress={() => disconnectLinkedSession(link)}
-              >
-                <Icon name="x" size={15} color={theme.colors.textMuted} />
-              </Pressable>
-            </View>
-          ))}
-        </ScrollView>
-      ) : null}
+      <CollaborationRow {...collaboration.row} onOpenEntry={openCollaborator} />
+      <CollaborationSheet
+        visible={collaboration.sheetOpen}
+        entries={collaboration.entries}
+        onOpen={(entry) => {
+          collaboration.closeSheet();
+          openCollaborator(entry);
+        }}
+        onClose={collaboration.closeSheet}
+      />
     </View>
   );
 
@@ -4099,6 +3784,7 @@ export const SessionChat = memo(function SessionChat({
         // The spinner belongs to the OLDEST end, which in the newest-first
         // list is the footer. It sits behind the viewport, so unlike the
         // former header spinner it cannot shift a single visible row.
+        ListHeaderComponent={<Requests.TranscriptRequestTail style={styles.invertedItem} />}
         ListFooterComponent={
           <View style={[styles.olderSpinner, styles.invertedItem]}>
             <ActivityIndicator
@@ -4143,6 +3829,34 @@ export const SessionChat = memo(function SessionChat({
     ],
   );
 
+  const waiting = session.pendingPermission;
+  const pendingId = waiting?.toolUseId;
+  const requests = Requests.useSessionRequests(
+    client,
+    sessionId,
+    !!projectId,
+    pendingId,
+    permissionError,
+  );
+  // A hidden waiting request leaves the composer for the end of the chat, still open.
+  const hidden = pendingId !== undefined && requests.dismissed.has(pendingId);
+  const permissionPrompt =
+    waiting &&
+    !(planning === 'active' && planningPlan != null && isPlanImplementationPermission(waiting)) ? (
+      <PermissionPrompt
+        sessionId={sessionId}
+        pending={waiting}
+        deciding={decidingPermission === waiting.toolUseId}
+        dead={dead && !pendingLinkedMessages.some((item) => item.id === waiting.toolUseId)}
+        approvedForDelivery={pendingLinkedMessages.some(
+          (item) => item.id === waiting.toolUseId && item.approved,
+        )}
+        onDecide={decidePermission}
+        canAnswer={access.known ? !readOnly : null}
+        onDismiss={hidden ? undefined : () => requests.dismiss([waiting.toolUseId])}
+      />
+    ) : null;
+  const requestTail = hidden ? permissionPrompt : null;
   finishChatWork();
   return (
     <Reanimated.View
@@ -4152,212 +3866,112 @@ export const SessionChat = memo(function SessionChat({
       style={[styles.flex, keyboardAvoidance.frameStyle]}
     >
       {embedded ? headerBar : <Stack.Screen options={{ header: () => headerBar }} />}
-      {workspaceFile !== null ? (
-        <View style={styles.workspaceFileBar}>
-          <Pressable
-            style={styles.slideDeckLink}
-            onPress={() => void Linking.openURL(workspaceFile.webViewLink).catch(() => undefined)}
-            accessibilityRole="link"
-            accessibilityLabel={`${workspaceFile.name}. Open in Google ${
-              workspaceFile.kind === 'slides'
-                ? 'Slides'
-                : workspaceFile.kind === 'sheets'
-                  ? 'Sheets'
-                  : 'Docs'
-            }.`}
-          >
-            <Icon
-              name={
-                workspaceFile.kind === 'slides'
-                  ? 'monitor'
-                  : workspaceFile.kind === 'sheets'
-                    ? 'grid'
-                    : 'file-text'
-              }
-              size={16}
-              color={theme.colors.action}
-            />
-            <Text style={styles.slideDeckName} numberOfLines={1}>
-              {workspaceFile.name}
-              {workspaceFile.accountEmail ? ` · ${workspaceFile.accountEmail}` : ''} ↗
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={clearWorkspaceFile}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={`Stop editing ${workspaceFile.name}`}
-          >
-            <Icon name="x" size={16} color={theme.colors.textMuted} />
-          </Pressable>
-        </View>
-      ) : null}
-      {googleAccountSheet}
-      {automation ? (
-        <AutomationBar
-          automation={automation}
-          onOpen={openAutomation}
-          onDelete={deleteAutomation}
-        />
-      ) : null}
-      {gmailConnection?.enabled ? (
-        <View style={styles.workspaceFileBar}>
-          <Pressable
-            style={styles.slideDeckLink}
-            onPress={() => onConnectGoogleService('gmail')}
-            accessibilityRole="button"
-            accessibilityLabel="Change Gmail account"
-          >
-            <Icon name="mail" size={16} color={theme.colors.action} />
-            <Text style={styles.slideDeckName} numberOfLines={1}>
-              Gmail{gmailConnection.source === 'project' ? ' · Project access' : ''}
-              {gmailConnection.accountEmail ? ` · ${gmailConnection.accountEmail}` : ''}
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={disableGmail}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={'Disable Gmail for this chat'}
-          >
-            <Icon name="x" size={16} color={theme.colors.textMuted} />
-          </Pressable>
-        </View>
-      ) : null}
-      {calendarConnection?.enabled ? (
-        <View style={styles.workspaceFileBar}>
-          <Pressable
-            style={styles.slideDeckLink}
-            onPress={() => onConnectGoogleService('calendar')}
-            accessibilityRole="button"
-            accessibilityLabel="Change Google Calendar account"
-          >
-            <Icon name="calendar" size={16} color={theme.colors.action} />
-            <Text style={styles.slideDeckName} numberOfLines={1}>
-              Google Calendar{calendarConnection.source === 'project' ? ' · Project access' : ''}
-              {calendarConnection.accountEmail ? ` · ${calendarConnection.accountEmail}` : ''}
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={disableCalendar}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={'Disable Google Calendar for this chat'}
-          >
-            <Icon name="x" size={16} color={theme.colors.textMuted} />
-          </Pressable>
-        </View>
-      ) : null}
-      {contactsConnection?.enabled ? (
-        <View style={styles.workspaceFileBar}>
-          <Pressable
-            style={styles.slideDeckLink}
-            onPress={() => onConnectGoogleService('contacts')}
-            accessibilityRole="button"
-            accessibilityLabel="Change Google Contacts account"
-          >
-            <Icon name="users" size={16} color={theme.colors.action} />
-            <Text style={styles.slideDeckName} numberOfLines={1}>
-              Google Contacts{contactsConnection.source === 'project' ? ' · Project access' : ''}
-              {contactsConnection.accountEmail ? ` · ${contactsConnection.accountEmail}` : ''}
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={disableContacts}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={'Disable Google Contacts for this chat'}
-          >
-            <Icon name="x" size={16} color={theme.colors.textMuted} />
-          </Pressable>
-        </View>
-      ) : null}
-      {/* Below the connection bars (Docs, Gmail, Calendar, Contacts): those
-          describe the session itself, while a server comes and goes. */}
-      {session.devServers
-        ?.filter((server) => server.scope !== 'project')
-        .map((server) => {
-          // A managed server is named by its entry and opened through it: its
-          // address is the reserved one, not a fresh ad hoc share.
-          const entry = server.managedInstanceId
-            ? managedByInstance.get(server.managedInstanceId)
-            : undefined;
-          // The overview holds both access switches, so the card leads there.
-          const openEntry = () => {
-            setStaticPreviewOpen(true);
-          };
-          return (
-            <RunningServerCard
-              key={server.port}
-              server={entry ? { ...server, name: entry.name } : server}
-              managed={entry}
-              opening={previewOpening === server.port}
-              disabled={previewOpening !== null}
-              onOpen={() => {
-                if (!server.managedInstanceId) return void openDetectedLocally(server);
-                if (!entry?.instance) return openEntry();
-                setPreviewOpening(server.port);
-                void (async () => {
-                  let current = entry;
-                  const seen = managedServerApproval(current);
-                  if (!current.approved || current.instance?.awaitingApproval) {
-                    const allowed = await confirmManagedServerApproval(seen, {
-                      title: `Allow ${current.name} on your network?`,
-                      action: 'Allow',
-                      warning: 'Anyone on your network can open it while it runs.',
-                    });
-                    if (!allowed) return;
-                    const approved = await client.approveManagedDevServer(
-                      sessionId,
-                      current.id,
-                      seen,
-                    );
-                    current = approved.find((value) => value.id === current.id) ?? current;
-                  }
-                  const url = current.instance?.url;
-                  if (!url || !current.instance) return openEntry();
-                  const localShareId =
-                    current.instance.localShareId ??
-                    (await client.listSessionLocalPreviewShares(sessionId)).find(
-                      (share) =>
-                        share.sessionId === sessionId &&
-                        share.targetPort === current.instance?.sandboxPort &&
-                        new URL(share.url).origin === new URL(url).origin,
-                    )?.id;
-                  if (!localShareId)
-                    throw new Error('Network access changed. Refresh and try again.');
-                  const capabilities = await client
-                    .getPreviewCapabilities()
-                    .catch(() => ({ publicSharing: 'unavailable' as const }));
-                  await openLocalPreview(
-                    { id: localShareId, url } as LocalPreviewShare,
-                    capabilities.publicSharing,
-                    openEntry,
-                    () => router.push('/settings/premium'),
+      <SessionConnectionBars
+        administrator={access.administrator}
+        workspaceFile={workspaceFile}
+        onStopEditing={clearWorkspaceFile}
+        between={
+          <>
+            {googleAccountSheet}
+            {automation ? (
+              <AutomationBar
+                automation={automation}
+                onOpen={openAutomation}
+                onDelete={readOnly ? undefined : deleteAutomation}
+              />
+            ) : null}
+          </>
+        }
+        connections={{
+          gmail: gmailConnection,
+          calendar: calendarConnection,
+          contacts: contactsConnection,
+        }}
+        onChangeAccount={onConnectGoogleService}
+        onDisable={disableGoogleService}
+      />
+      {runningServerHints(session.devServers ?? [], managedByInstance).map((server) => {
+        const entry = server.managedInstanceId
+          ? managedByInstance.get(server.managedInstanceId)
+          : undefined;
+        // The overview holds both access switches, so the card leads there.
+        const openEntry = () => {
+          setStaticPreviewOpen(true);
+        };
+        return (
+          <RunningServerCard
+            key={server.managedInstanceId ?? server.port}
+            sessionId={sessionId}
+            server={entry ? { ...server, name: entry.name } : server}
+            managed={entry}
+            opening={previewOpening === server.port}
+            disabled={previewOpening !== null}
+            onOpen={() => {
+              if (!server.managedInstanceId) return void openDetectedLocally(server);
+              if (!entry?.instance) return openEntry();
+              setPreviewOpening(server.port);
+              void (async () => {
+                let current = entry;
+                const seen = managedServerApproval(current);
+                if (!current.approved || current.instance?.awaitingApproval) {
+                  const allowed = await confirmManagedServerApproval(seen, {
+                    title: `Allow ${current.name} on your network?`,
+                    action: 'Allow',
+                    warning: 'Anyone on your network can open it while it runs.',
+                  });
+                  if (!allowed) return;
+                  const approved = await client.approveManagedDevServer(
+                    sessionId,
+                    current.id,
+                    seen,
                   );
-                })()
-                  .catch(async (caught: unknown) => {
-                    Alert.alert(
-                      'Could not open preview',
-                      caught instanceof Error ? caught.message : 'Try again.',
-                    );
-                    await refreshManaged();
-                  })
-                  .finally(() => setPreviewOpening(null));
-              }}
-              onShare={() => {
-                if (server.managedInstanceId) return openEntry();
-                setPreviewServer(server);
-                setStaticPreviewOpen(true);
-              }}
-            />
-          );
-        })}
+                  current = approved.find((value) => value.id === current.id) ?? current;
+                }
+                const url = current.instance?.url;
+                if (!url || !current.instance) return openEntry();
+                const localShareId =
+                  current.instance.localShareId ??
+                  (await client.listSessionLocalPreviewShares(sessionId)).find(
+                    (share) =>
+                      share.sessionId === sessionId &&
+                      share.targetPort === current.instance?.sandboxPort &&
+                      new URL(share.url).origin === new URL(url).origin,
+                  )?.id;
+                if (!localShareId)
+                  throw new Error('Network access changed. Refresh and try again.');
+                const capabilities = await client
+                  .getPreviewCapabilities()
+                  .catch(() => ({ publicSharing: 'unavailable' as const }));
+                await openLocalPreview(
+                  { id: localShareId, url } as LocalPreviewShare,
+                  capabilities.publicSharing,
+                  openEntry,
+                  () => router.push('/settings/premium'),
+                );
+              })()
+                .catch(async (caught: unknown) => {
+                  Alert.alert(
+                    'Could not open preview',
+                    caught instanceof Error ? caught.message : 'Try again.',
+                  );
+                  await refreshManaged();
+                })
+                .finally(() => setPreviewOpening(null));
+            }}
+            onShare={() => {
+              if (server.managedInstanceId) return openEntry();
+              setPreviewServer(server);
+              setStaticPreviewOpen(true);
+            }}
+          />
+        );
+      })}
       {switcherOpen ? (
         <BranchSwitcherSheet
           client={client}
           sessionId={sessionId}
           branches={branches}
+          canSwitch={access.code}
           onClose={() => setSwitcherOpen(false)}
         />
       ) : null}
@@ -4417,28 +4031,22 @@ export const SessionChat = memo(function SessionChat({
             'No project'
           }
           canMove={
+            access.administrator &&
             !busy &&
             settingsProjects.some((project) => project.id === projectId && project.kind === 'local')
           }
+          canRename={access.known ? access.run : null}
+          canDelete={access.remove}
           moveDisabledReason={
-            busy
-              ? 'Finish the current turn before changing projects.'
-              : 'Moving is available for normal sessions in local projects.'
+            access.known && !access.administrator
+              ? 'Administrators move sessions between projects.'
+              : busy
+                ? 'Finish the current turn before changing projects.'
+                : 'Moving is available for normal sessions in local projects.'
           }
           projects={settingsProjects
             .filter((project) => project.kind === 'local')
             .map((project) => ({ id: project.id, name: projectTitle(project) }))}
-          linkableSessions={settingsSessions
-            .filter((candidate) => isLinkableSession(candidate, sessionId, settingsProjects))
-            .map((candidate) => ({
-              id: candidate.sessionId,
-              name: candidate.name ?? candidate.sessionId,
-              projectId: candidate.projectId!,
-              projectName:
-                projectTitle(
-                  settingsProjects.find((project) => project.id === candidate.projectId),
-                ) ?? candidate.projectId!,
-            }))}
           client={client}
           onClose={() => setSessionSettingsOpen(false)}
           onChanged={() => {
@@ -4469,12 +4077,16 @@ export const SessionChat = memo(function SessionChat({
         />
       ) : null}
       {deleteSheet}
+      {issueLink.overlays}
       {filesOpen ? (
         <SessionFilesSheet
           client={client}
           sessionId={sessionId}
           projectId={projectId ?? null}
           baseUrl={baseUrl}
+          canWrite={access.run}
+          canRestore={access.code}
+          drive={access.administrator}
           initialFilePath={filesInitialPath}
           initialRoot={filesInitialRoot}
           onClose={() => setFilesOpen(false)}
@@ -4545,17 +4157,18 @@ export const SessionChat = memo(function SessionChat({
           updating={automationUpdating}
           onToggle={toggleAutomation}
           onDelete={deleteAutomation}
+          readOnly={readOnly}
           onClose={() => setAutomationSheetOpen(false)}
         />
       ) : null}
       {dead ? (
-        <Banner
+        <SessionBanner
           tone="attention"
           text="This session's workspace was cleaned up. The transcript stays available, but new turns need a new agent."
         />
       ) : null}
       {rateNotice ? (
-        <Banner
+        <SessionBanner
           tone={rateLimitNoticeTone(rateNotice)}
           text={rateLimitNoticeText(
             rateNotice,
@@ -4565,7 +4178,7 @@ export const SessionChat = memo(function SessionChat({
       ) : null}
       {historyError && !hidesHistoryError ? (
         <>
-          <Banner tone="attention" text={historyError} />
+          <SessionBanner tone="attention" text={historyError} />
           <Button
             label="Retry history"
             variant="secondary"
@@ -4576,14 +4189,17 @@ export const SessionChat = memo(function SessionChat({
         </>
       ) : null}
       {streamError && !hidesStreamError ? (
-        <Banner tone="attention" text={`Stream: ${streamError}`} />
+        <SessionBanner tone="attention" text={`Stream: ${streamError}`} />
       ) : null}
-      {sendError ? <Banner tone="danger" text={`Send failed: ${sendError}`} /> : null}
+      {sendError ? <SessionBanner tone="danger" text={`Send failed: ${sendError}`} /> : null}
       {switchModelError ? (
-        <Banner tone="danger" text={`Model switch failed: ${switchModelError}`} />
+        <SessionBanner tone="danger" text={`Model switch failed: ${switchModelError}`} />
       ) : null}
       {modelSwitchPending ? (
-        <Banner tone="attention" text="Switching model — handing over from the running agent…" />
+        <SessionBanner
+          tone="attention"
+          text="Switching model — handing over from the running agent…"
+        />
       ) : null}
       {/* Busy for a reason nothing else on this screen explains: the worktree stays
           reserved until the previous agent process is confirmed gone. Nothing is
@@ -4593,18 +4209,18 @@ export const SessionChat = memo(function SessionChat({
           plane never produces any, so this state can outlast every automatic path.
           Hence the escape hatch: waiting is the advice, not the only option. */}
       {terminationUnconfirmed ? (
-        <Banner
+        <SessionBanner
           tone="attention"
           text="Waiting for the previous agent to exit — the session stays reserved until it does."
           action={{ label: 'Release', onPress: onForceRelease }}
         />
       ) : null}
-      {cancelError ? <Banner tone="danger" text={`Stop failed: ${cancelError}`} /> : null}
-      {permissionError ? (
-        <Banner tone="danger" text={`Decision failed: ${permissionError}`} />
+      {cancelError ? <SessionBanner tone="danger" text={`Stop failed: ${cancelError}`} /> : null}
+      {requests.notice ? (
+        <SessionBanner tone="danger" text={requests.notice} onDismiss={requests.dismissNotice} />
       ) : null}
       {voice.preparation ? (
-        <Banner
+        <SessionBanner
           tone="attention"
           text={
             voice.preparation === 'downloading'
@@ -4613,22 +4229,13 @@ export const SessionChat = memo(function SessionChat({
           }
         />
       ) : null}
-      {voice.error ? <Banner tone="danger" text={`Voice: ${voice.error}`} /> : null}
+      {voice.error ? <SessionBanner tone="danger" text={`Voice: ${voice.error}`} /> : null}
       {!loaded && !locallyCreated && messages.length === 0 && !streamError && !historyError ? (
-        // Still coming up: transcript hasn't drained yet and nothing has streamed in.
-        // Show the loading animation inside the real chat body (header + composer
-        // already rendered) rather than a blank pane. Locally-created sessions
-        // deliberately skip this branch because their empty start is already known.
-        // Suppressed on `streamError` so the spinner never contradicts the error
-        // banner rendered above.
         <View style={styles.centered}>
           <ActivityIndicator color={theme.colors.textMuted} />
           <Text style={styles.emptySubtitle}>Opening session…</Text>
         </View>
       ) : (loaded || locallyCreated) && messages.length === 0 ? (
-        // Existing sessions wait for their backlog before claiming to be empty.
-        // A locally-created session is already known to start empty, so show the
-        // usable chat state immediately while provisioning continues behind it.
         <ScrollView
           contentContainerStyle={styles.starterScreen}
           keyboardShouldPersistTaps="handled"
@@ -4653,7 +4260,7 @@ export const SessionChat = memo(function SessionChat({
               badge="New"
               text="Say what should happen and when, for example every Monday at 9:00. You confirm it before it starts."
             />
-            {client && projectId ? (
+            {client && projectId && access.code && !readOnly ? (
               <VulnerabilityStarterCard
                 client={client}
                 projectId={projectId}
@@ -4677,7 +4284,9 @@ export const SessionChat = memo(function SessionChat({
                       sessionId={sessionId}
                       projectId={projectId}
                     >
-                      {transcriptList}
+                      <Requests.SessionRequestsProvider requests={requests} tail={requestTail}>
+                        {transcriptList}
+                      </Requests.SessionRequestsProvider>
                       <TranscriptPositionCover
                         restoring={restoring}
                         finding={pendingUserJump !== null}
@@ -4692,6 +4301,13 @@ export const SessionChat = memo(function SessionChat({
           </SessionPeopleProvider>
         </SessionActionsContext.Provider>
       )}
+      {messages.length === 0 &&
+      (loaded || locallyCreated || (!streamError && !historyError)) &&
+      requests.dismissed.size > 0 ? (
+        <Requests.SessionRequestsProvider requests={requests} tail={requestTail}>
+          <Requests.TranscriptRequestTail style={undefined} />
+        </Requests.SessionRequestsProvider>
+      ) : null}
       {messages.length > 0 ? (
         // Gate on the transcript existing, NOT on a `user-text` row being loaded: with
         // one opening prompt + a very long agent turn, that row sits above the first
@@ -4775,30 +4391,10 @@ export const SessionChat = memo(function SessionChat({
           </Pressable>
         </Animated.View>
       ) : null}
-      {/* Live per-tool permission prompt (#149): when the mid-turn runner pauses on a
-          tool, render an approve/deny prompt above the input. Sits below the
-          transcript so it reads as "the agent is waiting on YOU", and POSTs the
-          decision back. Hidden once answered (the stream clears `pendingPermission`). */}
-      {session.pendingPermission &&
-      !(
-        planning === 'active' &&
-        planningPlan != null &&
-        isPlanImplementationPermission(session.pendingPermission)
-      ) ? (
-        <PermissionPrompt
-          sessionId={sessionId}
-          pending={session.pendingPermission}
-          deciding={decidingPermission === session.pendingPermission.toolUseId}
-          dead={
-            dead &&
-            !pendingLinkedMessages.some((item) => item.id === session.pendingPermission?.toolUseId)
-          }
-          approvedForDelivery={pendingLinkedMessages.some(
-            (item) => item.id === session.pendingPermission?.toolUseId && item.approved,
-          )}
-          onDecide={decidePermission}
-        />
+      {projectId && !session.pendingPermission ? (
+        <NetworkApprovalPrompt key={projectId} client={client} projectId={projectId} />
       ) : null}
+      {hidden ? null : permissionPrompt}
       {pendingLinkedMessages
         .filter((item) => item.id !== session.pendingPermission?.toolUseId)
         .slice(0, 1)
@@ -4816,31 +4412,35 @@ export const SessionChat = memo(function SessionChat({
             }}
             deciding={decidingLinkedMessage === item.id}
             dead={false}
+            canAnswer={access.known ? !readOnly : null}
             approvedForDelivery={item.approved}
             onDecide={decideLinkedMessage}
           />
         ))}
-      <ProjectInquiryCards client={client} sessionId={sessionId} />
+      <Requests.PinnedProjectRequests requests={requests} />
       {waitingMessages.length > 0 ? (
-        <QueuedMessages items={waitingMessages} onRetract={onRetractWaiting} />
-      ) : null}
-      {visiblePullRequest ? (
-        <PullRequestBar
-          key={visiblePullRequest.number}
-          confirmHint={() => featureHint.confirm('review-and-pull-requests')}
-          pullRequest={visiblePullRequest}
-          onMerge={onMergePullRequest}
-          onRefresh={branchesRefresh}
-          onDismiss={visiblePullRequest.phase === 'open' ? undefined : dismissPullRequest}
-          codeHost={branches.codeHost}
+        <QueuedMessages
+          items={waitingMessages}
+          onRetract={readOnly ? undefined : onRetractWaiting}
         />
       ) : null}
-      {!visiblePullRequest &&
+      <PullRequestBarGroup
+        key={sessionId}
+        confirmHint={() => featureHint.confirm('review-and-pull-requests')}
+        pullRequests={visiblePullRequests}
+        onMerge={access.code ? onMergePullRequest : undefined}
+        onRefresh={branchesRefresh}
+        onDismiss={dismissPullRequest}
+        codeHost={branches.codeHost}
+        repositoryName={branches.repo}
+      />
+      {!visiblePullRequests.some((pr) => pr.repository?.isDefault !== false) &&
       branches.localMergeHasChanges &&
       branches.localMergeBase !== undefined &&
       branches.current !== undefined &&
       branches.current !== branches.localMergeBase &&
-      !branches.workspaceMissing ? (
+      !branches.workspaceMissing &&
+      access.code ? (
         <LocalMergeBar
           confirmHint={() => featureHint.confirm('review-and-pull-requests')}
           branch={branches.current}
@@ -4849,6 +4449,16 @@ export const SessionChat = memo(function SessionChat({
           onSave={onSaveToProject}
         />
       ) : null}
+      {readOnly ? null : (
+        <ChangeSubmissionBar
+          client={client}
+          sessionId={sessionId}
+          projectKind={settingsProjects.find((project) => project.id === projectId)?.kind}
+          pullRequestShown={visiblePullRequests.some((pr) => pr.repository?.isDefault !== false)}
+          busy={working}
+          onOpenPullRequest={(prompt) => sendTurn(prompt)}
+        />
+      )}
       {planning === 'active' && planningPlan != null ? (
         <PinnedPlan
           revision={planningRevision}
@@ -4870,7 +4480,7 @@ export const SessionChat = memo(function SessionChat({
             (isPlanImplementationPermission(session.pendingPermission) &&
               decidingPermission === session.pendingPermission?.toolUseId)
           }
-          disabled={dead || planningRevision === undefined}
+          disabled={dead || readOnly || planningRevision === undefined}
           error={planningError}
           onDismiss={dismissPlan}
           onImplement={() => implementPlan(planningRevision)}
@@ -4886,17 +4496,22 @@ export const SessionChat = memo(function SessionChat({
       ) : null}
       <MockupReviewSheet
         key={mockupReview?.revision}
+        sessionId={sessionId}
         visible={mockupSheet !== null && mockupReview !== undefined}
         screens={mockupReview?.screens ?? []}
         title={planTitle(planningPlan) ?? 'Mockups'}
         initialScreen={mockupSheet?.screen}
         deciding={decidingMockup}
         error={mockupError}
-        onDecide={decideMockup}
-        onComplete={async () => {
-          if (mockupReview !== undefined && (await completeMockups(mockupReview.revision)))
-            setMockupSheet(null);
-        }}
+        onDecide={readOnly ? undefined : decideMockup}
+        onComplete={
+          readOnly
+            ? undefined
+            : async () => {
+                if (mockupReview !== undefined && (await completeMockups(mockupReview.revision)))
+                  setMockupSheet(null);
+              }
+        }
         onClose={() => setMockupSheet(null)}
       />
       {client ? <QAApprovalCard client={client} sessionId={sessionId} /> : null}
@@ -4912,6 +4527,7 @@ export const SessionChat = memo(function SessionChat({
         onSend={onSend}
         canSend={canSend}
         sending={sending}
+        attachingRecent={attachingRecent}
         // "Working" = the reconciled model signal (`state.working`): server-authoritative
         // `busy` (which already counts open background tasks) OR the reducer's eager
         // `session.running` while it's running AHEAD of the poll on a fresh turn. Unlike
@@ -4922,6 +4538,9 @@ export const SessionChat = memo(function SessionChat({
         activityAnimating={activityAnimating}
         onStop={onStop}
         dead={dead}
+        readOnly={access.known ? readOnly : null}
+        sendRefusal={sendRefusal}
+        onRefusalReturn={refreshMetadata}
         voiceState={voice.state}
         voicePreparation={voice.preparation}
         voiceAutoMode={voice.autoMode}
@@ -4943,32 +4562,37 @@ export const SessionChat = memo(function SessionChat({
         knowledgeEnabled={Boolean(projectId)}
         saveAttachmentsToKnowledge={saveAttachmentsToKnowledge}
         onToggleSaveAttachmentsToKnowledge={() => setSaveAttachmentsToKnowledge((value) => !value)}
-        onAttach={onAttach}
-        onDropFiles={onDropFiles}
-        onDropRejected={onDropRejected}
-        onRemoveAttachment={onRemoveAttachment}
+        onAttach={picker.onAttach}
+        onDropFiles={picker.onDropFiles}
+        onDropRejected={picker.onDropRejected}
+        onRemoveAttachment={picker.onRemoveAttachment}
         onFocus={isIpadFocusTarget ? onComposerFocus : undefined}
         onBlur={isIpadFocusTarget ? onComposerBlur : undefined}
       />
       <AttachMenu
         visible={attachMenuOpen}
-        anchor={attachAnchor}
-        onCapturePhoto={onCapturePhoto}
-        onPickPhotos={onPickPhotos}
-        onPickFiles={onPickFiles}
-        onPickMeetingAudio={onPickMeetingAudio}
-        onLiveMeeting={onLiveMeeting}
-        googleCatalogLoading={googleCatalogLoading}
-        googleCatalogError={googleCatalogError}
-        googleConnected={googleConnected}
-        googleAccess={{
-          gmail: gmailConnection,
-          calendar: calendarConnection,
-          contacts: contactsConnection,
+        anchor={picker.anchor}
+        handlers={{
+          onCapturePhoto: picker.onCapturePhoto,
+          onPickPhotos: picker.onPickPhotos,
+          onPickFiles: picker.onPickFiles,
+          onPickMeetingAudio,
+          onLiveMeeting,
         }}
-        onConnectGmail={onConnectGmail}
-        onConnectCalendar={onConnectCalendar}
-        onConnectContacts={onConnectContacts}
+        onAttachRecent={picker.onAttachRecent}
+        remainingAttachments={picker.remaining}
+        google={{
+          // Connectors act on an administrator's Google account.
+          connected: access.administrator && googleConnected,
+          loading: access.administrator && googleCatalogLoading,
+          error: access.administrator ? googleCatalogError : null,
+          access: {
+            gmail: gmailConnection,
+            calendar: calendarConnection,
+            contacts: contactsConnection,
+          },
+          onToggle: onToggleConnector,
+        }}
         onClose={() => setAttachMenuOpen(false)}
         onDismiss={runPendingPick}
       />
@@ -5028,42 +4652,6 @@ function HeaderActionButton({
   );
 }
 
-// The header's issue reference (#125): a bare `#123`. Tappable when `url` is a
-// string (opens the issue on its code host via `Linking.openURL`, announced as a link) and
-// then tinted like the app's other tappable meta; when `url` is null — owner/repo
-// unknown (no GitHub remote / older server) — it stays plain, faint text and never
-// links to a broken URL (#161).
-function IssueRef({
-  number,
-  url,
-  hostName,
-}: {
-  number: number;
-  url: string | null;
-  hostName: string;
-}) {
-  const label = `#${String(number)}`;
-  if (url === null) {
-    return (
-      <Text style={styles.headerBranch} accessibilityLabel={`Issue ${String(number)}`}>
-        {label}
-      </Text>
-    );
-  }
-  return (
-    <Pressable
-      hitSlop={6}
-      // openURL rejects only if no handler can open the (always https) URL; swallow
-      // so it never surfaces as an unhandled rejection.
-      onPress={() => void Linking.openURL(url).catch(() => undefined)}
-      accessibilityRole="link"
-      accessibilityLabel={`Issue ${String(number)}. Tap to open on ${hostName}.`}
-    >
-      <Text style={[styles.headerBranch, styles.headerIssueLink]}>{label}</Text>
-    </Pressable>
-  );
-}
-
 // The engine chip on the header's second row (#switch-engine): names the session's
 // current backend (Claude/Codex/…) and opens the picker on tap. Styled as a quiet,
 // tappable meta pill with a caret (cf. the branch chip) — a spinner replaces the
@@ -5079,7 +4667,7 @@ function EngineChip({
 }: {
   engine: string;
   busy: boolean;
-  onPress: () => void;
+  onPress?: (() => void) | undefined;
   style?: StyleProp<ViewStyle>;
   textStyle?: StyleProp<TextStyle>;
 }) {
@@ -5088,9 +4676,9 @@ function EngineChip({
     <Pressable
       hitSlop={6}
       onPress={onPress}
-      disabled={busy}
+      disabled={busy || onPress === undefined}
       accessibilityRole="button"
-      accessibilityLabel={`Current model: ${engine}. Tap to switch model.`}
+      accessibilityLabel={`Current model: ${engine}.${onPress ? ' Tap to switch model.' : ''}`}
       style={[styles.headerEngineChip, style]}
     >
       <Text style={[styles.headerMetaChip, textStyle]}>{engine}</Text>
@@ -5100,1724 +4688,6 @@ function EngineChip({
         <Icon name="chevron-down" size={18} color={theme.colors.textFaint} />
       )}
     </Pressable>
-  );
-}
-
-function clamp(n: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, n));
-}
-
-type PanHandlers = ReturnType<typeof PanResponder.create>['panHandlers'];
-
-function useResizableSheet(): {
-  sheetStyle: Animated.WithAnimatedValue<ViewStyle>;
-  panHandlers: PanHandlers;
-} {
-  const insets = useSafeAreaInsets();
-  const { height: windowHeight } = useWindowDimensions();
-  const minSheetHeight = Math.min(windowHeight * 0.7, Math.max(300, windowHeight * 0.34));
-  const maxSheetHeight = Math.max(minSheetHeight, windowHeight - insets.top - 12);
-  const defaultSheetHeight = clamp(windowHeight * 0.7, minSheetHeight, maxSheetHeight);
-  const sheetHeight = useRef(new Animated.Value(defaultSheetHeight)).current;
-  const sheetHeightRef = useRef(defaultSheetHeight);
-  const dragStartHeight = useRef(defaultSheetHeight);
-  useEffect(() => {
-    const next = clamp(sheetHeightRef.current, minSheetHeight, maxSheetHeight);
-    sheetHeightRef.current = next;
-    sheetHeight.setValue(next);
-  }, [maxSheetHeight, minSheetHeight, sheetHeight]);
-  const setClampedSheetHeight = useCallback(
-    (next: number) => {
-      const clamped = clamp(next, minSheetHeight, maxSheetHeight);
-      sheetHeightRef.current = clamped;
-      sheetHeight.setValue(clamped);
-    },
-    [maxSheetHeight, minSheetHeight, sheetHeight],
-  );
-  const settleSheetHeight = useCallback(
-    (next: number) => {
-      const clamped = clamp(next, minSheetHeight, maxSheetHeight);
-      sheetHeightRef.current = clamped;
-      Animated.spring(sheetHeight, {
-        toValue: clamped,
-        damping: 24,
-        stiffness: 260,
-        mass: 0.9,
-        useNativeDriver: false,
-      }).start();
-    },
-    [maxSheetHeight, minSheetHeight, sheetHeight],
-  );
-  const resizePan = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: (_event, gesture) => Math.abs(gesture.dy) > 2,
-        onPanResponderGrant: () => {
-          dragStartHeight.current = sheetHeightRef.current;
-          sheetHeight.stopAnimation((height) => {
-            sheetHeightRef.current = height;
-            dragStartHeight.current = height;
-          });
-        },
-        onPanResponderMove: (_event, gesture) => {
-          setClampedSheetHeight(dragStartHeight.current - gesture.dy);
-        },
-        onPanResponderRelease: () => {
-          settleSheetHeight(sheetHeightRef.current);
-        },
-        onPanResponderTerminate: () => {
-          settleSheetHeight(sheetHeightRef.current);
-        },
-      }),
-    [setClampedSheetHeight, settleSheetHeight, sheetHeight],
-  );
-  return {
-    sheetStyle: {
-      height: sheetHeight,
-      maxHeight: maxSheetHeight,
-      paddingBottom: insets.bottom + 12,
-    },
-    panHandlers: resizePan.panHandlers,
-  };
-}
-
-function SheetResizeHandle({ panHandlers }: { panHandlers: PanHandlers }) {
-  return (
-    <View
-      style={styles.filesResizeHandle}
-      {...panHandlers}
-      accessibilityRole="adjustable"
-      accessibilityLabel="Resize sheet"
-    >
-      <View style={styles.sheetHandle} />
-    </View>
-  );
-}
-
-/** Ceiling for a file dropped into the browser for upload. The server streams
- * the body to disk and caps only on free space, but the native drop target
- * copies the file into the app's temporary directory first — so this bounds that
- * copy rather than the transfer. Far above the composer's attachment cap, which
- * exists for an unrelated reason (base64 inside a turn). */
-const MAX_DROPPED_UPLOAD_BYTES = 100_000_000;
-/** Ceiling across one drop. The native side copies every accepted file before
- * the first upload starts, so without this the per-file cap alone would let a
- * full drop take `MAX_DROPPED_UPLOADS × MAX_DROPPED_UPLOAD_BYTES` of scratch
- * space. Files past the budget are reported as skipped. */
-const MAX_DROPPED_UPLOAD_TOTAL_BYTES = 250_000_000;
-/** Files accepted from a single drop into the browser. */
-const MAX_DROPPED_UPLOADS = 24;
-
-function SessionFilesSheet({
-  client,
-  sessionId,
-  projectId,
-  baseUrl,
-  initialFilePath,
-  initialRoot = 'worktree',
-  onClose,
-}: {
-  client: VerityClient;
-  sessionId: string;
-  projectId: string | null;
-  baseUrl: string;
-  initialFilePath: string | null;
-  initialRoot?: SessionFileRoot;
-  onClose: () => void;
-}) {
-  const { theme } = useUnistyles();
-  const sheet = useResizableSheet();
-  const [confirm, confirmSheet] = useConfirm();
-  const [documentSession, setDocumentSession] = useState(false);
-  const [codeAvailable, setCodeAvailable] = useState(true);
-  // The server reports a missing checkout instead of handing out Documents in its place.
-  const [codeMissing, setCodeMissing] = useState(false);
-  const [restore, setRestore] = useState<{ running: boolean; failure: string | null }>({
-    running: false,
-    failure: null,
-  });
-  const [documentStatus, setDocumentStatus] = useState<{
-    pending: boolean;
-    running: boolean;
-    warning?: string;
-    inspectionError?: boolean;
-    excludedEntries?: { path: string; reason: 'generated' | 'unsupported' }[];
-  }>();
-  const [path, setPath] = useState(initialFilePath ? parentPath(initialFilePath) : '');
-  const [root, setRoot] = useState<SessionFileRoot>(initialRoot);
-  const [entries, setEntries] = useState<SessionFileEntry[]>([]);
-  const [truncated, setTruncated] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [preview, setPreview] = useState<SessionFileContent | null>(null);
-  const [previewLoading, setPreviewLoading] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [mutating, setMutating] = useState(false);
-  const [reloadKey, setReloadKey] = useState(0);
-  const [selecting, setSelecting] = useState(false);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [dropActive, setDropActive] = useState(false);
-  const [driveActive, setDriveActive] = useState(false);
-  const [driveCanWrite, setDriveCanWrite] = useState(false);
-  const [driveLinks, setDriveLinks] = useState<ProjectDriveFolder[]>([]);
-  const [driveFolderId, setDriveFolderId] = useState<string | null>(null);
-  const [drivePath, setDrivePath] = useState<Array<{ id: string; name: string }>>([]);
-  const [driveEntries, setDriveEntries] = useState<DriveFile[]>([]);
-  const [driveUnconfigured, setDriveUnconfigured] = useState(false);
-  // The file whose action menu is open, and the one being renamed. Both are drawn
-  // over the sheet (see FileActionMenu), so they live here rather than in a row.
-  const [menuFor, setMenuFor] = useState<{ path: string; inPreview: boolean } | null>(null);
-  const [renaming, setRenaming] = useState<string | null>(null);
-  const [editing, setEditing] = useState<SessionFileContent | null>(null);
-  const [creating, setCreating] = useState(false);
-  const [adding, setAdding] = useState(false);
-  // Monotonic id of the newest preview fetch; a resolved fetch whose id no longer
-  // matches is a superseded tap and is dropped. See openFile.
-  const previewRequest = useRef(0);
-  // Modifier keys held at the last touch down, reported by the native row before
-  // its press fires (see DragSource). Shared by the whole list rather than kept
-  // per row, because a press only ever follows its own report — and consumed by
-  // that press, so it can never be read twice.
-  const modifiers = useRef<ClickModifiers>({ shift: false, command: false });
-  // What the next modifier-click needs to know about the last one: the row a
-  // shift-click measures its range from, and the rows the last one contributed
-  // so a smaller range can take them back. A ref, not state: it changes what the
-  // next click means, never what is on screen.
-  const modifierClick = useRef<{ anchor: string | null; range: string[] }>({
-    anchor: null,
-    range: [],
-  });
-  // Read on every render rather than memoized: the bearer lives in a module
-  // variable that a biometric unlock can fill in after this sheet has mounted,
-  // and a memo keyed on baseUrl would hand the native drag source the empty
-  // string it saw first.
-  const token = getAuthToken(baseUrl);
-  const authorization = token !== null && token.length > 0 ? `Bearer ${token}` : '';
-  const directTlsPin =
-    getServerProfile()?.endpoints.find(({ url }) => url === baseUrl)?.transport === 'direct'
-      ? getServerProfile()?.endpoints.find(({ url }) => url === baseUrl)?.tlsPin
-      : undefined;
-
-  // The earlier deep-link effect reads `openWith` without depending on its identity.
-  const openWithRef = useRef<((filePath: string) => void) | null>(null);
-
-  useCodeWorkspaceAvailability({
-    client,
-    sessionId,
-    codeAvailable,
-    onAvailable: (dir) => {
-      setCodeAvailable(true);
-      setCodeMissing(false);
-      if (dir.workspaceKind) setDocumentSession(dir.workspaceKind === 'documents');
-    },
-    onReload: () => setReloadKey((value) => value + 1),
-  });
-
-  useEffect(() => {
-    if (!initialFilePath) return;
-    // Shares openFile's request token so a tap during this initial fetch wins even
-    // if the deep-linked file resolves afterwards.
-    const request = (previewRequest.current += 1);
-    const active = () => previewRequest.current === request;
-    setPath(parentPath(initialFilePath));
-    setError(null);
-    setPreviewLoading(true);
-    void client
-      .getSessionFileContent(sessionId, initialFilePath, initialRoot)
-      .then((file) => {
-        if (active()) setPreview(file);
-      })
-      .catch((err) => {
-        if (!active()) return;
-        // Same hand-off as a tap in the list: a binary or oversized file opens in
-        // another app instead of dead-ending on "file is not a text file".
-        if (err instanceof VerityApiError && (err.status === 413 || err.status === 415)) {
-          openWithRef.current?.(initialFilePath);
-          return;
-        }
-        setError(err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => {
-        if (active()) setPreviewLoading(false);
-      });
-    return () => {
-      previewRequest.current += 1;
-    };
-  }, [client, sessionId, initialFilePath, initialRoot]);
-
-  useEffect(() => {
-    if (driveActive) return;
-    let active = true;
-    setLoading(true);
-    setError(null);
-    void client
-      .listSessionFiles(sessionId, path, root)
-      .then((dir) => {
-        if (!active) return;
-        setDocumentStatus(dir.documentStatus);
-        setCodeAvailable(dir.codeAvailable ?? true);
-        setCodeMissing(dir.codeWorkspaceUnavailable === true);
-        if (dir.workspaceKind) setDocumentSession(dir.workspaceKind === 'documents');
-        if (
-          !initialFilePath &&
-          root === 'worktree' &&
-          dir.codeWorkspaceUnavailable !== true &&
-          (dir.codeAvailable === false || dir.workspaceKind === 'documents') &&
-          projectId
-        )
-          setDriveActive(true);
-        setEntries(dir.entries);
-        setTruncated(dir.truncated);
-      })
-      .catch((err) => {
-        if (!active) return;
-        setError(err instanceof Error ? err.message : String(err));
-        setEntries([]);
-        setDocumentStatus(undefined);
-        setTruncated(false);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [
-    client,
-    driveActive,
-    sessionId,
-    path,
-    root,
-    reloadKey,
-    initialFilePath,
-    initialRoot,
-    projectId,
-  ]);
-
-  useEffect(() => {
-    if (!driveActive || !projectId) return;
-    let active = true;
-    const loadDrive = async (): Promise<void> => {
-      setDriveCanWrite(false);
-      setLoading(true);
-      setError(null);
-      setDriveUnconfigured(false);
-      try {
-        const links = await client.listProjectDriveFolders(projectId);
-        if (!active) return;
-        setDriveLinks(links);
-        if (links.length === 0) {
-          if (drivePath.length) setDrivePath([]);
-          setDriveEntries([]);
-          setDriveFolderId(null);
-          setDriveCanWrite(false);
-          setDriveUnconfigured(true);
-          return;
-        }
-        let nextPath = drivePath;
-        if (links.length === 1 && !nextPath.some((part) => part.id.startsWith('link:'))) {
-          nextPath = singleDriveFolderPath(links);
-          setDrivePath(nextPath);
-        }
-        const selectedId = nextPath.find((part) => part.id.startsWith('link:'))?.id.slice(5);
-        const link = links.find((candidate) => candidate.id === selectedId);
-        if (!link) {
-          if (selectedId) {
-            setDrivePath([]);
-            return;
-          }
-          const accountId = nextPath.find((part) => part.id.startsWith('account:'))?.id.slice(8);
-          setDriveFolderId(null);
-          setDriveCanWrite(false);
-          if (accountId && !links.some((candidate) => candidate.accountId === accountId)) {
-            setDrivePath([]);
-            return;
-          }
-          setDriveEntries(driveOverview(links, accountId));
-          return;
-        }
-        setDriveFolderId(link.id);
-        setDriveCanWrite(link.accessMode === 'read-write');
-        const last = nextPath.at(-1)?.id;
-        const parentId = !last || last.startsWith('link:') ? link.folderId : last;
-        const page = await client.listProjectGoogleDriveFiles(projectId, link.id, { parentId });
-        if (active) setDriveEntries(page.files);
-      } catch (caught) {
-        if (active) {
-          setDriveEntries([]);
-          setError(caught instanceof Error ? caught.message : String(caught));
-        }
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-    void loadDrive();
-    return () => {
-      active = false;
-    };
-  }, [client, driveActive, driveFolderId, drivePath, projectId, reloadKey]);
-
-  // A reload — an upload landed, or the agent changed the tree — can retire rows
-  // the selection still names. Pruning keeps the header count honest and stops a
-  // drag from promising a file that is no longer listed.
-  useEffect(() => {
-    setSelected((current) => {
-      const retained = retainVisibleSelection(current, entries);
-      return retained.length === current.length ? current : retained;
-    });
-  }, [entries]);
-
-  // Leaving a directory ends selection outright. Every selected row belongs to
-  // the directory being left, so carrying the mode across would show an empty
-  // "0 selected" header over rows that were never chosen.
-  useEffect(() => {
-    setSelecting(false);
-    setSelected([]);
-    modifierClick.current = { anchor: null, range: [] };
-  }, [path]);
-
-  const uploadFiles = useCallback(() => {
-    void (async () => {
-      let uploaded = false;
-      let picked: Awaited<ReturnType<typeof pickSessionFiles>> = [];
-      try {
-        picked = await pickSessionFiles();
-        if (picked.length === 0) return;
-        setUploading(true);
-        for (const file of picked) {
-          await client.uploadSessionFile(sessionId, {
-            path,
-            fileName: file.fileName,
-            data: new FsFile(file.uri),
-            root,
-          });
-          uploaded = true;
-        }
-      } catch (err) {
-        Alert.alert('Could not upload file', err instanceof Error ? err.message : String(err));
-      } finally {
-        // DocumentPicker copied every selected item into our cache. Dispose all
-        // copies after success or failure; otherwise repeated large selections
-        // permanently consume app storage.
-        for (const file of picked) {
-          try {
-            new FsFile(file.uri).delete();
-          } catch {
-            // Best effort; the OS may already have reaped the temporary file.
-          }
-        }
-        if (uploaded) setReloadKey((key) => key + 1);
-        setUploading(false);
-      }
-    })();
-  }, [client, path, root, sessionId]);
-
-  const uploadDriveFiles = useCallback(() => {
-    if (!projectId || !driveFolderId || drivePath.length === 0 || !driveCanWrite) return;
-    void (async () => {
-      let picked: Awaited<ReturnType<typeof pickSessionFiles>> = [];
-      try {
-        picked = await pickSessionFiles();
-        if (picked.length === 0) return;
-        setUploading(true);
-        for (const file of picked) {
-          await client.uploadProjectGoogleDriveFile(projectId, driveFolderId, {
-            parentId: drivePath.at(-1)?.id.startsWith('link:')
-              ? driveLinks.find((link) => link.id === driveFolderId)?.folderId
-              : drivePath.at(-1)?.id,
-            fileName: file.fileName,
-            mimeType: 'application/octet-stream',
-            data: new FsFile(file.uri),
-          });
-        }
-        setReloadKey((key) => key + 1);
-      } catch (caught) {
-        Alert.alert(
-          'Could not upload file',
-          caught instanceof Error ? caught.message : String(caught),
-        );
-      } finally {
-        for (const file of picked) {
-          try {
-            new FsFile(file.uri).delete();
-          } catch {
-            // Best effort cleanup of the document picker cache copy.
-          }
-        }
-        setUploading(false);
-      }
-    })();
-  }, [client, driveFolderId, drivePath, driveLinks, projectId, driveCanWrite]);
-
-  const openDriveFile = useCallback(
-    (file: DriveFile) => {
-      if (!projectId || !driveFolderId) return;
-      const canUseInChat = new Set([
-        'application/vnd.google-apps.document',
-        'application/vnd.google-apps.spreadsheet',
-        'application/vnd.google-apps.presentation',
-      ]).has(file.mimeType);
-      Alert.alert(
-        file.name,
-        'This file stays in Google Drive.',
-        [
-          ...(Platform.OS === 'android' && canUseInChat && file.webViewLink
-            ? []
-            : [{ text: 'Cancel', style: 'cancel' as const }]),
-          ...(file.webViewLink
-            ? [
-                {
-                  text: 'Open in Google Drive',
-                  onPress: () => void Linking.openURL(file.webViewLink!),
-                },
-              ]
-            : []),
-          ...(canUseInChat
-            ? [
-                {
-                  text: 'Use in this chat',
-                  onPress: () => {
-                    setMutating(true);
-                    void (async () => {
-                      if (
-                        !(await ensureGoogleWorkspaceAccess(
-                          client,
-                          file.mimeType,
-                          driveLinks.find((link) => link.id === driveFolderId)?.accountId,
-                        ))
-                      )
-                        return;
-                      await client.assignSessionGoogleWorkspaceFile(
-                        sessionId,
-                        file.id,
-                        driveLinks.find((link) => link.id === driveFolderId)?.accountId,
-                        driveFolderId,
-                      );
-                      onClose();
-                    })()
-                      .catch((caught: unknown) =>
-                        Alert.alert(
-                          'Could not use file in chat',
-                          caught instanceof Error ? caught.message : String(caught),
-                        ),
-                      )
-                      .finally(() => setMutating(false));
-                  },
-                },
-              ]
-            : []),
-          {
-            text: 'Add to Project Knowledge',
-            onPress: () => {
-              setMutating(true);
-              void client
-                .importProjectGoogleDriveFile(projectId, driveFolderId, file.id)
-                .then((result) => Alert.alert('Added to Project Knowledge', result.path))
-                .catch((caught: unknown) =>
-                  Alert.alert(
-                    'Could not add file',
-                    caught instanceof Error ? caught.message : String(caught),
-                  ),
-                )
-                .finally(() => setMutating(false));
-            },
-          },
-        ],
-        { cancelable: true },
-      );
-    },
-    [client, driveFolderId, driveLinks, onClose, projectId, sessionId],
-  );
-
-  const uploadDroppedFiles = useCallback(
-    (files: readonly DroppedFileDescriptor[]) => {
-      void (async () => {
-        let uploaded = false;
-        const failures: string[] = [];
-        setUploading(true);
-        try {
-          // Each file is its own attempt: one rejected name — a collision, an
-          // unwritable path — must not discard the rest of the drop, whose
-          // temporary copies are deleted below either way.
-          for (const file of files) {
-            try {
-              await client.uploadSessionFile(sessionId, {
-                path,
-                fileName: file.fileName,
-                data: await droppedFileData(file.uri),
-                root,
-              });
-              uploaded = true;
-            } catch (err) {
-              failures.push(
-                `${file.fileName}: ${err instanceof Error ? err.message : String(err)}`,
-              );
-            }
-          }
-          if (failures.length > 0) {
-            Alert.alert(
-              failures.length === 1 ? 'Could not upload file' : 'Some files were not uploaded',
-              failures.join('\n'),
-            );
-          }
-        } finally {
-          // These are the native drop target's own temporary copies. Unlike the
-          // attachment path there is no reader that disposes of them, so a
-          // failure partway through must not strand the rest.
-          for (const file of files) {
-            try {
-              releaseDroppedFile(file.uri);
-            } catch {
-              // Best effort; the OS also clears the app's temporary directory.
-            }
-          }
-          if (uploaded) setReloadKey((key) => key + 1);
-          setUploading(false);
-        }
-      })();
-    },
-    [client, path, root, sessionId],
-  );
-
-  const onUploadDropRejected = useCallback((errors: string[]) => {
-    if (errors.length > 0) Alert.alert('Could not upload', errors.join('\n'));
-  }, []);
-
-  const openWith = useCallback(
-    (filePath: string) => {
-      void (async () => {
-        const url = client.sessionFileDownloadUrl(sessionId, filePath, root);
-        try {
-          if (Platform.OS === 'web') {
-            const blob = await client.downloadSessionFile(sessionId, filePath, root);
-            const objectUrl = URL.createObjectURL(blob);
-            const anchor = document.createElement('a');
-            anchor.href = objectUrl;
-            anchor.download = fileNameFromPath(filePath);
-            anchor.click();
-            setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
-            return;
-          }
-          const cacheDir = new FsDirectory(Paths.cache, cacheDirectoryName(sessionId, filePath));
-          cacheDir.create({ idempotent: true, intermediates: true });
-          const token = getAuthToken(baseUrl);
-          const destination = new FsFile(cacheDir, fileNameFromPath(filePath));
-          if (isDemoMode()) {
-            const { content } = await client.getSessionFileContent(sessionId, filePath, root);
-            destination.write(content);
-            const sharing = await loadSharingModule();
-            if (sharing !== undefined && (await sharing.isAvailableAsync())) {
-              await sharing.shareAsync(destination.uri, {
-                mimeType: mimeTypeForFile(filePath),
-                dialogTitle: `Open ${fileNameFromPath(filePath)}`,
-              });
-            }
-            return;
-          }
-          const headers =
-            token !== null && token.length > 0 ? { authorization: `Bearer ${token}` } : undefined;
-          const file = directTlsPin
-            ? new FsFile(
-                await downloadPinnedFile({
-                  url,
-                  destination: destination.uri,
-                  tlsPin: directTlsPin,
-                  useRemote: true,
-                  ...(headers ? { headers } : {}),
-                }),
-              )
-            : await FsFile.downloadFileAsync(url, destination, {
-                idempotent: true,
-                ...(headers ? { headers } : {}),
-              });
-          const sharing = await loadSharingModule();
-          if (sharing !== undefined && (await sharing.isAvailableAsync())) {
-            await sharing.shareAsync(file.uri, {
-              mimeType: mimeTypeForFile(filePath),
-              dialogTitle: `Open ${fileNameFromPath(filePath)}`,
-            });
-          } else {
-            throw new Error('No app is available to open or share this file');
-          }
-        } catch (err) {
-          Alert.alert('Could not open file', err instanceof Error ? err.message : String(err));
-        }
-      })();
-    },
-    [baseUrl, client, directTlsPin, root, sessionId],
-  );
-  openWithRef.current = openWith;
-
-  // Print or export the previewed text file. Sharing the raw file never offers
-  // "Print" on iOS — the system prints only content it renders itself, PDFs and
-  // images — so the file goes through HTML instead: straight to the print dialog,
-  // or into a PDF that the share sheet can print, mail or save.
-  // Rendering a long file takes seconds with no dialog on screen yet; a second tap
-  // would stack print dialogs or overwrite the PDF the first share is still reading.
-  const exporting = useRef(false);
-  const exportPreview = useCallback(
-    (file: { path: string; content: string }, mode: 'print' | 'pdf') => {
-      if (exporting.current) return;
-      exporting.current = true;
-      void (async () => {
-        try {
-          const print = await loadPrintModule();
-          if (print === undefined) throw new Error('Printing is not available in this build');
-          const html = printableFileHtml(file.path, file.content);
-          if (mode === 'print') {
-            try {
-              await print.printAsync({ html, margins: PRINT_MARGINS });
-            } catch (err) {
-              // iOS rejects a print dialog the operator simply dismissed.
-              if (err instanceof Error && /did not complete/i.test(err.message)) return;
-              throw err;
-            }
-            return;
-          }
-          const rendered = await print.printToFileAsync({ html, margins: PRINT_MARGINS });
-          const cacheDir = new FsDirectory(
-            Paths.cache,
-            cacheDirectoryName(sessionId, `${file.path}.pdf`),
-          );
-          cacheDir.create({ idempotent: true, intermediates: true });
-          const pdf = new FsFile(cacheDir, pdfFileName(file.path));
-          await new FsFile(rendered.uri).move(pdf, { overwrite: true });
-          const sharing = await loadSharingModule();
-          if (sharing === undefined || !(await sharing.isAvailableAsync())) {
-            throw new Error('No app is available to share this PDF');
-          }
-          await sharing.shareAsync(pdf.uri, {
-            mimeType: 'application/pdf',
-            UTI: 'com.adobe.pdf',
-            dialogTitle: `Share ${pdfFileName(file.path)}`,
-          });
-        } catch (err) {
-          Alert.alert(
-            mode === 'print' ? 'Could not print file' : 'Could not create PDF',
-            err instanceof Error ? err.message : String(err),
-          );
-        } finally {
-          exporting.current = false;
-        }
-      })();
-    },
-    [sessionId],
-  );
-
-  const chooseExport = useCallback(
-    (file: { path: string; content: string }) => {
-      Alert.alert(fileNameFromPath(file.path), undefined, [
-        { text: 'Print', onPress: () => exportPreview(file, 'print') },
-        { text: 'Share as PDF', onPress: () => exportPreview(file, 'pdf') },
-        { text: 'Cancel', style: 'cancel' },
-      ]);
-    },
-    [exportPreview],
-  );
-
-  const openFile = useCallback(
-    (entry: SessionFileEntry) => {
-      // Every tap invalidates whatever fetch is in flight: a large file takes long
-      // enough that a second tap (or a directory hop) lands first, and without this
-      // the slower response would win — showing a file the operator already left,
-      // or clearing the spinner while the newer request is still running.
-      const request = (previewRequest.current += 1);
-      if (entry.kind === 'directory') {
-        setPath(entry.path);
-        setPreview(null);
-        setPreviewLoading(false);
-        return;
-      }
-      if (entry.kind !== 'file') return;
-      setError(null);
-      // A large file takes a moment to fetch AND to lay out; without this the sheet
-      // sits unchanged after the tap and the open reads as a dead press.
-      setPreviewLoading(true);
-      void client
-        .getSessionFileContent(sessionId, entry.path, root)
-        .then((file) => {
-          if (previewRequest.current !== request) return;
-          setPreview(file);
-        })
-        .catch((err) => {
-          if (previewRequest.current !== request) return;
-          if (err instanceof VerityApiError && (err.status === 413 || err.status === 415)) {
-            openWith(entry.path);
-            return;
-          }
-          setError(err instanceof Error ? err.message : String(err));
-        })
-        .finally(() => {
-          if (previewRequest.current !== request) return;
-          setPreviewLoading(false);
-        });
-    },
-    [client, sessionId, openWith, root],
-  );
-
-  const toggleSelected = useCallback((entry: SessionFileEntry) => {
-    if (!isSelectableFile(entry)) return;
-    modifierClick.current = { anchor: entry.path, range: [] };
-    setSelected((current) => toggleFileSelection(current, entry.path));
-  }, []);
-
-  // Selection starts from a row, never from the header: the file you held or
-  // chose "Select" for is the first one picked, so the mode never opens empty.
-  const startSelection = useCallback(
-    (entry: SessionFileEntry) => {
-      if (mutating || driveActive || !isSelectableFile(entry)) return;
-      modifierClick.current = { anchor: entry.path, range: [] };
-      setSelected([entry.path]);
-      setSelecting(true);
-      void Haptics.selectionAsync();
-    },
-    [driveActive, mutating],
-  );
-
-  const endSelection = useCallback(() => {
-    setSelecting(false);
-    setSelected([]);
-    modifierClick.current = { anchor: null, range: [] };
-  }, []);
-
-  const confirmDelete = useCallback(
-    (
-      paths: readonly string[],
-      onDeleted: (deleted: readonly string[], complete: boolean) => void,
-    ) => {
-      if (mutating || paths.length === 0) return;
-      const folder =
-        paths.length === 1 &&
-        entries.some((entry) => entry.path === paths[0] && entry.kind === 'directory');
-      const batch = fileDeletionBatch(paths, (filePath) =>
-        client.deleteSessionFile(sessionId, root, filePath),
-      );
-      confirm({
-        title: folder
-          ? 'Delete folder and its contents?'
-          : paths.length === 1
-            ? 'Delete file?'
-            : `Delete ${paths.length} files?`,
-        message: `${paths
-          .slice(0, 5)
-          .map((filePath) => fileNameFromPath(filePath))
-          .join(
-            '\n',
-          )}\n\n${folder ? 'This permanently removes the folder and everything inside it.' : 'This permanently removes the selected files.'}`,
-        confirmLabel: 'Delete',
-        destructive: true,
-        onConfirm: async () => {
-          setMutating(true);
-          const deleted = batch.deleted;
-          try {
-            await batch.run();
-            onDeleted(deleted, true);
-          } catch (error) {
-            onDeleted(deleted, false);
-            Alert.alert('Could not delete', error instanceof Error ? error.message : String(error));
-            throw error;
-          } finally {
-            if (deleted.length) setReloadKey((key) => key + 1);
-            setMutating(false);
-          }
-        },
-      });
-    },
-    [client, confirm, entries, mutating, root, sessionId],
-  );
-
-  const trashDriveFile = async (file: DriveFile) => {
-    if (!projectId || !driveFolderId || !driveCanWrite || mutating) return;
-    try {
-      const snapshot = await client.getProjectGoogleDriveFile(projectId, driveFolderId, file.id);
-      if (!snapshot.version)
-        throw new Error('This file has no version. Reload the folder and try again.');
-      const expectedVersion = snapshot.version;
-      confirm({
-        title: 'Move to Google Drive trash?',
-        message: `${file.name}\n\n${file.mimeType === 'application/vnd.google-apps.folder' ? 'The folder and its contents will be moved to the trash.' : 'The file will be moved to the trash.'}`,
-        confirmLabel: 'Move to trash',
-        destructive: true,
-        onConfirm: async () => {
-          setMutating(true);
-          try {
-            await client.trashProjectGoogleDriveFile(
-              projectId,
-              driveFolderId,
-              file.id,
-              expectedVersion,
-            );
-            setReloadKey((key) => key + 1);
-          } catch (error) {
-            Alert.alert('Could not delete', error instanceof Error ? error.message : String(error));
-            throw error;
-          } finally {
-            setMutating(false);
-          }
-        },
-      });
-    } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
-    }
-  };
-
-  const deleteSelectedFiles = useCallback(() => {
-    confirmDelete(selected, (deleted, complete) => {
-      if (complete) endSelection();
-      else setSelected((current) => current.filter((path) => !deleted.includes(path)));
-    });
-  }, [confirmDelete, endSelection, selected]);
-
-  const closePreview = useCallback(() => {
-    // Also drops a fetch still in flight, so leaving the preview can't be undone
-    // a second later by a slow response.
-    previewRequest.current += 1;
-    setPreview(null);
-    setPreviewLoading(false);
-  }, []);
-
-  const renameFile = useCallback(
-    async (filePath: string, name: string) => {
-      setMutating(true);
-      try {
-        const renamed = await client.renameSessionFile(sessionId, root, filePath, name);
-        setPreview((current) =>
-          current?.path === filePath ? { ...current, path: renamed.path } : current,
-        );
-        setRenaming(null);
-        setReloadKey((key) => key + 1);
-      } catch (err) {
-        // A server from before worktree renames answers with the knowledge-only
-        // refusal, which reads as nonsense on the Files tab.
-        if (
-          err instanceof VerityApiError &&
-          err.status === 400 &&
-          root === 'worktree' &&
-          /only knowledge files/.test(err.message)
-        ) {
-          throw new Error('Update the Verity server to rename files here.');
-        }
-        throw err;
-      } finally {
-        setMutating(false);
-      }
-    },
-    [client, root, sessionId],
-  );
-
-  const selectableEntries = useMemo(() => entries.filter(isSelectableFile), [entries]);
-  const allSelected =
-    selectableEntries.length > 0 &&
-    selectableEntries.every((entry) => selected.includes(entry.path));
-
-  const rememberModifiers = useCallback((held: ClickModifiers) => {
-    modifiers.current = held;
-  }, []);
-
-  const forgetModifiers = useCallback(() => {
-    modifiers.current = { shift: false, command: false };
-  }, []);
-
-  // What a press on a row means. A command- or shift-click selects — entering
-  // selection mode on its own, so a Mac operator never has to find the header
-  // toggle first — and anything else keeps the touch behaviour: pick the row in
-  // selection mode, open it outside of one.
-  const pressFileRow = useCallback(
-    (entry: SessionFileEntry) => {
-      if (mutating) return;
-      // Consumed, not just read: every touch reports its own flags before its
-      // press, so a press that finds a report left over is one that had no touch
-      // behind it — VoiceOver activation, say — and must not inherit whatever was
-      // held last. Touches that end in a drag or a scroll withdraw their own
-      // report (see forgetModifiers), so nothing is left standing there either.
-      const held = modifiers.current;
-      modifiers.current = { shift: false, command: false };
-      const next = selectionForModifierClick(
-        { selected, ...modifierClick.current },
-        entry,
-        held,
-        entries,
-      );
-      if (next) {
-        modifierClick.current = { anchor: next.anchor, range: next.range };
-        setSelected(next.selected);
-        setSelecting(true);
-        return;
-      }
-      if (selecting) {
-        toggleSelected(entry);
-        return;
-      }
-      openFile(entry);
-    },
-    [entries, mutating, openFile, selected, selecting, toggleSelected],
-  );
-
-  const downloadUrlFor = useCallback(
-    (filePath: string) => client.sessionFileDownloadUrl(sessionId, filePath, root),
-    [client, root, sessionId],
-  );
-
-  // Every row needs its own drag payload, and each selected row's payload is the
-  // same ordered selection — so it is built once here rather than per row, which
-  // would be quadratic in the size of the selection.
-  const dragItemsByPath = useMemo(() => {
-    const chosen = new Set(selected);
-    const anySelected = entries.find((entry) => isSelectableFile(entry) && chosen.has(entry.path));
-    const selectionItems = anySelected
-      ? dragItemsForRow(anySelected, selected, entries, downloadUrlFor)
-      : [];
-    const byPath = new Map<string, DragFileItem[]>();
-    for (const entry of entries) {
-      if (!isSelectableFile(entry)) continue;
-      byPath.set(
-        entry.path,
-        chosen.has(entry.path)
-          ? selectionItems
-          : // An empty selection is the "row outside the selection" case, which
-            // is exactly what an unselected row should drag.
-            dragItemsForRow(entry, [], entries, downloadUrlFor),
-      );
-    }
-    return byPath;
-  }, [entries, selected, downloadUrlFor]);
-
-  const editFile = async (filePath: string) => {
-    if (mutating) return;
-    setMutating(true);
-    try {
-      const file = await client.getSessionFileContent(sessionId, filePath, root);
-      if (file.editable === false) throw new Error('This preview is read-only.');
-      if (!file.version || !file.editable)
-        throw new Error('Update the Verity server to edit text files.');
-      setEditing(file);
-    } catch (error) {
-      Alert.alert('Could not edit file', error instanceof Error ? error.message : String(error));
-    } finally {
-      setMutating(false);
-    }
-  };
-  const menuActions: FileAction[] =
-    menuFor === null
-      ? []
-      : [
-          ...(!menuFor.inPreview
-            ? [
-                {
-                  key: 'open',
-                  label: 'Open',
-                  icon: 'file' as const,
-                  onPress: () => {
-                    const entry = entries.find((entry) => entry.path === menuFor.path);
-                    if (entry) void openFile(entry);
-                  },
-                },
-              ]
-            : []),
-          ...(() => {
-            // Offered only where it will do something: a file past the download
-            // limit has a menu but cannot be selected (see isSelectableFile).
-            const entry = entries.find((entry) => entry.path === menuFor.path);
-            return !menuFor.inPreview && !driveActive && entry && isSelectableFile(entry)
-              ? [
-                  {
-                    key: 'select',
-                    label: 'Select',
-                    icon: 'check-circle' as const,
-                    onPress: () => startSelection(entry),
-                  },
-                ]
-              : [];
-          })(),
-          ...(menuFor.inPreview && preview
-            ? [
-                {
-                  // Chunked rendering means native text selection stops at each
-                  // block, so drag-selecting the whole file does not work — this
-                  // copies the exact content the server returned instead.
-                  key: 'copy',
-                  label: 'Copy contents',
-                  icon: 'copy' as const,
-                  onPress: () => {
-                    void Clipboard.setStringAsync(preview.content)
-                      .then(() =>
-                        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success),
-                      )
-                      .catch((err: unknown) =>
-                        Alert.alert(
-                          'Could not copy',
-                          err instanceof Error ? err.message : String(err),
-                        ),
-                      );
-                  },
-                },
-              ]
-            : []),
-          ...(menuFor.inPreview && preview && Platform.OS !== 'web'
-            ? [
-                {
-                  key: 'export',
-                  label: 'Print or share as PDF',
-                  icon: 'printer' as const,
-                  onPress: () => chooseExport(preview),
-                },
-              ]
-            : []),
-          {
-            key: 'open-with',
-            label: 'Open with another app',
-            icon: 'share' as const,
-            onPress: () => openWith(menuFor.path),
-          },
-          // An open file already has Edit in its header; listing it twice would
-          // make the menu disagree with the bar above it about where editing lives.
-          ...(isTextPreviewCandidate(menuFor.path) && !menuFor.inPreview
-            ? [
-                {
-                  key: 'edit',
-                  label: 'Edit text',
-                  icon: 'edit' as const,
-                  onPress: () => {
-                    void editFile(menuFor.path);
-                  },
-                },
-              ]
-            : []),
-          {
-            key: 'rename',
-            label: 'Rename…',
-            icon: 'edit-3' as const,
-            onPress: () => setRenaming(menuFor.path),
-          },
-          {
-            key: 'delete',
-            label: 'Delete…',
-            icon: 'trash-2' as const,
-            destructive: true,
-            onPress: () =>
-              confirmDelete([menuFor.path], (deleted) => {
-                if (deleted.length === 0) return;
-                setSelected((current) => current.filter((path) => !deleted.includes(path)));
-                if (menuFor.inPreview) closePreview();
-              }),
-          },
-        ];
-
-  const restoreCodeWorkspace = (): void => {
-    setRestore({ running: true, failure: null });
-    void client.restoreSessionCodeWorkspace(sessionId).then(
-      () => {
-        setRestore({ running: false, failure: null });
-        setCodeMissing(false);
-        setCodeAvailable(true);
-        setReloadKey((key) => key + 1);
-      },
-      (err: unknown) =>
-        setRestore({ running: false, failure: err instanceof Error ? err.message : String(err) }),
-    );
-  };
-  const navigateRoot = (candidate: typeof root): void => {
-    if (mutating || (!driveActive && candidate === root && path === '')) return;
-    previewRequest.current += 1;
-    endSelection();
-    setDriveActive(false);
-    setRoot(candidate);
-    setPath('');
-    setEntries([]);
-    setTruncated(false);
-    setLoading(true);
-    setPreview(null);
-    setPreviewLoading(false);
-    setError(null);
-  };
-
-  return (
-    <Modal visible animationType="slide" transparent onRequestClose={onClose}>
-      <GestureHandlerRootView style={styles.flex}>
-        <Pressable style={styles.sheetBackdrop} onPress={onClose} accessibilityRole="button">
-          <View />
-        </Pressable>
-        <Animated.View style={[styles.sheet, sheet.sheetStyle]}>
-          <SheetResizeHandle panHandlers={sheet.panHandlers} />
-          {!preview ? (
-            selecting ? (
-              <FileSheetHeader
-                leading={
-                  <HeaderTextButton
-                    label={allSelected ? 'Select None' : 'Select All'}
-                    disabled={mutating}
-                    onPress={() => {
-                      modifierClick.current = { anchor: null, range: [] };
-                      setSelected(allSelected ? [] : selectableEntries.map((entry) => entry.path));
-                    }}
-                  />
-                }
-                title={selected.length > 0 ? selectionSummary(selected.length) : 'Select files'}
-                trailing={
-                  // Text, not a glyph: the old toggle turned into an X beside the X
-                  // that closes the sheet, and nobody could tell which ended what.
-                  <HeaderTextButton
-                    label="Done"
-                    emphasis="strong"
-                    disabled={mutating}
-                    accessibilityLabel="Done selecting files"
-                    onPress={endSelection}
-                  />
-                }
-              />
-            ) : (
-              <FileSheetHeader
-                title="Files"
-                trailing={
-                  <>
-                    {/* One way in to adding, as in every file app's toolbar. Selecting
-                      is not up here: a long press on a row starts it, as does
-                      "Select" in the row's menu, so the bar stays two glyphs. */}
-                    <HeaderIconButton
-                      icon={driveActive ? 'upload' : 'plus'}
-                      tint
-                      busy={uploading}
-                      disabled={
-                        mutating ||
-                        root === 'drafts' ||
-                        error !== null ||
-                        (driveActive && (driveUnconfigured || !driveCanWrite))
-                      }
-                      accessibilityLabel={
-                        driveActive
-                          ? driveCanWrite
-                            ? 'Upload files to Google Drive'
-                            : 'Google Drive is read-only'
-                          : 'New or upload files'
-                      }
-                      onPress={driveActive ? uploadDriveFiles : () => setAdding(true)}
-                    />
-                    <HeaderIconButton icon="x" accessibilityLabel="Close files" onPress={onClose} />
-                  </>
-                }
-              />
-            )
-          ) : null}
-          {!preview ? (
-            <FileRootTabs
-              codeIcon={FILE_ROOT_ICON.worktree}
-              codeActive={!driveActive && root === 'worktree'}
-              codeDisabled={documentSession || (!codeAvailable && !codeMissing)}
-              driveActive={driveActive}
-              drive={Boolean(projectId)}
-              disabled={mutating}
-              onCode={() => navigateRoot('worktree')}
-              onDrive={() => {
-                previewRequest.current += 1;
-                endSelection();
-                setDriveActive(true);
-                setLoading(true);
-                setPreview(null);
-                setError(null);
-              }}
-            />
-          ) : null}
-          {preview ? null : driveActive ? (
-            (driveLinks.length > 1 ? drivePath.length > 0 : drivePath.length > 1) ? (
-              <FileBreadcrumb
-                rootIcon="hard-drive"
-                rootLabel={
-                  driveLinks.length > 1 ? 'Google Drive' : (drivePath[0]?.name ?? 'Google Drive')
-                }
-                segments={(driveLinks.length > 1 ? drivePath : drivePath.slice(1)).map(
-                  ({ id, name }) => ({ key: id, name }),
-                )}
-                disabled={mutating}
-                onNavigate={(index) =>
-                  setDrivePath((current) =>
-                    current.slice(0, index + (driveLinks.length > 1 ? 1 : 2)),
-                  )
-                }
-              />
-            ) : null
-          ) : path ? (
-            // At the top of a tab the tab itself says where you are; a breadcrumb
-            // of nothing but the root would be a control with nowhere to go.
-            <FileBreadcrumb
-              rootIcon={FILE_ROOT_ICON[root]}
-              rootLabel={
-                root === 'worktree'
-                  ? documentSession
-                    ? 'My edits'
-                    : 'Code'
-                  : root === 'sources'
-                    ? 'Sources'
-                    : root === 'documents'
-                      ? 'Wiki'
-                      : root === 'drafts'
-                        ? 'Session edits'
-                        : root === 'knowledge'
-                          ? 'Project'
-                          : 'Global'
-              }
-              segments={breadcrumbSegments(path).map((segment) => ({
-                key: segment.path,
-                name: segment.name,
-              }))}
-              disabled={mutating || selecting}
-              onNavigate={(index) =>
-                setPath(index < 0 ? '' : breadcrumbSegments(path)[index]!.path)
-              }
-            />
-          ) : null}
-          {!driveActive ? (
-            <WikiDetails
-              root={root}
-              documentSession={documentSession}
-              status={documentStatus}
-              error={error}
-              hasConflicts={
-                root === 'documents' && !path && entries.some((entry) => entry.name === 'Conflicts')
-              }
-              disabled={mutating}
-              navigate={navigateRoot}
-            />
-          ) : null}
-          {driveActive ? (
-            <ScrollView style={styles.filesList}>
-              {error ? <Text style={styles.sheetError}>{error}</Text> : null}
-              {driveUnconfigured && projectId ? (
-                <View style={styles.driveSetupNotice}>
-                  <Icon name="hard-drive" size={28} color={theme.colors.textFaint} />
-                  <Text style={styles.emptyTitle}>No Google Drive folder</Text>
-                  <Text style={styles.emptySubtitle}>
-                    Connect a folder in the project settings to use its documents in this project.
-                  </Text>
-                  <Pressable
-                    onPress={() => {
-                      onClose();
-                      router.push({
-                        pathname: '/project/[id]/settings/services',
-                        params: { id: projectId, section: 'drive' },
-                      });
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Open project settings to connect Google Drive"
-                    style={({ pressed }) => [
-                      styles.driveSetupButton,
-                      pressed ? styles.driveSetupButtonPressed : null,
-                    ]}
-                  >
-                    <Text style={styles.driveSetupButtonLabel}>Connect a folder</Text>
-                  </Pressable>
-                </View>
-              ) : loading ? (
-                <View style={styles.sheetLoading}>
-                  <ActivityIndicator color={theme.colors.textMuted} />
-                </View>
-              ) : driveEntries.length === 0 && !error ? (
-                <Text style={styles.sheetEmpty}>This folder is empty.</Text>
-              ) : (
-                driveEntries.map((file) => {
-                  const folder = file.mimeType === 'application/vnd.google-apps.folder';
-                  return (
-                    <FileRowActions
-                      key={file.id}
-                      label={file.name}
-                      deleteLabel="Move to trash"
-                      disabled={mutating}
-                      onDelete={
-                        driveCanWrite && driveFolderId
-                          ? () => {
-                              void trashDriveFile(file);
-                            }
-                          : undefined
-                      }
-                    >
-                      <Pressable
-                        onPress={() =>
-                          folder
-                            ? setDrivePath((current) => [
-                                ...current,
-                                { id: file.id, name: file.name },
-                              ])
-                            : openDriveFile(file)
-                        }
-                        disabled={mutating}
-                        accessibilityRole="button"
-                        accessibilityLabel={folder ? `Open folder ${file.name}` : file.name}
-                        style={({ pressed }) => [
-                          styles.fileRow,
-                          pressed ? styles.sheetRowPressed : null,
-                        ]}
-                      >
-                        <Icon
-                          name={folder ? 'folder' : 'file'}
-                          size={18}
-                          color={theme.colors.textMuted}
-                        />
-                        <View style={styles.fileMain}>
-                          <Text style={[styles.sheetRowLabel, styles.fileName]} numberOfLines={2}>
-                            {file.name}
-                          </Text>
-                        </View>
-                        <Icon
-                          name={folder ? 'chevron-right' : 'file'}
-                          size={17}
-                          color={theme.colors.textFaint}
-                        />
-                      </Pressable>
-                    </FileRowActions>
-                  );
-                })
-              )}
-            </ScrollView>
-          ) : preview ? (
-            <View style={styles.filesPreviewWrap}>
-              <FileSheetHeader
-                leading={
-                  <HeaderIconButton
-                    icon="chevron-left"
-                    accessibilityLabel="Back to file list"
-                    onPress={closePreview}
-                  />
-                }
-                title={fileNameFromPath(preview.path)}
-                subtitle={parentPath(preview.path) || null}
-                trailing={
-                  <>
-                    {preview.editable && preview.version ? (
-                      <HeaderTextButton
-                        label="Edit"
-                        disabled={mutating}
-                        onPress={() => setEditing(preview)}
-                      />
-                    ) : null}
-                    <HeaderIconButton
-                      icon="more-horizontal"
-                      disabled={mutating}
-                      accessibilityLabel={`More actions for ${fileNameFromPath(preview.path)}`}
-                      onPress={() => setMenuFor({ path: preview.path, inPreview: true })}
-                    />
-                    <HeaderIconButton icon="x" accessibilityLabel="Close files" onPress={onClose} />
-                  </>
-                }
-              />
-              <FileContentPreview
-                key={preview.path}
-                path={preview.path}
-                content={preview.content}
-                listStyle={styles.filesPreview}
-                bodyStyle={styles.filesPreviewBody}
-                textStyle={styles.filesPreviewText}
-                renderMarkdown={(item) =>
-                  item.type === 'table' ? (
-                    <MarkdownTable header={item.header} rows={item.rows} />
-                  ) : item.type === 'code' ? (
-                    <View style={styles.codeBlock}>
-                      {item.lang ? <Text style={styles.codeLang}>{item.lang}</Text> : null}
-                      <Text selectable style={styles.codeText}>
-                        {item.content}
-                      </Text>
-                    </View>
-                  ) : (
-                    <MarkdownLine
-                      line={item.content}
-                      onOpenLocalFile={null}
-                      onOpenAppLink={null}
-                      sessionFileImageSource={null}
-                      onOpenImage={() => {}}
-                    />
-                  )
-                }
-              />
-            </View>
-          ) : previewLoading ? (
-            <View style={styles.sheetLoading}>
-              <ActivityIndicator color={theme.colors.textMuted} />
-            </View>
-          ) : (
-            <>
-              {error &&
-              root !== 'documents' &&
-              root !== 'drafts' &&
-              !(documentSession && root === 'worktree') ? (
-                <Text style={styles.sheetError}>{error}</Text>
-              ) : null}
-              {truncated ? (
-                <Text style={styles.sheetLimited}>Showing first 1000 entries</Text>
-              ) : null}
-              {loading ? (
-                <View style={styles.sheetLoading}>
-                  <ActivityIndicator color={theme.colors.textMuted} />
-                </View>
-              ) : codeMissing && root === 'worktree' ? (
-                <CodeWorkspaceNotice
-                  restoring={restore.running}
-                  failure={restore.failure}
-                  onRestore={restoreCodeWorkspace}
-                  onOpenDocuments={projectId ? () => navigateRoot('documents') : undefined}
-                />
-              ) : (
-                <DropZone
-                  style={styles.filesDropZone}
-                  enabled={!uploading && root !== 'drafts'}
-                  maxFiles={MAX_DROPPED_UPLOADS}
-                  maxFileBytes={MAX_DROPPED_UPLOAD_BYTES}
-                  maxTotalBytes={MAX_DROPPED_UPLOAD_TOTAL_BYTES}
-                  onFiles={uploadDroppedFiles}
-                  onRejected={onUploadDropRejected}
-                  onActiveChange={setDropActive}
-                >
-                  {/* A touch that turned into a scroll never reaches a press, so
-                    the modifiers it reported have to be withdrawn here too. */}
-                  <ScrollView style={styles.filesList} onScrollBeginDrag={forgetModifiers}>
-                    {entries.length === 0 ? (
-                      <Text style={styles.sheetEmpty}>
-                        {error
-                          ? 'Files could not be loaded. Reopen this view to try again.'
-                          : 'No files'}
-                      </Text>
-                    ) : (
-                      entries.map((entry) => {
-                        const meta = fileEntryMeta(entry);
-                        const selectable = isSelectableFile(entry);
-                        const picked = selectable && selected.includes(entry.path);
-                        // In selection mode only files respond: a directory has
-                        // nothing to select, and navigating away would discard the
-                        // selection you are still building.
-                        const inert = selecting
-                          ? !selectable
-                          : entry.kind === 'symlink' || entry.kind === 'other';
-                        return (
-                          <DragSource
-                            key={entry.path}
-                            // Every row stays draggable while selecting: grabbing
-                            // one outside the selection drags just that file, the
-                            // same as Finder. `items` already encodes which.
-                            enabled={!isDemoMode()}
-                            items={dragItemsByPath.get(entry.path) ?? []}
-                            authorization={authorization}
-                            tlsPin={directTlsPin ?? ''}
-                            origin={baseUrl}
-                            // The selection has done its job once the files land
-                            // somewhere; leaving it up would strand the sheet in a
-                            // mode you have to dismiss by hand. A row dragged from
-                            // outside the selection did not carry it, so it leaves
-                            // the selection alone.
-                            onDelivered={selecting && picked ? endSelection : undefined}
-                            onModifiers={rememberModifiers}
-                          >
-                            <FileRowActions
-                              label={entry.name}
-                              disabled={mutating || selecting || inert}
-                              onDelete={
-                                root !== 'drafts' &&
-                                (entry.kind === 'file' || entry.kind === 'directory')
-                                  ? () => confirmDelete([entry.path], () => undefined)
-                                  : undefined
-                              }
-                              onMenu={
-                                entry.kind === 'file'
-                                  ? () => setMenuFor({ path: entry.path, inPreview: false })
-                                  : undefined
-                              }
-                            >
-                              {entry.kind === 'directory' && !selecting ? (
-                                <SessionFolderRow
-                                  name={entry.name}
-                                  onPress={() => pressFileRow(entry)}
-                                  accessibilityLabel={entry.name}
-                                />
-                              ) : (
-                                <Pressable
-                                  onPress={() => {
-                                    pressFileRow(entry);
-                                  }}
-                                  // Not on iPad, where a long press is the lift that
-                                  // starts a native drag (UIDragInteraction is off on
-                                  // iPhone by default); both firing at ~500 ms would
-                                  // race. There the row menu and ⌘-click remain.
-                                  onLongPress={
-                                    !selecting && selectable && !longPressDrags
-                                      ? () => startSelection(entry)
-                                      : undefined
-                                  }
-                                  disabled={inert}
-                                  accessibilityRole={selecting ? 'checkbox' : 'button'}
-                                  accessibilityLabel={entry.name}
-                                  accessibilityState={selecting ? { checked: picked } : undefined}
-                                  style={({ pressed }) => [
-                                    styles.fileRow,
-                                    pressed || picked ? styles.sheetRowPressed : null,
-                                    inert ? styles.sheetRowDisabled : null,
-                                  ]}
-                                >
-                                  <Icon
-                                    name={fileIcon(entry)}
-                                    size={18}
-                                    color={theme.colors.textMuted}
-                                  />
-                                  <View style={styles.fileMain}>
-                                    <Text
-                                      style={[styles.sheetRowLabel, styles.fileName]}
-                                      numberOfLines={2}
-                                      ellipsizeMode="tail"
-                                    >
-                                      {entry.name}
-                                    </Text>
-                                    {meta.length > 0 ? (
-                                      <Text style={styles.fileMeta} numberOfLines={1}>
-                                        {meta}
-                                      </Text>
-                                    ) : null}
-                                  </View>
-                                  {selecting ? (
-                                    <View style={styles.fileDownload}>
-                                      <Icon
-                                        name={picked ? 'check-circle' : 'circle'}
-                                        size={18}
-                                        color={
-                                          picked ? theme.colors.action : theme.colors.textFaint
-                                        }
-                                      />
-                                    </View>
-                                  ) : entry.kind === 'directory' ? (
-                                    <Icon
-                                      name="chevron-right"
-                                      size={17}
-                                      color={theme.colors.textFaint}
-                                    />
-                                  ) : null}
-                                </Pressable>
-                              )}
-                            </FileRowActions>
-                          </DragSource>
-                        );
-                      })
-                    )}
-                  </ScrollView>
-                  {dropActive ? (
-                    <View pointerEvents="none" style={styles.filesDropHint}>
-                      <Icon name="download" size={18} color={theme.colors.action} />
-                      <Text style={styles.filesDropHintText}>Drop to upload to /{path}</Text>
-                    </View>
-                  ) : null}
-                </DropZone>
-              )}
-              {selecting ? (
-                <View style={styles.filesSelectionBar}>
-                  {selected.length === 0 ? (
-                    <Text style={styles.filesPath}>Tap files to select them</Text>
-                  ) : (
-                    <View />
-                  )}
-                  <HeaderTextButton
-                    label="Delete…"
-                    emphasis="destructive"
-                    disabled={root === 'drafts' || mutating || selected.length === 0}
-                    accessibilityLabel="Delete selected files"
-                    onPress={deleteSelectedFiles}
-                  />
-                </View>
-              ) : null}
-            </>
-          )}
-          {confirmSheet}
-          {menuFor ? (
-            <FileActionMenu
-              title={fileNameFromPath(menuFor.path)}
-              actions={menuActions.filter((action) =>
-                root === 'drafts'
-                  ? !['edit', 'rename', 'delete'].includes(action.key)
-                  : root === 'sources'
-                    ? action.key !== 'edit'
-                    : true,
-              )}
-              onDismiss={() => setMenuFor(null)}
-            />
-          ) : null}
-          {adding ? (
-            <FileActionMenu
-              title="Add files"
-              onDismiss={() => setAdding(false)}
-              actions={[
-                ...(root === 'sources'
-                  ? []
-                  : [
-                      {
-                        key: 'create',
-                        label: 'New Markdown file…',
-                        icon: 'file-plus' as const,
-                        onPress: () => setCreating(true),
-                      },
-                    ]),
-                { key: 'upload', label: 'Upload files…', icon: 'upload', onPress: uploadFiles },
-              ]}
-            />
-          ) : null}
-          {creating ? (
-            <FileNameDialog
-              title="New Markdown file"
-              initialName="note.md"
-              allowUnchanged
-              confirmLabel="Create"
-              validate={(name) =>
-                renameProblem(
-                  name,
-                  '',
-                  entries.map((entry) => entry.name),
-                ) ?? (!/\.md$/i.test(name) ? 'Use a .md extension.' : null)
-              }
-              onCancel={() => setCreating(false)}
-              onSubmit={async (name) => {
-                setCreating(false);
-                setEditing({
-                  path: [path, name].filter(Boolean).join('/'),
-                  content: '',
-                  size: 0,
-                  editable: true,
-                });
-              }}
-            />
-          ) : null}
-          {editing ? (
-            <FileTextEditor
-              file={editing}
-              onCancel={() => setEditing(null)}
-              onRead={(filePath) => client.getSessionFileContent(sessionId, filePath, root)}
-              onHistory={() => client.listSessionFileVersions(sessionId, root, editing.path)}
-              onVersion={(version) =>
-                client.readSessionFileVersion(sessionId, root, editing.path, version)
-              }
-              onSave={(filePath, content, version) =>
-                client.saveSessionFileContent(sessionId, root, filePath, content, version)
-              }
-              onSaved={(file) => {
-                if (file.warning) Alert.alert('File saved', file.warning);
-                setEditing(null);
-                setPreview(file);
-                setPath(parentPath(file.path));
-                setReloadKey((key) => key + 1);
-              }}
-            />
-          ) : null}
-          {renaming ? (
-            <FileNameDialog
-              title="Rename file"
-              subtitle={parentPath(renaming) ? `in /${parentPath(renaming)}` : undefined}
-              initialName={fileNameFromPath(renaming)}
-              confirmLabel="Rename"
-              validate={(name) =>
-                renameProblem(
-                  name,
-                  fileNameFromPath(renaming),
-                  entries.filter((entry) => entry.path !== renaming).map((entry) => entry.name),
-                )
-              }
-              onSubmit={(name) => renameFile(renaming, name)}
-              onCancel={() => setRenaming(null)}
-            />
-          ) : null}
-        </Animated.View>
-      </GestureHandlerRootView>
-    </Modal>
   );
 }
 
@@ -6878,7 +4748,11 @@ function renderRow(item: Row, isLatest: boolean, bookmarkable = true) {
     );
   switch (item.message.kind) {
     case 'user-text':
-      return <UserBubble message={item.message} />;
+      return (
+        <Requests.InquiryAnswerTurn text={item.message.text}>
+          <UserBubble message={item.message} />
+        </Requests.InquiryAnswerTurn>
+      );
     case 'agent-text': {
       const saved = meetingSavedCard(item.message.text);
       if (saved) return <SavedMeetingNotice card={saved} />;
@@ -6887,6 +4761,13 @@ function renderRow(item: Row, isLatest: boolean, bookmarkable = true) {
     case 'tool-call':
       return <ToolCard key={item.message.id} message={item.message} />; // single tool not in a run
     case 'agent-event':
+      if (item.message.event.t === 'notice' && item.message.event.secretApproval)
+        return (
+          <Requests.TranscriptSecretApproval
+            key={item.message.id}
+            request={item.message.event.secretApproval}
+          />
+        );
       if (item.message.event.t === 'mcp_app') return <McpAppCard event={item.message.event} />;
       return <EventRow message={item.message} isLatest={isLatest} />;
     case 'dependency-status':
@@ -6912,11 +4793,6 @@ function renderRow(item: Row, isLatest: boolean, bookmarkable = true) {
 
 function UserBubble({ message }: { message: UserTextMessage }) {
   const attachments = message.attachments ?? [];
-  // Only images open the full-screen viewer; files render as (non-tappable) chips.
-  const images = attachments.filter((a) => a.kind !== 'file');
-  // Index (within `images`) of the attachment shown full-screen, or null when closed.
-  const [viewer, setViewer] = useState<number | null>(null);
-  const shown = viewer !== null ? images[viewer] : undefined;
   // A local echo: still in flight, or a send that failed and can be tapped to
   // recover the text. Both render as a normal (dimmed) bubble plus a status line.
   const pending = message.pending;
@@ -6940,29 +4816,7 @@ function UserBubble({ message }: { message: UserTextMessage }) {
             </Text>
           ) : null}
           {sender !== undefined ? <Text style={styles.peerSource}>{sender}</Text> : null}
-          {attachments.length > 0 ? (
-            <View style={styles.userImages}>
-              {attachments.map((a, i) =>
-                a.kind === 'file' ? (
-                  <FilePreview key={i} name={a.fileName} />
-                ) : (
-                  <Pressable
-                    key={i}
-                    onPress={() => setViewer(images.indexOf(a))}
-                    accessibilityRole="imagebutton"
-                    accessibilityLabel={`View attached image ${String(i + 1)} full screen`}
-                  >
-                    <AttachmentImage
-                      attachment={a}
-                      style={styles.userImage}
-                      contentFit="cover"
-                      transition={120}
-                    />
-                  </Pressable>
-                ),
-              )}
-            </View>
-          ) : null}
+          <MessageAttachments attachments={attachments} />
           {message.text.length > 0 ? (
             // Native <Text selectable>, not <UITextView>: the latter is a native
             // iOS UITextView (a UIScrollView subclass) that intermittently
@@ -7003,23 +4857,8 @@ function UserBubble({ message }: { message: UserTextMessage }) {
             </Pressable>
           ) : null}
         </View>
-        {shown ? <ImageViewer attachment={shown} onClose={() => setViewer(null)} /> : null}
       </View>
     </View>
-  );
-}
-
-// Full-screen viewer for a sent attachment. Base64 → data URI (or the stored-blob
-// URL) for <Image>; the zoom/pan/close behaviour lives in ImageLightbox.
-function ImageViewer({ attachment, onClose }: { attachment: Attachment; onClose: () => void }) {
-  const source = useAttachmentImageSource(attachment);
-  if (source === undefined) return null;
-  return (
-    <ImageLightbox
-      source={source}
-      label={attachment.kind === 'file' ? attachment.fileName : undefined}
-      onClose={onClose}
-    />
   );
 }
 
@@ -7529,12 +5368,13 @@ function ToolCard({ message }: { message: ToolCallMessage }) {
   const expandable = Boolean(view.subtitle) || Boolean(view.preview) || Boolean(skillBody);
   const actions = useContext(SessionActionsContext);
   const round = mockupRoundView(message.tool, actions?.mockupReview);
-  if (round)
+  if (round && actions)
     return (
       <MockupPager
+        sessionId={actions.sessionId}
         screens={round.screens}
         current={round.current}
-        onOpen={(name) => actions?.openMockups(name)}
+        onOpen={(name) => actions.openMockups(name)}
       />
     );
   const assignment = qaAssignmentView(message.tool);
@@ -7984,7 +5824,7 @@ function EventRow({ message, isLatest }: { message: ModeSwitchMessage; isLatest:
         ) : null}
         {descriptor.action === 'connect-account' ? (
           <Button
-            label="My AI accounts"
+            label="AI Account"
             size="compact"
             onPress={() => router.push('/settings/ai-accounts')}
           />
@@ -7993,7 +5833,7 @@ function EventRow({ message, isLatest }: { message: ModeSwitchMessage; isLatest:
           <Button
             label="Sign in to Claude"
             size="compact"
-            onPress={() => router.push('/settings/services/claude?agentLogin=claude')}
+            onPress={() => router.push('/settings/ai-accounts/claude?agentLogin=claude')}
           />
         ) : null}
       </>
@@ -8191,7 +6031,6 @@ function BookmarksSheet({
   onClose: () => void;
 }) {
   const { theme } = useUnistyles();
-  const sheet = useResizableSheet();
   const { entries } = bookmarks;
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onClose}>
@@ -8201,8 +6040,7 @@ function BookmarksSheet({
         accessibilityRole="button"
         accessibilityLabel="Close bookmarks"
       />
-      <Animated.View style={[styles.sheet, sheet.sheetStyle]}>
-        <SheetResizeHandle panHandlers={sheet.panHandlers} />
+      <ResizableSheetPanel>
         <Text style={styles.sheetTitle}>Bookmarks</Text>
         <ScrollView style={styles.sheetList} keyboardShouldPersistTaps="handled">
           {entries.length === 0 ? (
@@ -8244,418 +6082,29 @@ function BookmarksSheet({
             );
           })}
         </ScrollView>
-      </Animated.View>
+      </ResizableSheetPanel>
     </Modal>
   );
 }
 
-// The branch switcher (#91): a bottom sheet listing the worktree's switchable
-// branches + a "New branch" create row. Picking a branch (or creating one) calls
-// switchTo, which keeps the session's chat and only moves its working branch. On
-// the dirty-worktree case the sheet offers commit/stash retries inline. Rendered
-// only while open, so its branch fetch runs only then.
-function BranchSwitcherSheet({
-  client,
-  sessionId,
-  branches,
-  onClose,
-}: {
-  client: VerityClient;
-  sessionId: string;
-  // Shared with the top chip (one source of truth) so a switch updates BOTH —
-  // the chip's branch name and the sheet's list — not just the sheet.
-  branches: UseBranches;
-  onClose: () => void;
-}) {
-  const { theme } = useUnistyles();
-  const insets = useSafeAreaInsets();
-  const sheet = useResizableSheet();
-  const { current, switchable, previewable, loading, error, switchTo } = branches;
-
-  // The in-flight branch name (existing or new) so we can disable the list +
-  // spin the right row while a switch is resolving.
-  const [pending, setPending] = useState<string | undefined>(undefined);
-  const [newBranch, setNewBranch] = useState('');
-  // A plain (non-dirty) switch error to surface inline.
-  const [switchError, setSwitchError] = useState<string | undefined>(undefined);
-  // The dirty-worktree prompt: which switch to retry with commit/stash. We hold
-  // the original `switchTo` options so the retry targets the same branch.
-  const [dirty, setDirty] = useState<{ opts: BranchSwitchRequest; label: string } | undefined>(
-    undefined,
-  );
-
-  const run = useCallback(
-    async (opts: BranchSwitchRequest, label: string): Promise<void> => {
-      setPending(label);
-      setSwitchError(undefined);
-      setDirty(undefined);
-      const result = await switchTo(opts);
-      setPending(undefined);
-      if (result.ok) {
-        onClose();
-        return;
-      }
-      if (result.dirty) {
-        setDirty({ opts, label });
-        return;
-      }
-      setSwitchError(result.message);
-    },
-    [switchTo, onClose],
-  );
-
-  const createNew = (): void => {
-    const name = newBranch.trim();
-    if (name.length === 0) return;
-    void run({ newBranch: name }, name);
-  };
-
-  const busy = pending !== undefined;
-
-  return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable
-        style={styles.sheetBackdrop}
-        onPress={onClose}
-        disabled={busy}
-        accessibilityRole="button"
-        accessibilityLabel="Close switcher"
-      />
-      {/*
-        The "new branch name" field is the last row of this sheet, so the
-        keyboard lands squarely on it. The sheet has a dragged, animated height
-        rather than a flexible one — shrinking it from the outside would fight
-        the resize gesture — so it rides up with the keyboard instead. The
-        `opened` offset gives back the home-indicator padding the sheet no
-        longer needs once the keyboard occupies that strip.
-      */}
-      <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
-        <Animated.View style={[styles.sheet, sheet.sheetStyle]}>
-          <SheetResizeHandle panHandlers={sheet.panHandlers} />
-          <Text style={styles.sheetTitle}>Switch branch</Text>
-          <ScrollView style={styles.sheetList} keyboardShouldPersistTaps="handled">
-            <SessionRepositories client={client} sessionId={sessionId} />
-            {error ? <Text style={styles.sheetError}>Couldn’t load branches: {error}</Text> : null}
-            {switchError ? <Text style={styles.sheetError}>{switchError}</Text> : null}
-            {loading && current === undefined ? (
-              <View style={styles.sheetLoading}>
-                <ActivityIndicator color={theme.colors.signature} />
-              </View>
-            ) : null}
-            {current !== undefined ? (
-              <View style={styles.sheetRow}>
-                <View style={[styles.sheetDot, { backgroundColor: theme.colors.action }]} />
-                <Text style={styles.sheetRowLabel} numberOfLines={1}>
-                  {current}
-                </Text>
-                <Text style={styles.sheetCurrent}>current</Text>
-              </View>
-            ) : null}
-            {!loading && !error && switchable.length === 0 ? (
-              <Text style={styles.sheetEmpty}>No other branches — create one below.</Text>
-            ) : null}
-            {switchable.map((branch) => (
-              <Pressable
-                key={branch}
-                style={({ pressed }) => [styles.sheetRow, pressed ? styles.sheetRowPressed : null]}
-                onPress={() => void run({ branch }, branch)}
-                disabled={busy}
-                accessibilityRole="button"
-                accessibilityLabel={`Switch to branch ${branch}`}
-              >
-                <View style={[styles.sheetDot, { backgroundColor: theme.colors.border }]} />
-                <Text style={styles.sheetRowLabel} numberOfLines={1}>
-                  {branch}
-                </Text>
-                {pending === branch ? <ActivityIndicator color={theme.colors.signature} /> : null}
-              </Pressable>
-            ))}
-            {/* Preview a PR / pushed branch (#122): check out origin/<branch> DETACHED
-              so the cockpit can see an open PR live, even one a sibling worktree is
-              developing. Separate section from the local switch rows. */}
-            {previewable.length > 0 ? (
-              <>
-                <Text style={styles.sheetSectionLabel}>Preview a PR / pushed branch</Text>
-                {previewable.map((branch) => (
-                  <Pressable
-                    key={`preview:${branch}`}
-                    style={({ pressed }) => [
-                      styles.sheetRow,
-                      pressed ? styles.sheetRowPressed : null,
-                    ]}
-                    onPress={() => void run({ preview: branch }, branch)}
-                    disabled={busy}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Preview pushed branch ${branch}`}
-                  >
-                    {/* Signature dot marks a preview (detached) row vs a local switch. */}
-                    <View style={[styles.sheetDot, { backgroundColor: theme.colors.signature }]} />
-                    <Text style={styles.sheetRowLabel} numberOfLines={1}>
-                      {branch}
-                    </Text>
-                    <Text style={styles.sheetCurrent}>preview</Text>
-                    {pending === branch ? (
-                      <ActivityIndicator color={theme.colors.signature} />
-                    ) : null}
-                  </Pressable>
-                ))}
-              </>
-            ) : null}
-          </ScrollView>
-
-          {dirty ? (
-            <View style={styles.dirtyPrompt}>
-              <Text style={styles.dirtyText}>
-                Uncommitted changes — keep them by committing or stashing before switching to{' '}
-                {dirty.label}.
-              </Text>
-              <View style={styles.dirtyButtons}>
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.dirtyButton,
-                    pressed ? styles.sheetRowPressed : null,
-                  ]}
-                  onPress={() => void run({ ...dirty.opts, onDirty: 'commit' }, dirty.label)}
-                  disabled={busy}
-                  accessibilityRole="button"
-                  accessibilityLabel="Commit changes and switch"
-                >
-                  <Text style={[styles.dirtyButtonText, { color: theme.colors.signature }]}>
-                    Commit &amp; switch
-                  </Text>
-                </Pressable>
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.dirtyButton,
-                    pressed ? styles.sheetRowPressed : null,
-                  ]}
-                  onPress={() => void run({ ...dirty.opts, onDirty: 'stash' }, dirty.label)}
-                  disabled={busy}
-                  accessibilityRole="button"
-                  accessibilityLabel="Stash changes and switch"
-                >
-                  <Text style={[styles.dirtyButtonText, { color: theme.colors.signature }]}>
-                    Stash &amp; switch
-                  </Text>
-                </Pressable>
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.dirtyButton,
-                    pressed ? styles.sheetRowPressed : null,
-                  ]}
-                  onPress={() => setDirty(undefined)}
-                  disabled={busy}
-                  accessibilityRole="button"
-                  accessibilityLabel="Cancel"
-                >
-                  <Text style={styles.dirtyButtonText}>Cancel</Text>
-                </Pressable>
-              </View>
-            </View>
-          ) : (
-            <View style={styles.sheetNew}>
-              <TextInput
-                style={styles.newBranchInput}
-                value={newBranch}
-                onChangeText={setNewBranch}
-                placeholder="New branch name"
-                placeholderTextColor={theme.colors.textFaint}
-                autoCapitalize="none"
-                autoCorrect={false}
-                editable={!busy}
-                keyboardAppearance="dark"
-                onSubmitEditing={createNew}
-                accessibilityLabel="New branch name"
-              />
-              <Pressable
-                style={({ pressed }) => [
-                  styles.newBranchButton,
-                  newBranch.trim().length === 0 || busy ? styles.newBranchButtonDisabled : null,
-                  pressed ? styles.sheetRowPressed : null,
-                ]}
-                onPress={createNew}
-                disabled={newBranch.trim().length === 0 || busy}
-                accessibilityRole="button"
-                accessibilityLabel="Create and switch to new branch"
-              >
-                {pending === newBranch.trim() && newBranch.trim().length > 0 ? (
-                  <ActivityIndicator color={theme.colors.signature} />
-                ) : (
-                  <Text style={[styles.newBranchButtonText, { color: theme.colors.signature }]}>
-                    Create
-                  </Text>
-                )}
-              </Pressable>
-            </View>
-          )}
-        </Animated.View>
-      </KeyboardStickyView>
-    </Modal>
-  );
-}
-
-// The engine/model picker for a RUNNING session (#switch-engine): a bottom sheet of
-// the routable models, the current one marked. Picking one switches the session's
-// backend from its next turn onward (the choice is persisted server-side). Mirrors
-// the new-session ModelPickerSheet but reuses this screen's sheet styles, and each
-// row shows the engine that model routes to so "Claude vs Codex" reads at a glance.
-function EngineSwitcherSheet({
-  loading,
-  error,
-  models,
-  modelOrder,
-  moreModels,
-  selected,
-  busy,
-  rateLimitNotice,
-  excludedNote,
-  onPick,
-  onClose,
-}: {
-  loading: boolean;
-  error: string | undefined;
-  models: string[];
-  modelOrder: string[];
-  moreModels: string[];
-  selected: string | undefined;
-  busy: boolean;
-  rateLimitNotice: RateLimitNotice | null;
-  /** Why some agents are missing: the project turned them off. */
-  excludedNote?: string | undefined;
-  onPick: (model: string) => void;
-  onClose: () => void;
-}) {
-  const { theme } = useUnistyles();
-  const sheet = useResizableSheet();
-  const partitionedModels = useMemo(
-    () => partitionModels(models, moreModels, modelOrder),
-    [models, moreModels, modelOrder],
-  );
-  const [moreOpen, setMoreOpen] = useState(
-    () => selected !== undefined && partitionedModels.more.includes(selected),
-  );
-  const selectedIsMore = selected !== undefined && partitionedModels.more.includes(selected);
-  useEffect(() => {
-    if (selectedIsMore) setMoreOpen(true);
-  }, [selectedIsMore]);
-  const renderModelRow = (m: string) => {
-    const isSelected = m === selected;
-    const modelEngine = engineLabel(m);
-    const rateLimited = modelRateLimited(rateLimitNotice, modelEngine);
-    const disabled = busy || rateLimited;
-    return (
-      <Pressable
-        key={m}
-        style={({ pressed }) => [
-          styles.sheetRow,
-          disabled ? styles.sheetRowDisabled : null,
-          pressed && !disabled ? styles.sheetRowPressed : null,
-        ]}
-        onPress={() => onPick(m)}
-        disabled={disabled}
-        accessibilityRole="button"
-        accessibilityState={{ selected: isSelected, disabled }}
-        accessibilityLabel={`Use model ${modelDisplayName(m)}, ${m}${
-          isSelected ? ', current' : ''
-        }${rateLimited ? ', limit reached' : ''}`}
-      >
-        <View
-          style={[
-            styles.sheetDot,
-            { backgroundColor: isSelected ? theme.colors.action : theme.colors.border },
-          ]}
-        />
-        <Text style={styles.sheetRowLabel} numberOfLines={1}>
-          {modelDisplayName(m)}
-        </Text>
-        {rateLimited ? (
-          <Text style={styles.sheetLimited}>limit reached</Text>
-        ) : isSelected ? (
-          <Text style={styles.sheetCurrent}>current</Text>
-        ) : null}
-      </Pressable>
-    );
-  };
-  const renderGroups = (items: string[]) =>
-    groupModelsByEngine(items).map((group, index) => (
-      <View key={group.engine}>
-        {index > 0 ? (
-          <View style={styles.sheetModelSeparator} testID="model-group-separator" />
-        ) : null}
-        <Text style={styles.sheetSectionLabel}>{group.engine}</Text>
-        {group.models.map(renderModelRow)}
-      </View>
-    ));
-  return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable
-        style={styles.sheetBackdrop}
-        onPress={onClose}
-        accessibilityRole="button"
-        accessibilityLabel="Close model picker"
-      />
-      <Animated.View style={[styles.sheet, sheet.sheetStyle]}>
-        <SheetResizeHandle panHandlers={sheet.panHandlers} />
-        <Text style={styles.sheetTitle}>Switch model</Text>
-        <ScrollView style={styles.sheetList} keyboardShouldPersistTaps="handled">
-          {loading || error || models.length === 0 ? (
-            <Text style={styles.sheetEmpty}>
-              {loading ? 'Loading models…' : (error ?? 'No models available.')}
-            </Text>
-          ) : null}
-          {renderGroups(partitionedModels.primary)}
-          {partitionedModels.more.length > 0 ? (
-            <Pressable
-              style={({ pressed }) => [
-                styles.sheetRow,
-                styles.moreModelsRow,
-                pressed ? styles.sheetRowPressed : null,
-              ]}
-              onPress={() => setMoreOpen((open) => !open)}
-              accessibilityRole="button"
-              accessibilityState={{ expanded: moreOpen }}
-              accessibilityLabel={`${moreOpen ? 'Hide' : 'Show'} more models`}
-            >
-              <Text style={styles.sheetRowLabel}>More models</Text>
-              <Icon
-                name={moreOpen ? 'chevron-down' : 'chevron-right'}
-                size={18}
-                color={theme.colors.textFaint}
-              />
-            </Pressable>
-          ) : null}
-          {moreOpen ? renderGroups(partitionedModels.more) : null}
-          {excludedNote !== undefined ? (
-            <Text style={styles.sheetExcludedNote}>{excludedNote}</Text>
-          ) : null}
-        </ScrollView>
-      </Animated.View>
-    </Modal>
-  );
-}
-
-// The LIVE per-tool permission prompt (#149): when the mid-turn runner pauses the
-// agent on a `can_use_tool`, the reducer surfaces it as `session.pendingPermission`
-// and this renders an approve/deny prompt above the input. Shows the tool name + a
-// one-line input summary (reusing `toolCallView`, the same summary the transcript
-// tool cards use) so the operator knows exactly what they're approving. Tapping
-// Allow/Deny POSTs the decision; the buttons disable + the tapped one spins while
-// it's in flight (the `deciding` flag), and a dead session (worktree gone) makes
-// the prompt inert. Once answered, the stream clears `pendingPermission` and this
-// unmounts. Both buttons are real <Pressable> buttons with explicit accessibility
-// labels so they're focus/keyboard reachable (a11y). A brokered-HTTP prompt shows
-// a readable request summary instead of raw JSON and offers scoped allows
-// for both HTTP and CLI: once, this session, or 30 days in the project.
+// Live and durable tool approvals share this prompt. The server validates scope and execution.
 function PermissionPrompt({
   sessionId,
   pending,
   deciding,
   dead,
   approvedForDelivery = false,
+  canAnswer = true,
   onDecide,
+  onDismiss,
 }: {
   sessionId: string;
   pending: PendingPermission;
+  /** Answering runs or refuses the agent's step, so it needs Execute; `null`
+   *  while the person's rights are still being read. */
+  canAnswer?: boolean | null;
+  /** Secret requests only: hides the waiting card from above the composer. */
+  onDismiss?: (() => void) | undefined;
   /** A decision POST for THIS prompt is in flight — disable the buttons + spin. */
   deciding: boolean;
   /** Session can't be resumed (worktree gone) — the prompt is inert. */
@@ -8717,8 +6166,6 @@ function PermissionPrompt({
       : schedulingDraft?.toolUseId === pending.toolUseId
         ? schedulingDraft.edit
         : schedulingCardEdit(schedulingEditable);
-  const httpSummary = isBrokeredHttp ? brokeredHttpSummary(pending.input) : null;
-  const cliSummary = isTrustedCli ? trustedCliSummary(pending.input) : null;
   const handoffSummary = isSessionHandoff ? sessionHandoffSummary(pending.input) : null;
   const linkedMessage =
     isLinkedMessage &&
@@ -8736,7 +6183,6 @@ function PermissionPrompt({
     : null;
   const matrixSummary = isMatrix ? matrixSendSummary(pending.input) : null;
   const gmailSummary = isGmail ? gmailSendSummary(pending.input) : null;
-  const cliSecretLabel = cliSummary === null ? null : trustedCliSecretLabel(cliSummary);
   const grantInput =
     typeof pending.input === 'object' && pending.input !== null && !Array.isArray(pending.input)
       ? (pending.input as Record<string, unknown>)
@@ -8749,18 +6195,7 @@ function PermissionPrompt({
     typeof googleAccount.email === 'string'
       ? googleAccount.email
       : null;
-  const reusableScopes = secretGrantScopes(pending.tool, grantInput);
-  const isScopedSecretTool = reusableScopes.length > 0;
-  // A brokered request whose input the summariser could not read still has to be
-  // legible before it is approved, so the raw input takes the summary's place
-  // rather than leaving the card with nothing but the tool name.
-  //
-  // See {@link permissionInputText} for why rendering it is its own function: this
-  // runs inside `render`, on the inputs least likely to be well-formed, and a throw
-  // here removes the card rather than degrading it.
   const brokeredRequestDetails =
-    (isBrokeredHttp && httpSummary === null) ||
-    (isTrustedCli && cliSummary === null) ||
     (isSessionHandoff && handoffSummary === null) ||
     (isLinkedMessage && linkedMessage === null) ||
     (isListSessions && listingSummary === null) ||
@@ -8779,9 +6214,6 @@ function PermissionPrompt({
   // `null` passed to each: there is no summary to read, the tool name is the whole input, and
   // the card still says what approving does rather than showing raw JSON and nothing else.
   //
-  // Trusted CLI is absent from this chain and has no tool-level caveat to fall back to — its
-  // warning is built from the parsed secret list, so there is nothing to render when parsing
-  // is what failed. That is a gap in the same argument, not an exception to it.
   const brokeredRequestCaveats =
     brokeredRequestDetails === null
       ? null
@@ -8830,6 +6262,21 @@ function PermissionPrompt({
           : { behavior: 'allow', scope },
     );
   };
+  if (isBrokeredHttp || isTrustedCli) {
+    return (
+      <SecretApprovalCard
+        key={pending.toolUseId}
+        request={pending}
+        actions={{
+          disabled: !active || canAnswer !== true,
+          deciding,
+          allow,
+          deny: () => onDecide(pending.toolUseId, { behavior: 'deny' }),
+        }}
+        onDismiss={onDismiss}
+      />
+    );
+  }
   return (
     <View
       style={styles.permissionPrompt}
@@ -8866,1046 +6313,354 @@ function PermissionPrompt({
                 : pending.riskClass}
         </Text>
       </View>
-      {googleAccountEmail ? (
-        <Text style={styles.permissionSubtitle} selectable>
-          Google account: {spellOutBidiControls(googleAccountEmail)}
-        </Text>
-      ) : null}
-      {isPresentPlan ? (
-        <View style={styles.permissionHttpSummary}>
-          <Text style={styles.permissionHttpMeta}>
-            The agent wants to show you a plan for review. This does not approve implementation.
-          </Text>
-        </View>
-      ) : null}
-      {packageInstall !== null ? (
-        <View style={styles.permissionHttpSummary}>
+      <PinnedScroll gap="sm">
+        {googleAccountEmail ? (
           <Text style={styles.permissionSubtitle} selectable>
-            {spellOutBidiControls(packageInstall.command)}
+            Google account: {spellOutBidiControls(googleAccountEmail)}
           </Text>
-          <Text style={styles.permissionInstallExplanation}>
-            {spellOutBidiControls(packageInstall.explanation)}
-          </Text>
-        </View>
-      ) : knowledgeSummary !== null ? (
-        <View style={styles.permissionHttpSummary}>
-          <Text style={styles.permissionSubtitle} selectable>
-            Source: {spellOutBidiControls(knowledgeSummary.source)}
-          </Text>
-          <Text style={styles.permissionSubtitle} selectable>
-            Destination: {spellOutBidiControls(knowledgeSummary.destination)}
-          </Text>
-          <Text style={styles.permissionHttpMeta}>{KNOWLEDGE_PUBLISH_EXPLANATION}</Text>
-          {knowledgeSummary.replacesExisting ? (
+        ) : null}
+        {isPresentPlan ? (
+          <View style={styles.permissionHttpSummary}>
             <Text style={styles.permissionHttpMeta}>
-              Saves the project version as the updated global file. Agents in every project can use
-              the updated content.
+              The agent wants to show you a plan for review. This does not approve implementation.
             </Text>
-          ) : null}
-        </View>
-      ) : httpSummary !== null ? (
-        <View style={styles.permissionHttpSummary}>
-          <Text style={styles.permissionSubtitle} selectable numberOfLines={2}>
-            {httpSummary.method} {httpSummary.host}
-            {httpSummary.path}
-          </Text>
-          {httpSummary.body !== null ? (
-            <ScrollView style={styles.permissionDetails} nestedScrollEnabled>
-              {/* The method, host and path are held to printable ASCII by the summariser,
-                  but the body is a stringified JSON value and is not — and `JSON.stringify`
-                  does not escape bidi controls. Spelled out so the body reads in the order
-                  it is sent. */}
-              <Text style={styles.permissionSubtitle} selectable>
-                {spellOutBidiControls(httpSummary.body)}
-              </Text>
-            </ScrollView>
-          ) : null}
-          <Text style={styles.permissionHttpMeta}>{brokeredAuthSentence(httpSummary)}</Text>
-        </View>
-      ) : cliSummary !== null ? (
-        <View style={styles.permissionHttpSummary}>
-          <ScrollView style={styles.permissionDetails} nestedScrollEnabled>
-            {/* Command tokens are arbitrary strings and this is the card that hands a
-                secret to a process — the displayed order has to be the executed order. */}
+          </View>
+        ) : null}
+        {packageInstall !== null ? (
+          <View style={styles.permissionHttpSummary}>
             <Text style={styles.permissionSubtitle} selectable>
-              {trustedCliCommandLine(cliSummary)}
+              {spellOutBidiControls(packageInstall.command)}
             </Text>
-          </ScrollView>
-          <Text style={styles.permissionHttpMeta}>{trustedCliRiskSentence(cliSummary)}</Text>
-        </View>
-      ) : linkedMessage !== null ? (
-        <View style={styles.permissionHttpSummary}>
-          <Text style={styles.permissionHttpMeta} selectable>
-            To {linkedMessage.targetSessionId}
-          </Text>
-          <ScrollView style={styles.permissionBriefing} nestedScrollEnabled>
+            <Text style={styles.permissionInstallExplanation}>
+              {spellOutBidiControls(packageInstall.explanation)}
+            </Text>
+          </View>
+        ) : knowledgeSummary !== null ? (
+          <View style={styles.permissionHttpSummary}>
+            <Text style={styles.permissionSubtitle} selectable>
+              Source: {spellOutBidiControls(knowledgeSummary.source)}
+            </Text>
+            <Text style={styles.permissionSubtitle} selectable>
+              Destination: {spellOutBidiControls(knowledgeSummary.destination)}
+            </Text>
+            <Text style={styles.permissionHttpMeta}>{KNOWLEDGE_PUBLISH_EXPLANATION}</Text>
+            {knowledgeSummary.replacesExisting ? (
+              <Text style={styles.permissionHttpMeta}>
+                Saves the project version as the updated global file. Agents in every project can
+                use the updated content.
+              </Text>
+            ) : null}
+          </View>
+        ) : linkedMessage !== null ? (
+          <View style={styles.permissionHttpSummary}>
+            <Text style={styles.permissionHttpMeta} selectable>
+              To {linkedMessage.targetSessionId}
+            </Text>
             <Text style={styles.permissionSubtitle} selectable>
               {spellOutBidiControls(linkedMessage.message)}
             </Text>
-          </ScrollView>
-          <Text style={styles.permissionHttpMeta}>
-            {approvedForDelivery
-              ? 'Already approved. Retry sending this message or cancel it.'
-              : 'Allowing sends this message and permits a small further exchange. The next limit asks again.'}
-          </Text>
-        </View>
-      ) : handoffSummary !== null ? (
-        <View style={styles.permissionHttpSummary}>
-          {/* The target again, in full and selectable. The headline carries it too, but on one
+            <Text style={styles.permissionHttpMeta}>
+              {approvedForDelivery
+                ? 'Already approved. Retry sending this message or cancel it.'
+                : 'Allowing sends this message and permits a small further exchange. The next limit asks again.'}
+            </Text>
+          </View>
+        ) : handoffSummary !== null ? (
+          <View style={styles.permissionHttpSummary}>
+            {/* The target again, in full and selectable. The headline carries it too, but on one
               clipped line — and a session id may be 128 characters and a project reference 200,
               so the field this card exists to name is the one the header is likeliest to
               ellipsize away. Wrapped rather than clipped here, and first, because it is what
               the decision is about. */}
-          <Text style={styles.permissionSubtitle} selectable>
-            To {handoffSummary.target}
-          </Text>
-          <Text style={styles.permissionSubtitle} selectable numberOfLines={2}>
-            {handoffSummary.title}
-          </Text>
-          {/* The briefing in full, scrollable. Approving is what turns this text into a
-              prompt in another session, so it is the thing to read — not a preview of it.
-              Its extent is stated first, because the box is the same height either way and a
-              long briefing is otherwise indistinguishable from a short one until scrolled. */}
-          <Text style={styles.permissionHttpMeta}>{briefingExtent(handoffSummary)}</Text>
-          <ScrollView style={styles.permissionBriefing} nestedScrollEnabled>
+            <Text style={styles.permissionSubtitle} selectable>
+              To {handoffSummary.target}
+            </Text>
+            <Text style={styles.permissionSubtitle} selectable numberOfLines={2}>
+              {handoffSummary.title}
+            </Text>
+            {/* The briefing in full. Approving is what turns this text into a prompt in another
+              session, so it is the thing to read — not a preview of it. Its extent is stated
+              first, because the bounded card looks the same for a long briefing and a short one
+              until scrolled. */}
+            <Text style={styles.permissionHttpMeta}>{briefingExtent(handoffSummary)}</Text>
             <Text style={styles.permissionSubtitle} selectable>
               {handoffSummary.briefing}
             </Text>
-          </ScrollView>
-          <Text style={styles.permissionHttpMeta}>{sessionHandoffCaveats(handoffSummary)}</Text>
-        </View>
-      ) : listingSummary !== null ? (
-        // No scroll box and no input echo: the whole request is two fields, and both are
-        // already in the headline and this sentence.
-        <View style={styles.permissionHttpSummary}>
-          <Text style={styles.permissionHttpMeta}>{listSessionsSentence(listingSummary)}</Text>
-        </View>
-      ) : progressSummary !== null ? (
-        <View style={styles.permissionHttpSummary}>
-          <Text style={styles.permissionHttpMeta}>
-            One on-demand metadata read for session {progressSummary.sessionId}. No transcript
-            content is returned. Do not poll this tool.
-          </Text>
-        </View>
-      ) : recentSummary !== null ? (
-        <View style={styles.permissionHttpSummary}>
-          <Text style={styles.permissionSubtitle} selectable>
-            Session {recentSummary.sessionId}
-          </Text>
-          <Text style={styles.permissionHttpMeta} selectable>
-            Purpose: {recentSummary.purpose}. Scope: up to {recentSummary.count} redacted messages
-            {recentSummary.sinceMinutes === undefined
-              ? ''
-              : ` from the last ${String(recentSummary.sinceMinutes)} minutes`}
-            {recentSummary.beforeSeq === undefined
-              ? ''
-              : ` before event ${String(recentSummary.beforeSeq)}`}
-            . Attachments and tool payloads are excluded; recognized credential patterns are
-            redacted, but free text may still contain sensitive material. Another page requires a
-            new approval.
-          </Text>
-        </View>
-      ) : calendarSummary !== null ? (
-        <View>
-          {calendarSummary.details.map((detail, index) => (
-            <Text key={index} style={styles.permissionSubtitle} selectable>
-              {spellOutBidiControls(detail)}
+            <Text style={styles.permissionHttpMeta}>{sessionHandoffCaveats(handoffSummary)}</Text>
+          </View>
+        ) : listingSummary !== null ? (
+          // No scroll box and no input echo: the whole request is two fields, and both are
+          // already in the headline and this sentence.
+          <View style={styles.permissionHttpSummary}>
+            <Text style={styles.permissionHttpMeta}>{listSessionsSentence(listingSummary)}</Text>
+          </View>
+        ) : progressSummary !== null ? (
+          <View style={styles.permissionHttpSummary}>
+            <Text style={styles.permissionHttpMeta}>
+              One on-demand metadata read for session {progressSummary.sessionId}. No transcript
+              content is returned. Do not poll this tool.
             </Text>
-          ))}
-        </View>
-      ) : schedulingSummary !== null &&
-        schedulingSummary.editable !== null &&
-        schedulingEdit !== null ? (
-        <View style={styles.permissionHttpSummary}>
-          <Text style={styles.permissionSubtitle} selectable>
-            {spellOutBidiControls(schedulingSummary.editable.meeting)}
-          </Text>
-          {schedulingSummary.details.slice(1).map((detail, index) => (
-            <Text key={index} style={styles.permissionSubtitle} selectable>
-              {spellOutBidiControls(detail)}
+          </View>
+        ) : recentSummary !== null ? (
+          <View style={styles.permissionHttpSummary}>
+            <Text style={styles.permissionSubtitle} selectable>
+              Session {recentSummary.sessionId}
             </Text>
-          ))}
-          <SchedulingApprovalEditor
-            editable={schedulingSummary.editable}
-            edit={schedulingEdit}
-            onChange={(edit) => setSchedulingDraft({ toolUseId: pending.toolUseId, edit })}
-            error={
-              schedulingDraft?.toolUseId === pending.toolUseId ? schedulingDraft.error : undefined
-            }
-            disabled={!active}
-          />
-          <Text style={styles.permissionHttpMeta}>
-            {spellOutBidiControls(schedulingSummary.scope)}
-          </Text>
-        </View>
-      ) : schedulingSummary !== null ? (
-        <View style={styles.permissionHttpSummary}>
-          {schedulingSummary.details.map((detail, index) => (
-            <Text key={index} style={styles.permissionSubtitle} selectable>
-              {spellOutBidiControls(detail)}
+            <Text style={styles.permissionHttpMeta} selectable>
+              Purpose: {recentSummary.purpose}. Scope: up to {recentSummary.count} redacted messages
+              {recentSummary.sinceMinutes === undefined
+                ? ''
+                : ` from the last ${String(recentSummary.sinceMinutes)} minutes`}
+              {recentSummary.beforeSeq === undefined
+                ? ''
+                : ` before event ${String(recentSummary.beforeSeq)}`}
+              . Attachments and tool payloads are excluded; recognized credential patterns are
+              redacted, but free text may still contain sensitive material. Another page requires a
+              new approval.
             </Text>
-          ))}
-          {schedulingSummary.email === null ? null : (
-            <>
-              <Text style={styles.permissionSubtitle} selectable>
-                Subject: {spellOutBidiControls(schedulingSummary.email.subject)}
+          </View>
+        ) : calendarSummary !== null ? (
+          <View>
+            {calendarSummary.details.map((detail, index) => (
+              <Text key={index} style={styles.permissionSubtitle} selectable>
+                {spellOutBidiControls(detail)}
               </Text>
-              <Text style={styles.permissionHttpMeta} selectable>
-                {spellOutBidiControls(schedulingSummary.email.body)}
+            ))}
+          </View>
+        ) : schedulingSummary !== null &&
+          schedulingSummary.editable !== null &&
+          schedulingEdit !== null ? (
+          <View style={styles.permissionHttpSummary}>
+            <Text style={styles.permissionSubtitle} selectable>
+              {spellOutBidiControls(schedulingSummary.editable.meeting)}
+            </Text>
+            {schedulingSummary.details.slice(1).map((detail, index) => (
+              <Text key={index} style={styles.permissionSubtitle} selectable>
+                {spellOutBidiControls(detail)}
               </Text>
-            </>
-          )}
-          <Text style={styles.permissionHttpMeta}>
-            {spellOutBidiControls(schedulingSummary.scope)}
-          </Text>
-        </View>
-      ) : matrixSummary !== null ? (
-        <MatrixSendPreview summary={matrixSummary} />
-      ) : gmailSummary !== null ? (
-        <View style={styles.permissionHttpSummary}>
-          {gmailSummary.from === null ? null : (
-            <Text style={styles.permissionSubtitle} selectable>
-              From: {spellOutBidiControls(gmailSummary.from)}
-            </Text>
-          )}
-          {gmailSummary.replyTo === null ? null : (
-            <Text style={styles.permissionSubtitle} selectable>
-              Reply-To: {spellOutBidiControls(gmailSummary.replyTo)}
-            </Text>
-          )}
-          <Text style={styles.permissionSubtitle} selectable>
-            To: {spellOutBidiControls(gmailSummary.to.join(', '))}
-          </Text>
-          {gmailSummary.cc.length > 0 ? (
-            <Text style={styles.permissionSubtitle} selectable>
-              CC: {spellOutBidiControls(gmailSummary.cc.join(', '))}
-            </Text>
-          ) : null}
-          {gmailSummary.bcc.length > 0 ? (
-            <Text style={styles.permissionSubtitle} selectable>
-              BCC: {spellOutBidiControls(gmailSummary.bcc.join(', '))}
-            </Text>
-          ) : null}
-          <Text style={styles.permissionSubtitle} selectable>
-            Subject: {spellOutBidiControls(gmailSummary.subject)}
-          </Text>
-          {gmailSummary.htmlBody === null ? null : (
-            <Text style={styles.permissionHttpMeta}>HTML version:</Text>
-          )}
-          {gmailSummary.htmlBody === null ? null : (
-            <WebView
-              style={styles.permissionHtmlPreview}
-              source={{ html: gmailPreviewHtml(gmailSummary.htmlBody), baseUrl: 'about:blank' }}
-              javaScriptEnabled={false}
-              domStorageEnabled={false}
-              cacheEnabled={false}
-              originWhitelist={['about:blank']}
-              onShouldStartLoadWithRequest={(request) => request.url === 'about:blank'}
-              accessibilityLabel="Email HTML preview; external images and navigation are blocked"
+            ))}
+            <SchedulingApprovalEditor
+              editable={schedulingSummary.editable}
+              edit={schedulingEdit}
+              onChange={(edit) => setSchedulingDraft({ toolUseId: pending.toolUseId, edit })}
+              error={
+                schedulingDraft?.toolUseId === pending.toolUseId ? schedulingDraft.error : undefined
+              }
+              disabled={!active}
             />
-          )}
-          {gmailSummary.htmlBody === null ? null : (
-            <Text style={styles.permissionHttpMeta}>Plain-text alternative:</Text>
-          )}
-          <ScrollView style={styles.permissionBriefing} nestedScrollEnabled>
-            <Text style={styles.permissionSubtitle} selectable>
-              {spellOutBidiControls(gmailSummary.body)}
+            <Text style={styles.permissionHttpMeta}>
+              {spellOutBidiControls(schedulingSummary.scope)}
             </Text>
-          </ScrollView>
-          {gmailSummary.attachments.length > 0 ? (
-            <View>
-              <Text style={styles.permissionHttpMeta}>
-                Attachments ({gmailSummary.attachments.length}):
+          </View>
+        ) : schedulingSummary !== null ? (
+          <View style={styles.permissionHttpSummary}>
+            {schedulingSummary.details.map((detail, index) => (
+              <Text key={index} style={styles.permissionSubtitle} selectable>
+                {spellOutBidiControls(detail)}
               </Text>
-              {gmailSummary.attachments.map((attachment, index) => (
-                <Text key={index} style={styles.permissionHttpMeta} selectable>
-                  {spellOutBidiControls(attachment.filename)} ·{' '}
-                  {formatAttachmentSize(attachment.size)} · {attachment.mimeType}
+            ))}
+            {schedulingSummary.email === null ? null : (
+              <>
+                <Text style={styles.permissionSubtitle} selectable>
+                  Subject: {spellOutBidiControls(schedulingSummary.email.subject)}
                 </Text>
-              ))}
-            </View>
-          ) : null}
-          {gmailSummary.externalUrls.length > 0 ? (
-            <View>
-              <Text style={styles.permissionHttpMeta}>
-                External links and images in this email:
-              </Text>
-              {gmailSummary.externalUrls.map((url) => (
-                <Text key={url} style={styles.permissionHttpMeta} selectable>
-                  {spellOutBidiControls(url)}
+                <Text style={styles.permissionHttpMeta} selectable>
+                  {spellOutBidiControls(schedulingSummary.email.body)}
                 </Text>
-              ))}
-            </View>
-          ) : null}
-          <Text style={styles.permissionHttpMeta}>
-            Gmail sends exactly this text, HTML, and attachment snapshot once. After sending, Verity
-            deletes the original draft if the final check still matches this preview. A change
-            during cleanup may be lost.
-          </Text>
-        </View>
-      ) : brokeredRequestDetails !== null ? (
-        <View style={styles.permissionHttpSummary}>
-          {/* A handoff that fell back to raw JSON is still a briefing to read before approving,
-              so it keeps the taller box rather than being the one card that shows 20,000
-              characters through the short window. */}
-          <ScrollView
-            style={isSessionHandoff ? styles.permissionBriefing : styles.permissionDetails}
-            nestedScrollEnabled
-          >
+              </>
+            )}
+            <Text style={styles.permissionHttpMeta}>
+              {spellOutBidiControls(schedulingSummary.scope)}
+            </Text>
+          </View>
+        ) : matrixSummary !== null ? (
+          <MatrixSendPreview summary={matrixSummary} />
+        ) : gmailSummary !== null ? (
+          <GmailSendPreview summary={gmailSummary} />
+        ) : brokeredRequestDetails !== null ? (
+          <View style={styles.permissionHttpSummary}>
             <Text style={styles.permissionSubtitle} selectable>
               {brokeredRequestDetails}
             </Text>
-          </ScrollView>
-          {brokeredRequestCaveats !== null ? (
-            <Text style={styles.permissionHttpMeta}>{brokeredRequestCaveats}</Text>
-          ) : null}
-        </View>
-      ) : view.subtitle ? (
-        <Text style={styles.permissionSubtitle} numberOfLines={3}>
-          {view.subtitle}
+            {brokeredRequestCaveats !== null ? (
+              <Text style={styles.permissionHttpMeta}>{brokeredRequestCaveats}</Text>
+            ) : null}
+          </View>
+        ) : (
+          <PermissionRequestPreview tool={pending.tool} input={pending.input} />
+        )}
+      </PinnedScroll>
+      {canAnswer !== false ? null : (
+        <Text style={styles.permissionHttpMeta}>
+          Someone who can run sessions in this project answers this.
         </Text>
-      ) : null}
-      <View style={styles.permissionButtons}>
-        <Pressable
-          onPress={() =>
-            active &&
-            onDecide(
-              pending.toolUseId,
+      )}
+      {canAnswer === true ? (
+        <View style={styles.permissionButtons}>
+          <Pressable
+            onPress={() =>
+              active &&
+              onDecide(
+                pending.toolUseId,
+                packageInstall !== null
+                  ? packageInstallDecision(packageInstall.supported, 'secondary')
+                  : { behavior: 'deny' },
+              )
+            }
+            disabled={!active}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !active, busy: deciding }}
+            accessibilityLabel={
+              packageInstall?.denyLabel ??
+              `${approvedForDelivery ? 'Cancel' : 'Deny'} ${view.title}`
+            }
+            style={({ pressed }) => [
+              styles.permissionButton,
+              packageInstall?.supported ? styles.permissionNeutral : styles.permissionDeny,
+              active ? null : styles.permissionButtonDisabled,
+              pressed && active ? styles.permissionButtonPressed : null,
+            ]}
+          >
+            {deciding ? (
+              <ActivityIndicator
+                color={packageInstall?.supported ? theme.colors.text : theme.colors.attention}
+              />
+            ) : (
+              <Text
+                style={[
+                  styles.permissionButtonLabel,
+                  { color: packageInstall?.supported ? theme.colors.text : theme.colors.attention },
+                ]}
+              >
+                {packageInstall?.denyLabel ?? (approvedForDelivery ? 'Cancel' : 'Deny')}
+              </Text>
+            )}
+          </Pressable>
+          <Pressable
+            onTouchStart={(event) => allowTouch(event.nativeEvent.timestamp)}
+            onPressIn={() => markSessionSwitch(allowTiming.current, 'allow-js-press-in')}
+            onTouchCancel={() => {
+              markSessionSwitch(allowTiming.current, 'allow-touch-cancel');
+              if (allowTiming.current) allowTiming.current.status = 'cancelled';
+            }}
+            onPress={() => allow()}
+            disabled={!active}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !active, busy: deciding }}
+            accessibilityLabel={
               packageInstall !== null
-                ? packageInstallDecision(packageInstall.supported, 'secondary')
-                : { behavior: 'deny' },
-            )
-          }
-          disabled={!active}
-          accessibilityRole="button"
-          accessibilityState={{ disabled: !active, busy: deciding }}
-          accessibilityLabel={
-            packageInstall?.denyLabel ?? `${approvedForDelivery ? 'Cancel' : 'Deny'} ${view.title}`
-          }
-          style={({ pressed }) => [
-            styles.permissionButton,
-            packageInstall?.supported ? styles.permissionNeutral : styles.permissionDeny,
-            active ? null : styles.permissionButtonDisabled,
-            pressed && active ? styles.permissionButtonPressed : null,
-          ]}
-        >
-          {deciding ? (
-            <ActivityIndicator
-              color={packageInstall?.supported ? theme.colors.text : theme.colors.attention}
-            />
-          ) : (
-            <Text
-              style={[
-                styles.permissionButtonLabel,
-                { color: packageInstall?.supported ? theme.colors.text : theme.colors.attention },
-              ]}
-            >
-              {packageInstall?.denyLabel ?? (approvedForDelivery ? 'Cancel' : 'Deny')}
-            </Text>
-          )}
-        </Pressable>
-        <Pressable
-          onTouchStart={(event) => allowTouch(event.nativeEvent.timestamp)}
-          onPressIn={() => markSessionSwitch(allowTiming.current, 'allow-js-press-in')}
-          onTouchCancel={() => {
-            markSessionSwitch(allowTiming.current, 'allow-touch-cancel');
-            if (allowTiming.current) allowTiming.current.status = 'cancelled';
-          }}
-          onPress={() => allow()}
-          disabled={!active}
-          accessibilityRole="button"
-          accessibilityState={{ disabled: !active, busy: deciding }}
-          accessibilityLabel={
-            packageInstall !== null
-              ? packageInstall.allowLabel
-              : isKnowledge
-                ? knowledgeSummary?.replacesExisting
-                  ? 'Save changes to Global Knowledge'
-                  : 'Publish to Global Knowledge'
-                : `${approvedForDelivery ? 'Retry delivery of' : 'Allow'} ${view.title}${isScopedSecretTool ? ' once' : ''}`
-          }
-          style={({ pressed }) => [
-            styles.permissionButton,
-            styles.permissionAllow,
-            active ? null : styles.permissionButtonDisabled,
-            pressed && active ? styles.permissionButtonPressed : null,
-          ]}
-        >
-          {deciding ? (
-            <ActivityIndicator color={theme.colors.onAction} />
-          ) : (
-            <Text style={[styles.permissionButtonLabel, styles.permissionAllowLabel]}>
-              {packageInstall !== null
                 ? packageInstall.allowLabel
                 : isKnowledge
                   ? knowledgeSummary?.replacesExisting
-                    ? 'Save changes'
-                    : 'Publish to Global'
-                  : approvedForDelivery
-                    ? 'Retry delivery'
-                    : isScopedSecretTool
-                      ? 'Allow once'
+                    ? 'Save changes to Global Knowledge'
+                    : 'Publish to Global Knowledge'
+                  : `${approvedForDelivery ? 'Retry delivery of' : 'Allow'} ${view.title}`
+            }
+            style={({ pressed }) => [
+              styles.permissionButton,
+              styles.permissionAllow,
+              active ? null : styles.permissionButtonDisabled,
+              pressed && active ? styles.permissionButtonPressed : null,
+            ]}
+          >
+            {deciding ? (
+              <ActivityIndicator color={theme.colors.onAction} />
+            ) : (
+              <Text style={[styles.permissionButtonLabel, styles.permissionAllowLabel]}>
+                {packageInstall !== null
+                  ? packageInstall.allowLabel
+                  : isKnowledge
+                    ? knowledgeSummary?.replacesExisting
+                      ? 'Save changes'
+                      : 'Publish to Global'
+                    : approvedForDelivery
+                      ? 'Retry delivery'
                       : 'Allow'}
-            </Text>
-          )}
-        </Pressable>
-      </View>
-      {/* Scoped allows (ADR 0011 D2): quieter secondary actions. 'This session'
-          auto-approves this secret+host pair until the session ends; 'Always'
-          persists a project-wide grant for 30 days. */}
-      {isScopedSecretTool ? (
-        <View style={styles.permissionScopeRow}>
-          {reusableScopes.includes('session') ? (
-            <Pressable
-              onTouchStart={(event) => allowTouch(event.nativeEvent.timestamp)}
-              onPressIn={() => markSessionSwitch(allowTiming.current, 'allow-js-press-in')}
-              onTouchCancel={() => {
-                markSessionSwitch(allowTiming.current, 'allow-touch-cancel');
-                if (allowTiming.current) allowTiming.current.status = 'cancelled';
-              }}
-              onPress={() => allow('session')}
-              disabled={!active}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: !active, busy: deciding }}
-              accessibilityLabel={`Allow ${httpSummary?.secretAlias ?? cliSecretLabel ?? view.title} for ${httpSummary?.host ?? cliSummary?.executable ?? 'this destination'} for this session`}
-              style={({ pressed }) => [
-                styles.permissionScopeButton,
-                active ? null : styles.permissionButtonDisabled,
-                pressed && active ? styles.permissionButtonPressed : null,
-              ]}
-            >
-              <Text style={styles.permissionScopeLabel}>Allow this session</Text>
-            </Pressable>
-          ) : null}
-          {reusableScopes.includes('project') ? (
-            <Pressable
-              onTouchStart={(event) => allowTouch(event.nativeEvent.timestamp)}
-              onPressIn={() => markSessionSwitch(allowTiming.current, 'allow-js-press-in')}
-              onTouchCancel={() => {
-                markSessionSwitch(allowTiming.current, 'allow-touch-cancel');
-                if (allowTiming.current) allowTiming.current.status = 'cancelled';
-              }}
-              onPress={() => allow('project')}
-              disabled={!active}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: !active, busy: deciding }}
-              accessibilityLabel={`Allow ${httpSummary?.secretAlias ?? cliSecretLabel ?? view.title} for ${httpSummary?.host ?? cliSummary?.executable ?? 'this destination'} in this project for 30 days`}
-              style={({ pressed }) => [
-                styles.permissionScopeButton,
-                active ? null : styles.permissionButtonDisabled,
-                pressed && active ? styles.permissionButtonPressed : null,
-              ]}
-            >
-              <Text style={styles.permissionScopeLabel}>Allow for 30 days</Text>
-            </Pressable>
-          ) : null}
-          {reusableScopes.includes('forever') ? (
-            <Pressable
-              onTouchStart={(event) => allowTouch(event.nativeEvent.timestamp)}
-              onPressIn={() => markSessionSwitch(allowTiming.current, 'allow-js-press-in')}
-              onTouchCancel={() => {
-                markSessionSwitch(allowTiming.current, 'allow-touch-cancel');
-                if (allowTiming.current) allowTiming.current.status = 'cancelled';
-              }}
-              onPress={() => allow('forever')}
-              disabled={!active}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: !active, busy: deciding }}
-              accessibilityLabel={`Always allow ${httpSummary?.secretAlias ?? view.title} for ${httpSummary?.host ?? 'this destination'}`}
-              style={({ pressed }) => [
-                styles.permissionScopeButton,
-                active ? null : styles.permissionButtonDisabled,
-                pressed && active ? styles.permissionButtonPressed : null,
-              ]}
-            >
-              <Text style={styles.permissionScopeLabel}>Always allow</Text>
-            </Pressable>
-          ) : null}
+              </Text>
+            )}
+          </Pressable>
         </View>
       ) : null}
     </View>
-  );
-}
-
-// Messages sent while the agent was busy (#90), shown as muted dashed "waiting"
-// bubbles just above the input until their turn runs (their prompt event lands in
-// the transcript) — so a queued message is visible, not silently swallowed.
-function QueuedMessages({
-  items,
-  onRetract,
-}: {
-  items: { id: string; text: string; attachments?: Attachment[] }[];
-  /** Tap a queued bubble to retract it back into the input (#80). */
-  onRetract: (id: string) => void;
-}) {
-  return (
-    <View style={styles.queuedWrap}>
-      {items.map((item, i) => {
-        // An id-less item comes from a pre-#80 server: render it but don't make it
-        // tappable (there's no handle to retract it with).
-        const retractable = item.id.length > 0;
-        return (
-          <View key={item.id || i} style={styles.queuedBubbleRow}>
-            <Pressable
-              style={styles.queuedBubble}
-              onPress={retractable ? () => onRetract(item.id) : undefined}
-              disabled={!retractable}
-              // A non-retractable (old-server, id-less) bubble is informational, not a
-              // control — announce it as text, not a dimmed/dead button.
-              accessibilityRole={retractable ? 'button' : 'text'}
-              accessibilityLabel={retractable ? 'Edit this queued message' : undefined}
-              accessibilityHint={
-                retractable
-                  ? 'Removes it from the queue and puts the text back in the input'
-                  : undefined
-              }
-            >
-              {item.attachments && item.attachments.length > 0 ? (
-                <View style={styles.userImages}>
-                  {item.attachments.map((attachment, attachmentIndex) =>
-                    attachment.kind === 'file' ? (
-                      <FilePreview key={attachmentIndex} name={attachment.fileName} />
-                    ) : (
-                      <AttachmentImage
-                        key={attachmentIndex}
-                        attachment={attachment}
-                        style={styles.userImage}
-                        contentFit="cover"
-                        transition={120}
-                        accessibilityLabel={`Queued attachment ${String(attachmentIndex + 1)}`}
-                      />
-                    ),
-                  )}
-                </View>
-              ) : null}
-              <Text style={styles.queuedText} numberOfLines={3}>
-                {item.text}
-              </Text>
-              <Text style={styles.queuedTag}>
-                {retractable ? '⧖ waiting to send · tap to edit' : '⧖ waiting to send'}
-              </Text>
-            </Pressable>
-          </View>
-        );
-      })}
-    </View>
-  );
-}
-
-function PullRequestBar({
-  confirmHint,
-  pullRequest,
-  onMerge,
-  onRefresh,
-  onDismiss,
-  codeHost,
-}: {
-  confirmHint: () => Promise<boolean>;
-  pullRequest: NonNullable<UseBranches['pullRequest']>;
-  /** Absent for GitHub; the bar names and marks the host it opens. */
-  codeHost: UseBranches['codeHost'];
-  onMerge: UseBranches['mergePullRequest'];
-  onRefresh: () => void;
-  onDismiss?: () => void;
-}) {
-  const { theme } = useUnistyles();
-  const [merging, setMerging] = useState(false);
-  const [opening, setOpening] = useState(false);
-  const [error, setError] = useState<string | undefined>(undefined);
-  const [mergePermissionDenied, setMergePermissionDenied] = useState(false);
-  const [mergeRetryable, setMergeRetryable] = useState(false);
-  const [mergeRejectedFor, setMergeRejectedFor] = useState<string | undefined>(undefined);
-  const mounted = useRef(true);
-  const { checks } = pullRequest;
-  const pullRequestStateKey = [
-    pullRequest.number,
-    pullRequest.headSha ?? pullRequest.updatedAt ?? 'unknown',
-    pullRequest.phase,
-    pullRequest.pipeline,
-    checks.completed,
-    checks.total,
-    checks.failed,
-    checks.pending,
-    pullRequest.mergeable === true
-      ? 'mergeable'
-      : pullRequest.mergeable === false
-        ? 'blocked'
-        : 'unknown',
-    pullRequest.mergeState ?? 'no-state',
-    String(pullRequest.viewerCanMerge),
-  ].join(':');
-  const pending = pullRequest.pipeline === 'running' || pullRequest.pipeline === 'pending';
-  const mergeRejected = !pending && mergeRejectedFor === pullRequestStateKey && error !== undefined;
-  const visibleError = mergeRejected && !mergeRetryable ? error : undefined;
-  const merged = pullRequest.phase === 'merged';
-  const checksText = pullRequestStatusText(pullRequest);
-  // One verdict drives the dot and the button, so they cannot disagree. A conflicting
-  // PR reads `unknown` with zero checks (GitHub builds no merge ref for it), and
-  // `mergeable: null` right after a push means "still computing", not blocked — both
-  // are resolved inside `pullRequestMergeButton`.
-  const button = pullRequestMergeButton(
-    mergeRejected && mergePermissionDenied
-      ? { ...pullRequest, viewerCanMerge: false }
-      : pullRequest,
-    { merging, mergeRejected, mergeRetryable: mergeRejected && mergeRetryable },
-  );
-  const mergeButtonEnabled = button.kind === 'merge';
-  // Static on purpose: the waiting states show their spinner on the button, and a
-  // second animation beside it only competed with it.
-  const statusColor =
-    button.kind === 'blocked' || (button.kind === 'closed' && pullRequest.pipeline === 'failure')
-      ? theme.colors.attention
-      : button.kind === 'waiting'
-        ? theme.colors.textFaint
-        : button.kind === 'refresh'
-          ? theme.colors.attention
-          : theme.colors.success;
-  const conflictTarget = pullRequest.baseRef ?? 'the base branch';
-  const prNumber = String(pullRequest.number);
-  const blockedLabels: Record<PullRequestBlockReason, string> = {
-    permission: `A maintainer must merge pull request ${prNumber}`,
-    rejected: `Merge blocked because the forge rejected pull request ${prNumber}`,
-    conflict: `Merge blocked because pull request ${prNumber} conflicts with ${conflictTarget}`,
-    ci_failed: `Merge blocked because CI failed for pull request ${prNumber}`,
-    blocked: `Merge blocked for pull request ${prNumber}`,
-  };
-  const buttonLabel =
-    button.kind === 'blocked'
-      ? blockedLabels[button.reason]
-      : button.kind === 'refresh'
-        ? `Refresh status of pull request ${prNumber}`
-        : button.kind === 'waiting'
-          ? `Merge unavailable for pull request ${prNumber}: ${checksText}`
-          : button.kind === 'closed'
-            ? `Pull request ${prNumber} is ${pullRequest.phase}`
-            : `Merge pull request ${prNumber}`;
-
-  useEffect(() => {
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (mergeRejectedFor === undefined) return;
-    if (!pending && mergeRejectedFor === pullRequestStateKey) return;
-    setMergeRejectedFor(undefined);
-    setError(undefined);
-  }, [mergeRejectedFor, pending, pullRequestStateKey]);
-
-  const merge = (): void => {
-    if (!mergeButtonEnabled) return;
-    void (async () => {
-      setMerging(true);
-      setError(undefined);
-      setMergeRejectedFor(undefined);
-      if (!(await confirmHint())) {
-        if (mounted.current) setMerging(false);
-        return;
-      }
-      if (!mounted.current) return;
-      const result = await onMerge(pullRequest.number);
-      if (!mounted.current) return;
-      setMerging(false);
-      if (!result.ok) {
-        setError(result.message);
-        setMergePermissionDenied(result.permissionDenied === true);
-        setMergeRetryable(result.retryable === true);
-        setMergeRejectedFor(pullRequestStateKey);
-        return;
-      }
-      // On success there's nothing more to do client-side: onMerge already
-      // refreshed the branch/PR state, and the post-merge worktree reset +
-      // agent notification happen server-side.
-    })();
-  };
-
-  return (
-    <SessionBar pressed={opening}>
-      <SessionBarTarget
-        onPressIn={() => setOpening(true)}
-        onPressOut={() => setOpening(false)}
-        onPress={() =>
-          void confirmHint().then((proceed) => {
-            if (proceed && mounted.current)
-              void Linking.openURL(pullRequest.url).catch(() => undefined);
-          })
-        }
-        accessibilityRole="link"
-        accessibilityLabel={`Open pull request ${String(pullRequest.number)} on ${providerName(codeHost?.provider ?? 'github')}`}
-      >
-        <SessionBarContent
-          color={statusColor}
-          title={`PR #${pullRequest.number} · ${pullRequest.title}`}
-          subtitle={`${merged ? 'merged' : pullRequest.phase} · ${checksText}`}
-        >
-          {visibleError ? (
-            <Text style={styles.prError} numberOfLines={1}>
-              {visibleError}
-            </Text>
-          ) : null}
-        </SessionBarContent>
-        <CodeHostIcon
-          provider={codeHost?.provider ?? 'github'}
-          size={16}
-          color={theme.colors.textMuted}
-        />
-      </SessionBarTarget>
-      {onDismiss ? (
-        <Pressable
-          style={({ pressed }) => [
-            styles.prDismissButton,
-            pressed ? styles.prDismissButtonPressed : null,
-          ]}
-          onPress={() =>
-            void confirmHint().then((proceed) => {
-              if (proceed && mounted.current) onDismiss();
-            })
-          }
-          accessibilityRole="button"
-          accessibilityLabel={`Hide pull request ${String(pullRequest.number)} status`}
-        >
-          <Text style={styles.prDismissText}>×</Text>
-        </Pressable>
-      ) : (
-        <Pressable
-          style={({ pressed }) => [
-            styles.prMergeButton,
-            button.kind === 'merge' || button.kind === 'merging'
-              ? { backgroundColor: theme.colors.success }
-              : button.kind === 'blocked'
-                ? { backgroundColor: theme.colors.attention }
-                : button.kind === 'waiting'
-                  ? styles.prMergeButtonWaiting
-                  : styles.prMergeButtonOutline,
-            pressed && (mergeButtonEnabled || button.kind === 'refresh')
-              ? styles.prMergeButtonPressed
-              : null,
-          ]}
-          onPress={
-            button.kind === 'refresh'
-              ? () =>
-                  void confirmHint().then((proceed) => {
-                    if (proceed && mounted.current) {
-                      setMergeRejectedFor(undefined);
-                      setError(undefined);
-                      onRefresh();
-                    }
-                  })
-              : merge
-          }
-          disabled={!mergeButtonEnabled && button.kind !== 'refresh'}
-          accessibilityRole="button"
-          accessibilityState={{
-            disabled: !mergeButtonEnabled && button.kind !== 'refresh',
-            busy: button.kind === 'merging' || button.kind === 'waiting',
-          }}
-          accessibilityLabel={buttonLabel}
-        >
-          {button.kind === 'merging' ? (
-            <ActivityIndicator color={theme.colors.onAction} />
-          ) : button.kind === 'waiting' ? (
-            <View style={styles.prMergeWaiting}>
-              <SlowSpinner color={theme.colors.textMuted} />
-              <Text style={styles.prMergeWaitingText}>{button.label}</Text>
-            </View>
-          ) : button.kind === 'closed' ? null : (
-            <Text style={button.kind === 'refresh' ? styles.prRefreshText : styles.prMergeText}>
-              {button.label}
-            </Text>
-          )}
-        </Pressable>
-      )}
-    </SessionBar>
-  );
-}
-
-/** Save a local session's work through the agent and then into the project base.
- *  The server checks the commit and merge preconditions. */
-function LocalMergeBar({
-  confirmHint,
-  branch,
-  base,
-  busy,
-  onSave,
-}: {
-  confirmHint: () => Promise<boolean>;
-  branch: string;
-  base: string;
-  busy: boolean;
-  onSave: UseBranches['saveToProject'];
-}) {
-  const { theme } = useUnistyles();
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | undefined>(undefined);
-  const mounted = useRef(true);
-  useEffect(() => {
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  // A new branch (or base) is a new attempt: drop the previous rejection so a stale
-  // reason can't sit under a button that would now succeed.
-  useEffect(() => {
-    setError(undefined);
-  }, [branch, base]);
-
-  const save = (): void => {
-    if (saving || busy) return;
-    void (async () => {
-      setSaving(true);
-      setError(undefined);
-      const result = await onSave();
-      if (!mounted.current) return;
-      setSaving(false);
-      if (!result.ok) setError(result.message);
-      // The server runs the agent turn and local merge after accepting the request.
-    })();
-  };
-
-  return (
-    <SessionBar>
-      <View style={styles.prLocalMain}>
-        <Text style={styles.prTitle} numberOfLines={1}>
-          Changes from this session
-        </Text>
-        <Text style={styles.prSub} numberOfLines={1}>
-          Save them as a version in your project.
-        </Text>
-        {error !== undefined ? (
-          <Text style={styles.prError} numberOfLines={2}>
-            {error}
-          </Text>
-        ) : null}
-      </View>
-      <Pressable
-        style={({ pressed }) => [
-          styles.prMergeButton,
-          styles.prLocalMergeButton,
-          { backgroundColor: theme.colors.success },
-          saving || busy ? styles.prMergeButtonDisabled : null,
-          pressed && !saving && !busy ? styles.prMergeButtonPressed : null,
-        ]}
-        onPress={() =>
-          void confirmHint().then((proceed) => {
-            if (proceed && mounted.current) save();
-          })
-        }
-        disabled={saving || busy}
-        accessibilityRole="button"
-        accessibilityState={{ disabled: saving || busy, busy: saving }}
-        accessibilityLabel="Save this session's changes as a version in your project"
-      >
-        {saving ? (
-          <ActivityIndicator color={theme.colors.onAction} />
-        ) : (
-          <Text style={styles.prMergeText}>Save to project</Text>
-        )}
-      </Pressable>
-    </SessionBar>
   );
 }
 
 function InputBar({
   hasPlan,
   planning,
-  inputRef,
-  value,
-  sendNonce,
-  onChangeText,
-  onSend,
-  canSend,
-  sending,
-  running,
-  activityAnimating,
-  onStop,
   dead,
+  readOnly,
+  sendRefusal,
+  onRefusalReturn,
   voicePreparation,
   voiceState,
-  voiceAutoMode,
-  voiceCountdown,
-  onMic,
-  onMicLongPress,
-  onPauseVoiceCountdown,
   engineLabel,
   engineBusy,
   onEnginePress,
   bottomInset,
   horizontalInsets,
-  compact,
-  keyboardHeight,
   onHeightChange,
-  attachments,
   knowledgeEnabled,
   saveAttachmentsToKnowledge,
   onToggleSaveAttachmentsToKnowledge,
-  onAttach,
-  onDropFiles,
-  onDropRejected,
-  onRemoveAttachment,
-  onFocus,
-  onBlur,
-}: {
+  keyboardHeight,
+  ...composer
+}: SessionComposerProps & {
   hasPlan: boolean;
   planning: boolean;
-  /** Ref to the text field so a "Custom answer" chip can focus it (issue #97). */
-  inputRef: RefObject<TextInput | null>;
-  value: string;
-  /** Increments on each send; keys the TextInput so it remounts fresh (one line)
-   * after a send — a native multiline field doesn't shrink on programmatic clear. */
-  sendNonce: number;
-  onChangeText: (text: string) => void;
-  onSend: () => void;
-  canSend: boolean;
-  sending: boolean;
-  /** A turn is in flight (#79) — the empty-field action button becomes Stop. */
-  running: boolean;
-  /** Work is progressing; awaiting user input can still keep Stop available. */
-  activityAnimating: boolean;
-  /** Interrupt the in-flight turn (#79). */
-  onStop: () => void;
   /** Session can't be resumed (worktree gone) — lock the input, no send/mic. */
   dead: boolean;
+  /** The person may only read this project: lock the input and say why.
+   *  `null` while their rights are read: typing works, sending waits. */
+  readOnly: boolean | null;
+  /** Why the server would refuse this person's message: lock the input and say so. */
+  sendRefusal?: string | undefined;
+  onRefusalReturn: () => void;
   voicePreparation?: string | null;
-  voiceState: VoiceState;
-  voiceAutoMode: boolean;
-  voiceCountdown: number | null;
-  onMic: () => void;
-  onMicLongPress: () => void;
-  onPauseVoiceCountdown: () => void;
   /** Current engine/model label shown on the chip in the action row. */
   engineLabel: string;
-  /** An engine switch is in flight — the chip shows a spinner and is disabled. */
   engineBusy: boolean;
   /** Open the engine/model picker sheet. */
   onEnginePress: () => void;
   bottomInset: number;
-  horizontalInsets: { left: number; right: number };
-  compact: boolean;
-  /** Height of the on-screen keyboard right now, `null` when none is up. Decides what
-   * Return does: a full software keyboard inserts a newline, the shortcut bar or no
-   * keyboard at all sends (see `shouldSubmitOnReturn`). */
   keyboardHeight: number | null;
+  horizontalInsets: { left: number; right: number };
   /** Reports the bar's rendered height so the scroll-to-bottom button can anchor
    * above it (it grows with multi-line text / attachment previews). */
   onHeightChange: (height: number) => void;
-  /** Files picked or dropped for the next turn (not yet sent, raw base64). */
-  attachments: AttachmentUpload[];
   knowledgeEnabled: boolean;
   saveAttachmentsToKnowledge: boolean;
   onToggleSaveAttachmentsToKnowledge: () => void;
-  /** Open the add menu, docked to the plus button (its measured screen rect). */
-  onAttach: (anchor: AttachAnchor) => void;
-  /** Attach Finder/Desktop files dropped anywhere on the composer. */
-  onDropFiles: (files: Parameters<typeof readDroppedAttachments>[0]) => void;
-  onDropRejected: (errors: string[]) => void;
-  onRemoveAttachment: (index: number) => void;
-  onFocus?: () => void;
-  onBlur?: () => void;
 }) {
-  const { theme } = useUnistyles();
-  const [dropActive, setDropActive] = useState(false);
-  // The browser's own focus ring is removed (WEB_NO_FOCUS_RING); the card
-  // shows focus in the action color instead, so keyboard users keep a cue.
-  const [focused, setFocused] = useState(false);
-  const onComposerFocus = useCallback(() => {
-    setFocused(true);
-    onFocus?.();
-  }, [onFocus]);
-  const onComposerBlur = useCallback(() => {
-    setFocused(false);
-    onBlur?.();
-  }, [onBlur]);
-  const attachBtnRef = useRef<View>(null);
-  const openAttachMenu = useAttachmentMenuAnchor(attachBtnRef, onAttach);
-  const onComposerKeyPress = useCallback(
-    (event: Parameters<NonNullable<React.ComponentProps<typeof TextInput>['onKeyPress']>>[0]) => {
-      if (Platform.OS === 'web' && !dead && shouldSendWebKey(event.nativeEvent)) {
-        event.preventDefault();
-        onSend();
-      }
-    },
-    [dead, onSend],
-  );
-  // Auto-grow: let the native multiline TextInput size to its content (it grows up
-  // to `maxHeight`, then scrolls). We deliberately do NOT set an explicit `height`
-  // from `onContentSizeChange` — on Fabric that event only fires once at mount
-  // (verified on device), so a state-driven height pins the field to one line. The
-  // text padding lives on the `inputCard`, not the TextInput, so the input's content
-  // width is clean and lines wrap correctly.
   return (
     <View
       style={[
         styles.inputBarWrap,
         {
-          paddingBottom: bottomInset + (compact ? 2 : 4),
+          paddingBottom: bottomInset + (composer.compact ? 2 : 4),
           paddingLeft: horizontalInsets.left,
           paddingRight: horizontalInsets.right,
         },
       ]}
       onLayout={(e) => onHeightChange(e.nativeEvent.layout.height)}
     >
-      <DropZone
-        enabled={!dead && attachments.length < MAX_ATTACHMENTS_PER_TURN}
-        maxFiles={Math.max(0, MAX_ATTACHMENTS_PER_TURN - attachments.length)}
-        onFiles={onDropFiles}
-        onRejected={onDropRejected}
-        onActiveChange={setDropActive}
-      >
-        <InputActivityLine running={activityAnimating && !dead} />
-        {dropActive ? (
-          <View pointerEvents="none" style={styles.inputDropHint}>
-            <Icon name="paperclip" size={18} color={theme.colors.action} />
-            <Text style={styles.inputDropHintText}>Drop files to attach</Text>
-          </View>
-        ) : null}
-        {attachments.length > 0 ? (
-          <>
-            <AttachmentPreviews attachments={attachments} onRemove={onRemoveAttachment} />
-            {knowledgeEnabled ? (
-              <Pressable
-                onPress={onToggleSaveAttachmentsToKnowledge}
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: saveAttachmentsToKnowledge }}
-                style={styles.knowledgeAttachmentToggle}
-              >
-                <Icon
-                  name={saveAttachmentsToKnowledge ? 'check-square' : 'square'}
-                  size={16}
-                  color={saveAttachmentsToKnowledge ? theme.colors.action : theme.colors.textMuted}
-                />
-                <Text style={styles.knowledgeAttachmentToggleText}>Save to Project Knowledge</Text>
-              </Pressable>
-            ) : null}
-          </>
-        ) : null}
-        {/* Two-tier layout (like the Claude app): the text field spans the FULL width
-          on top, and the action buttons sit in a row UNDERNEATH it — so the field is
-          never squeezed between inline buttons. Padding lives on this card (not the
-          TextInput) so the input's content-size measurement isn't skewed (RN#35234). */}
-        <View
-          style={[
-            styles.inputCard,
-            compact && styles.inputCardCompact,
-            dropActive ? styles.inputCardDropActive : null,
-            Platform.OS === 'web' && focused && !dropActive ? styles.inputCardFocused : null,
-          ]}
-        >
-          <PromptComposerInput
-            key={Platform.OS === 'web' ? 'web-composer' : sendNonce}
-            ref={inputRef}
-            style={[styles.input, compact && styles.inputCompact, WEB_NO_FOCUS_RING]}
-            value={value}
-            onChangeText={onChangeText}
-            containerStyle={compact ? styles.inputContainerCompact : undefined}
-            submitOnReturn={shouldSubmitOnReturn(keyboardHeight)}
-            onSend={onSend}
-            onKeyPress={onComposerKeyPress}
-            onFocus={onComposerFocus}
-            onBlur={onComposerBlur}
-            placeholder={
-              dead
-                ? 'This session can’t be resumed'
+      {sendRefusal && !dead && readOnly === false ? (
+        <AiAccountRequired reason={sendRefusal} onReturn={onRefusalReturn} />
+      ) : null}
+      <Composer
+        {...composer}
+        // Until the rights are read Stop stays: a runaway turn must not wait on them.
+        onStop={readOnly === true ? undefined : composer.onStop}
+        keyboardHeight={keyboardHeight}
+        voiceState={voiceState}
+        disabled={dead || readOnly === true || sendRefusal !== undefined}
+        placeholder={
+          dead
+            ? 'This session can’t be resumed'
+            : readOnly
+              ? 'You have read access to this project'
+              : sendRefusal !== undefined
+                ? 'Connect your AI account to send'
                 : voicePreparation
                   ? 'Preparing microphone…'
                   : voiceState === 'recording'
@@ -9915,223 +6670,22 @@ function InputBar({
                       : planning
                         ? 'Answer, or add what matters to you…'
                         : 'Message this agent…'
-            }
-            placeholderTextColor={theme.colors.textFaint}
-            editable={!dead}
-            keyboardAppearance="dark"
-            accessibilityLabel="Message input"
+        }
+        knowledge={
+          knowledgeEnabled
+            ? { checked: saveAttachmentsToKnowledge, onToggle: onToggleSaveAttachmentsToKnowledge }
+            : undefined
+        }
+        actionsLeading={
+          <EngineChip
+            engine={engineLabel}
+            busy={engineBusy}
+            onPress={readOnly === false ? onEnginePress : undefined}
+            style={styles.inputEngineChip}
+            textStyle={styles.inputEngineChipText}
           />
-          <View style={[styles.actionRow, compact && styles.actionRowCompact]}>
-            {/* Left: attach + the engine/model chip (moved here from the header, like
-the Claude app — it sits with the composer instead of the nav bar). */}
-            <View style={styles.actionRowLeft}>
-              <Pressable
-                ref={attachBtnRef}
-                style={styles.iconButton}
-                onPress={openAttachMenu}
-                disabled={dead}
-                hitSlop={4}
-                accessibilityRole="button"
-                accessibilityState={{ disabled: dead }}
-                accessibilityLabel="Add content or connect a service"
-              >
-                <Icon
-                  name="plus"
-                  size={22}
-                  color={dead ? theme.colors.textFaint : theme.colors.textMuted}
-                />
-              </Pressable>
-              <EngineChip
-                engine={engineLabel}
-                busy={engineBusy}
-                onPress={onEnginePress}
-                style={styles.inputEngineChip}
-                textStyle={styles.inputEngineChipText}
-              />
-            </View>
-            {/* Right: the persistent mic, then the Send/Stop slot. */}
-            <View style={styles.actionRowRight}>
-              {/* The mic is ALWAYS a mic (never a stop glyph) and always pressable —
-                dictation is tap-to-toggle; recording gets its own active treatment.
-                A separate button keeps it from ever "mutating" into Send/Stop. */}
-              <MicButton
-                voiceState={voiceState}
-                autoMode={voiceAutoMode}
-                countdown={voiceCountdown}
-                onMic={onMic}
-                onLongPress={onMicLongPress}
-                onPauseCountdown={onPauseVoiceCountdown}
-                disabled={dead}
-              />
-              {running && !canSend && !sending && !dead ? (
-                // Empty field while a turn runs → Stop is available, while the top
-                // activity line carries the "agent is working" cue.
-                <StopButton onStop={onStop} />
-              ) : (
-                // Otherwise the Send button — active when there's something to send,
-                // greyed when idle/empty or dead. Sending while a turn runs queues/steers
-                // it, so Send keeps priority over Stop whenever the field is sendable.
-                <Pressable
-                  style={[styles.sendButton, canSend ? null : styles.sendButtonDisabled]}
-                  onPress={onSend}
-                  disabled={!canSend}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel="Send message"
-                >
-                  <Icon
-                    name="arrow-up"
-                    size={22}
-                    color={canSend ? theme.colors.onAction : theme.colors.textMuted}
-                  />
-                </Pressable>
-              )}
-            </View>
-          </View>
-        </View>
-      </DropZone>
-    </View>
-  );
-}
-
-// The add menu: the composer's plus button opens this small
-// popover docked to it — a source per row (camera, photo library, or an arbitrary
-// file) — instead of a full-width bottom sheet.
-function AttachMenu({
-  googleCatalogLoading,
-  googleCatalogError,
-  googleConnected,
-  googleAccess,
-  visible,
-  anchor,
-  onCapturePhoto,
-  onPickPhotos,
-  onPickFiles,
-  onPickMeetingAudio,
-  onLiveMeeting,
-  onConnectGmail,
-  onConnectCalendar,
-  onConnectContacts,
-  onClose,
-  onDismiss,
-}: {
-  googleCatalogLoading: boolean;
-  googleCatalogError: string | null;
-  googleConnected: boolean;
-  googleAccess: GoogleMenuAccess;
-  visible: boolean;
-  anchor: AttachAnchor | null;
-  onCapturePhoto: () => void;
-  onPickPhotos: () => void;
-  onPickFiles: () => void;
-  onPickMeetingAudio: () => void;
-  onLiveMeeting: () => void;
-  onConnectGmail: () => void;
-  onConnectCalendar: () => void;
-  onConnectContacts: () => void;
-  onClose: () => void;
-  onDismiss: () => void;
-}) {
-  const { theme } = useUnistyles();
-  const { width: winW, height: winH } = useWindowDimensions();
-  const rows = attachMenuRows(
-    {
-      onCapturePhoto,
-      onPickPhotos,
-      onPickFiles,
-      onPickMeetingAudio,
-      onLiveMeeting,
-      onConnectGmail,
-      onConnectCalendar,
-      onConnectContacts,
-    },
-    { googleConnected, googleAccess },
-  );
-  // Dock to the button: left-aligned and clamped on-screen; placed above the button
-  // (the composer sits at the bottom, so the menu opens upward).
-  const MENU_WIDTH = 220;
-  const GAP = 8;
-  const ax = anchor?.x ?? 12;
-  const ay = anchor?.y ?? winH - 120;
-  const ah = anchor?.height ?? 0;
-  const left = Math.max(8, Math.min(ax, winW - MENU_WIDTH - 8));
-  const cardPos = ay > winH / 2 ? { bottom: winH - ay + GAP, left } : { top: ay + ah + GAP, left };
-  return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
-      onDismiss={onDismiss}
-    >
-      <Pressable
-        style={styles.menuBackdrop}
-        onPress={onClose}
-        accessibilityRole="button"
-        accessibilityLabel="Close attachment menu"
+        }
       />
-      <View style={[styles.menuCard, { width: MENU_WIDTH }, cardPos]}>
-        {rows.map((row, index) =>
-          'section' in row ? (
-            <Text key={row.section} style={styles.menuSectionLabel}>
-              {row.section}
-            </Text>
-          ) : 'divider' in row ? (
-            <View key={`divider-${String(index)}`} style={styles.menuDivider} />
-          ) : (
-            <Pressable
-              key={row.label}
-              style={({ pressed }) => [styles.menuRow, pressed ? styles.menuRowPressed : null]}
-              onPress={row.onPress}
-              accessibilityRole="button"
-              accessibilityLabel={row.detail ? `${row.label}, ${row.detail}` : row.label}
-            >
-              <Icon name={row.icon} size={20} color={theme.colors.textMuted} />
-              <View style={styles.menuRowText}>
-                <Text style={styles.menuRowLabel}>{row.label}</Text>
-                {row.detail ? <Text style={styles.menuRowDetail}>{row.detail}</Text> : null}
-              </View>
-            </Pressable>
-          ),
-        )}
-        {/* Where the Connect section appears, so the menu does not jump when it
-            arrives: a first read in progress, or one that failed. */}
-        {!googleConnected && (googleCatalogLoading || googleCatalogError) ? (
-          <>
-            <View style={styles.menuDivider} />
-            <View
-              style={styles.menuRow}
-              accessible
-              accessibilityRole={googleCatalogError ? 'alert' : undefined}
-              accessibilityLabel={googleCatalogError ?? 'Checking Google accounts'}
-            >
-              {googleCatalogError ? (
-                <Icon name="alert-circle" size={20} color={theme.colors.textMuted} />
-              ) : (
-                <ActivityIndicator size="small" color={theme.colors.textMuted} />
-              )}
-              <View style={styles.menuRowText}>
-                <Text style={styles.menuRowDetail}>
-                  {googleCatalogError ?? 'Checking Google accounts…'}
-                </Text>
-              </View>
-            </View>
-          </>
-        ) : null}
-      </View>
-    </Modal>
-  );
-}
-
-// A non-image attachment shown as a chip: a file glyph over its (truncated) name.
-function FilePreview({ name }: { name: string }) {
-  const { theme } = useUnistyles();
-  return (
-    <View style={styles.previewFile} accessibilityLabel={`File ${name}`}>
-      <Icon name="file" size={20} color={theme.colors.textMuted} />
-      <Text style={styles.previewFileName} numberOfLines={2}>
-        {name}
-      </Text>
     </View>
   );
 }
@@ -10139,270 +6693,6 @@ function FilePreview({ name }: { name: string }) {
 /** The plan's "# Title", which names what the mockups are for. */
 function planTitle(plan: string | null | undefined): string | undefined {
   return /^#\s+(\S.*)$/m.exec(plan ?? '')?.[1]?.trim();
-}
-
-function AttachmentImage({
-  attachment,
-  ...props
-}: Omit<ComponentProps<typeof ExpoImage>, 'source'> & {
-  attachment: { id?: string; data?: string; mediaType: string };
-}) {
-  const source = useAttachmentImageSource(attachment);
-  return <ExpoImage {...props} source={source} />;
-}
-
-// The strip of picked-but-not-yet-sent images above the input: horizontally
-// scrollable thumbnails, each with a remove (×) button (rendered via expo-image
-// from a data URI — see attachmentSource).
-function AttachmentPreviews({
-  attachments,
-  onRemove,
-}: {
-  attachments: AttachmentUpload[];
-  onRemove: (index: number) => void;
-}) {
-  return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      contentContainerStyle={styles.previewStrip}
-      keyboardShouldPersistTaps="handled"
-    >
-      {attachments.map((a, i) => (
-        <View key={i} style={styles.previewItem}>
-          {a.kind === 'file' ? (
-            <FilePreview name={a.fileName} />
-          ) : (
-            <AttachmentImage
-              attachment={a}
-              style={styles.previewImage}
-              contentFit="cover"
-              accessibilityLabel={`Attachment ${String(i + 1)}`}
-            />
-          )}
-          <Pressable
-            style={styles.previewRemove}
-            onPress={() => onRemove(i)}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={`Remove attachment ${String(i + 1)}`}
-          >
-            <Text style={styles.previewRemoveGlyph}>×</Text>
-          </Pressable>
-        </View>
-      ))}
-    </ScrollView>
-  );
-}
-
-function InputActivityLine({ running }: { running: boolean }) {
-  const { theme } = useUnistyles();
-  const [width, setWidth] = useState(0);
-  const progress = useRef(new Animated.Value(0)).current;
-  const isPad = Platform.OS === 'ios' && Platform.isPad;
-  const segmentWidth = 86;
-
-  // The sweep runs across the full composer width in a fixed time. On the much
-  // wider iPad composer that fixed duration reads as fast and dominant. There,
-  // scale the duration with the travelled distance so the segment keeps a calm,
-  // near-constant velocity regardless of width, biased a little slower. iPhone
-  // keeps the original fixed 1400ms feel untouched.
-  const duration = isPad
-    ? Math.round(Math.min(5200, Math.max(2800, (segmentWidth + width) * 4.5)))
-    : 1400;
-
-  useEffect(() => {
-    if (!running) {
-      progress.stopAnimation();
-      progress.setValue(0);
-      return;
-    }
-    const loop = Animated.loop(
-      Animated.timing(progress, {
-        toValue: 1,
-        duration,
-        easing: Easing.linear,
-        useNativeDriver: Platform.OS !== 'web',
-      }),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [progress, running, duration]);
-
-  const translateX = progress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [-segmentWidth, Math.max(width, 1)],
-  });
-
-  return (
-    <View
-      pointerEvents="none"
-      style={styles.inputActivityTrack}
-      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
-    >
-      {running ? (
-        <Animated.View
-          style={[
-            Platform.OS === 'web'
-              ? {
-                  height: 2,
-                  borderRadius: theme.radius.pill,
-                  backgroundColor: theme.colors.signature,
-                  opacity: 0.8,
-                }
-              : styles.inputActivitySegment,
-            isPad ? { opacity: 0.55 } : null,
-            { width: segmentWidth, transform: [{ translateX }] },
-          ]}
-        />
-      ) : null}
-    </View>
-  );
-}
-
-// The Stop button (#79), shown in the send-slot only while a turn is in flight.
-// It uses the same fixed active surface as recording dictation, so the state
-// changes color but never changes the action row's footprint.
-function StopButton({ onStop }: { onStop: () => void }) {
-  return (
-    <Pressable
-      style={({ pressed }) => [styles.stopButton, pressed ? styles.stopButtonPressed : null]}
-      onPress={onStop}
-      hitSlop={8}
-      accessibilityRole="button"
-      accessibilityLabel="Agent is working — tap to stop"
-    >
-      <View style={styles.activeActionFill}>
-        <View style={styles.stopSquare} />
-      </View>
-    </Pressable>
-  );
-}
-
-// The voice button: a microphone when idle, always pressable — tap to start live
-// dictation, tap again to finish. While recording it shows a check glyph (not a
-// stop square) so it stays distinct from the agent Stop button, since finishing
-// dictation keeps the transcribed text rather than discarding it. Recording uses a
-// fixed active surface matching Stop; there is no size change or pulsing effect.
-function MicButton({
-  voiceState,
-  autoMode,
-  countdown,
-  onMic,
-  onLongPress,
-  onPauseCountdown,
-  disabled,
-}: {
-  voiceState: VoiceState;
-  autoMode: boolean;
-  countdown: number | null;
-  onMic: () => void;
-  onLongPress: () => void;
-  onPauseCountdown: () => void;
-  disabled?: boolean;
-}) {
-  const { theme } = useUnistyles();
-  const recording = voiceState === 'recording';
-  const activationScale = useRef(new Animated.Value(1)).current;
-  useEffect(() => {
-    if (!autoMode) return;
-    activationScale.setValue(0.82);
-    Animated.spring(activationScale, { toValue: 1, useNativeDriver: true }).start();
-  }, [activationScale, autoMode]);
-  return (
-    <Pressable
-      style={styles.iconButton}
-      onPress={() => {
-        if (countdown !== null) {
-          onPauseCountdown();
-          return;
-        }
-        if (autoMode) {
-          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-        }
-        onMic();
-      }}
-      onLongPress={() => {
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-        onLongPress();
-      }}
-      delayLongPress={600}
-      disabled={disabled}
-      hitSlop={8}
-      accessibilityRole="button"
-      accessibilityState={{ disabled: Boolean(disabled), busy: recording }}
-      accessibilityLabel={
-        countdown !== null
-          ? 'Pause automatic send'
-          : autoMode
-            ? 'Stop continuous dictation'
-            : recording
-              ? 'Stop dictation'
-              : 'Start voice dictation; hold for continuous dictation'
-      }
-    >
-      {recording ? (
-        <Animated.View
-          style={[
-            styles.activeActionFill,
-            autoMode && styles.voiceAutoActionFill,
-            { transform: [{ scale: activationScale }] },
-          ]}
-        >
-          {countdown !== null ? (
-            <Text style={{ color: theme.colors.background, fontFamily: theme.fonts.bold }}>
-              {countdown}
-            </Text>
-          ) : autoMode ? (
-            <Icon name="mic" size={20} color={theme.colors.background} />
-          ) : (
-            <Icon name="check" size={20} color={theme.colors.background} />
-          )}
-        </Animated.View>
-      ) : (
-        <Icon
-          name="mic"
-          size={22}
-          color={disabled ? theme.colors.textFaint : theme.colors.textMuted}
-        />
-      )}
-      {autoMode && recording ? <View style={styles.voiceAutoDot} /> : null}
-    </Pressable>
-  );
-}
-
-/** A one-line status strip. `action` turns it into an offer rather than a statement —
- * only for states where the operator has a lever the app cannot pull for them. */
-function Banner({
-  tone,
-  text,
-  action,
-}: {
-  tone: 'attention' | 'danger';
-  text: string;
-  action?: { label: string; onPress: () => void };
-}) {
-  const { theme } = useUnistyles();
-  const color = toneColor(theme.colors, tone);
-  return (
-    <View style={[styles.banner, { borderLeftColor: color }]}>
-      <View style={styles.bannerRow}>
-        <Text style={[styles.bannerText, { color }]} numberOfLines={2}>
-          {text}
-        </Text>
-        {action ? (
-          <Pressable
-            onPress={action.onPress}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={action.label}
-          >
-            <Text style={[styles.bannerAction, { color }]}>{action.label}</Text>
-          </Pressable>
-        ) : null}
-      </View>
-    </View>
-  );
 }
 
 function CenteredMessage({ title, subtitle }: { title: string; subtitle: string }) {
@@ -10425,6 +6715,15 @@ function shortLabel(model: string | undefined, sessionId: string): string {
 }
 
 const styles = StyleSheet.create((theme) => ({
+  // Full-bleed cover over the transcript while restoring a saved scroll position from
+  // the loaded tail; matches the screen background while measurement settles.
+  restoreCover: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: theme.colors.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: theme.spacing.sm,
+  },
   flex: {
     flex: 1,
     backgroundColor: theme.colors.background,
@@ -10435,15 +6734,6 @@ const styles = StyleSheet.create((theme) => ({
     justifyContent: 'center',
     gap: theme.spacing.sm,
     paddingHorizontal: theme.spacing.lg,
-  },
-  // Full-bleed cover over the transcript while restoring a saved scroll position from
-  // the loaded tail; matches the screen background while measurement settles.
-  restoreCover: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: theme.colors.background,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: theme.spacing.sm,
   },
   emptyTitle: {
     color: theme.colors.text,
@@ -10512,100 +6802,11 @@ const styles = StyleSheet.create((theme) => ({
   headerBack: {
     paddingRight: theme.spacing.xs,
   },
-  // Stop button (#79): same 40px touch footprint as Send/Mic, with a smaller
-  // active fill so the white state does not look visually larger than idle.
-  stopButton: {
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.surface,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-  },
-  stopButtonPressed: {
-    opacity: 0.8,
-  },
-  activeActionFill: {
-    width: 34,
-    height: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.text,
-  },
-  voiceAutoActionFill: {
-    backgroundColor: theme.colors.action,
-  },
-  voiceAutoDot: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    width: 9,
-    height: 9,
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.action,
-    borderWidth: 1,
-    borderColor: theme.colors.background,
-  },
-  stopSquare: {
-    width: 11,
-    height: 11,
-    borderRadius: 2.5,
-    backgroundColor: theme.colors.background,
-  },
-  // Keep the name and branch centred in the space between navigation and actions.
-  // Long names shrink before the action buttons do.
-  headerTitleBlock: {
-    flex: 1,
-    minWidth: 0,
-    justifyContent: 'center',
-    gap: 1,
-  },
-  headerTitle: {
-    color: theme.colors.text,
-    fontSize: theme.typography.row.fontSize,
-    fontFamily: theme.fonts.semibold,
-    textAlign: 'center',
-  },
-  headerSubtitle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: theme.spacing.sm,
-  },
-  headerHintText: {
-    color: theme.colors.action,
-    fontFamily: theme.fonts.semibold,
-    textAlign: 'center',
-  },
   // Fits the 28px back chevron + its padding.
   headerSide: {
     width: 32,
     flexDirection: 'row',
     alignItems: 'center',
-  },
-  // The branch glyph under the title: muted so it reads as status, while staying
-  // tappable for the switcher. `headerBranch` is the caption text style that line
-  // (and the action hint replacing it) uses.
-  headerBranchBtn: {
-    flexShrink: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-  },
-  headerBranch: {
-    flexShrink: 1,
-    color: theme.colors.textFaint,
-    fontSize: theme.typography.footnote.fontSize,
-    fontFamily: theme.fonts.regular,
-  },
-  headerIssueLink: { color: theme.colors.action },
-  headerBookmarkCount: {
-    color: theme.colors.textMuted,
-    fontSize: theme.typography.caption.fontSize,
-    fontFamily: theme.fonts.semibold,
   },
   headerActions: {
     flexDirection: 'row',
@@ -10659,26 +6860,6 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: 'center',
     gap: 3,
   },
-  // A quiet pill: muted caption text on a faint surface, distinct from the title.
-  headerLinks: { paddingHorizontal: 16, paddingBottom: 8, gap: 8, alignItems: 'center' },
-  headerLinkChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    maxWidth: 250,
-    paddingHorizontal: 10,
-    minHeight: 30,
-    borderRadius: theme.radius.pill,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surfaceAlt,
-  },
-  headerLinkText: {
-    flexShrink: 1,
-    color: theme.colors.textMuted,
-    fontFamily: theme.fonts.regular,
-    fontSize: theme.typography.footnote.fontSize,
-  },
   headerMetaChip: {
     color: theme.colors.textMuted,
     fontSize: theme.typography.footnote.fontSize,
@@ -10695,30 +6876,6 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     backgroundColor: theme.colors.scrim,
   },
-  sheet: {
-    backgroundColor: theme.colors.surface,
-    borderTopLeftRadius: theme.radius.lg,
-    borderTopRightRadius: theme.radius.lg,
-    borderTopWidth: 1,
-    borderColor: theme.colors.border,
-    paddingHorizontal: theme.spacing.lg,
-    paddingTop: theme.spacing.sm,
-    maxHeight: '70%',
-  },
-  sheetHandle: {
-    alignSelf: 'center',
-    width: 36,
-    height: 4,
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.border,
-    marginBottom: theme.spacing.sm,
-  },
-  filesResizeHandle: {
-    alignItems: 'center',
-    paddingTop: theme.spacing.xs,
-    paddingBottom: theme.spacing.sm,
-    marginTop: -theme.spacing.xs,
-  },
   sheetTitle: {
     color: theme.colors.textMuted,
     fontSize: theme.typography.footnote.fontSize,
@@ -10726,23 +6883,8 @@ const styles = StyleSheet.create((theme) => ({
     textTransform: 'uppercase',
     marginBottom: theme.spacing.sm,
   },
-  // Section header within the switcher list (e.g. the #122 preview section).
-  sheetSectionLabel: {
-    color: theme.colors.textFaint,
-    fontSize: theme.typography.footnote.fontSize,
-    fontFamily: theme.fonts.semibold,
-    textTransform: 'uppercase',
-    marginTop: theme.spacing.md,
-    marginBottom: theme.spacing.xs,
-  },
   sheetList: {
     flex: 1,
-  },
-  sheetError: {
-    color: theme.colors.attention,
-    fontFamily: theme.fonts.regular,
-    fontSize: theme.typography.bodySmall.fontSize,
-    paddingVertical: theme.spacing.sm,
   },
   sheetEmpty: {
     color: theme.colors.textMuted,
@@ -10750,178 +6892,8 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.typography.bodySmall.fontSize,
     paddingVertical: theme.spacing.md,
   },
-  driveSetupNotice: {
-    alignItems: 'center',
-    gap: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.lg,
-    paddingVertical: theme.spacing.xl * 2,
-  },
-  driveSetupButton: {
-    marginTop: theme.spacing.sm,
-    minHeight: 44,
-    justifyContent: 'center',
-    paddingHorizontal: theme.spacing.lg,
-    borderRadius: theme.radius.md,
-    backgroundColor: theme.colors.action,
-  },
-  driveSetupButtonPressed: {
-    opacity: 0.78,
-  },
-  driveSetupButtonLabel: {
-    color: theme.colors.onAction,
-    fontSize: theme.typography.bodySmall.fontSize,
-    fontFamily: theme.fonts.bold,
-  },
-  sheetLoading: {
-    paddingVertical: theme.spacing.lg,
-    alignItems: 'center',
-  },
-  filesPath: {
-    color: theme.colors.textFaint,
-    fontFamily: theme.fonts.regular,
-    fontSize: theme.typography.footnote.fontSize,
-  },
-  // Pinned under the list while selecting: the one action that applies to the
-  // whole selection, labelled and away from the header's Done.
-  filesSelectionBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: theme.spacing.sm,
-    paddingTop: theme.spacing.sm,
-    paddingBottom: theme.spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.border,
-  },
-  // Tabs mark the active root with an underline, not a filled chip: a fill is
-  // what a button looks like, and these are places, not actions.
-  // The drop target wraps the list rather than the whole sheet: a drop onto the
-  // preview or the header would have no directory to land in.
-  filesDropZone: {
-    flex: 1,
-  },
-  filesList: {
-    flex: 1,
-  },
-  filesDropHint: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: theme.spacing.sm,
-    paddingVertical: theme.spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.action,
-    backgroundColor: tint(theme.colors.action, 'neutral'),
-  },
-  filesDropHintText: {
-    color: theme.colors.text,
-    fontSize: theme.typography.bodySmall.fontSize,
-    fontFamily: theme.fonts.semibold,
-  },
-  fileRow: {
-    minHeight: 46,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
-    paddingVertical: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.xs,
-    borderRadius: theme.radius.md,
-  },
-  fileMain: {
-    flex: 1,
-    minWidth: 0,
-  },
-  fileName: {
-    lineHeight: 22 * theme.fontScale,
-  },
-  fileMeta: {
-    color: theme.colors.textFaint,
-    fontFamily: theme.fonts.regular,
-    fontSize: theme.typography.footnote.fontSize,
-    marginTop: 1,
-  },
-  fileDownload: {
-    width: 34,
-    height: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: theme.radius.md,
-  },
-  filesPreviewWrap: {
-    flex: 1,
-    minHeight: 280,
-  },
-  filesPreview: {
-    flex: 1,
-  },
-  filesPreviewBody: {
-    paddingVertical: theme.spacing.md,
-  },
-  filesPreviewText: {
-    color: theme.colors.text,
-    fontSize: theme.typography.bodySmall.fontSize,
-    lineHeight: 20 * theme.fontScale,
-    fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' }),
-  },
-  sheetRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
-    paddingVertical: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.xs,
-    borderRadius: theme.radius.md,
-  },
   sheetRowPressed: {
     backgroundColor: theme.colors.surfaceAlt,
-  },
-  moreModelsRow: {
-    marginTop: theme.spacing.sm,
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.border,
-  },
-  sheetModelSeparator: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: theme.colors.border,
-    marginTop: theme.spacing.sm,
-  },
-  sheetRowDisabled: {
-    opacity: 0.55,
-  },
-  sheetDot: {
-    width: 8,
-    height: 8,
-    borderRadius: theme.radius.pill,
-  },
-  sheetRowLabel: {
-    flex: 1,
-    color: theme.colors.text,
-    fontFamily: theme.fonts.regular,
-    fontSize: theme.typography.row.fontSize,
-  },
-  sheetExcludedNote: {
-    color: theme.colors.textFaint,
-    fontFamily: theme.fonts.regular,
-    fontSize: theme.typography.footnote.fontSize,
-    marginTop: theme.spacing.md,
-    paddingTop: theme.spacing.sm,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: theme.colors.border,
-  },
-  sheetCurrent: {
-    color: theme.colors.textFaint,
-    fontFamily: theme.fonts.regular,
-    fontSize: theme.typography.footnote.fontSize,
-    textTransform: 'uppercase',
-  },
-  sheetLimited: {
-    color: theme.colors.attention,
-    fontFamily: theme.fonts.regular,
-    fontSize: theme.typography.footnote.fontSize,
-    textTransform: 'uppercase',
   },
   // A bookmark jump-row: the tappable preview (dog-ear + up-to-2 lines of the passage)
   // plus a trailing remove (×) target, so a jump and a delete never share one hit area.
@@ -10948,226 +6920,6 @@ const styles = StyleSheet.create((theme) => ({
   bookmarkRemove: {
     padding: theme.spacing.sm,
     borderRadius: theme.radius.sm,
-  },
-  // The "New branch" row: a name input + a Create button, separated from the list.
-  sheetNew: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
-    paddingVertical: theme.spacing.md,
-    marginTop: theme.spacing.xs,
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.border,
-  },
-  newBranchInput: {
-    flex: 1,
-    color: theme.colors.text,
-    fontFamily: theme.fonts.regular,
-    fontSize: theme.typography.row.fontSize,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.radius.md,
-    backgroundColor: theme.colors.surfaceAlt,
-  },
-  newBranchButton: {
-    minWidth: 64,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.radius.md,
-  },
-  newBranchButtonDisabled: {
-    opacity: 0.4,
-  },
-  newBranchButtonText: {
-    fontSize: theme.typography.row.fontSize,
-    fontFamily: theme.fonts.bold,
-  },
-  // The inline dirty-worktree prompt: a message + commit/stash/cancel buttons,
-  // shown in place of the new-branch row after a 409 "uncommitted changes".
-  dirtyPrompt: {
-    gap: theme.spacing.sm,
-    paddingVertical: theme.spacing.md,
-    marginTop: theme.spacing.xs,
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.border,
-  },
-  dirtyText: {
-    color: theme.colors.textMuted,
-    fontFamily: theme.fonts.regular,
-    fontSize: theme.typography.bodySmall.fontSize,
-    lineHeight: 20 * theme.fontScale,
-  },
-  dirtyButtons: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: theme.spacing.sm,
-  },
-  dirtyButton: {
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.radius.md,
-    backgroundColor: theme.colors.surfaceAlt,
-  },
-  dirtyButtonText: {
-    color: theme.colors.textMuted,
-    fontSize: theme.typography.bodySmall.fontSize,
-    fontFamily: theme.fonts.bold,
-  },
-  queuedWrap: {
-    paddingHorizontal: theme.spacing.lg,
-    paddingTop: theme.spacing.md,
-    gap: theme.spacing.sm,
-  },
-  /** The local merge bar has no status dot and nothing to open, so it carries the
-   *  padding the shared session target gives the PR row — without it the branch name sits
-   *  flush against the bar's border on one side and the Merge button on the other. */
-
-  prLocalMain: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 52,
-    gap: 1,
-    justifyContent: 'center',
-    paddingLeft: theme.spacing.md,
-    paddingRight: theme.spacing.sm,
-  },
-  prTitle: {
-    color: theme.colors.text,
-    fontSize: theme.typography.bodySmall.fontSize,
-    fontFamily: theme.fonts.bold,
-  },
-  prSub: {
-    color: theme.colors.textMuted,
-    fontSize: theme.typography.footnote.fontSize,
-    fontFamily: theme.fonts.semibold,
-  },
-  prError: {
-    color: theme.colors.attention,
-    fontSize: theme.typography.footnote.fontSize,
-    fontFamily: theme.fonts.semibold,
-  },
-  prMergeButton: {
-    minWidth: 78,
-    height: 36,
-    paddingHorizontal: theme.spacing.sm,
-    marginRight: theme.spacing.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: theme.radius.md,
-    backgroundColor: theme.colors.action,
-  },
-  prLocalMergeButton: {
-    width: 124,
-  },
-  prMergeButtonDisabled: {
-    opacity: 0.45,
-  },
-  prMergeButtonPressed: {
-    opacity: 0.8,
-  },
-  prMergeButtonWaiting: {
-    // Same surface as the bar behind it would read as bare text, so the waiting button
-    // gets the stronger border tone as fill plus a visible edge to stay a button.
-    backgroundColor: theme.colors.border,
-    borderWidth: 1,
-    borderColor: theme.colors.textFaint,
-  },
-  prMergeButtonOutline: {
-    backgroundColor: 'transparent',
-    borderWidth: 1,
-    borderColor: theme.colors.textMuted,
-  },
-  prMergeText: {
-    color: theme.colors.onAction,
-    fontSize: theme.typography.bodySmall.fontSize,
-    fontFamily: theme.fonts.bold,
-  },
-  prMergeWaiting: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-  },
-  prMergeWaitingText: {
-    color: theme.colors.textMuted,
-    fontSize: theme.typography.footnote.fontSize,
-    fontFamily: theme.fonts.semibold,
-  },
-  prRefreshText: {
-    color: theme.colors.text,
-    fontSize: theme.typography.footnote.fontSize,
-    fontFamily: theme.fonts.semibold,
-  },
-  prDismissButton: {
-    width: 36,
-    height: 36,
-    marginRight: theme.spacing.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  prDismissButtonPressed: {
-    opacity: 0.55,
-  },
-  prDismissText: {
-    color: theme.colors.textFaint,
-    fontSize: theme.typography.title.fontSize,
-    lineHeight: 24 * theme.fontScale,
-    fontFamily: theme.fonts.regular,
-  },
-  queuedBubbleRow: {
-    alignItems: 'flex-end',
-  },
-  queuedBubble: {
-    maxWidth: '78%',
-    backgroundColor: theme.colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    borderStyle: 'dashed',
-    paddingHorizontal: theme.spacing.md,
-    // Padding matches `userBubble` — same bubble shape, just the not-yet-sent
-    // state (#136). No `alignItems: flex-start` here: this bubble only renders
-    // muted `<Text>` (the message clamped to `numberOfLines={3}` plus the waiting
-    // tag), never an image/UITextView, so it can't hit the mis-measure that fix
-    // addresses.
-    paddingVertical: theme.spacing.md,
-    borderRadius: theme.radius.lg,
-    gap: 2,
-  },
-  queuedText: {
-    color: theme.colors.textMuted,
-    fontFamily: theme.fonts.regular,
-    fontSize: theme.typography.row.fontSize,
-    lineHeight: 22 * theme.fontScale,
-  },
-  queuedTag: {
-    color: theme.colors.textFaint,
-    fontSize: theme.typography.footnote.fontSize,
-    fontFamily: theme.fonts.semibold,
-    textAlign: 'right',
-  },
-  banner: {
-    paddingHorizontal: theme.spacing.lg,
-    paddingVertical: theme.spacing.sm,
-    backgroundColor: theme.colors.surfaceAlt,
-    borderLeftWidth: 3,
-  },
-  bannerText: {
-    fontFamily: theme.fonts.regular,
-    fontSize: theme.typography.footnote.fontSize,
-    // Takes the row's slack so long copy wraps to its two lines instead of pushing
-    // the action off the edge.
-    flex: 1,
-  },
-  bannerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.md,
-  },
-  bannerAction: {
-    fontSize: theme.typography.footnote.fontSize,
-    fontFamily: theme.fonts.semibold,
-    textDecorationLine: 'underline',
   },
   // The transcript is stored newest-first and flipped: history then APPENDS at the
   // data end, behind the viewport, instead of being inserted in front of the reader.
@@ -11277,18 +7029,6 @@ const styles = StyleSheet.create((theme) => ({
   // Attached images in a sent user turn: a wrapping row of rounded thumbnails,
   // sized to sit comfortably in the bubble. A trailing margin separates them from
   // the caption text below (when present).
-  userImages: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: theme.spacing.xs,
-    marginBottom: theme.spacing.xs,
-  },
-  userImage: {
-    width: 140,
-    height: 140,
-    borderRadius: theme.radius.md,
-    backgroundColor: theme.colors.surface,
-  },
   agentBlock: {
     gap: theme.spacing.sm,
     // A transparent frame is always reserved so revealing the copy outline can't
@@ -11561,60 +7301,6 @@ const styles = StyleSheet.create((theme) => ({
     borderTopWidth: 1,
     borderTopColor: theme.colors.border,
   },
-  workspaceFileBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: theme.spacing.sm,
-    minHeight: 40,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: theme.colors.border,
-    backgroundColor: theme.colors.surface,
-  },
-  slideDeckLink: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-  },
-  slideDeckName: {
-    flex: 1,
-    color: theme.colors.text,
-    fontSize: theme.typography.bodySmall.fontSize,
-    fontFamily: theme.fonts.semibold,
-  },
-  inputDropHint: {
-    // Just a centered "Drop files to attach" label — no tinted bar or blue
-    // underline above the field, so the drop-active accent stays on the text
-    // field itself (see inputCardDropActive) rather than as a separate line.
-    minHeight: 36,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: theme.spacing.sm,
-  },
-  inputDropHintText: {
-    color: theme.colors.text,
-    fontSize: theme.typography.bodySmall.fontSize,
-    fontFamily: theme.fonts.semibold,
-  },
-  inputActivityTrack: {
-    position: 'absolute',
-    top: -1,
-    left: 0,
-    right: 0,
-    height: 2,
-    overflow: 'hidden',
-  },
-  inputActivitySegment: {
-    height: 2,
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.signature,
-    opacity: 0.8,
-  },
   // Quick-Action chips (issue #97).
   choicesRow: {
     paddingVertical: theme.spacing.sm,
@@ -11732,6 +7418,7 @@ const styles = StyleSheet.create((theme) => ({
     borderColor: theme.colors.attention,
     backgroundColor: theme.colors.surfaceAlt,
     gap: theme.spacing.sm,
+    ...pinnedCardLayout,
   },
   permissionHeader: {
     flexDirection: 'row',
@@ -11760,19 +7447,6 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.textMuted,
     fontSize: theme.typography.footnote.fontSize,
     fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' }),
-  },
-  permissionDetails: {
-    maxHeight: 220,
-  },
-  // Taller than `permissionDetails`: a handoff briefing is prose meant to be read before
-  // it is approved, not a request body being spot-checked.
-  permissionBriefing: {
-    maxHeight: 320,
-  },
-  permissionHtmlPreview: {
-    height: 320,
-    borderRadius: theme.radius.sm,
-    overflow: 'hidden',
   },
   permissionButtons: {
     flexDirection: 'row',
@@ -11830,83 +7504,6 @@ const styles = StyleSheet.create((theme) => ({
     fontFamily: theme.fonts.regular,
     fontSize: theme.typography.footnote.fontSize,
   },
-  // Scoped allows (ADR 0011 D2): a quiet outlined secondary row under Deny/Allow.
-  permissionScopeRow: {
-    flexDirection: 'row',
-    gap: theme.spacing.sm,
-  },
-  permissionScopeButton: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.radius.md,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: 'transparent',
-  },
-  permissionScopeLabel: {
-    color: theme.colors.textMuted,
-    fontSize: theme.typography.footnote.fontSize,
-    fontFamily: theme.fonts.semibold,
-  },
-  // The rounded input card holding the full-width text field stacked above the
-  // action row (two-tier, like the Claude app). Padding lives here, not on the
-  // TextInput (RN#35234 content-size skew).
-  inputCard: {
-    marginHorizontal: theme.spacing.md,
-    marginTop: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.md,
-    paddingTop: theme.spacing.sm,
-    paddingBottom: theme.spacing.xs,
-    // Breathing room between the text field and the button row underneath.
-    gap: 10,
-    borderRadius: theme.radius.lg,
-    backgroundColor: theme.colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-  },
-  // The landscape composer uses the phone's width to recover vertical transcript
-  // space: text and controls share one row instead of stacking into two tiers.
-  inputCardCompact: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 4,
-    paddingTop: 3,
-    paddingBottom: 3,
-    gap: theme.spacing.sm,
-  },
-  inputCardFocused: {
-    borderColor: theme.colors.action,
-  },
-  inputCardDropActive: {
-    borderColor: theme.colors.action,
-    backgroundColor: tint(theme.colors.action, 'neutral'),
-  },
-  // The button row under the text field: attach + engine chip on the left,
-  // mic + Send/Stop right.
-  actionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  actionRowCompact: {
-    flexShrink: 0,
-    justifyContent: 'flex-start',
-    gap: theme.spacing.sm,
-  },
-  actionRowLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
-    // Let the chip truncate rather than shove the right-hand buttons off-screen.
-    flexShrink: 1,
-  },
-  actionRowRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
-  },
   // The engine/model chip as it appears in the input bar's action row: a pill that
   // stands off the input card (which is surfaceAlt) using the same surface + border
   // as the neighbouring icon buttons, sized to sit comfortably beside them.
@@ -11926,128 +7523,6 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: 'transparent',
     borderWidth: 0,
     paddingHorizontal: 0,
-  },
-  // Horizontal strip of picked-but-unsent image thumbnails above the input row.
-  previewStrip: {
-    flexDirection: 'row',
-    gap: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.md,
-    paddingTop: theme.spacing.sm,
-  },
-  knowledgeAttachmentToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    paddingHorizontal: 16,
-    paddingVertical: 7,
-  },
-  knowledgeAttachmentToggleText: {
-    color: theme.colors.textMuted,
-    fontFamily: theme.fonts.regular,
-    fontSize: theme.typography.subtitle.fontSize,
-  },
-  previewItem: {
-    width: 64,
-    height: 64,
-  },
-  previewImage: {
-    width: 64,
-    height: 64,
-    borderRadius: theme.radius.md,
-    backgroundColor: theme.colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-  },
-  // A file attachment's chip: same 64×64 footprint as a thumbnail, icon over name.
-  previewFile: {
-    width: 64,
-    height: 64,
-    borderRadius: theme.radius.md,
-    backgroundColor: theme.colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 2,
-    padding: 4,
-  },
-  previewFileName: {
-    color: theme.colors.textMuted,
-    fontFamily: theme.fonts.regular,
-    fontSize: theme.typography.footnote.fontSize,
-    textAlign: 'center',
-  },
-  // Compact add popover docked to the plus button, not a bottom sheet.
-  // A light dim in both themes; a popover does not take the full scrim.
-  menuBackdrop: { flex: 1, backgroundColor: tint(theme.elevation.floating.shadowColor, 'ring') },
-  menuCard: {
-    position: 'absolute',
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.lg,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    paddingVertical: theme.spacing.xs,
-    shadowColor: theme.elevation.floating.shadowColor,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 12,
-    elevation: 8,
-  },
-  menuRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
-    paddingVertical: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.md,
-  },
-  menuRowPressed: { backgroundColor: theme.colors.surfaceAlt },
-  menuRowText: { flex: 1 },
-  menuRowLabel: {
-    color: theme.colors.text,
-    fontFamily: theme.fonts.regular,
-    fontSize: theme.typography.row.fontSize,
-  },
-  menuRowDetail: {
-    color: theme.colors.textMuted,
-    fontFamily: theme.fonts.regular,
-    fontSize: theme.typography.footnote.fontSize,
-    marginTop: 1,
-  },
-  menuSectionLabel: {
-    color: theme.colors.textMuted,
-    fontSize: theme.typography.footnote.fontSize,
-    fontFamily: theme.fonts.semibold,
-    letterSpacing: 0.6,
-    textTransform: 'uppercase',
-    paddingTop: theme.spacing.xs,
-    paddingBottom: 2,
-    paddingHorizontal: theme.spacing.md,
-  },
-  menuDivider: {
-    height: 1,
-    backgroundColor: theme.colors.border,
-    marginVertical: theme.spacing.xs,
-    marginHorizontal: theme.spacing.sm,
-  },
-  // The round × badge pinned to a thumbnail's top-right corner.
-  previewRemove: {
-    position: 'absolute',
-    top: -6,
-    right: -6,
-    width: 20,
-    height: 20,
-    borderRadius: theme.radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: theme.colors.surface,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-  },
-  previewRemoveGlyph: {
-    color: theme.colors.text,
-    fontSize: theme.typography.bodySmall.fontSize,
-    lineHeight: 16 * theme.fontScale,
-    fontFamily: theme.fonts.bold,
   },
   // Right-edge message-nav stack (prev/next my message + to-bottom). `top: '50%'` +
   // an inline translateY (NAV_STACK_HALF + inputBarHeight/2) centre it in the VISIBLE
@@ -12077,51 +7552,5 @@ const styles = StyleSheet.create((theme) => ({
   msgNavBtn: {
     paddingHorizontal: 6,
     paddingVertical: 6,
-  },
-  input: {
-    color: theme.colors.text,
-    fontFamily: theme.fonts.regular,
-    fontSize: theme.typography.row.fontSize,
-    lineHeight: 21 * theme.fontScale,
-    // One comfortable line tall when empty; native multiline grows up to maxHeight
-    // (~8 lines) then scrolls. No explicit height (RN#35234) and full width (stretches
-    // in the column card), so the field is no longer squeezed by inline buttons.
-    minHeight: 24,
-    maxHeight: 21 * 8,
-    padding: 0,
-    paddingTop: 2,
-    textAlignVertical: 'top',
-  },
-  inputContainerCompact: {
-    flex: 1,
-    minWidth: 80,
-  },
-  inputCompact: {
-    maxHeight: 21 * 3,
-  },
-  // Action-slot + attach buttons share one clear circular footprint; the visible
-  // button matches its tap target so edge taps are less surprising.
-  iconButton: {
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.surface,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-  },
-  sendButton: {
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.action,
-  },
-  sendButtonDisabled: {
-    backgroundColor: theme.colors.surface,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
   },
 }));

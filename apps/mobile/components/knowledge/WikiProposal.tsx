@@ -83,15 +83,18 @@ function decisionNotice(result: WikiProposalDecision): string {
  * One proposal before it reaches the Wiki: where it comes from, then each page
  * with the passages it changes. Every page can be left out; applying writes the
  * chosen ones and rejects the rest, so the proposal is done in one step.
+ * Deciding needs manage; anyone else reads what is proposed (ADR 0023 §1).
  */
 export function WikiProposalScreen({
   client,
   projectId,
   proposalId,
+  readOnly = false,
 }: {
   client: VerityClient;
   projectId: string;
   proposalId: string;
+  readOnly?: boolean;
 }) {
   const scope = useMemo<KnowledgeScope>(() => ({ kind: 'project', projectId }), [projectId]);
   const { catalog } = useWikiCatalog(client, projectId);
@@ -196,7 +199,7 @@ export function WikiProposalScreen({
   );
 
   const footer =
-    proposal && pending.length ? (
+    proposal && pending.length && !readOnly ? (
       <View style={styles.footerStack}>
         {omitted.length && chosen.length ? (
           <Text variant="footnote" tone="muted" style={styles.center}>
@@ -273,7 +276,11 @@ export function WikiProposalScreen({
 
           {pending.length ? (
             <SectionHeader
-              title={`Changes · ${String(chosen.length)} of ${String(pending.length)} selected`}
+              title={
+                readOnly
+                  ? 'Changes · project managers decide'
+                  : `Changes · ${String(chosen.length)} of ${String(pending.length)} selected`
+              }
             />
           ) : null}
           {pending.map((change) => {
@@ -282,28 +289,33 @@ export function WikiProposalScreen({
             const spacing =
               !passages.length && change.current !== null && change.current !== change.content;
             const empty = !passages.length && change.current === null;
+            const heading = {
+              title: `${title(change.path)} · ${change.summary}`,
+              subtitle: change.stale
+                ? 'Edited since the proposal · cannot be applied'
+                : change.current === null
+                  ? 'New page'
+                  : undefined,
+            };
             return (
               <Group key={change.path}>
-                <ToggleRow
-                  title={`${title(change.path)} · ${change.summary}`}
-                  subtitle={
-                    change.stale
-                      ? 'Edited since the proposal · cannot be applied'
-                      : change.current === null
-                        ? 'New page'
-                        : undefined
-                  }
-                  value={!left.has(change.path)}
-                  disabled={saving || change.stale}
-                  onValueChange={(value) =>
-                    setLeft((previous) => {
-                      const next = new Set(previous);
-                      if (value) next.delete(change.path);
-                      else next.add(change.path);
-                      return next;
-                    })
-                  }
-                />
+                {readOnly ? (
+                  <Row {...heading} />
+                ) : (
+                  <ToggleRow
+                    {...heading}
+                    value={!left.has(change.path)}
+                    disabled={saving || change.stale}
+                    onValueChange={(value) =>
+                      setLeft((previous) => {
+                        const next = new Set(previous);
+                        if (value) next.delete(change.path);
+                        else next.add(change.path);
+                        return next;
+                      })
+                    }
+                  />
+                )}
                 {(expanded.has(change.path) ? passages : passages.slice(0, PASSAGES_SHOWN)).map(
                   (passage, position) => (
                     <Passage key={position} passage={passage} />

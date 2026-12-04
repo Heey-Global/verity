@@ -33,6 +33,7 @@ import {
 } from '../../../../components/settings/SettingsChrome';
 import { settingsStyles as styles } from '../../../../components/settings/settingsStyles';
 import { createVerityClient } from '../../../../lib/client';
+import { projectAccess } from '../../../../lib/projectAccess';
 import { projectIdParam, useProjectDetail } from '../../../../lib/useProjectDetail';
 
 export default function ProjectAgentsScreen() {
@@ -224,9 +225,12 @@ function ProjectAgentsView({ client, projectId }: { client: VerityClient; projec
     />
   );
 
+  // Allowed agents are instance settings, Assistant and QA project rules; a
+  // member keeps their own default model (ADR 0023 §1).
+  const access = projectAccess(detail.viewer);
   return (
     <SettingsScaffold title="Agents" detail state={{ error, saving: false }} onRetry={() => load()}>
-      {listedAgents.length > 0 ? (
+      {access.administrator && listedAgents.length > 0 ? (
         <SettingsGroup
           title="Allowed"
           description="Only these agents can run in this project, including handoffs, automations and background work."
@@ -253,7 +257,7 @@ function ProjectAgentsView({ client, projectId }: { client: VerityClient; projec
           </SettingsPanel>
         </SettingsGroup>
       ) : null}
-      {detail.project.kind !== 'control_plane' ? (
+      {access.manage && detail.project.kind !== 'control_plane' ? (
         <SettingsGroup
           title="Functions"
           description="Choose which Verity functions may access this project."
@@ -269,7 +273,7 @@ function ProjectAgentsView({ client, projectId }: { client: VerityClient; projec
               <SettingsNavRow
                 icon="check"
                 title="QA"
-                subtitle="Off, monitor only or automatic repairs"
+                subtitle="On or off, repair or observe, pause"
                 onPress={() => router.push(`/project/${projectId}/settings/repairs`)}
               />
             ) : null}
@@ -278,7 +282,7 @@ function ProjectAgentsView({ client, projectId }: { client: VerityClient; projec
       ) : null}
       <SettingsGroup
         title="Default model"
-        description="New sessions in this project start with this model. A session can still switch to another allowed one."
+        description="New sessions you start in this project use this model. A session can still switch to another allowed one."
       >
         <SettingsListPanel>
           <SettingsChoiceRow
@@ -308,7 +312,7 @@ function ProjectAgentsView({ client, projectId }: { client: VerityClient; projec
         ) : null}
         {modelsError !== undefined ? <Text style={styles.fieldError}>{modelsError}</Text> : null}
       </SettingsGroup>
-      <ProjectInquiryGrants client={client} projectId={projectId} />
+      <ProjectInquiryGrants client={client} projectId={projectId} canRevoke={access.manage} />
     </SettingsScaffold>
   );
 }

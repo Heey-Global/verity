@@ -380,12 +380,12 @@ describe('ProvisionerImpl (#174)', () => {
     containerName: 'dev-example-org-example-repo',
     state: 'absent' as const,
   };
-
   async function seedProject(
     stateOverride: 'absent' | 'active' | 'cloning' | 'container_starting' | 'failed' = 'absent',
+    kind: 'local' | 'github' = 'github',
   ) {
     const id = randomUUID();
-    await ctx.store.upsertProject({ id, ...baseInput, state: stateOverride });
+    await ctx.store.upsertProject({ id, ...baseInput, state: stateOverride, kind });
     return id;
   }
 
@@ -6647,7 +6647,7 @@ describe('ProvisionerImpl (#174)', () => {
       const devcontainerDir = join(root, 'example-org-example-repo', '.devcontainer');
       mkdirSync(devcontainerDir, { recursive: true });
       writeFileSync(join(devcontainerDir, 'devcontainer.json'), '{ "image": "node:24" }');
-      const id = await seedProject('active');
+      const id = await seedProject('active', 'local');
       const build = vi.fn<DevcontainerBuildSpawner>(async () => ({ stdout: '', stderr: '' }));
       const { client } = fakeDocker({
         imageExists: vi.fn(async () => false),
@@ -6795,7 +6795,7 @@ describe('ProvisionerImpl (#174)', () => {
       const devcontainerDir = join(clonePath, '.devcontainer');
       mkdirSync(devcontainerDir, { recursive: true });
       writeFileSync(join(devcontainerDir, 'devcontainer.json'), '{ "image": "node:24" }');
-      const id = await seedProject('active');
+      const id = await seedProject('active', 'local');
       // The cache HITS — which is exactly the situation the button exists for:
       // the devcontainer content hash is unchanged, so nothing else in the
       // system will ever decide this image needs building again.
@@ -6881,7 +6881,7 @@ describe('ProvisionerImpl (#174)', () => {
         JSON.stringify({ build: { dockerfile: 'Dockerfile', context: '..' } }),
       );
       writeFileSync(join(devcontainerDir, 'Dockerfile'), 'FROM node:24\n');
-      const id = await seedProject('active');
+      const id = await seedProject('active', 'local');
       const imageExists = vi.fn(async () => true);
       const { client: docker, calls: dockerCalls } = fakeDocker({ imageExists });
       const build = vi.fn<DevcontainerBuildSpawner>(async () => {
@@ -6923,6 +6923,7 @@ describe('ProvisionerImpl (#174)', () => {
   // a rebuild with nothing to build as an ordinary recreate, not an error.
   it('forceRebuild is inert for a project on the base image', async () => {
     const id = await seedProject('active');
+    await ctx.store.updateProjectSettings(id, { devcontainerEnabled: false });
     const build = vi.fn<DevcontainerBuildSpawner>(async () => ({ stdout: '', stderr: '' }));
     const { client: docker } = fakeDocker({ createdContainerId: 'cid-base' });
     const provisioner = createProvisioner({
@@ -6934,7 +6935,6 @@ describe('ProvisionerImpl (#174)', () => {
       hostCloneRoot: '/data/dev',
       devcontainerBuild: build,
       dockerHostForBuild: 'unix:///var/run/docker.sock',
-      // No `.devcontainer/` in the clone → nothing was ever built for it.
       isDirectory: () => false,
     });
 
@@ -6971,7 +6971,7 @@ describe('ProvisionerImpl (#174)', () => {
   });
 
   it('keeps the running sandbox when replacement image preparation fails', async () => {
-    const id = await seedProject('active');
+    const id = await seedProject('active', 'local');
     await ctx.store.recordProjectImageRef(id, 'ghcr.io/heey-global/dev-base:previous', null);
     const git = vi.fn(async () => ({ stdout: '', stderr: '' }));
     const pullImage = vi.fn(async () => {
@@ -11793,7 +11793,7 @@ describe('reconcileRelays + provision hard-stop (Stage 5 legacy migration)', () 
     expect(recreate).toHaveBeenCalledTimes(IMAGE_UPDATE_RECREATE_LIMIT + 1);
   });
 
-  it('waits indefinitely for a busy project before updating its sandbox image', async () => {
+  it('deduplicates unverified busy deferrals without forcing an image update', async () => {
     const p = await seedActive('busy-image-update', 'dev-busy-image-update');
     const { client } = dockerInspecting({ 'dev-busy-image-update': migratedInspect(p.id) });
     const provisioner = makeProvisioner(client);
@@ -11808,7 +11808,7 @@ describe('reconcileRelays + provision hard-stop (Stage 5 legacy migration)', () 
       });
     }
 
-    expect(deferred).toHaveBeenCalledTimes(ORPHAN_DEFER_TICK_LIMIT + 2);
+    expect(deferred).toHaveBeenCalledTimes(1);
     expect(recreate).not.toHaveBeenCalled();
     expect([...provisioner.unrepairedSandboxes()]).toEqual([]);
     // Waiting is not yet worth reporting: these ticks take no measurable time, and
@@ -12480,7 +12480,7 @@ describe('reconcileRelays + provision hard-stop (Stage 5 legacy migration)', () 
         const remove = vi.spyOn(client, 'removeContainer');
         const before = makeProvisioner(client, {
           isHealthy: async () => false,
-          withContainerReplace: async (_project, replace) => {
+          withContainerReplace: async (_project, replace, preflight) => {
             if (change === 'cancel') await ctx.store.sandboxRepairIntents.clear(p.id);
             if (change === 'generation')
               inspect.labels = {
@@ -12488,6 +12488,7 @@ describe('reconcileRelays + provision hard-stop (Stage 5 legacy migration)', () 
                 'verity.container-generation': 'new-generation',
               };
             if (change === 'sleep') await ctx.store.updateProjectState(p.id, 'sleeping');
+            await preflight?.();
             return replace();
           },
         });
@@ -12636,15 +12637,14 @@ describe('reconcileRelays + provision hard-stop (Stage 5 legacy migration)', () 
     });
     const provisioner = makeProvisioner(client, {
       isHealthy: async () => true,
-      // Hangs the recreate after it registers as in-flight, without needing the
-      // container phase to be faked out.
-      withContainerReplace: async (_project, replace) => {
+      // Pause the registered recreate before entering its container phase.
+      withContainerReplace: async (_project, replace, preflight) => {
         await replaceGate;
+        await preflight?.();
         return replace();
       },
     });
     provisioner.attachProjectBusyProbe(async () => false);
-
     await provisioner.reconcileRelays([p]);
     expect([...provisioner.unrepairedSandboxes()]).toEqual([p.id]);
 

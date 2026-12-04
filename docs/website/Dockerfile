@@ -12,6 +12,7 @@ COPY --chown=101:101 docs/website/site/install.sh /usr/share/nginx/html/install.
 COPY --chown=101:101 docs/website/site/github-app.html /usr/share/nginx/html/github/app/index.html
 COPY --chown=101:101 docs/website/site/github-app.js /usr/share/nginx/html/github/app/github-app.js
 COPY --chown=101:101 docs/website/site/github-callback.html /usr/share/nginx/html/github/app/callback.html
+COPY --chown=101:101 docs/website/site/github-callback.html /usr/share/nginx/html/github/user/callback.html
 COPY --chown=101:101 docs/website/site/mcp-oauth-callback.js /usr/share/nginx/html/mcp/oauth/mcp-oauth-callback.js
 COPY --chown=101:101 docs/website/site/mcp-oauth-callback.html /usr/share/nginx/html/mcp/oauth/callback.html
 COPY --chown=101:101 docs/website/site/apple-app-site-association.json /tmp/apple-app-site-association.json
@@ -42,7 +43,8 @@ COPY --chown=101:101 docs/website/site/assets/app-pull-request.png /usr/share/ng
 COPY --chown=101:101 docs/website/site/assets/app-release-delay.png /usr/share/nginx/html/assets/app-release-delay.png
 COPY --chown=101:101 docs/website/site/assets/app-session-list.png /usr/share/nginx/html/assets/app-session-list.png
 COPY --chown=101:101 docs/website/site/assets/app-usage-meters.png /usr/share/nginx/html/assets/app-usage-meters.png
-COPY --chown=101:101 docs/website/site/assets/copy-command.js /usr/share/nginx/html/assets/copy-command.js
+COPY --chown=101:101 docs/website/site/assets/analytics.js /usr/share/nginx/html/assets/analytics.js
+COPY --chown=101:101 docs/website/site/assets/install-command.js /usr/share/nginx/html/assets/install-command.js
 COPY --chown=101:101 docs/website/site/assets/verity-mark.png /usr/share/nginx/html/assets/verity-mark.png
 COPY --chown=101:101 docs/website/site/assets/verity-favicon.png /usr/share/nginx/html/assets/verity-favicon.png
 # Self-host Inter and distribute its SIL OFL licence with it.

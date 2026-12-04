@@ -1,7 +1,8 @@
 import { type Database } from '@verity/store';
 import type { FastifyInstance } from 'fastify';
 import { type Kysely } from 'kysely';
-import type { ServerDeps, ServerUpdateController } from './server.js';
+import type { ServerDeps } from './server-deps.js';
+import type { ServerUpdateController } from './server-update-routes.js';
 import { type DockerGcPolicy } from './docker-gc.js';
 import { type RemoteConnectorPoolOptions } from './remote-control-connector.js';
 import { type BrokeredSecretJobExecutor } from './brokered-secret-job-executor.js';
@@ -146,7 +147,10 @@ export interface EmbeddedServerConfig {
         /** Transitional/test resolver seam. Production should configure `doppler` instead. */
         resolveSecrets?: SecretResolver;
         /** Real provider resolver. Production defaults to the durable server-owned catalog. */
-        doppler?: Omit<DopplerSecretResolverOptions, 'catalog' | 'readCredential'>;
+        doppler?: Omit<DopplerSecretResolverOptions, 'catalog' | 'readCredential'> & {
+          /** Explicit instance connection for this catalog. Defaults to the migrated legacy ID. */
+          connectionId?: string;
+        };
         authorizeWorkload: WorkloadAuthorizer;
         authorizeCurrentClaims: (claims: RunGrantClaims) => Promise<boolean>;
         /** Project-scoped administration boundary for provider credentials and catalog records. */

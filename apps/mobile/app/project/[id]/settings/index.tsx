@@ -10,6 +10,7 @@ import {
   providerName,
   modelDisplayName,
   projectBadge,
+  type ProjectDopplerBinding,
   type VerityClient,
 } from '@verity/mobile';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -31,6 +32,8 @@ import { createVerityClient } from '../../../../lib/client';
 import { designLevelLabel } from '../../../../lib/designLevels';
 import { useDeleteProject } from '../../../../lib/projectDelete';
 import { useNewDesignChoice } from '../../../../lib/homePreferences';
+import { projectAccess } from '../../../../lib/projectAccess';
+import { MyGitHubRow } from '../../../../components/settings/MyGitHub';
 import { useProjectConnections } from '../../../../lib/useProjectConnections';
 import { projectIdParam, useProjectDetail } from '../../../../lib/useProjectDetail';
 import { Button, useTextPrompt } from '../../../../components/ui';
@@ -59,10 +62,8 @@ function ProjectSettingsIndexView({
   projectId: string;
 }) {
   const { theme } = useUnistyles();
-  const { detail, loading, error, setError, load, onSettingsSaved } = useProjectDetail(
-    client,
-    projectId,
-  );
+  const { detail, loading, error, setError, load, onSettingsSaved, onProfileSaved } =
+    useProjectDetail(client, projectId);
   const textPrompt = useTextPrompt();
   const description = detail?.settings?.description ?? null;
   const editDescription = () =>
@@ -71,12 +72,16 @@ function ProjectSettingsIndexView({
       'One line shown under the project name.',
       (value) => {
         setError(undefined);
-        client
-          .updateProjectSettings(projectId, { description: value.trim() === '' ? null : value })
-          .then(onSettingsSaved)
-          .catch((caught: unknown) =>
-            setError(caught instanceof Error ? caught.message : 'Could not save the description'),
-          );
+        const next = value.trim() === '' ? null : value;
+        // Managers change the description through the profile route; the settings
+        // route is an administrator's, and the only one a server without the
+        // profile (no `viewer` in the detail) has.
+        (detail?.viewer === undefined
+          ? client.updateProjectSettings(projectId, { description: next }).then(onSettingsSaved)
+          : client.updateProjectProfile(projectId, { description: next }).then(onProfileSaved)
+        ).catch((caught: unknown) =>
+          setError(caught instanceof Error ? caught.message : 'Could not save the description'),
+        );
       },
       'plain-text',
       description ?? '',
@@ -88,8 +93,11 @@ function ProjectSettingsIndexView({
   const {
     available,
     usage,
+    dopplerBindings,
     driveFolderNames,
+    shareFolders,
     forgeConnections,
+    mcpServers,
     refresh: refreshConnections,
   } = useProjectConnections(client, projectId);
   const [deleting, remove] = useDeleteProject(client, setError);
@@ -116,6 +124,8 @@ function ProjectSettingsIndexView({
   }
 
   const { project } = detail;
+  // Only what this person may use; the routes check again (ADR 0023 §1).
+  const access = projectAccess(detail.viewer);
   const defaultModel = detail.settings?.defaultModel ?? null;
   const badge = projectBadge(project);
   const sandboxIntent: StatusPillIntent = badge.pulsing
@@ -132,11 +142,22 @@ function ProjectSettingsIndexView({
       | '/project/[id]/settings/model'
       | '/project/[id]/settings/design',
   ) => router.push({ pathname, params: { id: projectId } });
-  const toService = (section: 'doppler' | 'drive' | 'mcp' | 'matrix' | 'google') =>
+  const toService = (section: 'doppler' | 'drive' | 'shares' | 'mcp' | 'matrix' | 'google') =>
     router.push({
       pathname: '/project/[id]/settings/services',
       params: { id: projectId, section },
     });
+  // Whether any Connectors row below appears for this person; an administrator
+  // always has "Add connection". Keep in step with the rows' own conditions.
+  const ownMcpServers = !access.administrator && access.execute ? (mcpServers ?? []) : [];
+  const showsConnectors =
+    access.administrator ||
+    (access.manage &&
+      (project.kind === 'github' ||
+        project.kind === 'forgejo' ||
+        (project.kind === 'local' && (available.github || available.forgejo)))) ||
+    (access.code && (project.kind === 'github' || available.doppler)) ||
+    ownMcpServers.length > 0;
 
   return (
     <SettingsScaffold
@@ -215,119 +236,164 @@ function ProjectSettingsIndexView({
           />
         </SettingsListPanel>
       </SettingsGroup>
-      <SettingsGroup title="Connectors">
-        <SettingsListPanel>
-          {project.kind === 'local' && (available.github || available.forgejo) ? (
-            <SettingsNavRow
-              icon="link"
-              title="Connect repository"
-              subtitle={
-                available.github && available.forgejo
-                  ? 'GitHub or Forgejo'
-                  : available.github
-                    ? 'GitHub'
-                    : 'Forgejo'
-              }
-              status={{ intent: 'optional', label: 'Not selected' }}
-              onPress={() => to('/project/[id]/settings/repository')}
-            />
-          ) : null}
-          {project.kind === 'github' || project.kind === 'forgejo' ? (
-            <SettingsNavRow
-              icon={{
-                element: <CodeHostIcon provider={project.kind} color={theme.colors.action} />,
-              }}
-              title={`${providerName(project.kind)} repository`}
-              subtitle={[
-                `${project.owner}/${project.repo}`,
-                codeHostForProject(project, forgeConnections)?.host,
-              ]
-                .filter((part) => part !== undefined && part !== 'github.com')
-                .join(' · ')}
-              status={{ intent: 'ready', label: 'Connected' }}
-              onPress={() => to('/project/[id]/settings/repository')}
-            />
-          ) : null}
-          {available.doppler ? (
-            <SettingsNavRow
-              icon="key"
-              title="Doppler"
-              subtitle="Choose the environment for this project"
-              status={{
-                intent: detail.settings?.dopplerConfig ? 'ready' : 'optional',
-                label: detail.settings?.dopplerConfig ?? 'Not selected',
-              }}
-              onPress={() => toService('doppler')}
-            />
-          ) : null}
-          {available.drive ? (
-            <SettingsNavRow
-              icon="folder"
-              title="Google Drive"
-              subtitle="Choose the project folders"
-              status={{
-                intent: (
-                  driveFolderNames
-                    ? driveFolderNames.length > 0
-                    : detail.settings?.googleDriveFolderId
-                )
-                  ? 'ready'
-                  : 'optional',
-                label: driveFolderNames
-                  ? driveFolderNames.length
-                    ? driveFolderNames.join(', ')
-                    : 'Not selected'
-                  : (detail.settings?.googleDriveFolderName ?? 'Not selected'),
-              }}
-              onPress={() => toService('drive')}
-            />
-          ) : null}
-          {available.google ? (
-            <SettingsNavRow
-              icon="link"
-              title="Google services"
-              subtitle="Gmail, Calendar, and Contacts access"
-              status={{
-                intent: usage.google > 0 ? 'ready' : 'optional',
-                label: `${usage.google} enabled`,
-              }}
-              onPress={() => toService('google')}
-            />
-          ) : null}
-          {available.mcp ? (
-            <SettingsNavRow
-              icon="tool"
-              title="MCP"
-              subtitle="Enable connections for this project"
-              status={{
-                intent: usage.mcp > 0 ? 'ready' : 'optional',
-                label: `${usage.mcp} enabled`,
-              }}
-              onPress={() => toService('mcp')}
-            />
-          ) : null}
-          {available.matrix ? (
-            <SettingsNavRow
-              icon="link"
-              title="Matrix rooms"
-              subtitle="Choose rooms for this project"
-              status={{
-                intent: usage.matrix > 0 ? 'ready' : 'optional',
-                label: `${usage.matrix} connected`,
-              }}
-              onPress={() => toService('matrix')}
-            />
-          ) : null}
-          <SettingsNavRow
-            icon="plus"
-            title="Add connection"
-            subtitle="Discover services in Connectors"
-            onPress={() => router.push('/settings/services')}
-          />
-        </SettingsListPanel>
-      </SettingsGroup>
+      {/* Google, Matrix, network shares and new connections are set up on the
+          administrator's own accounts; a member's turns never reach them. A
+          member sees what runs on their own: their GitHub account, Doppler with
+          their token, and the MCP servers their turns may call. */}
+      {showsConnectors ? (
+        <SettingsGroup
+          title="Connectors"
+          {...(access.administrator
+            ? {}
+            : { description: 'Google, Matrix and network shares are set up by an administrator.' })}
+        >
+          <SettingsListPanel>
+            {access.manage &&
+            project.kind === 'local' &&
+            (available.github || available.forgejo) ? (
+              <SettingsNavRow
+                icon="link"
+                title="Connect repository"
+                subtitle={
+                  available.github && available.forgejo
+                    ? 'GitHub or Forgejo'
+                    : available.github
+                      ? 'GitHub'
+                      : 'Forgejo'
+                }
+                status={{ intent: 'optional', label: 'Not selected' }}
+                onPress={() => to('/project/[id]/settings/repository')}
+              />
+            ) : null}
+            {access.manage && (project.kind === 'github' || project.kind === 'forgejo') ? (
+              <SettingsNavRow
+                icon={{
+                  element: <CodeHostIcon provider={project.kind} color={theme.colors.action} />,
+                }}
+                title={`${providerName(project.kind)} repository`}
+                subtitle={[
+                  `${project.owner}/${project.repo}`,
+                  codeHostForProject(project, forgeConnections)?.host,
+                ]
+                  .filter((part) => part !== undefined && part !== 'github.com')
+                  .join(' · ')}
+                status={{ intent: 'ready', label: 'Connected' }}
+                onPress={() => to('/project/[id]/settings/repository')}
+              />
+            ) : null}
+            {!access.administrator && access.code && project.kind === 'github' ? (
+              <MyGitHubRow client={client} />
+            ) : null}
+            {available.doppler && access.code ? (
+              <SettingsNavRow
+                icon="key"
+                title="Doppler"
+                subtitle="Doppler projects and configs this project reads secrets from"
+                status={dopplerStatus(dopplerBindings)}
+                onPress={() => toService('doppler')}
+              />
+            ) : null}
+            {access.administrator && available.drive ? (
+              <SettingsNavRow
+                icon="folder"
+                title="Google Drive"
+                subtitle="Choose the project folders"
+                status={{
+                  intent: (
+                    driveFolderNames
+                      ? driveFolderNames.length > 0
+                      : detail.settings?.googleDriveFolderId
+                  )
+                    ? 'ready'
+                    : 'optional',
+                  label: driveFolderNames
+                    ? driveFolderNames.length
+                      ? driveFolderNames.join(', ')
+                      : 'Not selected'
+                    : (detail.settings?.googleDriveFolderName ?? 'Not selected'),
+                }}
+                onPress={() => toService('drive')}
+              />
+            ) : null}
+            {access.administrator && available.shares ? (
+              <SettingsNavRow
+                icon="hard-drive"
+                title="Network shares"
+                subtitle="Folders on a NAS or file server"
+                status={(() => {
+                  // A stale folder no longer reaches agents; it must not read as ready.
+                  const current = (shareFolders ?? []).filter((folder) => !folder.stale);
+                  return {
+                    intent: current.length ? ('ready' as const) : ('optional' as const),
+                    label: current.length
+                      ? current.map((folder) => folder.name).join(', ')
+                      : 'Not selected',
+                  };
+                })()}
+                onPress={() => toService('shares')}
+              />
+            ) : null}
+            {access.administrator && available.google ? (
+              <SettingsNavRow
+                icon="link"
+                title="Google services"
+                subtitle="Gmail, Calendar, and Contacts access"
+                status={{
+                  intent: usage.google > 0 ? 'ready' : 'optional',
+                  label: `${usage.google} enabled`,
+                }}
+                onPress={() => toService('google')}
+              />
+            ) : null}
+            {access.administrator && available.mcp ? (
+              <SettingsNavRow
+                icon="tool"
+                title="MCP"
+                subtitle="Enable connections for this project"
+                status={{
+                  intent: usage.mcp > 0 ? 'ready' : 'optional',
+                  label: `${usage.mcp} enabled`,
+                }}
+                onPress={() => toService('mcp')}
+              />
+            ) : null}
+            {ownMcpServers.length > 0 ? (
+              <SettingsNavRow
+                icon="tool"
+                title="MCP"
+                subtitle="Tools your agents can use here"
+                status={{
+                  intent: 'ready',
+                  label: ownMcpServers.map((server) => server.name).join(', '),
+                }}
+                onPress={() => toService('mcp')}
+              />
+            ) : null}
+            {access.administrator && available.matrix ? (
+              <SettingsNavRow
+                icon="link"
+                title="Matrix rooms"
+                subtitle="Choose rooms for this project"
+                status={{
+                  intent: usage.matrix > 0 ? 'ready' : 'optional',
+                  label: `${usage.matrix} connected`,
+                }}
+                onPress={() => toService('matrix')}
+              />
+            ) : null}
+            {access.administrator ? (
+              <SettingsNavRow
+                icon="plus"
+                title="Add connection"
+                subtitle="Discover services in Connectors"
+                onPress={() => router.push('/settings/services')}
+              />
+            ) : null}
+          </SettingsListPanel>
+        </SettingsGroup>
+      ) : null}
 
-      {project.kind === 'github' || project.kind === 'forgejo' ? (
+      {access.code && (project.kind === 'github' || project.kind === 'forgejo') ? (
         <SettingsGroup title="Security">
           <SettingsListPanel>
             <SettingsNavRow
@@ -344,52 +410,82 @@ function ProjectSettingsIndexView({
           </SettingsListPanel>
         </SettingsGroup>
       ) : null}
-      <SettingsGroup title="Sandbox">
-        <SettingsListPanel>
-          <SettingsNavRow
-            icon="server"
-            title="Sandbox"
-            subtitle="Isolated container, updates, rebuild"
-            status={{ intent: sandboxIntent, label: badge.label }}
-            onPress={() => to('/project/[id]/settings/sandbox')}
-          />
-        </SettingsListPanel>
-      </SettingsGroup>
+      {/* Managers start and repair the sandbox; its creator may pause it. */}
+      {access.manage || access.remove ? (
+        <SettingsGroup title="Sandbox">
+          <SettingsListPanel>
+            <SettingsNavRow
+              icon="server"
+              title="Sandbox"
+              subtitle="Isolated container, updates, rebuild"
+              status={{ intent: sandboxIntent, label: badge.label }}
+              onPress={() => to('/project/[id]/settings/sandbox')}
+            />
+          </SettingsListPanel>
+        </SettingsGroup>
+      ) : null}
 
-      <SettingsGroup title="Defaults">
-        <SettingsListPanel>
-          <SettingsNavRow
-            icon="cpu"
-            title="Agents"
-            subtitle={allowedAgentsSummary(detail.settings?.allowedAgents)}
-            value={defaultModel !== null ? modelDisplayName(defaultModel) : 'Automatic'}
-            onPress={() => to('/project/[id]/settings/model')}
-          />
-          <SettingsNavRow
-            icon="layout"
-            title="Design"
-            subtitle="Mockups before the agent builds"
-            value={designLevelLabel(detail.settings?.designLevel)}
-            onPress={() => to('/project/[id]/settings/design')}
-          />
-        </SettingsListPanel>
-      </SettingsGroup>
+      {access.execute || access.administrator ? (
+        <SettingsGroup title="Defaults">
+          <SettingsListPanel>
+            {/* The model list answers 403 to someone who may not start sessions. */}
+            {access.execute ? (
+              <SettingsNavRow
+                icon="cpu"
+                title="Agents"
+                subtitle={
+                  access.administrator
+                    ? allowedAgentsSummary(detail.settings?.allowedAgents)
+                    : 'Your default model'
+                }
+                value={defaultModel !== null ? modelDisplayName(defaultModel) : 'Automatic'}
+                onPress={() => to('/project/[id]/settings/model')}
+              />
+            ) : null}
+            {/* Only an administrator sets the design level; to anyone else the
+              row would lead to a setting they cannot change. */}
+            {access.administrator ? (
+              <SettingsNavRow
+                icon="layout"
+                title="Design"
+                subtitle="Mockups before the agent builds"
+                value={designLevelLabel(detail.settings?.designLevel)}
+                onPress={() => to('/project/[id]/settings/design')}
+              />
+            ) : null}
+          </SettingsListPanel>
+        </SettingsGroup>
+      ) : null}
 
-      <View style={styles.settingsGroup}>
-        <View style={styles.selfStart}>
-          <Button
-            label="Delete project"
-            variant="destructive"
-            loading={deleting}
-            onPress={() => remove(project)}
-          />
+      {access.remove ? (
+        <View style={styles.settingsGroup}>
+          <View style={styles.selfStart}>
+            <Button
+              label="Delete project"
+              variant="destructive"
+              loading={deleting}
+              onPress={() => remove(project)}
+            />
+          </View>
+          <Text style={styles.footnote}>
+            Removes the project from Verity, stops its secure workspace, and deletes the local clone
+            and the project's sessions.
+          </Text>
         </View>
-        <Text style={styles.footnote}>
-          Removes the project from Verity, stops its secure workspace, and deletes the local clone
-          and the project's sessions.
-        </Text>
-      </View>
+      ) : null}
       {textPrompt.dialog}
     </SettingsScaffold>
   );
+}
+
+/** The default binding, and how many more there are (ADR 0031). */
+function dopplerStatus(bindings: readonly ProjectDopplerBinding[] | null): {
+  intent: 'ready' | 'optional';
+  label: string;
+} {
+  const first = bindings?.find((binding) => binding.isDefault) ?? bindings?.[0];
+  if (bindings === null || first === undefined)
+    return { intent: 'optional', label: 'Not selected' };
+  const more = bindings.length - 1;
+  return { intent: 'ready', label: more > 0 ? `${first.reference} +${more}` : first.reference };
 }

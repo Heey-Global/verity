@@ -21,6 +21,7 @@ import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { createDevcontainerBuildSnapshot } from './devcontainer-build-boundary.js';
 import { createProtectedBuildAdmission } from './project-egress-build-admission.js';
+import { protectedBuildAuthorityStepRun } from './project-egress-build-error.js';
 import { egressBuildProtectedNetworks } from './project-egress-host-authority.js';
 import { inspectProjectFenceAttachment } from './project-egress-attachment.js';
 import type { ProjectFenceBinding, ProjectFenceDependencies } from './project-egress-fence.js';
@@ -508,6 +509,10 @@ export async function createNativeProtectedBuildHost(options: NativeProtectedBui
     imageRef: options.imageRef,
     ...(options.cleanupImageRef === undefined ? {} : { cleanupImageRef: options.cleanupImageRef }),
     docker,
+    async pullImage(ref) {
+      // Bounded below the worker's 30-minute attempt budget; begin is retried idempotently.
+      await run('/usr/bin/docker', ['pull', '--quiet', ref], 15 * 60_000);
+    },
     readNamespace: async (path) =>
       (
         await run('/usr/bin/nsenter', ['--net=' + path, '/usr/bin/readlink', '/proc/self/ns/net'])
@@ -979,12 +984,14 @@ export async function createNativeProtectedBuildHost(options: NativeProtectedBui
     authority: {
       async prepare(anchor) {
         const value = binding(anchor);
-        await privateWrite(join(INSPECTION, bindingKey(value) + '.json'), {
-          version: 1,
-          binding: value,
-          namespace: anchor.namespacePath,
-          bootId: await bootId(),
-        });
+        await protectedBuildAuthorityStepRun('inspection_record', async () =>
+          privateWrite(join(INSPECTION, bindingKey(value) + '.json'), {
+            version: 1,
+            binding: value,
+            namespace: anchor.namespacePath,
+            bootId: await bootId(),
+          }),
+        );
         await admission(anchor).prepare();
       },
       async renew(anchor) {

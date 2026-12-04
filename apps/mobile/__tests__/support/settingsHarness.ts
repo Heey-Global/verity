@@ -13,6 +13,7 @@
 // over.
 import type { ProjectRecord, SecretStatus, VerityClient, VeritySettings } from '@verity/mobile';
 
+import { createAppUpdateState } from '../../lib/appUpdateState';
 import { resetGithubPermissionForTests } from '../../lib/githubPermission';
 import { resetVeritySettingsStore } from '../../lib/settingsStore';
 
@@ -21,7 +22,6 @@ import { resetVeritySettingsStore } from '../../lib/settingsStore';
 export const VERITY_BASE_URL = 'http://verity.test:8082';
 
 export const mockCreateVerityClient = jest.fn<VerityClient | null, []>();
-export const mockCheckForAppUpdate = jest.fn();
 export const mockPush = jest.fn<void, [string]>();
 export const mockReplace = jest.fn<void, [string]>();
 export const mockBack = jest.fn<void, []>();
@@ -121,9 +121,10 @@ export function clientMock(): Record<string, unknown> {
   };
 }
 
-/** `lib/automaticUpdates` — the EAS Update check behind the version footer. */
+/** Keep the real observable contract when Settings reads automatic OTA status. */
 export function automaticUpdatesMock(): Record<string, unknown> {
-  return { checkForAppUpdate: () => mockCheckForAppUpdate() };
+  const appUpdateChecks = createAppUpdateState(async () => 'current');
+  return { appUpdateChecks, downloadAppUpdate: appUpdateChecks.check };
 }
 
 export function clipboardMock(): Record<string, unknown> {
@@ -153,7 +154,6 @@ export function linkingMock(): Record<string, unknown> {
  */
 export function resetSettingsHarness(): void {
   mockCreateVerityClient.mockReset();
-  mockCheckForAppUpdate.mockReset();
   mockPush.mockReset();
   mockReplace.mockReset();
   mockBack.mockReset();
@@ -245,6 +245,12 @@ export function makeProject(
 }
 
 export type ClientOverrides = {
+  /** `client.people.myProfile`; by default the signed-in person administers the server. */
+  myProfile?: jest.Mock;
+  /** `client.doppler` (ADR 0031); unset methods are not implemented. */
+  doppler?: Partial<Record<keyof VerityClient['doppler'], jest.Mock>>;
+  /** `client.monitoring` (ADR 0032); by default the server offers no monitoring. */
+  monitoring?: Partial<Record<keyof VerityClient['monitoring'], jest.Mock>>;
   getStorageReclamation?: VerityClient['getStorageReclamation'];
   reclaimStorage?: VerityClient['reclaimStorage'];
   validateGithubApp?: jest.Mock;
@@ -284,6 +290,7 @@ export type ClientOverrides = {
   completeHttpMcpOAuth?: jest.Mock;
   listIntegrations?: jest.Mock;
   listProviderLimits?: jest.Mock;
+  listProviderConnections?: jest.Mock;
   disconnectAgentLogin?: jest.Mock;
 };
 
@@ -310,6 +317,9 @@ export function makeClient(status: SecretStatus, opts: ClientOverrides = {}): Ve
       opts.startReturnPathDiagnostics ?? notImplemented('startReturnPathDiagnostics'),
     stopReturnPathDiagnostics:
       opts.stopReturnPathDiagnostics ?? notImplemented('stopReturnPathDiagnostics'),
+    listProviderConnections:
+      opts.listProviderConnections ??
+      jest.fn().mockResolvedValue({ connections: [], usesInstanceLogins: true }),
     getVeritySettings:
       opts.getVeritySettings ?? jest.fn().mockResolvedValue(opts.settings ?? makeSettings()),
     getSigningKey:
@@ -370,6 +380,25 @@ export function makeClient(status: SecretStatus, opts: ClientOverrides = {}): Ve
         sharing: 'ready',
         remoteControl: 'ready',
       }),
+  };
+  client.doppler = {
+    listConnections: jest.fn().mockResolvedValue([]),
+    connectionUsage: jest.fn(notImplemented('doppler.connectionUsage')),
+    addConnection: jest.fn(notImplemented('doppler.addConnection')),
+    updateConnection: jest.fn(notImplemented('doppler.updateConnection')),
+    removeConnection: jest.fn(notImplemented('doppler.removeConnection')),
+    ...opts.doppler,
+  };
+  client.monitoring = {
+    state: jest.fn().mockRejectedValue(new Error('404')),
+    setMeasurementEnabled: jest.fn(notImplemented('monitoring.setMeasurementEnabled')),
+    startDetailMode: jest.fn(notImplemented('monitoring.startDetailMode')),
+    stopDetailMode: jest.fn(notImplemented('monitoring.stopDetailMode')),
+    report: jest.fn(notImplemented('monitoring.report')),
+    ...opts.monitoring,
+  };
+  client.people = {
+    myProfile: opts.myProfile ?? jest.fn().mockResolvedValue({ role: 'administrator' }),
   };
   // `null` stands for a server too old to have the endpoint at all — the method
   // is absent, not failing, which is a case the MCP list has to tell apart.

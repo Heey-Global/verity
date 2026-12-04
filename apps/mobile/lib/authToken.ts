@@ -1,6 +1,7 @@
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as SecureStore from 'expo-secure-store';
 import { CryptoDigestAlgorithm, digestStringAsync } from 'expo-crypto';
+import { forgetStoredImages } from './storedImages';
 
 // Per-device API bearer token for the control-plane auth gate (audit C1). The
 // token is minted server-side when the operator proves the master password
@@ -122,15 +123,11 @@ export async function setAuthToken(
   baseUrl: string | null,
   token: string,
   tokenId?: string,
+  loadIntoMemory = true,
 ): Promise<boolean> {
   const key = await tokenKey(baseUrl);
   if (key === null) return false;
-  currentTokenBaseUrl = baseUrl;
-  currentToken = token;
-  notifyAuthTokenChanged();
-  // Reset (not preserve) when absent, so a base-URL switch can't leave the prior
-  // URL's id readable under the new URL's now-passing base-URL guard.
-  currentTokenId = tokenId ?? null;
+  if (loadIntoMemory) adoptStoredAuthToken(baseUrl, token, tokenId);
   try {
     await SecureStore.setItemAsync(key, JSON.stringify({ origin: baseUrl, secret: token }), {
       keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK,
@@ -153,6 +150,20 @@ export async function setAuthToken(
     // The scoped credential is durable; stale legacy cleanup must not invalidate it.
   }
   return true;
+}
+
+/** Load a credential only after its keychain write and profile activation succeeded. */
+export function adoptStoredAuthToken(
+  baseUrl: string | null,
+  token: string,
+  tokenId?: string,
+): void {
+  currentTokenBaseUrl = baseUrl;
+  currentToken = token;
+  notifyAuthTokenChanged();
+  // Reset (not preserve) when absent, so a base-URL switch can't leave the prior
+  // URL's id readable under the new URL's now-passing base-URL guard.
+  currentTokenId = tokenId ?? null;
 }
 
 /** Copy the currently unlocked device credential to another verified endpoint of
@@ -464,6 +475,8 @@ export async function clearStoredAuthState(baseUrl: string): Promise<void> {
   for (const storedKey of [key, idKey, preferenceKey, passwordKey, LEGACY_TOKEN_KEY]) {
     if (storedKey !== null) await SecureStore.deleteItemAsync(storedKey);
   }
+  // Images of this server's sessions kept on the device go with its credentials.
+  forgetStoredImages(baseUrl);
 }
 
 /** Remove the pre-URL-scoping credential left by older releases. */

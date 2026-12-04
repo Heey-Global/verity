@@ -79,6 +79,113 @@ describe('useBranches live updates', () => {
     jest.useRealTimers();
   });
 
+  // Opening the session asks the server to read the forge now; the reads a
+  // change announces take its cached status, so events keep the bar current.
+  it('reads fresh when the session opens, and from the cache for announced changes', async () => {
+    const getBranches = jest.fn().mockResolvedValue(branches());
+    const client = { getBranches } as unknown as VerityClient;
+    renderHook(() => useBranches(client, 'fresh-open'));
+    await act(async () => {});
+    expect(getBranches).toHaveBeenCalledTimes(1);
+    expect(getBranches.mock.calls[0]![2]).toBe(true);
+    await changed();
+    expect(getBranches).toHaveBeenCalledTimes(2);
+    expect(getBranches.mock.calls[1]![2]).toBe(false);
+  });
+
+  it('receives delayed repository PRs without a primary checkout', async () => {
+    const initial: BranchList = {
+      current: '',
+      switchable: [],
+      workspaceMissing: true,
+      pullRequest: null,
+      pullRequests: null,
+    };
+    const row = {
+      ...branches().pullRequest!,
+      repository: { id: 'api', name: 'api', owner: 'example', repo: 'api', isDefault: false },
+    };
+    const getBranches = jest
+      .fn()
+      .mockResolvedValueOnce(initial)
+      .mockResolvedValueOnce({ ...initial, pullRequests: [row] });
+    const client = { getBranches } as unknown as VerityClient;
+    const { result } = renderHook(() => useBranches(client, 's'));
+    await act(async () => {});
+    expect(result.current.workspaceMissing).toBe(true);
+    expect(result.current.pullRequests).toEqual([]);
+    await changed();
+    expect(result.current.pullRequests).toEqual([row]);
+  });
+
+  it('waits for filtered repository rows before displaying a completed PR', async () => {
+    const pullRequest = { ...branches().pullRequest!, phase: 'merged' as const };
+    const getBranches = jest
+      .fn()
+      .mockResolvedValue({ ...branches(), pullRequest, pullRequests: null });
+    const client = { getBranches } as unknown as VerityClient;
+    const { result } = renderHook(() => useBranches(client, 'pending-terminal'));
+    await act(async () => {});
+    expect(result.current.pullRequest).toEqual(pullRequest);
+    expect(result.current.pullRequests).toEqual([]);
+  });
+
+  // A list read that returns before its repository rows answers them as
+  // `null`. The default repository's row of the pull request the read names
+  // follows that status; masking it left a lone Refresh in place of Merge.
+  // Rows of other repositories stay unknown until they are read again.
+  it('keeps the named pull request row while a read has not brought the rows', async () => {
+    const good = { ...branches('open', 'success').pullRequest!, mergeable: true };
+    const main = {
+      ...good,
+      repository: { id: 'app', name: 'app', owner: 'example', repo: 'repo', isDefault: true },
+    };
+    const api = {
+      ...good,
+      number: 7,
+      repository: { id: 'api', name: 'api', owner: 'example', repo: 'api', isDefault: false },
+    };
+    const getBranches = jest
+      .fn()
+      .mockResolvedValueOnce({ ...branches(), pullRequest: good, pullRequests: [main, api] })
+      .mockResolvedValueOnce({ ...branches(), pullRequest: good, pullRequests: null });
+    const client = { getBranches } as unknown as VerityClient;
+    const { result } = renderHook(() => useBranches(client, 'rows-pending'));
+    await act(async () => {});
+    await changed();
+    expect(getBranches).toHaveBeenCalledTimes(2);
+    expect(result.current.pullRequests[0]).toMatchObject({ number: 42, mergeable: true });
+    expect(result.current.pullRequests[1]).toMatchObject({
+      number: 7,
+      pipeline: 'unknown',
+      mergeable: null,
+    });
+  });
+
+  // A read that failed must not leave Merge on the row it no longer refreshed.
+  it('shows the status a read names on the kept row of the same pull request', async () => {
+    const good = { ...branches('open', 'success').pullRequest!, mergeable: true };
+    const row = {
+      ...good,
+      repository: { id: 'app', name: 'app', owner: 'example', repo: 'repo', isDefault: true },
+    };
+    const failed = { ...good, pipeline: 'unknown' as const, mergeable: null };
+    const getBranches = jest
+      .fn()
+      .mockResolvedValueOnce({ ...branches(), pullRequest: good, pullRequests: [row] })
+      .mockResolvedValueOnce({ ...branches(), pullRequest: failed, pullRequests: null });
+    const client = { getBranches } as unknown as VerityClient;
+    const { result } = renderHook(() => useBranches(client, 'rows-failed'));
+    await act(async () => {});
+    expect(result.current.pullRequests[0]).toMatchObject({ mergeable: true });
+    await changed();
+    expect(result.current.pullRequests[0]).toMatchObject({
+      pipeline: 'unknown',
+      mergeable: null,
+      repository: { id: 'app' },
+    });
+  });
+
   it('aborts the previous identity and ignores its late response', async () => {
     const old = deferred<BranchList>();
     const next = deferred<BranchList>();
@@ -236,6 +343,58 @@ describe('useBranches live updates', () => {
       expect(client.getBranches).toHaveBeenCalledTimes(2);
       hook.unmount();
       await act(async () => slow.resolve(branches()));
+    },
+  );
+
+  it('uses the legacy PR snapshot when the server omits the list', async () => {
+    const client = {
+      getBranches: jest.fn().mockResolvedValue(branches()),
+    } as unknown as VerityClient;
+    const legacy = branches();
+    rememberBranches(client, 's', legacy);
+    const hook = renderHook(() => useBranches(client, 's'));
+    expect(hook.result.current.pullRequests).toEqual([legacy.pullRequest]);
+    await advance(0);
+  });
+
+  it.each([false, true])(
+    'shows an omitted open primary PR (with other rows: %s)',
+    async (otherRows) => {
+      const snapshot = branches();
+      const primary = snapshot.pullRequest!;
+      const rows = otherRows
+        ? [
+            {
+              ...primary,
+              number: 41,
+              url: 'https://github.com/example/repo/pull/41',
+              repository: {
+                id: 'main',
+                name: 'repo',
+                owner: 'example',
+                repo: 'repo',
+                isDefault: true,
+              },
+            },
+            {
+              ...primary,
+              url: 'https://github.com/example/api/pull/42',
+              repository: {
+                id: 'api',
+                name: 'api',
+                owner: 'example',
+                repo: 'api',
+                isDefault: false,
+              },
+            },
+          ]
+        : [];
+      const client = {
+        getBranches: jest.fn().mockResolvedValue({ ...snapshot, pullRequests: rows }),
+      } as unknown as VerityClient;
+      const { result } = renderHook(() => useBranches(client, 's'));
+      await advance(0);
+      expect(result.current.pullRequests).toEqual([primary, ...rows]);
     },
   );
 

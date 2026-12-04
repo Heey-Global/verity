@@ -53,6 +53,8 @@ export type HttpFetch = (
     headers?: Record<string, string>;
     signal?: AbortSignal;
     body?: string;
+    /** `manual` returns a redirect response instead of following it. */
+    redirect?: 'follow' | 'manual' | 'error';
     /** Transport hint for long streaming responses (the Docker image-pull
      *  progress stream): resolve as soon as the headers arrive and expose the
      *  body incrementally as {@link HttpResponse.body}. The global `fetch`
@@ -78,6 +80,8 @@ export interface GitHubPrServiceOptions {
   token?: GitHubTokenSource | undefined;
   /** Async GitHub token provider, used when no sync token resolves. */
   asyncToken?: ((owner: string, repo: string) => Promise<string | undefined>) | undefined;
+  /** Optional write credential for services that poll with a read-only token. */
+  mergeToken?: GitHubPrServiceOptions['asyncToken'];
   /** Injected git runner (tests); defaults to the real `git`. */
   git?: GitOutput;
   /** Injected fetch (tests); defaults to the global `fetch`. */
@@ -104,6 +108,26 @@ export interface GitHubPrServiceOptions {
   timeoutMs?: number;
   /** Clock seam (tests). */
   now?: () => number;
+  /** Conditional-request validators shared beyond this service's lifetime. A new
+   * observation scope creates a new service; with a private cache every scope
+   * change turned free 304 revalidations into full-cost requests. */
+  responseCache?: GitHubResponseCache;
+}
+
+/** ETag validators keyed by credential hash and URL; never holds a raw token. */
+export type GitHubResponseCache = Map<string, { etag: string; body: unknown }>;
+
+export function createGitHubResponseCache(limit = 2048): GitHubResponseCache {
+  return new GitHubPollCache<string, { etag: string; body: unknown }>(limit);
+}
+
+/** Drop one repository's validators after a mutation such as a merge. */
+function forgetRepositoryResponses(cache: GitHubResponseCache, owner: string, repo: string): void {
+  const prefix = `https://api.github.com/repos/${owner}/${repo}/`.toLowerCase();
+  for (const key of [...cache.keys()]) {
+    const url = key.slice(key.indexOf('\0') + 1);
+    if (url.toLowerCase().startsWith(prefix)) cache.delete(key);
+  }
 }
 
 /**
@@ -284,7 +308,7 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
   // GitHub answers 304. PR polling repeatedly reads the same small set of URLs, so
   // retaining each response's ETag avoids spending several requests per session on
   // unchanged data while preserving the existing refresh cadence.
-  const responseCache = new GitHubPollCache<string, { etag: string; body: unknown }>();
+  const responseCache = opts.responseCache ?? createGitHubResponseCache(512);
   const credentialId = (token: string): string =>
     createHash('sha256').update(token).digest('base64url');
   const emptyChecks = { completed: 0, total: 0, successful: 0, failed: 0, pending: 0 };
@@ -395,7 +419,39 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
     pending: a.pending + b.pending,
   });
 
-  type CheckCountsResult = { ok: true; checks: PullRequestStatus['checks'] } | { ok: false };
+  type CheckCountsResult =
+    { ok: true; checks: PullRequestStatus['checks']; failedNames?: string[] } | { ok: false };
+
+  // The names a person recognizes from the forge's checks list, bounded: they are
+  // forge text, shown as is, never interpreted.
+  const failedNames = (names: unknown[]): string[] =>
+    [
+      ...new Set(
+        names
+          .filter((name): name is string => typeof name === 'string' && name.length > 0)
+          .map((name) => name.slice(0, 100)),
+      ),
+    ].slice(0, 20);
+  const failedRunNames = (runs: unknown[]) =>
+    failedNames(
+      runs.map((run) => {
+        if (run === null || typeof run !== 'object' || Array.isArray(run)) return undefined;
+        const r = run as Record<string, unknown>;
+        return r.status === 'completed' &&
+          !['success', 'neutral', 'skipped', 'cancelled'].includes(String(r.conclusion))
+          ? r.name
+          : undefined;
+      }),
+    );
+  const failedStatusNames = (statuses: unknown[]) =>
+    failedNames(
+      statuses.map((status) => {
+        if (status === null || typeof status !== 'object' || Array.isArray(status))
+          return undefined;
+        const s = status as Record<string, unknown>;
+        return s.state === 'failure' || s.state === 'error' ? s.context : undefined;
+      }),
+    );
 
   const checkRunCounts = async (
     id: GitHubIdentity,
@@ -418,7 +474,7 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
       if (pageRuns.length < 100 || (typeof total === 'number' && runs.length >= total)) break;
       if (page === 100) return { ok: false };
     }
-    return { ok: true, checks: countsFromRuns(runs) };
+    return { ok: true, checks: countsFromRuns(runs), failedNames: failedRunNames(runs) };
   };
 
   const commitStatusCounts = async (
@@ -444,7 +500,11 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
       if (pageStatuses.length < 100) break;
       if (page === 100) return { ok: false };
     }
-    return { ok: true, checks: countsFromStatuses(statuses) };
+    return {
+      ok: true,
+      checks: countsFromStatuses(statuses),
+      failedNames: failedStatusNames(statuses),
+    };
   };
 
   const checkCounts = async (
@@ -457,7 +517,11 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
       commitStatusCounts(id, sha, token),
     ]);
     if (runs.ok && statuses.ok)
-      return { ok: true, checks: mergeChecks(runs.checks, statuses.checks) };
+      return {
+        ok: true,
+        checks: mergeChecks(runs.checks, statuses.checks),
+        failedNames: failedNames([...(runs.failedNames ?? []), ...(statuses.failedNames ?? [])]),
+      };
     // GitHub App installation tokens can read check-runs while the legacy combined
     // commit-status endpoint returns 403 for the same repo. Do not hide the PR bar
     // in that case; use whichever signal source is available.
@@ -548,25 +612,41 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
     id: GitHubIdentity,
     branch: string,
     token: string,
+    number?: number,
   ): Promise<{ ok: boolean; status: PullRequestStatus | null }> => {
     try {
+      const pulls = `https://api.github.com/repos/${id.owner}/${id.repo}/pulls`;
       const head = encodeURIComponent(`${id.owner}:${branch}`);
-      const url =
-        `https://api.github.com/repos/${id.owner}/${id.repo}/pulls` +
-        `?head=${head}&state=all&sort=updated&direction=desc&per_page=100`;
-      const res = await fetchJson(url, token);
+      const res = await fetchJson(
+        number === undefined
+          ? `${pulls}?head=${head}&state=all&sort=updated&direction=desc&per_page=100`
+          : `${pulls}/${number}`,
+        token,
+      );
       if (!res.ok) return { ok: false, status: null };
       const body = res.body;
-      if (!Array.isArray(body) || body.length === 0) return { ok: true, status: null };
-      const rows: unknown[] = body;
+      const sourceMatches = (candidate: unknown, strict: boolean): boolean => {
+        if (candidate === null || typeof candidate !== 'object') return false;
+        const source = (candidate as { head?: { ref?: unknown; repo?: { full_name?: unknown } } })
+          .head;
+        const fullName = source?.repo?.full_name;
+        if (strict && (typeof fullName !== 'string' || source?.ref !== branch)) return false;
+        if (source && 'repo' in source && typeof fullName !== 'string') return false;
+        return (
+          (source?.ref === undefined || source.ref === branch) &&
+          (typeof fullName !== 'string' ||
+            fullName.toLowerCase() === `${id.owner}/${id.repo}`.toLowerCase())
+        );
+      };
+      const candidates: unknown[] = Array.isArray(body)
+        ? body.filter((candidate: unknown) => sourceMatches(candidate, false))
+        : [];
       const raw =
-        rows.find(
-          (candidate) =>
-            candidate !== null &&
-            typeof candidate === 'object' &&
-            !Array.isArray(candidate) &&
-            (candidate as Record<string, unknown>).state === 'open',
-        ) ?? rows[0];
+        number !== undefined
+          ? body
+          : (candidates.find(
+              (candidate) => (candidate as Record<string, unknown>).state === 'open',
+            ) ?? candidates[0]);
       if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
         return { ok: true, status: null };
       }
@@ -577,8 +657,11 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
       const stateRaw = pr.state;
       const updatedAt = pr.updated_at;
       const mergedAt = pr.merged_at;
+      const completedAt = mergedAt ?? pr.closed_at;
       const mergeCommitSha = pr.merge_commit_sha;
       const headObj = pr.head;
+      if (number !== undefined && (num !== number || !sourceMatches(raw, true)))
+        return { ok: true, status: null };
       const sha =
         headObj !== null && typeof headObj === 'object' && !Array.isArray(headObj)
           ? (headObj as Record<string, unknown>).sha
@@ -641,6 +724,7 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
               ? htmlUrl
               : `https://github.com/${id.owner}/${id.repo}/pull/${String(num)}`,
           phase,
+          ...(typeof completedAt === 'string' && completedAt.length > 0 ? { completedAt } : {}),
           ...(typeof updatedAt === 'string' && updatedAt.length > 0 ? { updatedAt } : {}),
           ...(typeof sha === 'string' && sha.length > 0 ? { headSha: sha } : {}),
           ...(phase === 'merged' && typeof mergeCommitSha === 'string' && mergeCommitSha.length > 0
@@ -648,6 +732,7 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
             : {}),
           pipeline,
           checks,
+          ...(checksResult.failedNames?.length ? { failedChecks: checksResult.failedNames } : {}),
           mergeable,
           ...(mergeability.ok &&
           'viewerCanMerge' in mergeability &&
@@ -664,7 +749,10 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
     }
   };
 
-  const prStatusForBranch = async (branch: string): Promise<PullRequestStatus | null> => {
+  const prStatusForBranch = async (
+    branch: string,
+    number?: number,
+  ): Promise<PullRequestStatus | null> => {
     if (branch === '') return null;
     const id = await identity();
     if (id === null) return null;
@@ -691,7 +779,7 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
     const credential =
       token === undefined ? (lastCredential ?? 'unavailable') : credentialId(token);
     if (token !== undefined) lastCredential = credential;
-    const cacheKey = `${credential}\0${branch}`;
+    const cacheKey = `${credential}\0${branch}${number === undefined ? '' : `\0${number}`}`;
     const cached = cache.get(cacheKey);
     const unavailableCachedStatus = (): PullRequestStatus | null => {
       if (cached?.status === undefined || cached.status === null) {
@@ -757,7 +845,7 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
         const ttl = cached.status === null ? negativeTtlMs : ttlMs;
         if (now() - cached.at < ttl) return cached.status;
       }
-      const result = await lookup(id, branch, token);
+      const result = await lookup(id, branch, token, number);
       if (rateLimitDeadline > now())
         rateLimitCooldown.until = Math.max(rateLimitCooldown.until, rateLimitDeadline);
       else rateLimitDeadline = 0;
@@ -822,14 +910,15 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
     async mergePr(number: number, expectedHeadSha?: string): Promise<boolean> {
       const id = await identity();
       let token: string | undefined;
-      if (id !== null && opts.asyncToken !== undefined) {
+      const mint = opts.mergeToken ?? opts.asyncToken;
+      if (id !== null && mint !== undefined) {
         try {
-          token = await opts.asyncToken(id.owner, id.repo);
+          token = await mint(id.owner, id.repo);
         } catch {
           // Fall through to the explicitly configured legacy token source.
         }
       }
-      token ??= resolveToken();
+      if (opts.mergeToken === undefined) token ??= resolveToken();
       if (token === undefined || id === null || !Number.isInteger(number) || number <= 0) {
         return false;
       }
@@ -848,7 +937,7 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
           const mergedAt = (body as Record<string, unknown>).merged_at;
           if (typeof mergedAt !== 'string' || mergedAt.length === 0) return false;
           cache.clear();
-          responseCache.clear();
+          forgetRepositoryResponses(responseCache, id.owner, id.repo);
           return true;
         } catch {
           return false;
@@ -872,7 +961,7 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
           return false;
         }
         cache.clear();
-        responseCache.clear();
+        forgetRepositoryResponses(responseCache, id.owner, id.repo);
         return true;
       } catch (error) {
         if (error instanceof ForgeMergePermissionError) throw error;
@@ -1085,6 +1174,8 @@ interface InstallationRepo {
   owner: string;
   repo: string;
   archived?: boolean;
+  /** GitHub's rename-stable repository ID (decimal), when GitHub reports one. */
+  id?: string;
 }
 
 /**
@@ -1154,12 +1245,14 @@ function toInstallationRepo(raw: Record<string, unknown>): InstallationRepo | nu
   const login = (owner as Record<string, unknown>).login;
   const name = raw.name;
   const archived = raw.archived;
+  const id = raw.id;
   if (typeof login !== 'string' || login === '') return null;
   if (typeof name !== 'string' || name === '') return null;
   return {
     owner: login.toLowerCase(),
     repo: name.toLowerCase(),
     ...(archived === true ? { archived: true } : {}),
+    ...(typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? { id: String(id) } : {}),
   };
 }
 

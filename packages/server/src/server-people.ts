@@ -1,9 +1,12 @@
+import { installDopplerBindings } from './project-doppler-binding-routes.js';
+import type { administratorProviderConnections } from './administrator-provider-connections.js';
 import { fetchOpenCodeModels } from './opencode-model-catalog.js';
 import { registerProviderConnectionRoutes } from './provider-connection-routes.js';
 import { registerProjectTeamRoutes } from './project-team-routes.js';
 import { registerTeamJoinRoutes } from './team-join-routes.js';
 import { createMemberRevocation } from './member-revocation.js';
 import { listDopplerProjectSecretNames } from './doppler-secret-resolver.js';
+import { readDopplerWorkplace } from './doppler-token.js';
 import { registerDopplerConnectionRoutes } from './doppler-connection-routes.js';
 import { registerUserProfileRoutes } from './user-profile-routes.js';
 import { registerGitHubUserRoutes } from './github-user-routes.js';
@@ -253,8 +256,10 @@ export function installPeople(
   {
     agentLogin,
     persistPersonal,
+    administratorAccounts,
   }: {
     agentLogin: AgentLoginService;
+    administratorAccounts: ReturnType<typeof administratorProviderConnections>;
     persistPersonal: (
       userId: string,
       provider: ProviderConnectionKind,
@@ -273,6 +278,7 @@ export function installPeople(
   registerProviderConnectionRoutes(app, {
     store: deps.eventStore,
     agentLogin,
+    administratorAccounts,
     ...(deps.secretCipher !== undefined ? { secretCipher: deps.secretCipher } : {}),
     listOpenCodeModels: (baseUrl, apiKey) => fetchOpenCodeModels(baseUrl, apiKey),
     persist: persistPersonal,
@@ -297,6 +303,7 @@ export function installPeople(
     projectName: async (projectId) =>
       (await deps.eventStore.getProject(projectId))?.name ?? undefined,
     ...(deps.teamLinkIdentity === undefined ? {} : { linkIdentity: deps.teamLinkIdentity }),
+    ...(deps.teamSharing === undefined ? {} : { teamSharing: deps.teamSharing }),
     onMemberRemoved: async (projectId, userId) => {
       await revokeMember(projectId, userId);
       await deps.onMemberRemoved?.(projectId, userId);
@@ -304,7 +311,15 @@ export function installPeople(
   });
   registerDopplerConnectionRoutes(app, {
     store: deps.eventStore,
+    workplace: deps.dopplerWorkplace ?? readDopplerWorkplace,
     listNames: (input) => listDopplerProjectSecretNames(input),
+  });
+  installDopplerBindings(app, {
+    store: deps.eventStore,
+    listNames: (input) => listDopplerProjectSecretNames(input),
+    isSealed: () => deps.secretCipher?.isSealed() === true,
+    isAdministrator: async (userId) =>
+      userId == null || (await deps.eventStore.isActiveAdministrator(userId)),
   });
   registerGitHubUserRoutes(app, {
     authorization:

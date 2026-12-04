@@ -1,3 +1,4 @@
+import { serializeServerRequest } from './request-log.js';
 import compressPlugin from '@fastify/compress';
 import rateLimitPlugin from '@fastify/rate-limit';
 import { measureLatencyPhase, SealedError } from '@verity/store';
@@ -16,6 +17,7 @@ import {
 } from './auth.js';
 import { authorizePairedRoute } from './paired-route-policy.js';
 import { registerRequestLatencyDiagnostics } from './request-latency.js';
+import { registerTrafficLedger, TrafficLedger } from './traffic-ledger.js';
 import {
   declaredNonOperatorKeys,
   missingLockoutKeys,
@@ -31,6 +33,10 @@ import { BINARY_UPLOAD_ROUTES, DEFAULT_BODY_LIMIT_BYTES, WS_LIVE_PATH } from './
 import { isWebAppRequest } from './web-app.js';
 import { RepositoryHasNoCommitsError } from './worktree.js';
 
+export function invalidBearerRateLimitKey(request: { ip?: string }): string {
+  return request.ip ? rateLimitPlugin.normalizeIP(request.ip) : 'unix-socket';
+}
+
 /**
  * The Fastify instance with what must exist before any route: logging, the body
  * limit, the lifecycle registry, the pre-auth exemption set derived from route
@@ -41,6 +47,7 @@ export function createServerApp(deps: ServerDeps): {
   app: FastifyInstance;
   lifecycle: ServerLifecycle;
   preAuthKeys: ReadonlySet<string>;
+  trafficLedger: TrafficLedger | undefined;
 } {
   // What a route gets when it declares no `bodyLimit` of its own: enough for the
   // metadata-shaped JSON that is all every route here takes, and nothing like
@@ -65,24 +72,7 @@ export function createServerApp(deps: ServerDeps): {
   const loggerOption: NonNullable<FastifyServerOptions['logger']> = deps.logger
     ? {
         serializers: {
-          req(request: {
-            method: string;
-            url: string;
-            hostname?: string | undefined;
-            ip?: string | undefined;
-            socket?: { remotePort?: number | undefined } | undefined;
-          }) {
-            return {
-              method: request.method,
-              url:
-                request.url.split('?', 1)[0] === '/app/mcp/oauth/callback'
-                  ? '/app/mcp/oauth/callback'
-                  : request.url,
-              hostname: request.hostname ?? '',
-              remoteAddress: request.ip ?? '',
-              remotePort: request.socket?.remotePort ?? 0,
-            };
-          },
+          req: serializeServerRequest,
         },
       }
     : false;
@@ -95,6 +85,10 @@ export function createServerApp(deps: ServerDeps): {
           https: deps.https,
         } satisfies FastifyHttpsOptions<HttpsServer>);
   if (deps.logger) registerRequestLatencyDiagnostics(app);
+  const trafficLedger = deps.logger
+    ? new TrafficLedger((summary, message) => app.log.info(summary, message))
+    : undefined;
+  if (trafficLedger) registerTrafficLedger(app, trafficLedger);
   app.decorateRequest('localUserId', null);
   const lifecycle = createServerLifecycle(app);
   // Derives the auth gate's pre-auth exception set from the routes this instance
@@ -126,13 +120,32 @@ export function createServerApp(deps: ServerDeps): {
   // Install the limiter's manual API. The auth hook below invokes it only after
   // a protected request has failed bearer-token verification.
   app.register(rateLimitPlugin, { global: false });
-  // Opt in only large history reads: global compression would also transform
-  // credential responses and opaque brokered HTTP payloads.
-  app.register(compressPlugin, {
-    global: false,
-    globalDecompression: false,
-    encodings: ['gzip', 'deflate'],
-  });
+  // Opt in per route (history, overview reads, the web app): global compression
+  // would also transform credential responses and opaque brokered HTTP payloads.
+  //
+  // Applied synchronously rather than through `app.register`. A registered
+  // plugin only runs at the next boot step, after `buildServer` has declared
+  // every route in this tick, so its `onRoute` hook never saw them and each
+  // route's `compress` option was silently ignored: the routes answered in
+  // full, uncompressed, while everything still worked. The plugin body is
+  // synchronous and only adds a reply decorator and hooks to this instance.
+  // Bypassing `register` also skips its version check and leaves the plugin
+  // unrecorded for `hasPlugin`; no plugin here declares a dependency on it.
+  let compressApplied = false;
+  let compressFailure: Error | undefined;
+  const compressResult: unknown = compressPlugin(
+    app,
+    { global: false, globalDecompression: false, encodings: ['gzip', 'deflate'] },
+    (error) => {
+      compressApplied = true;
+      compressFailure = error ?? undefined;
+    },
+  );
+  if (compressFailure !== undefined) throw compressFailure;
+  // A release with an asynchronous body would add its hook after the routes
+  // again; refuse to boot rather than lose compression without a sign.
+  if (!compressApplied || compressResult !== undefined || !app.hasReplyDecorator('compress'))
+    throw new Error('verity: @fastify/compress did not apply synchronously');
 
   // Session file uploads are streamed directly to disk. Returning the raw request
   // stream from this parser intentionally avoids Fastify's buffered body limit.
@@ -167,7 +180,7 @@ export function createServerApp(deps: ServerDeps): {
     }
     done();
   });
-  return { app, lifecycle, preAuthKeys };
+  return { app, lifecycle, preAuthKeys, trafficLedger };
 }
 
 /**
@@ -194,6 +207,9 @@ export function installHttpGuards(
             path: issue.path,
             message: issue.message,
           })),
+          // Without the declared type the log cannot tell a missing JSON
+          // content type (415, or a string body failing the schema) from bad input.
+          contentType: request.headers['content-type']?.slice(0, 128) ?? null,
           bodyType: typeof request.body,
           bodyConstructor:
             request.body !== null && request.body !== undefined
@@ -229,6 +245,9 @@ export function installHttpGuards(
           status,
           errorType: clientError.constructor?.name,
           message: clientError.message,
+          // Without the declared type the log cannot tell a missing JSON
+          // content type (415, or a string body failing the schema) from bad input.
+          contentType: request.headers['content-type']?.slice(0, 128) ?? null,
           bodyType: typeof request.body,
           bodyConstructor:
             request.body !== null && request.body !== undefined
@@ -238,6 +257,9 @@ export function installHttpGuards(
         'verity: invalid client request',
       );
       reply.code(status);
+      // A body sent without a JSON content type is a client bug, not bad input;
+      // naming it lets the caller's error say what to fix.
+      if (status === 415) return { error: 'unsupported content type' };
       return { error: 'invalid request' };
     }
     request.log.error(error);
@@ -331,7 +353,11 @@ export function installHttpGuards(
     if (websocketStream) {
       return;
     }
-    checkInvalidBearer ??= app.createRateLimit({ max: 100, timeWindow: '1 minute' });
+    checkInvalidBearer ??= app.createRateLimit({
+      max: 100,
+      timeWindow: '1 minute',
+      keyGenerator: invalidBearerRateLimitKey,
+    });
     const limit = await checkInvalidBearer(request);
     if (!limit.isAllowed && limit.isExceeded) {
       reply.header('retry-after', String(limit.ttlInSeconds));

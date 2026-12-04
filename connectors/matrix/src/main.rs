@@ -10,10 +10,10 @@ use std::{
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, bail};
@@ -35,8 +35,18 @@ use sha2::{Digest, Sha256};
 use tokio::{fs, sync::RwLock, time::sleep};
 use tracing::{error, info, warn};
 
+/// The image build runs `--version` and rejects any binary that does not answer
+/// with this line, so a placeholder build that exits silently cannot ship.
+const VERSION_LINE: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"));
+const DEFAULT_LOG_FILTER: &str = "error,verity_matrix_connector::startup=info";
 const MAX_ATTACHMENT_BYTES: usize = 50 * 1024 * 1024;
 const MAX_IMPORT_DIAGNOSTICS: usize = 20;
+/// How long Verity may hold a bindings read that has nothing new.
+const BINDINGS_WAIT_SECONDS: u64 = 50;
+/// The local loop pauses once the last good bindings read is older than this.
+const BINDINGS_STALE_SECONDS: u64 = 120;
+/// Verity keeps the last status report; an unchanged one is renewed this often.
+const REPORT_RENEWAL: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -161,6 +171,11 @@ struct Api {
     base: String,
     token: String,
     account_id: String,
+    /// The last bindings answer with its validator; Verity answers an
+    /// unchanged list with an empty 304.
+    bindings_cache: Arc<Mutex<Option<(String, Vec<u8>)>>>,
+    /// The last status report Verity accepted, and when.
+    last_report: Arc<Mutex<Option<(serde_json::Value, Instant)>>>,
 }
 
 #[derive(Deserialize)]
@@ -350,25 +365,60 @@ impl Api {
         Ok(())
     }
 
-    async fn bindings(&self) -> Result<HashMap<String, Binding>> {
-        let response: BindingResponse = self
+    /// Reads the room bindings. With `wait`, a Verity that supports it holds an
+    /// unchanged answer until there is something to do: a changed binding or an
+    /// outbound message that is due. The flag says whether it did; an older
+    /// Verity answers at once and is asked again at the fixed interval.
+    async fn bindings(&self, wait: Option<u64>) -> Result<(HashMap<String, Binding>, bool)> {
+        let cached = self
+            .bindings_cache
+            .lock()
+            .ok()
+            .and_then(|cache| cache.clone());
+        let mut request = self
             .client
             .get(format!(
                 "{}/internal/integrations/matrix/bindings",
                 self.base
             ))
             .bearer_auth(&self.token)
-            .query(&[("accountId", &self.account_id)])
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-        Ok(response
-            .sources
-            .into_iter()
-            .map(|binding| (binding.source_id.clone(), binding))
-            .collect())
+            .query(&[("accountId", &self.account_id)]);
+        if let Some(seconds) = wait {
+            request = request
+                .query(&[("wait", seconds)])
+                .timeout(Duration::from_secs(seconds + 15));
+        }
+        if let Some((tag, _)) = &cached {
+            request = request.header(reqwest::header::IF_NONE_MATCH, tag.as_str());
+        }
+        let response = request.send().await?;
+        let held = response.headers().contains_key("x-verity-bindings-wait");
+        let response: BindingResponse = if response.status() == reqwest::StatusCode::NOT_MODIFIED {
+            let (_, body) = cached.context("bindings answered 304 without a cached list")?;
+            serde_json::from_slice(&body)?
+        } else {
+            let response = response.error_for_status()?;
+            let tag = response
+                .headers()
+                .get(reqwest::header::ETAG)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned);
+            let body = response.bytes().await?.to_vec();
+            let parsed: BindingResponse = serde_json::from_slice(&body)?;
+            // Only a list that parsed may answer a later 304.
+            if let Ok(mut cache) = self.bindings_cache.lock() {
+                *cache = tag.map(|tag| (tag, body));
+            }
+            parsed
+        };
+        Ok((
+            response
+                .sources
+                .into_iter()
+                .map(|binding| (binding.source_id.clone(), binding))
+                .collect(),
+            held,
+        ))
     }
 
     async fn report_account(
@@ -386,8 +436,22 @@ impl Api {
             payload["importDiagnostics"] = serde_json::to_value(&imports.diagnostics)?;
             payload["importFailureCount"] = serde_json::json!(imports.failures);
         }
+        // Repeating an unchanged report only rewrites the same row; renew it
+        // now and then in case Verity lost it.
+        let unchanged = self.last_report.lock().ok().is_some_and(|last| {
+            last.as_ref().is_some_and(|(previous, at)| {
+                *previous == payload && at.elapsed() < REPORT_RENEWAL
+            })
+        });
+        if unchanged {
+            return Ok(());
+        }
         self.post("/internal/integrations/matrix/account", &payload)
-            .await
+            .await?;
+        if let Ok(mut last) = self.last_report.lock() {
+            *last = Some((payload, Instant::now()));
+        }
+        Ok(())
     }
 
     async fn discover(&self, room: &Room) -> Result<()> {
@@ -681,7 +745,20 @@ async fn connect(config: &Config, credentials: &MatrixCredentials) -> Result<Cli
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt::init();
+    if env::args().nth(1).as_deref() == Some("--version") {
+        println!("{VERSION_LINE}");
+        return Ok(());
+    }
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(DEFAULT_LOG_FILTER));
+    tracing_subscriber::fmt().with_env_filter(filter).init();
+    info!(
+        target: "verity_matrix_connector::startup",
+        version = env!("CARGO_PKG_VERSION"),
+        "Matrix connector starting"
+    );
+    // An invalid configuration ends `main` with an error: Rust prints it and
+    // exits non-zero, so it never looks like a clean exit to the supervisor.
     let config = Config::from_env()?;
     let mut http_builder = reqwest::Client::builder().timeout(Duration::from_secs(15));
     if let Some(path) = &config.verity_ca_cert_path {
@@ -693,6 +770,8 @@ async fn main() -> Result<()> {
         base: config.verity_url.trim_end_matches('/').to_string(),
         token: config.connector_token.clone(),
         account_id: String::new(),
+        bindings_cache: Arc::default(),
+        last_report: Arc::default(),
     };
     let credentials = loop {
         match api.credentials().await {
@@ -711,7 +790,7 @@ async fn main() -> Result<()> {
         .context("Matrix user ID unavailable")?
         .to_string();
     let outbox = Arc::new(Outbox::new(config.data_dir.join("outbox")).await?);
-    let bindings = Arc::new(RwLock::new(api.bindings().await?));
+    let bindings = Arc::new(RwLock::new(api.bindings(None).await?.0));
     api.report_account(&credentials.endpoint, "offline", None, None)
         .await?;
 
@@ -901,109 +980,206 @@ async fn main() -> Result<()> {
         }
     });
 
-    loop {
-        match api.bindings().await {
-            Ok(mut next) => {
-                // Explicit leave state is authoritative; missing rooms during sync are not.
-                for room in client.left_rooms() {
-                    if let Some(binding) = next.get_mut(room.room_id().as_str()) {
-                        if binding.status != "left" {
-                            match api
-                                .post(
-                                    "/internal/integrations/matrix/source/left",
-                                    &serde_json::json!({
-                                        "accountId": api.account_id,
-                                        "sourceId": room.room_id().to_string(),
-                                    }),
-                                )
-                                .await
-                            {
-                                Ok(()) => binding.status = "left".into(),
-                                Err(error) => {
-                                    warn!(room = %room.room_id(), %error, "could not report left room")
-                                }
+    // Verity tells this task when a binding changes or a message is due; the
+    // local loop below only handles Matrix-side changes and the outbox.
+    // Milliseconds after `started` of the last good bindings read.
+    let started = Instant::now();
+    let bindings_read_at = Arc::new(AtomicU64::new(0));
+    let watcher = {
+        let api = api.clone();
+        let client = client.clone();
+        let bindings = bindings.clone();
+        let sync_healthy = sync_healthy.clone();
+        let bindings_read_at = bindings_read_at.clone();
+        tokio::spawn(async move {
+            // A Verity from before held reads rejects `wait`, and something on
+            // the way may cut held reads; either way Verity is then asked
+            // without `wait`, and with it again an hour later.
+            let mut plain_until: Option<Instant> = None;
+            loop {
+                let round = Instant::now();
+                let mut held = false;
+                let wait = match plain_until {
+                    Some(until) if until > round => None,
+                    _ => Some(BINDINGS_WAIT_SECONDS),
+                };
+                match api.bindings(wait).await {
+                    Ok((next, waited)) => {
+                        *bindings.write().await = next;
+                        bindings_read_at.store(
+                            u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                            Ordering::Relaxed,
+                        );
+                        if sync_healthy.load(Ordering::Relaxed) {
+                            // Only a read Verity actually held counts: one that
+                            // never waits, for whatever reason, must not turn
+                            // into asking every two seconds.
+                            held = waited && round.elapsed() >= Duration::from_secs(1);
+                            if let Err(error) = api.dispatch_outbound(&client).await {
+                                warn!(%error, "Matrix outbound dispatch failed");
                             }
                         }
                     }
-                }
-                *bindings.write().await = next.clone();
-                for room in client.joined_rooms() {
-                    if next
-                        .get(room.room_id().as_str())
-                        .is_none_or(|binding| binding.status == "left")
+                    Err(error)
+                        if wait.is_some()
+                            && error
+                                .downcast_ref::<reqwest::Error>()
+                                .and_then(reqwest::Error::status)
+                                == Some(reqwest::StatusCode::BAD_REQUEST) =>
                     {
-                        if let Err(error) = api.discover(&room).await {
-                            warn!(room = %room.room_id(), %error, "could not report joined room");
+                        info!("Verity does not hold bindings reads; asking at a fixed interval");
+                        plain_until = Some(round + Duration::from_secs(3600));
+                    }
+                    Err(error) => {
+                        warn!(%error, "cannot read room bindings");
+                        // A read that failed after being held for a while was
+                        // cut on the way; one cut is enough to stop holding,
+                        // since a second would leave the bindings stale. A
+                        // refused connection or an error answered at once, as
+                        // while Verity restarts, is not a cut.
+                        if wait.is_some() && round.elapsed() >= Duration::from_secs(5) {
+                            plain_until = Some(round + Duration::from_secs(3600));
                         }
                     }
                 }
-                for room in client.invited_rooms() {
-                    if next
-                        .get(room.room_id().as_str())
-                        .is_none_or(|binding| binding.status == "left")
-                    {
-                        if let Err(error) = api.discover(&room).await {
-                            warn!(%error, "could not report invitation");
-                        }
-                    }
-                    if next
-                        .get(room.room_id().as_str())
-                        .is_some_and(|binding| binding.status == "active")
-                    {
-                        if let Err(error) = room.join().await {
-                            warn!(%error, "could not join assigned room");
-                        }
-                    }
+                // After a held read, ask again shortly. After an immediate answer,
+                // a Verity that does not hold reads, a failed read or a Matrix
+                // sync that is down, ask at the fixed interval.
+                let pause = Duration::from_secs(if held { 2 } else { 10 });
+                if let Some(rest) = pause.checked_sub(round.elapsed()) {
+                    sleep(rest).await;
                 }
-                match outbox.flush(&api, &client, &next).await {
-                    Ok(ref report)
-                        if report.failures == 0 && sync_healthy.load(Ordering::Relaxed) =>
-                    {
-                        if let Err(error) = api
-                            .report_account(&credentials.endpoint, "online", None, Some(report))
-                            .await
-                        {
-                            warn!(%error, "could not update connector status");
-                        }
-                    }
-                    Ok(ref report) if report.failures == 0 => {
-                        if let Err(error) = api
-                            .report_account(
-                                &credentials.endpoint,
-                                "offline",
-                                Some("Waiting for Matrix sync".to_string()),
-                                Some(report),
-                            )
-                            .await
-                        {
-                            warn!(%error, "could not update connector status");
-                        }
-                    }
-                    Ok(ref report) => {
-                        let note = format!("{} message imports are retrying", report.failures);
-                        if let Err(error) = api
-                            .report_account(
-                                &credentials.endpoint,
-                                "error",
-                                Some(note),
-                                Some(report),
-                            )
-                            .await
-                        {
-                            warn!(%error, "could not update connector status");
-                        }
-                    }
-                    Err(error) => warn!(%error, "outbox flush failed"),
-                }
-                if sync_healthy.load(Ordering::Relaxed) {
-                    if let Err(error) = api.dispatch_outbound(&client).await {
-                        warn!(%error, "Matrix outbound dispatch failed");
-                    }
-                }
-                info!(rooms = next.len(), "Matrix connector healthy");
             }
-            Err(error) => warn!(%error, "cannot read room bindings"),
+        })
+    };
+
+    loop {
+        // A watcher that ended cannot recover here; exit so the supervisor
+        // restarts the connector.
+        if watcher.is_finished() {
+            bail!("Matrix bindings watcher stopped");
         }
+        // Bindings that stopped refreshing are not acted on, and the connector
+        // reports itself offline until they refresh again.
+        let read_at = Duration::from_millis(bindings_read_at.load(Ordering::Relaxed));
+        if started.elapsed().saturating_sub(read_at) > Duration::from_secs(BINDINGS_STALE_SECONDS) {
+            warn!("room bindings are stale; waiting for Verity");
+            if let Err(error) = api
+                .report_account(
+                    &credentials.endpoint,
+                    "offline",
+                    Some("Waiting for Verity room bindings".to_string()),
+                    None,
+                )
+                .await
+            {
+                warn!(%error, "could not update connector status");
+            }
+            sleep(Duration::from_secs(10)).await;
+            continue;
+        }
+        let mut next = bindings.read().await.clone();
+        // Explicit leave state is authoritative; missing rooms during sync are not.
+        for room in client.left_rooms() {
+            if let Some(binding) = next.get_mut(room.room_id().as_str()) {
+                if binding.status != "left" {
+                    match api
+                        .post(
+                            "/internal/integrations/matrix/source/left",
+                            &serde_json::json!({
+                                "accountId": api.account_id,
+                                "sourceId": room.room_id().to_string(),
+                            }),
+                        )
+                        .await
+                    {
+                        Ok(()) => {
+                            binding.status = "left".into();
+                            // Verity's next answer normally agrees; one read before
+                            // this report can briefly undo it, and the report is
+                            // then repeated, which Verity accepts.
+                            if let Some(shared) =
+                                bindings.write().await.get_mut(room.room_id().as_str())
+                            {
+                                shared.status = "left".into();
+                            }
+                        }
+                        Err(error) => {
+                            warn!(room = %room.room_id(), %error, "could not report left room")
+                        }
+                    }
+                }
+            }
+        }
+        for room in client.joined_rooms() {
+            if next
+                .get(room.room_id().as_str())
+                .is_none_or(|binding| binding.status == "left")
+            {
+                if let Err(error) = api.discover(&room).await {
+                    warn!(room = %room.room_id(), %error, "could not report joined room");
+                }
+            }
+        }
+        for room in client.invited_rooms() {
+            if next
+                .get(room.room_id().as_str())
+                .is_none_or(|binding| binding.status == "left")
+            {
+                if let Err(error) = api.discover(&room).await {
+                    warn!(%error, "could not report invitation");
+                }
+            }
+            if next
+                .get(room.room_id().as_str())
+                .is_some_and(|binding| binding.status == "active")
+            {
+                if let Err(error) = room.join().await {
+                    warn!(%error, "could not join assigned room");
+                }
+            }
+        }
+        match outbox.flush(&api, &client, &next).await {
+            Ok(ref report)
+                if report.failures == 0 && sync_healthy.load(Ordering::Relaxed) =>
+            {
+                if let Err(error) = api
+                    .report_account(&credentials.endpoint, "online", None, Some(report))
+                    .await
+                {
+                    warn!(%error, "could not update connector status");
+                }
+            }
+            Ok(ref report) if report.failures == 0 => {
+                if let Err(error) = api
+                    .report_account(
+                        &credentials.endpoint,
+                        "offline",
+                        Some("Waiting for Matrix sync".to_string()),
+                        Some(report),
+                    )
+                    .await
+                {
+                    warn!(%error, "could not update connector status");
+                }
+            }
+            Ok(ref report) => {
+                let note = format!("{} message imports are retrying", report.failures);
+                if let Err(error) = api
+                    .report_account(
+                        &credentials.endpoint,
+                        "error",
+                        Some(note),
+                        Some(report),
+                    )
+                    .await
+                {
+                    warn!(%error, "could not update connector status");
+                }
+            }
+            Err(error) => warn!(%error, "outbox flush failed"),
+        }
+        info!(rooms = next.len(), "Matrix connector healthy");
         sleep(Duration::from_secs(10)).await;
     }
 }
@@ -1069,6 +1245,8 @@ mod tests {
             base: format!("http://{address}"),
             token: "test-token".into(),
             account_id: "@verity:example.test".into(),
+            bindings_cache: Arc::default(),
+            last_report: Arc::default(),
         };
         let client = Client::builder()
             .homeserver_url("https://example.test")

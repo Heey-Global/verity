@@ -1,0 +1,125 @@
+// What the Sandbox offers by right (ADR 0023 §1): Start and Repair run
+// `POST /projects/:id/repair` (manage), Pause `POST /projects/:id/deprovision`
+// (the creator or an administrator), and Update and Rebuild run through Verity
+// Control (administrators). A button for anything else ends in "forbidden".
+import type { ProjectDetail } from '@verity/mobile';
+import { render, screen } from '@testing-library/react-native';
+
+jest.mock('expo-clipboard', () => require('./support/settingsHarness').clipboardMock());
+jest.mock('expo-router', () => require('./support/settingsHarness').expoRouterMock());
+jest.mock('../lib/client', () => require('./support/settingsHarness').clientMock());
+jest.mock('../lib/homePreferences', () => ({ useNewDesignChoice: () => false }));
+
+import ProjectSettingsIndexScreen from '../app/project/[id]/settings/index';
+import ProjectSandboxScreen from '../app/project/[id]/settings/sandbox';
+import { healthWithRebuild, makeClient, makeDetail } from './support/projectHarness';
+import {
+  mockCreateVerityClient,
+  resetSettingsHarness,
+  setSearchParams,
+} from './support/settingsHarness';
+
+beforeEach(() => setSearchParams({ id: 'p/1' }));
+afterEach(() => {
+  resetSettingsHarness();
+  jest.restoreAllMocks();
+});
+
+const member = (rights: { manage?: boolean; creator?: boolean }) => ({
+  canExecute: true,
+  canCode: true,
+  canManage: rights.manage === true,
+  isAdministrator: false,
+  canDelete: rights.creator === true,
+});
+
+/** A project on a built image, with an update waiting. */
+function project(
+  state: 'active' | 'absent' | 'failed',
+  viewer: ProjectDetail['viewer'],
+): ProjectDetail {
+  const base = makeDetail();
+  return {
+    ...base,
+    viewer,
+    project: {
+      ...base.project,
+      state,
+      imageRef: 'verity-devc-heey-global-verity:0123456789ab',
+      sandboxUpdate: {
+        state: 'available',
+        kind: 'normal',
+        category: 'software',
+        reason: null,
+        current: null,
+        target: null,
+        currentVersion: '1.0.0',
+        currentRevision: null,
+        targetVersion: '2.0.0',
+        targetRevision: null,
+        selfRepair: 'converging',
+        turnBlocked: false,
+        blockedBy: [],
+        lastRepairFailure: null,
+      },
+    },
+  };
+}
+
+function renderSandbox(detail: ProjectDetail) {
+  mockCreateVerityClient.mockReturnValue(
+    Object.assign(makeClient({ detail, getHealth: healthWithRebuild() }), {
+      getProjectEgress: jest.fn().mockResolvedValue({ revision: 1, requests: {}, grants: [] }),
+    }),
+  );
+  render(<ProjectSandboxScreen />);
+}
+
+const label = (text: string) => new RegExp(`^${text}(,|$)`);
+
+it('lets a manager repair a failed sandbox, but not update or rebuild it', async () => {
+  renderSandbox(project('failed', member({ manage: true })));
+  expect(await screen.findByLabelText(label('Repair project'))).toBeOnTheScreen();
+  expect(await screen.findByText('2.0.0', { exact: false })).toBeOnTheScreen();
+  expect(screen.queryByLabelText(label('Update project sandbox'))).toBeNull();
+  expect(screen.queryByLabelText(label('Rebuild project image'))).toBeNull();
+});
+
+it('lets a manager who did not create the project start it, never pause it', async () => {
+  renderSandbox(project('absent', member({ manage: true })));
+  expect(await screen.findByLabelText(label('Start project'))).toBeOnTheScreen();
+  screen.unmount();
+  renderSandbox(project('active', member({ manage: true })));
+  expect(await screen.findByText(/Sessions run inside this workspace/)).toBeOnTheScreen();
+  expect(screen.queryByLabelText(label('Pause project'))).toBeNull();
+});
+
+it('lets the creator without manage pause the sandbox, and nothing else', async () => {
+  renderSandbox(project('active', member({ creator: true })));
+  expect(await screen.findByLabelText(label('Pause project'))).toBeOnTheScreen();
+  expect(screen.queryByLabelText(label('Update project sandbox'))).toBeNull();
+  screen.unmount();
+  renderSandbox(project('failed', member({ creator: true })));
+  expect(await screen.findByText(/Sessions run|provisioning attempt failed/)).toBeOnTheScreen();
+  expect(screen.queryByLabelText(label('Repair project'))).toBeNull();
+});
+
+it('keeps every sandbox action for an administrator', async () => {
+  renderSandbox(
+    project('active', { ...member({}), isAdministrator: true, canManage: true, canDelete: true }),
+  );
+  expect(await screen.findByLabelText(label('Pause project'))).toBeOnTheScreen();
+  expect(screen.getByLabelText(label('Update project sandbox'))).toBeOnTheScreen();
+  expect(await screen.findByLabelText(label('Rebuild project image'))).toBeOnTheScreen();
+});
+
+it.each([
+  ['a manager', member({ manage: true }), true],
+  ['the creator', member({ creator: true }), true],
+  ['a member who only works in it', member({}), false],
+])('shows the Sandbox row to %s, or not', async (_who, viewer, shown) => {
+  mockCreateVerityClient.mockReturnValue(makeClient({ detail: { ...makeDetail(), viewer } }));
+  render(<ProjectSettingsIndexScreen />);
+  expect(await screen.findByText('Instructions')).toBeOnTheScreen();
+  expect(screen.queryAllByLabelText(label('Sandbox'))).toHaveLength(shown ? 1 : 0);
+});

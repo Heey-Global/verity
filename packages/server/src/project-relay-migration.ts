@@ -1,4 +1,5 @@
 import type { ContainerInspect } from './docker.js';
+import type { SeccompProfileState } from './sandbox-seccomp-state.js';
 
 /**
  * Stage 5 (Temporary Public Previews spike §7.5): migrate existing shared-network
@@ -143,6 +144,15 @@ function hasPartialEnvCohort(inspect: ContainerInspect): boolean {
   return SANDBOX_ENV_COHORTS.some((cohort) => cohort.some(isPresent) && !cohort.every(isUsable));
 }
 
+/** Drift: the Sandbox works but predates something the provisioner now writes, a whole
+ *  env cohort or the current seccomp profile. */
+function hasDrift(input: ClassifyProjectContainerInput): boolean {
+  return (
+    (input.inspect != null && hasPartialEnvCohort(input.inspect)) ||
+    input.seccompProfile === 'stale'
+  );
+}
+
 /**
  * Would this container be `migrated` if env were not considered — i.e. is a partial
  * env cohort the ONLY thing wrong with it?
@@ -161,7 +171,7 @@ export function envDriftIsSoleReason(input: ClassifyProjectContainerInput): bool
   // nothing for drift to be the sole one of. Attribution has to agree with the
   // classifier here or a recreate the switch did NOT cause gets logged as drift.
   if (input.considerEnvDrift === false) return false;
-  if (!hasPartialEnvCohort(inspect)) return false;
+  if (!hasDrift(input)) return false;
   // Ask the same classifier with env out of scope: whatever it says now is what is
   // wrong with this container BESIDES its env. `migrated` means nothing is.
   return classifyProjectContainer({ ...input, considerEnvDrift: false }) === 'migrated';
@@ -244,6 +254,12 @@ export interface ClassifyProjectContainerInput {
    *  sandboxes with the emergency switch flipped. A switch one caller can forget is
    *  not an emergency switch. */
   considerEnvDrift?: boolean | undefined;
+  /** How the Sandbox's seccomp profile stands ({@link SeccompProfileState}); only a
+   *  recreate changes a container's profile. A `broken` one cannot start an agent and
+   *  is structurally `legacy`. A `stale` one still works: it is drift, recreated under
+   *  the same per-tick cap, budget and kill switch as a partial env cohort. Absent is
+   *  `current`. */
+  seccompProfile?: SeccompProfileState | undefined;
 }
 
 /**
@@ -286,13 +302,16 @@ export function classifyProjectContainer(
   // and no other path repairs it — `migrated` would park it there forever.
   if (hasGeneration && singleHomedOnProjectNetwork) {
     if (relayHealthy === false) return 'orphaned';
+    // Structurally migrated, but created without the profile its runtime needs. The
+    // recreate writes the current label, so the next classification is `migrated`.
+    if (input.seccompProfile === 'broken') return 'legacy';
     // Structurally migrated, but built before env it now needs. `legacy` rather than
     // `orphaned` on purpose: such a sandbox still reaches its broker and still signs
     // commits, so it is only PARTLY broken and can afford to wait for idle. Orphans
     // get a bounded defer window because their own breakage keeps the project busy;
     // this one has no such livelock, so the gentler path is also the correct one.
     if (input.considerEnvDrift === false) return 'migrated';
-    return hasPartialEnvCohort(inspect) ? 'legacy' : 'migrated';
+    return hasDrift(input) ? 'legacy' : 'migrated';
   }
   return 'legacy';
 }

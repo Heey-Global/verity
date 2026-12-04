@@ -322,6 +322,28 @@ describe('broker relay', () => {
     expect(response.headers.allow).toBe('POST');
   });
 
+  it.each([
+    ['connect', 'CONNECT example.test:443 HTTP/1.1\r\nHost: example.test\r\n\r\n'],
+    [
+      'upgrade',
+      'GET / HTTP/1.1\r\nHost: relay\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n',
+    ],
+  ] as const)('keeps serving after a stream error on rejected %s', async (event, payload) => {
+    const relay = createBrokerRelayServer({ forgeProxy: true });
+    const port = await listenTcp(relay);
+    // Destroy the handed-off stream before the short rejection can finish.
+    const reset = new Promise<void>((resolve) => {
+      relay.prependOnceListener(event, (_request, socket) => {
+        socket.destroy(Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }));
+        resolve();
+      });
+    });
+
+    await rawCallUntilClose(port, payload);
+    await reset;
+    expect(await rawCall(port, payload)).toContain('405 Method Not Allowed');
+  });
+
   it('rejects arbitrary targets, methods, queries, upgrades, and CONNECT without touching the socket', async () => {
     let calls = 0;
     const socketPath = await fakeBroker(async () => {
@@ -623,6 +645,57 @@ describe('broker relay', () => {
 
     release();
     expect((await parked).status).toBe(200);
+  });
+
+  // The agent's MCP client gives a POST 60 s to produce headers. A buffered parked call
+  // withholds them until the card is decided, which is how approval-gated calls timed out
+  // even though the Server had already switched to a stream.
+  it('passes a parked call that answers as an event stream through before it ends', async () => {
+    let release!: () => void;
+    const decided = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const dir = temporaryDirectory();
+    const socketPath = join(dir, 'broker.sock');
+    const broker = createHttpServer((incoming, response) => {
+      incoming.resume();
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      response.write(': waiting\n\n');
+      void decided.then(() => response.end('event: message\ndata: {"jsonrpc":"2.0","id":1}\n\n'));
+    });
+    servers.push(broker);
+    await listenUnix(broker, socketPath);
+    const port = await listenTcp(createBrokerRelayServer({ socketPath }));
+
+    const firstChunk = new Promise<{
+      type: string | undefined;
+      chunk: string;
+      rest: Promise<string>;
+    }>((resolve, reject) => {
+      const outgoing = request(
+        { host: '127.0.0.1', port, method: 'POST', path: '/internal/mcp' },
+        (response) => {
+          const chunks: string[] = [];
+          const rest = new Promise<string>((done) =>
+            response.once('end', () => done(chunks.join(''))),
+          );
+          response.on('data', (chunk: Buffer) => {
+            chunks.push(chunk.toString());
+            if (chunks.length === 1)
+              resolve({ type: response.headers['content-type'], chunk: chunks[0]!, rest });
+          });
+        },
+      );
+      outgoing.once('error', reject);
+      outgoing.end('{}');
+    });
+    const first = await firstChunk;
+    expect(first.type).toBe('text/event-stream');
+    expect(first.chunk).toBe(': waiting\n\n');
+    release();
+    expect(await first.rest).toBe(
+      ': waiting\n\nevent: message\ndata: {"jsonrpc":"2.0","id":1}\n\n',
+    );
   });
 
   // And the parked budget binds in its own right — it is a second bound, not an exemption.

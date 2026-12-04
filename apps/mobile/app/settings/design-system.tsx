@@ -2,11 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
-import { InboxCard, VerityHeader } from '../../components/home/HomeInbox';
+import { Composer } from '../../components/composer/Composer';
+import { InboxCard } from '../../components/home/HomeInbox';
 import { SettingsScaffold } from '../../components/settings/SettingsChrome';
 import {
   Button,
-  CaptureField,
   Card,
   ConfirmSheet,
   FilterChips,
@@ -195,18 +195,15 @@ export default function DesignSystemCatalog() {
 
       <View style={styles.section}>
         <SectionHeader title="Fields" />
-        <CaptureField
-          placeholder="Tell Verity… an idea, a mail, an appointment"
-          accessibilityLabel="Tell Verity"
-          onOpen={() => undefined}
-        />
-        <CaptureField
+        <Composer
+          flush
           value={capture}
           onChangeText={setCapture}
           placeholder="Ask or tell Verity anything"
+          voiceState="idle"
           onMic={() => undefined}
           onSend={() => undefined}
-          sendDisabled={!capture.trim()}
+          canSend={capture.trim().length > 0}
           accessibilityLabel="Message to Verity"
         />
         <TextField
@@ -238,8 +235,7 @@ export default function DesignSystemCatalog() {
       </View>
 
       <View style={styles.section}>
-        <SectionHeader title="Verity on Home" />
-        <VerityHeader summary="1 permission · 1 question · 1 pull request ready" />
+        <SectionHeader title="Inbox on Home" />
         <InboxCard
           item={{
             key: 'catalog-question',
@@ -268,19 +264,7 @@ export default function DesignSystemCatalog() {
             tone: 'attention',
             title: 'Run trusted command with 2 secrets?',
             context: 'acme/infra · Daily cluster check',
-            lines: [
-              { kind: 'code', text: '"/usr/local/bin/cluster-inspect" "job" "e2e"' },
-              {
-                kind: 'text',
-                text: 'Verity injects TS_AUTH_KEY as a file at TS_AUTHKEY_FILE, KUBECONFIG as a file at KUBECONFIG_FILE. This trusted process can read, transform, or disclose every one of them in full.',
-              },
-            ],
-            request: '{ "command": ["/usr/local/bin/cluster-inspect", "job", "e2e"] }',
-            actions: [
-              { kind: 'allow', label: 'Allow once', sessionId: 's', toolUseId: 't' },
-              { kind: 'deny', label: 'Deny', sessionId: 's', toolUseId: 't' },
-              { kind: 'open_session', label: 'Open', sessionId: 's' },
-            ],
+            actions: [{ kind: 'open_session', label: 'Review', sessionId: 's' }],
             at: 0,
             dismiss: 'session',
           }}

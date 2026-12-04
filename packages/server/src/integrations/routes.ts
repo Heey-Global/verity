@@ -8,6 +8,12 @@ import {
   type IntegrationStore,
 } from '@verity/store';
 import { z } from 'zod';
+import { conditionalJsonRoute } from '../conditional-json.js';
+import {
+  BINDINGS_WAIT_HEADER,
+  createBindingsWaits,
+  MAX_BINDINGS_WAIT_SECONDS,
+} from './matrix-wait.js';
 import { affectedChatDay, orphanMessage, projectChatHistory } from './knowledge-projection.js';
 import {
   currentMatrixBody,
@@ -276,16 +282,40 @@ export function registerIntegrationRoutes(
     instance.get('/internal/integrations/matrix/config', { preHandler: workerOnly }, async () => ({
       config: await store.matrixConfigForWorker(),
     }));
+    // An unchanged list answers 304 without a body. With `wait`, the read is
+    // held until the connector has something to do (see createBindingsWaits);
+    // without it, the read answers at once as older connectors expect.
+    const waits = createBindingsWaits(store);
+    instance.addHook('preClose', (done) => {
+      waits.close();
+      done();
+    });
     instance.get(
       '/internal/integrations/matrix/bindings',
-      { preHandler: workerOnly },
-      async (request) => {
-        const { accountId } = z.object({ accountId: identifier }).strict().parse(request.query);
-        return {
-          sources: (await store.listSources(undefined, true)).filter(
-            (item) => item.accountId === accountId,
-          ),
-        };
+      { ...conditionalJsonRoute, preHandler: workerOnly },
+      async (request, reply) => {
+        const { accountId, wait } = z
+          .object({
+            accountId: identifier,
+            wait: z.coerce.number().int().min(1).max(MAX_BINDINGS_WAIT_SECONDS).optional(),
+          })
+          .strict()
+          .parse(request.query);
+        // Only what the connector reads: ingestion times and diagnostics change on
+        // every pass and would turn each revalidation into a full answer.
+        const read = async () => ({
+          sources: (await store.listSources(undefined, true))
+            .filter((item) => item.accountId === accountId)
+            .map(({ sourceId, status, projectId, activatedAt }) => ({
+              sourceId,
+              status,
+              projectId,
+              activatedAt,
+            })),
+        });
+        if (wait === undefined) return read();
+        reply.header(BINDINGS_WAIT_HEADER, String(wait));
+        return waits.read(request, accountId, wait, read);
       },
     );
     instance.post(

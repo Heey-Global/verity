@@ -19,13 +19,13 @@ export default function MemberMockup() {
         <Text variant="footnote" tone="muted">
           Joined 3 Nov · 2 devices · Claude connected
         </Text>
-        <SectionHeader title="Right in “verity”" variant="eyebrow" flush />
+        <SectionHeader title="Right in “verity”" flush />
         <Group>
           <Row selected={false} title="Can read" onPress={ignore} />
           <Row selected title="Can edit" onPress={ignore} />
           <Row selected={false} title="Can manage" onPress={ignore} />
         </Group>
-        <SectionHeader title="Also on your server" variant="eyebrow" flush />
+        <SectionHeader title="Also on your server" flush />
         <Group>
           <Row
             leading={{ icon: 'folder', quiet: true }}

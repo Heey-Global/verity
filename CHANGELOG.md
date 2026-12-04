@@ -6,6 +6,566 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.120.0](https://github.com/Heey-Global/verity/compare/v4.119.0...v4.120.0) (2026-12-03)
+
+
+### Features
+
+* keep favorites and overview order per person ([#3220](https://github.com/Heey-Global/verity/issues/3220)) ([204e3ab](https://github.com/Heey-Global/verity/commit/204e3ab84b53f802f9e857e62b3106d5762b7cde))
+* **network-shares:** stream workspace transfers and verified recursive deletion ([#3224](https://github.com/Heey-Global/verity/issues/3224)) ([b079ba7](https://github.com/Heey-Global/verity/commit/b079ba79244c453cc84c708d4cd14bb735e0a030))
+* offer project screens by the viewer's project rights ([#3228](https://github.com/Heey-Global/verity/issues/3228)) ([b938a58](https://github.com/Heey-Global/verity/commit/b938a5861da8276c6e2a7b89814f676d41370f4a))
+
+
+### Bug Fixes
+
+* **mcp-apps:** run app actions without approval and keep the card result ([#3223](https://github.com/Heey-Global/verity/issues/3223)) ([041232a](https://github.com/Heey-Global/verity/commit/041232a316692cea39cb6623fc79584588fdc01e))
+
+## [4.119.0](https://github.com/Heey-Global/verity/compare/v4.118.0...v4.119.0) (2026-12-03)
+
+
+### Features
+
+* **assistant:** send photos and files from Verity's panel ([#3217](https://github.com/Heey-Global/verity/issues/3217)) ([c2f2637](https://github.com/Heey-Global/verity/commit/c2f2637988f0c5e04fd50cfbede4b7008d4f9a6c))
+* carry the viewer's rights on project rows and session detail ([#3204](https://github.com/Heey-Global/verity/issues/3204)) ([9336f9b](https://github.com/Heey-Global/verity/commit/9336f9bb572931ccec0bf8ba0d3340d108c9ea4b))
+* **mobile:** offer Home and project page actions by the viewer's project rights ([#3219](https://github.com/Heey-Global/verity/issues/3219)) ([a404e8a](https://github.com/Heey-Global/verity/commit/a404e8abf697ed4e6e92e8c1a6d7fec95e2cedd5))
+* **mobile:** offer session actions by the viewer's project rights ([#3210](https://github.com/Heey-Global/verity/issues/3210)) ([8e9373d](https://github.com/Heey-Global/verity/commit/8e9373d6c06340b220d006078d46a7574d609b9e))
+* open push, previews, meeting upload, QA cards and search to members ([#3200](https://github.com/Heey-Global/verity/issues/3200)) ([d682b0f](https://github.com/Heey-Global/verity/commit/d682b0f6fb17517a1e1ac765841fc4288f5d8501))
+* **qa:** name where CI time is lost, with a task for each ([#3187](https://github.com/Heey-Global/verity/issues/3187)) ([d0ba572](https://github.com/Heey-Global/verity/commit/d0ba5727604c86434b5f902ce92bcddf64833f43))
+* **qa:** rebuild the case page and add Repair now ([#3214](https://github.com/Heey-Global/verity/issues/3214)) ([b355aec](https://github.com/Heey-Global/verity/commit/b355aec166819a3cc6c856c4aaae35551c4c4eb1))
+* **qa:** show each case's real stage and why nobody repairs it ([#3208](https://github.com/Heey-Global/verity/issues/3208)) ([d01ea1a](https://github.com/Heey-Global/verity/commit/d01ea1a7be235b7716de147cd9260d7d12cf33a9))
+
+
+### Bug Fixes
+
+* **deps:** Bump cross-spawn ([#3176](https://github.com/Heey-Global/verity/issues/3176)) ([779918a](https://github.com/Heey-Global/verity/commit/779918ae822e7f93867e2871e738e81b15e00b78))
+* **deps:** update dependency @opencode/cli to v2.4.3 ([#3202](https://github.com/Heey-Global/verity/issues/3202)) ([f2bdebc](https://github.com/Heey-Global/verity/commit/f2bdebcc70e435f9f489d1a662d977ffb5f608f6))
+* **mobile:** remember dismissed running server hints ([#3206](https://github.com/Heey-Global/verity/issues/3206)) ([e1a1cbc](https://github.com/Heey-Global/verity/commit/e1a1cbc6c21a3bd9b5488737529d7acb57c3a227))
+* show invited members only the connectors that run for them ([#3197](https://github.com/Heey-Global/verity/issues/3197)) ([6c00eb6](https://github.com/Heey-Global/verity/commit/6c00eb605e576b4589bbbc7c69a7dbffcca0bc5f))
+
+## [4.118.0](https://github.com/Heey-Global/verity/compare/v4.117.0...v4.118.0) (2026-12-02)
+
+
+### Features
+
+* **drive:** transfer binary files through session workspaces ([#3178](https://github.com/Heey-Global/verity/issues/3178)) ([e319df9](https://github.com/Heey-Global/verity/commit/e319df979cd61cc8245e0178e1826483638f2af0))
+* **qa:** collect weekly CI metrics for GitHub and Forgejo projects ([#3177](https://github.com/Heey-Global/verity/issues/3177)) ([3100310](https://github.com/Heey-Global/verity/commit/3100310a6af3f51c294dc642e11237eb90edb7bb))
+* **qa:** leave a numbers-only process report when a session ends ([#3179](https://github.com/Heey-Global/verity/issues/3179)) ([3777451](https://github.com/Heey-Global/verity/commit/37774519be60fc1fb3989b7fd1e9653e023b1aba))
+* **qa:** list cases in progress and their history instead of QA's steps ([#3175](https://github.com/Heey-Global/verity/issues/3175)) ([47e4bde](https://github.com/Heey-Global/verity/commit/47e4bde8d8e203543ccf09f3652bd56ade69b572))
+* **qa:** repair each case in one session named after it ([#3173](https://github.com/Heey-Global/verity/issues/3173)) ([11c42cb](https://github.com/Heey-Global/verity/commit/11c42cb9accc112fd5e897b9a2dbafd69d8732dc))
+
+
+### Bug Fixes
+
+* **ci:** project OTA release PR listings to fit the child output buffer ([#3161](https://github.com/Heey-Global/verity/issues/3161)) ([b736db9](https://github.com/Heey-Global/verity/commit/b736db9878ca9bc7a3764d1ab7762c4c43cca13a))
+* **deps:** raise the minimatch override past the patched 11.0.8 ([#3164](https://github.com/Heey-Global/verity/issues/3164)) ([a515f97](https://github.com/Heey-Global/verity/commit/a515f970e5aac625772b283249192b6ad6005056))
+* **deps:** update dependency @fastify/compress to v9.3.1 ([#3170](https://github.com/Heey-Global/verity/issues/3170)) ([230b323](https://github.com/Heey-Global/verity/commit/230b3232c16a51e3c664fb29c135f4cb4dee6859))
+* **deps:** update dependency sharp to v0.35.6 ([#3171](https://github.com/Heey-Global/verity/issues/3171)) ([213f808](https://github.com/Heey-Global/verity/commit/213f8080b26e7f6b7638c6999500ea030a0364b8))
+* **qa:** stop a green check from reopening a resolved failure ([#3163](https://github.com/Heey-Global/verity/issues/3163)) ([a3715b3](https://github.com/Heey-Global/verity/commit/a3715b367c3619ecb592021414149185b474f4b7))
+* **release:** read pull request listings past the default output buffer ([#3162](https://github.com/Heey-Global/verity/issues/3162)) ([c72142c](https://github.com/Heey-Global/verity/commit/c72142cf8d1f7a5f460e03c3269a6fb7bef15941))
+
+
+### Performance Improvements
+
+* **server:** read green merged pull requests every half hour in the sweep ([#3174](https://github.com/Heey-Global/verity/issues/3174)) ([e52d99f](https://github.com/Heey-Global/verity/commit/e52d99f5341a23c88a026b9e79321f5909e2ad90))
+
+## [4.117.0](https://github.com/Heey-Global/verity/compare/v4.116.0...v4.117.0) (2026-12-01)
+
+
+### Features
+
+* **metrics:** report GitHub calls per cause and endpoint kind ([#3154](https://github.com/Heey-Global/verity/issues/3154)) ([1e8fba7](https://github.com/Heey-Global/verity/commit/1e8fba729487ab6a9765d50b8f3fc9902ac44afd))
+
+
+### Bug Fixes
+
+* **deps:** update glob override to 14.0.6 ([#3149](https://github.com/Heey-Global/verity/issues/3149)) ([2ea1dad](https://github.com/Heey-Global/verity/commit/2ea1dad3775f0a4ecf7be65523880deb8a87d793))
+* **network-shares:** preserve SMB private-use filenames ([#3156](https://github.com/Heey-Global/verity/issues/3156)) ([7f665c8](https://github.com/Heey-Global/verity/commit/7f665c8ee8d6bf1599b0f104186b75e7706842a1))
+* **server:** give legacy sessions to Verity Control and its topic to administrators ([#3150](https://github.com/Heey-Global/verity/issues/3150)) ([36d0238](https://github.com/Heey-Global/verity/commit/36d02388f1242d3347a22e73a1a9c03104c0ba8d))
+
+## [4.116.0](https://github.com/Heey-Global/verity/compare/v4.115.1...v4.116.0) (2026-12-01)
+
+
+### Features
+
+* **network-shares:** download files to session workspaces ([#3147](https://github.com/Heey-Global/verity/issues/3147)) ([7b54f88](https://github.com/Heey-Global/verity/commit/7b54f888e35494f13d50604094a34e8824e5263e))
+* **server:** require a project for every session except Verity Control ([#3146](https://github.com/Heey-Global/verity/issues/3146)) ([64efb3d](https://github.com/Heey-Global/verity/commit/64efb3d84af5dfab38cc8d4d5edf9dfa349f0cde))
+
+
+### Bug Fixes
+
+* **deps:** Bump cross-spawn from 7.0.6 to 7.1.2 ([#3131](https://github.com/Heey-Global/verity/issues/3131)) ([be330ce](https://github.com/Heey-Global/verity/commit/be330ce7938e86a9af94ebfa8f6dbe9810eec506))
+* **deps:** update dependency ws to v8.23.1 ([#3125](https://github.com/Heey-Global/verity/issues/3125)) ([fbba056](https://github.com/Heey-Global/verity/commit/fbba0565d212f492d00132c7bfd74e206498819d))
+* **server:** roll a seccomp profile change through working Sandboxes gradually ([#3132](https://github.com/Heey-Global/verity/issues/3132)) ([003a2ba](https://github.com/Heey-Global/verity/commit/003a2ba24aa2e2883ff8b8f4c70ba734e66f8407))
+* **web:** show the app version and server release notes ([#3123](https://github.com/Heey-Global/verity/issues/3123)) ([85bcdeb](https://github.com/Heey-Global/verity/commit/85bcdebc8fa68da629d8310190f661bc423f73ef))
+
+
+### Performance Improvements
+
+* **github:** name the session overview and storage status readers ([#3141](https://github.com/Heey-Global/verity/issues/3141)) ([dbf31a5](https://github.com/Heey-Global/verity/commit/dbf31a50bdec7ed38934b77afe2ab27769296017))
+* **github:** revalidate discovery reads and count not-modified calls ([#3139](https://github.com/Heey-Global/verity/issues/3139)) ([3e44dc6](https://github.com/Heey-Global/verity/commit/3e44dc6fdebb337ceb052be81da508c6ba21c70a))
+* **live:** revalidate observed resources with the last answer's tag ([#3144](https://github.com/Heey-Global/verity/issues/3144)) ([a826698](https://github.com/Heey-Global/verity/commit/a826698b8dd33577aaee03ed14b7cdabcdad7dc3))
+* **mobile:** follow sessions without a project on their own topic ([#3148](https://github.com/Heey-Global/verity/issues/3148)) ([5ae636b](https://github.com/Heey-Global/verity/commit/5ae636b5f20e38c2de7dfcdd291c7e71a169b87f))
+
+## [4.115.1](https://github.com/Heey-Global/verity/compare/v4.115.0...v4.115.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **server:** give gVisor project Sandboxes a seccomp profile that admits script isolation ([#3128](https://github.com/Heey-Global/verity/issues/3128)) ([f17b59a](https://github.com/Heey-Global/verity/commit/f17b59a64d0d16f9cf59ff5baebc55f18670cd57))
+
+## [4.115.0](https://github.com/Heey-Global/verity/compare/v4.114.0...v4.115.0) (2026-11-30)
+
+
+### Features
+
+* **network-shares:** browse and change network share folders in the session file explorer ([#3118](https://github.com/Heey-Global/verity/issues/3118)) ([af27d69](https://github.com/Heey-Global/verity/commit/af27d694cc13fab81476059c8876dfb9b03c9fb1))
+
+
+### Bug Fixes
+
+* **deps:** update agent clis ([#3102](https://github.com/Heey-Global/verity/issues/3102)) ([782f628](https://github.com/Heey-Global/verity/commit/782f62818261e28406fd4f7bc4705c20b34d6ea4))
+* **deps:** update gvisor runtime to release-20261123.1 ([#3103](https://github.com/Heey-Global/verity/issues/3103)) ([6c96453](https://github.com/Heey-Global/verity/commit/6c964539ee54bd164d54a4aecac951b6cd5eda5c))
+* **project-relay:** contain peer resets on raw streams ([#3114](https://github.com/Heey-Global/verity/issues/3114)) ([6c72523](https://github.com/Heey-Global/verity/commit/6c72523cf17167b21be8a17227a41ec72d5307a6))
+* **release:** retry failed pull request page decoding ([#3116](https://github.com/Heey-Global/verity/issues/3116)) ([e90b624](https://github.com/Heey-Global/verity/commit/e90b6247d6abc66d84355113f29198fc512c0f4b))
+* **server:** name the stalled step when a devcontainer build times out ([#3109](https://github.com/Heey-Global/verity/issues/3109)) ([6b1033b](https://github.com/Heey-Global/verity/commit/6b1033bc8009c825fbd8b3a810e6987cc5b54301))
+* **server:** restore gateway routes after relay restart ([#3119](https://github.com/Heey-Global/verity/issues/3119)) ([8c7e31e](https://github.com/Heey-Global/verity/commit/8c7e31ec05e1e347edab12cbc01035eff8bc46ba))
+* **server:** wake a slept project whose relay generation was re-registered ([#3111](https://github.com/Heey-Global/verity/issues/3111)) ([55de13d](https://github.com/Heey-Global/verity/commit/55de13d476d71ef524efddafe7ee8c93dbf7614a))
+* **website:** switch analytics to Umami ([#3105](https://github.com/Heey-Global/verity/issues/3105)) ([2b489a6](https://github.com/Heey-Global/verity/commit/2b489a60d80911842fea9cc48e1f36d95a5e88bc))
+
+
+### Performance Improvements
+
+* **matrix:** hold the connector's bindings read until there is work ([#3120](https://github.com/Heey-Global/verity/issues/3120)) ([eee80e6](https://github.com/Heey-Global/verity/commit/eee80e6ac3da284028a191e62eb4dcc7afd8ccfb))
+* **server:** announce task writes from the store and observe a digest; trim Matrix bindings ([#3110](https://github.com/Heey-Global/verity/issues/3110)) ([4b4fcde](https://github.com/Heey-Global/verity/commit/4b4fcdefb30a11876f17fe20398e3ae11f12831a))
+
+## [4.114.0](https://github.com/Heey-Global/verity/compare/v4.113.0...v4.114.0) (2026-11-29)
+
+
+### Features
+
+* **qa:** show what QA does in plain words, open its chat anytime, and keep QA beside the project on wide screens ([#3084](https://github.com/Heey-Global/verity/issues/3084)) ([59badf8](https://github.com/Heey-Global/verity/commit/59badf897afafa3b9ef971ec16c1b98c380ba487))
+
+
+### Bug Fixes
+
+* **server:** stop flagging Python caches in the Documents sync notice ([#3086](https://github.com/Heey-Global/verity/issues/3086)) ([f97b77f](https://github.com/Heey-Global/verity/commit/f97b77fc3899e6267c1edd2b111a3f848dec9904))
+* **storage:** let automatic reclamation free regenerable data under low disk ([#3095](https://github.com/Heey-Global/verity/issues/3095)) ([09b2165](https://github.com/Heey-Global/verity/commit/09b2165bec93eeac4f8d3f7ceff4c02e63827f28))
+
+
+### Performance Improvements
+
+* make session deletion fast and report admitted deletions as accepted ([#3099](https://github.com/Heey-Global/verity/issues/3099)) ([ebde5da](https://github.com/Heey-Global/verity/commit/ebde5da3842c644cc79a4f338219d2a1b83a8a42))
+
+## [4.113.0](https://github.com/Heey-Global/verity/compare/v4.112.0...v4.113.0) (2026-11-29)
+
+
+### Features
+
+* **mobile:** show the project name in the session header ([#3075](https://github.com/Heey-Global/verity/issues/3075)) ([7159797](https://github.com/Heey-Global/verity/commit/7159797c23d35087ee48abb7d143f4f245b10e85))
+* **mockups:** show HTML mockups whole and swipeable like pictures ([#3083](https://github.com/Heey-Global/verity/issues/3083)) ([55923ff](https://github.com/Heey-Global/verity/commit/55923ffd66ef8500e69d8ee7a26619332a14469a))
+* **network-shares:** set network folder access per team member ([#3089](https://github.com/Heey-Global/verity/issues/3089)) ([8fd36cc](https://github.com/Heey-Global/verity/commit/8fd36cc24b83abab376cb1f21e0bc76900d0cbb7))
+
+
+### Bug Fixes
+
+* **dependencies:** support nested npm packages ([#3079](https://github.com/Heey-Global/verity/issues/3079)) ([3dd73d0](https://github.com/Heey-Global/verity/commit/3dd73d0ef81db2fa56e82c4869ee06ab0c4682d5))
+* **deps:** update dependency @agentclientprotocol/sdk to v2.12.0 ([#3044](https://github.com/Heey-Global/verity/issues/3044)) ([840a48e](https://github.com/Heey-Global/verity/commit/840a48e19444f061609708f5c3587bbd2dcc648f))
+* **deps:** update dependency @napi-rs/canvas to v1.2.1 ([#3065](https://github.com/Heey-Global/verity/issues/3065)) ([262ef8d](https://github.com/Heey-Global/verity/commit/262ef8d047495ca26f60c8ec44c49cd12e1fa6f0))
+* **deps:** update dependency @opencode/cli to v2.4.2 ([#3068](https://github.com/Heey-Global/verity/issues/3068)) ([a2deea5](https://github.com/Heey-Global/verity/commit/a2deea563cdf7b062894433320be2d2548a1a69e))
+* **deps:** update matrix-rust-sdk to v0.20.0 ([#3066](https://github.com/Heey-Global/verity/issues/3066)) ([41d04ec](https://github.com/Heey-Global/verity/commit/41d04ec3e42bafe1846726d1e952be70bd41e674))
+* **sandbox:** clarify dependency preparation failures before push ([#3074](https://github.com/Heey-Global/verity/issues/3074)) ([50902bc](https://github.com/Heey-Global/verity/commit/50902bcf4135f5583c7043b27af24e9b713d5e6c))
+* **server:** stream held MCP gateway calls so approvals outlive the client's 60 s header deadline ([#3057](https://github.com/Heey-Global/verity/issues/3057)) ([f9ea50e](https://github.com/Heey-Global/verity/commit/f9ea50e8078fb00b2645cf105f55769c0eef9a76))
+* **session:** filter completed PRs and align dismiss button ([#3082](https://github.com/Heey-Global/verity/issues/3082)) ([866798c](https://github.com/Heey-Global/verity/commit/866798c99f5ef90a5464213966b3039e36cad3e8))
+* **session:** split large broker stdin writes ([#3072](https://github.com/Heey-Global/verity/issues/3072)) ([3f6b563](https://github.com/Heey-Global/verity/commit/3f6b563883e40b0fe0b7029b874e17b32e8efd6d))
+
+
+### Performance Improvements
+
+* **server:** read monitored pull requests again only when their head moves, and name GitHub readers ([#3071](https://github.com/Heey-Global/verity/issues/3071)) ([1c17a22](https://github.com/Heey-Global/verity/commit/1c17a22386580edd557bccd54911409cd5cdd891))
+* **server:** revalidate Matrix bindings and announce public share changes ([#3076](https://github.com/Heey-Global/verity/issues/3076)) ([b95e8dc](https://github.com/Heey-Global/verity/commit/b95e8dcd4949d132f3349945ef716f8ede3cfdd1))
+* **tasks:** compress and revalidate task list reads ([#3088](https://github.com/Heey-Global/verity/issues/3088)) ([49a944c](https://github.com/Heey-Global/verity/commit/49a944c6e062eb6bac01d3a949b19e0effb64e65))
+
+## [4.112.0](https://github.com/Heey-Global/verity/compare/v4.111.0...v4.112.0) (2026-11-28)
+
+
+### Features
+
+* **network-shares:** let agents create folders and rename, move and delete items ([#3032](https://github.com/Heey-Global/verity/issues/3032)) ([955aaaf](https://github.com/Heey-Global/verity/commit/955aaafae88e1e8d9872c8d30bcd2a4c9adccbfe))
+
+
+### Bug Fixes
+
+* **deps:** update agent clis ([#3043](https://github.com/Heey-Global/verity/issues/3043)) ([0afd851](https://github.com/Heey-Global/verity/commit/0afd8519510436806fb80c72635d3c45436dbe12))
+* **deps:** update gvisor runtime to v20261123 ([#3045](https://github.com/Heey-Global/verity/issues/3045)) ([8f833d9](https://github.com/Heey-Global/verity/commit/8f833d9bfd2e08534c4b881cdcbc9811feeeae63))
+* **live:** keep the last pull request status while a refresh is out ([#3049](https://github.com/Heey-Global/verity/issues/3049)) ([1ee8695](https://github.com/Heey-Global/verity/commit/1ee8695d0f5501ce89d320e835f2ed5ff67821d3))
+* **mobile:** send MCP app tool calls as JSON so the server stops refusing them with 415 ([#3053](https://github.com/Heey-Global/verity/issues/3053)) ([2f96bf8](https://github.com/Heey-Global/verity/commit/2f96bf8636a7f0fa66f38e4ea10da2783eb49d02))
+* **server:** compress opted-in responses and read unwatched pull requests at a background cadence ([#3046](https://github.com/Heey-Global/verity/issues/3046)) ([e764900](https://github.com/Heey-Global/verity/commit/e764900774e287f2b00b1a7d24b942f1763bff8e))
+
+
+### Performance Improvements
+
+* **server:** list open pull requests once per repository for the sweep ([#3050](https://github.com/Heey-Global/verity/issues/3050)) ([6f10cbd](https://github.com/Heey-Global/verity/commit/6f10cbd12ed0c8d234728704d814a40b258554bc))
+* **server:** read pull requests of sessions quiet for days every half hour ([#3051](https://github.com/Heey-Global/verity/issues/3051)) ([50511df](https://github.com/Heey-Global/verity/commit/50511dface1ce52b9f20fee319cead6758ec9808))
+
+## [4.111.0](https://github.com/Heey-Global/verity/compare/v4.110.0...v4.111.0) (2026-11-27)
+
+
+### Features
+
+* **live:** announce branch changes of open sessions in their session row ([#3022](https://github.com/Heey-Global/verity/issues/3022)) ([b265c2a](https://github.com/Heey-Global/verity/commit/b265c2a8baef386a85367ffeed46445c61200e40))
+* **live:** announce changes that reach the overview only as invalidations ([#3028](https://github.com/Heey-Global/verity/issues/3028)) ([4f05bb9](https://github.com/Heey-Global/verity/commit/4f05bb97e1f19a41542b4fa34a413b421d00785f))
+* **live:** announce server attention to administrators on a server topic ([#3016](https://github.com/Heey-Global/verity/issues/3016)) ([04f6e3c](https://github.com/Heey-Global/verity/commit/04f6e3c65ee7802af54a9bb4c80e094ab6e73c3b))
+* **mcp-apps:** queue app calls and let one approval cover read-only repeats ([#3023](https://github.com/Heey-Global/verity/issues/3023)) ([741be08](https://github.com/Heey-Global/verity/commit/741be0879dd33287c308e05a334ba91a0c67ee36))
+* **network-shares:** give agents SMB folders granted per project ([#3015](https://github.com/Heey-Global/verity/issues/3015)) ([9e36826](https://github.com/Heey-Global/verity/commit/9e368263b01bd8b2aa829b9dee915ba7eda169c4))
+
+
+### Bug Fixes
+
+* **network-shares:** treat a new account as a new target and harden the follow-ups ([#3027](https://github.com/Heey-Global/verity/issues/3027)) ([d917906](https://github.com/Heey-Global/verity/commit/d917906a82c34bd1b069baa10c2c470b45a49cd5))
+* **release:** close undeliverable OTA release PRs and surface OTA update status ([#3025](https://github.com/Heey-Global/verity/issues/3025)) ([f336eee](https://github.com/Heey-Global/verity/commit/f336eee52b0dd90384ad20aaf74aa01d21c944d8))
+
+## [4.110.0](https://github.com/Heey-Global/verity/compare/v4.109.0...v4.110.0) (2026-11-27)
+
+
+### Features
+
+* **dependencies:** share unchanged files between dependency versions ([#3006](https://github.com/Heey-Global/verity/issues/3006)) ([4675d29](https://github.com/Heey-Global/verity/commit/4675d29a58c62d269f5980a1b453020fe073eaec))
+* **live:** announce access changes to the person they concern ([#3004](https://github.com/Heey-Global/verity/issues/3004)) ([e95a74f](https://github.com/Heey-Global/verity/commit/e95a74fb35d21a748601af395b151c6fc7ea18e4))
+* **live:** announce projects entering and leaving the overview on a collection topic ([#3000](https://github.com/Heey-Global/verity/issues/3000)) ([e70a485](https://github.com/Heey-Global/verity/commit/e70a48581c0fa5daa798a96632b3463c87c946ea))
+* **live:** follow Docker's event stream for project sandbox liveness ([#2994](https://github.com/Heey-Global/verity/issues/2994)) ([05322cb](https://github.com/Heey-Global/verity/commit/05322cb5a302535c5c8962bc890af3598b83f766))
+* **live:** publish session rows for self-given names and sandbox disconnects ([#3013](https://github.com/Heey-Global/verity/issues/3013)) ([792c6de](https://github.com/Heey-Global/verity/commit/792c6de3a2d4743080b32e652145d4fbb5fe1706))
+* **live:** publish the full sandbox update state as sandbox.update ([#2989](https://github.com/Heey-Global/verity/issues/2989)) ([3e8fd6a](https://github.com/Heey-Global/verity/commit/3e8fd6a2c82afb3f4de1d839edbc01b72e8a0a52))
+* **server:** warn in the session list when the disk is nearly full ([#3008](https://github.com/Heey-Global/verity/issues/3008)) ([be5eefe](https://github.com/Heey-Global/verity/commit/be5eefe03a165242a8f93ceab39dc83c60482aa5))
+* show the server host's CPU, memory and disk below the Home list ([#3009](https://github.com/Heey-Global/verity/issues/3009)) ([b3f6bba](https://github.com/Heey-Global/verity/commit/b3f6bba435ae7e232290e8ba72dec6b6b51a7e52))
+
+
+### Bug Fixes
+
+* **deps:** update agent clis ([#2836](https://github.com/Heey-Global/verity/issues/2836)) ([bdfd3f3](https://github.com/Heey-Global/verity/commit/bdfd3f3555474653f96c7e3aae26e82722c2bfb8))
+* **deps:** update dependency @agentclientprotocol/sdk to v2.9.1 ([#2892](https://github.com/Heey-Global/verity/issues/2892)) ([0817320](https://github.com/Heey-Global/verity/commit/0817320e646b69ba2d3e83b5e5da7dda69092220))
+* **mobile:** verify permission before starting a meeting ([#2998](https://github.com/Heey-Global/verity/issues/2998)) ([3d7be2b](https://github.com/Heey-Global/verity/commit/3d7be2b2efda7e23c5369acafca999fcc6fc4084))
+* **server:** collect sessions of a busy project and retire merged worktrees ([#3005](https://github.com/Heey-Global/verity/issues/3005)) ([0cc36bf](https://github.com/Heey-Global/verity/commit/0cc36bf2819f86d4da34d5cd263762e665fd0ef5))
+* **updater:** start the control-plane database again after a crash ([#3007](https://github.com/Heey-Global/verity/issues/3007)) ([fa556a2](https://github.com/Heey-Global/verity/commit/fa556a293795623aec49b002d68c719cf4c5393c))
+
+
+### Performance Improvements
+
+* **live:** reuse update checker inspections while Docker's event stream vouches for them ([#2996](https://github.com/Heey-Global/verity/issues/2996)) ([ad3d62c](https://github.com/Heey-Global/verity/commit/ad3d62cc185f769d75e3ee0d4ecd559b892bd1bf))
+
+## [4.109.0](https://github.com/Heey-Global/verity/compare/v4.108.0...v4.109.0) (2026-11-27)
+
+
+### Features
+
+* **assistant:** decide Verity's handoffs on their card in the panel ([#2976](https://github.com/Heey-Global/verity/issues/2976)) ([b80cef1](https://github.com/Heey-Global/verity/commit/b80cef198a7ffbe3d5511a1f4fbf258d9f217afb))
+* **live:** publish release and toolkit drift changes as project events ([#2985](https://github.com/Heey-Global/verity/issues/2985)) ([591b8da](https://github.com/Heey-Global/verity/commit/591b8da67707177a5c8843598bbdbd32c177ffc5))
+* **live:** read a pull request fresh when its session is opened ([#2978](https://github.com/Heey-Global/verity/issues/2978)) ([373f2b3](https://github.com/Heey-Global/verity/commit/373f2b323bac523e9cecffe1ce56cc8372750587))
+
+
+### Bug Fixes
+
+* **lint:** retry memory-exhausted single files without optimized code ([#2980](https://github.com/Heey-Global/verity/issues/2980)) ([19edd26](https://github.com/Heey-Global/verity/commit/19edd26c4e591c8aae2cdff6b247c87815744535))
+
+## [4.108.0](https://github.com/Heey-Global/verity/compare/v4.107.0...v4.108.0) (2026-11-26)
+
+
+### Features
+
+* **live:** list Home's sessions from the shared overview store ([#2961](https://github.com/Heey-Global/verity/issues/2961)) ([575a33c](https://github.com/Heey-Global/verity/commit/575a33c16b2d47217e69046cac437907785f16d5))
+* **live:** publish session status as session.summary events ([#2972](https://github.com/Heey-Global/verity/issues/2972)) ([5d958b7](https://github.com/Heey-Global/verity/commit/5d958b7a6a3f0b0c8b880d346d93145fc2677efd))
+* **live:** show the session's pull request and project list from the shared overview store ([#2969](https://github.com/Heey-Global/verity/issues/2969)) ([a29c729](https://github.com/Heey-Global/verity/commit/a29c72908932bbdc0923aafec3b40265009c727e))
+* **meetings:** transcribe Attendee audio through Uplink ([110dadf](https://github.com/Heey-Global/verity/commit/110dadfbe4107684624a87b006ee0f53ac2b5b91))
+
+
+### Bug Fixes
+
+* **secrets:** diagnose failed reusable approvals ([#2960](https://github.com/Heey-Global/verity/issues/2960)) ([92ea475](https://github.com/Heey-Global/verity/commit/92ea475fdf90d17a5355844ead2f365ab6105a99))
+* **server:** surface project inquiry refusals ([#2962](https://github.com/Heey-Global/verity/issues/2962)) ([13e063a](https://github.com/Heey-Global/verity/commit/13e063af82dc0535b02768471e73df1a2f66fd35))
+
+## [4.107.0](https://github.com/Heey-Global/verity/compare/v4.106.0...v4.107.0) (2026-11-26)
+
+
+### Features
+
+* **mobile:** keep session requests in the transcript ([#2945](https://github.com/Heey-Global/verity/issues/2945)) ([65b6d0a](https://github.com/Heey-Global/verity/commit/65b6d0a8e6b507f69a2a52c070b4f9b1ba59e7ed))
+
+
+### Bug Fixes
+
+* **performance:** reduce polling and unblock branch reads ([#2951](https://github.com/Heey-Global/verity/issues/2951)) ([7288001](https://github.com/Heey-Global/verity/commit/728800100176025e08a250c4a8da80e9acfccbb4))
+
+## [4.106.0](https://github.com/Heey-Global/verity/compare/v4.105.0...v4.106.0) (2026-11-26)
+
+
+### Features
+
+* **live:** publish pull request status as domain events ([#2936](https://github.com/Heey-Global/verity/issues/2936)) ([de60722](https://github.com/Heey-Global/verity/commit/de60722b8da8c62d4678668d46d797b0e61b1877))
+
+
+### Bug Fixes
+
+* **mobile:** keep approval buttons reachable above long requests ([#2943](https://github.com/Heey-Global/verity/issues/2943)) ([2561cc0](https://github.com/Heey-Global/verity/commit/2561cc07d251793d96a8d6129bbe8728e0833aec))
+* **tasks:** leave dropped and older done tasks out of the default list ([#2935](https://github.com/Heey-Global/verity/issues/2935)) ([099f663](https://github.com/Heey-Global/verity/commit/099f66331ca7a8e4570f823822c8dba8129b9f96))
+
+
+### Performance Improvements
+
+* **server:** keep background branch reads from blocking open sessions ([#2937](https://github.com/Heey-Global/verity/issues/2937)) ([b621f27](https://github.com/Heey-Global/verity/commit/b621f27e30dd41bb258447e02e46ff3012cad056))
+
+## [4.105.0](https://github.com/Heey-Global/verity/compare/v4.104.0...v4.105.0) (2026-11-26)
+
+
+### Features
+
+* **live:** domain-event topics on the live connection (protocol 2) ([#2915](https://github.com/Heey-Global/verity/issues/2915)) ([c72309b](https://github.com/Heey-Global/verity/commit/c72309bfbb84e407d3e88cc51d12ce1a1c36a59a))
+* **live:** publish answered requests and Quick Actions as domain events ([#2923](https://github.com/Heey-Global/verity/issues/2923)) ([e113832](https://github.com/Heey-Global/verity/commit/e113832566aaddbb110917efad5ef4c8be9d3616))
+* **live:** publish sandbox lifecycle, update and project changes as domain events ([#2930](https://github.com/Heey-Global/verity/issues/2930)) ([c5c3e10](https://github.com/Heey-Global/verity/commit/c5c3e10f68b3e20d8b112972ea4295001c94cfd0))
+
+
+### Bug Fixes
+
+* **dependencies:** reuse bounded activation inventory ([#2924](https://github.com/Heey-Global/verity/issues/2924)) ([c0f08ce](https://github.com/Heey-Global/verity/commit/c0f08cec4119c9fbd36dd2fc70ae55d3bc28a9d3))
+* **server:** bound pool waits and log MCP gateway tool calls ([#2929](https://github.com/Heey-Global/verity/issues/2929)) ([8962765](https://github.com/Heey-Global/verity/commit/8962765d9aec038797495db7812112304a794b84))
+* **tasks:** load only the tasks a view shows, and only while it is open ([#2928](https://github.com/Heey-Global/verity/issues/2928)) ([b44359b](https://github.com/Heey-Global/verity/commit/b44359b9977a2d26dcd778520294816634bd1e26))
+
+## [4.104.0](https://github.com/Heey-Global/verity/compare/v4.103.1...v4.104.0) (2026-11-25)
+
+
+### Features
+
+* **server:** count outbound calls per target and cause ([#2910](https://github.com/Heey-Global/verity/issues/2910)) ([7d8c7ca](https://github.com/Heey-Global/verity/commit/7d8c7ca1df5531fb6dcf609b4d5e299e7e5b7837))
+* **server:** in-memory server monitoring and diagnostic report ([#2905](https://github.com/Heey-Global/verity/issues/2905)) ([f2febee](https://github.com/Heey-Global/verity/commit/f2febee15153fd1c1561e87971252460acfd3164))
+
+
+### Bug Fixes
+
+* **dependencies:** report recovery overflow before inventory limits ([#2898](https://github.com/Heey-Global/verity/issues/2898)) ([befd2ab](https://github.com/Heey-Global/verity/commit/befd2ab53d1ee3c473d729669901d9e207b08902))
+* **runner:** accept qualified Doppler secret references ([#2913](https://github.com/Heey-Global/verity/issues/2913)) ([b12fd2a](https://github.com/Heey-Global/verity/commit/b12fd2aaf72b7223bec13d83ca077c29a36d8a20))
+
+
+### Performance Improvements
+
+* **live:** compress and revalidate overview reads, settle Home cards ([#2909](https://github.com/Heey-Global/verity/issues/2909)) ([a8dd0ff](https://github.com/Heey-Global/verity/commit/a8dd0ffec4d3fa8b9cb5f799457780ff2ba954a5))
+
+## [4.103.1](https://github.com/Heey-Global/verity/compare/v4.103.0...v4.103.1) (2026-11-25)
+
+
+### Bug Fixes
+
+* **doppler:** resolve upgrade follow-ups for approvals, catalogs and managed previews ([#2893](https://github.com/Heey-Global/verity/issues/2893)) ([0704b6c](https://github.com/Heey-Global/verity/commit/0704b6ca7e41a45cc19494c433de5074dba55791))
+
+## [4.103.0](https://github.com/Heey-Global/verity/compare/v4.102.1...v4.103.0) (2026-11-25)
+
+
+### Features
+
+* **doppler:** support multiple connections and project bindings ([#2885](https://github.com/Heey-Global/verity/issues/2885)) ([cf7bf80](https://github.com/Heey-Global/verity/commit/cf7bf805b056761854ec0ec148b61e747ff39b4d))
+* **mockups:** support interactive HTML reviews ([#2865](https://github.com/Heey-Global/verity/issues/2865)) ([127c0be](https://github.com/Heey-Global/verity/commit/127c0be76807ca510ce1b55142344a6ae979ae23))
+
+
+### Bug Fixes
+
+* **dependencies:** bound native inventory metadata traversal ([#2879](https://github.com/Heey-Global/verity/issues/2879)) ([7b835b5](https://github.com/Heey-Global/verity/commit/7b835b5d5ecbcb9ba55030305498c1b5583a3fb9))
+* **deps:** update dependency @devcontainers/cli to v0.91.0 ([#2873](https://github.com/Heey-Global/verity/issues/2873)) ([17a7bfc](https://github.com/Heey-Global/verity/commit/17a7bfc8537249d566d503198df9d4cf5db545f2))
+* **deps:** update dependency @fastify/rate-limit to v11.3.0 ([#2874](https://github.com/Heey-Global/verity/issues/2874)) ([7b818db](https://github.com/Heey-Global/verity/commit/7b818dbde9fa95a36961af6ba5da335e0e8c529f))
+* **deps:** update dependency @napi-rs/canvas to v1.2.0 ([#2875](https://github.com/Heey-Global/verity/issues/2875)) ([68690fa](https://github.com/Heey-Global/verity/commit/68690fac44030f7af6df259e87c2234c33ca1d01))
+* **server:** skip full-history queue for bounded session reads ([#2876](https://github.com/Heey-Global/verity/issues/2876)) ([703c206](https://github.com/Heey-Global/verity/commit/703c2061e798cb4e1a912a6e0dc0e8e09304313d))
+
+## [4.102.1](https://github.com/Heey-Global/verity/compare/v4.102.0...v4.102.1) (2026-11-23)
+
+
+### Bug Fixes
+
+* **github:** follow repository renames by GitHub repository ID ([#2861](https://github.com/Heey-Global/verity/issues/2861)) ([56300f7](https://github.com/Heey-Global/verity/commit/56300f7a16f4fce640966553e4e69408fb7909d9))
+
+## [4.102.0](https://github.com/Heey-Global/verity/compare/v4.101.0...v4.102.0) (2026-11-23)
+
+
+### Features
+
+* **mobile:** select multiple recent images in the add menu ([#2858](https://github.com/Heey-Global/verity/issues/2858)) ([373122b](https://github.com/Heey-Global/verity/commit/373122b10d38f1565d5fae671abf2c850e6a84a4))
+
+
+### Bug Fixes
+
+* **sandbox:** expose capacity lease locks to confined agents ([#2859](https://github.com/Heey-Global/verity/issues/2859)) ([13983b7](https://github.com/Heey-Global/verity/commit/13983b73883aba6730986821601faff3666e95b5))
+* **session:** show pull requests across repositories ([#2847](https://github.com/Heey-Global/verity/issues/2847)) ([36c03bc](https://github.com/Heey-Global/verity/commit/36c03bcea2d032d7d0af781ac8b60c980e52c9ec))
+
+## [4.101.0](https://github.com/Heey-Global/verity/compare/v4.100.0...v4.101.0) (2026-11-23)
+
+
+### Features
+
+* **mobile:** recent images and connector switches in the composer's add menu ([#2812](https://github.com/Heey-Global/verity/issues/2812)) ([f74b5d8](https://github.com/Heey-Global/verity/commit/f74b5d83bf4e9d47c20368b757cefb2dedd41583))
+* **team:** add the project Code permission ([#2819](https://github.com/Heey-Global/verity/issues/2819)) ([dcf1a9d](https://github.com/Heey-Global/verity/commit/dcf1a9d1cfdf909c51e1fe7d3b6bc345ca6f170f))
+* **team:** address session requests to the person who asked ([#2840](https://github.com/Heey-Global/verity/issues/2840)) ([56ea677](https://github.com/Heey-Global/verity/commit/56ea677902c258a441d6cc44013cce234cf95db2))
+* **team:** hold agents and secret approvals to the Code permission ([#2828](https://github.com/Heey-Global/verity/issues/2828)) ([fc28c28](https://github.com/Heey-Global/verity/commit/fc28c28284d3df7bb8184864a9d28f822ade50c0))
+* **team:** require the Code permission to add changes to project code ([#2823](https://github.com/Heey-Global/verity/issues/2823)) ([db553e4](https://github.com/Heey-Global/verity/commit/db553e4ac80d6e613a5a8560ff6abfaf3b58ea6b))
+
+
+### Bug Fixes
+
+* **secrets:** streamline approval cards and continuation in chat ([#2825](https://github.com/Heey-Global/verity/issues/2825)) ([2a280d2](https://github.com/Heey-Global/verity/commit/2a280d2dbe595cb30c73316328bba91817aeb2f7))
+* **server:** admit dependency capacity broker requests ([#2844](https://github.com/Heey-Global/verity/issues/2844)) ([61977cb](https://github.com/Heey-Global/verity/commit/61977cb0b88efc325cb684cc09a6a896ece72ee5))
+
+## [4.100.0](https://github.com/Heey-Global/verity/compare/v4.99.4...v4.100.0) (2026-11-22)
+
+
+### Features
+
+* **mobile:** show session collaboration in the session header ([#2805](https://github.com/Heey-Global/verity/issues/2805)) ([dac29b5](https://github.com/Heey-Global/verity/commit/dac29b52eaa6d5ff1ad88892d3fa89801b51a74b))
+
+
+### Bug Fixes
+
+* **home:** rank recent sessions by message activity ([#2808](https://github.com/Heey-Global/verity/issues/2808)) ([e70f36f](https://github.com/Heey-Global/verity/commit/e70f36faf7c96689817ee675aee6359902ebcd48))
+
+## [4.99.4](https://github.com/Heey-Global/verity/compare/v4.99.3...v4.99.4) (2026-11-22)
+
+
+### Bug Fixes
+
+* **egress:** name runtime drift in the controller preflight and stop a failing restore ([#2803](https://github.com/Heey-Global/verity/issues/2803)) ([d1311b4](https://github.com/Heey-Global/verity/commit/d1311b4789b16742f8e2b43c4991cb6b6f545c44))
+* **egress:** survive removed bindings at controller start and restore the controller on rollback ([#2801](https://github.com/Heey-Global/verity/issues/2801)) ([10b2a3d](https://github.com/Heey-Global/verity/commit/10b2a3d29ad243e955b410f2ce62460f77a3beb6))
+
+## [4.99.3](https://github.com/Heey-Global/verity/compare/v4.99.2...v4.99.3) (2026-11-22)
+
+
+### Bug Fixes
+
+* **updater:** keep egress staging failures identifiable by installed updaters ([#2799](https://github.com/Heey-Global/verity/issues/2799)) ([f618979](https://github.com/Heey-Global/verity/commit/f618979a9de23e8229da7fbd7d2549403c526596))
+
+## [4.99.2](https://github.com/Heey-Global/verity/compare/v4.99.1...v4.99.2) (2026-11-22)
+
+
+### Bug Fixes
+
+* **matrix:** prevent shipping the dependency-cache placeholder ([#2791](https://github.com/Heey-Global/verity/issues/2791)) ([b0a4af0](https://github.com/Heey-Global/verity/commit/b0a4af0509201e31edc04a560370fb140202d3d8))
+* **server:** reuse saved secret approvals ([#2795](https://github.com/Heey-Global/verity/issues/2795)) ([0268058](https://github.com/Heey-Global/verity/commit/0268058ca6ae135a3784fdce641afd54e42a1f87))
+* **updater:** report retryable egress staging failures ([#2794](https://github.com/Heey-Global/verity/issues/2794)) ([4103e2f](https://github.com/Heey-Global/verity/commit/4103e2f0f89a9dfb3a0c5212e6f603262f381a23))
+
+## [4.99.1](https://github.com/Heey-Global/verity/compare/v4.99.0...v4.99.1) (2026-11-22)
+
+
+### Bug Fixes
+
+* **build:** handle resolver symlinks in protected builds ([#2776](https://github.com/Heey-Global/verity/issues/2776)) ([c0e6581](https://github.com/Heey-Global/verity/commit/c0e65815df80dbc51eb2d8fb38ac7d5c37a114e5))
+* **deps:** update agent clis ([#2783](https://github.com/Heey-Global/verity/issues/2783)) ([0cbde2b](https://github.com/Heey-Global/verity/commit/0cbde2ba4ad3506cffa2e50a4e5f6ea7b7de0476))
+* **deps:** update dependency @agentclientprotocol/sdk to v2.8.0 ([#2787](https://github.com/Heey-Global/verity/issues/2787)) ([0682b91](https://github.com/Heey-Global/verity/commit/0682b917110fd4aaa2dd10fe07c21ac7cd9ce81c))
+* **deps:** update gvisor runtime to v20261116 ([#2753](https://github.com/Heey-Global/verity/issues/2753)) ([7be0df0](https://github.com/Heey-Global/verity/commit/7be0df0e557fc18517bffe16ec96ca858929abbf))
+* **mobile:** keep permission overviews readable and complete ([#2778](https://github.com/Heey-Global/verity/issues/2778)) ([6a8c2bc](https://github.com/Heey-Global/verity/commit/6a8c2bc655afd03e10789cbec03a2682d98115dd))
+* **relay:** drain queued forge responses before closing tunnels ([#2777](https://github.com/Heey-Global/verity/issues/2777)) ([e028933](https://github.com/Heey-Global/verity/commit/e028933bf43557d481630e8920bf8a969289272d))
+* **server:** read Claude's sign-in URL once from its terminal hyperlink ([#2770](https://github.com/Heey-Global/verity/issues/2770)) ([9c222bd](https://github.com/Heey-Global/verity/commit/9c222bdeae5a3732ff7a63363e8e64bf5b4401fe))
+* **server:** verify rebuild snapshot inputs before sandbox setup ([#2772](https://github.com/Heey-Global/verity/issues/2772)) ([644e219](https://github.com/Heey-Global/verity/commit/644e2191d8bd66c4016895e45d46be704feb9a27))
+* **storage:** coordinate durable dependency capacity reservations ([#2779](https://github.com/Heey-Global/verity/issues/2779)) ([3d2be3e](https://github.com/Heey-Global/verity/commit/3d2be3eaef01e05772c29b2a68775b00293dbeb4))
+* **storage:** protect recovery data and bound dependency copies ([#2765](https://github.com/Heey-Global/verity/issues/2765)) ([f4b0d28](https://github.com/Heey-Global/verity/commit/f4b0d2811d289275284f1151ea813c18a7e73231))
+
+## [4.99.0](https://github.com/Heey-Global/verity/compare/v4.98.0...v4.99.0) (2026-11-21)
+
+
+### Features
+
+* **assistant:** explain how to grant the assistant a project ([#2756](https://github.com/Heey-Global/verity/issues/2756)) ([767ba5a](https://github.com/Heey-Global/verity/commit/767ba5ab0e229c9ca23f6826c716ca26d461017a))
+* **assistant:** read back the outcome of the assistant's own handoffs ([#2759](https://github.com/Heey-Global/verity/issues/2759)) ([4c6f844](https://github.com/Heey-Global/verity/commit/4c6f844fb9367cfe85817b8e9fe574b5a360be7e))
+* **assistant:** report delegated session results back to the assistant ([#2758](https://github.com/Heey-Global/verity/issues/2758)) ([33ac61b](https://github.com/Heey-Global/verity/commit/33ac61b08d7527e9b33bd9ec4b92092b1592f753))
+* **knowledge:** manage Shared and project knowledge in one file explorer ([#2740](https://github.com/Heey-Global/verity/issues/2740)) ([f68bbb6](https://github.com/Heey-Global/verity/commit/f68bbb6c4f6de5166bff135134e93e537fe40736))
+* **projects:** require consent before delivering project inquiries ([d3621b6](https://github.com/Heey-Global/verity/commit/d3621b676dad56264b00f95a5da88979f37d724a))
+* **qa:** give every coding project its own QA role ([#2762](https://github.com/Heey-Global/verity/issues/2762)) ([442934b](https://github.com/Heey-Global/verity/commit/442934b47b7fc795627ec4932b4e81d5ebac76a7))
+* **sessions:** coordinate linked sessions from chat ([#2739](https://github.com/Heey-Global/verity/issues/2739)) ([cc20fec](https://github.com/Heey-Global/verity/commit/cc20feceaa021250765d4fb3adc227cfc5817df7))
+
+
+### Bug Fixes
+
+* **approvals:** persist pending firewall and secret requests ([#2738](https://github.com/Heey-Global/verity/issues/2738)) ([5668d42](https://github.com/Heey-Global/verity/commit/5668d42743f277465dff58dcd451cd9a4dd0e463))
+* **deps:** restore compatible patched plist parser ([#2761](https://github.com/Heey-Global/verity/issues/2761)) ([bcdeb7c](https://github.com/Heey-Global/verity/commit/bcdeb7cf5118f8775830f96ebe8eed1afd205c0c))
+* **deps:** update agent clis ([#2752](https://github.com/Heey-Global/verity/issues/2752)) ([a503c63](https://github.com/Heey-Global/verity/commit/a503c633b1e806ecccf2e5ed96b658dbe10cba73))
+* **deps:** update dependency minimatch to v11.0.9 ([#2749](https://github.com/Heey-Global/verity/issues/2749)) ([388f724](https://github.com/Heey-Global/verity/commit/388f724aa48d73ce63d4fb6a85819769ca28b441))
+* **forge:** refuse pull request merges from every sandbox ([#2764](https://github.com/Heey-Global/verity/issues/2764)) ([e19d9a1](https://github.com/Heey-Global/verity/commit/e19d9a1f5b34276b8ee194990bb2c92732d38463))
+* **mcp-apps:** serve isolated documents outside the parent CSP ([#2744](https://github.com/Heey-Global/verity/issues/2744)) ([a46a824](https://github.com/Heey-Global/verity/commit/a46a8245bd094999408edd50269c3d6fbf7cbbe5))
+* **server:** admit protected build packet authority and roll back failed preparation ([#2741](https://github.com/Heey-Global/verity/issues/2741)) ([d96b12b](https://github.com/Heey-Global/verity/commit/d96b12b055950d5691975aa16c6b19b97c7bdee8))
+* **server:** keep GitHub polling within the shared App rate limit ([#2757](https://github.com/Heey-Global/verity/issues/2757)) ([83b7e74](https://github.com/Heey-Global/verity/commit/83b7e74df3609f4a1fab0024351939f661a501ac))
+* **server:** recover failed sandbox replacements and normalize build modes ([#2745](https://github.com/Heey-Global/verity/issues/2745)) ([6bee42d](https://github.com/Heey-Global/verity/commit/6bee42d37b51005e6cea35731b5566f60bb8ecd2))
+* **sessions:** use visible names in handoff choices and approvals ([#2755](https://github.com/Heey-Global/verity/issues/2755)) ([e23eb56](https://github.com/Heey-Global/verity/commit/e23eb56f67a636624c2680d948e4c89bfab3f570))
+
+## [4.98.0](https://github.com/Heey-Global/verity/compare/v4.97.2...v4.98.0) (2026-11-20)
+
+
+### Features
+
+* **mobile:** make the floating V the only way to Verity and open Shared knowledge from Home ([#2725](https://github.com/Heey-Global/verity/issues/2725)) ([67808b3](https://github.com/Heey-Global/verity/commit/67808b3184ce31e03436c53b336d1b6c005f82c9))
+* **mobile:** open linked sessions from header chips ([#2722](https://github.com/Heey-Global/verity/issues/2722)) ([b23965c](https://github.com/Heey-Global/verity/commit/b23965ca0a0b9b890506104127930e67c4f707e9))
+
+
+### Bug Fixes
+
+* **preview:** detect web services before offering previews ([#2727](https://github.com/Heey-Global/verity/issues/2727)) ([dc3d705](https://github.com/Heey-Global/verity/commit/dc3d7057b865ffc82eb499bcb6b268189c609c14))
+* **release:** preserve and recover mobile OTA production proposals ([#2730](https://github.com/Heey-Global/verity/issues/2730)) ([976d6cc](https://github.com/Heey-Global/verity/commit/976d6ccc36924cb0be1c9dca433043d19853af0c))
+* **toolkit:** resolve npm project roots that npm masks as secrets ([#2718](https://github.com/Heey-Global/verity/issues/2718)) ([eaf5528](https://github.com/Heey-Global/verity/commit/eaf5528e5c7d94ac55ffcd9ecfec56484182e010))
+
+## [4.97.2](https://github.com/Heey-Global/verity/compare/v4.97.1...v4.97.2) (2026-11-19)
+
+
+### Bug Fixes
+
+* **mcp:** reach tailnet and private MCP servers and explain setup failures ([#2704](https://github.com/Heey-Global/verity/issues/2704)) ([0ca6992](https://github.com/Heey-Global/verity/commit/0ca6992601f127da47e403568af432801d8a807d))
+* **server:** return published session progress to Verity Control ([#2709](https://github.com/Heey-Global/verity/issues/2709)) ([9d3bcc1](https://github.com/Heey-Global/verity/commit/9d3bcc12d8a7978a4deb2a9811d3084258e16290))
+
+## [4.97.1](https://github.com/Heey-Global/verity/compare/v4.97.0...v4.97.1) (2026-11-19)
+
+
+### Bug Fixes
+
+* **deps:** update dependency @agentclientprotocol/sdk to v2.7.0 ([#2692](https://github.com/Heey-Global/verity/issues/2692)) ([5acf3b5](https://github.com/Heey-Global/verity/commit/5acf3b5b8946d3bd36b685936d00ac422b26ffdf))
+* **sandbox:** provide pnpm and yarn through pinned Corepack ([#2689](https://github.com/Heey-Global/verity/issues/2689)) ([26db6fa](https://github.com/Heey-Global/verity/commit/26db6fa44dced309721d1d067ea9bf4a03842d57))
+
+## [4.97.0](https://github.com/Heey-Global/verity/compare/v4.96.0...v4.97.0) (2026-11-18)
+
+
+### Features
+
+* **dependencies:** share unchanged dependency files across sessions ([#2683](https://github.com/Heey-Global/verity/issues/2683)) ([0f77af5](https://github.com/Heey-Global/verity/commit/0f77af568277f8155c8d2cf534f7f40d0a7a802d))
+
+
+### Bug Fixes
+
+* **dependencies:** discard activated trees unchanged since activation ([#2675](https://github.com/Heey-Global/verity/issues/2675)) ([f0d8b6a](https://github.com/Heey-Global/verity/commit/f0d8b6a77fb73319196b632709105a032f18fa5a))
+* **server:** fetch the pinned anchor image before protected builds ([#2678](https://github.com/Heey-Global/verity/issues/2678)) ([f94fbdb](https://github.com/Heey-Global/verity/commit/f94fbdbbfa5cfc5ffc393997486cdf6e0bdcae2f))
+* **server:** wake sleeping projects for session handoffs ([#2684](https://github.com/Heey-Global/verity/issues/2684)) ([4da47ba](https://github.com/Heey-Global/verity/commit/4da47ba42b3fb9e925f4b19b8ea4197f69597e9d))
+* **team:** report missing team sharing instead of waiting for a link forever ([#2686](https://github.com/Heey-Global/verity/issues/2686)) ([336a83d](https://github.com/Heey-Global/verity/commit/336a83d07e66654e4b866649bda2231289be32e8))
+
+## [4.96.0](https://github.com/Heey-Global/verity/compare/v4.95.1...v4.96.0) (2026-11-17)
+
+
+### Features
+
+* **server:** report the data volume breakdown in capacity messages ([#2651](https://github.com/Heey-Global/verity/issues/2651)) ([215b51b](https://github.com/Heey-Global/verity/commit/215b51bca99a151c3c58dbb858ab87f7bef34024))
+
+
+### Bug Fixes
+
+* **deps:** update agent clis ([#2650](https://github.com/Heey-Global/verity/issues/2650)) ([85659c1](https://github.com/Heey-Global/verity/commit/85659c1c6c968745cd1456f437005a43dcdee701))
+* **deps:** update dependency fast-xml-parser to v5.12.1 ([#2648](https://github.com/Heey-Global/verity/issues/2648)) ([962ebf5](https://github.com/Heey-Global/verity/commit/962ebf52295d7819418e1b9df67400797c280050))
+* **server:** stop reporting maintenance locks as running sessions ([#2659](https://github.com/Heey-Global/verity/issues/2659)) ([d981f8f](https://github.com/Heey-Global/verity/commit/d981f8f70501e7075aafd613b49131fb3a3ff211))
+* **settings:** consolidate AI accounts without reconnecting ([#2637](https://github.com/Heey-Global/verity/issues/2637)) ([0a6bc82](https://github.com/Heey-Global/verity/commit/0a6bc8267d8ab7bcd8de8a7c3ac0dee12f76be56))
+* **storage:** bound preserved dependency copies and Egress stages and bundles ([#2644](https://github.com/Heey-Global/verity/issues/2644)) ([f8a0b4f](https://github.com/Heey-Global/verity/commit/f8a0b4fdd850fdc9022cfe6796e84378bceda390))
+
+## [4.95.1](https://github.com/Heey-Global/verity/compare/v4.95.0...v4.95.1) (2026-11-16)
+
+
+### Bug Fixes
+
+* **deps:** update agent clis ([#2609](https://github.com/Heey-Global/verity/issues/2609)) ([0f016cb](https://github.com/Heey-Global/verity/commit/0f016cbff56b5019463e63cbc55e9a4371f8d95c))
+* **deps:** update dependency @napi-rs/canvas to v1.1.1 ([#2610](https://github.com/Heey-Global/verity/issues/2610)) ([21d8062](https://github.com/Heey-Global/verity/commit/21d8062d95afcc0d10e37b15d10b791825616345))
+* **deps:** update dependency kysely to v0.29.9 ([#2611](https://github.com/Heey-Global/verity/issues/2611)) ([96066e3](https://github.com/Heey-Global/verity/commit/96066e3d7d3e159a439c8adbbe1dd945b2c12584))
+* **deps:** update dependency ws to v8.23.0 ([#2614](https://github.com/Heey-Global/verity/issues/2614)) ([a6e4d5f](https://github.com/Heey-Global/verity/commit/a6e4d5f6f77c391d7e3a0f94661688c33658190f))
+* **forge:** coalesce PR polling and honor recovery deadlines ([#2617](https://github.com/Heey-Global/verity/issues/2617)) ([e2d9551](https://github.com/Heey-Global/verity/commit/e2d95519a9ab91b120a1c177251e0cec814d2ef8))
+* **forge:** suspend background PR work for paused projects ([#2626](https://github.com/Heey-Global/verity/issues/2626)) ([666603e](https://github.com/Heey-Global/verity/commit/666603e4e436b32528fcb72e5eccf11b4be7053f))
+* **sandbox:** recover services across nightly and manual updates ([#2623](https://github.com/Heey-Global/verity/issues/2623)) ([1638a2e](https://github.com/Heey-Global/verity/commit/1638a2e2a41b86ee49d753af98bd9d5daff43e8a))
+* **server:** enforce member isolation across models and credentials ([#2618](https://github.com/Heey-Global/verity/issues/2618)) ([44af8a8](https://github.com/Heey-Global/verity/commit/44af8a8f1fc4e694c4057aaeeda83d0b3f05d950))
+* **server:** restore missing code workspaces before session turns ([#2619](https://github.com/Heey-Global/verity/issues/2619)) ([8f7d296](https://github.com/Heey-Global/verity/commit/8f7d29614f18918304550becbaecd89904ec55b2))
+* **team:** bound join admission and preserve replay credentials ([#2625](https://github.com/Heey-Global/verity/issues/2625)) ([3e4934c](https://github.com/Heey-Global/verity/commit/3e4934ce3bc154414d9b9883b8f28127c15d9570))
+* **team:** persist app access before completing project joins ([#2629](https://github.com/Heey-Global/verity/issues/2629)) ([5f85785](https://github.com/Heey-Global/verity/commit/5f8578554f28cc1d04442189c7e07b9b4a4487b1))
+
 ## [4.95.0](https://github.com/Heey-Global/verity/compare/v4.94.0...v4.95.0) (2026-11-15)
 
 

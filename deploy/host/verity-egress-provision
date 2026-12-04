@@ -9,12 +9,30 @@ lock=${VERITY_INSTALL_LOCK:?}
 [[ $(( 8#$(stat -c %a "$lock") & 8#22 )) = 0 ]] || die 'installer lock is writable by other users'
 exec 8<>"$lock"
 flock -n 8 || die 'another installer is running'
+# The host timer and launchers share this fence; install.lock is held only by
+# the child provisioner, so it cannot protect a stage before submission.
+[[ ! -L /var/lib/verity-egress ]] || die 'unsafe state directory'
+install -d -m 0700 /var/lib/verity-egress
+[[ ! -L /var/lib/verity-egress/provision.lock ]] || die 'unsafe staging lock'
+exec 7>/var/lib/verity-egress/provision.lock
+flock -n 7 || die 'stage maintenance is running'
+installer_option=''
+if [[ -n ${VERITY_INSTALL_LOCK_HOST_PATH:-} ]]; then
+  [[ $VERITY_INSTALL_LOCK_HOST_PATH =~ ^/[a-zA-Z0-9_./-]+$ && $VERITY_INSTALL_LOCK_HOST_PATH != *'/../'* ]] || die 'unsafe host installer lock path'
+  installer_option="--installer-lock '$VERITY_INSTALL_LOCK_HOST_PATH'"
+fi
 identifier=${VERITY_EGRESS_PROVISION_ID:?}
 [[ $identifier =~ ^[a-f0-9]{24}$ ]] || die 'invalid provisioning identity'
 stage=/var/lib/verity-egress/provision/$identifier
 unit=verity-egress-provision-$identifier.service
 phase=staging
 failure=command_failed
+# Fixed name of the staging command group, reported instead of its output.
+# `preflight` covers the path checks between installing the trap below and
+# observing the job state; earlier lock failures exit without a diagnostic.
+step=preflight
+# Conservative until staging establishes that this operation left no earlier work.
+prior_work=1
 # Only fixed diagnostic values may cross the host/helper trust boundary.
 # Slurping requires exactly one object, rejecting mixed or repeated output.
 diagnostic_filter='
@@ -34,6 +52,23 @@ report_failure() {
   local status=$?
   trap - EXIT
   if (( status != 0 )); then
+    if [[ $phase = staging && -n $step ]]; then
+      # Discard only a new stage that failed before it could change the database.
+      # Leaving it behind would make a later retry indistinguishable from legacy work.
+      if (( ! prior_work )) && [[ $step != config && $step != launcher && -e $stage ]]; then
+        if ! (rm -rf -- "$stage" && sync -f "${stage%/*}") 2>/dev/null; then
+          prior_work=1
+        fi
+      fi
+      # Updaters that predate named staging steps relay only their own reason
+      # vocabulary; these two reasons keep the leading causes visible to them.
+      diagnostics=$(jq -cn --arg step "$step" --argjson prior "$prior_work" \
+        '{step:$step}
+         + ({assessment_authorization: {reason: "assessment_authorization_invalid"},
+             config: {reason: "provisioning_failed"}}[$step] // {})
+         + (if $prior == 0 and $step != "config" and $step != "launcher"
+            and $step != "preflight" then {hostUnchanged:true} else {} end)')
+    fi
     jq -cn --arg id "$identifier" --arg phase "$phase" --arg code "$failure" --argjson status "$status" \
       --argjson diagnostics "$diagnostics" \
       '{version:1,kind:"egress-provisioning",operationId:$id,phase:$phase,code:$code,exitCode:$status} + $diagnostics'
@@ -97,32 +132,79 @@ wait_for_result() {
     esac
   done
 }
+# Every completed operation used to keep its full staged release (about 200 MiB)
+# forever. Only the stopped job's receipt is needed afterwards: `attempt` and
+# `result.json` keep a completed success idempotent. Readiness is withdrawn
+# first, so a retry interrupted mid-removal stages afresh instead of launching
+# a partial payload. Removal never follows links and never fails provisioning.
+compact_stage() {
+  local dir=$1
+  [[ -d $dir && ! -L $dir ]] || return 0
+  rm -f -- "$dir/ready" 2>/dev/null || true
+  sync -f "$dir" 2>/dev/null || true
+  find "$dir" -mindepth 1 -maxdepth 1 ! -name attempt ! -name result.json -exec rm -rf -- {} + \
+    2>/dev/null || true
+}
+# True only when the manager positively reports the unit as stopped or unknown.
+unit_stopped() {
+  local reply key value load='' active=''
+  reply=$(timeout --kill-after=1s 5s systemctl show --property=LoadState --property=ActiveState "$1" 2>/dev/null) ||
+    [[ $reply == *'LoadState=not-found'* ]] || return 1
+  while IFS='=' read -r key value; do
+    case $key in ActiveState) active=$value ;; LoadState) load=$value ;; esac
+  done <<<"$reply"
+  [[ ($load = loaded || $load = not-found) && ($active = inactive || $active = failed) ]]
+}
+# Every launcher holds the installer lock from its start, through staging and
+# submission, until it exits, so no stage below is being written or can gain a
+# running job between this check and its removal.
+compact_stopped_stages() {
+  local dir name
+  for dir in /var/lib/verity-egress/provision/*; do
+    name=${dir##*/}
+    [[ $name =~ ^[a-f0-9]{24}$ && $name != "$identifier" && -d $dir && ! -L $dir ]] || continue
+    [[ -e $dir/ready || -e $dir/release || -e $dir/config || -e $dir/apply.sh ]] || continue
+    unit_stopped "verity-egress-provision-$name.service" || continue
+    compact_stage "$dir"
+  done
+}
 # A host oneshot outlives a disconnected Docker job. Never rewrite its input.
 [[ ! -L /var/lib/verity-egress/provision && ! -L $stage ]] || die 'unsafe staging directory'
 observe
 if [[ $state = active || $state = activating || $state = deactivating || $state = reloading ]]; then
   wait_for_result
+  compact_stage "$stage"
   exit
 fi
+# Older helpers could change the database before writing an attempt, and
+# maintenance could later leave only the empty stage directory.
+if [[ $load = not-found || $state = inactive ]] && [[ ! -e $stage ]]; then
+  prior_work=0
+fi
 phase=staging
+step=stage_prepare
 install -d -m 0700 /var/lib/verity-egress/provision
+compact_stopped_stages
 if [[ -f $stage/attempt && ! -L $stage/attempt ]]; then
   read_attempt
   if valid_result && jq -e '.exitCode == 0 and .available == true' "$stage/result.json" >/dev/null; then
     [[ $state != failed ]] || fail host_failed
+    compact_stage "$stage"
     exit 0
   fi
 fi
 if [[ ! -f $stage/ready ]]; then
-  [[ ! -e $stage ]] || rm -rf -- "$stage"
   install -d -m 0700 "$stage"
+  # Preserve the directory and launch records while replacing the payload.
+  find "$stage" -mindepth 1 -maxdepth 1 ! -name attempt ! -name result.json \
+    -exec rm -rf -- {} +
+  step=release_copy
   cp -a /opt/verity-install/egress-release "$stage/release"
+  step=scripts
   install -m 0600 /opt/verity-install/scripts/project-egress-install.py "$stage/project-egress-install.py"
   install -m 0600 /opt/verity-install/scripts/project-egress-managed.py "$stage/project-egress-managed.py"
-  export VERITY_EGRESS_EXISTING_AUTHORITY=/etc/verity-egress/authority.json
-  export VERITY_EGRESS_EXISTING_RELAY=/etc/verity-egress/relay.json
-  node /app/packages/server/dist/project-egress-managed-config-main.js "$stage/config"
   if [[ -n ${VERITY_EGRESS_ASSESSMENT_CHANNEL_PATH:-} ]]; then
+    step=assessment_authorization
     # Only the installed updater supplies this read-only authority; image identity
     # alone cannot distinguish stable and staging (they share a signed digest).
     /usr/bin/python3 - "$stage/assessment-authorization.json" <<'ASSESSMENT'
@@ -146,9 +228,17 @@ with open(sys.argv[1], 'x') as output:
     json.dump(value, output)
 ASSESSMENT
   fi
+  export VERITY_EGRESS_EXISTING_AUTHORITY=/etc/verity-egress/authority.json
+  export VERITY_EGRESS_EXISTING_RELAY=/etc/verity-egress/relay.json
+  step=config
+  # Persist the stage itself before the configuration helper can change the database.
+  sync -f "$stage"
+  node /app/packages/server/dist/project-egress-managed-config-main.js "$stage/config"
+  step=launcher
   touch "$stage/ready"
   sync -f "$stage"
 fi
+step=launcher
 # Refresh only a stopped job's launcher, including staging left by older releases.
 # Bind completion to this launch so a stale success cannot satisfy a retry.
 attempt_file=$(mktemp "$stage/.attempt.XXXXXXXXXXXX")
@@ -193,7 +283,7 @@ fi
 /usr/bin/python3 '$stage/project-egress-managed.py' provision '$stage/release' \\
   --control-gid '${VERITY_EGRESS_CONTROL_GID:-65531}' \\
   --relay-config '$stage/config/relay.json' --authority-config '$stage/config/authority.json' \\
-  --database-config '$stage/config/database.json' $assessment_option 2>&1 | {
+  --database-config '$stage/config/database.json' $assessment_option $installer_option 2>&1 | {
   # Drain excess output so diagnostics cannot block provisioning or grow disk use.
   head -c 4097
   cat >/dev/null
@@ -212,6 +302,7 @@ if timeout --kill-after=1s 10s systemd-run --quiet --collect --unit="$unit" --se
   --property=NoNewPrivileges=yes --property=PrivateTmp=yes \
   /bin/bash "$stage/apply.sh" >/dev/null 2>&1; then
   wait_for_result
+  compact_stage "$stage"
 else
   status=$?
   failure=start_unverified

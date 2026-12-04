@@ -247,11 +247,75 @@ describe('managed dev servers', () => {
     await manager.start('s1', 'Demo', 'agent');
     expect(manager.hasRunningSessionServers('s1')).toBe(true);
     expect(manager.hasRunningSessionServers('s2')).toBe(false);
-    expect(manager.hasRunningServers('p1')).toBe(true);
+    expect(manager.hasRunningServers('p1')).toBe(false);
+    expect(manager.hasUnverifiedServers('p1')).toBe(true);
     await manager.stop('s1', 'Demo');
     await manager.tick();
     expect(manager.hasRunningSessionServers('s1')).toBe(false);
   });
+
+  it('expires listener evidence when supervision stops and invalidates a vanished listener', async () => {
+    await manager.add('s1', { name: 'Demo', command: 'node server.mjs' });
+    await manager.start('s1', 'Demo', 'agent');
+    const run = sandbox.started[0]!;
+    sandbox.listen(run.instanceId, Number(run.env.PORT));
+    await manager.tick();
+    expect(manager.hasRunningServers('p1')).toBe(true);
+    expect(manager.hasUnverifiedServers('p1')).toBe(false);
+    now += 6_001;
+    expect(manager.hasRunningServers('p1')).toBe(false);
+    expect(manager.hasUnverifiedServers('p1')).toBe(true);
+    await manager.tick();
+    expect(manager.hasRunningServers('p1')).toBe(true);
+    sandbox.listeners.splice(0);
+    await manager.tick();
+    expect(manager.hasRunningServers('p1')).toBe(false);
+    expect(manager.hasUnverifiedServers('p1')).toBe(true);
+  });
+
+  it.each(['sandbox', 'sandbox--person'])(
+    'requires a fresh scan in %s rather than renewing cached listener proof',
+    async (containerName) => {
+      await manager.close();
+      manager = new ManagedDevServerManager({
+        store: ctx.store,
+        runtime: sandbox.runtime,
+        localShares: shares.local,
+        networkPorts: [8100, 8101],
+        now: () => now,
+        sandboxWorktree: (_project: ProjectRecord, worktree: string) => worktree,
+        sandboxContainer: async () => containerName,
+      });
+      await manager.add('s1', { name: 'Demo', command: 'npm run dev' });
+      await manager.start('s1', 'Demo', 'agent');
+      const run = sandbox.started[0]!;
+      sandbox.listen(run.instanceId, Number(run.env.PORT));
+      const cached = [...sandbox.listeners];
+      const scans = vi.spyOn(sandbox.runtime, 'listListeningProcesses');
+      scans.mockImplementation(async (_project, options) =>
+        options?.fresh ? [...sandbox.listeners] : cached,
+      );
+      await manager.tick();
+      expect(manager.hasRunningServers('p1')).toBe(true);
+      expect(manager.hasVerifiedInstance(run.instanceId)).toBe(true);
+      scans.mockClear();
+      sandbox.listeners.splice(0); // npm remains alive after its server child stopped.
+      now += 2_000;
+      await manager.tick();
+      expect(manager.hasRunningServers('p1')).toBe(false);
+      expect(manager.hasVerifiedInstance(run.instanceId)).toBe(false);
+      expect(manager.hasUnverifiedServers('p1')).toBe(true);
+      expect(scans).toHaveBeenCalledWith(expect.objectContaining({ containerName }), {
+        fresh: true,
+      });
+      now += MANAGED_SILENT_LIMIT_MS + 1;
+      await manager.tick();
+      expect(await instanceOf()).toMatchObject({
+        state: 'crashed',
+        detail: 'Stopped answering on its port',
+      });
+    },
+  );
 
   it('starts an entry with its own port and reports running only once the port answers', async () => {
     await manager.add('s1', {
@@ -478,31 +542,115 @@ describe('managed dev servers', () => {
 
   // A sleeping sandbox must not turn the switch into an error: the start is
   // recorded, the sandbox wakes, and supervision starts the server afterwards.
-  it('wakes a sleeping sandbox and starts the server once it is up', async () => {
-    const wake = vi.fn(async () => {
+  it.each([false, true])(
+    'starts after wake even when a prior process survives: %s',
+    async (survives) => {
+      const wake = vi.fn(async () => {
+        await ctx.store.updateProjectState('p1', 'active');
+      });
+      await manager.close();
+      manager = new ManagedDevServerManager({
+        store: ctx.store,
+        runtime: sandbox.runtime,
+        localShares: shares.local,
+        networkPorts: [8100, 8101],
+        sandboxWorktree: (_project: ProjectRecord, worktree: string) => worktree,
+        wakeSandbox: wake,
+        now: () => now,
+      });
+      await manager.add('s1', { name: 'Demo', command: 'node server.mjs' });
+      if (survives) await manager.start('s1', 'Demo', 'agent');
+      await ctx.store.updateProjectState('p1', 'sleeping');
+      await manager.start('s1', 'Demo', 'agent');
+      expect(await instanceOf()).toMatchObject({ state: 'starting', detail: 'Waking sandbox…' });
+      expect(manager.hasRunningServers('p1')).toBe(false);
+      expect(manager.hasUnverifiedServers('p1')).toBe(true);
+      expect(wake).toHaveBeenCalledWith('p1', 's1');
+      expect(sandbox.started).toHaveLength(survives ? 1 : 0);
+      await vi.waitFor(async () =>
+        expect((await ctx.store.getProject('p1'))?.state).toBe('active'),
+      );
+      now += 10_000;
+      await manager.tick();
+      expect(sandbox.started).toHaveLength(survives ? 2 : 1);
+      if (survives) expect(sandbox.stop).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([false, true])(
+    'fences the previous sandbox before launching a queued start (missing: %s)',
+    async (missing) => {
+      await manager.close();
+      manager = new ManagedDevServerManager({
+        store: ctx.store,
+        runtime: sandbox.runtime,
+        networkPorts: [8100, 8101],
+        sandboxWorktree: (_project, worktree) => worktree,
+        sandboxContainer: async (_project, userId) => `sandbox-${userId ?? 'shared'}`,
+        wakeSandbox: async () => {},
+        sandboxRunning: async () => !missing,
+        now: () => now,
+      });
+      const entry = await manager.add('s1', { name: 'Demo', command: 'node server.mjs' });
+      await manager.approve('s1', 'Demo', { command: entry.command, workdir: '.' });
+      await manager.start('s1', 'Demo', 'operator', { person: 'first' });
+      const id = sandbox.started[0]!.instanceId;
+      await ctx.store.updateProjectState('p1', 'sleeping');
+      await manager.start('s1', 'Demo', 'operator', { person: 'second' });
+      expect((await ctx.store.managedDevServers.getInstance(id))?.previousRunSandboxUserId).toBe(
+        'first',
+      );
       await ctx.store.updateProjectState('p1', 'active');
-    });
+      if (missing) sandbox.stop.mockRejectedValueOnce(new Error('sandbox missing'));
+      await manager.tick();
+      expect(sandbox.stop).toHaveBeenCalledWith(
+        expect.objectContaining({ containerName: 'sandbox-first' }),
+        id,
+      );
+      expect(sandbox.started).toHaveLength(2);
+      expect(
+        (await ctx.store.managedDevServers.getInstance(id))?.previousRunSandboxUserId,
+      ).toBeNull();
+    },
+  );
+
+  // The queued start already names the new runner, so a direct start that only
+  // compared runners would launch beside the old process and its injected secrets.
+  it('fences the previous sandbox before a direct start after wake', async () => {
     await manager.close();
     manager = new ManagedDevServerManager({
       store: ctx.store,
       runtime: sandbox.runtime,
-      localShares: shares.local,
       networkPorts: [8100, 8101],
-      sandboxWorktree: (_project: ProjectRecord, worktree: string) => worktree,
-      wakeSandbox: wake,
+      sandboxWorktree: (_project, worktree) => worktree,
+      sandboxContainer: async (_project, userId) => `sandbox-${userId ?? 'shared'}`,
+      wakeSandbox: async () => {},
+      sandboxRunning: async () => true,
       now: () => now,
     });
-    await manager.add('s1', { name: 'Demo', command: 'node server.mjs' });
+    const entry = await manager.add('s1', { name: 'Demo', command: 'node server.mjs' });
+    await manager.approve('s1', 'Demo', { command: entry.command, workdir: '.' });
+    await manager.start('s1', 'Demo', 'operator', { person: 'first' });
+    const id = sandbox.started[0]!.instanceId;
     await ctx.store.updateProjectState('p1', 'sleeping');
-    await manager.start('s1', 'Demo', 'agent');
-    expect(await instanceOf()).toMatchObject({ state: 'starting', detail: 'Waking sandbox…' });
-    expect(manager.hasRunningServers('p1')).toBe(true);
-    expect(wake).toHaveBeenCalledWith('p1', 's1');
-    expect(sandbox.started).toHaveLength(0);
-    await vi.waitFor(async () => expect((await ctx.store.getProject('p1'))?.state).toBe('active'));
-    now += 10_000;
-    await manager.tick();
+    await manager.start('s1', 'Demo', 'operator', { person: 'second' });
+    await ctx.store.updateProjectState('p1', 'active');
+
+    sandbox.stop.mockRejectedValueOnce(new Error('docker unavailable'));
+    await expect(
+      manager.start('s1', 'Demo', 'operator', { person: 'second' }),
+    ).rejects.toMatchObject({ statusCode: 503 });
     expect(sandbox.started).toHaveLength(1);
+
+    await manager.start('s1', 'Demo', 'operator', { person: 'second' });
+    expect(sandbox.stop).toHaveBeenCalledWith(
+      expect.objectContaining({ containerName: 'sandbox-first' }),
+      id,
+    );
+    expect(sandbox.started).toHaveLength(2);
+    expect(
+      (await ctx.store.managedDevServers.getInstance(id))?.previousRunSandboxUserId,
+    ).toBeNull();
   });
 
   // A parent process (npm, a watcher) can outlive its crashed server; the
@@ -654,7 +802,7 @@ describe('managed dev servers', () => {
 
     // An expired link with Local off leaves nothing anyone can open; the server
     // must not keep running unnoticed and keep the sandbox awake.
-    it('stops when the last public link ends while Local is off', async () => {
+    it.each([false, true])('stops after the last public link ends (retry: %s)', async (retry) => {
       await approvedDemo();
       await manager.start('s1', 'Demo', 'operator', { local: false });
       const instanceId = await listen();
@@ -662,6 +810,36 @@ describe('managed dev servers', () => {
       await manager.publicLinkEnded(instanceId);
       expect((await instanceOf()).state).toBe('running');
       await ctx.store.transitionPublicPreviewShare(share.id, ['active', 'creating'], 'expired', {});
+      if (retry) sandbox.stop.mockRejectedValueOnce(new Error('Docker unavailable'));
+      await manager.publicLinkEnded(instanceId);
+      if (retry) {
+        expect((await instanceOf()).state).toBe('running');
+        await manager.tick();
+      }
+      expect((await instanceOf()).state).toBe('stopped');
+    });
+
+    // Docker cannot stop a process in a deleted personal sandbox. Retrying would
+    // keep the instance marked running, and supervision retrying, forever.
+    it('stops after the last public link ends in a deleted sandbox', async () => {
+      await manager.close();
+      manager = new ManagedDevServerManager({
+        store: ctx.store,
+        runtime: sandbox.runtime,
+        canSupervise: () => supervisionReady,
+        localShares: shares.local,
+        networkPorts: [8100, 8101],
+        sandboxWorktree: (_project: ProjectRecord, worktree: string) =>
+          worktree.replace('/clone', '/work'),
+        sandboxRunning: async () => false,
+        now: () => now,
+      });
+      await approvedDemo();
+      await manager.start('s1', 'Demo', 'operator', { local: false });
+      const instanceId = await listen();
+      const share = await publicLink(instanceId);
+      await ctx.store.transitionPublicPreviewShare(share.id, ['active', 'creating'], 'expired', {});
+      sandbox.stop.mockRejectedValueOnce(new Error('No such container'));
       await manager.publicLinkEnded(instanceId);
       expect((await instanceOf()).state).toBe('stopped');
     });

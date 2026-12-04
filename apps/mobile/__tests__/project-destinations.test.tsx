@@ -22,14 +22,18 @@ const grant = {
   expiresAt: null,
 };
 const policy = { revision: 7, requests: { example: request }, grants: [grant] };
-function setup() {
+function setup(canDecide = true) {
   const client = {
     getProjectEgress: jest.fn().mockResolvedValue(policy),
     decideProjectEgress: jest.fn().mockResolvedValue(undefined),
     revokeProjectEgress: jest.fn().mockResolvedValue(undefined),
   };
   const view = render(
-    <ProjectDestinations client={client as unknown as VerityClient} projectId="project-a" />,
+    <ProjectDestinations
+      client={client as unknown as VerityClient}
+      projectId="project-a"
+      canDecide={canDecide}
+    />,
   );
   return { client, view };
 }
@@ -137,4 +141,33 @@ it('never renders a late response for a different project', async () => {
     'project-a',
     'project-b',
   ]);
+});
+
+it('offers unanswered requests without a deadline after returning to settings', async () => {
+  const client = {
+    getProjectEgress: jest.fn().mockResolvedValue({
+      ...policy,
+      requests: { example: { ...request, createdAt: 1, expiresAt: null } },
+    }),
+    decideProjectEgress: jest.fn().mockResolvedValue(undefined),
+  };
+  render(<ProjectDestinations client={client as unknown as VerityClient} projectId="project-a" />);
+  await screen.findByText('Waiting for your decision');
+  fireEvent.press(screen.getByLabelText('Allow example.com · TCP 443 for one hour'));
+  await waitFor(() =>
+    expect(client.decideProjectEgress).toHaveBeenCalledWith('project-a', {
+      requestId: request.id,
+      revision: 7,
+      allow: true,
+    }),
+  );
+});
+
+it('shows the rules to someone without manage, with nothing to decide', async () => {
+  // Deciding, reopening and revoking need manage; a creator without it reaches
+  // this screen to pause the sandbox (ADR 0023 §1).
+  setup(false);
+  expect(await screen.findByText('example.com · TCP 443')).toBeTruthy();
+  expect(screen.getByText('dns.example.com · UDP 53')).toBeTruthy();
+  expect(screen.queryByLabelText(/^(Allow|Deny|Revoke|Request approval again)/)).toBeNull();
 });

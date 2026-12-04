@@ -56,7 +56,7 @@ export default function MaintenanceMockup() {
         onAction={ignore}
       />
 
-      <SectionHeader title="Content" variant="eyebrow" />
+      <SectionHeader title="Content" />
       <Group>
         <Row
           leading={{ icon: 'book-open' }}

@@ -1,5 +1,33 @@
 # Changelog
 
+## [2.10.0](https://github.com/Heey-Global/verity/compare/website-v2.9.1...website-v2.10.0) (2026-12-02)
+
+
+### Features
+
+* show invited members only what their project rights allow ([#3181](https://github.com/Heey-Global/verity/issues/3181)) ([d0284c1](https://github.com/Heey-Global/verity/commit/d0284c128a6553029fd32cbb890e705facbd10bb))
+
+## [2.9.1](https://github.com/Heey-Global/verity/compare/website-v2.9.0...website-v2.9.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **website:** enable Umami campaign attribution on production hosts ([#3136](https://github.com/Heey-Global/verity/issues/3136)) ([bf1c034](https://github.com/Heey-Global/verity/commit/bf1c034f1b6e501fccfd829bc421818dca5f3cc6))
+
+## [2.9.0](https://github.com/Heey-Global/verity/compare/website-v2.8.2...website-v2.9.0) (2026-11-30)
+
+
+### Features
+
+* **website:** track key interactions with Umami ([#3113](https://github.com/Heey-Global/verity/issues/3113)) ([23c8530](https://github.com/Heey-Global/verity/commit/23c8530fb36d846e83df7fa62fbf3f2eb2c005bb))
+
+## [2.8.2](https://github.com/Heey-Global/verity/compare/website-v2.8.1...website-v2.8.2) (2026-11-30)
+
+
+### Bug Fixes
+
+* **website:** switch analytics to Umami ([#3105](https://github.com/Heey-Global/verity/issues/3105)) ([2b489a6](https://github.com/Heey-Global/verity/commit/2b489a60d80911842fea9cc48e1f36d95a5e88bc))
+
 ## [2.8.1](https://github.com/Heey-Global/verity/compare/website-v2.8.0...website-v2.8.1) (2026-11-05)
 
 

@@ -1,9 +1,11 @@
 // The shared building blocks of docs/design-system.md § 5. Screens import from
 // here rather than styling their own buttons, rows, fields, statuses or sheets.
 export { Button, IconButton } from './Button';
-export { Card, CardHead, Group, Row, ToggleRow } from './Card';
+export { Card, CardHead, CardInset, Group, Row, ToggleRow } from './Card';
+export type { Leading } from './Card';
 export { FilterChips } from './FilterChips';
 export { OptionList } from './OptionList';
+export { PinnedScroll, pinnedCardLayout } from './PinnedScroll';
 export { SearchField } from './SearchField';
 export { SectionHeader } from './SectionHeader';
 export { ConfirmSheet, Sheet, SheetHeaderButton, useConfirm, type ConfirmRequest } from './Sheet';
@@ -17,6 +19,9 @@ export { InlineEdit } from './InlineEdit';
 export { HintBox, TextField } from './TextField';
 export { Toggle } from './Toggle';
 export { UsageRing, type UsageRingLevel } from './UsageRing';
-export { CaptureField } from './CaptureField';
+export { PhaseBar } from './PhaseBar';
+export { MetricTile, MetricTiles, ShareBar } from './MetricTile';
+export { WeekLine } from './WeekLine';
+export { ResourceFigure, ResourceMeter } from './ResourceMeter';
 
 export { useTextPrompt } from './TextPrompt';

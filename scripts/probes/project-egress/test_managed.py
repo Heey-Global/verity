@@ -2,6 +2,7 @@
 import importlib.util
 import io
 import json
+import subprocess
 import os
 from pathlib import Path
 import tempfile
@@ -56,6 +57,8 @@ class ManagedTests(unittest.TestCase):
 
     def execute(self, *args):
         self.calls.append(args)
+        if '--property=Version' in args:
+            return '259'
         if '--property=ActiveState' in args:
             return 'inactive'
         if 'show' in args:
@@ -67,6 +70,31 @@ class ManagedTests(unittest.TestCase):
     def provision(self, check=lambda *_: None, run=None, **kwargs):
         return managed.provision(self.source, self.relay, self.authority, CONTROL_GID,
                                  self.root, run or self.execute, check, group_setup=lambda *_: None, **kwargs)
+
+    def test_prepare_only_installs_maintenance_without_controller_dependencies(self):
+        installer = self.root / '.verity-install.lock'
+        installer.touch(mode=0o600)
+        self.provision(prepare_only=True, installer_lock=installer)
+        self.assertTrue((self.root / managed.MAINTENANCE_UNIT).exists())
+        self.assertTrue((self.root / managed.MAINTENANCE_TIMER).exists())
+        self.assertFalse((self.root / managed.RECOVERY_UNIT).exists())
+        self.assertFalse((self.root / 'opt/verity-egress').exists())
+        self.assertNotIn(('/usr/bin/systemctl', 'start', managed.SERVICE), self.calls)
+        self.assertIn(('/usr/bin/systemctl', 'enable', '--now', 'verity-egress-maintenance.timer'), self.calls)
+
+    def test_prepare_only_without_systemd_still_prepares_server_control_paths(self):
+        installer = self.root / '.verity-install.lock'
+        installer.touch(mode=0o600)
+        def unavailable_manager(*args):
+            if args == ('/usr/bin/systemctl', 'show', '--property=Version', '--value'):
+                raise FileNotFoundError('No systemctl in the disposable Alpine host')
+            return self.execute(*args)
+        result = self.provision(prepare_only=True, installer_lock=installer, run=unavailable_manager)
+        self.assertFalse(result['available'])
+        self.assertTrue((self.root / 'etc/verity-egress-server/control.key').exists())
+        self.assertFalse((self.root / managed.MAINTENANCE_UNIT).exists())
+        self.assertFalse((self.root / managed.MAINTENANCE_TIMER).exists())
+        self.assertFalse(any(command[0] == '/usr/bin/systemctl' for command in self.calls))
 
     def test_protected_toolchain_is_immutable_and_helper_is_transactional(self):
         self.assertTrue(self.provision()['available'])
@@ -128,6 +156,104 @@ class ManagedTests(unittest.TestCase):
         with self.assertRaises((OSError, ValueError)):
             self.provision()
         self.assertNotIn(('/usr/bin/systemctl', 'start', managed.SERVICE), self.calls)
+
+    def old_release(self, label, age):
+        files = {name: self.source.joinpath(name).read_bytes() + label.encode() for name in managed.ASSETS}
+        identity = managed.base.digest(b''.join(name.encode() + files[name] for name in managed.ASSETS))
+        release = self.root / managed.RELEASES / identity
+        managed.prepare_release(release, files)
+        os.utime(release, (1_000_000 + age, 1_000_000 + age))
+        return release
+
+    def process_table(self, *commands):
+        proc = self.root / 'proc'
+        proc.mkdir(exist_ok=True)
+        for pid, command in enumerate(commands, start=100):
+            (proc / str(pid)).mkdir()
+            (proc / str(pid) / 'cmdline').write_bytes(command.encode().replace(b' ', b'\0'))
+        (proc / 'self').mkdir(exist_ok=True)
+
+    # Every provisioning run published another read-only bundle of about 200 MiB
+    # and nothing ever removed one, so a host collected dozens.
+    def test_provisioning_keeps_current_prepared_and_newest_releases_only(self):
+        self.process_table()
+        self.provision()
+        current = (self.root / 'opt/verity-egress').resolve()
+        old = [self.old_release(str(age), age) for age in range(5)]
+        withdrawn = self.root / managed.RELEASES / '.retired-0123456789abcdef'
+        (withdrawn / 'nested').mkdir(parents=True)
+        (withdrawn / 'nested' / 'node').write_text('left by an interrupted run')
+        (withdrawn / 'nested').chmod(0o555)
+        self.provision()
+        remaining = sorted(path.name for path in (self.root / managed.RELEASES).iterdir())
+        self.assertEqual(remaining, sorted([current.name, old[4].name, old[3].name]))
+        self.assertEqual((self.root / 'opt/verity-egress').resolve(), current)
+
+    def test_current_release_is_kept_however_old_and_however_linked(self):
+        self.process_table()
+        self.provision()
+        current = (self.root / 'opt/verity-egress').resolve()
+        os.utime(current, (1, 1))
+        link = self.root / 'opt/verity-egress'
+        link.unlink()
+        link.symlink_to(os.path.relpath(current, link.parent))
+        old = [self.old_release(str(age), age) for age in range(4)]
+        managed.prune_releases(self.root, set())
+        self.assertTrue(current.exists())
+        self.assertEqual(sorted(p.name for p in (self.root / managed.RELEASES).iterdir()),
+                         sorted([current.name, old[3].name, old[2].name]))
+
+    def test_release_named_by_a_running_process_is_kept(self):
+        self.provision()
+        old = [self.old_release(str(age), age) for age in range(4)]
+        self.process_table('/usr/bin/node ' + str(old[0] / 'project-egress-host-main.mjs') + ' deny')
+        managed.prune_releases(self.root, set())
+        self.assertTrue(old[0].exists())
+        self.assertFalse(old[1].exists())
+
+    def test_release_of_a_process_started_through_the_link_is_kept(self):
+        self.provision()
+        old = [self.old_release(str(age), age) for age in range(4)]
+        self.process_table('/opt/verity-egress/node /opt/verity-egress/project-egress-host-main.mjs')
+        (self.root / 'proc/100/exe').symlink_to(old[0] / 'node')
+        managed.prune_releases(self.root, set())
+        self.assertTrue(old[0].exists())
+        self.assertFalse(old[1].exists())
+
+    def test_unreadable_process_table_or_pending_journal_removes_nothing(self):
+        self.provision()
+        old = [self.old_release(str(age), age) for age in range(4)]
+        # No process table: no release can be shown unused.
+        self.assertEqual(self.provision()['available'], True)
+        self.assertTrue(all(path.exists() for path in old))
+        self.process_table()
+        journal = self.root / managed.JOURNAL
+        journal.write_text('{}')
+        self.assertEqual(managed.prune_releases(self.root, set()), [])
+        self.assertTrue(all(path.exists() for path in old))
+        journal.unlink()
+        self.assertEqual(len(managed.prune_releases(self.root, set())), 2)
+
+    def test_release_pruning_never_follows_links_or_foreign_entries(self):
+        self.process_table()
+        self.provision()
+        outside = Path(self.temp.name) / 'outside'
+        outside.mkdir()
+        (outside / 'keep').write_text('keep')
+        releases = self.root / managed.RELEASES
+        (releases / ('f' * 64)).symlink_to(outside)
+        (releases / 'not-a-release').mkdir()
+        old = [self.old_release(str(age), age) for age in range(3)]
+        managed.prune_releases(self.root, set())
+        self.assertEqual((outside / 'keep').read_text(), 'keep')
+        self.assertTrue((releases / ('f' * 64)).is_symlink())
+        self.assertTrue((releases / 'not-a-release').is_dir())
+        self.assertFalse(old[0].exists())
+        (self.root / 'opt/verity-egress').unlink()
+        (self.root / 'opt/verity-egress').mkdir()
+        self.old_release('x', -1)
+        self.old_release('y', -2)
+        self.assertEqual(managed.prune_releases(self.root, set()), [])
 
     def test_prior_release_without_protected_assets_remains_recoverable(self):
         files = {name: self.source.joinpath(name).read_bytes() for name in managed.LEGACY_ASSETS}
@@ -360,6 +486,8 @@ class ManagedTests(unittest.TestCase):
                 registry = self.root / 'var/lib/verity-egress/registry.json'
                 managed.base.atomic_file(registry, json.dumps({'version': 1, 'records': [
                     {'retired': False, 'containers': {'relay': relay_id}}]}).encode(), 0o600)
+            if 'container' in args and 'ls' in args and args[-1] == 'id=' + relay_id:
+                return relay_id
             if 'container' in args and 'inspect' in args:
                 self.calls.append(args)
                 return json.dumps([{'Id': relay_id, 'Config': {'Image': old_image}}])
@@ -479,6 +607,42 @@ class ManagedTests(unittest.TestCase):
         self.provision(run=run)
         self.assertEqual(observed, [True])
 
+    def test_stopped_relay_reconciliation_ignores_absence_but_not_docker_failure(self):
+        relay = 'a' * 64
+        registry = self.root / 'var/lib/verity-egress/registry.json'
+        managed.base.atomic_file(registry, json.dumps({
+            'version': 1, 'records': [{'retired': False, 'containers': {'relay': relay}}],
+        }).encode(), 0o600)
+        target = json.dumps({'image': 'sha256:' + 'b' * 64})
+
+        def missing(*args):
+            self.assertEqual(args[-2:], ('--filter', 'id=' + relay))
+            return ''
+
+        self.assertEqual(json.loads(managed.reconcile_stopped_relay_policy(
+            self.root, missing, target)), json.loads(target))
+
+        for still_present in (False, True):
+            listings = iter([relay, relay if still_present else ''])
+
+            def removed_during_inspect(*args):
+                if 'ls' in args:
+                    return next(listings)
+                raise subprocess.CalledProcessError(1, args)
+
+            if still_present:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    managed.reconcile_stopped_relay_policy(self.root, removed_during_inspect, target)
+            else:
+                self.assertEqual(json.loads(managed.reconcile_stopped_relay_policy(
+                    self.root, removed_during_inspect, target)), json.loads(target))
+
+        def unavailable(*args):
+            raise RuntimeError('daemon unavailable')
+
+        with self.assertRaisesRegex(RuntimeError, 'daemon unavailable'):
+            managed.reconcile_stopped_relay_policy(self.root, unavailable, target)
+
     def test_stopped_relay_reconciliation_rejects_unknown_third_or_changed_contract(self):
         old, older, target, foreign = ['sha256:' + c * 64 for c in 'abcd']
         self.relay.write_text(json.dumps({'image': old, 'packetEnforcement': True}))
@@ -492,6 +656,8 @@ class ManagedTests(unittest.TestCase):
             managed.base.atomic_file(self.root / 'var/lib/verity-egress/registry.json',
                 json.dumps({'version': 1, 'records': records}).encode(), 0o600)
             def run(*args):
+                if 'ls' in args:
+                    return args[-1].removeprefix('id=')
                 index = int(args[-1][0]) - 1
                 return json.dumps([{'Id': args[-1], 'Config': {'Image': images[index]}}])
             with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
@@ -638,6 +804,95 @@ class ManagedTests(unittest.TestCase):
         self.assertFalse(any('start' in cmd for cmd in self.calls[failure + 1:]))
         self.assertFalse(any('docker.service' in cmd or 'docker.socket' in cmd for cmd in self.calls))
         self.assertTrue(any(cmd[-1] == 'deny' for cmd in self.calls[failure + 1:]))
+
+    def failed_upgrade_with_serving_controller(self, restart_fails=False, expected=RuntimeError):
+        self.provision()
+        previous = (self.root / 'opt/verity-egress').resolve()
+        (self.source / 'node').write_bytes(b'updated node')
+        self.manifest['node'] = managed.base.digest(b'updated node')
+        self.save_manifest()
+        self.calls.clear()
+        rolled_back = []
+
+        def run(*args):
+            self.execute(*args)
+            if '--property=ActiveState' in args:
+                return 'active'
+            if 'is-active' in args:
+                if not rolled_back:
+                    rolled_back.append(True)
+                    raise RuntimeError('private activation detail')
+                if restart_fails:
+                    raise RuntimeError('private restart detail')
+            return 'loaded' if 'show' in args else ''
+
+        with self.assertRaises(expected) as failed:
+            self.provision(run=run)
+        return previous, failed.exception
+
+    # Without the restart a failed update silently leaves project network
+    # protection without any controller until someone starts it by hand.
+    def test_failed_activation_restarts_and_verifies_the_previous_controller(self):
+        previous, error = self.failed_upgrade_with_serving_controller()
+        self.assertEqual((self.root / 'opt/verity-egress').resolve(), previous)
+        self.assertFalse((self.root / managed.JOURNAL).exists())
+        deny = max(i for i, cmd in enumerate(self.calls) if cmd[-1] == 'deny')
+        bootstrap = self.calls.index(('/usr/bin/systemctl', 'start', 'verity-egress-bootstrap.service'), deny)
+        restart = self.calls.index(('/usr/bin/systemctl', 'start', managed.SERVICE), bootstrap)
+        self.assertIn(('/usr/bin/systemctl', 'is-active', '--quiet', managed.SERVICE), self.calls[restart + 1:])
+        self.assertEqual(managed.base.failure_diagnostic(error), {'reason': 'activation_failed', 'step': 'activation'})
+        status = json.loads((self.root / 'run/verity-egress/status.json').read_text())
+        self.assertEqual(status, {'version': 1, 'state': 'ready', 'reason': 'ready'})
+
+    def test_rollback_restores_assessed_runtimes_before_restarting_the_controller(self):
+        order = []
+        with patch.object(managed, 'restore_previous_runtime',
+                          side_effect=lambda root, run, previous: order.append(('restore', previous))):
+            previous, _ = self.failed_upgrade_with_serving_controller()
+        self.assertEqual(order, [('restore', str(previous))])
+        reset = self.calls.index(('/usr/bin/systemctl', 'reset-failed', 'verity-egress-bootstrap.service', managed.SERVICE))
+        self.assertLess(reset, self.calls.index(('/usr/bin/systemctl', 'start', managed.SERVICE), reset))
+
+    def test_unrestorable_runtime_reports_recovery_failure_without_starting(self):
+        with patch.object(managed, 'restore_previous_runtime', side_effect=ValueError('private detail')):
+            _, error = self.failed_upgrade_with_serving_controller(expected=ValueError)
+        self.assertEqual(managed.base.failure_diagnostic(error), {'reason': 'recovery_failed', 'step': 'recovery'})
+        deny = max(i for i, cmd in enumerate(self.calls) if cmd[-1] == 'deny')
+        self.assertNotIn(('/usr/bin/systemctl', 'start', managed.SERVICE), self.calls[deny:])
+        self.assertIn(('/usr/bin/systemctl', 'stop', managed.SERVICE), self.calls[deny:])
+
+    def test_unknown_controller_state_keeps_it_stopped_after_rollback(self):
+        self.provision()
+        previous = (self.root / 'opt/verity-egress').resolve()
+        (self.source / 'node').write_bytes(b'updated node')
+        self.manifest['node'] = managed.base.digest(b'updated node')
+        self.save_manifest()
+        self.calls.clear()
+
+        def run(*args):
+            self.execute(*args)
+            if '--property=ActiveState' in args:
+                raise RuntimeError('private probe detail')
+            if 'is-active' in args:
+                raise RuntimeError('private activation detail')
+            return 'loaded' if 'show' in args else ''
+
+        with self.assertRaisesRegex(RuntimeError, 'activation detail'):
+            self.provision(run=run)
+        self.assertEqual((self.root / 'opt/verity-egress').resolve(), previous)
+        deny = max(i for i, cmd in enumerate(self.calls) if cmd[-1] == 'deny')
+        self.assertFalse(any('start' in cmd for cmd in self.calls[deny + 1:]))
+
+    def test_failed_controller_restart_after_rollback_reports_recovery_failure(self):
+        previous, error = self.failed_upgrade_with_serving_controller(restart_fails=True)
+        self.assertEqual((self.root / 'opt/verity-egress').resolve(), previous)
+        # Restart=on-failure would otherwise retry a failing preflight forever.
+        restart = max(i for i, cmd in enumerate(self.calls) if cmd == ('/usr/bin/systemctl', 'start', managed.SERVICE))
+        self.assertIn(('/usr/bin/systemctl', 'stop', managed.SERVICE), self.calls[restart + 1:])
+        self.assertEqual(managed.base.failure_diagnostic(error), {'reason': 'recovery_failed', 'step': 'recovery'})
+        status = json.loads((self.root / 'run/verity-egress/status.json').read_text())
+        self.assertEqual(status['reason'], 'controller_failed')
+        self.assertNotIn('private', json.dumps(managed.base.failure_diagnostic(error)))
 
     def crash_upgrade(self):
         self.provision()

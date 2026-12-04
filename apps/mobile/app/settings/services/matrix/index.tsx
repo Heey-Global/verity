@@ -14,8 +14,9 @@ import { settingsStyles as styles } from '../../../../components/settings/settin
 import { StatusPill } from '../../../../components/StatusPill';
 import { createVerityClient } from '../../../../lib/client';
 import { Button } from '../../../../components/ui';
+import { AdministratorOnly } from '../../../../components/settings/AdministratorOnly';
 
-export default function MatrixScreen() {
+function MatrixScreenContent() {
   const client = useMemo(() => createVerityClient(), []);
   if (!client) {
     return (
@@ -250,5 +251,13 @@ function MatrixView({ client }: { client: VerityClient }) {
         </SettingsPanel>
       ) : null}
     </SettingsScaffold>
+  );
+}
+
+export default function MatrixScreen() {
+  return (
+    <AdministratorOnly service="Matrix" screenTitle="Matrix">
+      <MatrixScreenContent />
+    </AdministratorOnly>
   );
 }

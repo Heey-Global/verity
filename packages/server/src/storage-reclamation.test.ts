@@ -216,3 +216,30 @@ it('includes the shared scheduled runner cache report in Reclaim now without con
   expect(status.result?.blockers).toContain(caches.blockers[0]);
   expect(status.result?.filesystemFreeBytesChange).toBeNull();
 });
+// Every category reported a count only, so "0 removed" and "removed but
+// unmeasured" looked alike and no effect of a pass could be verified.
+it('reports what each category freed, with null for an unmeasured category', async () => {
+  const service = new StorageReclamation({
+    collect: async () => ({ ...report, buildCacheBytes: 7, exclusiveImageLayerBytes: 5 }),
+    worktrees: () =>
+      ({
+        comparedDependencyBytes: 11,
+        sharedDependencyBytes: 13,
+        dependenciesRemoved: ['a'],
+        worktreesRetired: [],
+        blockers: [],
+      }) as never,
+  });
+  await service.start();
+  await vi.waitFor(async () => expect((await service.status()).state).toBe('completed'));
+  expect((await service.status()).result?.freed).toEqual({
+    estimatedImageBytes: 1e12,
+    exclusiveImageLayerBytes: 5,
+    buildCacheBytes: 7,
+    volumesRemoved: 0,
+    relaysRemoved: 0,
+    dependencyBytes: 11,
+    sharedDependencyBytes: 13,
+    runnerCacheBytes: null,
+  });
+});

@@ -1,6 +1,7 @@
 import type { EventStore } from '@verity/store';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { legacyAdministratorId } from './view-state-routes.js';
 
 const messageSearchCursor = z
   .string()
@@ -30,7 +31,10 @@ const messageSearchQuery = z.object({
 });
 
 export interface MessageSearchRouteDeps {
-  eventStore: Pick<EventStore, 'searchMessages'>;
+  eventStore: Pick<
+    EventStore,
+    'searchMessages' | 'isActiveAdministrator' | 'listReadableProjectIds'
+  >;
 }
 
 /** Registers full-text search across visible session messages. */
@@ -42,7 +46,14 @@ export function registerMessageSearchRoute(
     const query = messageSearchQuery.parse(request.query);
     const cursor = query.cursor;
     const limit = query.limit ?? 30;
+    // A member searches only the projects they may read; an administrator, and the
+    // single operator without accounts, search everything.
+    const viewer = request.localUserId ?? legacyAdministratorId;
+    const projectIds = (await deps.eventStore.isActiveAdministrator(viewer))
+      ? undefined
+      : await deps.eventStore.listReadableProjectIds(viewer);
     const items = await deps.eventStore.searchMessages({
+      ...(projectIds !== undefined ? { projectIds } : {}),
       query: query.q,
       ...(query.sessionId !== undefined ? { sessionId: query.sessionId } : {}),
       ...(query.projectId !== undefined ? { projectId: query.projectId } : {}),

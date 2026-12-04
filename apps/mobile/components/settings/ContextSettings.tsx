@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createVerityClient } from '../../lib/client';
-import { Button, TextField, useConfirm } from '../ui';
+import { useProjectAccess } from '../../lib/useProjectAccess';
+import { Button, Text, TextField, useConfirm } from '../ui';
 import { ProjectInstructionsSettings } from './ProjectInstructionsSettings';
 import { SettingsGroup, SettingsMessage, SettingsPanel, SettingsScaffold } from './SettingsChrome';
 
@@ -15,7 +16,8 @@ export function ContextSettings(props: ContextSettingsProps) {
 }
 
 /** Personal context and project Memory. Saving one field preserves the other from the
- *  same revision; conflicts keep the draft. Project Instructions have their own screen. */
+ *  same revision; conflicts keep the draft. Project Instructions have their own screen.
+ *  Changing project Memory needs manage; anyone else reads it. */
 function ContextSettingsEditor({ projectId, kind }: ContextSettingsProps) {
   const client = useMemo(() => createVerityClient(), []);
   const [snapshot, setSnapshot] = useState<Snapshot>();
@@ -24,6 +26,9 @@ function ContextSettingsEditor({ projectId, kind }: ContextSettingsProps) {
   const [saving, setSaving] = useState(false);
   const [confirm, confirmSheet] = useConfirm();
   const title = kind === 'instructions' ? 'Instructions' : 'Memory';
+  // Read-only until the project confirmed manage, so no editor is taken away.
+  const projectRights = useProjectAccess(projectId ? client : null, projectId ?? '');
+  const editable = projectId === undefined || projectRights?.manage === true;
   const load = useCallback(
     async (preserveDraft = false) => {
       if (!client) return;
@@ -95,15 +100,17 @@ function ContextSettingsEditor({ projectId, kind }: ContextSettingsProps) {
       }}
       // The screen's one main action, pinned clear of the home indicator (§ 5.1).
       footer={
-        <Button
-          label="Save"
-          fullWidth
-          loading={saving}
-          disabled={!snapshot || unchanged}
-          onPress={() => {
-            void save(draft);
-          }}
-        />
+        editable ? (
+          <Button
+            label="Save"
+            fullWidth
+            loading={saving}
+            disabled={!snapshot || unchanged}
+            onPress={() => {
+              void save(draft);
+            }}
+          />
+        ) : undefined
       }
     >
       <SettingsGroup
@@ -111,21 +118,29 @@ function ContextSettingsEditor({ projectId, kind }: ContextSettingsProps) {
         description={
           kind === 'instructions'
             ? 'Your rules across projects. Visible only to you.'
-            : 'Facts learned by the agent. Review, edit or clear them here. Clearing does not erase past conversations.'
+            : editable
+              ? 'Facts learned by the agent. Review, edit or clear them here. Clearing does not erase past conversations.'
+              : 'Facts learned by the agent. Project managers edit or clear them.'
         }
       >
         <SettingsPanel>
-          <TextField
-            label={title}
-            value={draft}
-            onChangeText={setDraft}
-            multiline
-            lines={{ min: 8, max: 24 }}
-            maxLength={limit}
-            disabled={!snapshot || saving}
-            labelAccessory={undefined}
-          />
-          {snapshot && snapshot[kind].length > 0 ? (
+          {editable ? (
+            <TextField
+              label={title}
+              value={draft}
+              onChangeText={setDraft}
+              multiline
+              lines={{ min: 8, max: 24 }}
+              maxLength={limit}
+              disabled={!snapshot || saving}
+              labelAccessory={undefined}
+            />
+          ) : (
+            <Text variant="body" tone={draft.length > 0 ? undefined : 'muted'} selectable>
+              {draft.length > 0 ? draft : snapshot ? `No ${title} yet.` : ''}
+            </Text>
+          )}
+          {editable && snapshot && snapshot[kind].length > 0 ? (
             <Button
               label={`Clear ${title}`}
               variant="destructive"

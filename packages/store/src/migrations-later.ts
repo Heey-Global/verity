@@ -1,3 +1,23 @@
+import { capacityLeasesMigration } from './capacity-leases-migration.js';
+import { brokeredToolApprovalMigration } from './brokered-tool-approval-migration.js';
+import { projectQAMigration } from './project-qa-migration.js';
+import { sessionMessageRecencyMigration } from './session-message-recency-migration.js';
+import { projectCodePermissionMigration } from './project-code-permission-migration.js';
+import { sessionCreatorMigration } from './session-creator-migration.js';
+import { changeSubmissionsMigration } from './change-submissions-migration.js';
+import { githubRepositoryIdentityMigration } from './github-repository-identity-migration.js';
+import { dopplerConnectionsMigration } from './doppler-connections-migration.js';
+import { networkShareMemberAccessMigration } from './network-share-member-access-migration.js';
+import { networkSharesMigration } from './network-shares-migration.js';
+import { serverMonitoringMigration } from './server-monitoring-migration.js';
+import { qaActivityMigration } from './qa-activity-migration.js';
+import { qaCaseSessionsMigration } from './qa-case-sessions-migration.js';
+import { qaRepairNowMigration } from './qa-repair-now-migration.js';
+import { personalOverviewMigration } from './personal-overview-migration.js';
+import { sessionIssueLinksMigration } from './session-issue-links-migration.js';
+import { qaMetricsMigration } from './qa-metrics-migration.js';
+import { sessionProcessReportsMigration } from './session-process-reports-migration.js';
+import { sessionEventStatsDeleteMigration } from './session-event-stats-delete-migration.js';
 import { sql, type Kysely } from 'kysely';
 import type { Migration } from 'kysely/migration';
 
@@ -557,3 +577,192 @@ migrations['0226_team_join_replay_device'] = {
       drop column device_token_id`.execute(db);
   },
 };
+
+migrations['0227_sandbox_update_state'] = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`create table sandbox_update_state (
+      project_id text primary key references projects(id) on delete cascade,
+      value jsonb not null
+    )`.execute(db);
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`drop table sandbox_update_state`.execute(db);
+  },
+};
+
+migrations['0228_administrator_provider_accounts'] = {
+  // The original administrator manages the original encrypted logins through
+  // My AI accounts. Collapse any separately connected personal account into
+  // that same refresh pipeline, without decrypting or exchanging credentials.
+  async up(db: Kysely<unknown>): Promise<void> {
+    const administrator = '00000000-0000-4000-8000-000000000001';
+    for (const [provider, column] of [
+      ['claude', 'claude_code_oauth_credentials_json'],
+      ['codex', 'codex_auth_json'],
+    ] as const) {
+      await sql`insert into verity_settings (id, ${sql.ref(column)})
+        select 'global', credential from user_provider_connections
+        where user_id = ${administrator} and provider = ${provider}
+        on conflict (id) do update set ${sql.ref(column)} = excluded.${sql.ref(column)}`.execute(
+        db,
+      );
+    }
+    await sql`insert into verity_settings (id, opencode_api_key, opencode_base_url, opencode_models)
+      select 'global', credential, base_url, models from user_provider_connections
+      where user_id = ${administrator} and provider = 'opencode'
+      on conflict (id) do update set opencode_api_key = excluded.opencode_api_key,
+        opencode_base_url = excluded.opencode_base_url, opencode_models = excluded.opencode_models,
+        opencode_disabled_models = null`.execute(db);
+    await sql`delete from user_provider_connections where user_id = ${administrator}`.execute(db);
+  },
+  async down(): Promise<void> {
+    // Credentials stay with the original refresh pipeline on rollback.
+  },
+};
+
+migrations['0229_session_coordination_requests'] = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`create table session_coordination_requests (
+      source_session_id text not null references sessions(session_id) on delete cascade,
+      request_id text not null,
+      fingerprint text not null,
+      target_session_id text not null,
+      phase text not null default 'reserved' check (phase in ('reserved','created','linked','delivered')),
+      result jsonb,
+      primary key (source_session_id, request_id)
+    )`.execute(db);
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`drop table session_coordination_requests`.execute(db);
+  },
+};
+
+migrations['0230_brokered_tool_approvals'] = brokeredToolApprovalMigration;
+
+migrations['0231_assistant_handoffs'] = {
+  // One row per session the assistant handed work to, so it can later read back that
+  // session's published outcome summary — and only for sessions it briefed itself.
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`create table assistant_handoffs (
+      target_session_id text primary key references sessions(session_id) on delete cascade,
+      assistant_session_id text not null,
+      project_id text not null references projects(id) on delete cascade,
+      user_id text,
+      title text not null,
+      handed_off_at timestamptz not null
+    )`.execute(db);
+    await sql`create index assistant_handoffs_recent
+      on assistant_handoffs(user_id, handed_off_at desc)`.execute(db);
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`drop table assistant_handoffs`.execute(db);
+  },
+};
+
+migrations['0232_assistant_handoff_results'] = {
+  // The result a handoff's target published, recorded once per publication so it is announced
+  // exactly once and the conversation can show it on the handoff card.
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table assistant_handoffs
+      add column result_seq bigint,
+      add column result_delivered boolean,
+      add column result_summary text check (char_length(result_summary) <= 300),
+      add column result_blocker text check (char_length(result_blocker) <= 300),
+      add column result_at timestamptz`.execute(db);
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table assistant_handoffs
+      drop column result_seq, drop column result_delivered,
+      drop column result_summary, drop column result_blocker, drop column result_at`.execute(db);
+  },
+};
+
+migrations['0233_project_inquiry_human_approval'] = {
+  // Inquiries are approved per request now; a standing grant only admits
+  // questions without a card. The flag records that a person allowed this one
+  // request, independent of whether the deciding user id is known. Changes that
+  // were already decided under the previous flow keep their approval.
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table project_inquiries
+      add column human_approved boolean not null default false`.execute(db);
+    await sql`update project_inquiries set human_approved = true
+      where kind = 'change' and status in ('approved','queued','answered')`.execute(db);
+    await sql`update project_inquiries set status = 'pending'
+      where kind = 'change' and status = 'provisioning'`.execute(db);
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table project_inquiries drop column human_approved`.execute(db);
+  },
+};
+
+migrations['0234_project_qa'] = projectQAMigration;
+
+migrations['0235_dependency_capacity_leases'] = capacityLeasesMigration;
+
+migrations['0236_session_message_recency_index'] = sessionMessageRecencyMigration;
+
+migrations['0237_project_code_permission'] = projectCodePermissionMigration;
+
+migrations['0238_session_creators'] = sessionCreatorMigration;
+migrations['0239_change_submissions'] = changeSubmissionsMigration;
+
+migrations['0240_session_repository_pull_requests'] = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table session_repository_workspaces
+      add column if not exists pull_request_history jsonb`.execute(db);
+  },
+  async down(): Promise<void> {
+    // The previous version ignores this column. Keeping it preserves history if reapplied.
+  },
+};
+migrations['0241_github_repository_ids'] = githubRepositoryIdentityMigration;
+migrations['0242_doppler_connections'] = dopplerConnectionsMigration;
+
+migrations['0243_managed_dev_server_run_authority'] = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table managed_dev_server_instances add column last_run_provider_authority text, add column previous_run_sandbox_user_id text`.execute(
+      db,
+    );
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    // During a sandbox handoff only this column names the sandbox whose process
+    // still holds injected secrets; the previous version would never stop it.
+    const pending = await sql<{ id: string }>`select id from managed_dev_server_instances
+      where previous_run_sandbox_user_id is not null limit 1`.execute(db);
+    if (pending.rows.length > 0)
+      throw new Error(
+        'Cannot downgrade while a managed dev server still has to stop its previous run. Stop the managed dev servers first.',
+      );
+    await sql`alter table managed_dev_server_instances drop column last_run_provider_authority, drop column previous_run_sandbox_user_id`.execute(
+      db,
+    );
+  },
+};
+
+migrations['0244_server_monitoring_settings'] = serverMonitoringMigration;
+migrations['0245_network_shares'] = networkSharesMigration;
+
+migrations['0246_session_pr_open_observations'] = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`create table session_pr_open_observations (
+      session_id text not null references sessions(session_id) on delete cascade,
+      repository_id text not null,
+      pr_url text not null,
+      primary key (session_id, repository_id, pr_url)
+    )`.execute(db);
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`drop table session_pr_open_observations`.execute(db);
+  },
+};
+
+migrations['0247_network_share_member_access'] = networkShareMemberAccessMigration;
+
+migrations['0248_qa_activity'] = qaActivityMigration;
+migrations['0249_session_event_stats_statement_delete'] = sessionEventStatsDeleteMigration;
+migrations['0250_qa_case_sessions'] = qaCaseSessionsMigration;
+migrations['0251_qa_metrics'] = qaMetricsMigration;
+migrations['0252_session_process_reports'] = sessionProcessReportsMigration;
+migrations['0253_qa_repair_now'] = qaRepairNowMigration;
+migrations['0254_personal_overview'] = personalOverviewMigration;
+migrations['0255_session_issue_links'] = sessionIssueLinksMigration;

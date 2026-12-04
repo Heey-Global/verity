@@ -70,6 +70,9 @@ export interface TaskListFilter {
   projectId?: string | null | undefined;
   sessionId?: string | undefined;
   statuses?: readonly TaskStatus[] | undefined;
+  origin?: TaskOrigin | undefined;
+  /** Keep only `done` tasks completed at or after this instant; other statuses are unaffected. */
+  doneSince?: Date | undefined;
 }
 
 export class TaskNotFoundError extends Error {
@@ -140,24 +143,74 @@ function isTerminal(status: TaskStatus): boolean {
  * which is scoped by session instead.
  */
 export class TaskStore {
+  /** Instances bound to a transaction keep their own empty set: the store that
+   *  opened the transaction announces once the write committed. */
+  private readonly listeners = new Set<() => void>();
+
   constructor(
     private readonly db: Kysely<Database>,
     private readonly cipher: SecretCipher = createPassthroughCipher(),
   ) {}
 
-  async list(filter: TaskListFilter): Promise<TaskRecord[]> {
-    let query = this.db
-      .selectFrom('tasks')
-      .selectAll()
-      .where('owner_user_id', '=', filter.ownerUserId);
+  /**
+   * Calls `listener` after every committed task write of this store. Live views
+   * learn of changes from it instead of sampling the list, so a writer that
+   * bypassed it would only show after the slow fallback read. Returns the
+   * unregistration.
+   */
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private changed(): void {
+    for (const listener of this.listeners) {
+      try {
+        listener();
+      } catch {
+        // An announcement must never fail the write it reports.
+      }
+    }
+  }
+
+  private listQuery(filter: TaskListFilter) {
+    let query = this.db.selectFrom('tasks').where('owner_user_id', '=', filter.ownerUserId);
     if (filter.projectId === null) query = query.where('project_id', 'is', null);
     else if (filter.projectId !== undefined)
       query = query.where('project_id', '=', filter.projectId);
     if (filter.sessionId !== undefined) query = query.where('session_id', '=', filter.sessionId);
     if (filter.statuses !== undefined && filter.statuses.length > 0)
       query = query.where('status', 'in', [...filter.statuses]);
-    const rows = await query.orderBy('sort', 'asc').orderBy('created_at', 'asc').execute();
+    if (filter.origin !== undefined) query = query.where('origin', '=', filter.origin);
+    const { doneSince } = filter;
+    if (doneSince !== undefined)
+      query = query.where((eb) =>
+        eb.or([
+          eb('status', '<>', 'done'),
+          eb('completed_at', '>=', doneSince),
+          // A done row without a completion time cannot be placed outside the window.
+          eb('completed_at', 'is', null),
+        ]),
+      );
+    return query.orderBy('sort', 'asc').orderBy('created_at', 'asc').orderBy('id', 'asc');
+  }
+
+  async list(filter: TaskListFilter): Promise<TaskRecord[]> {
+    const rows = await this.listQuery(filter).selectAll().execute();
     return rows.map((row) => this.record(row));
+  }
+
+  async listRevisions(filter: TaskListFilter) {
+    return this.listQuery(filter)
+      .select([
+        'id',
+        'revision',
+        'created_at as createdAt',
+        'project_id as projectId',
+        'session_id as sessionId',
+        'source_session_id as sourceSessionId',
+      ])
+      .execute();
   }
 
   /** Open and in-progress tasks assigned to a session, in list order. Not owner
@@ -224,7 +277,11 @@ export class TaskStore {
     if (!this.db.isTransaction)
       return this.db
         .transaction()
-        .execute((tx) => new TaskStore(tx, this.cipher).upsert(input, expectedRevision));
+        .execute((tx) => new TaskStore(tx, this.cipher).upsert(input, expectedRevision))
+        .then((task) => {
+          this.changed();
+          return task;
+        });
     // A replacement must not recreate a task another device deleted.
     if (expectedRevision !== undefined && expectedRevision > 0) {
       return this.patch(
@@ -316,7 +373,11 @@ export class TaskStore {
         .transaction()
         .execute((tx) =>
           new TaskStore(tx, this.cipher).patch(id, ownerUserId, patch, expectedRevision),
-        );
+        )
+        .then((task) => {
+          this.changed();
+          return task;
+        });
     const existing = await this.db
       .selectFrom('tasks')
       .select(['status', 'revision', 'session_id', 'project_id', 'title_generation_status'])
@@ -408,6 +469,7 @@ export class TaskStore {
       .where('updated_at', '<=', before)
       .returningAll()
       .execute();
+    if (rows.length > 0) this.changed();
     return rows.map((row) => this.record(row));
   }
 
@@ -432,7 +494,9 @@ export class TaskStore {
       .where('session_id', 'is', null)
       .returningAll()
       .executeTakeFirst();
-    return row === undefined ? undefined : this.record(row);
+    if (row === undefined) return undefined;
+    this.changed();
+    return this.record(row);
   }
 
   async delete(id: string, ownerUserId: string, expectedRevision?: number): Promise<boolean> {
@@ -446,7 +510,9 @@ export class TaskStore {
       const current = await this.get(id, ownerUserId);
       if (current !== undefined) throw new TaskRevisionConflictError(id, current.revision);
     }
-    return (result.numDeletedRows ?? 0n) > 0n;
+    const deleted = (result.numDeletedRows ?? 0n) > 0n;
+    if (deleted) this.changed();
+    return deleted;
   }
 
   private async lockSession(sessionId: string | null, projectId: string | null): Promise<void> {

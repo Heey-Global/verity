@@ -20,6 +20,8 @@ interface ForgejoPull {
   merged: boolean;
   mergeable?: boolean;
   updated_at?: string;
+  merged_at?: string | null;
+  closed_at?: string | null;
   user?: { login?: string } | null;
   head: { ref: string; sha: string; repo?: { full_name?: string } };
   base: { ref: string; sha: string };
@@ -141,7 +143,9 @@ export function createForgejoForgeProvider(options: {
     } catch {
       /* Permission discovery is best effort, never a denial by itself. */
     }
+    const completedAt = pull.merged_at ?? pull.closed_at;
     return {
+      ...(completedAt ? { completedAt } : {}),
       ...(typeof viewerCanMerge === 'boolean' ? { viewerCanMerge } : {}),
       number: pull.number,
       title: pull.title,
@@ -183,7 +187,7 @@ export function createForgejoForgeProvider(options: {
     boundRef?: ForgeRepoRef,
     observationScope?: object,
   ): ForgePrService => {
-    const lookup = async (branch: string) => {
+    const lookup = async (branch: string, number?: number) => {
       try {
         const ref = boundRef ?? (await options.identityFor(repoDir)());
         if (!ref) return null;
@@ -201,6 +205,7 @@ export function createForgejoForgeProvider(options: {
             const pull = pulls
               .filter(
                 (row) =>
+                  (number === undefined || row.number === number) &&
                   row.head.ref === branch &&
                   row.head.repo?.full_name?.toLowerCase() ===
                     `${ref.owner}/${ref.repo}`.toLowerCase(),

@@ -11,7 +11,7 @@ import {
 } from '@verity/events';
 import { isCodexModel } from '@verity/session';
 import type { EventStore, VeritySettingsRecord } from '@verity/store';
-import { measureLatencyPhase, type ProjectRecord } from '@verity/store';
+import { isLocalProject, measureLatencyPhase, type ProjectRecord } from '@verity/store';
 import { type FastifyBaseLogger } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { z, ZodError } from 'zod';
@@ -94,6 +94,7 @@ const PROJECT_RELAY_HANDOFF_RETRY_WINDOW_MS = 30_000;
  *  `buildServer` and {@link ServerDeps.branchCacheTtlMs}. */
 export const BRANCH_TTL_MS = 10_000;
 export const IDLE_LIST_BRANCH_TTL_MS = 60_000;
+export const IDLE_KNOWN_LIST_BRANCH_TTL_MS = 15 * 60_000;
 
 /** Shared empty answer for a deployment whose provisioner does not classify
  *  sandboxes (tests, non-relay setups) — allocating one per session summary on a
@@ -167,13 +168,16 @@ export function startProjectRelayMigrationScheduler(
           log.warn({ err }, 'sandbox update discovery failed');
           return undefined;
         });
-      const updateAvailable = new Set(
-        [...(updateStatuses?.entries() ?? [])]
-          .filter(([, status]) => status.state === 'available')
-          .map(([projectId]) => projectId),
-      );
+      const updateAvailable =
+        updateStatuses === undefined
+          ? undefined
+          : new Set(
+              [...updateStatuses.entries()]
+                .filter(([, status]) => status.state === 'available')
+                .map(([projectId]) => projectId),
+            );
       await reconcileRelays?.(projects, {
-        updateAvailable,
+        ...(updateAvailable === undefined ? {} : { updateAvailable }),
         // `activity` names what holds the sandbox — a turn, a dev server or a
         // shared preview — because each one ends differently, and a log that
         // always said "turn" sent readers looking for turns that did not exist.
@@ -200,7 +204,7 @@ export function startProjectRelayMigrationScheduler(
             info.imageUpdate
               ? 'sandbox image update completed after the project became idle'
               : info.envDrift
-                ? 'relay migration recreated a sandbox carrying half an env block'
+                ? 'relay migration recreated a drifted sandbox (half an env block or an outdated seccomp profile)'
                 : 'relay migration recreated a legacy sandbox onto its project network',
           ),
         // Not another recreate away: the sandbox came back drifted every time, so the
@@ -208,7 +212,7 @@ export function startProjectRelayMigrationScheduler(
         onEnvDriftUnresolved: (projectId, info) =>
           log.error(
             { projectId, attempts: info.attempts },
-            'giving up on an env-drifted sandbox: recreating it did not restore the missing env block',
+            'giving up on a drifted sandbox: recreating it did not restore the missing env block or seccomp profile',
           ),
         // Not another recreate away either: the sandbox was rebuilt and still runs
         // behind its target, so whatever builds it does not build FROM that target.
@@ -230,7 +234,7 @@ export function startProjectRelayMigrationScheduler(
               attempted: info.attempted,
               projectIds: info.projectIds.slice(0, 10),
             },
-            'reached the per-tick limit on env-drift recreates; the remaining sandboxes are repaired on later ticks',
+            'reached the per-tick limit on drift recreates; the remaining sandboxes are repaired on later ticks',
           ),
         onRepaired: (projectId, info) =>
           log.warn(
@@ -476,6 +480,34 @@ export function recordReleaseSummary(project: ProjectRecord): ReleaseSummary | n
     url: project.latestReleaseUrl ?? '',
     publishedAt: project.latestReleasePublishedAt,
   };
+}
+
+/** Whether the project overview may list a project: a repository synced from
+ *  the installation stays `absent` and unlisted until someone adds it. */
+export function appearsInProjectOverview(
+  project: Pick<ProjectRecord, 'state' | 'overviewVisible'>,
+): boolean {
+  return project.state !== 'absent' || project.overviewVisible === true;
+}
+
+/** Whether a project enters the overview through the project collection
+ *  (`project.listed`): shown, not hidden, and not the control plane, which the
+ *  overview adds by a setting of its own. */
+export function listedInProjectCollection(
+  project: Pick<ProjectRecord, 'state' | 'overviewVisible' | 'hiddenAt' | 'kind'>,
+): boolean {
+  return (
+    project.hiddenAt === null &&
+    !isControlPlaneProject(project) &&
+    appearsInProjectOverview(project)
+  );
+}
+
+/** Whether a project can have forge releases to show. Neither the
+ *  control-plane workspace nor a project without a GitHub repository has any;
+ *  looking them up would just mint tokens and 404. */
+export function projectHasReleases(project: Pick<ProjectRecord, 'kind'>): boolean {
+  return !isControlPlaneProject(project) && !isLocalProject(project) && project.kind !== 'forgejo';
 }
 
 /** Whether a settled release lookup (`ReleaseSummary`, or `null` for a confirmed
@@ -727,6 +759,31 @@ const turnAttachment = attachmentUploadSchema.refine(
   { message: 'attachment exceeds the size limit', path: ['data'] },
 );
 
+function base64Padding(data: string): number {
+  return data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
+}
+
+/**
+ * The attachments one turn may carry, with the per-attachment and total size caps
+ * of `POST /sessions/:id/turns`. Routes that send a turn another way (the Verity
+ * assistant's messages) take the same limits from here; an issue keeps its
+ * attachment index, so {@link describeRejectedTurnAttachments} can name the file
+ * when the array sits under `attachments`.
+ */
+export const turnAttachments = z
+  .array(turnAttachment)
+  .max(MAX_ATTACHMENTS)
+  .refine(
+    (attachments) =>
+      isAttachmentBase64TotalSizeAllowed(
+        attachments.map((attachment) => ({
+          base64Length: attachment.data.length,
+          paddingCharacters: base64Padding(attachment.data),
+        })),
+      ),
+    { message: 'attachments exceed the total size limit' },
+  );
+
 /** Ceiling on a file name echoed back in an error. The schema caps a VALID name
  * at 255, but this reads the REJECTED body, where nothing has been validated. */
 const MAX_ECHOED_FILE_NAME_LEN = 255;
@@ -820,7 +877,7 @@ export const turnBody = z
     prompt: z.string(),
     vulnerabilityFix: vulnerabilityFixRequest.optional(),
     ...turnCore,
-    attachments: z.array(turnAttachment).max(MAX_ATTACHMENTS).optional(),
+    attachments: turnAttachments.optional(),
     // Client-minted idempotency key for a replayable quick reply (ADR 0008). A
     // background-woken app may re-flush the same reply after iOS suspended it
     // before the 202; a repeat key returns the prior result instead of a second
@@ -830,20 +887,6 @@ export const turnBody = z
     // meeting request needs its own answer; steered, it shares the running reply.
     queueBehindActiveTurn: z.boolean().optional(),
   })
-  .refine(
-    (body) =>
-      isAttachmentBase64TotalSizeAllowed(
-        (body.attachments ?? []).map((attachment) => ({
-          base64Length: attachment.data.length,
-          paddingCharacters: attachment.data.endsWith('==')
-            ? 2
-            : attachment.data.endsWith('=')
-              ? 1
-              : 0,
-        })),
-      ),
-    { message: 'attachments exceed the total size limit', path: ['attachments'] },
-  )
   .refine((b) => b.prompt.trim().length > 0 || (b.attachments?.length ?? 0) > 0, {
     message: 'a turn needs a prompt or at least one attachment',
     path: ['prompt'],
@@ -1119,5 +1162,6 @@ export const WS_LIVE_PATH = /^\/live$/;
  *  `request.routeOptions.url`. */
 export const BINARY_UPLOAD_ROUTES = new Set([
   '/sessions/:id/files',
+  '/projects/:id/network-shares/folders/:folderId/files',
   '/sessions/:id/meetings/transcripts/stream',
 ]);

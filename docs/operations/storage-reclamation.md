@@ -34,7 +34,47 @@ protected. A modified or unknown package protects the entire private installatio
 preserving dependency resolution through locally patched transitive packages.
 Matching relative links to different source trees also protect an installation;
 matching link text alone is insufficient evidence. Nested private installations remain protected because their base-checkout
-copies are outside Node's ancestor lookup. No package-manager migration or writable hardlink sharing is required.
+copies are outside Node's ancestor lookup. No package-manager migration is required, and writable files are never shared.
+
+Activation shares the central inventory's files instead of copying them. Each
+package file in the session's `node_modules`, and in workspace `node_modules`
+trees, is a hard link to the inventory's file, which is made read-only first.
+Directories, symbolic links and npm's top-level receipts such as
+`.package-lock.json` stay the session's own, so tools can still create caches
+inside `node_modules`, and module resolution is unchanged. A session therefore
+adds its directories, not another copy of every package, and keeps working when
+the inventory is later retired. Writing a shared file fails with a permission
+error instead of changing every session at once; run
+`verity dependencies install --private` to give the session its own writable
+copies, for example before patching a package. If a shared file was already
+made writable, the next `install` in any session that shares it withdraws the
+inventory and fails once; running it again prepares a fresh inventory.
+Executable files stay private copies, because npm resets the mode of command
+targets whenever it links commands, and so do files in dot-directories directly
+under `node_modules`, such as `.prisma`, which generators rewrite in place. Where the filesystem refuses a
+link, activation copies that file and reports how many it copied. `install`
+checks for shared files that were made writable again (`status` does not, to
+stay fast): it withdraws the affected inventory so the next install prepares it
+afresh. The edit stays in the session that made it, or, when other sessions still
+share the file, in a preserved copy once that session installs again; another
+session that shared the edited file keeps it until its own next `install` finds
+it and activates the fresh inventory. An inventory that is already edited is never linked into
+another session. The protection rests on permission bits: a process running as
+root copies files instead of sharing them, and a file deliberately made writable,
+edited and made read-only again is not detected.
+
+Sessions activated before sharing hold private copies. While such a session is
+in use, collection replaces each file that is byte-identical, with the same
+execute bits, to the sealed inventory named by the session's receipt by a link
+to it, and reports the bytes as `sharedDependencyBytes`. Edited, unknown and
+already shared files, executable files, dot-directories and npm's receipts are
+left as they are, as are sessions whose `node_modules` belongs to root. The conversion never runs with more rights
+than the session has: a Server running as root performs it in a worker process
+under the owner of the session's `node_modules`, and skips it when it can do
+neither. A file that changes before its replacement is kept. A tree converted
+this way, or activated before this release, is no longer recorded as unchanged,
+so the next dependency change keeps it once as a preserved copy, which
+collection then removes like any other.
 
 Activating a new dependency version moves the session's previous installation
 to `verity-dependencies-preserved/<id>` in the worktree's Git directory, as
@@ -43,24 +83,126 @@ installation receipt names a central installation that is still present and
 every file is byte-identical to it. Links in the copy count as matching wherever
 the central installation has a link, because activation rewrites workspace
 links and a removed link deletes nothing it points to. Copies without a
-receipt, with any differing file, or whose central installation is gone stay in
-place and are reported as blockers.
+receipt, with any differing file, or whose central installation is gone are
+reported as recovery holds and retained until verification becomes possible or
+you explicitly choose how to recover or discard their contents. Age, a missing
+receipt or a retired central inventory never proves that package edits can be
+regenerated. The observation journal is diagnostic information only; corrupt,
+symlinked or future-dated records never authorize deletion.
 
-A session without a turn for three days gives up its private top-level
-`node_modules` and every preserved copy, whatever their contents: both are
-regenerated from the session's own lockfile with `verity-dependencies install`,
-and edits made directly inside them are not kept. Tracked files under
-`node_modules` still keep it. Workspace links are restored afterwards, so
+After three days without a turn, a session's private top-level `node_modules`
+becomes eligible for comparison against the exact central installation named by
+its receipt. A legacy installation without a receipt can qualify by matching the
+base checkout's installation byte for byte. Lockfile-declared workspace links
+may point to their own checkout's canonical declared workspace directory when
+the local and reference lockfiles agree, all three root manifests (session,
+reference and base checkout) declare that direct `packages/` or `apps/` workspace,
+and its canonical package manifest name matches the link's package slot in all
+three checkouts. Custom target redirects, aliases and internal `file:` links
+outside these declarations remain held.
+Workspace command links added only in the session's `.bin` directory also remain
+held when absent from the reference: restoring workspace package links alone
+does not restore those command links.
+Missing reference installations,
+local edits, unknown files, invalid receipts, tracked files and symlinked roots
+keep it in place. Workspace links are restored only after verified removal, so
 workspace imports keep resolving to the session's sources until it installs
 again. Source files stay; retiring a whole worktree still needs a week of
 idleness and a closed or merged pull request.
 
+A held dependency graph also protects its worktree from retirement, including
+preserved workspace links. `verity-dependencies-recovery.json` in the worktree's
+Git directory records the hold durably with the first observation, a bounded
+sample of paths and reasons, total hold count, sampled allocated bytes and an
+explicit completeness flag. The marker is at most 128 KiB and contains at most
+100 entries; truncated entries and incomplete filesystem observations are labeled.
+Runtime diagnostics also expose at most 20 validated `dependencyCopies` activation
+snapshots. Each includes the observation time, whether sharing was enabled, actual
+copied file and byte counts, and the free-space/inode admission inputs and reserve.
+These historical snapshots explain full-copy fallback; they are not current free
+space or deletion authority. Receipts larger than 128 KiB, symlinked receipts and
+invalid numeric or timestamp values are omitted.
+
+Runtime diagnostics expose `recoveryHolds` with the count, sampled bytes, oldest
+observation and completeness. Sampled bytes are a lower bound when incomplete,
+and deduplicate hard-linked files within each session measurement; they are not
+an estimate of reclaimable disk space. Observation never follows symlinks and
+stops with the pass budget. Dry runs neither remove copies nor write markers.
+
 Each session pass logs `session storage pass complete` with its duration,
-whether it reached every project, what it removed and its most frequent
-blocker reasons. A pass stopped by its budget continues after the session it
-was working on, so every session is reached over successive passes. A dev
-server or preview holds back only its own session's pass; a project-level
-public share and the orphan pass still hold the project.
+whether it reached every project, what it removed, its most frequent blocker
+reasons and its session coverage: how many sessions existed, how many it
+reached, and how many of those it skipped because a dev server, preview, spawn
+or teardown held them, because they have no recorded activity, or because a
+turn or move was running. A pass stopped by its one-minute budget continues
+after the session it was working on, and starts again on its own 15 minutes
+later, until one pass reaches every project; it no longer waits for the next
+daily or low-disk maintenance pass. A failure on one preserved copy no longer
+keeps the other copies or an idle session's private installation in place. A dev
+server or preview holds back only its own session's pass. A public share holds
+the session it names, or the session its dev server previews; a share naming
+neither serves the main checkout and holds no session worktree, and a share
+whose dev server cannot be resolved holds every session. Sessions whose
+worktree lies outside the project's `.verity-sessions` (Documents sessions and
+other layouts) are skipped before any claim and counted as `unmanaged`;
+Documents sessions are expected there, while any other layout is still reported
+as a blocker. Because one pass covers only what its budget reaches,
+`worktrees.cycle` sums passes, sessions visited, removals and removed dependency
+bytes since the last pass that reached every project. In a running project a
+session is collected under its own hold only: turns in other sessions of the
+project do not defer it. Sleeping projects and the orphan pass still use the
+project-wide mutation, since only they need a maintenance sandbox for Git.
+
+## Low-disk warning
+
+When less than 30 GiB are free on the disk holding the Server's data, the
+session list carries the server-level notice `storage_low` ("Disk almost full —
+N GB free of M GB …"), which the app shows above the list. It follows a sealed
+secret store and precedes Updater notices, since a full disk stops the database
+and every session with it. The Server measures the disk at most once a minute.
+
+## Data volume breakdown
+
+The maintenance pass also measures where the Server's data volume goes. It never
+deletes anything. Each run walks the volume with `lstat` for at most 20 seconds
+and 250,000 entries, then resumes where it stopped: in the same maintenance pass
+the next time, or on its own 15 minutes later while the round is unfinished. A
+breakdown is published only when a whole round has finished; until then the
+previous one stays in place with its own timestamp, and an unfinished round is
+never reported as zero. Runs are sequential and stop at shutdown.
+
+Entries are grouped by their path on the volume. These categories describe
+locations, not deletion eligibility: dependency paths can contain unique edits
+and remain protected by recovery holds until verified.
+
+- **Regenerable:** `node_modules` in project and session checkouts (including
+  nested ones), preserved dependency copies, the central dependency store,
+  runner package caches and `cache/` in session homes.
+- **Protected:** session and project sources, Git data, session homes outside
+  `cache/`, turn data, other runner state, knowledge, document archives, backup
+  state and build staging.
+- **Unattributed:** any other top-level entry, listed by name with its size
+  (the ten largest).
+
+The walk counts allocated blocks, counts a file with several hard links once
+and reports the further names as `sharedBytes`, mostly what sessions sharing
+their dependency files would otherwise hold as copies. It never follows symbolic
+links and does not enter another filesystem mounted inside the volume. A root that disappears or is replaced during a round starts
+the round over. An entry or directory the Server cannot read, such as a
+sandbox-private home, is counted as unreadable and its contents are left out;
+the breakdown and the capacity sentence state how many. After 500,000 files with
+several hard links the walk stops remembering them and marks the breakdown
+approximate. The totals are estimates of a tree that changes while it is
+measured. They cover only the data volume: Docker images, containerd, native
+BuildKit and host paths such as Egress staging or host CI runners are not part
+of it. Runtime diagnostics expose the latest breakdown and the progress of the
+current round as `storageReclamation.dataVolume`.
+
+A refused build and the low-disk warning add one sentence with the regenerable,
+protected and unattributed bytes and the time of the breakdown. When the
+regenerable bytes are smaller than what the build is missing, the refusal says
+that reclaiming them cannot cover the shortfall and names the largest category
+that is not regenerable. Without a finished breakdown it says so instead.
 
 ## Runner package caches and retained execution data
 
@@ -312,8 +454,23 @@ meeting jobs, moves, and sessions running a managed dev server or preview, and
 rechecks activity. A server or preview holds only its own session's worktree;
 other idle sessions of the same project are still collected. A project
 deletion or a session being created holds the whole project, and the pass over
-orphaned worktree registrations waits while any server or preview runs in the
-project.
+orphaned worktree registrations waits while any server or live public preview
+runs in the project.
+
+A public share counts as live while it is being created or revoked, or while
+its connector runs without the offline page. An active share whose sandbox
+stopped or was replaced keeps its link with an offline connector until it
+expires or the sandbox returns; it reads no worktree, container or cache and no
+longer holds project-wide storage work. A connector whose state cannot be read
+counts as live. Preview reconciliation also removes connector containers whose
+share this installation records as ended; a connector without any record may
+belong to another installation on the same daemon and is kept.
+
+Worktree registrations outside the sandbox checkout are never collector-made;
+they are ignored instead of failing the project's whole registration list. A
+project without a Git directory has no orphan pass. A failed or absent project
+whose sandbox container is gone reaches Git through a maintenance image, as a
+sleeping one does.
 Source and Git metadata stay intact while regenerable dependencies are slimmed.
 Storage collection waits for an existing project mutation within its one-minute
 pass budget, then rechecks active work. Timeout retains the existing owner and
@@ -322,7 +479,12 @@ reports a blocker; collection never clears another operation's lock.
 A session with a closed or merged PR may have its whole worktree retired after
 seven idle days only when its current commit is reachable from a freshly fetched
 remote branch, the worktree has no changes, stashes or index flags that hide changes, and no unknown untracked
-or ignored files remain. A closed PR alone does not prove work has been saved.
+or ignored files remain. Ignored build and install output (`node_modules`,
+`dist`, `build`, `coverage`, `.turbo`, `.next`, `.nuxt`, `.vite`, `.cache`,
+`.expo` directories and `*.tsbuildinfo` files) is regenerable and does not keep a
+worktree; any other ignored file, such as an `.env`, does. A worktree without a
+private installation is retirement-checked even when its dependency manifests
+differ from the base checkout's. A closed PR alone does not prove work has been saved.
 The base checkout, document workspaces and Knowledge are never retirement targets.
 Git errors and uncertain ownership retain the worktree and appear as blockers.
 
@@ -374,8 +536,16 @@ container still present continues to pin its image.
 After successful managed deployment and companion reconciliation, completed
 Compose seed/init jobs are removed without their volumes. Failed jobs remain
 available for diagnosis. GC also reconciles old successful bootstrap jobs once
-a newer matching Compose server is running. The two-generation release-image
-retention policy remains unchanged, including under low disk.
+a newer matching Compose server is running. Release images of the server,
+sandbox, project relay, preview connector and Matrix connector repositories keep
+two generations; under low disk one. Images any container references, running
+or stopped, are always kept. Diagnostics list up to 20 failed GC steps with
+their resource and a redacted message (`lastGc.errorDetails`) and what the
+Docker steps freed (`lastGc.freed`): apparent and exclusive image bytes, build
+cache bytes, removed anonymous and builder volumes, removed relays and the
+measured free-space change. A manual reclamation's `result.freed` adds verified
+dependency bytes, shared dependency bytes and runner cache bytes, and counts
+both volume kinds together. Null means unmeasured.
 
 ## BuildKit and diagnostics
 
@@ -402,6 +572,17 @@ subsequent pass can verify and finish recovery; an unsupported state requires
 maintenance. File allocation and filesystem free-space change are reported
 separately. Other host activity can affect the latter; no exact future saving is
 guaranteed by an inventory estimate.
+
+Builds hold the admission lock shared for their whole run, so overlapping
+builds could keep the reconciler's five-second exclusive wait from ever
+succeeding. While native state still awaits retirement and the lock is busy, the
+reconciler writes `admission-drain-requested` in the run directory, at most once
+an hour. For four minutes from that request the Server admits no new build and
+treats the wait as builder maintenance (builds already wait up to ten minutes for
+it), so running builds can finish. A stale request, a non-file entry, or one
+dated more than a minute in the future (allowing for clock skew) is ignored. A pass that requested a drain reports `admission-drain-requested`
+beside `builder-admission-busy`. The reconciler removes the request once it
+holds the lock.
 
 The matching signed host-builder bundle must be installed as well as the Server
 release. The existing root-owned snapshotter timer services native requests on its next

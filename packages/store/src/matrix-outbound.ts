@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Kysely, Transaction } from 'kysely';
+import { sql, type Kysely, type Transaction } from 'kysely';
 import type { Database } from './schema.js';
 import type { SecretCipher } from './crypto.js';
 
@@ -40,6 +40,8 @@ export class MatrixOutboundStore {
   constructor(
     private readonly db: Kysely<Database>,
     private readonly cipher: SecretCipher,
+    /** Called after an approved message was queued, with its account. */
+    private readonly queued: (accountId: string) => void = () => {},
   ) {}
 
   private async snapshot(
@@ -121,7 +123,7 @@ export class MatrixOutboundStore {
   }): Promise<MatrixDelivery> {
     if (input.approvedByCard !== true)
       throw new Error('Each Matrix send requires explicit approval');
-    return this.db.transaction().execute(async (tx) => {
+    const delivery = await this.db.transaction().execute(async (tx) => {
       const session = await tx
         .selectFrom('sessions')
         .select('project_id')
@@ -178,6 +180,25 @@ export class MatrixOutboundStore {
       }
       return this.delivery(row);
     });
+    this.queued(input.snapshot.accountId);
+    return delivery;
+  }
+
+  /** When {@link claim} can next hand out a message of this account: now or
+   * earlier when one is due, `null` when nothing is waiting. A message becomes
+   * claimable once its retry time has passed and no live lease holds it. */
+  async nextClaimAt(accountId: string): Promise<Date | null> {
+    const row = await this.db
+      .selectFrom('matrix_outbound')
+      .select(
+        sql<Date | null>`min(greatest(next_attempt_at, coalesce(lease_until, next_attempt_at)))`.as(
+          'due',
+        ),
+      )
+      .where('account_id', '=', accountId)
+      .where('state', 'in', ['queued', 'pending'])
+      .executeTakeFirst();
+    return row?.due ? new Date(row.due) : null;
   }
 
   private delivery(row: {

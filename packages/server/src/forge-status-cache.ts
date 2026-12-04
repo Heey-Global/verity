@@ -9,15 +9,69 @@ export interface ForgeStatusIdentity {
 interface Entry {
   value: PullRequestStatus | null;
   checkedAt: number;
-  nextReadAt: number;
   failures: number;
+}
+
+/** Whether a read serves someone looking (a session, a project page) or only
+ * the server's own sweep for repairs and notifications. */
+export interface ForgeStatusReadOptions {
+  background?: boolean;
+  /** The head commit the caller has just seen listed for this pull request. A
+   * background read whose observation has another head reads again; one whose
+   * observation has this head, passing CI and known mergeability keeps it for
+   * {@link SETTLED_HEAD_MS}. A failure is left at the usual cadence, since a
+   * re-run on the same head is the common next step there. A conflict caused
+   * by a moving base branch is therefore seen up to that long later. */
+  headSha?: string;
+}
+
+/** How long a background read keeps finished CI on a head that has not moved. */
+const SETTLED_HEAD_MS = 600_000;
+
+/**
+ * How long an observation answers reads before the forge is asked again.
+ *
+ * The sweep re-reads every branch of every session every 30 s, whether or not
+ * anyone looks; with the cadence a viewer gets, a branch without a pull request
+ * (5 s) and a quiet open one (30 s) were re-read on every pass, which made the
+ * sweep the largest consumer of the forge's API quota. Background reads accept
+ * an older answer, except where a repair or notification waits on CI. A viewer's
+ * read still decides by the short cadence, so opening a session sees fresh state.
+ * Nothing acts on a background answer alone: a repair re-reads its pull request
+ * without the mark right before it dispatches, ready notifications follow the
+ * session status cache, and a merge names the head commit it was shown.
+ */
+function freshFor(entry: Entry, background: boolean, headSha?: string): number {
+  const { value, failures } = entry;
+  if (failures) return Math.min(300_000, 30_000 * 2 ** Math.min(failures - 1, 4));
+  if (!value) return background ? 120_000 : 5_000;
+  if (value.phase !== 'open') return 300_000;
+  // QA monitoring lists every open pull request with its head every two minutes
+  // and used to re-read the status of each one, which at about four GitHub
+  // calls per read made it the largest consumer of the quota.
+  if (background && headSha !== undefined) {
+    if (value.headSha !== undefined && value.headSha !== headSha) return 0;
+    if (
+      value.headSha === headSha &&
+      value.pipeline === 'success' &&
+      value.checks.total > 0 &&
+      value.checks.pending === 0 &&
+      typeof value.mergeable === 'boolean'
+    )
+      return SETTLED_HEAD_MS;
+  }
+  if (value.pipeline === 'running' || value.pipeline === 'pending' || value.checks.total === 0)
+    return background ? 30_000 : 15_000;
+  return background ? 120_000 : 30_000;
 }
 
 /** One repository read serves UI and supervision; stale failures cannot authorize repairs. */
 export function createForgeStatusCache(now: () => number = Date.now) {
   const entries = new Map<string, Entry>();
   const pending = new Map<string, Promise<PullRequestStatus | null>>();
-  const aliases = new Map<string, string>();
+  // Branch-scoped invalidations advance an epoch so a read already in flight when
+  // its branch was invalidated cannot store its (possibly pre-activity) result.
+  const branchEpochs = new Map<string, number>();
   interface ObservationScope {
     generation: object;
     valid: boolean;
@@ -33,7 +87,6 @@ export function createForgeStatusCache(now: () => number = Date.now) {
       scopes.delete(key);
       const prefix = `${key}:`;
       for (const entry of entries.keys()) if (entry.startsWith(prefix)) entries.delete(entry);
-      for (const alias of aliases.keys()) if (alias.startsWith(prefix)) aliases.delete(alias);
       if (scopes.size <= 4096) break;
     }
   };
@@ -67,6 +120,8 @@ export function createForgeStatusCache(now: () => number = Date.now) {
       id: ForgeStatusIdentity,
       branch: string,
       load: (observationScope: object) => Promise<PullRequestStatus | null>,
+      reportUnavailable = false,
+      { background = false, headSha }: ForgeStatusReadOptions = {},
     ): Promise<PullRequestStatus | null> {
       const scopeKey = scope(id);
       let observation = scopes.get(scopeKey);
@@ -76,11 +131,19 @@ export function createForgeStatusCache(now: () => number = Date.now) {
       }
       const generation = observation;
       const branchKey = `${scope(id)}:branch:${branch}`;
-      const key = aliases.get(branchKey) ?? branchKey;
+      const key = reportUnavailable ? `${branchKey}\0report-unavailable` : branchKey;
+      const headKey = branchKey.split('\0')[0]!;
+      const epoch = branchEpochs.get(headKey) ?? 0;
       const running = pending.get(key);
       if (running) return running;
       const previous = entries.get(key);
-      if (previous && now() < previous.nextReadAt) return structuredClone(previous.value);
+      const check = (value: PullRequestStatus | null, failures: number) => {
+        if (reportUnavailable && value === null && failures > 0)
+          throw new Error('Forge pull request status unavailable');
+        return value;
+      };
+      if (previous && now() < previous.checkedAt + freshFor(previous, background, headSha))
+        return structuredClone(check(previous.value, previous.failures));
       generation.readers++;
       pruneScopes();
       const read = (async () => {
@@ -103,29 +166,13 @@ export function createForgeStatusCache(now: () => number = Date.now) {
           value = unknown(previous?.value ?? null);
           failures = (previous?.failures ?? 0) + 1;
         }
-        const ttl = failures
-          ? Math.min(300_000, 30_000 * 2 ** Math.min(failures - 1, 4))
-          : !value
-            ? 5_000
-            : value.phase !== 'open'
-              ? 300_000
-              : value.pipeline === 'running' ||
-                  value.pipeline === 'pending' ||
-                  value.checks.total === 0
-                ? 15_000
-                : 30_000;
-        const entry = { value, failures, checkedAt: now(), nextReadAt: now() + ttl };
+        const entry = { value, failures, checkedAt: now() };
         if (!generation.valid) return unknown(value);
+        if ((branchEpochs.get(headKey) ?? 0) !== epoch) return value;
         entries.set(key, entry);
-        if (value) {
-          const prKey = `${scope(id)}:pr:${value.number}`;
-          aliases.set(branchKey, prKey);
-          entries.set(prKey, entry);
-        }
         // Bound retained data even when projects or branches disappear.
         while (entries.size > 4096) entries.delete(entries.keys().next().value!);
-        while (aliases.size > 4096) aliases.delete(aliases.keys().next().value!);
-        return value;
+        return check(value, failures);
       })();
       pending.set(key, read);
       try {
@@ -144,7 +191,30 @@ export function createForgeStatusCache(now: () => number = Date.now) {
       const prefix = `${scopeKey}:`;
       for (const key of pending.keys()) if (key.startsWith(prefix)) pending.delete(key);
       for (const key of entries.keys()) if (key.startsWith(prefix)) entries.delete(key);
-      for (const key of aliases.keys()) if (key.startsWith(prefix)) aliases.delete(key);
+    },
+    /**
+     * Forget only the given branches of one repository. Activity in one session
+     * must not discard every other branch's observation in the same project: that
+     * turned each agent tool call into a full re-read of the whole repository.
+     */
+    invalidateBranches(id: ForgeStatusIdentity, branches: readonly string[]): void {
+      const scopeKey = scope(id);
+      for (const branch of branches) {
+        const branchKey = `${scopeKey}:branch:${branch}`;
+        const numbered = new Set(
+          [...pending.keys(), ...entries.keys()].filter((key) => key.startsWith(`${branchKey}\0`)),
+        );
+        const keys = [branchKey, ...numbered];
+        const nextEpoch = (branchEpochs.get(branchKey) ?? 0) + 1;
+        // Re-insert so the bound below evicts the least recently invalidated branch.
+        branchEpochs.delete(branchKey);
+        branchEpochs.set(branchKey, nextEpoch);
+        for (const key of keys) {
+          pending.delete(key);
+          entries.delete(key);
+        }
+      }
+      while (branchEpochs.size > 4096) branchEpochs.delete(branchEpochs.keys().next().value!);
     },
   };
 }

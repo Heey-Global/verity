@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -9,15 +10,21 @@ import {
   readdirSync,
   readlinkSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectRecord, SessionRecord } from '@verity/store';
 import { WORKTREE_SIDECAR } from './worktree.js';
-import { SessionStorage, compareDependencyTrees, storageHold } from './session-storage.js';
+import {
+  SessionStorage,
+  compareDependencyTrees,
+  regenerableOutput,
+  storageHold,
+} from './session-storage.js';
 import type { GitOutput } from './branches.js';
 
 const dirs: string[] = [];
@@ -122,6 +129,11 @@ function fixture() {
     recent: () => {
       activity = now;
     },
+    /** Time passes while the session keeps working: it is never idle. */
+    active: (days: number) => {
+      now += days * 86400000;
+      activity = now;
+    },
     /** Idle for `days`: below three, private dependencies are only slimmed by comparison. */
     idleDays: (days: number) => {
       activity = now - days * 86400000;
@@ -214,9 +226,11 @@ describe('safe session storage reclamation', () => {
             if (worktree >= 0 && ['add', 'remove', 'lock', 'unlock'].includes(args[worktree + 1]!))
               expect(args.slice(worktree + 2)).not.toContain(f.path);
             const output = await git(args);
-            return args.includes('list') && args.includes('worktree')
-              ? output.replaceAll(f.root, '/work')
-              : output;
+            // Both inventory commands execute inside the sandbox in production.
+            const absoluteInventory =
+              (args.includes('list') && args.includes('worktree')) ||
+              args.includes('--absolute-git-dir');
+            return absoluteInventory ? output.replaceAll(f.root, '/work') : output;
           }),
         ),
     });
@@ -225,8 +239,40 @@ describe('safe session storage reclamation', () => {
       () => false,
     );
     await service.runOnce();
-    expect(existsSync(f.path)).toBe(false);
+    expect(service.lastReport?.recoveryHolds?.count).toBe(0);
+    expect(existsSync(f.path), JSON.stringify(service.lastReport?.blockers)).toBe(false);
     await service.ensureWorkspace(f.session);
+    expect(existsSync(f.path)).toBe(true);
+  });
+  it('maps sandbox Git-directory inventory before evaluating dependency recovery holds', async () => {
+    const f = fixture();
+    f.idleDays(4);
+    const service = new SessionStorage({
+      ...f.deps,
+      gitRoot: '/work',
+      withGit: async <T>(p: ProjectRecord, operation: (g: GitOutput) => Promise<T>) =>
+        f.deps.withGit(p, (git) =>
+          operation(async (args) => {
+            const worktree = args.indexOf('worktree');
+            if (worktree >= 0 && ['add', 'remove', 'lock', 'unlock'].includes(args[worktree + 1]!))
+              expect(args.slice(worktree + 2)).not.toContain(f.path);
+            const output = await git(args);
+            // Both inventory commands execute inside the sandbox in production.
+            const absoluteInventory =
+              (args.includes('list') && args.includes('worktree')) ||
+              args.includes('--absolute-git-dir');
+            return absoluteInventory ? output.replaceAll(f.root, '/work') : output;
+          }),
+        ),
+    });
+    service.bind(
+      async (_, run) => ({ ran: true, value: await run() }),
+      () => false,
+    );
+    await service.runOnce();
+    expect(service.lastReport?.recoveryHolds?.count).toBe(0);
+    expect(service.lastReport?.dependenciesRemoved).toContain(join(f.path, 'node_modules'));
+    expect(service.lastReport?.blockers).toEqual([]);
     expect(existsSync(f.path)).toBe(true);
   });
   it('preserves locks set outside the managed worktree lifecycle', async () => {
@@ -241,6 +287,7 @@ describe('safe session storage reclamation', () => {
   });
   it('does not follow dependency-input or sidecar symlinks', async () => {
     const f = fixture();
+    f.idleDays(1);
     const outside = join(f.dir, 'outside');
     writeFileSync(outside, 'private marker');
     rmSync(join(f.path, 'package.json'));
@@ -292,6 +339,7 @@ describe('safe session storage reclamation', () => {
   });
   it('retains nested dependencies outside ancestor resolution', async () => {
     const f = fixture();
+    f.idleDays(1);
     for (const root of [f.root, f.path]) {
       mkdirSync(join(root, 'apps', 'example', 'node_modules', 'nested'), { recursive: true });
       writeFileSync(join(root, 'apps', 'example', 'node_modules', 'nested', 'index.js'), 'nested');
@@ -436,6 +484,29 @@ describe('safe session storage reclamation', () => {
       expect.arrayContaining([patched, unknown]),
     );
   });
+  // Root sessions keep their copies: root ignores read-only files.
+  it.skipIf(process.getuid?.() === 0)(
+    "shares an active session's unchanged dependency files with the sealed inventory",
+    async () => {
+      const f = fixture();
+      f.recent();
+      const identity = 'c'.repeat(64);
+      const inventory = join(f.root, '.git', 'verity-dependencies', identity);
+      for (const base of [join(inventory, 'node_modules'), join(f.path, 'node_modules')]) {
+        mkdirSync(join(base, 'dep'), { recursive: true });
+        writeFileSync(join(base, 'dep', 'index.js'), 'shared dependency');
+        writeFileSync(join(base, '.verity-install.json'), JSON.stringify({ identity }));
+      }
+      // Only the write bits may differ; the test's umask must not decide that.
+      chmodSync(join(inventory, 'node_modules', 'dep', 'index.js'), 0o444);
+      chmodSync(join(f.path, 'node_modules', 'dep', 'index.js'), 0o644);
+      writeFileSync(join(inventory, 'sealed'), 'v1');
+      await f.service.runOnce();
+      const ino = (base: string) => statSync(join(base, 'node_modules', 'dep', 'index.js')).ino;
+      expect(ino(f.path)).toBe(ino(inventory));
+      expect(f.service.lastReport?.sharedDependencyBytes).toBeGreaterThan(0);
+    },
+  );
   // A server or preview in one session used to defer collection for the whole
   // project, so a project that always had one running never reclaimed anything.
   it('reclaims an idle session while another session of the project is busy', async () => {
@@ -471,10 +542,9 @@ describe('safe session storage reclamation', () => {
     await f.service.runOnce();
     expect(existsSync(f.path)).toBe(true);
   });
-  // A private installation from a lockfile the base checkout does not share
-  // could never be slimmed by comparison, so in a monorepo every session kept a
-  // full installation forever. Past three idle days it is regenerable data.
-  it('removes private dependencies and preserved copies of a session idle for three days', async () => {
+  // Lockfiles cannot recover edits inside packages or unreceipted backups.
+  // Idle age must not turn that unique recovery data into a deletion candidate.
+  it('holds unverifiable private dependencies and preserved copies beyond the idle window', async () => {
     const f = fixture();
     writeFileSync(join(f.path, 'package.json'), '{"dependencies":{"different":"1.0.0"}}');
     writeFileSync(join(f.path, 'node_modules', 'dep', 'index.js'), 'private install');
@@ -488,10 +558,42 @@ describe('safe session storage reclamation', () => {
     expect(existsSync(copy)).toBe(true);
     f.idleDays(4);
     await f.service.runOnce();
-    expect(existsSync(join(f.path, 'node_modules', 'dep'))).toBe(false);
-    expect(existsSync(copy)).toBe(false);
+    expect(existsSync(join(f.path, 'node_modules', 'dep'))).toBe(true);
+    expect(existsSync(copy)).toBe(true);
+    const marker = join(
+      f.root,
+      '.git',
+      'worktrees',
+      'session',
+      'verity-dependencies-recovery.json',
+    );
+    expect(JSON.parse(readFileSync(marker, 'utf8'))).toMatchObject({ count: 2, version: 1 });
     // Source stays; only a week of idleness and a merged pull request retire it.
     expect(existsSync(join(f.path, 'package.json'))).toBe(true);
+    expect(f.service.lastReport?.worktreesRetired).toEqual([]);
+  });
+  it('removes an idle receipt-verified installation but holds a later local edit', async () => {
+    const f = fixture();
+    const identity = 'd'.repeat(64);
+    const central = join(f.root, '.git', 'verity-dependencies', identity, 'node_modules');
+    mkdirSync(central, { recursive: true });
+    writeFileSync(
+      join(f.path, 'node_modules', '.verity-install.json'),
+      JSON.stringify({ identity }),
+    );
+    cpSync(join(f.path, 'node_modules'), central, { recursive: true });
+    f.idleDays(4);
+    await f.service.runOnce();
+    expect(existsSync(join(f.path, 'node_modules', 'dep'))).toBe(false);
+    cpSync(central, join(f.path, 'node_modules'), { recursive: true });
+    writeFileSync(join(f.path, 'node_modules', 'dep', 'index.js'), 'local patch');
+    f.idleDays(30);
+    await f.service.runOnce();
+    expect(readFileSync(join(f.path, 'node_modules', 'dep', 'index.js'), 'utf8')).toBe(
+      'local patch',
+    );
+    expect(existsSync(f.path)).toBe(true);
+    expect(f.service.lastReport?.recoveryHolds?.count).toBe(1);
     expect(f.service.lastReport?.worktreesRetired).toEqual([]);
   });
   // A pass cut short at its budget used to restart from the first session, so
@@ -526,6 +628,233 @@ describe('safe session storage reclamation', () => {
     await service.runOnce();
     expect(visited).toEqual(['c', 'a', 'b']);
   });
+  // Retired inventories prevent comparison. Time passing cannot establish that
+  // a backup contains no unique edits, even after the collector restarts.
+  it('keeps unverifiable preserved copies across age limits and collector restarts', async () => {
+    const f = fixture();
+    f.recent();
+    const gitDir = join(f.root, '.git', 'worktrees', 'session');
+    const preserved = join(gitDir, 'verity-dependencies-preserved');
+    const copy = (id: string, receipt: boolean) => {
+      const path = join(preserved, id);
+      mkdirSync(join(path, 'dep'), { recursive: true });
+      writeFileSync(join(path, 'dep', 'index.js'), 'earlier install with a local patch');
+      if (receipt)
+        writeFileSync(
+          join(path, '.verity-install.json'),
+          JSON.stringify({ identity: 'b'.repeat(64) }),
+        );
+      return path;
+    };
+    const older = copy('55555555-5555-4555-8555-555555555555', true);
+    const unreceipted = copy('66666666-6666-4666-8666-666666666666', false);
+    await f.service.runOnce();
+    expect(f.service.lastReport?.blockers.map((b) => b.reason)).toEqual(
+      expect.arrayContaining([
+        'Central installation for preserved dependencies is unavailable',
+        'Preserved dependencies have no installation receipt',
+      ]),
+    );
+    f.active(2);
+    const newer = copy('77777777-7777-4777-8777-777777777777', true);
+    await f.service.runOnce();
+    expect([older, unreceipted, newer].map((path) => existsSync(path))).toEqual([true, true, true]);
+    f.active(1.5);
+    await f.service.runOnce();
+    // Both old and newly discovered unverifiable copies remain recovery data.
+    expect([older, unreceipted, newer].map((path) => existsSync(path))).toEqual([true, true, true]);
+    expect(f.service.lastReport?.dependenciesRemoved).not.toEqual(
+      expect.arrayContaining([older, unreceipted]),
+    );
+    // Source and dependency recovery remain intact.
+    expect(existsSync(join(f.path, 'package.json'))).toBe(true);
+    const journal = join(gitDir, 'verity-dependencies-preserved.observed.json');
+    expect(Object.keys(JSON.parse(readFileSync(journal, 'utf8')) as object)).toEqual([
+      '55555555-5555-4555-8555-555555555555',
+      '66666666-6666-4666-8666-666666666666',
+      '77777777-7777-4777-8777-777777777777',
+    ]);
+    f.active(2);
+    await f.service.runOnce();
+    expect(existsSync(newer)).toBe(true);
+    const restarted = new SessionStorage(f.deps);
+    restarted.bind(
+      async (_, run) => ({ ran: true, value: await run() }),
+      () => false,
+    );
+    f.active(30);
+    await restarted.runOnce();
+    expect([older, unreceipted, newer].every(existsSync)).toBe(true);
+    expect(restarted.lastReport?.recoveryHolds?.count).toBe(3);
+  });
+  it('never shortens the preserved-copy window from a corrupt, future or symlinked journal', async () => {
+    const f = fixture();
+    f.recent();
+    const gitDir = join(f.root, '.git', 'worktrees', 'session');
+    const copy = join(
+      gitDir,
+      'verity-dependencies-preserved',
+      '88888888-8888-4888-8888-888888888888',
+    );
+    mkdirSync(join(copy, 'dep'), { recursive: true });
+    writeFileSync(join(copy, 'dep', 'index.js'), 'local patch');
+    const journal = join(gitDir, 'verity-dependencies-preserved.observed.json');
+    const elsewhere = join(f.dir, 'elsewhere.json');
+    writeFileSync(elsewhere, JSON.stringify({ '88888888-8888-4888-8888-888888888888': 1 }));
+    for (const plant of [
+      () => writeFileSync(journal, '{not json'),
+      () => symlinkSync(elsewhere, journal),
+      () =>
+        writeFileSync(
+          journal,
+          JSON.stringify({ '88888888-8888-4888-8888-888888888888': Date.now() + 365 * 86400000 }),
+        ),
+    ]) {
+      rmSync(journal, { force: true });
+      plant();
+      await f.service.runOnce();
+      expect(existsSync(copy)).toBe(true);
+    }
+    // The symlinked journal was replaced, never written through.
+    expect(JSON.parse(readFileSync(elsewhere, 'utf8'))).toEqual({
+      '88888888-8888-4888-8888-888888888888': 1,
+    });
+    // Observation age never proves that unknown contents are disposable.
+    f.active(30);
+    await f.service.runOnce();
+    expect(existsSync(copy)).toBe(true);
+  });
+  it('does not mutate preserved copies or their journal in dry-run mode', async () => {
+    const f = fixture();
+    f.recent();
+    const gitDir = join(f.root, '.git', 'worktrees', 'session');
+    const copy = join(
+      gitDir,
+      'verity-dependencies-preserved',
+      '99999999-9999-4999-8999-999999999999',
+    );
+    mkdirSync(copy, { recursive: true });
+    const service = new SessionStorage({ ...f.deps, dryRun: true });
+    service.bind(
+      async (_, operation) => ({ ran: true, value: await operation() }),
+      () => false,
+    );
+    await service.runOnce();
+    f.active(4);
+    await service.runOnce();
+    expect(existsSync(copy)).toBe(true);
+    expect(existsSync(join(gitDir, 'verity-dependencies-preserved.observed.json'))).toBe(false);
+  });
+  // Skipped sessions left no trace: a pass that never reached a session's
+  // storage looked exactly like one that found nothing to reclaim.
+  it('counts the sessions a pass reached and why it skipped them', async () => {
+    const f = fixture();
+    const sessions = ['held', 'quiet', 'busy', 's'].map((id) => ({
+      ...f.session,
+      sessionId: id,
+      worktree: id === 's' ? f.path : join(f.root, '.verity-sessions', id),
+    }));
+    // A Documents session lives outside `.verity-sessions`: it is skipped
+    // before any claim, never reported as a blocker on every pass.
+    sessions.push(
+      {
+        ...f.session,
+        sessionId: 'documents',
+        worktree: join(f.root, '..', '.verity-document-sessions', 'documents'),
+      },
+      // Any other layout is skipped as well, but stays visible as a blocker.
+      { ...f.session, sessionId: 'elsewhere', worktree: join(f.root, '..', 'elsewhere') },
+    );
+    const log = vi.fn();
+    const service = new SessionStorage({
+      ...f.deps,
+      log,
+      listSessions: async () => sessions,
+      activity: async (id) => (id === 'quiet' ? null : Date.now()),
+    });
+    service.bind(
+      async (id, operation) =>
+        id === 'busy' ? { ran: false } : { ran: true, value: await operation() },
+      (_, sessionId) => sessionId === 'held',
+    );
+    await service.runOnce();
+    const coverage = { total: 6, visited: 6, held: 1, noActivity: 1, busy: 1, unmanaged: 2 };
+    expect(service.lastReport?.sessions).toEqual(coverage);
+    const blocked = service.lastReport?.blockers.map((b) => b.path);
+    expect(blocked).not.toContain(sessions[4]!.worktree);
+    expect(blocked).toContain(sessions[5]!.worktree);
+    expect(log.mock.calls[0]![0]).toMatchObject({ completed: true, sessions: coverage });
+  });
+  // Compared lexically, a session path spelled through a symlinked data root
+  // looked foreign: every session of such a project was skipped for good.
+  it('treats a worktree under a symlinked spelling of the root as managed', async () => {
+    const f = fixture();
+    const alias = `${f.root}-alias`;
+    symlinkSync(f.root, alias);
+    const service = new SessionStorage({
+      ...f.deps,
+      listSessions: async () => [
+        { ...f.session, worktree: join(alias, '.verity-sessions', basename(f.path)) },
+      ],
+    });
+    service.bind(
+      async () => ({ ran: false }),
+      () => false,
+    );
+    await service.runOnce();
+    expect(service.lastReport?.sessions).toMatchObject({ visited: 1, busy: 1 });
+    expect(service.lastReport?.sessions.unmanaged ?? 0).toBe(0);
+  });
+  // The daily pass alone reached only what one 60-second budget covers.
+  it('continues a pass cut short on its own until one completes', async () => {
+    const f = fixture();
+    f.recent();
+    let failures = 1;
+    const passes: boolean[] = [];
+    const service = new SessionStorage({
+      ...f.deps,
+      continueAfterMs: 5,
+      log: (summary) => passes.push(summary.completed),
+      activity: async () => {
+        if (failures-- > 0) throw new Error('budget');
+        return Date.now();
+      },
+    });
+    service.bind(
+      async (_, operation) => ({ ran: true, value: await operation() }),
+      () => false,
+    );
+    await service.runOnce().catch(() => undefined);
+    await vi.waitFor(() => expect(passes).toEqual([false, true]));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(passes).toEqual([false, true]);
+    // A single pass shows only its share; the cycle shows both passes' work
+    // and closes with the pass that reached every project.
+    expect(service.lastReport?.cycle).toMatchObject({ passes: 2 });
+    expect(service.lastReport!.cycle!.sessionsVisited).toBeGreaterThanOrEqual(1);
+    await service.stop();
+  });
+  it('schedules no continuation after shutdown', async () => {
+    const f = fixture();
+    const passes: boolean[] = [];
+    const service = new SessionStorage({
+      ...f.deps,
+      continueAfterMs: 5,
+      log: (summary) => passes.push(summary.completed),
+      activity: async () => {
+        // Not awaited: stop() drains this very pass.
+        void service.stop();
+        throw new Error('stopped');
+      },
+    });
+    service.bind(
+      async (_, operation) => ({ ran: true, value: await operation() }),
+      () => false,
+    );
+    await service.runOnce().catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(passes).toEqual([false]);
+  });
   it('logs one summary per pass with its blockers', async () => {
     const f = fixture();
     f.idleDays(1);
@@ -545,6 +874,60 @@ describe('safe session storage reclamation', () => {
         { reason: 'Dependency has local edits or no shared copy', count: 1 },
       ]),
     });
+  });
+  // Observed: every session pass in a busy project reported "has a turn in
+  // flight" and removed nothing for weeks, because the dependency steps waited
+  // for the project-wide barrier, which needs every session idle. An idle
+  // session's installation must go even while another session works.
+  it('frees an idle session while another session of the project runs a turn', async () => {
+    const f = fixture();
+    f.idleDays(4);
+    const mutate = vi.fn(async () => {
+      throw new Error('project p has a turn in flight — cancel it or wait, then recreate');
+    });
+    const mutateSession = vi.fn(
+      async (_project: string, _session: string, operation: () => Promise<void>) => operation(),
+    );
+    const service = new SessionStorage({ ...f.deps, mutate, mutateSession });
+    service.bind(
+      async (_, operation) => ({ ran: true, value: await operation() }),
+      () => false,
+    );
+    await service.runOnce();
+    expect(mutateSession).toHaveBeenCalledWith('p', 's', expect.any(Function), expect.anything());
+    expect(existsSync(join(f.path, 'node_modules', 'dep'))).toBe(false);
+    expect(existsSync(join(f.path, 'package.json'))).toBe(true);
+    // A running project's session never waits on the project-wide barrier;
+    // only the orphan pass, which belongs to no session, still takes it.
+    expect(mutate.mock.calls.map((call) => (call as unknown[])[1])).toEqual([undefined]);
+  });
+  // Retiring a merged session's worktree used to stop at the base-checkout
+  // comparison whenever its lockfile differed, even with no installation left,
+  // and at any ignored build output. Neither is data a retirement could lose.
+  it('retires a merged session with another lockfile and only regenerable output left', async () => {
+    const f = fixture();
+    writeFileSync(join(f.root, '.git', 'info', 'exclude'), 'dist/\n*.tsbuildinfo\n');
+    writeFileSync(join(f.path, 'package-lock.json'), '{"lockfileVersion":3,"packages":{"":{}}}');
+    f.run(['-C', f.path, 'commit', '-qam', 'other lockfile']);
+    f.run(['-C', f.path, 'push', '-q', 'origin', 'session']);
+    mkdirSync(join(f.path, 'packages', 'a', 'dist'), { recursive: true });
+    writeFileSync(join(f.path, 'packages', 'a', 'dist', 'index.js'), 'built');
+    writeFileSync(join(f.path, 'tsconfig.tsbuildinfo'), '{}');
+    await f.service.runOnce();
+    expect(f.service.lastReport?.worktreesRetired).toEqual([f.path]);
+    expect(existsSync(f.path)).toBe(false);
+  });
+  it('keeps a merged session whose ignored files are not build output', async () => {
+    const f = fixture();
+    writeFileSync(join(f.path, 'package-lock.json'), '{"lockfileVersion":3,"packages":{"":{}}}');
+    f.run(['-C', f.path, 'commit', '-qam', 'other lockfile']);
+    f.run(['-C', f.path, 'push', '-q', 'origin', 'session']);
+    writeFileSync(join(f.path, 'secret.txt'), 'local-only data');
+    await f.service.runOnce();
+    expect(existsSync(join(f.path, 'secret.txt'))).toBe(true);
+    expect(f.service.lastReport?.blockers.map((b) => b.reason)).toContain(
+      'Unknown ignored files remain',
+    );
   });
   it('requires a persistent orphan grace period', async () => {
     const f = fixture();
@@ -648,7 +1031,7 @@ describe('storage shutdown', () => {
     const service = new SessionStorage({
       listProjects: async () => [{ id: 'p', kind: 'github' } as ProjectRecord],
       listSessions: async () => [
-        { sessionId: 's', projectId: 'p', worktree: '/unused' } as SessionRecord,
+        { sessionId: 's', projectId: 'p', worktree: '/unused/.verity-sessions/s' } as SessionRecord,
       ],
       activity: async () => Date.now(),
       root: () => '/unused',
@@ -684,6 +1067,7 @@ describe('storage shutdown', () => {
 describe('storage hold', () => {
   const devServers = {
     hasRunningServers: (projectId: string) => projectId === 'p',
+    hasUnverifiedServers: () => false,
     hasRunningSessionServers: (sessionId: string) => sessionId === 'serving',
   };
   const localPreviews = {
@@ -694,13 +1078,75 @@ describe('storage hold', () => {
     sessionId: string | undefined,
     publicShares: { state: string; sessionId?: string | null }[] = [],
   ) => storageHold({ projectId: 'p', sessionId, devServers, localPreviews, publicShares });
-  it('holds only the serving session, any project-level share, and the orphan pass', () => {
+  it('holds orphan storage while listener evidence is unavailable', () => {
+    expect(
+      storageHold({
+        projectId: 'p',
+        sessionId: undefined,
+        devServers: {
+          ...devServers,
+          hasRunningServers: () => false,
+          hasUnverifiedServers: () => true,
+        },
+        localPreviews: undefined,
+        publicShares: [],
+      }),
+    ).toBe('Managed dev server is active');
+  });
+  // A public share holds only the worktree it serves. Holding every session of
+  // the project kept 26 idle worktrees of one project in place for one link.
+  it('holds only the session a share or dev server serves', () => {
     expect(hold('idle')).toBeUndefined();
     expect(hold('serving')).toBe('Managed dev server is active');
     expect(hold('previewing')).toBe('Public preview is active');
     expect(hold('idle', [{ state: 'active', sessionId: 'other' }])).toBeUndefined();
-    expect(hold('idle', [{ state: 'revoked', sessionId: null }])).toBeUndefined();
-    expect(hold('idle', [{ state: 'active', sessionId: null }])).toBe('Public preview is active');
+    expect(hold('idle', [{ state: 'revoked', sessionId: 'idle' }])).toBeUndefined();
+    expect(hold('idle', [{ state: 'active', sessionId: 'idle' }])).toBe('Public preview is active');
+    expect(hold('idle', [{ state: 'creating', sessionId: 'idle' }])).toBe(
+      'Public preview is active',
+    );
+    // Neither a session nor a dev server: the main checkout is served.
+    expect(hold('idle', [{ state: 'active', sessionId: null }])).toBeUndefined();
+    const viaServer = (served: Map<string, string | null> | undefined) =>
+      storageHold({
+        projectId: 'p',
+        sessionId: 'idle',
+        devServers,
+        localPreviews,
+        publicShares: [{ state: 'active', sessionId: null, devServerId: 'web' }],
+        ...(served ? { devServerSessions: served } : {}),
+      });
+    expect(viaServer(new Map([['web', 'idle']]))).toBe('Public preview is active');
+    expect(viaServer(new Map([['web', 'other']]))).toBeUndefined();
+    expect(viaServer(new Map([['web', null]]))).toBeUndefined();
+    // A dev server that cannot be resolved may serve any session.
+    expect(viaServer(new Map())).toBe('Public preview is active');
+    expect(viaServer(undefined)).toBe('Public preview is active');
+  });
+  it('leaves public shares of the orphan pass to the storage fence', () => {
     expect(hold(undefined)).toBe('Managed dev server is active');
+    expect(
+      storageHold({
+        projectId: 'q',
+        sessionId: undefined,
+        devServers,
+        localPreviews: { list: () => [], listProject: () => [] },
+        publicShares: [{ state: 'active', sessionId: null }],
+      }),
+    ).toBeUndefined();
+  });
+});
+
+describe('regenerable output', () => {
+  it('accepts build and install output and nothing else', () => {
+    for (const path of [
+      'packages/a/dist/x.js',
+      'node_modules/.bin/x',
+      '.turbo/log',
+      'a/b.tsbuildinfo',
+    ])
+      expect(regenerableOutput(path)).toBe(true);
+    for (const path of ['.env', 'secret.txt', 'notes/dist', 'data/build.json'])
+      expect(regenerableOutput(path)).toBe(false);
   });
 });

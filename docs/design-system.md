@@ -47,7 +47,7 @@ and restate nothing; if one disagrees with it, this document wins.
 | Faint text     | `textFaint`   | `#80849a`          | `#62677c`             | Placeholders, footnotes, chevrons, inactive                                            |
 | Action         | `action`      | `#18c8f5`          | `#056485`             | Everything that can be tapped: buttons, links, focus, toggle (on), tappable row icons  |
 | Action label   | `actionLabel` | `#6fdcf8`          | `#055a78`             | Label of the tonal primary button                                                      |
-| Signature      | `signature`   | `#ff18b7`          | `#b0107d`             | Brand only: content-screen eyebrows, Premium icon, success moment. **Never an action** |
+| Signature      | `signature`   | `#ff18b7`          | `#b0107d`             | Brand only: the brand eyebrow above a display headline, Premium icon, success moment. **Never an action** |
 | Success        | `success`     | `#2ee6a6`          | `#0e6845`             | Connected, active, done                                                                |
 | Attention      | `attention`   | `#ff5c8a`          | `#d84f74`             | Errors, rejected states, outline of destructive buttons                                |
 | Scrim          | `scrim`       | `rgba(3,4,8,0.72)` | `rgba(10,12,20,0.40)` | The single backdrop behind sheets and dialogs                                          |
@@ -83,13 +83,15 @@ keys use the platform monospace font. All sizes scale with the in-app font-zoom 
 | Subtitle  | 13   | 400    | 0        | 1.4         | `textMuted` | Second line under titles                      |
 | Footnote  | 12   | 400    | 0        | 1.4         | `textFaint` | Versions, timestamps, hints                   |
 | Caption   | 10   | 400    | 0        | 1.3         | `textMuted` | Meters, counters and badges in dense bars     |
-| Eyebrow   | 11   | 800    | 0.18em   | 1.2         | `signature` | Uppercase group header on content screens     |
+| Eyebrow   | 11   | 800    | 0.18em   | 1.2         | `signature` | Uppercase brand line above a display headline |
 | Label     | 11   | 700    | 0.14em   | 1.2         | `textMuted` | Uppercase section headers in lists, tags      |
 | Code      | 14   | 400    | 0        | 1.4         | `text`      | Branches, commands, keys (monospace)          |
 
 - Weights in use: 400, 600, 700, plus 750 for Display and 800 for Eyebrow only.
-- **Section headers:** `Label` style (grey) in navigation and settings lists; `Eyebrow`
-  style (pink) only on content screens with few sections (e.g. Verity Premium, meetings).
+- **Section headers:** always `Label` style (grey), on every screen: settings, lists and
+  content screens alike (`SectionHeader` has no other variant). `Eyebrow` (pink) is never a
+  section header; it is only the brand line above a display headline (“Verity” on the web
+  connect screen).
 
 ## 4. Spacing, shape and elevation
 
@@ -181,7 +183,11 @@ Disabled is always 40 % opacity; pressed is always a slight darkening.
     carries the subject's own state, the bottom corner a verdict; both corners use the same
     mark, so a tile with two reads as one pair. Session rows in a project's Work list put the
     agent's state on top (pulsing `signature` while working, `action` for a new answer,
-    `attention` with "?" while it waits) and an open pull request's checks below.
+    `attention` with "?" while it waits) and an open pull request's checks below. In
+    "Needs you" every entry keeps that tile — a row as well as a permission card, whose
+    `CardHead` takes the same leading and indents its content to the title — and the top
+    corner takes the tone of the entry's tag unless the agent asks ("?"). A loose status
+    dot is never used there.
   - **Center:** title in `Row`, at most one subtitle in `Subtitle`. Never more than two lines.
   - **Trailing:** exactly one of value (muted), status, toggle or compact button. A trailing
     value is short ("On", "2"); a long one such as an address goes in the subtitle, so the
@@ -339,6 +345,55 @@ title; a log list keeps them dense and scannable.
 - The ring is decoration for the text beside it; the group around it carries the spoken
   label with figure, reset and pace for every window.
 
+### 5.5c Resource meter
+
+- One measured resource of a machine (`ResourceMeter`): a `textMuted` icon and a
+  `BodySmall` label naming the resource and its size (`RAM · 5.0 / 15.5 GB`), the current
+  share right-aligned in `Row` with tabular figures (`46%`).
+- Under it, something that moves from minute to minute (CPU, memory) shows its recent
+  readings as a strip of thin bars, oldest left; something that grows over days (a disk)
+  shows one rounded fill bar on a `neutral` tint of `text`.
+- A meter is a state, never an action: earlier bars are `textMuted`, the current bar and
+  the fill `text`, and any reading from 90 % `attention` — the figure too. Every slot is a
+  full-height column in a `neutral` tint of `text`, so the strip shows its 0–100 % scale
+  and its full width from the first reading.
+- Collapsed, a set of meters is one row naming the machine, with one `ResourceFigure` per
+  resource (icon and share in `BodySmall`) and a chevron; tapping it opens the meters
+  below the row, and the history keeps being collected while it is closed.
+
+### 5.5d Phase bar
+
+- Where something stands among a short, fixed run of phases (`PhaseBar`), such as a QA
+  case going from `Failed` through `Repairing` and `Checking` to `Green`: one thin
+  segment per phase across the full width, its name in `Footnote` below.
+- Phases passed are `textMuted`, the current one `action` with its name in `text`, and
+  phases ahead a `border` line with `faint` names. It is a state, never an action, and is
+  announced as "Phase 2 of 4: Repairing".
+- In a list it sits in the row's `answers` slot, under title and subtitle; keep the
+  phase names to one short word each so four fit beside each other on a phone.
+
+### 5.5e Metric tile and week line
+
+- One measured number of a week (`MetricTile`), such as QA's CI duration: its name in
+  `Label`, the value in `Display`, what it stands on in `Footnote` (`Median of 48 PR
+  revisions`), the change against last week as a `StatusDot` and the recent weeks as a
+  `WeekLine`. Tiles sit side by side in `MetricTiles` and wrap at 150 points each, so a
+  phone shows two to a row. A tile that opens the number's own page is one button announcing name,
+  value, basis and change; pressed, it takes the 6 % neutral tint.
+- The change is `ready` when it is an improvement, `needsSetup` when it is not, and
+  `unknown` when it carries no verdict (`First week`, `Too few runs`, `No change`). A
+  number with nothing to measure shows `–` and says why in its basis, never a zero. A
+  rare number, such as a release, shows its last value with its week in the basis
+  (`Last release · week of Nov 23`) and no change line.
+- A `WeekLine` draws weekly values oldest first as an `action` line over a faint
+  `action` wash, scaled between its lowest and highest week; the current week is a
+  `text` dot at its end. A week without data breaks the line; a week alone between such
+  gaps is an `action` dot. On a number's own page it
+  is the full chart: `border` guide lines with their values in `Footnote`, a dot per
+  week, and the first and last week named below.
+- `ShareBar` shows a share of a whole as one thin `textMuted` fill on a `neutral` tint of
+  `text`, in a row's `answers` slot.
+
 ### 5.6 Sheet
 
 - One bottom-sheet component for every overlay that slides up.
@@ -388,26 +443,27 @@ Meeting and Premium; it does not introduce a separate palette or set of effects.
 
 #### Home presence
 
-- **Identity:** reuse the Verity V mark and `signature` treatment from Meeting, with
-  the Display headline and restrained content-screen eyebrows used by Premium.
-  A compact header is sufficient; a halo is optional, dark-theme only.
+- **Entry:** Home has no Verity header and no field of its own. The floating V is the
+  one way to Verity on every layout, so Home starts with the work sections. A quiet
+  "Shared knowledge" row ends the list: the reference pages every project reads,
+  opened directly. Personal Instructions and Memory are settings and stay there.
 - **Briefing pane:** when a briefing needs its own panel, reuse the meeting pane's
   `surface`, 2 px `signature`-to-`action` edge and `signature` glow. At most one such
   surface appears on Home. A compact header does not require a surrounding pane.
   In light theme use a plain border and no glow or gradient.
-- **Capture:** one component, `CaptureField`, for Home's "Tell Verity" (which opens her
-  panel) and the panel's composer. Match the session chat composer: full-width text
-  above a row of circular microphone and send controls. Idle controls use `surface`
-  with a border and muted icons; enabled send uses `action` with an `onAction` arrow.
-  While dictating, the microphone uses `action` with an `onAction` check to finish
-  dictation and keep the text. The Home doorway retains its inline layout with the
-  same circular microphone. Signature identifies Verity. Listening is said once,
-  in the field. The meeting's model selector is not part of this Home pattern.
-- **Mark:** `VerityMark` is her V on its `signature` halo — with glow for her identity on
-  Home and her page, flat on the floating V, in her panel's header and before her
+- **Capture:** her panel uses `Composer` (`components/composer/Composer.tsx`), the
+  same component as the session chat: full-width text above a row with the plus
+  button on the left and circular microphone and send controls on the right, with
+  picked attachments previewed above the text. Idle controls use `surface` with a
+  border and muted icons; enabled send uses `action` with an `onAction` arrow. While
+  dictating, the microphone shows a check to finish dictation and keep the text, as
+  in a session. Her panel leaves out the engine chip, Stop and the activity line;
+  Verity chooses her engine herself. Listening is said once, in the field.
+- **Mark:** `VerityMark` is her V on its `signature` halo — with glow where she appears
+  as herself, flat on the floating V, in her panel's header and before her
   answers there.
 - **Floating V:** a whole circle on `surface`, a little in from the screen edge, never
-  half outside it. On a phone's Home it steps back, since Home has her header and field.
+  half outside it. It stays on Home too, where it is the only way to her.
 - **Hand-over:** her flat V in the square icon button (40, `control` corners, the default
   border) at the end of a task or issue row hands the item to her; a tap starts the work
   at once, with no confirmation. This and the floating V are the only places her

@@ -1,3 +1,16 @@
+export type { CapacityLeaseDatabase, CapacityLeasesTable } from './schema-capacity-leases.js';
+export {
+  CapacityLeaseStore,
+  CapacityLeaseBindingConflictError,
+  CapacityLeaseInputError,
+  CAPACITY_LEASE_INVENTORY_LIMIT,
+  type CapacityLease,
+  type CapacityLeaseInput,
+  type CapacityLeaseInventory,
+  type CapacityLeaseKind,
+  type CapacityLeaseState,
+} from './capacity-leases.js';
+export { SandboxUpdateStateStore, type SandboxUpdateState } from './sandbox-update-state.js';
 export {
   ProjectEgressStore,
   ProjectEgressError,
@@ -66,7 +79,6 @@ export {
   InvalidProjectNameError,
   PROJECT_NAME_MAX_CHARS,
   SESSION_AUTOMATION_MAX_CONSECUTIVE_ERRORS,
-  type EventSink,
   type PlanningConsent,
   RUNNER_FRAME_PROTOCOL_VERSION,
   type RunnerFrameIngest,
@@ -77,14 +89,7 @@ export {
   type SessionEventStats,
   type SessionRecord,
   type SessionPlanning,
-  type SessionMockupState,
   type ProjectDesignLevel,
-  type SessionMockupReview,
-  type SessionMockups,
-  type MockupScreenRecord,
-  type MockupVerdict,
-  storedMockupScreens,
-  storedMockupState,
   type SessionSlideDeckRecord,
   type SessionWorkspaceFileRecord,
   type SessionGmailConnection,
@@ -92,7 +97,6 @@ export {
   type SessionContactsConnection,
   type GoogleWorkspaceFileKind,
   type GoogleSlideImageCleanupRecord,
-  type SessionInput,
   type RunningTurnRecord,
   type RunnerTurnOwnership,
   type RunnerTurnOwnershipRequest,
@@ -126,11 +130,11 @@ export {
   ProjectMemoryTooLargeError,
   type ProjectUpsertInput,
   type ProjectReleaseStatus,
+  type ProjectSetupState,
   type ProjectState,
   type ProjectKind,
   LOCAL_PROJECT_OWNER,
   isLocalProject,
-  isSessionLinkProject,
   isInstallationPlaceholder,
   ProjectIdentityClaimConflict,
   type SessionAutomationRecord,
@@ -143,6 +147,7 @@ export {
   type DevicePushTokenRecord,
   type PushReceiptRecord,
 } from './store.js';
+export type { EventSink, SessionInput } from './event-sink.js';
 export { TranscriptStore } from './transcript.js';
 export {
   ManagedDevServerStore,
@@ -256,6 +261,9 @@ export type {
 export {
   AssistantStore,
   type AssistantGrant,
+  type AssistantHandoff,
+  type AssistantHandoffResult,
+  ASSISTANT_HANDOFF_SUMMARY_MAX,
   type AssistantMode,
   type AssistantRequest,
   type AssistantRequestClaim,
@@ -283,9 +291,39 @@ export {
   type ManualRepairProposal,
   type RepairIncident,
   type RepairMode,
+  type QAState,
 } from './repair-supervision.js';
 
+export {
+  QA_METRICS_KEEP_DAYS,
+  QAMetricsStore,
+  type QAMetricsMerge,
+  type QAMetricsRun,
+  type QAMetricsState,
+  type QAMetricsWorkflow,
+} from './qa-metrics.js';
+export {
+  PROCESS_REPORT_KEEP_DAYS,
+  SessionProcessReportStore,
+  type ProcessFailureKind,
+  type SessionProcessReport,
+  type SessionTurnEvent,
+} from './session-process-reports.js';
 export { QAAssignmentStore, type QAAssignment, type QAAssignmentState } from './qa-assignments.js';
+export {
+  ProjectQAStore,
+  QA_EMERGENCY_BRAKE_STARTS,
+  QA_PARALLEL_REPAIRS,
+  QA_REPAIR_NOW_MS,
+  QA_REPAIR_ROUNDS,
+  type ProjectQARole,
+  type ProjectQASummary,
+  type QAIssue,
+  type QAIssueDecision,
+  type QAIssueReason,
+  type QAIssueState,
+} from './project-qa.js';
+export { qaEvidenceTitle, type QAActivity, type QAActivityKind } from './qa-activity.js';
 
 export {
   UserContextStore,
@@ -302,7 +340,36 @@ export {
   type UserProfile,
 } from './user-profile.js';
 export { UserGitIdentityStore, type UserGitIdentity } from './user-git-identity.js';
-export { UserDopplerConnectionStore } from './user-doppler-connection.js';
+export {
+  DopplerBindingsChangedError,
+  DopplerProjectAccessChangedError,
+  DopplerTokenRevalidationRequiredError,
+  type DopplerTokenBindingScope,
+  UserDopplerConnectionStore,
+} from './user-doppler-connection.js';
+export {
+  AmbiguousDopplerConnectionError,
+  DopplerConnectionStore,
+  DopplerConnectionTokenChangedError,
+  DopplerConnectionUsageChangedError,
+  lockDopplerTopology,
+  type DopplerConnectionRecord,
+  type DopplerConnectionUsage,
+  type DopplerWorkplace,
+} from './doppler-connections.js';
+export {
+  DopplerBindingDefaultChangedError,
+  DuplicateDopplerBindingError,
+  ProjectDopplerBindingStore,
+  UnknownDopplerConnectionError,
+  type ProjectDopplerBindingRecord,
+} from './project-doppler-bindings.js';
+export {
+  dopplerBindingGrantId,
+  legacyDopplerBindingGrantId,
+  type DopplerBindingIdentity,
+} from './doppler-binding-identity.js';
+export { LEGACY_DOPPLER_CONNECTION_ID } from './doppler-connections-migration.js';
 export {
   UserProviderConnectionStore,
   type ProviderConnectionKind,
@@ -360,12 +427,69 @@ export {
   type ProjectInquiry,
   type ProjectInquiryGrant,
 } from './project-inquiries.js';
+export type { SessionCoordinationEntry } from './session-coordination.js';
 export {
   INVITATION_MAX_TTL_MS,
   ProjectTeamError,
   ProjectTeamStore,
+  rightsAreConsistent,
   type InvitationState,
+  type MemberRights,
   type ProjectInvitation,
   type ProjectMember,
+  type ProjectPermission,
   type TeamOutboxEntry,
 } from './project-team.js';
+export { type ProjectRights } from './project-access.js';
+export {
+  type SessionMockupState,
+  type SessionMockupReview,
+  type SessionMockups,
+  MOCKUP_HTML_ATTACHMENT,
+  attachmentContentAddress,
+  type MockupScreenRecord,
+  type MockupVerdict,
+  storedMockupScreens,
+  storedMockupState,
+} from './session-mockups.js';
+export { isSessionLinkProject } from './project-session-links.js';
+export type { ChangeSubmission, ChangeSubmissionState } from './change-submissions.js';
+export {
+  GitHubRepositoryIdentityStore,
+  type GitHubRepositoryObservation,
+  type GitHubRepositoryReconciliation,
+} from './github-repository-identity.js';
+export {
+  DEFAULT_SERVER_MONITORING_SETTINGS,
+  ServerMonitoringSettingsStore,
+  type DetailModeStarter,
+  type ServerMonitoringSettings,
+} from './server-monitoring-settings.js';
+export { ProjectChangeFeed } from './project-changes.js';
+export {
+  InvalidNetworkSharePathError,
+  NetworkShareStore,
+  NetworkShareTargetChangedError,
+  NetworkShareGrantBusyError,
+  networkSharePathWithin,
+  normalizeNetworkSharePath,
+  type NetworkShareAccessMode,
+  type NetworkShareFolderAccess,
+  type NetworkShareConnectionRecord,
+  type NetworkShareCredentials,
+  type ProjectNetworkShareFolderRecord,
+} from './network-shares.js';
+export {
+  NetworkShareMemberAccessStore,
+  NetworkShareMemberError,
+  type NetworkShareMemberLevel,
+  type NetworkShareRole,
+  type NetworkShareTeamMember,
+} from './network-share-member-access.js';
+
+export type { PublicPreviewShareTransitionPatch } from './preview-shares.js';
+export {
+  SessionIssueLinkStore,
+  type SessionIssueKey,
+  type SessionIssueLinkState,
+} from './session-issue-links.js';

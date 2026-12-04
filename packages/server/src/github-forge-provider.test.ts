@@ -237,6 +237,29 @@ describe('repository supervision discovery', () => {
   );
 });
 
+it('uses the project write token for merges and the read token for status', async () => {
+  const fetch = vi.fn<HttpFetch>(async (_url, init) => {
+    if (init?.method === 'PUT') {
+      expect(init.headers?.Authorization).toBe('Bearer writer');
+      return json({ merged: true });
+    }
+    expect(init?.headers?.Authorization).toBe('Bearer reader');
+    return json([]);
+  });
+  const forge = createGitHubForgeProvider({
+    projectTokenMint: async () => 'writer',
+    repositoryStatusTokenMint: async () => 'reader',
+    discoveryTokenMint: async () => undefined,
+    issuesTokenMint: async () => undefined,
+    installationToken: async () => undefined,
+    fetch,
+  });
+  const service = forge.repositoryPrService!(project);
+  expect(await service.prStatusForBranch('feature')).toBeNull();
+  expect(await service.mergePr(7, 'a'.repeat(40))).toBe(true);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
 it('refetches repository status after the shared cache is invalidated', async () => {
   const fetch = vi.fn<HttpFetch>(async () => json([]));
   const forge = provider(fetch);
@@ -275,4 +298,139 @@ it('preserves PR discovery when the installation cannot mint Actions credentials
     expect.objectContaining({ category: 'credentials', step: 'actions/runs' }),
   ]);
   expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+// The sweep lists open pull requests to skip branches without one. A listing
+// that read more than the pull request list would cost more than the reads it
+// spares, and one that missed a pull request would hide it from the sweep.
+describe('open pull request heads', () => {
+  // The head repository's id against the base's: a renamed repository keeps
+  // its id but answers with its new name.
+  const row = (branch: string, headRepo = 1) => ({
+    head: { ref: branch, repo: { id: headRepo, full_name: 'acme/renamed' } },
+    base: { repo: { id: 1, full_name: 'acme/renamed' } },
+  });
+  const listing = (pages: (n: number) => unknown, ok = true) => {
+    const urls: string[] = [];
+    const fetch: HttpFetch = async (url) => {
+      urls.push(url);
+      const page = Number(new URL(url).searchParams.get('page'));
+      return ok ? json(pages(page)) : { ok: false, status: 502, json: async () => ({}) };
+    };
+    return { forge: provider(fetch), urls };
+  };
+
+  it('reads only the pull request list and leaves out forks', async () => {
+    const { forge, urls } = listing(() => [row('feat/a'), row('feat/fork', 2)]);
+    expect(await forge.openPullHeads!(project)).toEqual(new Set(['feat/a']));
+    expect(urls).toHaveLength(1);
+    expect(new URL(urls[0]!).pathname).toBe('/repos/acme/app/pulls');
+  });
+
+  it('calls a list longer than the pages read, or an unreadable one, unknown', async () => {
+    const full = Array.from({ length: 30 }, (_, index) => row(`feat/${index}`));
+    const long = listing(() => full);
+    expect(await long.forge.openPullHeads!(project)).toBeNull();
+    expect(long.urls).toHaveLength(3);
+    expect(await listing(() => [], false).forge.openPullHeads!(project)).toBeNull();
+    const short = listing((n) => (n === 1 ? full : [row('feat/last')]));
+    expect((await short.forge.openPullHeads!(project))?.size).toBe(31);
+    expect(short.urls).toHaveLength(2);
+    expect(await listing(() => ({ message: 'nope' })).forge.openPullHeads!(project)).toBeNull();
+  });
+
+  // A rate-limited listing pauses the repository's readers instead of asking
+  // again on every expiry, which would spend the quota the limit protects.
+  it('backs off after a rate limit', async () => {
+    const urls: string[] = [];
+    const fetch: HttpFetch = async (url) => {
+      urls.push(url);
+      return {
+        ok: false,
+        status: 429,
+        headers: { get: (name: string) => (name === 'retry-after' ? '120' : null) },
+        json: async () => ({}),
+      };
+    };
+    const forge = provider(fetch);
+    expect(await forge.openPullHeads!(project)).toBeNull();
+    expect(await forge.openPullHeads!(project)).toBeNull();
+    expect(urls).toHaveLength(1);
+  });
+});
+
+// QA monitoring and the session sweep list the same pages every few minutes.
+// GitHub answers an unchanged page with 304, which does not count against the
+// installation's rate limit; an unconditional read, or a URL that is new every
+// time, always does, and discovery was the quota's largest unconditional user.
+describe('discovery revalidation', () => {
+  const runs = {
+    workflow_runs: [
+      {
+        id: 1,
+        workflow_id: 2,
+        head_sha: 'abc',
+        head_branch: 'main',
+        event: 'push',
+        head_repository: { full_name: 'acme/app' },
+        conclusion: 'success',
+        html_url: 'https://github.com/acme/app/actions/runs/1',
+      },
+    ],
+  };
+  const pulls = [
+    {
+      number: 7,
+      head: { ref: 'feat/a', sha: 'abc', repo: { id: 1, full_name: 'acme/app' } },
+      base: { repo: { id: 1, full_name: 'acme/app' } },
+    },
+  ];
+  /** A GitHub that tags every answer with its URL and honours If-None-Match. */
+  const revalidating = () => {
+    const calls: { url: string; validator: string | undefined; status: number }[] = [];
+    const fetch: HttpFetch = async (url, init) => {
+      const validator = init?.headers?.['If-None-Match'];
+      const etag = `"${url}"`;
+      const status = validator === etag ? 304 : 200;
+      calls.push({ url, validator, status });
+      const body = url.includes('/actions/runs?')
+        ? runs
+        : url.includes('/pulls?')
+          ? pulls
+          : { default_branch: 'main' };
+      return {
+        ok: status === 200,
+        status,
+        headers: { get: (name: string) => (name.toLowerCase() === 'etag' ? etag : null) },
+        json: async () => (status === 200 ? structuredClone(body) : {}),
+      };
+    };
+    return { forge: provider(fetch), calls };
+  };
+
+  it('revalidates every discovery page and reuses the answer GitHub confirms', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-01T00:05:00Z'));
+      const { forge, calls } = revalidating();
+      const first = await forge.discover!(project, 1);
+      expect(calls.map((call) => call.status)).toEqual([200, 200, 200]);
+      // Later the same day: the runs window must name the same URL again.
+      vi.setSystemTime(new Date('2026-12-01T23:55:00Z'));
+      const second = await forge.discover!(project, 1);
+      expect(calls.slice(3).map((call) => call.status)).toEqual([304, 304, 304]);
+      expect(calls.slice(3).map((call) => call.url)).toEqual(calls.slice(0, 3).map((c) => c.url));
+      expect(second).toEqual(first);
+      expect(second.runs.map((run) => run.id)).toEqual(['1']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('revalidates the open pull request listing', async () => {
+    const { forge, calls } = revalidating();
+    expect(await forge.openPullHeads!(project)).toEqual(new Set(['feat/a']));
+    expect(await forge.openPullHeads!(project)).toEqual(new Set(['feat/a']));
+    expect(calls.map((call) => call.status)).toEqual([200, 304]);
+  });
 });

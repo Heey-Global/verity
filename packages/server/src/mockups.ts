@@ -1,27 +1,40 @@
 // Design module: the agent presents rendered mockups and the user marks each screen
 // as approved or discarded, then discusses them in the chat. Marks only record the
 // user's opinion and never start a turn: the user tells the agent in the chat to
-// implement, and the agent ends the review before it goes on. Images are copied
+// implement, and the agent ends the review before it goes on. Files are copied
 // into the attachment store when presented, so a round in the chat keeps showing
 // what was reviewed after the files change.
-import type { EventStore, MockupScreenRecord, MockupVerdict, SessionMockups } from '@verity/store';
+import {
+  MOCKUP_HTML_ATTACHMENT,
+  type EventStore,
+  type MockupScreenRecord,
+  type MockupVerdict,
+  type SessionMockups,
+} from '@verity/store';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { MAX_HTML_MOCKUP_BYTES, mockupPreviewLosses } from './mockup-preview.js';
 import { readWorktreeFile } from './worktree-file.js';
 
 const MAX_MOCKUP_SCREENS = 12;
 const MAX_MOCKUP_BYTES = 15 * 1024 * 1024;
+const screenName = z.string().trim().min(1).max(80);
+const screenPath = z.string().trim().min(1).max(1_000);
 
 export const presentMockupsRequestSchema = z
   .object({
     screens: z
       .array(
-        z
-          .object({
-            name: z.string().trim().min(1).max(80),
-            path: z.string().trim().min(1).max(1_000),
-          })
-          .strict(),
+        z.union([
+          z.object({ name: screenName, path: screenPath }).strict(),
+          z
+            .object({
+              name: screenName,
+              htmlPath: screenPath,
+              viewport: z.enum(['phone', 'desktop']).optional(),
+            })
+            .strict(),
+        ]),
       )
       .min(1)
       .max(MAX_MOCKUP_SCREENS)
@@ -33,6 +46,41 @@ export const presentMockupsRequestSchema = z
   .strict();
 
 export type PresentMockupsRequest = z.infer<typeof presentMockupsRequestSchema>;
+
+/** Enough to act on without echoing a whole document into the error. */
+const MAX_LISTED_LOSSES = 10;
+
+/** The fixed screen an HTML mockup is laid out in; the app scales it like a picture. */
+export const HTML_MOCKUP_VIEWPORTS = {
+  phone: { width: 393, height: 852 },
+  desktop: { width: 1280, height: 800 },
+} as const;
+
+type HtmlMockupViewport = keyof typeof HTML_MOCKUP_VIEWPORTS;
+
+function mockupHtml(
+  name: string,
+  bytes: Buffer,
+  viewport: HtmlMockupViewport = 'phone',
+): Pick<MockupScreenRecord, 'mediaType' | 'width' | 'height'> {
+  const html = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  if (!/^\s*<!doctype html\s*>/iu.test(html)) {
+    throw new Error('an HTML mockup must start with <!doctype html>');
+  }
+  // The preview drops these without a trace, so the user would review a screen
+  // with holes in it. Refuse it while the agent can still fix the file.
+  const losses = mockupPreviewLosses(html);
+  if (losses.length > 0) {
+    throw new Error(
+      `mockup "${name}" uses content the preview removes: ${losses.slice(0, MAX_LISTED_LOSSES).join(', ')}` +
+        `${losses.length > MAX_LISTED_LOSSES ? ', …' : ''}. ` +
+        'Embed every image, icon and font as a data: URL (an SVG as ' +
+        '<img src="data:image/svg+xml;base64,…">), put stylesheets in a <style> element, ' +
+        'and draw text fields and menus with styled elements or checkboxes, radios and <details>.',
+    );
+  }
+  return { mediaType: 'text/html', ...HTML_MOCKUP_VIEWPORTS[viewport] };
+}
 
 /** Pixel size from the image header: PNG's IHDR, or the first JPEG frame header. */
 export function mockupImage(
@@ -69,7 +117,7 @@ function validMockupSize(image: Pick<MockupScreenRecord, 'mediaType' | 'width' |
 }
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
-/** The next round: new images open for review, except a screen that is unchanged
+/** The next round: new screens open for review, except a screen that is unchanged
  *  from the round before, which keeps its mark. A discarded screen presented
  *  unchanged therefore stays discarded and never turns into an approval. */
 export function nextMockupRound(
@@ -98,20 +146,29 @@ export function createSessionMockups(deps: MockupDeps) {
   const store = deps.eventStore;
 
   return {
-    /** Snapshot the images and open a new round. Answers the stored round. */
+    /** Snapshot the files and open a new round. Answers the stored round. */
     async present(sessionId: string, request: PresentMockupsRequest): Promise<SessionMockups> {
       const session = await store.getSession(sessionId);
       if (!session) throw new Error('session not found');
       const screens: Omit<MockupScreenRecord, 'verdict'>[] = [];
       for (const screen of request.screens) {
-        const bytes = await readWorktreeFile(session.worktree, screen.path, {
-          label: `mockup "${screen.name}" path`,
-          maxBytes: MAX_MOCKUP_BYTES,
-          tooLarge: `mockup "${screen.name}" exceeds 15 MB`,
-        });
-        const image = mockupImage(bytes);
-        const attachment = await store.putAttachment(image.mediaType, bytes.toString('base64'));
-        screens.push({ name: screen.name, attachment, ...image });
+        const html = 'htmlPath' in screen;
+        const bytes = await readWorktreeFile(
+          session.worktree,
+          html ? screen.htmlPath : screen.path,
+          {
+            label: `mockup "${screen.name}" ${html ? 'htmlPath' : 'path'}`,
+            maxBytes: html ? MAX_HTML_MOCKUP_BYTES : MAX_MOCKUP_BYTES,
+            tooLarge: `mockup "${screen.name}" exceeds ${html ? '2 MiB' : '15 MB'}`,
+          },
+        );
+        const format = html ? mockupHtml(screen.name, bytes, screen.viewport) : mockupImage(bytes);
+        const attachment = await store.putAttachment(
+          html ? MOCKUP_HTML_ATTACHMENT : format.mediaType,
+          bytes.toString('base64'),
+          html ? sessionId : undefined,
+        );
+        screens.push({ name: screen.name, attachment, ...format });
       }
       const stored = await store.updateSessionMockups(
         sessionId,

@@ -78,6 +78,7 @@ export interface ForgePullRequestView {
   state: 'open' | 'closed' | 'merged';
   /** True while the forge treats it as a draft (GitHub draft, Forgejo `WIP:` title). */
   draft: boolean;
+  headRepository?: string | null;
   head: string;
   base: string;
   body: string;
@@ -241,8 +242,18 @@ export interface ForgeDiscoveryPage {
 
 export interface ForgeProvider {
   discover?(ref: ForgeRepoRef, page: number): Promise<ForgeDiscoveryPage>;
+  /** Head branches of the repository's own open pull requests, reading only
+   *  the pull request list, or `null` when it is unreadable or longer than
+   *  the pages read. Pages are read one after another: a pull request closed
+   *  between them can shift another past a page boundary, leaving it out
+   *  until the next listing. */
+  openPullHeads?(ref: ForgeRepoRef): Promise<ReadonlySet<string> | null>;
   /** Opaque scope changes with credentials and explicit status invalidation. */
   repositoryPrService?(ref: ForgeRepoRef, observationScope?: object): ForgePrService;
+  /** True while background polling of this account should yield its API quota. */
+  deferBackgroundReads?(ref: ForgeRepoRef): boolean;
+  /** Bounded, credential-free API usage and rate-limit evidence for diagnostics. */
+  rateDiagnostics?(): unknown;
   readonly id: ForgeProviderId;
   readonly capabilities: ForgeCapabilities;
   /** The repository a git remote URL points at on this forge, or null for any other host. */
@@ -315,7 +326,7 @@ export interface ForgePrService {
   /** Compact status for the PR whose head is `branch`, or null if absent. Bound
    * readers may throw on unavailable observations; status caches provide safe
    * degraded results. Includes title, URL and check-run counts for the head SHA. */
-  prStatusForBranch(branch: string): Promise<PullRequestStatus | null>;
+  prStatusForBranch(branch: string, number?: number): Promise<PullRequestStatus | null>;
   /**
    * The PR that best represents a session spanning SEVERAL branches (issue: the PR
    * bar stays empty when a session's PR is on a branch other than its worktree HEAD).
@@ -345,6 +356,7 @@ export interface PullRequestStatus {
    * open PRs across a multi-branch session's branches — ISO UTC strings sort
    * chronologically. Omitted when absent from the row. */
   updatedAt?: string;
+  completedAt?: string;
   /** Head commit SHA for the PR branch, used to dedupe per-commit automation. */
   headSha?: string;
   /** Merge commit whose workflow runs back the post-merge status. Kept separate from
@@ -359,6 +371,8 @@ export interface PullRequestStatus {
     failed: number;
     pending: number;
   };
+  /** Names of the failed checks, at most 20, when the forge reported them. Forge text. */
+  failedChecks?: string[];
   /** Tri-state: `true` = GitHub confirmed the PR merges cleanly, `false` = a genuine
    * conflict / blocked merge, `null` = unknown — not applicable (not open, checks not
    * green) OR GitHub is still computing mergeability (the seconds-long window right

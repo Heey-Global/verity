@@ -34,6 +34,21 @@ function validBase64(text: string): boolean {
 const validContent = (value: { content: string; encoding?: string | undefined }) =>
   value.encoding === 'base64' ? validBase64(value.content) : fitsUtf8Limit(value.content);
 
+export const fileUploadRequestSchema = z
+  .object({
+    action: z.literal('upload'),
+    name,
+    mimeType: z
+      .string()
+      .min(1)
+      .max(255)
+      .regex(/^[^\r\n]+$/),
+    folderId: id.optional(),
+    ...content,
+  })
+  .strict()
+  .refine(validContent, 'Content must be valid base64 or at most 10 MB of UTF-8');
+
 /** Approval and execution must interpret the same bounded file-operation payload. */
 export const fileOperationRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('capabilities') }).strict(),
@@ -52,20 +67,7 @@ export const fileOperationRequestSchema = z.discriminatedUnion('action', [
     })
     .strict(),
   identified(z.object({ action: z.literal('read'), ...target }).strict()),
-  z
-    .object({
-      action: z.literal('upload'),
-      name,
-      mimeType: z
-        .string()
-        .min(1)
-        .max(255)
-        .regex(/^[^\r\n]+$/),
-      folderId: id.optional(),
-      ...content,
-    })
-    .strict()
-    .refine(validContent, 'Content must be valid base64 or at most 10 MB of UTF-8'),
+  fileUploadRequestSchema,
   z.object({ action: z.literal('create_folder'), name, folderId: id.optional() }).strict(),
   z
     .object({

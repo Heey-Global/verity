@@ -1,4 +1,4 @@
-// My AI accounts: the signed-in person's own Claude, Codex and OpenCode
+// AI Account: the signed-in person's own Claude, Codex and OpenCode
 // accounts. Their turns run only on these (ADR 0023 §3); no credential ever
 // reaches this screen, only which providers are connected.
 import type { ProviderConnectionKind, ProviderConnections, VerityClient } from '@verity/mobile';
@@ -24,7 +24,7 @@ export default function AiAccountsScreen() {
       <SettingsMessage
         title="Not connected"
         subtitle="Configure your Verity server address in setup first."
-        screenTitle="My AI accounts"
+        screenTitle="AI Account"
       />
     );
   }
@@ -83,10 +83,10 @@ export function AiAccountsView({ client }: { client: VerityClient }) {
       : router.push({ pathname: '/settings/ai-accounts/connect', params: { provider } });
 
   return (
-    <SettingsScaffold title="My AI accounts" detail state={{ error, saving: busy }} onRetry={load}>
+    <SettingsScaffold title="AI Account" detail state={{ error, saving: busy }} onRetry={load}>
       {connected.length > 0 ? (
         <>
-          <SectionHeader title="Connected" variant="eyebrow" />
+          <SectionHeader title="Connected" />
           <Group>
             {connected.map(({ provider, title }) => (
               <Row
@@ -101,7 +101,11 @@ export function AiAccountsView({ client }: { client: VerityClient }) {
                 }
                 trailing={<StatusTag intent="ready" label="Connected" />}
                 navigates
-                onPress={() => disconnect(provider, title)}
+                onPress={() =>
+                  accounts?.usesInstanceLogins
+                    ? router.push(`/settings/ai-accounts/${provider}`)
+                    : disconnect(provider, title)
+                }
               />
             ))}
           </Group>
@@ -109,7 +113,7 @@ export function AiAccountsView({ client }: { client: VerityClient }) {
       ) : null}
       {accounts !== null && notConnected.length > 0 ? (
         <>
-          <SectionHeader title="Not connected" variant="eyebrow" />
+          <SectionHeader title="Not connected" />
           <Group>
             {notConnected.map(({ provider, title, connect }) => (
               <Row

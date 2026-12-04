@@ -1,3 +1,5 @@
+import { runScript, scriptedBackend, type TurnScript } from './conductor-test-backend.js';
+import { APPROVAL_WAITING_SYSTEM_PROMPT } from './turn-system-prompt.js';
 import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -27,7 +29,6 @@ import {
   TERMINOLOGY_SYSTEM_PROMPT,
   VISIBLE_MEDIA_SYSTEM_PROMPT,
   type AgentEvent,
-  type BrokeredGrantChannel,
 } from '@verity/events';
 import {
   RUNNER_FRAME_PROTOCOL_VERSION,
@@ -35,6 +36,7 @@ import {
   type RunningTurnRecord,
 } from '@verity/store';
 import { createIsolatedTestDb, truncateAll, type TestDb } from '@verity/store/testing';
+import { reserveProjectQAReview } from '@verity/store/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InMemoryEventBus } from './bus.js';
 import { PLANNING_PERMISSION_MODE } from './runner.js';
@@ -50,18 +52,11 @@ import {
   WorktreeMissingError,
 } from './conductor.js';
 import type { RunResult, RunTurnOptions, SteerMessage } from './backend-contract.js';
-import {
-  brokeredGrantChannel,
-  type Backend,
-  type QueryInput,
-  type RunnerSupervisorBackend,
-} from './backend.js';
-import { NoSessionInitError, SessionWriter } from './ingest.js';
-import type { PermissionDecision, PermissionRequest } from '@verity/adapter-claude';
+import { brokeredGrantChannel, type Backend, type RunnerSupervisorBackend } from './backend.js';
+import type { PermissionDecision } from '@verity/adapter-claude';
 import type {
   RunnerAttachTarget,
   RunnerClient,
-  RunnerClientContext,
   RunnerRecovery,
   RunnerRecoveryOutcome,
   RunnerTurn,
@@ -86,13 +81,6 @@ beforeEach(async () => {
   await truncateAll(ctx.db);
 });
 
-const ZERO_USAGE = {
-  inputTokens: 0,
-  outputTokens: 0,
-  cacheReadTokens: 0,
-  cacheCreationTokens: 0,
-} as const;
-
 /**
  * The compact directive set a resumed turn carries, enumerated rather than
  * imported: the conductor consumes `RESUME_SYSTEM_PROMPT`, and
@@ -101,6 +89,7 @@ const ZERO_USAGE = {
  */
 const RESUME_SET = [
   TERMINOLOGY_SYSTEM_PROMPT,
+  APPROVAL_WAITING_SYSTEM_PROMPT,
   AUTONOMY_RESUME_SYSTEM_PROMPT,
   PLANNING_SYSTEM_PROMPT,
   TASKS_RESUME_SYSTEM_PROMPT,
@@ -111,22 +100,8 @@ const RESUME_SET = [
   BREVITY_SYSTEM_PROMPT,
 ];
 
-/**
- * Ceiling for the assembled set, which includes the automation contract for existing sessions
- * alongside the compact autonomy convergence fragment. A tripwire on the whole re-sent payload rather
- * than a target: the cost here is per operator message, not per context, so growth that
- * is cheap in a fresh turn is not cheap in this one. Membership is checked
- * exactly by {@link expectResumeSet}; this is the only instrument that notices
- * the members themselves growing — including the two this feature does not own,
- * which is deliberate: what is charged per message is the assembled payload, not
- * whichever fragment last grew. Kept above the sandbox fragment's own ceiling
- * (3100, in sandbox-resources.test.ts) so that growth *that* ceiling still
- * permits cannot fail here instead, where the message would name the wrong
- * thing. The repository-discovery directive adds 1466 characters so existing
- * sessions learn the managed module workflow too. The assembled payload is now
- * about 9300 characters; keep a small explicit allowance for separators and wording.
- */
-const RESUME_SET_BUDGET = 9500;
+/** Cap the compact directives re-sent on every message, including approval waiting. */
+const RESUME_SET_BUDGET = 10300;
 
 /**
  * Asserts that `appended` is exactly {@link RESUME_SET} — every member present
@@ -151,141 +126,6 @@ function expectResumeSet(appended: string | undefined): void {
     `the resumed-turn prompt exceeds RESUME_SET_BUDGET (${String(RESUME_SET_BUDGET)}); it is ` +
       're-sent on every operator message, so growing any of its fragments is not free',
   ).toBeLessThan(RESUME_SET_BUDGET);
-}
-
-/** The live window of a scripted turn, handed to {@link TurnScript.during}. */
-interface ScriptedTurn {
-  /** The turn's options, exactly as the Conductor built them. */
-  readonly opts: RunTurnOptions;
-  /** Persist one canonical event through the run's own writer. */
-  write: (event: AgentEvent) => Promise<void>;
-  /** Persist a chunk of assistant prose. */
-  text: (delta: string) => Promise<void>;
-  /** Raise a mid-turn permission prompt the way a real backend does (#27): record
-   *  it in the transcript, surface it to the Conductor, and park the turn until the
-   *  decision comes back (or the turn is aborted, which fails it safe to deny). */
-  permission: (request: PermissionRequest) => Promise<PermissionDecision>;
-}
-
-/**
- * What one scripted run does between binding a session and settling.
- *
- * These tests used to drive a fake `claude` process and read the Conductor's
- * decisions back off the argv the native runner built from them. That runner went
- * with the native transport (ADR 0012) — and the seam it stood in for was always
- * one level up: what the Conductor owns is the {@link RunTurnOptions} it hands a
- * backend and the events that backend persists. Each transport's own translation
- * of those options is covered by that backend's tests.
- */
-interface TurnScript {
-  /** Backend session id this run binds; defaults to the Verity session id it was
-   *  asked to persist under. `null` binds nothing — the run that dies before the
-   *  agent protocol ever names a session. */
-  sessionId?: string | null;
-  /** Model recorded on the `session` event; defaults to the turn's own. */
-  model?: string;
-  /** Prose persisted right after the bind. Omit for a turn that says nothing. */
-  text?: string;
-  /** Persist no terminal `result` — a run that ends mid-turn. */
-  omitResult?: boolean;
-  /** Stay in flight until the operator's cancel signal fires, then settle the way
-   *  a killed agent does: no terminal `result`, `aborted`, 128 + SIGTERM. */
-  abortable?: boolean;
-  exitCode?: number;
-  stderr?: string;
-  failedBeforeExecution?: true;
-  /** Transport {@link ScriptedTurn.permission} stamps on the prompts it raises
-   *  (ADR 0014 D3). Defaults to the restricted `acp` channel; a script standing in
-   *  for a backend that declares a native `runnerSupervisorBackend` must say so,
-   *  or the persisted card and the channel the grant redeems on disagree. */
-  grantChannel?: BrokeredGrantChannel;
-  /** The live window: runs after the bind (and after {@link text}), before the
-   *  turn settles. */
-  during?: (turn: ScriptedTurn) => void | Promise<void>;
-}
-
-/**
- * Run one scripted turn through {@link SessionWriter} — the same writer every real
- * backend persists through, so session binding, the store-session-id remap, the
- * pre-init buffer, and persist-before-publish stay real rather than simulated.
- */
-async function runScript(opts: RunTurnOptions, script: TurnScript): Promise<RunResult> {
-  const writer = new SessionWriter(
-    opts.store,
-    {
-      ...(opts.bus !== undefined ? { bus: opts.bus } : {}),
-      ...(opts.onSession !== undefined ? { onSession: opts.onSession } : {}),
-    },
-    opts.storeSessionId,
-  );
-  const turn: ScriptedTurn = {
-    opts,
-    write: (event) => writer.write(event),
-    text: (delta) => writer.write({ t: 'text', delta }),
-    permission: async (request) => {
-      // Grant channel is the CALLER's transport (ADR 0014 D3) — the script's, since
-      // it is the one standing in for a backend here.
-      await writer.writePermission(request, script.grantChannel ?? 'acp');
-      const denied: PermissionDecision = { behavior: 'deny', message: 'turn ended' };
-      if (opts.onPermissionRequest === undefined) return denied;
-      return new Promise<PermissionDecision>((resolve) => {
-        opts.onPermissionRequest?.(request, resolve);
-        opts.signal?.addEventListener('abort', () => resolve(denied), { once: true });
-      });
-    },
-  };
-  if (script.sessionId !== null) {
-    await writer.write({
-      t: 'session',
-      id: script.sessionId ?? opts.resumeSessionId ?? opts.storeSessionId ?? 's1',
-      model: script.model ?? opts.model ?? 'm',
-      worktree: opts.worktree,
-    });
-  }
-  if (script.text !== undefined) await turn.text(script.text);
-  await script.during?.(turn);
-  if (script.abortable === true) {
-    await new Promise<void>((resolve) => {
-      if (opts.signal?.aborted === true) resolve();
-      else opts.signal?.addEventListener('abort', () => resolve(), { once: true });
-    });
-    await writer.finish();
-    return { sessionId: writer.currentSessionId, exitCode: 143, stderr: '', aborted: true };
-  }
-  if (script.omitResult !== true) {
-    await writer.write({ t: 'result', usage: ZERO_USAGE, stopReason: 'end_turn' });
-  }
-  await writer.finish();
-  return {
-    sessionId: writer.currentSessionId,
-    exitCode: script.exitCode ?? 0,
-    stderr: script.stderr ?? '',
-    aborted: false,
-    ...(script.failedBeforeExecution !== undefined ? { failedBeforeExecution: true } : {}),
-  };
-}
-
-/** A backend that runs {@link runScript} for every turn and records the options it
- *  was handed. `script` may be a function to vary per attempt. */
-function scriptedBackend(
-  script: TurnScript | ((opts: RunTurnOptions, attempt: number) => TurnScript) = {},
-): { backend: Backend; calls: RunTurnOptions[]; last: () => RunTurnOptions } {
-  const calls: RunTurnOptions[] = [];
-  const backend: Backend = {
-    run: (opts) => {
-      calls.push(opts);
-      return runScript(opts, typeof script === 'function' ? script(opts, calls.length) : script);
-    },
-  };
-  return {
-    backend,
-    calls,
-    last: () => {
-      const options = calls.at(-1);
-      if (options === undefined) throw new Error('backend was never run');
-      return options;
-    },
-  };
 }
 
 /** A backend whose turn binds its session and then stays in flight until `gate`
@@ -405,19 +245,21 @@ describe('formatBrokeredSecretAliases', () => {
 });
 
 describe('Conductor.sendTurn', () => {
-  it('limits interactive QA to gateway tools even when a caller requests execution tools', async () => {
-    await ctx.store.repairs.configureQA(false, 'admin');
-    await ctx.store.repairs.qaSession('qa');
-    await ctx.store.repairs.configureQA(true, 'admin');
-    await ctx.store.repairs.qaClaim((await ctx.store.repairs.qa()).revision, '[]', 0);
-    await ctx.store.repairs.configureQA(false, 'admin');
+  it('confines QA turns: reviews without tools for a project QA, chat to gateway tools', async () => {
     await ctx.store.createSession({ sessionId: 'qa', worktree: '/wt/qa', model: 'm' });
+    await ctx.store.createSession({ sessionId: 'central', worktree: '/wt/central', model: 'm' });
+    await reserveProjectQAReview(ctx.store, 'qa');
+    await ctx.db.updateTable('qa_coordinator').set({ session_id: 'central' }).execute();
     const fake = scriptedBackend();
     const conductor = new Conductor({
       store: ctx.store,
       backend: fake.backend,
       worktreeExists: async () => true,
     });
+    await conductor.sendTurn('qa', '[[verity:qa-review]]\nReview', { allowedTools: ['Bash'] });
+    expect(fake.last().toolless).toBe(true);
+    expect(fake.last().prompt).toContain('QA role of project qa-project');
+    await ctx.store.repairs.configureQA(false, 'admin');
     await conductor.sendTurn('qa', 'Explain open incidents', {
       permissionMode: 'bypassPermissions',
       allowedTools: ['Bash'],
@@ -427,7 +269,11 @@ describe('Conductor.sendTurn', () => {
     expect(fake.last().resumeSessionId).toBeUndefined();
     expect(fake.last().appendSystemPrompt).toContain('verity_qa_analysis');
     expect(fake.last().prompt).toContain('resolve_repair and request_repair');
-    expect(fake.last().prompt).not.toContain('only scheduled decision reviews');
+    await conductor.sendTurn('central', 'What happened?', { allowedTools: ['Bash'] });
+    expect(fake.last().gatewayToolsOnly).toBe(true);
+    await expect(conductor.sendTurn('central', '[[verity:qa-review]]\nR')).rejects.toThrow(
+      'superseded',
+    );
   });
 
   it('gives the assistant session its standing prompt without taking its tools away', async () => {
@@ -1433,117 +1279,6 @@ describe('Conductor.sendTurn', () => {
   });
 });
 
-describe('Conductor.query', () => {
-  it('runs stateless queries through the configured dynamic backend wrapper', async () => {
-    const rawQuery = vi.fn(async () => 'raw');
-    const wrappedQuery = vi.fn((input: QueryInput) =>
-      Promise.resolve(input.env?.CLAUDE_CODE_OAUTH_TOKEN),
-    );
-    const rawBackend: Backend = {
-      run: vi.fn(async () => ({
-        sessionId: undefined,
-        exitCode: 0,
-        stderr: '',
-        aborted: false,
-      })),
-      query: rawQuery,
-    };
-    const queryBackend = vi.fn(async (selected: Backend) => ({
-      ...selected,
-      query: wrappedQuery,
-    }));
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend: rawBackend,
-      queryBackend,
-      env: { CLAUDE_CODE_OAUTH_TOKEN: 'central-access-token' },
-    });
-
-    await expect(conductor.query({ prompt: 'refine', cwd: '/wt' })).resolves.toBe(
-      'central-access-token',
-    );
-    expect(queryBackend).toHaveBeenCalledWith(rawBackend, undefined);
-    expect(wrappedQuery).toHaveBeenCalledTimes(1);
-    expect(rawQuery).not.toHaveBeenCalled();
-  });
-
-  it('runs an ACP-only meta-query as a transient supervised turn', async () => {
-    const backend: Backend = {
-      runnerSupervisorBackend: 'claude-acp',
-      run: vi.fn(async () => ({
-        sessionId: undefined,
-        exitCode: 0,
-        stderr: '',
-        aborted: false,
-      })),
-    };
-    const runner = vi.fn(async (_selected: Backend, context: RunnerClientContext) => ({
-      startTurn: (opts: RunTurnOptions) => {
-        context.ephemeralEventSink?.({ t: 'text', delta: ' Refined ' });
-        context.ephemeralEventSink?.({ t: 'thinking', blockId: 'x', delta: 'hidden' });
-        expect(opts.permissionMode).toBe('dontAsk');
-        expect(opts.storeSessionId).toMatch(/^query-/u);
-        return {
-          result: Promise.resolve({
-            sessionId: 'agent-query',
-            exitCode: 0,
-            stderr: '',
-            aborted: false,
-          }),
-          steer: async () => false,
-          answerPermission: async () => false,
-          cancel: async () => false,
-        };
-      },
-    }));
-    const conductor = new Conductor({ store: ctx.store, backend, runner });
-
-    await expect(conductor.query({ prompt: 'refine', cwd: '/wt' })).resolves.toBe('Refined');
-    expect(runner).toHaveBeenCalledWith(
-      backend,
-      expect.objectContaining({ sessionId: null, projectId: null, worktree: '/wt' }),
-    );
-  });
-  it('sends images through the supervised turn, never a text-only native one-shot', async () => {
-    // A native one-shot drops the image, and the model then transcribes a picture it
-    // never saw — a plausible, fabricated text that would land in Knowledge.
-    const nativeQuery = vi.fn(async () => 'invented');
-    const seen: RunTurnOptions[] = [];
-    const backend: Backend = {
-      runnerSupervisorBackend: 'claude-acp',
-      run: vi.fn(async () => ({ sessionId: undefined, exitCode: 0, stderr: '', aborted: false })),
-      query: nativeQuery,
-    };
-    const runner = vi.fn(async (_selected: Backend, context: RunnerClientContext) => ({
-      startTurn: (opts: RunTurnOptions) => {
-        seen.push(opts);
-        context.ephemeralEventSink?.({ t: 'text', delta: 'INVOICE 42' });
-        return {
-          result: Promise.resolve({ sessionId: 'q', exitCode: 0, stderr: '', aborted: false }),
-          steer: async () => false,
-          answerPermission: async () => false,
-          cancel: async () => false,
-        };
-      },
-    }));
-    const conductor = new Conductor({ store: ctx.store, backend, runner });
-    const image = { kind: 'image' as const, mediaType: 'image/png' as const, data: 'iVBORw0K' };
-
-    await expect(
-      conductor.query({ prompt: 'read', cwd: '/wt', attachments: [image] }),
-    ).resolves.toBe('INVOICE 42');
-    expect(nativeQuery).not.toHaveBeenCalled();
-    expect(seen[0]?.attachments).toEqual([image]);
-    expect(seen[0]?.toolless).toBe(true);
-    await expect(conductor.query({ prompt: 'analyze', cwd: '/wt', toolless: true })).resolves.toBe(
-      'INVOICE 42',
-    );
-    expect(nativeQuery).not.toHaveBeenCalled();
-    expect(seen[1]?.attachments).toEqual([]);
-    expect(seen[1]?.toolless).toBe(true);
-  });
-});
-
 describe('Conductor.dispatchTurn', () => {
   it('auto-resumes a turn that crashed without the operator cancelling it', async () => {
     await ctx.store.createSession({ sessionId: 's-auto', worktree: '/wt/x', model: 'm' });
@@ -2115,9 +1850,7 @@ describe('Conductor.dispatchTurn', () => {
 
   it('durably admits a QA dispatch once and rejects a cancelled reservation before backend execution', async () => {
     await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'm' });
-    await ctx.store.repairs.configureQA(true, 'admin');
-    await ctx.store.repairs.qaSession('s1');
-    const id = (await ctx.store.repairs.qaClaim(1, '[]', 0))!;
+    const id = await reserveProjectQAReview(ctx.store, 's1');
     const fake = scriptedBackend();
     const conductor = new Conductor({
       store: ctx.store,
@@ -2133,8 +1866,8 @@ describe('Conductor.dispatchTurn', () => {
       await conductor.dispatchTurnWhenIdle('s1', 'duplicate', {}, { durableDispatchId: id }),
     ).toEqual({ accepted: true });
     expect(fake.calls).toHaveLength(1);
-    await ctx.store.repairs.qaFinish(id, 'done');
-    const cancelled = (await ctx.store.repairs.qaClaim(1, '[]', 0))!;
+    await ctx.store.repairs.projectQA.finishReview('qa-project', id, 'done');
+    const cancelled = await reserveProjectQAReview(ctx.store, 's1');
     expect(await ctx.store.repairs.cancelReservedDispatch(cancelled)).toBe(true);
     expect(
       await conductor.dispatchTurnWhenIdle('s1', 'late', {}, { durableDispatchId: cancelled }),
@@ -2145,9 +1878,7 @@ describe('Conductor.dispatchTurn', () => {
 
   it('settles acceptance interrupted before backend launch without replaying the prompt', async () => {
     await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'm' });
-    await ctx.store.repairs.configureQA(true, 'admin');
-    await ctx.store.repairs.qaSession('s1');
-    const id = (await ctx.store.repairs.qaClaim(1, '[]', 0))!;
+    const id = await reserveProjectQAReview(ctx.store, 's1');
     await ctx.store.admitBackgroundDispatch(id, 's1', { t: 'prompt', text: 'review' });
     const fake = scriptedBackend();
     const conductor = new Conductor({
@@ -2186,9 +1917,7 @@ describe('Conductor.dispatchTurn', () => {
       await conductor.dispatchTurnWhenIdle('s1', 'previous');
       await vi.waitFor(() => expect(conductor.isBusy('s1')).toBe(false));
       await vi.waitFor(() => expect(cleanup).toHaveBeenCalled());
-      await ctx.store.repairs.configureQA(true, 'admin');
-      await ctx.store.repairs.qaSession('s1');
-      const dispatch = (await ctx.store.repairs.qaClaim(1, '[]', 0))!;
+      const dispatch = await reserveProjectQAReview(ctx.store, 's1');
       try {
         expect(
           await conductor.dispatchTurnWhenIdle('s1', 'review', {}, { durableDispatchId: dispatch }),
@@ -2222,9 +1951,7 @@ describe('Conductor.dispatchTurn', () => {
       await conductor.dispatchTurnWhenIdle('s1', 'previous');
       await vi.waitFor(() => expect(proof).toHaveBeenCalled());
       await vi.waitFor(() => expect(conductor.isBusy('s1')).toBe(false), { timeout: 10_000 });
-      await ctx.store.repairs.configureQA(true, 'admin');
-      await ctx.store.repairs.qaSession('s1');
-      const dispatch = (await ctx.store.repairs.qaClaim(1, '[]', 0))!;
+      const dispatch = await reserveProjectQAReview(ctx.store, 's1');
       expect(
         await conductor.dispatchTurnWhenIdle('s1', 'review', {}, { durableDispatchId: dispatch }),
       ).toEqual({ accepted: false });
@@ -5362,9 +5089,7 @@ describe('Conductor.startSession', () => {
     await vi.waitFor(() => expect(conductor.isBusy(sessionId)).toBe(false));
     expect(cleanup).toHaveBeenCalled();
     expect(await ctx.store.listRunningTurns()).toHaveLength(1);
-    await ctx.store.repairs.configureQA(true, 'admin');
-    await ctx.store.repairs.qaSession(sessionId);
-    const dispatch = (await ctx.store.repairs.qaClaim(1, '[]', 0))!;
+    const dispatch = await reserveProjectQAReview(ctx.store, sessionId);
     expect(
       await conductor.dispatchTurnWhenIdle(
         sessionId,
@@ -8111,1350 +7836,6 @@ describe('Conductor — backend seam (#143)', () => {
   });
 });
 
-describe('Conductor — backend session state', () => {
-  it('stores backend ids and resumes with the backend id, not the Verity session id', async () => {
-    await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'codex/default' });
-    const seen: RunTurnOptions[] = [];
-    let n = 0;
-    const codex: Backend = {
-      run: async (opts) => {
-        seen.push(opts);
-        await opts.onSession?.(`thread_${++n}`);
-        return { sessionId: opts.storeSessionId, exitCode: 0, stderr: '', aborted: false };
-      },
-    };
-    const conductor = new Conductor({
-      store: ctx.store,
-      codexBackend: codex,
-      worktreeExists: async () => true,
-    });
-
-    await conductor.sendTurn('s1', 'one');
-    await conductor.sendTurn('s1', 'two');
-
-    expect(seen[0]?.storeSessionId).toBe('s1');
-    expect(seen[0]?.resumeSessionId).toBeUndefined();
-    expect(seen[0]?.appendSystemPrompt).toContain(CHOICES_SYSTEM_PROMPT);
-    expect(seen[0]?.appendSystemPrompt).toContain(DELEGATION_SYSTEM_PROMPT);
-    expect(seen[0]?.appendSystemPrompt).toContain(MEMORY_SYSTEM_PROMPT);
-    expect(seen[0]?.appendSystemPrompt).toContain(TERMINOLOGY_SYSTEM_PROMPT);
-    expect(seen[0]?.appendSystemPrompt).toContain(VISIBLE_MEDIA_SYSTEM_PROMPT);
-    expect(seen[1]?.storeSessionId).toBe('s1');
-    expect(seen[1]?.resumeSessionId).toBe('thread_1');
-    expect(seen[1]?.appendSystemPrompt).toContain(TERMINOLOGY_SYSTEM_PROMPT);
-    expect(seen[1]?.appendSystemPrompt).toContain(VISIBLE_MEDIA_SYSTEM_PROMPT);
-    expect(seen[1]?.appendSystemPrompt).not.toContain(MEMORY_SYSTEM_PROMPT);
-    expect(await ctx.store.getSessionBackendState('s1', 'codex')).toMatchObject({
-      backendSessionId: 'thread_2',
-    });
-  });
-
-  it('clears a stale Codex backend id and retries with the Verity session id', async () => {
-    await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'codex/default' });
-    await ctx.store.upsertSessionBackendState({
-      sessionId: 's1',
-      backend: 'codex',
-      backendSessionId: 'missing_thread',
-      contextSeq: 5,
-    });
-    const seenResumeIds: Array<string | undefined> = [];
-    const codex: Backend = {
-      run: async (opts) => {
-        seenResumeIds.push(opts.resumeSessionId);
-        if (opts.resumeSessionId === 'missing_thread') {
-          return {
-            sessionId: opts.resumeSessionId,
-            exitCode: 1,
-            stderr: 'Error: thread/resume failed: no rollout found for thread id missing_thread',
-            aborted: false,
-          };
-        }
-        await opts.onSession?.(opts.resumeSessionId ?? 'thread_fresh');
-        return {
-          sessionId: opts.resumeSessionId ?? 'thread_fresh',
-          exitCode: 0,
-          stderr: '',
-          aborted: false,
-        };
-      },
-    };
-    const conductor = new Conductor({
-      store: ctx.store,
-      codexBackend: codex,
-      worktreeExists: async () => true,
-    });
-
-    const result = await conductor.sendTurn('s1', 'resume');
-
-    expect(result.exitCode).toBe(0);
-    expect(seenResumeIds).toEqual(['missing_thread', 's1']);
-    expect(await ctx.store.getSessionBackendState('s1', 'codex')).toMatchObject({
-      backendSessionId: 's1',
-    });
-  });
-
-  it('sends a Codex resume the ACP agent refused down the same ladder', async () => {
-    // The neutral `staleResume` signal reaches Codex too, and it must not overtake
-    // the ladder above: `codex-acp` answers a load it cannot serve with -32002, and
-    // the second rung — resume by the Verity session id — still finds the rollouts
-    // of sessions from before Codex minted its own thread ids. Short-circuiting to
-    // a cold start there would discard a conversation that was still reachable.
-    await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'codex/default' });
-    await ctx.store.upsertSessionBackendState({
-      sessionId: 's1',
-      backend: 'codex',
-      backendSessionId: 'missing_thread',
-      contextSeq: 5,
-    });
-    const seenResumeIds: Array<string | undefined> = [];
-    const codex: Backend = {
-      run: async (opts) => {
-        seenResumeIds.push(opts.resumeSessionId);
-        if (opts.resumeSessionId === 'missing_thread') {
-          // No phrasebook match: the protocol answered, the stderr did not say so.
-          return {
-            sessionId: undefined,
-            exitCode: 1,
-            stderr: 'Resource not found: missing_thread',
-            aborted: false,
-            staleResume: true,
-          };
-        }
-        await opts.onSession?.(opts.resumeSessionId ?? 'thread_fresh');
-        return {
-          sessionId: opts.resumeSessionId ?? 'thread_fresh',
-          exitCode: 0,
-          stderr: '',
-          aborted: false,
-        };
-      },
-    };
-    const conductor = new Conductor({
-      store: ctx.store,
-      codexBackend: codex,
-      worktreeExists: async () => true,
-    });
-
-    const result = await conductor.sendTurn('s1', 'resume');
-
-    expect(result.exitCode).toBe(0);
-    expect(seenResumeIds).toEqual(['missing_thread', 's1']);
-    expect(await ctx.store.getSessionBackendState('s1', 'codex')).toMatchObject({
-      backendSessionId: 's1',
-    });
-  });
-
-  // A Codex thread whose first turn died before its prompt has no rollout, and
-  // neither does the Verity id the second rung tries. codex-acp reports both only
-  // through `staleResume`; the ladder has to reach the cold start, or the session
-  // stays bound to a thread no turn can ever load.
-  it('cold-starts Codex when the Verity id is just as unknown as the bound thread', async () => {
-    await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'codex/default' });
-    await ctx.store.upsertSessionBackendState({
-      sessionId: 's1',
-      backend: 'codex',
-      backendSessionId: 'unmaterialized_thread',
-      contextSeq: 5,
-    });
-    const seenResumeIds: Array<string | undefined> = [];
-    const codex: Backend = {
-      run: async (opts) => {
-        seenResumeIds.push(opts.resumeSessionId);
-        if (opts.resumeSessionId !== undefined) {
-          return {
-            sessionId: undefined,
-            exitCode: 1,
-            stderr: 'Internal error',
-            aborted: false,
-            staleResume: true,
-          };
-        }
-        await opts.onSession?.('thread_fresh');
-        return { sessionId: 'thread_fresh', exitCode: 0, stderr: '', aborted: false };
-      },
-    };
-    const conductor = new Conductor({
-      store: ctx.store,
-      codexBackend: codex,
-      worktreeExists: async () => true,
-    });
-
-    const result = await conductor.sendTurn('s1', 'resume');
-
-    expect(result.exitCode).toBe(0);
-    expect(seenResumeIds).toEqual(['unmaterialized_thread', 's1', undefined]);
-    expect(await ctx.store.getSessionBackendState('s1', 'codex')).toMatchObject({
-      backendSessionId: 'thread_fresh',
-    });
-  });
-
-  // codex-acp can accept the load of a thread it never materialized and only fail
-  // when the prompt starts the turn. That rejection names the bound thread, so no
-  // turn ran in it; the same message about another thread is a different failure.
-  it.each(
-    (['adapter log', 'ACP error'] as const).flatMap((shape) => [
-      [shape, 'the bound thread', 'dead_thread', ['dead_thread', 's1', undefined], 'thread_fresh'],
-      [shape, 'another thread', 'other_thread', ['dead_thread'], 'dead_thread'],
-      // A longer id that merely starts with the bound one is still another thread.
-      [shape, 'a thread named after it', 'dead_thread_2', ['dead_thread'], 'dead_thread'],
-    ]) as Array<['adapter log' | 'ACP error', string, string, Array<string | undefined>, string]>,
-  )(
-    'treats a Codex prompt rejected (%s) for %s accordingly',
-    async (shape, _label, missing, expectedResumeIds, expectedBinding) => {
-      await ctx.store.createSession({
-        sessionId: 's1',
-        worktree: '/wt/s1',
-        model: 'codex/default',
-      });
-      await ctx.store.upsertSessionBackendState({
-        sessionId: 's1',
-        backend: 'codex',
-        backendSessionId: 'dead_thread',
-        contextSeq: 5,
-      });
-      const seenResumeIds: Array<string | undefined> = [];
-      const codex: Backend = {
-        run: async (opts) => {
-          seenResumeIds.push(opts.resumeSessionId);
-          if (opts.resumeSessionId === 'dead_thread') {
-            await opts.onSession?.('dead_thread');
-            return {
-              sessionId: 'dead_thread',
-              exitCode: 1,
-              stderr:
-                shape === 'adapter log'
-                  ? [
-                      `[SYSTEM_ERROR] Prompt for session dead_thread failed: Error: thread not found: ${missing}`,
-                      `Error: thread not found: ${missing}`,
-                      '    at handleResponse (file:///codex-acp/dist/index.js:2409:40)',
-                      '',
-                      'Internal error',
-                    ].join('\n')
-                  : // The adapter answered the prompt, and the backend appended the
-                    // ACP error with its details, as it does since codex-acp put the
-                    // reason in `data.details` only.
-                    `\nInternal error: thread not found: ${missing}`,
-              aborted: false,
-            };
-          }
-          if (opts.resumeSessionId === 's1') {
-            return {
-              sessionId: undefined,
-              exitCode: 1,
-              stderr: 'Internal error',
-              aborted: false,
-              staleResume: true,
-            };
-          }
-          await opts.onSession?.('thread_fresh');
-          return { sessionId: 'thread_fresh', exitCode: 0, stderr: '', aborted: false };
-        },
-      };
-      const conductor = new Conductor({
-        store: ctx.store,
-        codexBackend: codex,
-        worktreeExists: async () => true,
-      });
-
-      await conductor.sendTurn('s1', 'resume');
-
-      expect(seenResumeIds).toEqual(expectedResumeIds);
-      expect(await ctx.store.getSessionBackendState('s1', 'codex')).toMatchObject({
-        backendSessionId: expectedBinding,
-      });
-    },
-  );
-
-  it('clears a stale Claude backend id and cold-starts with DB handoff context', async () => {
-    await ctx.store.createSession({
-      sessionId: 's1',
-      worktree: '/wt/s1',
-      model: 'claude-opus-4-8',
-    });
-    await ctx.store.appendEvent('s1', { t: 'prompt', text: 'die kuh heißt rosa' });
-    const seq = (await ctx.store.appendEvent('s1', { t: 'text', delta: 'Notiert.' })).seq;
-    await ctx.store.upsertSessionBackendState({
-      sessionId: 's1',
-      backend: 'claude',
-      backendSessionId: 'missing-claude-thread',
-      contextSeq: seq,
-    });
-
-    const seenResumeIds: Array<string | undefined> = [];
-    const seenPrompts: string[] = [];
-    const closedSessionIds: string[] = [];
-    const claude: Backend = {
-      run: async (opts) => {
-        seenResumeIds.push(opts.resumeSessionId);
-        seenPrompts.push(opts.prompt ?? '');
-        if (opts.resumeSessionId === 'missing-claude-thread') {
-          return {
-            sessionId: 's1',
-            exitCode: 0,
-            stderr: 'No conversation found with session ID: missing-claude-thread',
-            aborted: false,
-          };
-        }
-        await opts.onSession?.('fresh-claude-thread');
-        return { sessionId: 'fresh-claude-thread', exitCode: 0, stderr: '', aborted: false };
-      },
-      closeSession: (sessionId) => {
-        closedSessionIds.push(sessionId);
-      },
-    };
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend: claude,
-      worktreeExists: async () => true,
-    });
-
-    const result = await conductor.sendTurn('s1', 'wie heißt die kuh?');
-
-    expect(result.exitCode).toBe(0);
-    expect(seenResumeIds).toEqual(['missing-claude-thread', undefined]);
-    expect(closedSessionIds).toEqual(['missing-claude-thread']);
-    expect(seenPrompts[1]).toContain('die kuh heißt rosa');
-    expect(seenPrompts[1]).toContain('wie heißt die kuh?');
-    expect(await ctx.store.getSessionBackendState('s1', 'claude')).toMatchObject({
-      backendSessionId: 'fresh-claude-thread',
-    });
-  });
-
-  it('clears a Claude thread the ACP adapter answers with `Resource not found`', async () => {
-    // Same wedge as the test above, reached through the ACP transport instead of
-    // the native CLI: `session/load` for a conversation the adapter cannot restore
-    // is refused with JSON-RPC -32002, never with Claude's own "No conversation
-    // found" line. Recognizing only the CLI wording leaves every ACP session that
-    // outlives its adapter state resuming the same dead id forever.
-    await ctx.store.createSession({
-      sessionId: 's1',
-      worktree: '/wt/s1',
-      model: 'claude-opus-4-8',
-    });
-    await ctx.store.appendEvent('s1', { t: 'prompt', text: 'die kuh heißt rosa' });
-    const seq = (await ctx.store.appendEvent('s1', { t: 'text', delta: 'Notiert.' })).seq;
-    await ctx.store.upsertSessionBackendState({
-      sessionId: 's1',
-      backend: 'claude',
-      backendSessionId: 'missing-acp-thread',
-      contextSeq: seq,
-    });
-
-    const seenResumeIds: Array<string | undefined> = [];
-    const seenPrompts: string[] = [];
-    const claude: Backend = {
-      run: async (opts) => {
-        seenResumeIds.push(opts.resumeSessionId);
-        seenPrompts.push(opts.prompt ?? '');
-        if (opts.resumeSessionId === 'missing-acp-thread') {
-          // What the adapter really reports, including the echoed bind that made
-          // the conductor re-pin the dead pointer before this fix.
-          return {
-            sessionId: 'missing-acp-thread',
-            exitCode: 1,
-            stderr: 'Resource not found: missing-acp-thread',
-            aborted: false,
-          };
-        }
-        await opts.onSession?.('fresh-acp-thread');
-        return { sessionId: 'fresh-acp-thread', exitCode: 0, stderr: '', aborted: false };
-      },
-    };
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend: claude,
-      worktreeExists: async () => true,
-    });
-
-    const result = await conductor.sendTurn('s1', 'wie heißt die kuh?');
-
-    expect(result.exitCode).toBe(0);
-    expect(seenResumeIds).toEqual(['missing-acp-thread', undefined]);
-    // The cold retry carries the whole prior transcript, so nothing is lost.
-    expect(seenPrompts[1]).toContain('die kuh heißt rosa');
-    expect(await ctx.store.getSessionBackendState('s1', 'claude')).toMatchObject({
-      backendSessionId: 'fresh-acp-thread',
-    });
-  });
-
-  it('keeps a live thread when `Resource not found` names something else', async () => {
-    // -32002 is the ACP adapter's answer for ANY missing resource — a file, an
-    // MCP server, another session. Reading it as a stale-resume verdict on its own
-    // would throw away a healthy conversation on an unrelated lookup failure.
-    await ctx.store.createSession({
-      sessionId: 's1',
-      worktree: '/wt/s1',
-      model: 'claude-opus-4-8',
-    });
-    const seq = (await ctx.store.appendEvent('s1', { t: 'text', delta: 'Notiert.' })).seq;
-    await ctx.store.upsertSessionBackendState({
-      sessionId: 's1',
-      backend: 'claude',
-      backendSessionId: 'live-acp-thread',
-      contextSeq: seq,
-    });
-
-    const seenResumeIds: Array<string | undefined> = [];
-    const claude: Backend = {
-      run: async (opts) => {
-        seenResumeIds.push(opts.resumeSessionId);
-        await opts.onSession?.('live-acp-thread');
-        return {
-          sessionId: 'live-acp-thread',
-          exitCode: 1,
-          stderr: 'Resource not found: file:///wt/s1/missing.md',
-          aborted: false,
-        };
-      },
-    };
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend: claude,
-      worktreeExists: async () => true,
-    });
-
-    await conductor.sendTurn('s1', 'lies die datei');
-
-    expect(seenResumeIds).toEqual(['live-acp-thread']);
-    expect(await ctx.store.getSessionBackendState('s1', 'claude')).toMatchObject({
-      backendSessionId: 'live-acp-thread',
-    });
-  });
-
-  it('clears a pre-ACP OpenCode bind the ACP agent cannot load and starts cold', async () => {
-    // The upgrade case for ADR 0012 Amendment 4. Sessions that ran on the retired
-    // `opencode serve` transport carry a bind minted by that server, and no
-    // `opencode acp` process will ever know one — so without a recovery path the
-    // first post-upgrade turn wedges the session permanently: the refused resume
-    // mints no id, so the dead bind is never replaced, and every later turn repeats.
-    await ctx.store.createSession({
-      sessionId: 's1',
-      worktree: '/wt/s1',
-      model: 'deepinfra/zai-org/GLM-5.2',
-    });
-    await ctx.store.appendEvent('s1', { t: 'prompt', text: 'die kuh heißt rosa' });
-    const seq = (await ctx.store.appendEvent('s1', { t: 'text', delta: 'Notiert.' })).seq;
-    await ctx.store.upsertSessionBackendState({
-      sessionId: 's1',
-      backend: 'opencode',
-      backendSessionId: 'ses_legacy_http',
-      contextSeq: seq,
-    });
-
-    const seenResumeIds: Array<string | undefined> = [];
-    const seenPrompts: string[] = [];
-    const openCode: Backend = {
-      run: async (opts) => {
-        seenResumeIds.push(opts.resumeSessionId);
-        seenPrompts.push(opts.prompt ?? '');
-        if (opts.resumeSessionId !== undefined) {
-          // What `runAcpTurn` reports for an ANSWERED `session/load` refusal: no
-          // bind, and the protocol-level verdict that the conversation is gone.
-          return {
-            sessionId: undefined,
-            exitCode: 1,
-            stderr: 'Resource not found: ses_legacy_http',
-            aborted: false,
-            staleResume: true,
-          };
-        }
-        await opts.onSession?.('opencode-session-fresh');
-        return { sessionId: 'opencode-session-fresh', exitCode: 0, stderr: '', aborted: false };
-      },
-    };
-    const conductor = new Conductor({
-      store: ctx.store,
-      openCodeBackend: openCode,
-      worktreeExists: async () => true,
-    });
-
-    const result = await conductor.sendTurn('s1', 'wie heißt die kuh?');
-
-    expect(result.exitCode).toBe(0);
-    expect(seenResumeIds).toEqual(['ses_legacy_http', undefined]);
-    // Cold, but not amnesiac: the retry carries the prior transcript as handoff
-    // context, so the operator's session keeps its history across the transport
-    // change even though the agent-side conversation could not be restored.
-    expect(seenPrompts[1]).toContain('die kuh heißt rosa');
-    // Rebound to the ACP id, which also proves the row was cleared rather than
-    // merely bypassed — the routing key stays `opencode`, the conductor's backend
-    // key, which the transport change did not move.
-    expect(await ctx.store.getSessionBackendState('s1', 'opencode')).toMatchObject({
-      backendSessionId: 'opencode-session-fresh',
-    });
-  });
-
-  it('keeps an OpenCode bind when the adapter fails without refusing the resume', async () => {
-    // No `staleResume`: the run failed for some other reason, and discarding a live
-    // conversation over an unrelated crash would silently drop the agent's context.
-    await ctx.store.createSession({
-      sessionId: 's1',
-      worktree: '/wt/s1',
-      model: 'deepinfra/zai-org/GLM-5.2',
-    });
-    const seq = (await ctx.store.appendEvent('s1', { t: 'text', delta: 'Notiert.' })).seq;
-    await ctx.store.upsertSessionBackendState({
-      sessionId: 's1',
-      backend: 'opencode',
-      backendSessionId: 'opencode-session-live',
-      contextSeq: seq,
-    });
-
-    const seenResumeIds: Array<string | undefined> = [];
-    const openCode: Backend = {
-      run: async (opts) => {
-        seenResumeIds.push(opts.resumeSessionId);
-        return {
-          sessionId: 'opencode-session-live',
-          exitCode: 1,
-          stderr: 'opencode-acp exited unexpectedly',
-          aborted: false,
-        };
-      },
-    };
-    const conductor = new Conductor({
-      store: ctx.store,
-      openCodeBackend: openCode,
-      worktreeExists: async () => true,
-    });
-
-    await conductor.sendTurn('s1', 'noch mal');
-
-    expect(seenResumeIds).toEqual(['opencode-session-live']);
-    expect(await ctx.store.getSessionBackendState('s1', 'opencode')).toMatchObject({
-      backendSessionId: 'opencode-session-live',
-    });
-  });
-
-  it('cold-starts a Claude turn whose ACP agent refused the load', async () => {
-    // The neutral branch is not OpenCode's: `claude-acp` reports the same refusal
-    // over the same protocol, and the stderr phrasebook above does not catch it —
-    // a JSON-RPC `resourceNotFound` need not repeat the id the way the CLI's "No
-    // conversation found with session ID: …" line does. Without this the session
-    // is wedged: no bind is minted to replace the dead one, so every later turn
-    // re-resumes it and fails the same way.
-    await ctx.store.createSession({
-      sessionId: 's1',
-      worktree: '/wt/s1',
-      model: 'claude-opus-4-8',
-    });
-    await ctx.store.appendEvent('s1', { t: 'prompt', text: 'die kuh heißt rosa' });
-    const seq = (await ctx.store.appendEvent('s1', { t: 'text', delta: 'Notiert.' })).seq;
-    await ctx.store.upsertSessionBackendState({
-      sessionId: 's1',
-      backend: 'claude',
-      backendSessionId: 'missing-claude-thread',
-      contextSeq: seq,
-    });
-
-    const seenResumeIds: Array<string | undefined> = [];
-    const seenPrompts: string[] = [];
-    const claude: Backend = {
-      run: async (opts) => {
-        seenResumeIds.push(opts.resumeSessionId);
-        seenPrompts.push(opts.prompt ?? '');
-        if (opts.resumeSessionId !== undefined) {
-          return {
-            sessionId: undefined,
-            exitCode: 1,
-            stderr: 'Resource not found',
-            aborted: false,
-            staleResume: true,
-          };
-        }
-        await opts.onSession?.('fresh-claude-thread');
-        return { sessionId: 'fresh-claude-thread', exitCode: 0, stderr: '', aborted: false };
-      },
-    };
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend: claude,
-      worktreeExists: async () => true,
-    });
-
-    const result = await conductor.sendTurn('s1', 'wie heißt die kuh?');
-
-    expect(result.exitCode).toBe(0);
-    expect(seenResumeIds).toEqual(['missing-claude-thread', undefined]);
-    // The refusal came before the prompt was ever delivered, so the retry repeats
-    // nothing — and it carries the transcript, so the session keeps its history.
-    expect(seenPrompts[1]).toContain('die kuh heißt rosa');
-    expect(await ctx.store.getSessionBackendState('s1', 'claude')).toMatchObject({
-      backendSessionId: 'fresh-claude-thread',
-    });
-  });
-
-  it('does not bind a guessed resume id that a failed turn merely echoed back', async () => {
-    // With no recorded cursor a Claude-origin session resumes its own canonical id
-    // as a guess. A backend that fails while echoing that guess back as its
-    // `sessionId` has told us nothing — writing it down as the bind promotes the
-    // guess to a recorded fact and pins later turns to a thread nobody opened.
-    await ctx.store.createSession({
-      sessionId: 's1',
-      worktree: '/wt/s1',
-      model: 'claude-opus-4-8',
-    });
-    await ctx.store.appendEvent('s1', {
-      t: 'session',
-      id: 's1',
-      model: 'claude-opus-4-8',
-      worktree: '/wt/s1',
-    });
-
-    const claude: Backend = {
-      run: async (opts) => ({
-        sessionId: opts.resumeSessionId,
-        exitCode: 1,
-        stderr: 'the gateway hung up',
-        aborted: false,
-      }),
-    };
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend: claude,
-      worktreeExists: async () => true,
-    });
-
-    await conductor.sendTurn('s1', 'sag was');
-
-    expect(await ctx.store.getSessionBackendState('s1', 'claude')).toBeUndefined();
-  });
-
-  it('cold-starts when a resume dies before the backend ever opens a session', async () => {
-    // The backend prints "No conversation found" and exits before `system/init`, so
-    // ingest THROWS instead of returning a RunResult — the stderr-based stale check
-    // above never sees it. Without recovery the session is wedged for good: every
-    // later turn re-resumes the same dead id and fails identically.
-    await ctx.store.createSession({
-      sessionId: 's1',
-      worktree: '/wt/s1',
-      model: 'claude-opus-4-8',
-    });
-    await ctx.store.appendEvent('s1', { t: 'prompt', text: 'die kuh heißt rosa' });
-    const seq = (await ctx.store.appendEvent('s1', { t: 'text', delta: 'Notiert.' })).seq;
-    await ctx.store.upsertSessionBackendState({
-      sessionId: 's1',
-      backend: 'claude',
-      backendSessionId: 'missing-claude-thread',
-      contextSeq: seq,
-    });
-
-    const seenResumeIds: Array<string | undefined> = [];
-    const seenPrompts: string[] = [];
-    const claude: Backend = {
-      run: async (opts) => {
-        seenResumeIds.push(opts.resumeSessionId);
-        seenPrompts.push(opts.prompt ?? '');
-        if (opts.resumeSessionId === 'missing-claude-thread') {
-          // The reason folded in behind the symptom, the way a transport that
-          // reconstructs failures from their text alone delivers it.
-          throw new NoSessionInitError(
-            'stream ended with 2 event(s) but no session init\n' +
-              'No conversation found with session ID: missing-claude-thread',
-          );
-        }
-        await opts.onSession?.('fresh-claude-thread');
-        return { sessionId: 'fresh-claude-thread', exitCode: 0, stderr: '', aborted: false };
-      },
-    };
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend: claude,
-      worktreeExists: async () => true,
-    });
-
-    const result = await conductor.sendTurn('s1', 'wie heißt die kuh?');
-
-    expect(result.exitCode).toBe(0);
-    expect(seenResumeIds).toEqual(['missing-claude-thread', undefined]);
-    expect(seenPrompts[1]).toContain('die kuh heißt rosa'); // the cold start carries the history
-    expect(await ctx.store.getSessionBackendState('s1', 'claude')).toMatchObject({
-      backendSessionId: 'fresh-claude-thread',
-    });
-  });
-
-  it('recovers when the no-init failure arrives as a plain Error across the transport', async () => {
-    await ctx.store.createSession({
-      sessionId: 's1',
-      worktree: '/wt/s1',
-      model: 'claude-opus-4-8',
-    });
-    await ctx.store.upsertSessionBackendState({
-      sessionId: 's1',
-      backend: 'claude',
-      backendSessionId: 'missing-claude-thread',
-      contextSeq: 0,
-    });
-    const seenResumeIds: Array<string | undefined> = [];
-    const claude: Backend = {
-      run: async (opts) => {
-        seenResumeIds.push(opts.resumeSessionId);
-        if (opts.resumeSessionId !== undefined) {
-          // Reconstructed from its message by the runner transport — no class identity,
-          // so the stderr the runner folded in is all that carries the reason across.
-          throw new Error(
-            'stream ended with 2 event(s) but no session init\n' +
-              'No conversation found with session ID: missing-claude-thread',
-          );
-        }
-        await opts.onSession?.('fresh-claude-thread');
-        return { sessionId: 'fresh-claude-thread', exitCode: 0, stderr: '', aborted: false };
-      },
-    };
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend: claude,
-      worktreeExists: async () => true,
-    });
-
-    expect((await conductor.sendTurn('s1', 'weiter')).exitCode).toBe(0);
-    expect(seenResumeIds).toEqual(['missing-claude-thread', undefined]);
-  });
-
-  it('lets an unrelated failure through instead of silently re-running the turn', async () => {
-    await ctx.store.createSession({
-      sessionId: 's1',
-      worktree: '/wt/s1',
-      model: 'claude-opus-4-8',
-    });
-    await ctx.store.upsertSessionBackendState({
-      sessionId: 's1',
-      backend: 'claude',
-      backendSessionId: 'live-claude-thread',
-      contextSeq: 0,
-    });
-    let runs = 0;
-    const claude: Backend = {
-      run: async () => {
-        runs += 1;
-        throw new Error('disk on fire');
-      },
-    };
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend: claude,
-      worktreeExists: async () => true,
-    });
-
-    await expect(conductor.sendTurn('s1', 'weiter')).rejects.toThrow('disk on fire');
-    expect(runs).toBe(1); // no cold retry — that turn may well have done work
-  });
-
-  it('does not re-run a no-init failure that never names a missing conversation', async () => {
-    // Truncated output from a backend that had already acted looks exactly like a
-    // dead resume from the ingest side. Without the backend's own "No conversation
-    // found" line there is no evidence the turn did nothing, so it must not be
-    // repeated — a duplicated turn re-applies whatever the first one did.
-    await ctx.store.createSession({
-      sessionId: 's1',
-      worktree: '/wt/s1',
-      model: 'claude-opus-4-8',
-    });
-    await ctx.store.upsertSessionBackendState({
-      sessionId: 's1',
-      backend: 'claude',
-      backendSessionId: 'live-claude-thread',
-      contextSeq: 0,
-    });
-    let runs = 0;
-    const claude: Backend = {
-      run: async () => {
-        runs += 1;
-        throw new NoSessionInitError('stream ended with 7 event(s) but no session init');
-      },
-    };
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend: claude,
-      worktreeExists: async () => true,
-    });
-
-    await expect(conductor.sendTurn('s1', 'weiter')).rejects.toThrow('no session init');
-    expect(runs).toBe(1);
-    // The pointer stays put: nothing proved it stale.
-    expect(await ctx.store.getSessionBackendState('s1', 'claude')).toMatchObject({
-      backendSessionId: 'live-claude-thread',
-    });
-  });
-
-  it('records the backend session id as soon as it binds, not only when the turn settles', async () => {
-    // A turn killed mid-flight (sandbox rebuild) must not leave the session without a
-    // pointer to its backend thread — that absence is what makes the resume fallback
-    // fall back to guessing the store id.
-    await ctx.store.createSession({
-      sessionId: 's1',
-      worktree: '/wt/s1',
-      model: 'claude-opus-4-8',
-    });
-    const claude: Backend = {
-      run: async (opts) => {
-        await opts.onSession?.('claude-thread-1');
-        throw new Error('sandbox rebuilt mid-turn');
-      },
-    };
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend: claude,
-      worktreeExists: async () => true,
-    });
-
-    await expect(conductor.sendTurn('s1', 'los')).rejects.toThrow('sandbox rebuilt mid-turn');
-    await vi.waitFor(async () => {
-      expect(await ctx.store.getSessionBackendState('s1', 'claude')).toMatchObject({
-        backendSessionId: 'claude-thread-1',
-      });
-    });
-  });
-
-  it('does not let the discarded attempt’s bind write outlive the clear that drops it', async () => {
-    // The bind write from `onSession` is fire-and-forget and does a `latestEventSeq`
-    // round-trip before it lands, so it is still open when the stale resume is
-    // detected. A delete issued past it would be undone by that late upsert — the
-    // session would be re-pinned to the id recovery just discarded, i.e. wedged by
-    // the very mechanism meant to unwedge it.
-    await ctx.store.createSession({
-      sessionId: 's1',
-      worktree: '/wt/s1',
-      model: 'claude-opus-4-8',
-    });
-    await ctx.store.upsertSessionBackendState({
-      sessionId: 's1',
-      backend: 'claude',
-      backendSessionId: 'doomed-thread',
-      contextSeq: 0,
-    });
-
-    const ops: string[] = [];
-    const upsert = ctx.store.upsertSessionBackendState.bind(ctx.store);
-    const remove = ctx.store.deleteSessionBackendState.bind(ctx.store);
-    vi.spyOn(ctx.store, 'upsertSessionBackendState').mockImplementation(async (row) => {
-      const displaced = await upsert(row);
-      ops.push(`upsert:${row.backendSessionId}`);
-      return displaced;
-    });
-    vi.spyOn(ctx.store, 'deleteSessionBackendState').mockImplementation(async (id, backend) => {
-      const removed = await remove(id, backend);
-      ops.push('delete');
-      return removed;
-    });
-
-    const claude: Backend = {
-      run: async (opts) => {
-        if (opts.resumeSessionId === 'doomed-thread') {
-          await opts.onSession?.('doomed-thread');
-          return {
-            sessionId: 's1',
-            exitCode: 0,
-            stderr: 'No conversation found with session ID: doomed-thread',
-            aborted: false,
-          };
-        }
-        await opts.onSession?.('fresh-thread');
-        return { sessionId: 'fresh-thread', exitCode: 0, stderr: '', aborted: false };
-      },
-    };
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend: claude,
-      worktreeExists: async () => true,
-    });
-
-    expect((await conductor.sendTurn('s1', 'weiter')).exitCode).toBe(0);
-
-    expect(ops.indexOf('delete')).toBeGreaterThan(ops.indexOf('upsert:doomed-thread'));
-    expect(await ctx.store.getSessionBackendState('s1', 'claude')).toMatchObject({
-      backendSessionId: 'fresh-thread',
-    });
-    vi.restoreAllMocks();
-  });
-});
-
-describe('Conductor — cross-backend context handoff via context_seq', () => {
-  const models = {
-    claude: 'claude-opus-4-8',
-    codex: 'codex/default',
-    opencode: 'deepinfra/zai-org/GLM-5',
-  };
-  const directions = [
-    ['claude', 'codex'],
-    ['claude', 'opencode'],
-    ['codex', 'claude'],
-    ['codex', 'opencode'],
-    ['opencode', 'claude'],
-    ['opencode', 'codex'],
-  ] as const;
-
-  it.each(directions)('preserves stored results from %s to %s and on return', async (from, to) => {
-    await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: models[from] });
-    await ctx.store.appendEvent('s1', {
-      t: 'session',
-      id: `${from}-thread`,
-      model: models[from],
-      worktree: '/wt/s1',
-    });
-    await ctx.store.appendEvent('s1', { t: 'prompt', text: 'ORIGINAL_INSTRUCTION' });
-    await ctx.store.appendEvent('s1', { t: 'text', delta: 'ORIGINAL_OUTCOME' });
-    await ctx.store.upsertSessionBackendState({
-      sessionId: 's1',
-      backend: from,
-      backendSessionId: `${from}-thread`,
-      contextSeq: await ctx.store.latestEventSeq('s1'),
-    });
-    await ctx.store.appendEvent('s1', {
-      t: 'tool_call',
-      id: 'check',
-      name: 'Check',
-      input: { command: 'VERIFY_COMMAND' },
-    });
-    await ctx.store.appendEvent('s1', {
-      t: 'tool_result',
-      id: 'check',
-      output: 'x'.repeat(5000) + ' STORED_FAILURE',
-      isError: true,
-    });
-    const saved = (await ctx.store.getEvents('s1')).at(-1);
-    expect(saved?.t === 'tool_result' && saved.outputRef).toBeTruthy();
-    const captured: { backend: string; prompt: string; resumeId: string | undefined }[] = [];
-    const backend = (key: string): Backend => ({
-      run: async (opts) => {
-        captured.push({ backend: key, prompt: opts.prompt ?? '', resumeId: opts.resumeSessionId });
-        return { sessionId: `${key}-thread`, exitCode: 0, stderr: '', aborted: false };
-      },
-    });
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend: backend('claude'),
-      codexBackend: backend('codex'),
-      openCodeBackend: backend('opencode'),
-      worktreeExists: async () => true,
-    });
-    await ctx.store.setSessionModel('s1', models[to]);
-    await conductor.sendTurn('s1', 'continue');
-    expect(captured[0]?.backend).toBe(to);
-    expect(captured[0]?.resumeId).toBeUndefined();
-    expect(captured[0]?.prompt).toContain('ORIGINAL_INSTRUCTION');
-    expect(captured[0]?.prompt).toContain('STORED_FAILURE');
-    await ctx.store.appendEvent('s1', { t: 'prompt', text: 'RETURN_INSTRUCTION' });
-    await ctx.store.appendEvent('s1', {
-      t: 'tool_call',
-      id: 'return-check',
-      name: 'Check',
-      input: 'RETURN_COMMAND',
-    });
-    await ctx.store.appendEvent('s1', {
-      t: 'tool_result',
-      id: 'return-check',
-      output: 'y'.repeat(5000) + ' RETURN_FAILURE',
-      isError: true,
-    });
-    await ctx.store.appendEvent('s1', { t: 'text', delta: 'RETURN_OUTCOME' });
-    await ctx.store.setSessionModel('s1', models[from]);
-    await conductor.sendTurn('s1', 'continue again');
-    expect(captured[1]?.backend).toBe(from);
-    expect(captured[1]?.resumeId).toBeUndefined();
-    expect(captured[1]?.prompt).toContain('RETURN_INSTRUCTION');
-    expect(captured[1]?.prompt).toContain('RETURN_COMMAND');
-    expect(captured[1]?.prompt).toContain('RETURN_FAILURE');
-    expect(captured[1]?.prompt).toContain('RETURN_OUTCOME');
-    expect(captured[1]?.prompt).toContain('ORIGINAL_INSTRUCTION');
-  });
-
-  it.each(directions)('supplies only the unseen %s history when resuming %s', async (from, to) => {
-    await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: models[from] });
-    const seen = await ctx.store.appendEvent('s1', { t: 'text', delta: 'TARGET_ALREADY_SEEN' });
-    await ctx.store.upsertSessionBackendState({
-      sessionId: 's1',
-      backend: to,
-      backendSessionId: `${to}-thread`,
-      contextSeq: seen.seq,
-    });
-    await ctx.store.appendEvent('s1', { t: 'prompt', text: `UNSEEN_${from}_INSTRUCTION` });
-    await ctx.store.appendEvent('s1', {
-      t: 'tool_call',
-      id: 'check',
-      name: 'Check',
-      input: 'UNSEEN_COMMAND',
-    });
-    await ctx.store.appendEvent('s1', {
-      t: 'tool_result',
-      id: 'check',
-      output: 'x'.repeat(5000) + ' UNSEEN_STORED_RESULT',
-      isError: false,
-    });
-    await ctx.store.appendEvent('s1', { t: 'text', delta: 'UNSEEN_OUTCOME' });
-    await ctx.store.setSessionModel('s1', models[to]);
-    let captured = '';
-    let resumeId: string | undefined;
-    const run: Backend['run'] = async (opts) => {
-      captured = opts.prompt ?? '';
-      resumeId = opts.resumeSessionId;
-      return { sessionId: `${to}-thread`, exitCode: 0, stderr: '', aborted: false };
-    };
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend: { run },
-      codexBackend: { run },
-      openCodeBackend: { run },
-      worktreeExists: async () => true,
-    });
-    await conductor.sendTurn('s1', 'continue');
-    expect(resumeId).toBe(`${to}-thread`);
-    expect(captured).not.toContain('TARGET_ALREADY_SEEN');
-    expect(captured).toContain(`UNSEEN_${from}_INSTRUCTION`);
-    expect(captured).toContain('UNSEEN_COMMAND');
-    expect(captured).toContain('UNSEEN_STORED_RESULT');
-    expect(captured).toContain('UNSEEN_OUTCOME');
-  });
-
-  it.each(['missing', 'invalid'] as const)(
-    'continues with a marked preview when a stored result is %s',
-    async (kind) => {
-      await ctx.store.createSession({
-        sessionId: 's1',
-        worktree: '/wt/s1',
-        model: 'codex/default',
-      });
-      const id = kind === 'missing' ? 'a'.repeat(64) : await ctx.store.putTextBlob('not JSON');
-      await ctx.store.appendEvent('s1', {
-        t: 'tool_result',
-        id: 'check',
-        output: 'AVAILABLE_PREVIEW',
-        isError: false,
-        outputRef: { id, bytes: 8 },
-      });
-      let captured = '';
-      const conductor = new Conductor({
-        store: ctx.store,
-        worktreeExists: async () => true,
-        codexBackend: {
-          run: async (opts) => {
-            captured = opts.prompt ?? '';
-            return { sessionId: 'codex-thread', exitCode: 0, stderr: '', aborted: false };
-          },
-        },
-      });
-      await conductor.sendTurn('s1', 'continue');
-      expect(captured).toContain('AVAILABLE_PREVIEW');
-      expect(captured).toContain('preview only');
-    },
-  );
-
-  it('cold-starts a switched-to backend with the full prior history as a handoff preamble', async () => {
-    await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'codex/default' });
-    // Prior Claude-era history lives in the backend-neutral event log.
-    await ctx.store.appendEvent('s1', { t: 'prompt', text: 'die kuh heißt rosa' });
-    await ctx.store.appendEvent('s1', { t: 'text', delta: 'Notiert: die Kuh heißt Rosa.' });
-    let captured: string | undefined;
-    const codex: Backend = {
-      run: async (opts) => {
-        captured = opts.prompt;
-        await opts.onSession?.('thread_1');
-        return { sessionId: 's1', exitCode: 0, stderr: '', aborted: false };
-      },
-    };
-    const conductor = new Conductor({
-      store: ctx.store,
-      codexBackend: codex,
-      worktreeExists: async () => true,
-    });
-
-    await conductor.sendTurn('s1', 'wie heißt die kuh?');
-
-    // The cold Codex backend has no native thread → the full prior history is folded in.
-    expect(captured).toContain('die kuh heißt rosa');
-    expect(captured).toContain('wie heißt die kuh?');
-  });
-
-  it('cold-starts Claude after a Codex-origin session switches to Claude', async () => {
-    await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'codex/default' });
-    await ctx.store.appendEvent('s1', {
-      t: 'session',
-      id: 'codex-thread',
-      model: 'codex/default',
-      worktree: '/wt/s1',
-    });
-    await ctx.store.appendEvent('s1', { t: 'prompt', text: 'die kuh heißt rosa' });
-    await ctx.store.appendEvent('s1', { t: 'text', delta: 'Notiert: die Kuh heißt Rosa.' });
-    await ctx.store.upsertSessionBackendState({
-      sessionId: 's1',
-      backend: 'codex',
-      backendSessionId: 'codex-thread',
-      contextSeq: await ctx.store.latestEventSeq('s1'),
-    });
-    await ctx.store.setSessionModel('s1', 'claude-opus-4-8');
-
-    let captured: string | undefined;
-    let resumeId: string | undefined | null = null;
-    const claude: Backend = {
-      run: async (opts) => {
-        captured = opts.prompt;
-        resumeId = opts.resumeSessionId;
-        return { sessionId: 'claude-thread', exitCode: 0, stderr: '', aborted: false };
-      },
-    };
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend: claude,
-      worktreeExists: async () => true,
-    });
-
-    await conductor.sendTurn('s1', 'wie heißt die kuh?');
-
-    expect(resumeId).toBeUndefined();
-    expect(captured).toContain('die kuh heißt rosa');
-    expect(captured).toContain('wie heißt die kuh?');
-    expect(await ctx.store.getSessionBackendState('s1', 'claude')).toMatchObject({
-      backendSessionId: 'claude-thread',
-    });
-  });
-
-  it('hands the switched-away backend’s binding to the artifact purge', async () => {
-    // Binding Claude drops the Codex row, and that row was the only thing naming the
-    // Codex rollout on the runner runtime — after this write nothing can resolve the
-    // path again, so the transcript would outlive even a later delete of the session.
-    await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'codex/default' });
-    await ctx.store.upsertSessionBackendState({
-      sessionId: 's1',
-      backend: 'codex',
-      backendSessionId: 'codex-thread',
-      contextSeq: 0,
-    });
-    await ctx.store.setSessionModel('s1', 'claude-opus-4-8');
-
-    const purged: { sessionId: string; bindings: readonly { backend: string }[] }[] = [];
-    const claude: Backend = {
-      run: async () => ({ sessionId: 'claude-thread', exitCode: 0, stderr: '', aborted: false }),
-    };
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend: claude,
-      worktreeExists: async () => true,
-      purgeBackendArtifacts: async (sessionId, bindings) => {
-        purged.push({ sessionId, bindings });
-      },
-    });
-
-    await conductor.sendTurn('s1', 'switch');
-
-    expect(purged).toHaveLength(1);
-    expect(purged[0]?.sessionId).toBe('s1');
-    expect(purged[0]?.bindings).toEqual([
-      expect.objectContaining({ backend: 'codex', backendSessionId: 'codex-thread' }),
-    ]);
-    // The backend it just switched TO keeps its files.
-    expect(await ctx.store.getSessionBackendState('s1', 'claude')).toMatchObject({
-      backendSessionId: 'claude-thread',
-    });
-  });
-
-  it('binds the backend even when purging the displaced one throws', async () => {
-    // A file that cannot be unlinked is a leak to log. Losing the resume state over it
-    // would strand the session on a backend it can no longer continue.
-    await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'codex/default' });
-    await ctx.store.upsertSessionBackendState({
-      sessionId: 's1',
-      backend: 'codex',
-      backendSessionId: 'codex-thread',
-      contextSeq: 0,
-    });
-    await ctx.store.setSessionModel('s1', 'claude-opus-4-8');
-
-    const claude: Backend = {
-      run: async () => ({ sessionId: 'claude-thread', exitCode: 0, stderr: '', aborted: false }),
-    };
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend: claude,
-      worktreeExists: async () => true,
-      purgeBackendArtifacts: async () => {
-        throw new Error('EACCES');
-      },
-    });
-
-    await conductor.sendTurn('s1', 'switch');
-
-    expect(await ctx.store.getSessionBackendState('s1', 'claude')).toMatchObject({
-      backendSessionId: 'claude-thread',
-    });
-    expect(await ctx.store.getSessionBackendState('s1', 'codex')).toBeUndefined();
-  });
-
-  it('binds the backend without waiting out a purge that never returns', async () => {
-    // The purge reads the store and walks a rollout archive, both on the shared data
-    // volume. Awaiting it unconditionally puts a hung volume directly in the path of a
-    // turn; the bound timeout turns that into a delay. What the timeout skips is a
-    // transcript outliving its binding row, which is exactly what the startup sweep is
-    // there to collect.
-    await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'codex/default' });
-    await ctx.store.upsertSessionBackendState({
-      sessionId: 's1',
-      backend: 'codex',
-      backendSessionId: 'codex-thread',
-      contextSeq: 0,
-    });
-    await ctx.store.setSessionModel('s1', 'claude-opus-4-8');
-
-    let releasePurge!: () => void;
-    const purgeStarted = new Promise<void>((resolve) => {
-      releasePurge = resolve;
-    });
-    const claude: Backend = {
-      run: async () => ({ sessionId: 'claude-thread', exitCode: 0, stderr: '', aborted: false }),
-    };
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend: claude,
-      worktreeExists: async () => true,
-      // Never settles, like the volume it stands in for.
-      purgeBackendArtifacts: async () => {
-        releasePurge();
-        await new Promise<never>(() => {});
-      },
-    });
-
-    vi.useFakeTimers();
-    try {
-      const turn = conductor.sendTurn('s1', 'switch');
-      await purgeStarted;
-      // Only the purge's own timer is pending here; advancing past it is what lets the
-      // bind continue, which is the whole claim.
-      await vi.advanceTimersByTimeAsync(10_000);
-      await turn;
-    } finally {
-      vi.useRealTimers();
-    }
-
-    expect(await ctx.store.getSessionBackendState('s1', 'claude')).toMatchObject({
-      backendSessionId: 'claude-thread',
-    });
-  });
-
-  it('still resumes the canonical session id on a Claude-origin first Claude turn', async () => {
-    await ctx.store.createSession({
-      sessionId: 's1',
-      worktree: '/wt/s1',
-      model: 'claude-opus-4-8',
-    });
-    await ctx.store.appendEvent('s1', {
-      t: 'session',
-      id: 's1',
-      model: 'claude-opus-4-8',
-      worktree: '/wt/s1',
-    });
-    await ctx.store.appendEvent('s1', { t: 'prompt', text: 'hallo' });
-
-    let captured: string | undefined;
-    let resumeId: string | undefined | null = null;
-    const claude: Backend = {
-      run: async (opts) => {
-        captured = opts.prompt;
-        resumeId = opts.resumeSessionId;
-        return { sessionId: 's1', exitCode: 0, stderr: '', aborted: false };
-      },
-    };
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend: claude,
-      worktreeExists: async () => true,
-    });
-
-    await conductor.sendTurn('s1', 'wie geht es?');
-
-    // Claude-origin → still implicitly resumes its own thread (the Verity session id);
-    // same backend it was spawned on, so no handoff preamble.
-    expect(resumeId).toBe('s1');
-    expect(captured).toBe('wie geht es?');
-  });
-
-  it('prepends only the gap learned on another backend when resuming a stale native thread', async () => {
-    // The session runs on Claude; it once saw the cow's name, was switched to Codex
-    // (where it learned the friend's name), then switched back to Claude. Claude's
-    // native thread holds everything up to its recorded cursor (the cow) but nothing
-    // from the Codex detour (the friend) — that gap must ride along on resume, or the
-    // model silently loses everything learned while it was switched away.
-    await ctx.store.createSession({
-      sessionId: 's1',
-      worktree: '/wt/s1',
-      model: 'claude-opus-4-8',
-    });
-    await ctx.store.appendEvent('s1', { t: 'prompt', text: 'die kuh heißt rosa' });
-    const seenSeq = (
-      await ctx.store.appendEvent('s1', { t: 'text', delta: 'Notiert: die Kuh heißt Rosa.' })
-    ).seq;
-    // Claude's cursor stops at the cow — everything after landed while on Codex.
-    await ctx.store.upsertSessionBackendState({
-      sessionId: 's1',
-      backend: 'claude',
-      backendSessionId: 's1',
-      contextSeq: seenSeq,
-    });
-    // Codex-era turns, absent from Claude's native thread.
-    await ctx.store.appendEvent('s1', { t: 'prompt', text: 'ihr freund ist ferdinand' });
-    await ctx.store.appendEvent('s1', {
-      t: 'text',
-      delta: 'Notiert: Rosas Freund heißt Ferdinand.',
-    });
-
-    let captured: string | undefined;
-    let resumeId: string | undefined;
-    const claude: Backend = {
-      run: async (opts) => {
-        captured = opts.prompt;
-        resumeId = opts.resumeSessionId;
-        return { sessionId: 's1', exitCode: 0, stderr: '', aborted: false };
-      },
-    };
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend: claude,
-      worktreeExists: async () => true,
-    });
-
-    await conductor.sendTurn('s1', 'und ihr freund?');
-
-    // A native resume, not a cold start …
-    expect(resumeId).toBe('s1');
-    // … carrying the Codex-era gap the native thread never saw …
-    expect(captured).toContain('ihr freund ist ferdinand');
-    expect(captured).toContain('und ihr freund?');
-    // … but NOT history the native thread already holds (a gap handoff, not a full one).
-    expect(captured).not.toContain('die kuh heißt rosa');
-  });
-
-  it('sends a same-backend resume prompt verbatim when the native thread is already current', async () => {
-    await ctx.store.createSession({
-      sessionId: 's1',
-      worktree: '/wt/s1',
-      model: 'claude-opus-4-8',
-    });
-    await ctx.store.appendEvent('s1', { t: 'prompt', text: 'hello' });
-    const seq = (await ctx.store.appendEvent('s1', { t: 'text', delta: 'hi there' })).seq;
-    await ctx.store.upsertSessionBackendState({
-      sessionId: 's1',
-      backend: 'claude',
-      backendSessionId: 's1',
-      contextSeq: seq,
-    });
-    let captured: string | undefined;
-    const claude: Backend = {
-      run: async (opts) => {
-        captured = opts.prompt;
-        return { sessionId: 's1', exitCode: 0, stderr: '', aborted: false };
-      },
-    };
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend: claude,
-      worktreeExists: async () => true,
-    });
-
-    await conductor.sendTurn('s1', 'next question');
-
-    // No gap past the cursor → the prompt goes out plain, no handoff preamble (hot path).
-    expect(captured).toBe('next question');
-  });
-});
-
 describe('Conductor — backend routing by model (#143)', () => {
   function recordingBackend(): Backend & { ran: ReturnType<typeof vi.fn> } {
     const ran = vi.fn(async () => ({ sessionId: 's', exitCode: 0, stderr: '', aborted: false }));
@@ -10036,270 +8417,6 @@ describe('Conductor — mid-turn permission control loop (#27)', () => {
   });
 });
 
-describe('Conductor auto-title', () => {
-  // A backend that serves BOTH a turn (`run`) and the one-shot title (`query`) —
-  // the same model-routed seam the real auto-titler uses — recording each title
-  // call's model and prompt. An empty `title` models a generation that came back
-  // with nothing.
-  function titleAwareBackend(title: string): {
-    backend: Backend;
-    titleCalls: { model: string | undefined; prompt: string | undefined }[];
-  } {
-    const titleCalls: { model: string | undefined; prompt: string | undefined }[] = [];
-    const fake = scriptedBackend({ text: 'hi' });
-    return {
-      backend: {
-        run: fake.backend.run.bind(fake.backend),
-        query: (input) => {
-          titleCalls.push({ model: input.model, prompt: input.prompt });
-          return Promise.resolve(title.length > 0 ? title : undefined);
-        },
-      },
-      titleCalls,
-    };
-  }
-
-  it('names an unnamed session after N turns, using the SESSION model (not a default)', async () => {
-    await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'sonnet' });
-    const { backend, titleCalls } = titleAwareBackend('Auth Refactor');
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend,
-      worktreeExists: async () => true,
-      autoTitle: { afterTurns: 2 },
-    });
-
-    await conductor.sendTurn('s1', 'first message');
-    expect(titleCalls).toHaveLength(0); // only one turn so far
-    expect((await ctx.store.getSession('s1'))?.name ?? null).toBeNull();
-
-    await conductor.sendTurn('s1', 'second message');
-    await vi.waitFor(async () => {
-      expect((await ctx.store.getSession('s1'))?.name).toBe('Auth Refactor');
-    });
-    expect(titleCalls).toHaveLength(1);
-    expect(titleCalls[0]!.model).toBe('sonnet'); // routed to the session's own model
-    expect(titleCalls[0]!.prompt).toContain('User: first message');
-    expect(titleCalls[0]!.prompt).toContain('User: second message');
-  });
-
-  it('never overwrites a name the operator already set', async () => {
-    await ctx.store.createSession({
-      sessionId: 's1',
-      worktree: '/wt/s1',
-      model: 'm',
-      name: 'Kept',
-    });
-    const { backend, titleCalls } = titleAwareBackend('Auto');
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend,
-      worktreeExists: async () => true,
-      autoTitle: { afterTurns: 1 },
-    });
-    await conductor.sendTurn('s1', 'hello');
-    // The settle check runs fire-and-forget; give it a beat, then assert it no-opped.
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    expect(titleCalls).toHaveLength(0);
-    expect((await ctx.store.getSession('s1'))?.name).toBe('Kept');
-  });
-
-  it('does nothing when no autoTitle is configured', async () => {
-    await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'm' });
-    const { backend, titleCalls } = titleAwareBackend('Auto');
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend,
-      worktreeExists: async () => true,
-    });
-    await conductor.sendTurn('s1', 'hello');
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    expect(titleCalls).toHaveLength(0);
-    expect((await ctx.store.getSession('s1'))?.name ?? null).toBeNull();
-  });
-
-  it('attempts only once even when the title comes back empty', async () => {
-    await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'm' });
-    const { backend, titleCalls } = titleAwareBackend(''); // empty output → no rename
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend,
-      worktreeExists: async () => true,
-      autoTitle: { afterTurns: 1 },
-    });
-    await conductor.sendTurn('s1', 'one');
-    await vi.waitFor(() => expect(titleCalls).toHaveLength(1));
-    await conductor.sendTurn('s1', 'two');
-    // Settled-and-gave-up: the next turn must not retry a failed generation.
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    expect(titleCalls).toHaveLength(1);
-    expect((await ctx.store.getSession('s1'))?.name ?? null).toBeNull();
-  });
-
-  it('names at turn START from the prompt, before the turn settles', async () => {
-    await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'sonnet' });
-    const titleCalls: { prompt: string | undefined }[] = [];
-    let release = (): void => undefined;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    // A turn that HANGS (never settles) until released, so a title that appears
-    // could only have come from the turn-start attempt, not the settle fallback.
-    const hanging = scriptedBackend({ during: () => gate });
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend: {
-        run: hanging.backend.run.bind(hanging.backend),
-        query: (input) => {
-          titleCalls.push({ prompt: input.prompt });
-          return Promise.resolve('Prompt Title');
-        },
-      },
-      worktreeExists: async () => true,
-      autoTitle: { afterTurns: 1 },
-    });
-
-    await conductor.dispatchTurn('s1', 'go'); // background; returns on acceptance
-    // The name lands while the turn is still in flight (gate closed) — off the
-    // operator's prompt, concurrently with the turn, not on settle.
-    await vi.waitFor(async () => {
-      expect((await ctx.store.getSession('s1'))?.name).toBe('Prompt Title');
-    });
-    expect(conductor.isBusy('s1')).toBe(true); // titled WITHOUT the turn settling
-    expect(titleCalls).toHaveLength(1);
-    expect(titleCalls[0]!.prompt).toContain('User: go'); // digest built from the prompt
-
-    release();
-    await vi.waitFor(() => expect(conductor.isBusy('s1')).toBe(false));
-    expect(titleCalls).toHaveLength(1); // settle didn't spawn a second generation
-  });
-
-  it('emits an English branch name when an auto-title lands', async () => {
-    await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'sonnet' });
-    const branchNames: { worktree: string; branchName: string }[] = [];
-    const prompts: string[] = [];
-    const fake = scriptedBackend({ text: 'hi' });
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend: {
-        run: fake.backend.run.bind(fake.backend),
-        query: (input) => {
-          prompts.push(input.prompt);
-          return Promise.resolve(
-            input.prompt.includes('<type>/<slug>') ? 'fix/session-branch-rename' : 'Sitzungstitel',
-          );
-        },
-      },
-      worktreeExists: async () => true,
-      autoTitle: {
-        afterTurns: 1,
-        onBranchName: async (session, branchName) => {
-          branchNames.push({ worktree: session.worktree, branchName });
-        },
-      },
-    });
-
-    await conductor.sendTurn('s1', 'benenne den Branch automatisch');
-    await vi.waitFor(() => {
-      expect(branchNames).toEqual([
-        { worktree: '/wt/s1', branchName: 'fix/session-branch-rename' },
-      ]);
-    });
-    expect((await ctx.store.getSession('s1'))?.name).toBe('Sitzungstitel');
-    expect(prompts).toHaveLength(2);
-  });
-
-  it('retains worktree ownership until an admitted branch rename settles', async () => {
-    await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'sonnet' });
-    let release!: () => void;
-    let entered!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const ready = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const fake = scriptedBackend({ text: 'hi' });
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend: {
-        run: fake.backend.run.bind(fake.backend),
-        query: (input) =>
-          Promise.resolve(input.prompt.includes('<type>/<slug>') ? 'fix/rename' : 'Title'),
-      },
-      worktreeExists: async () => true,
-      autoTitle: {
-        afterTurns: 1,
-        onBranchName: async () => {
-          entered();
-          await gate;
-        },
-      },
-    });
-    try {
-      await conductor.sendTurn('s1', 'hello');
-      await ready;
-      conductor.beginSessionDeletion('s1');
-      expect(conductor.isDeletionWorktreeBusy('s1')).toBe(true);
-    } finally {
-      release();
-    }
-    await vi.waitFor(() => expect(conductor.isDeletionWorktreeBusy('s1')).toBe(false));
-  });
-
-  it('keeps a throwing branch hook off the turn (the title still lands)', async () => {
-    // A control-plane session's worktree is not a git repo, so the real hook's
-    // `git rev-parse --abbrev-ref HEAD` fails. That must not reach `onTurnError` —
-    // the operator's turn itself succeeded.
-    await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'sonnet' });
-    const turnErrors: unknown[] = [];
-    let hookCalls = 0;
-    const fake = scriptedBackend({ text: 'hi' });
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend: {
-        run: fake.backend.run.bind(fake.backend),
-        query: (input) =>
-          Promise.resolve(
-            input.prompt.includes('<type>/<slug>') ? 'fix/session-branch-rename' : 'Sitzungstitel',
-          ),
-      },
-      worktreeExists: async () => true,
-      onTurnError: (_sessionId, error) => turnErrors.push(error),
-      autoTitle: {
-        afterTurns: 1,
-        onBranchName: async () => {
-          hookCalls += 1;
-          throw new Error('fatal: not a git repository');
-        },
-      },
-    });
-
-    await conductor.sendTurn('s1', 'benenne den Branch automatisch');
-    await vi.waitFor(() => expect(hookCalls).toBe(1));
-    await vi.waitFor(() => expect(conductor.isBusy('s1')).toBe(false));
-    expect((await ctx.store.getSession('s1'))?.name).toBe('Sitzungstitel');
-    expect(turnErrors).toEqual([]);
-  });
-
-  it('titles without a bus configured (no live stream needed)', async () => {
-    await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'm' });
-    const { backend, titleCalls } = titleAwareBackend('Named');
-    const conductor = new Conductor({
-      store: ctx.store,
-      backend,
-      worktreeExists: async () => true,
-      // No bus: firing off the prompt at turn start needs no live stream to watch.
-      autoTitle: { afterTurns: 1 },
-    });
-    await conductor.sendTurn('s1', 'hello');
-    await vi.waitFor(async () => {
-      expect((await ctx.store.getSession('s1'))?.name).toBe('Named');
-    });
-    expect(titleCalls).toHaveLength(1);
-  });
-});
-
 describe('Conductor — durable session system prompt', () => {
   it('injects hidden session context on the first real turn and again after a failed cold start', async () => {
     await ctx.store.createSession({ sessionId: 'control', worktree: '/wt/control', model: 'm' });
@@ -10747,7 +8864,7 @@ describe('Conductor — scoped brokered-HTTP grants (ADR 0011 D2)', () => {
       ),
     ).resolves.toBe(true);
     expect(persist).not.toHaveBeenCalled();
-    expect(onScopeSaved).toHaveBeenCalledWith(false);
+    expect(onScopeSaved).toHaveBeenCalledWith(false, true);
     await vi.waitFor(() => {
       expect(conductor.isBusy('sg1')).toBe(false);
     });
@@ -10800,9 +8917,8 @@ describe('Conductor — scoped brokered-HTTP grants (ADR 0011 D2)', () => {
         { scope: 'project', onScopeSaved, decidedByUser: 'operator-1' },
       ),
     ).resolves.toBe(true);
-    expect(onScopeSaved).toHaveBeenCalledWith(false);
-    // The request still executed — a grant that could not be saved must not turn
-    // into a decision the agent never received.
+    expect(onScopeSaved).toHaveBeenCalledWith(false, true);
+    // An unsaved grant must not withhold the decision from the agent.
     await vi.waitFor(() => {
       expect(fake.decisions()).toEqual([{ behavior: 'allow' }]);
     });
@@ -10833,6 +8949,7 @@ describe('Conductor — scoped brokered-HTTP grants (ADR 0011 D2)', () => {
       toolName: 'verity_http_request',
       target: 'api.revenuecat.com',
       channel: 'acp',
+      request: expect.objectContaining({ secretAlias: 'REVENUECAT_ADMIN_KEY' }),
     });
     await vi.waitFor(() => {
       expect(conductor.isBusy('sg3')).toBe(false);
@@ -10897,7 +9014,7 @@ describe('Conductor — scoped brokered-HTTP grants (ADR 0011 D2)', () => {
         { scope: 'project', onScopeSaved, decidedByUser: 'operator-1' },
       ),
     ).resolves.toBe(true);
-    expect(onScopeSaved).toHaveBeenCalledWith(true);
+    expect(onScopeSaved).toHaveBeenCalledWith(true, true);
     expect(persist).toHaveBeenCalledWith(
       expect.objectContaining({ scope: 'project', channel: 'acp' }),
     );
@@ -10951,7 +9068,7 @@ describe('Conductor — scoped brokered-HTTP grants (ADR 0011 D2)', () => {
         { scope: 'forever', onScopeSaved, decidedByUser: 'operator-1' },
       ),
     ).resolves.toBe(true);
-    expect(onScopeSaved).toHaveBeenCalledWith(false);
+    expect(onScopeSaved).toHaveBeenCalledWith(false, true);
     expect(persist).not.toHaveBeenCalled();
     await vi.waitFor(() => {
       expect(conductor.isBusy('sg-cli-forever')).toBe(false);
@@ -10980,7 +9097,7 @@ describe('Conductor — scoped brokered-HTTP grants (ADR 0011 D2)', () => {
       { behavior: 'allow' },
       { scope: 'project', onScopeSaved, decidedByUser: 'operator-1' },
     );
-    expect(onScopeSaved).toHaveBeenCalledWith(true);
+    expect(onScopeSaved).toHaveBeenCalledWith(true, true);
     expect(persist).toHaveBeenCalledWith(
       expect.objectContaining({ scope: 'project', userId: 'operator-1' }),
     );
@@ -11064,8 +9181,7 @@ describe('Conductor — scoped brokered-HTTP grants (ADR 0011 D2)', () => {
     await vi.waitFor(() => {
       expect(conductor.isBusy('sg-race')).toBe(false);
     });
-    // The late grant must not overwrite the operator's denial — the agent sees one
-    // decision, and it is the deny.
+    // A late grant must not overwrite the operator's denial; the agent sees the deny.
     expect(fake.decisions()).toEqual([{ behavior: 'deny', message: 'no' }]);
   });
 
@@ -11094,7 +9210,7 @@ describe('Conductor — scoped brokered-HTTP grants (ADR 0011 D2)', () => {
         { scope: 'project', onScopeSaved, decidedByUser: 'operator-1' },
       ),
     ).resolves.toBe(true);
-    expect(onScopeSaved).toHaveBeenCalledWith(false);
+    expect(onScopeSaved).toHaveBeenCalledWith(false, true);
     await vi.waitFor(() => {
       expect(fake.decisions()).toEqual([{ behavior: 'allow' }]);
     });
@@ -11184,7 +9300,7 @@ describe('Conductor — out-of-band permission prompts (ADR 0014 D2)', () => {
     // An agent told only that "the request expired" read it as a broker failure and kept
     // retrying; it must learn that nothing ran and that the next card needs the user.
     expect(denied.decision.message).toMatch(/nothing ran/u);
-    expect(denied.decision.message).toMatch(/approval card needs an answer/u);
+    expect(denied.decision.message).toMatch(/Check whether an approval is still pending/u);
     expect(conductor.pendingPermissions('x2')).toEqual([]);
     await expect(
       conductor.decidePermission('x2', 'toolu_gone', { behavior: 'allow' }),
@@ -11270,6 +9386,7 @@ describe('Conductor — out-of-band permission prompts (ADR 0014 D2)', () => {
       toolName: 'verity_http_request',
       target: 'api.revenuecat.com',
       channel: 'acp',
+      request: expect.objectContaining({ secretAlias: 'REVENUECAT_ADMIN_KEY' }),
     });
   });
 
@@ -11312,7 +9429,7 @@ describe('Conductor — out-of-band permission prompts (ADR 0014 D2)', () => {
       { scope: 'project', onScopeSaved },
     );
     await expect(unnamed).resolves.toMatchObject({ decidedBy: 'card' });
-    expect(onScopeSaved).toHaveBeenCalledWith(false);
+    expect(onScopeSaved).toHaveBeenCalledWith(false, true);
     expect(persist).not.toHaveBeenCalled();
   });
 
@@ -11379,7 +9496,7 @@ describe('Conductor — out-of-band permission prompts (ADR 0014 D2)', () => {
       scope: 'session',
       bindingId: 'original-provider-binding',
     });
-    expect(onScopeSaved).toHaveBeenCalledWith(true);
+    expect(onScopeSaved).toHaveBeenCalledWith(true, true);
   });
 
   it('binds project CLI grants to the server-resolved execution directory', async () => {
@@ -11468,7 +9585,7 @@ describe('Conductor — out-of-band permission prompts (ADR 0014 D2)', () => {
       ),
     ).resolves.toBe(true);
     await expect(answered).resolves.toEqual({ decision: { behavior: 'allow' }, decidedBy: 'card' });
-    expect(onScopeSaved).toHaveBeenCalledWith(true);
+    expect(onScopeSaved).toHaveBeenCalledWith(true, true);
     expect(persist).toHaveBeenCalledWith(
       expect.objectContaining({ scope: 'project', userId: 'operator-1' }),
     );
@@ -11583,7 +9700,7 @@ describe('Conductor — out-of-band permission prompts (ADR 0014 D2)', () => {
       ),
     ).resolves.toBe(true);
     await expect(answered).resolves.toEqual({ decision: { behavior: 'allow' }, decidedBy: 'card' });
-    expect(onScopeSaved).toHaveBeenCalledWith(true);
+    expect(onScopeSaved).toHaveBeenCalledWith(true, true);
     expect(persist).toHaveBeenCalledWith({
       projectId: 'project-x',
       sessionId: 'x5',

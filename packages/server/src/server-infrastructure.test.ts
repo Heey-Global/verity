@@ -1565,7 +1565,7 @@ describe('session worktree files', () => {
     });
 
     expect(res.statusCode).toBe(415);
-    expect(res.json()).toEqual({ error: 'invalid request' });
+    expect(res.json()).toEqual({ error: 'unsupported content type' });
   });
 
   it('still parses a JSON body on routes that are not uploads', async () => {
@@ -1716,7 +1716,7 @@ it('serves the durable task list through the full server', async () => {
 describe('error boundary', () => {
   it('never reflects an internal store error to the client', async () => {
     const throwing = {
-      tasks: { expirePendingTitles: async () => [] },
+      tasks: { expirePendingTitles: async () => [], onChange: () => () => undefined },
       liveMeetings: { unfinishedResults: async () => [] },
       listMovePreviewRestarts: async () => [],
       listPendingSessionDeletions: async () => [],
@@ -1783,7 +1783,7 @@ describe('GET /live (WebSocket)', () => {
     options: { sinceSeq?: number; protocol?: string } = {},
   ): Promise<Conn> {
     const conn = await connect(atPort, '/live', options.protocol);
-    expect(await conn.next()).toMatchObject({ k: 'ready', v: 1 });
+    expect(await conn.next()).toMatchObject({ k: 'ready', topics: true });
     conn.ws.send(
       JSON.stringify({
         k: 'sub',
@@ -1992,7 +1992,7 @@ describe('GET /live (WebSocket)', () => {
 
   it('ends the subscription without detail if the backlog read fails', async () => {
     const throwing = {
-      tasks: { expirePendingTitles: async () => [] },
+      tasks: { expirePendingTitles: async () => [], onChange: () => () => undefined },
       liveMeetings: { unfinishedResults: async () => [] },
       listMovePreviewRestarts: async () => [],
       listPendingSessionDeletions: async () => [],

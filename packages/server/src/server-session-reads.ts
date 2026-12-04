@@ -1,3 +1,5 @@
+import { registerAttachmentRoute } from './attachment-route.js';
+import { diskSpaceAt } from './disk-space.js';
 import type { FastifyInstance } from 'fastify';
 import {
   attentionSignals,
@@ -10,6 +12,7 @@ import { registerMessageSearchRoute } from './message-search-route.js';
 import { filterModelListForProject } from './project-agent-policy.js';
 import type { ServerContext } from './server-context.js';
 import type { peopleDirectQueries, sharedProjectPeople } from './server-people.js';
+import { NO_PERSONAL_MODEL } from './turn-sandbox.js';
 import type { createServerSessionOverview } from './server-session-overview.js';
 import {
   DEFAULT_HISTORY_PAGE,
@@ -23,11 +26,13 @@ import type { SessionDetail } from './server-types.js';
 import type { ServerUpdateController } from './server-update-routes.js';
 import { sessionGoogleStatus } from './session-google-status.js';
 import { parseScrollDiagnostic, registerSessionHistoryRoutes } from './session-history-routes.js';
-import { registerSessionListRoute } from './session-list-route.js';
+import { registerSessionListRoute, type SessionListReader } from './session-list-route.js';
 import { recentSessionDiagnostics } from './session-observation.js';
 import { registerSessionOrderRoute } from './session-order-route.js';
+import { createProjectViewerRights } from './project-viewer-rights.js';
 import { registerSessionReadRoutes } from './session-read-routes.js';
 import { permissionEventAwaitsInput } from './status.js';
+import { installServerAttentionEvents } from './live/attention-events.js';
 
 type SessionOverview = ReturnType<typeof createServerSessionOverview>;
 type SharedProjectPeople = ReturnType<typeof sharedProjectPeople>;
@@ -37,9 +42,11 @@ type HasMeetingJob = (sessionId: string) => boolean;
 export interface SessionListWiring {
   codexUsage: Pick<CodexUsageService, 'health'>;
   wikiMaintenanceSessions: Set<string>;
+  /** See `SessionListRouteDeps.summaryRevision`. */
+  summaryRevision: (sessionId: string) => number | undefined;
   sessionOverview: Pick<
     SessionOverview,
-    'prunePrSummaryCache' | 'pruneBranchCache' | 'summarizeSessions'
+    'prunePrSummaryCache' | 'pruneBranchCache' | 'summarizeSessions' | 'sessionPrCache'
   >;
 }
 
@@ -51,8 +58,8 @@ export interface SessionListWiring {
 export function installSessionList(
   app: FastifyInstance,
   ctx: ServerContext,
-  { codexUsage, wikiMaintenanceSessions, sessionOverview }: SessionListWiring,
-): { readSecretStatus: () => Promise<SecretStatus> } {
+  { codexUsage, wikiMaintenanceSessions, sessionOverview, summaryRevision }: SessionListWiring,
+): { readSecretStatus: () => Promise<SecretStatus>; listSessionsAs: SessionListReader } {
   const { deps } = ctx;
   const { prunePrSummaryCache, pruneBranchCache, summarizeSessions } = sessionOverview;
   // Project list / status badges + token totals — a read-time projection over
@@ -121,6 +128,23 @@ export function installSessionList(
    * unreadable probe degrades to "nothing to report" for that one condition.
    */
   let codexHealthReadFailed = false;
+  // Measured at most once a minute: the list is polled every two seconds per
+  // device, and disk space does not change meaningfully faster than that.
+  let storage: { freeBytes: number; totalBytes: number } | undefined;
+  let storageReadAt = 0;
+  const dataRoot = deps.dataRoot;
+  const diskSpace =
+    deps.diskSpace ?? (dataRoot === undefined ? undefined : () => diskSpaceAt(dataRoot));
+  const readStorage = async () => {
+    if (diskSpace === undefined || Date.now() - storageReadAt < 60_000) return storage;
+    storageReadAt = Date.now();
+    // Inside the promise chain, so a probe that throws before returning its
+    // promise degrades like one that rejects instead of failing the list.
+    storage = await Promise.resolve()
+      .then(diskSpace)
+      .catch(() => undefined);
+    return storage;
+  };
   const collectAttention = async (): Promise<AttentionSignal[]> => {
     const secretStatus = await readSecretStatus().catch((): SecretStatus => 'unmanaged');
     const controller = deps.serverUpdateController;
@@ -155,12 +179,20 @@ export function installSessionList(
       else app.log.warn({ err }, 'verity: codex usage health read failed; omitting from attention');
       codexHealthReadFailed = true;
     }
-    return attentionSignals({ secretStatus, updater, codexUsage: usage, now: Date.now() });
+    return attentionSignals({
+      secretStatus,
+      updater,
+      codexUsage: usage,
+      storage: await readStorage(),
+      now: Date.now(),
+    });
   };
 
+  installServerAttentionEvents(app, ctx, collectAttention);
   registerSessionOrderRoute(app, { store: deps.eventStore });
-  registerSessionListRoute(app, {
+  const listSessionsAs = registerSessionListRoute(app, {
     store: deps.eventStore,
+    summaryRevision,
     visibleTo: async (viewer) => {
       if (await deps.eventStore.isActiveAdministrator(viewer)) return { all: true };
       return {
@@ -169,6 +201,11 @@ export function installSessionList(
         unassigned: false,
       };
     },
+    requestAddressing: { store: deps.eventStore },
+    changeSubmissions: {
+      store: deps.eventStore,
+      pullRequest: (session) => sessionOverview.sessionPrCache.get(session),
+    },
     prunePrSummaryCache,
     pruneBranchCache,
     summarizeSessions,
@@ -176,15 +213,20 @@ export function installSessionList(
     // From the store, so a session another server generation created is hidden
     // too; the local set covers one created moments ago and not yet recorded.
     hiddenSessionIds: async () => {
-      const recorded = await deps.eventStore.wikiMaintenance.sessionIds();
-      for (const id of recorded) wikiMaintenanceSessions.add(id);
-      for (const id of wikiMaintenanceSessions) recorded.add(id);
-      return recorded;
+      const { wikiSessionIds, assistantSessionId } =
+        await deps.eventStore.wikiMaintenance.sessionListExclusions();
+      for (const id of wikiSessionIds) wikiMaintenanceSessions.add(id);
+      for (const id of wikiMaintenanceSessions) wikiSessionIds.add(id);
+      // Verity's conversation lives behind the V, approvals included; listing its session
+      // too put each approval in two places. Switched off, it is listed again, so its
+      // history stays reachable while the V cannot open it.
+      if (assistantSessionId !== null) wikiSessionIds.add(assistantSessionId);
+      return wikiSessionIds;
     },
   });
 
   registerMessageSearchRoute(app, { eventStore: deps.eventStore });
-  return { readSecretStatus };
+  return { readSecretStatus, listSessionsAs };
 }
 
 /** Closures `buildServer` still owns that the session reads depend on. */
@@ -201,6 +243,7 @@ export interface SessionReadsWiring {
   availableModels: Parameters<typeof peopleDirectQueries>[1];
   personSessionModel: SharedProjectPeople['personSessionModel'];
   projectPeopleNames: SharedProjectPeople['projectPeopleNames'];
+  personalModelRefusal: SharedProjectPeople['personalModelRefusal'];
 }
 
 /** One session's detail and the models offered for a session. */
@@ -213,9 +256,14 @@ export function installSessionReads(
     availableModels,
     personSessionModel,
     projectPeopleNames,
+    personalModelRefusal,
   }: SessionReadsWiring,
 ): void {
   const { deps, conductor } = ctx;
+  const viewerRights = createProjectViewerRights(
+    deps.eventStore,
+    () => deps.authRegistry?.isEnabled() === true,
+  );
   const {
     emptyProjectionFacts,
     projectionEventsFor,
@@ -228,6 +276,10 @@ export function installSessionReads(
       (await deps.eventStore.getSession(id))
         ? sessionGoogleStatus(deps.eventStore, id, viewer)
         : undefined,
+    mayExecuteInProject: async (viewer, projectId) =>
+      deps.authRegistry?.isEnabled() !== true ||
+      (await deps.eventStore.isActiveAdministrator(viewer)) ||
+      deps.eventStore.hasProjectPermission(viewer, projectId, 'execute'),
     listModels: async (projectId, viewer) => {
       const available = await availableModels({ viewer });
       if (projectId === undefined) return available;
@@ -246,6 +298,7 @@ export function installSessionReads(
     getSession: async (id, viewer): Promise<SessionDetail | undefined> => {
       const session = await deps.eventStore.getSession(id);
       if (!session) return undefined;
+      await conductor.refreshDetachedPermissions?.(id);
       // Opening a session hits this route first, and the transcript arrives over a
       // separate paged read — so hydrating the whole log here bought nothing but
       // latency in front of the first paint. The header's status, usage,
@@ -269,27 +322,44 @@ export function installSessionReads(
         facts.lastEventSeq === 0 ? 0 : 1,
       );
       const status =
-        pendingLinks.length > 0
+        pendingPermissions.length > 0
           ? 'awaiting_input'
           : projectedStatus === 'awaiting_input' &&
               permissionEventAwaitsInput(events) &&
               pendingPermissions.length === 0
-            ? conductor.isBusy(id)
+            ? conductor.isBusy(id, { turnOnly: true })
               ? 'running'
               : 'completed'
             : projectedStatus;
       const ownModel = await personSessionModel(session, viewer);
       const people = await projectPeopleNames(session.projectId);
+      // What sending would answer, asked before the person types: in a shared
+      // project a turn runs only on its sender's own account (ADR 0023 §3), and
+      // without one the message would be refused only after it was written.
+      const sendRefusal =
+        people === undefined
+          ? undefined
+          : ownModel === undefined
+            ? NO_PERSONAL_MODEL
+            : await personalModelRefusal(session, viewer, ownModel);
       return {
         ...session,
         // In a shared session the composer shows the viewer's own model, and each
         // message can be labelled with its sender's name.
         ...(ownModel === undefined ? {} : { model: ownModel }),
         ...(people === undefined ? {} : { people, viewerUserId: viewer }),
-        ...(await deps.eventStore.viewState.sessionView(viewer, id)),
+        ...(sendRefusal === undefined ? {} : { sendRefusal }),
+        ...(await deps.eventStore.viewState
+          .sessionView(viewer, id)
+          .then(({ favorite, ...view }) => ({
+            ...view,
+            // Their own star wins; one they never set keeps the shared one.
+            ...(favorite !== null ? { favorite } : {}),
+          }))),
         googleStatus: await sessionGoogleStatus(deps.eventStore, id, viewer ?? undefined),
         status,
         pendingPermissions,
+        pendingPermissionRequests: conductor.detachedPermissionRequests?.(id) ?? [],
         ...(status === 'awaiting_input' && pendingPermissions.length > 0
           ? { permissionAwaitingInput: true as const }
           : {}),
@@ -300,8 +370,16 @@ export function installSessionReads(
         eventCount: facts.eventCount,
         agentTextCounterVersion: 'agent-text-v2',
         lastActivityAt: facts.lastActivityAt,
+        lastMessageAt: facts.lastMessageAt,
         busy: conductor.isBusy(id) || hasMeetingJob(id),
         queued: conductor.queuedItems(id),
+        // Which of the session's actions this person may take, in project
+        // detail's shape. A session outside any project is administrators' alone.
+        viewer:
+          session.projectId == null
+            ? await viewerRights.outsideProjects(viewer)
+            : // One membership read, as each project row on Home is answered.
+              (await viewerRights.inProjects(viewer, [session.projectId])).get(session.projectId)!,
       };
     },
   });
@@ -343,12 +421,14 @@ export function installSessionHistory(
   app.register((instance, _opts, done) => {
     registerSessionHistoryRoutes(instance, {
       activity: async (reply, id) => {
+        await conductor.refreshDetachedPermissions?.(id);
         const pendingLinks =
           (await deps.eventStore.pendingSessionLinkMessageIds([id])).get(id) ?? [];
         const base = {
           busy: conductor.isBusy(id) || hasMeetingJob(id),
           queued: conductor.queuedItems(id),
           pendingPermissions: [...new Set([...conductor.pendingPermissions(id), ...pendingLinks])],
+          pendingPermissionRequests: conductor.detachedPermissionRequests?.(id) ?? [],
           modelSwitchPending:
             conductor.hasDeferredAfterCurrentTurn(id) || conductor.isBackendHandoffPending(id),
           // Busy for a reason the operator cannot see otherwise: a stop that could not
@@ -475,5 +555,16 @@ export function installSessionHistory(
       },
     });
     done();
+  });
+}
+
+export function installSessionAttachments(app: FastifyInstance, ctx: ServerContext): void {
+  // Serve a content-addressed image attachment by its SHA-256 hash. The `prompt`
+  // event references images by this id; the client fetches them lazily (only the
+  // visible ones), so opening a session never transfers the whole image backlog.
+  // Content-addressed → the bytes for a given id never change, so it's cached
+  // forever (immutable). 404 for an unknown hash.
+  registerAttachmentRoute(app, {
+    getAttachment: (hash, maxBytes) => ctx.deps.eventStore.getAttachment(hash, maxBytes),
   });
 }

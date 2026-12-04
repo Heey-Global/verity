@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { readdir, readFile } from 'node:fs/promises';
-import { createConnection } from 'node:net';
+import { createConnection, createServer, type AddressInfo } from 'node:net';
 import { promisify } from 'node:util';
 import { runSupervisor as runSupervisorRuntime } from '../../../features/verity-sandbox-toolkit/bin/verity-runner-supervisor.mjs';
 import {
@@ -150,4 +150,43 @@ export async function supervisorSources(): Promise<string> {
   const dir = 'features/verity-sandbox-toolkit/src/runner-supervisor';
   const files = (await readdir(dir)).filter((file) => file.endsWith('.mjs')).sort();
   return (await Promise.all(files.map((file) => readFile(join(dir, file), 'utf8')))).join('\n');
+}
+
+async function freeLoopbackPort(): Promise<string> {
+  const server = createServer();
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const { port } = server.address() as AddressInfo;
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return String(port);
+}
+
+/**
+ * Starts the standalone connector on a loopback port the kernel reported free
+ * and returns that port. A fixed or PID-derived port can already be held on
+ * the test host; the connector then dies with EADDRINUSE and the suite turns
+ * red without any fault in the code. The probe releases the port before the
+ * connector binds it, so another process can still take it in between: that
+ * one case is retried once on a fresh port. A second try is all the test
+ * timeout leaves room for while still reporting EADDRINUSE as the cause;
+ * every other failure surfaces at once.
+ */
+export async function startConnectorOnFreePort(env: NodeJS.ProcessEnv): Promise<string> {
+  for (let attempt = 1; ; attempt += 1) {
+    const port = await freeLoopbackPort();
+    try {
+      await execFileAsync(connectorLauncher, ['--standalone'], {
+        env: {
+          ...env,
+          VERITY_CLAUDE_CONNECTOR_PORT: port,
+          VERITY_CLAUDE_CONNECTOR_AUTHORITY: `127.0.0.1:${port}`,
+        },
+      });
+      return port;
+    } catch (error) {
+      if (attempt >= 2 || !String(error).includes('EADDRINUSE')) throw error;
+    }
+  }
 }

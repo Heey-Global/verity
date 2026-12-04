@@ -30,6 +30,53 @@ describe('ResourceObserver', () => {
     expect(first.mock.calls).toEqual([[], []]);
   });
 
+  // The session list the observer re-reads runs to hundreds of kilobytes. A
+  // read that ignored the tag of the last answer copied and hashed all of it
+  // every time, and showed up as most of the server's outbound bytes.
+  it('revalidates with the tag of the last answer and reports only real changes', async () => {
+    let body = 'one';
+    const validators: (string | undefined)[] = [];
+    const read = vi.fn(async (_resource: unknown, validator?: string) => {
+      validators.push(validator);
+      const etag = `"${body}"`;
+      return validator === etag ? { statusCode: 304, body: '' } : { statusCode: 200, body, etag };
+    });
+    const changed = vi.fn();
+    observer.watch('alice', { path: '/sessions' }, read, changed);
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(validators).toEqual([undefined, '"one"']);
+    expect(changed).toHaveBeenCalledTimes(1);
+    body = 'two';
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(validators.at(-1)).toBe('"one"');
+    expect(changed).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(validators.at(-1)).toBe('"two"');
+    expect(changed).toHaveBeenCalledTimes(2);
+    // A device that starts watching while answers are 304 still gets its
+    // first prompt, which covers a write between its read and the watch.
+    const late = vi.fn();
+    observer.watch('alice', { path: '/sessions' }, read, late);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(validators.at(-1)).toBe('"two"');
+    expect(late).toHaveBeenCalledTimes(1);
+    expect(changed).toHaveBeenCalledTimes(2);
+  });
+
+  // A 304 has no body to find provisioning in; the cadence it set must hold.
+  it('keeps the provisioning cadence through unchanged answers', async () => {
+    const body = '[{"lifecycleState":"cloning"}]';
+    const read = vi.fn(async (_resource: unknown, validator?: string) =>
+      validator === '"p"' ? { statusCode: 304, body: '' } : { statusCode: 200, body, etag: '"p"' },
+    );
+    observer.watch('alice', { path: '/projects' }, read, () => {});
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(5_000);
+    // Reads at 0, 2, 4 and 6 s; at the normal 15 s cadence only the first two.
+    expect(read).toHaveBeenCalledTimes(4);
+  });
+
   it('does not share private snapshots or meeting-owner access between users', async () => {
     const read = vi.fn(async () => ({ statusCode: 200, body: 'private' }));
     observer.watch('alice', { path: '/projects' }, read, () => {});
@@ -80,6 +127,27 @@ describe('ResourceObserver', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(overview).toHaveBeenCalledTimes(2);
     expect(branches).toHaveBeenCalledTimes(2);
+    expect(other).toHaveBeenCalledTimes(1);
+  });
+
+  // QA, repair and vulnerability changes invalidate only the project they
+  // concern. Version 1 clients still learn of them through their watch of the
+  // project list, so that watch must be refreshed by the project's paths.
+  it('refreshes the project list and page after a change of one project', async () => {
+    let body = 'before';
+    const read = async () => ({ statusCode: 200, body });
+    const list = vi.fn();
+    const page = vi.fn();
+    const other = vi.fn();
+    observer.watch('alice', { path: '/projects' }, read, list);
+    observer.watch('alice', { path: '/projects/p1' }, read, page);
+    observer.watch('alice', { path: '/projects/p2' }, read, other);
+    await vi.advanceTimersByTimeAsync(1000);
+    body = 'after';
+    observer.invalidate('/projects/p1/qa');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(page).toHaveBeenCalledTimes(2);
     expect(other).toHaveBeenCalledTimes(1);
   });
 

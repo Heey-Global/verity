@@ -39,9 +39,12 @@ const available = ['api', 'campaign', 'shop', 'shipping'].map((repo) => ({
 function setup(
   repositories = [connected('campaign', 'campaign', true), connected('api', 'api', false)],
   catalog = available,
+  offered: unknown = null,
 ) {
   const addProjectRepository = jest.fn().mockResolvedValue(undefined);
   const client = {
+    // A server from before the project's own list: the instance-wide ones serve.
+    listProjectAvailableRepositories: jest.fn().mockResolvedValue(offered),
     listProjectRepositories: jest.fn().mockResolvedValue(repositories),
     getVeritySettings: jest.fn().mockResolvedValue({ githubAppInstallationId: 1 }),
     listConnections: jest.fn().mockResolvedValue(null),
@@ -50,7 +53,7 @@ function setup(
     removeProjectRepository: jest.fn(),
   } as unknown as VerityClient;
   const view = render(<ProjectRepositories client={client} projectId="campaign" />);
-  return { view, addProjectRepository };
+  return { view, addProjectRepository, client };
 }
 
 it('lists connected repositories compactly and removes only additional ones', async () => {
@@ -109,4 +112,33 @@ it('adds a repository another project uses with one tap, named after it', async 
       repo: 'shop',
     }),
   );
+});
+
+it('offers a manager what the project lists, without the administrator routes', async () => {
+  // `/settings`, `/connections` and `/github/repositories` refuse a manager;
+  // `GET /projects/:id/available-repositories` is theirs (ADR 0023 §1).
+  const github = { id: 'legacy-github', provider: 'github', title: 'GitHub', host: 'github.com' };
+  const { view, addProjectRepository, client } = setup(undefined, [], {
+    hosts: [{ ...github, baseUrl: 'https://github.com' }],
+    repositories: new Map([['legacy-github', [{ owner: 'northwind', repo: 'shipping' }]]]),
+    unavailable: new Set(),
+  });
+  await waitFor(() => expect(view.getByText('Add repository')).toBeEnabled());
+  fireEvent.press(view.getByText('Add repository'));
+  fireEvent.press(await view.findByLabelText('Add northwind/shipping'));
+  await waitFor(() =>
+    expect(addProjectRepository).toHaveBeenCalledWith('campaign', {
+      name: 'shipping',
+      kind: 'github',
+      owner: 'northwind',
+      repo: 'shipping',
+    }),
+  );
+  expect(client.listProjectAvailableRepositories).toHaveBeenCalledWith('campaign');
+  for (const route of [
+    'getVeritySettings',
+    'listConnections',
+    'listAvailableRepositories',
+  ] as const)
+    expect(client[route]).not.toHaveBeenCalled();
 });

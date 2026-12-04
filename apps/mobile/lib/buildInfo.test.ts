@@ -1,5 +1,12 @@
+import { Platform } from 'react-native';
+
+import appConfig from '../app.config';
 import { describeBuild, runningReleaseVersion } from './buildInfo';
 import { BUILD_COMMIT } from './buildInfo.generated';
+
+jest.mock('expo-constants', () => ({
+  expoConfig: jest.requireActual<typeof import('../app.config')>('../app.config').default,
+}));
 
 describe('describeBuild', () => {
   it('reports the dev placeholder as not stamped', () => {
@@ -41,5 +48,14 @@ describe('runningReleaseVersion', () => {
 
   it('uses a safe sentinel when neither version is available', () => {
     expect(runningReleaseVersion(null, null)).toBe('0.0.0');
+  });
+
+  it('shows the bundled Expo config version on web without native metadata', () => {
+    const platform = jest.replaceProperty(Platform, 'OS', 'web');
+    try {
+      expect(runningReleaseVersion(null, null)).toBe(appConfig.version);
+    } finally {
+      platform.restore();
+    }
   });
 });

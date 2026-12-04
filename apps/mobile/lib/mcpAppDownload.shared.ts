@@ -1,0 +1,101 @@
+import type {
+  McpUiDownloadFileRequest,
+  McpUiDownloadFileResult,
+} from '@modelcontextprotocol/ext-apps/app-bridge';
+
+/** Files per request and their decoded size in total. */
+export const MAX_DOWNLOAD_FILES = 10;
+export const MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024;
+
+export interface McpAppDownload {
+  name: string;
+  mimeType: string;
+  bytes: Uint8Array;
+}
+
+/**
+ * Turn a `ui/download-file` request into files. Only embedded contents are accepted:
+ * a resource link would make the host fetch an address the app chose, with whatever
+ * network position and credentials the host has.
+ */
+export function mcpAppDownloads(
+  params: McpUiDownloadFileRequest['params'],
+): McpAppDownload[] | string {
+  const contents: unknown = (params as { contents?: unknown }).contents;
+  if (!Array.isArray(contents) || contents.length === 0) return 'Nothing to download.';
+  if (contents.length > MAX_DOWNLOAD_FILES) return 'Too many files in one download.';
+  const files: McpAppDownload[] = [];
+  let total = 0;
+  for (const entry of contents as unknown[]) {
+    const item = entry as { type?: unknown; resource?: unknown };
+    if (item?.type !== 'resource' || typeof item.resource !== 'object' || !item.resource)
+      return 'Only files embedded by the app can be downloaded.';
+    const resource = item.resource as Record<string, unknown>;
+    if (typeof resource.uri !== 'string') return 'A file has no name.';
+    let bytes: Uint8Array;
+    if (typeof resource.blob === 'string') {
+      // Checked before decoding, so an oversized request is not decoded first.
+      if ((resource.blob.length * 3) / 4 > MAX_DOWNLOAD_BYTES) return 'The download is too large.';
+      try {
+        bytes = Uint8Array.from(atob(resource.blob), (char) => char.charCodeAt(0));
+      } catch {
+        return 'A file is not valid base64.';
+      }
+    } else if (typeof resource.text === 'string') {
+      bytes = new TextEncoder().encode(resource.text);
+    } else return 'A file has no content.';
+    total += bytes.byteLength;
+    if (total > MAX_DOWNLOAD_BYTES) return 'The download is too large.';
+    const mimeType =
+      typeof resource.mimeType === 'string' && /^[\w.+-]+\/[\w.+-]+$/.test(resource.mimeType)
+        ? resource.mimeType
+        : 'application/octet-stream';
+    const base = downloadName(resource.uri);
+    // Files of one request share a folder, and iOS file names ignore case: a repeated
+    // name must not overwrite an earlier file.
+    const taken = (candidate: string) =>
+      files.some((file) => file.name.toLowerCase() === candidate.toLowerCase());
+    let name = base;
+    for (let n = 2; taken(name); n++) name = `${n}-${base}`;
+    files.push({ name, mimeType, bytes });
+  }
+  return files;
+}
+
+/** The last path segment of the resource URI, reduced to one plain file name. */
+export function downloadName(uri: string): string {
+  let segment = uri.split(/[?#]/)[0]!.split('/').pop() ?? '';
+  try {
+    segment = decodeURIComponent(segment);
+  } catch {
+    // Keep the raw segment; it is sanitized below.
+  }
+  // Shortened first, so the cut cannot leave a leading dot (a hidden file) behind.
+  const name = segment
+    .replace(/[^\w.-]/g, '_')
+    .slice(-120)
+    .replace(/^\.+/, '');
+  return name || 'download';
+}
+
+/** Validate each request and allow only one download at a time per host. */
+export function createMcpAppDownloadHandler(
+  save: (files: McpAppDownload[]) => McpUiDownloadFileResult | Promise<McpUiDownloadFileResult>,
+) {
+  let downloading = false;
+  return async (params: McpUiDownloadFileRequest['params']): Promise<McpUiDownloadFileResult> => {
+    if (downloading)
+      return { isError: true, content: [{ type: 'text', text: 'Another download is open.' }] };
+    const files = mcpAppDownloads(params);
+    if (typeof files === 'string')
+      return { isError: true, content: [{ type: 'text', text: files }] };
+    downloading = true;
+    try {
+      return await save(files);
+    } catch {
+      return { isError: true, content: [{ type: 'text', text: 'The file could not be saved.' }] };
+    } finally {
+      downloading = false;
+    }
+  };
+}

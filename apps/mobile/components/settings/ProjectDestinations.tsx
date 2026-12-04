@@ -4,13 +4,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Text } from '../ui';
 import { SettingsGroup, SettingsPanel } from './SettingsChrome';
 
-/** Destination rules are project settings; saving one never activates the host fence. */
+/** Destination rules are project settings; saving one never activates the host fence.
+ *  Deciding, reopening and revoking need manage; anyone else sees the rules only. */
 export function ProjectDestinations({
   client,
   projectId,
+  canDecide = true,
 }: {
   client: VerityClient;
   projectId: string;
+  canDecide?: boolean;
 }) {
   const [policy, setPolicy] = useState<ProjectEgressPolicy>();
   const [error, setError] = useState<string>();
@@ -96,7 +99,7 @@ export function ProjectDestinations({
   const pending = Object.values(policy?.requests ?? {}).filter(
     (request) =>
       request.status === 'pending' &&
-      request.expiresAt > now &&
+      (request.expiresAt === null || request.expiresAt > now) &&
       request.revision === policy?.revision,
   );
   const grants = (policy?.grants ?? []).filter(
@@ -148,37 +151,45 @@ export function ProjectDestinations({
                 <SettingsPanel key={request.id}>
                   <Text>{target}</Text>
                   <Text tone="muted">
-                    Request expires {new Date(request.expiresAt).toLocaleString()}
+                    {request.expiresAt === null
+                      ? canDecide
+                        ? 'Waiting for your decision'
+                        : 'Waiting for a project manager'
+                      : `Request expires ${new Date(request.expiresAt).toLocaleString()}`}
                   </Text>
-                  <Button
-                    label="Allow for one hour"
-                    accessibilityLabel={`Allow ${target} for one hour`}
-                    disabled={disabled}
-                    onPress={() =>
-                      void change(() =>
-                        client.decideProjectEgress(projectId, {
-                          requestId: request.id,
-                          revision: policy.revision,
-                          allow: true,
-                        }),
-                      )
-                    }
-                  />
-                  <Button
-                    label="Deny"
-                    accessibilityLabel={`Deny ${target}`}
-                    variant="secondary"
-                    disabled={disabled}
-                    onPress={() =>
-                      void change(() =>
-                        client.decideProjectEgress(projectId, {
-                          requestId: request.id,
-                          revision: policy.revision,
-                          allow: false,
-                        }),
-                      )
-                    }
-                  />
+                  {canDecide ? (
+                    <Button
+                      label="Allow for one hour"
+                      accessibilityLabel={`Allow ${target} for one hour`}
+                      disabled={disabled}
+                      onPress={() =>
+                        void change(() =>
+                          client.decideProjectEgress(projectId, {
+                            requestId: request.id,
+                            revision: policy.revision,
+                            allow: true,
+                          }),
+                        )
+                      }
+                    />
+                  ) : null}
+                  {canDecide ? (
+                    <Button
+                      label="Deny"
+                      accessibilityLabel={`Deny ${target}`}
+                      variant="secondary"
+                      disabled={disabled}
+                      onPress={() =>
+                        void change(() =>
+                          client.decideProjectEgress(projectId, {
+                            requestId: request.id,
+                            revision: policy.revision,
+                            allow: false,
+                          }),
+                        )
+                      }
+                    />
+                  ) : null}
                 </SettingsPanel>
               );
             })
@@ -196,20 +207,22 @@ export function ProjectDestinations({
                         ? 'Previously denied'
                         : 'A fresh request is required before approval.'}
                     </Text>
-                    <Button
-                      label="Request approval again"
-                      accessibilityLabel={`Request approval again for ${target}`}
-                      variant="secondary"
-                      disabled={disabled}
-                      onPress={() =>
-                        void change(() =>
-                          client.reopenProjectEgress(projectId, {
-                            target: request.target,
-                            revision: policy.revision,
-                          }),
-                        )
-                      }
-                    />
+                    {canDecide ? (
+                      <Button
+                        label="Request approval again"
+                        accessibilityLabel={`Request approval again for ${target}`}
+                        variant="secondary"
+                        disabled={disabled}
+                        onPress={() =>
+                          void change(() =>
+                            client.reopenProjectEgress(projectId, {
+                              target: request.target,
+                              revision: policy.revision,
+                            }),
+                          )
+                        }
+                      />
+                    ) : null}
                   </SettingsPanel>
                 );
               })}
@@ -229,20 +242,22 @@ export function ProjectDestinations({
                       ? 'No expiry'
                       : `Expires ${new Date(grant.expiresAt).toLocaleString()}`}
                   </Text>
-                  <Button
-                    label="Revoke"
-                    accessibilityLabel={`Revoke ${target}`}
-                    variant="secondary"
-                    disabled={disabled}
-                    onPress={() =>
-                      void change(() =>
-                        client.revokeProjectEgress(projectId, {
-                          grantId: grant.id,
-                          revision: policy.revision,
-                        }),
-                      )
-                    }
-                  />
+                  {canDecide ? (
+                    <Button
+                      label="Revoke"
+                      accessibilityLabel={`Revoke ${target}`}
+                      variant="secondary"
+                      disabled={disabled}
+                      onPress={() =>
+                        void change(() =>
+                          client.revokeProjectEgress(projectId, {
+                            grantId: grant.id,
+                            revision: policy.revision,
+                          }),
+                        )
+                      }
+                    />
+                  ) : null}
                 </SettingsPanel>
               );
             })

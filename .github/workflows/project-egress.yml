@@ -21,6 +21,7 @@ on:
       - 'packages/server/src/project-egress-*.ts'
       - 'packages/server/src/project-relay-*.ts'
       - 'packages/server/src/provisioner.ts'
+      - 'packages/server/src/provisioner-devcontainer.ts'
       - 'packages/server/src/docker.ts'
       - 'packages/store/src/project-egress.ts'
   workflow_dispatch: {}
@@ -42,7 +43,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '26.13.1'
+          node-version: '26.14.0'
       - uses: ./.github/actions/reclaim-runner-disk
         with:
           minimum-free-gib: '40'

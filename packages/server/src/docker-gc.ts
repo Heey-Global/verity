@@ -71,6 +71,7 @@ import type { DerivedImageReferences, DerivedImageSnapshot } from './derived-ima
  * `automation-scheduler.ts`) — a single self-rescheduling unref'd timer, an
  * overlap guard, and a disposer.
  */
+import { redactCheckoutOutput } from './session-repositories.js';
 import { statfs } from 'node:fs/promises';
 import { DockerError } from './docker.js';
 import { DEVCONTAINER_IMAGE_PREFIX } from './provisioner.js';
@@ -123,10 +124,16 @@ const PROJECT_ID_LABEL = 'verity.project-id';
 const CONTAINER_GENERATION_LABEL = 'verity.container-generation';
 const COMPONENT_LABEL = 'verity.component';
 const VERITY_IMAGE_SOURCE = 'https://github.com/Heey-Global/verity';
+/** Service images Verity pulls per release. Older generations no container
+ *  references are kept only up to the release retention; the connectors were
+ *  missing, so every generation of them stayed on disk. */
 const VERITY_RELEASE_REPOSITORIES = new Set([
   'ghcr.io/heey-global/verity/verity-server',
   'ghcr.io/heey-global/verity/verity-sandbox',
   'ghcr.io/heey-global/verity/verity-project-relay',
+  'ghcr.io/heey-global/verity/verity-preview-connector',
+  'ghcr.io/heey-global/verity/preview-connector',
+  'ghcr.io/heey-global/verity/verity-matrix-connector',
 ]);
 
 export interface DockerGcPolicy {
@@ -167,6 +174,10 @@ export interface DockerGcPolicy {
   lowDiskFreeBytes?: number | undefined;
   /** Generations to keep per repo while under disk pressure. */
   lowDiskKeepImagesPerRepo: number;
+  /** Verity release generations to keep per repository under disk pressure.
+   *  Images a container uses stay regardless; a release image no container
+   *  references is a fresh pull away. */
+  lowDiskKeepReleaseImagesPerRepo?: number | undefined;
 }
 
 export const DEFAULT_DOCKER_GC_POLICY: DockerGcPolicy = {
@@ -184,6 +195,7 @@ export const DEFAULT_DOCKER_GC_POLICY: DockerGcPolicy = {
   relayMinAgeMs: 30 * 60_000,
   lowDiskFreeBytes: 40 * 1024 ** 3,
   lowDiskKeepImagesPerRepo: 1,
+  lowDiskKeepReleaseImagesPerRepo: 1,
 };
 
 interface DockerGcLogger {
@@ -214,6 +226,8 @@ export interface DockerGcDeps {
    *  time, neither of which can see a provision whose sandbox does not exist yet;
    *  wire it wherever both the GC and the lifecycle are available. */
   beforeSweep?: () => Promise<void>;
+  /** Appended to the low-disk warning: what the data volume holds. */
+  describeCapacity?: () => string;
   onReport?: (report: DockerGcReport) => void;
   retireContainers?: () => Promise<{
     removed: string[];
@@ -222,6 +236,8 @@ export interface DockerGcDeps {
   }>;
   /** Bounded, non-waiting helper retention under lifecycle/storage barriers. */
   retireCacheHelpers?: DockerGcDeps['retireContainers'];
+  /** Same stopped-container policy, with non-waiting storage barriers. */
+  retireCapacityContainers?: DockerGcDeps['retireContainers'];
   heldRelays?: () => Iterable<{ projectId: string; containerGeneration: string }>;
 }
 
@@ -238,6 +254,9 @@ export interface DockerGcReport {
    *  reclaimed: the Engine counts shared layers once per image, so two generations
    *  sharing a base double-count it. Fine for logging, not for accounting. */
   estimatedImageBytes: number;
+  /** Exclusive layers only; shared layers may free additional space. */
+  exclusiveImageLayerBytes?: number;
+  measuredFreeBytesDelta?: number;
   volumesRemoved: number;
   /** Orphaned buildx builder state volumes removed this pass. */
   builderVolumesRemoved: number;
@@ -587,7 +606,7 @@ export async function runDockerGc(
 
   if (capacityOnly && !deps.imagesOnly) {
     try {
-      const retired = await deps.retireCacheHelpers?.();
+      const retired = await (deps.retireCapacityContainers ?? deps.retireCacheHelpers)?.();
       if (retired) {
         report.containersRemoved.push(...retired.removed);
         if (retired.retained) report.retainedContainers = retired.retained;
@@ -607,6 +626,10 @@ export async function runDockerGc(
     const listContainers = docker.listContainers.bind(docker);
     try {
       const sweep = async (projectImages?: DerivedImageSnapshot): Promise<void> => {
+        const usage = await docker.imageDiskUsage?.().catch(() => undefined);
+        const removedImageIds = new Set<string>();
+        let exclusiveBytes = 0;
+        let completeUsage = usage !== undefined;
         const [images, containers] = await Promise.all([listImages(), listContainers()]);
         const inUseImageIds = new Set(containers.map((container) => container.imageId));
         const stopped = containers.filter((c) =>
@@ -639,7 +662,12 @@ export async function runDockerGc(
           images,
           inUseImageIds,
           keepPerRepo,
-          keepReleaseImagesPerRepo: policy.keepReleaseImagesPerRepo,
+          keepReleaseImagesPerRepo: lowDisk
+            ? Math.min(
+                policy.keepReleaseImagesPerRepo,
+                policy.lowDiskKeepReleaseImagesPerRepo ?? policy.keepReleaseImagesPerRepo,
+              )
+            : policy.keepReleaseImagesPerRepo,
           untaggedReleaseImageMinAgeMs: policy.untaggedReleaseImageMinAgeMs,
           now: now(),
         });
@@ -653,6 +681,22 @@ export async function runDockerGc(
             await docker.removeImage(entry.ref);
             report.imagesRemoved.push(entry.ref);
             report.estimatedImageBytes += entry.size;
+            if (!removedImageIds.has(entry.imageId)) {
+              const bytes = usage?.get(entry.imageId);
+              if (bytes === undefined) completeUsage = false;
+              else {
+                // Removing a reference can merely untag an image whose other
+                // references still retain every layer. Count only vanished IDs.
+                const remaining = await listImages().catch(() => undefined);
+                if (!remaining) completeUsage = false;
+                else if (!remaining.some((image) => image.id === entry.imageId)) {
+                  removedImageIds.add(entry.imageId);
+                  exclusiveBytes += bytes;
+                }
+              }
+            }
+            if (completeUsage) report.exclusiveImageLayerBytes = exclusiveBytes;
+            else delete report.exclusiveImageLayerBytes;
             if (entry.ref.startsWith(DEVCONTAINER_IMAGE_PREFIX)) {
               // The image is gone either way; a failed report is not a failed removal.
               try {
@@ -802,6 +846,15 @@ export async function runDockerGc(
     }
   }
   phaseDone('buildCache');
+  if (freeBytes !== undefined) {
+    try {
+      const after = await (deps.freeBytes?.() ??
+        (deps.dataRoot ? probeFreeBytes(deps.dataRoot) : Promise.resolve(undefined)));
+      if (after !== undefined) report.measuredFreeBytesDelta = after - freeBytes;
+    } catch {
+      // Measurement failure cannot erase an already completed reclamation report.
+    }
+  }
 
   log.info(
     {
@@ -858,11 +911,9 @@ const DOCKER_GC_PRESSURE_CHECK_MS = 10 * 60_000;
 const DOCKER_GC_PRESSURE_MIN_SPACING_MS = 30 * 60_000;
 
 /** `full` is the maintenance pass. `build-capacity` serves a build waiting for
- *  storage: only the steps that free build capacity, image removal and build
- *  cache pruning. The maintenance steps before them (runner caches, session
- *  worktrees, stopped helpers) talk to Sandboxes and helper containers and
- *  routinely took longer than the waiting build may wait, so a build never
- *  waited long enough to reach the steps that could have admitted it. */
+ *  storage: policy-eligible stopped containers, images and build cache. Runner
+ *  caches and worktrees stay outside this bounded pass; their maintenance can
+ *  outlast the waiting build's admission deadline. */
 export type DockerGcScope = 'full' | 'build-capacity';
 
 export interface DockerGcScheduler {
@@ -944,7 +995,10 @@ export function startDockerGcScheduler(deps: DockerGcDeps): DockerGcScheduler {
           ? await probeFreeBytes(deps.dataRoot)
           : undefined;
     if (freeBytes === undefined || freeBytes >= policy.lowDiskFreeBytes) return;
-    deps.log.warn({ freeBytes }, 'docker gc running early: free disk space is low');
+    deps.log.warn(
+      { freeBytes, capacity: deps.describeCapacity?.().trim() },
+      'docker gc running early: free disk space is low',
+    );
     await pass();
   };
 
@@ -967,14 +1021,60 @@ export function startDockerGcScheduler(deps: DockerGcDeps): DockerGcScheduler {
 
 const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
 
+/** The bounded projection of a pass that runtime diagnostics expose. */
+export function dockerGcDiagnostics(report: DockerGcReport) {
+  return {
+    observedAt: report.observedAt,
+    containersRemoved: report.containersRemoved.slice(0, 100),
+    imagesRemoved: report.imagesRemoved.length,
+    lowDisk: report.lowDisk,
+    errors: report.errors.length,
+    // The count alone left a failing step undiagnosable from outside. Pull and
+    // registry failures can quote URLs, so credentials and tokens are removed.
+    errorDetails: report.errors.slice(0, 20).map((error) => ({
+      resource: redactCheckoutOutput(error.resource).slice(0, 200),
+      message: redactCheckoutOutput(error.message).slice(0, 500),
+    })),
+    freed: {
+      estimatedImageBytes: report.estimatedImageBytes,
+      exclusiveImageLayerBytes: report.exclusiveImageLayerBytes ?? null,
+      buildCacheBytes: report.buildCacheBytes,
+      volumesRemoved: report.volumesRemoved,
+      builderVolumesRemoved: report.builderVolumesRemoved,
+      relaysRemoved: report.relaysRemoved.length,
+      measuredFreeBytesDelta: report.measuredFreeBytesDelta ?? null,
+    },
+    stoppedContainerPins: report.stoppedContainerPins,
+    keptImageReasons: report.keptImageReasons,
+    retainedContainers: report.retainedContainers,
+  };
+}
+
 /** One line for a build that is still refused after a build-capacity pass: what
  *  the pass freed, and what it had to keep, so a retry is not the only advice. */
 export function describeBuildCapacityReclamation(report: DockerGcReport): string {
+  const layers =
+    report.exclusiveImageLayerBytes === undefined
+      ? 'exclusive layer bytes unavailable'
+      : `${gib(report.exclusiveImageLayerBytes)} exclusive layers (lower bound)`;
   const freed =
-    `Reclamation removed ${String(report.imagesRemoved.length)} image(s) (about ` +
-    `${gib(report.estimatedImageBytes)}) and ${gib(report.buildCacheBytes)} of build cache.`;
+    `Reclamation removed ${String(report.containersRemoved?.length ?? 0)} container(s) and ` +
+    `${String(report.imagesRemoved.length)} image(s) (${gib(report.estimatedImageBytes)} apparent upper bound; ${layers}), ` +
+    `plus ${gib(report.buildCacheBytes)} of build cache.`;
+  const measured =
+    report.measuredFreeBytesDelta === undefined
+      ? ''
+      : ` Filesystem free-space change: ${gib(report.measuredFreeBytesDelta)} (includes concurrent activity).`;
   const pins = report.stoppedContainerPins;
-  return pins.images > 0
-    ? `${freed} ${gib(pins.estimatedBytes)} of images stay for ${String(pins.containers)} stopped container(s).`
-    : freed;
+  const protectedReasons = [
+    ...new Set(report.retainedContainers?.map((entry) => entry.reason) ?? []),
+  ].slice(0, 5);
+  return (
+    freed +
+    measured +
+    (pins.images > 0
+      ? ` Protected: ${gib(pins.estimatedBytes)} apparent image bytes pinned by ${String(pins.containers)} stopped container(s).`
+      : '') +
+    (protectedReasons.length ? ` Retained: ${protectedReasons.join('; ')}.` : '')
+  );
 }

@@ -8,9 +8,9 @@ import { useFocusEffect } from 'expo-router';
 // that can act on it, that the Sandbox screen shows one honest state with
 // the one action that answers it, and that a choice made on a screen lands on
 // the server as exactly the PATCH the server expects.
-import { subscribeProjectStatusMutations, type ProjectDetail } from '@verity/mobile';
+import type { ProjectDetail } from '@verity/mobile';
 import { Alert, Linking } from 'react-native';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react-native';
 
 jest.mock('expo-clipboard', () => require('./support/settingsHarness').clipboardMock());
 jest.mock('expo-router', () => require('./support/settingsHarness').expoRouterMock());
@@ -20,6 +20,8 @@ jest.mock('../lib/homePreferences', () => ({
   useNewDesignChoice: () => mockNewDesignChoice,
 }));
 
+import { getVerityBaseUrl } from '../lib/client';
+import { useOverviewStore } from '../lib/overviewTopics';
 import ProjectSettingsIndexScreen from '../app/project/[id]/settings/index';
 import ProjectSandboxScreen from '../app/project/[id]/settings/sandbox';
 import ProjectServicesScreen from '../app/project/[id]/settings/services';
@@ -127,6 +129,7 @@ describe('project settings index — destinations', () => {
         getVeritySettings: jest.fn().mockResolvedValue(null),
         getGoogleDriveConnection: jest.fn().mockResolvedValue({ connected: false }),
         listHttpMcpConnections: jest.fn().mockResolvedValue([]),
+        doppler: { listConnections: jest.fn().mockResolvedValue([]) },
       }),
     );
     render(<ProjectSettingsIndexScreen />);
@@ -159,7 +162,9 @@ describe('project settings index — destinations', () => {
       const updateProjectSettings = jest
         .fn()
         .mockResolvedValue({ ...detail.settings, description: 'Agent workspace' });
-      mockCreateVerityClient.mockReturnValue(makeClient({ detail, updateProjectSettings }));
+      const updateProjectProfile = jest.fn().mockResolvedValue({ description: 'Agent workspace' });
+      const client = { detail, updateProjectSettings, updateProjectProfile };
+      mockCreateVerityClient.mockReturnValue(makeClient(client));
       const prompt = jest
         .spyOn(Alert, 'prompt')
         .mockImplementation((_title, _message, callback) => {
@@ -168,10 +173,11 @@ describe('project settings index — destinations', () => {
       render(<ProjectSettingsIndexScreen />);
       fireEvent.press(await screen.findByLabelText(/^Description, Old line/));
       expect(prompt.mock.calls[0]?.[4]).toBe('Old line');
+      // Managers save through the profile route; only a server without it (no
+      // `viewer`) takes the description through the administrator's settings.
+      const route = viewer === undefined ? updateProjectSettings : updateProjectProfile;
       await waitFor(() =>
-        expect(updateProjectSettings).toHaveBeenCalledWith('p/1', {
-          description: 'Agent workspace',
-        }),
+        expect(route).toHaveBeenCalledWith('p/1', { description: 'Agent workspace' }),
       );
       expect(await screen.findByText('Agent workspace')).toBeOnTheScreen();
     },
@@ -192,6 +198,123 @@ describe('project settings index — destinations', () => {
     expect(screen.getByLabelText(/^Paused(,|$)/)).toBeOnTheScreen();
     expect(screen.getByText('Codex')).toBeOnTheScreen();
     expect(screen.getByText('Codex only')).toBeOnTheScreen();
+  });
+
+  // What an invited member sees (ADR 0023 §1). Each row left out leads to a
+  // route the server refuses them, or to a connection set up on the
+  // administrator's own accounts that never runs for the member; showing it
+  // only ends in "forbidden". The harness reports Google Drive connected, so
+  // the Drive row is what an administrator would see here.
+  it.each([
+    [
+      'without Code',
+      { canExecute: true, canCode: false, canManage: false },
+      {
+        shown: ['Instructions', 'Agents'],
+        hidden: ['Doppler', 'GitHub account', 'Vulnerability scan', 'MCP'],
+      },
+    ],
+    [
+      'with Code',
+      { canExecute: true, canCode: true, canManage: false },
+      { shown: ['Doppler', 'GitHub account', 'Vulnerability scan'], hidden: ['MCP'] },
+    ],
+    [
+      // The model list answers 403 to someone who may not start sessions.
+      'who only reads',
+      { canExecute: false, canCode: false, canManage: false },
+      { shown: ['Instructions'], hidden: ['Agents', 'Doppler', 'Vulnerability scan'] },
+    ],
+  ])('shows a member %s only what they may use', async (_case, rights, rows) => {
+    const detail = makeDetail();
+    mockCreateVerityClient.mockReturnValue(
+      makeClient({
+        detail: { ...detail, viewer: { ...rights, isAdministrator: false, canDelete: false } },
+      }),
+    );
+    render(<ProjectSettingsIndexScreen />);
+    for (const title of rows.shown)
+      expect(await screen.findByLabelText(rowLabel(title))).toBeOnTheScreen();
+    const administrators = ['Sandbox', 'GitHub repository', 'Design', 'Add connection'];
+    const theirConnections = ['Google Drive', 'Network shares', 'Google services', 'Matrix rooms'];
+    for (const title of [...rows.hidden, ...administrators, ...theirConnections])
+      expect(screen.queryByLabelText(rowLabel(title))).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete project' })).toBeNull();
+    if (rows.shown.includes('Agents'))
+      expect(screen.getByText('Your default model')).toBeOnTheScreen();
+  });
+
+  const memberDetail = (canCode: boolean) => ({
+    ...makeDetail(),
+    viewer: {
+      canExecute: true,
+      canCode,
+      canManage: false,
+      isAdministrator: false,
+      canDelete: false,
+    },
+  });
+
+  it('drops the Connectors group for a member without Code', async () => {
+    mockCreateVerityClient.mockReturnValue(makeClient({ detail: memberDetail(false) }));
+    render(<ProjectSettingsIndexScreen />);
+    expect(await screen.findByLabelText(rowLabel('Agents'))).toBeOnTheScreen();
+    expect(screen.queryByText('Connectors')).toBeNull();
+  });
+
+  // A member reads the MCP servers their own turns may call; the switches stay
+  // with the administrator whose connections they are. Loading the switches
+  // would list the administrator's connections and answer "forbidden".
+  it('lists a member’s own MCP servers read-only', async () => {
+    const listHttpMcpConnections = jest.fn().mockRejectedValue(new Error('forbidden'));
+    mockCreateVerityClient.mockReturnValue(
+      makeClient({
+        detail: memberDetail(false),
+        listProjectMcpServers: jest.fn().mockResolvedValue([{ id: 'docs', name: 'Docs' }]),
+        listHttpMcpConnections,
+      }),
+    );
+    render(<ProjectSettingsIndexScreen />);
+    fireEvent.press(await screen.findByLabelText(rowLabel('MCP')));
+    expect(mockPush).toHaveBeenLastCalledWith({
+      pathname: '/project/[id]/settings/services',
+      params: { id: 'p/1', section: 'mcp' },
+    });
+
+    setSearchParams({ id: 'p/1', section: 'mcp' });
+    render(<ProjectServicesScreen />);
+    expect(await screen.findByText('Docs')).toBeOnTheScreen();
+    expect(screen.queryByRole('switch')).toBeNull();
+    expect(screen.queryByText('Connections unavailable')).toBeNull();
+  });
+
+  it('explains an administrator’s connector to a member instead of loading it', async () => {
+    mockCreateVerityClient.mockReturnValue(makeClient({ detail: memberDetail(true) }));
+    setSearchParams({ id: 'p/1', section: 'matrix' });
+    render(<ProjectServicesScreen />);
+    expect(await screen.findByText('Set up by an administrator')).toBeOnTheScreen();
+  });
+
+  it('keeps Delete for the member who created the project', async () => {
+    const detail = makeDetail();
+    mockCreateVerityClient.mockReturnValue(
+      makeClient({
+        detail: {
+          ...detail,
+          viewer: {
+            canExecute: true,
+            canCode: true,
+            canManage: true,
+            isAdministrator: false,
+            canDelete: true,
+          },
+        },
+      }),
+    );
+    render(<ProjectSettingsIndexScreen />);
+    expect(await screen.findByRole('button', { name: 'Delete project' })).toBeOnTheScreen();
+    // Starting and repairing the sandbox are a manager's (POST /projects/:id/repair).
+    expect(screen.getByLabelText(rowLabel('Sandbox'))).toBeOnTheScreen();
   });
 
   it('keeps the repository connection action for local projects', async () => {
@@ -300,6 +423,48 @@ describe('project settings — sandbox', () => {
     ).toBeOnTheScreen();
   });
 
+  it('keeps manual retry available when image discovery is unknown and repair stalled', async () => {
+    const base = makeDetail();
+    const detail: ProjectDetail = {
+      ...base,
+      project: {
+        ...base.project,
+        state: 'active',
+        sandboxUpdate: {
+          state: 'unknown',
+          kind: 'normal',
+          category: 'software',
+          reason: null,
+          current: null,
+          target: null,
+          currentVersion: null,
+          currentRevision: null,
+          targetVersion: null,
+          targetRevision: null,
+          selfRepair: 'stalled',
+          turnBlocked: false,
+          blockedBy: [],
+          lastRepairFailure: null,
+        },
+      },
+    };
+    const recreateProjectContainer = jest.fn().mockResolvedValue(detail.project);
+    mockCreateVerityClient.mockReturnValue(makeClient({ detail, recreateProjectContainer }));
+    render(<ProjectSandboxScreen />);
+    fireEvent.press(await screen.findByLabelText(/^Update project sandbox(,|$)/));
+    expect(recreateProjectContainer).not.toHaveBeenCalled();
+    expect(screen.getByText('Update sandbox now?')).toBeOnTheScreen();
+    fireEvent.press(screen.getAllByRole('button', { name: 'Update now' }).at(-1)!);
+    await waitFor(() =>
+      expect(recreateProjectContainer).toHaveBeenCalledWith('p/1', {
+        confirmWarnings: true,
+        forceRebuild: false,
+        interruptServices: false,
+        cancelTurns: false,
+      }),
+    );
+  });
+
   it('dates an earlier failed update while a retry is running instead of reporting it stuck', async () => {
     // An earlier refusal shown without a time reads as the outcome of the retry
     // that is waiting for the build slot now.
@@ -344,57 +509,73 @@ describe('project settings — sandbox', () => {
     expect(screen.queryByText(/stuck/)).toBeNull();
   });
 
-  it('offers no Update button for an update a turn is holding off', async () => {
-    // The silent failure this guards: the Server refuses this recreate for as long
-    // as a turn runs (SBX-1), so an Update button here can only return a 409 that
-    // surfaces as "Could not update project" — the operator reads a fault where
-    // there is a turn, and pressing it again never helps. The dialog has to say
-    // what would move it and then offer nothing that would not.
-    const base = makeDetail();
-    const detail: ProjectDetail = {
-      ...base,
-      project: {
-        ...base.project,
-        state: 'active',
-        sandboxUpdate: {
-          state: 'available',
-          kind: 'normal',
-          category: 'software',
-          reason: null,
-          current: null,
-          target: null,
-          currentVersion: '1.22.1',
-          currentRevision: null,
-          targetVersion: '2.9.2',
-          targetRevision: null,
-          selfRepair: 'stalled',
-          turnBlocked: true,
-          blockedBy: ['turn'],
-          lastRepairFailure: null,
+  it.each([false, true])(
+    'gates turn cancellation on server support (%s) and confirmation',
+    async (supported) => {
+      const base = makeDetail();
+      const detail: ProjectDetail = {
+        ...base,
+        project: {
+          ...base.project,
+          state: 'active',
+          sandboxUpdate: {
+            state: 'available',
+            kind: 'normal',
+            category: 'software',
+            reason: null,
+            current: null,
+            target: null,
+            currentVersion: '1.22.1',
+            currentRevision: null,
+            targetVersion: '2.9.2',
+            targetRevision: null,
+            selfRepair: 'stalled',
+            turnBlocked: true,
+            blockedBy: ['turn'],
+            lastRepairFailure: null,
+          },
         },
-      },
-    };
-    const recreateProjectContainer = jest.fn();
-    mockCreateVerityClient.mockReturnValue(makeClient({ detail, recreateProjectContainer }));
-    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-    render(<ProjectSandboxScreen />);
+      };
+      const recreateProjectContainer = jest.fn();
+      mockCreateVerityClient.mockReturnValue(
+        makeClient({
+          detail,
+          recreateProjectContainer,
+          getHealth: jest
+            .fn()
+            .mockResolvedValue({ status: 'ok', sandboxServiceInterruptionSupported: supported }),
+        }),
+      );
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+      render(<ProjectSandboxScreen />);
 
-    expect(
-      await screen.findByText('Update waiting for a turn to finish — cancel it to update now'),
-    ).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText(/^Update project sandbox(,|$)/));
-
-    const [title, message, buttons] = alert.mock.calls[0];
-    expect(title).toBe('Update waiting for a turn');
-    expect(message).toContain('cancel the turn first');
-    // Only an acknowledgement, no action button: nothing on this path may reach
-    // the route that would 409 — or, if SBX-1 ever stopped holding, kill the turn
-    // the message just promised was safe.
-    expect(buttons).toBeUndefined();
-    expect(screen.queryByText('Update project?')).toBeNull();
-    expect(recreateProjectContainer).not.toHaveBeenCalled();
-    alert.mockRestore();
-  });
+      expect(
+        await screen.findByText('Update waiting for a turn to finish — cancel it to update now'),
+      ).toBeOnTheScreen();
+      fireEvent.press(screen.getByLabelText(/^Update project sandbox(,|$)/));
+      expect(recreateProjectContainer).not.toHaveBeenCalled();
+      if (supported) {
+        expect(screen.getByText('Cancel turn and update?')).toBeOnTheScreen();
+        fireEvent.press(screen.getAllByRole('button', { name: 'Cancel turn and update' }).at(-1)!);
+        await waitFor(() =>
+          expect(recreateProjectContainer).toHaveBeenCalledWith('p/1', {
+            confirmWarnings: true,
+            forceRebuild: false,
+            interruptServices: true,
+            cancelTurns: true,
+          }),
+        );
+        expect(alert).not.toHaveBeenCalled();
+      } else {
+        const [title, message, buttons] = alert.mock.calls[0];
+        expect(title).toBe('Update waiting');
+        expect(message).toContain('does not support updating during activity');
+        expect(buttons).toBeUndefined();
+        expect(recreateProjectContainer).not.toHaveBeenCalled();
+      }
+      alert.mockRestore();
+    },
+  );
 
   // The Sandbox screen is where Start/Repair/Update live, so the finding and
   // the action that answers it are on the same surface.
@@ -489,27 +670,23 @@ describe('project settings — sandbox', () => {
   // The pill reads from the shared `projectBadge`, so it names the container state
   // the same way the overview dot does — and never falls back to the raw state id
   // (it used to render a literal "container_starting" at the operator).
-  // The project screen and its settings routes stack on top of each other, each
-  // polling the same project. Only an ACTION's response may go on the status
-  // bus: a published poll result would land in the other instances as a pending
-  // mutation that outranks their own newer fetch, so an older poll could roll a
-  // visible screen back from Running to Starting.
-  it('publishes an action result to the status bus but never a poll result', async () => {
+  // The project screen and its settings routes stack on top of each other, and
+  // Home lists the same project. An action's answer goes into the store they
+  // share, so every one of them shows it without a read of its own.
+  it('puts an action result into the store every view of the project shows', async () => {
     const base = makeDetail();
     const detail: ProjectDetail = { ...base, project: { ...base.project, state: 'active' } };
     const deprovisionProject = jest.fn().mockResolvedValue({ ...detail.project, state: 'absent' });
     mockCreateVerityClient.mockReturnValue(makeClient({ detail, deprovisionProject }));
-    const published = jest.fn();
-    const unsubscribe = subscribeProjectStatusMutations(published);
+    const shared = renderHook(() => useOverviewStore(getVerityBaseUrl()));
     render(<ProjectSandboxScreen />);
 
     fireEvent.press(await screen.findByLabelText(/^Pause project(,|$)/));
     fireEvent.press(screen.getByRole('button', { name: 'Pause sandbox' }));
     await waitFor(() => expect(deprovisionProject).toHaveBeenCalledWith('p/1', { purge: false }));
-    await waitFor(() => expect(published).toHaveBeenCalledTimes(1));
-    expect(published).toHaveBeenCalledWith(expect.objectContaining({ id: 'p/1', state: 'absent' }));
+    await waitFor(() => expect(shared.result.current.project('p/1')?.state).toBe('absent'));
     expect(await screen.findByLabelText(/^Start project(,|$)/)).toBeOnTheScreen();
-    unsubscribe();
+    shared.unmount();
   });
 
   // Every stacked screen sees the same `pending` status on load; without a
@@ -610,6 +787,8 @@ describe('project settings — sandbox', () => {
       expect(recreateProjectContainer).toHaveBeenCalledWith('p/1', {
         confirmWarnings: true,
         forceRebuild: true,
+        interruptServices: false,
+        cancelTurns: false,
       }),
     );
   });
@@ -698,9 +877,9 @@ describe('project settings — sandbox', () => {
 
 describe('project settings — connected services', () => {
   it.each([
-    ['doppler', 'Credentials', 'Files', 'Tools'],
-    ['drive', 'Files', 'Credentials', 'Tools'],
-    ['mcp', 'Tools', 'Credentials', 'Files'],
+    ['doppler', 'Secrets', 'Files', 'Tools'],
+    ['drive', 'Files', 'Secrets', 'Tools'],
+    ['mcp', 'Tools', 'Secrets', 'Files'],
   ])('shows only the %s project binding', async (section, visible, hiddenA, hiddenB) => {
     setSearchParams({ id: 'p/1', section });
     mockCreateVerityClient.mockReturnValue(makeClient());
@@ -709,64 +888,6 @@ describe('project settings — connected services', () => {
     expect(await screen.findByText(visible)).toBeOnTheScreen();
     expect(screen.queryByText(hiddenA)).toBeNull();
     expect(screen.queryByText(hiddenB)).toBeNull();
-  });
-
-  it('lists projects, then configs, then PATCHes { dopplerProject, dopplerConfig }', async () => {
-    const listDopplerProjects = jest
-      .fn()
-      .mockResolvedValue({ projects: [{ slug: 'acme-app', name: 'Acme App' }] });
-    const listDopplerConfigs = jest
-      .fn()
-      .mockResolvedValue({ configs: [{ name: 'dev', environment: 'dev', root: true }] });
-    const updateProjectSettings = jest.fn().mockResolvedValue({
-      ...makeDetail().settings,
-      dopplerProject: 'acme-app',
-      dopplerConfig: 'dev',
-    });
-    mockCreateVerityClient.mockReturnValue(
-      makeClient({ listDopplerProjects, listDopplerConfigs, updateProjectSettings }),
-    );
-    render(<ProjectServicesScreen />);
-    fireEvent.press(await screen.findByLabelText(/^Doppler(,|$)/));
-
-    // Open the picker → project list loads.
-    fireEvent.press(await screen.findByLabelText(/^Choose Doppler binding(,|$)/));
-    fireEvent.press(await screen.findByLabelText(/^Doppler project Acme App(,|$)/));
-    await waitFor(() => expect(listDopplerConfigs).toHaveBeenCalledWith('acme-app'));
-
-    // Pick a config → PATCH lands with the binding.
-    fireEvent.press(await screen.findByLabelText(/^Doppler config dev(,|$)/));
-    await waitFor(() => expect(updateProjectSettings).toHaveBeenCalledTimes(1));
-    const [, patch] = updateProjectSettings.mock.calls[0];
-    expect(patch).toEqual({ dopplerProject: 'acme-app', dopplerConfig: 'dev' });
-  });
-
-  it('shows the account-token hint when the list is not configured', async () => {
-    const listDopplerProjects = jest.fn().mockResolvedValue({ error: 'not configured' });
-    mockCreateVerityClient.mockReturnValue(makeClient({ listDopplerProjects }));
-    render(<ProjectServicesScreen />);
-    fireEvent.press(await screen.findByLabelText(/^Doppler(,|$)/));
-
-    fireEvent.press(await screen.findByLabelText(/^Choose Doppler binding(,|$)/));
-    expect(
-      await screen.findByText(/Set the Doppler account token in Verity settings/),
-    ).toBeOnTheScreen();
-  });
-
-  it('renders the current binding and a "Change" control when already bound', async () => {
-    mockCreateVerityClient.mockReturnValue(
-      makeClient({
-        detail: makeDetail({
-          dopplerProject: 'acme-app',
-          dopplerConfig: 'dev',
-        }),
-      }),
-    );
-    render(<ProjectServicesScreen />);
-    fireEvent.press(await screen.findByLabelText(/^Doppler(,|$)/));
-
-    expect(await screen.findByText('acme-app / dev')).toBeOnTheScreen();
-    expect(screen.getByLabelText(/^Change Doppler binding(,|$)/)).toBeOnTheScreen();
   });
 
   it('enables an MCP connection for the project with a switch', async () => {
@@ -801,7 +922,7 @@ describe('project settings — connected services', () => {
     mockCreateVerityClient.mockReturnValue(makeClient());
     render(<ProjectServicesScreen />);
 
-    expect(await screen.findByText('Credentials')).toBeOnTheScreen();
+    expect(await screen.findByText('Secrets')).toBeOnTheScreen();
     expect(await screen.findByText('Matrix rooms')).toBeOnTheScreen();
     expect(screen.getByLabelText(/^Connect Matrix(,|$)/)).toBeOnTheScreen();
   });

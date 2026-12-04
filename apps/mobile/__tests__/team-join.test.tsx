@@ -11,9 +11,26 @@ jest.mock('expo-router', () => ({
 const mockPaste = jest.fn();
 jest.mock('expo-clipboard', () => ({ getStringAsync: () => mockPaste() }));
 
+jest.mock('../lib/teamJoinState', () => ({ loadTeamJoinProgress: jest.fn(async () => null) }));
+let mockScan: ((event: { data: string }) => void) | undefined;
+const mockPermission = { current: { granted: true } };
+const mockRequestPermission = jest.fn(async () => mockPermission.current);
+jest.mock('expo-camera', () => {
+  const { View } = jest.requireActual('react-native');
+  return {
+    CameraView: (props: { onBarcodeScanned: (event: { data: string }) => void }) => {
+      mockScan = props.onBarcodeScanned;
+      return <View testID="camera" />;
+    },
+    useCameraPermissions: () => [mockPermission.current, mockRequestPermission],
+  };
+});
+
 import { joinRedirect } from '../app/+native-intent';
 import { JoinView } from '../app/onboarding/join';
 import { TeamJoinError } from '../lib/teamJoin';
+import { parseTeamJoinLink, type TeamJoinLink } from '../lib/teamInvitationLink';
+import { loadTeamJoinProgress } from '../lib/teamJoinState';
 
 // A valid link from the team contract's own fixtures, still valid today.
 const fixture = (
@@ -34,42 +51,61 @@ const views = (overrides: Partial<Parameters<typeof JoinView>[0]> = {}) => {
     onClose: jest.fn(),
     onJoined: jest.fn(),
     join: jest.fn().mockResolvedValue({ projectId: 'p1' }),
-    confirmed: jest.fn().mockResolvedValue([]),
+    resume: jest.fn().mockResolvedValue({ projectId: 'p1' }),
     ...overrides,
   };
   render(<JoinView {...props} />);
   return props;
 };
 
-it('accepts under the chosen name and continues once the join is confirmed', async () => {
-  let confirm: () => void = () => undefined;
-  const confirmed = jest
-    .fn()
-    .mockRejectedValueOnce(new Error('pending'))
-    .mockImplementation(() => new Promise<void>((resolve) => (confirm = resolve)));
-  jest.useFakeTimers();
-  const props = views({ initialLink: valid, confirmed });
-  expect(screen.getByText(/Holger Teske invites you to/)).toBeOnTheScreen();
-  expect(screen.getByText('The project “verity”')).toBeOnTheScreen();
-  expect(screen.getByLabelText('Join project')).toBeDisabled();
-
+it('waits for safe completion before offering the personal-account setup', async () => {
+  let finish!: (value: { projectId: string }) => void;
+  const join = jest.fn(
+    () =>
+      new Promise<{ projectId: string }>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const props = views({ initialLink: valid, join });
   fireEvent.changeText(screen.getByLabelText('Your name in the team'), 'Lena');
   fireEvent.press(screen.getByLabelText('Join project'));
   await waitFor(() =>
-    expect(props.join).toHaveBeenCalledWith(
+    expect(join).toHaveBeenCalledWith(
       expect.objectContaining({ invitationId: fixture.value.invitationId }),
       'Lena',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     ),
   );
-  expect(await screen.findByText('Confirming your membership')).toBeOnTheScreen();
-  // Still pending: the app must not enter a server that refuses this person yet.
+  expect(screen.getByText('Saving device access')).toBeOnTheScreen();
   expect(props.onJoined).not.toHaveBeenCalled();
-  await act(async () => {
-    jest.advanceTimersByTime(3_000);
-  });
-  expect(confirmed).toHaveBeenCalledTimes(2);
-  await act(async () => confirm());
+  await act(async () => finish({ projectId: 'p1' }));
+  expect(screen.getByText('Membership confirmed')).toBeOnTheScreen();
+  // The AI account is the next step, not a fault: it explains why and that an
+  // existing subscription works, without the red needs-setup notice.
+  expect(screen.getByText('Use the subscription you already have')).toBeOnTheScreen();
+  // OpenCode is the one provider that does take an API key.
+  expect(screen.getByText(/OpenCode uses your own provider and API key/)).toBeOnTheScreen();
+  expect(screen.queryByText('Connect your own AI account')).toBeNull();
+  expect(props.onJoined).not.toHaveBeenCalled();
+  fireEvent.press(screen.getByLabelText('Set up my AI account'));
   expect(props.onJoined).toHaveBeenCalledTimes(1);
+});
+
+it('aborts work when leaving without reporting success', async () => {
+  let signal!: AbortSignal;
+  const props = views({
+    initialLink: valid,
+    join: jest.fn((_link, _name, options) => {
+      signal = options!.signal!;
+      return new Promise(() => undefined);
+    }),
+  });
+  fireEvent.changeText(screen.getByLabelText('Your name in the team'), 'Lena');
+  fireEvent.press(screen.getByLabelText('Join project'));
+  fireEvent.press(await screen.findByLabelText('Leave for now'));
+  expect(signal.aborted).toBe(true);
+  expect(props.onClose).toHaveBeenCalledTimes(1);
+  expect(props.onJoined).not.toHaveBeenCalled();
 });
 
 afterEach(() => {
@@ -111,6 +147,83 @@ it('takes a pasted link and refuses one that is not an invitation', async () => 
   expect(screen.getByText(/Holger Teske invites you to/)).toBeOnTheScreen();
 });
 
+describe('scanning an invitation', () => {
+  beforeEach(() => {
+    mockScan = undefined;
+    mockPermission.current = { granted: true };
+    mockRequestPermission.mockClear();
+  });
+
+  it('opens the invitation from a scanned code once, however often the camera reports it', async () => {
+    views();
+    fireEvent.press(screen.getByLabelText('Scan QR code'));
+    expect(await screen.findByTestId('camera')).toBeOnTheScreen();
+    act(() => {
+      mockScan?.({ data: valid });
+      mockScan?.({ data: 'https://example.com/not-an-invite' });
+    });
+    expect(screen.getByText(/Holger Teske invites you to/)).toBeOnTheScreen();
+    expect(screen.queryByTestId('camera')).toBeNull();
+  });
+
+  it('refuses a code that is not an invitation and lets the person scan again', async () => {
+    views();
+    fireEvent.press(screen.getByLabelText('Scan QR code'));
+    await screen.findByTestId('camera');
+    act(() => mockScan?.({ data: 'verity-pair://payload' }));
+    expect(screen.getByText('This is not a Verity invitation link.')).toBeOnTheScreen();
+    fireEvent.press(screen.getByLabelText('Scan QR code'));
+    await screen.findByTestId('camera');
+    act(() => mockScan?.({ data: valid }));
+    expect(screen.getByText(/Holger Teske invites you to/)).toBeOnTheScreen();
+  });
+
+  it('shows an expired scanned invitation as expired', async () => {
+    views();
+    fireEvent.press(screen.getByLabelText('Scan QR code'));
+    await screen.findByTestId('camera');
+    act(() => mockScan?.({ data: expired }));
+    expect(screen.getByText('This invitation has expired')).toBeOnTheScreen();
+  });
+
+  it.each([false, true])(
+    'lets a late camera answer (granted: %s) change nothing once saved progress took over',
+    async (granted) => {
+      let found!: (progress: { link: TeamJoinLink }) => void;
+      jest
+        .mocked(loadTeamJoinProgress)
+        .mockImplementationOnce(() => new Promise((resolve) => (found = resolve as typeof found)));
+      let answer!: (permission: { granted: boolean }) => void;
+      mockPermission.current = { granted: false };
+      mockRequestPermission.mockImplementationOnce(
+        () => new Promise((resolve) => (answer = resolve)),
+      );
+      views();
+      fireEvent.press(screen.getByLabelText('Scan QR code'));
+      await act(async () => found({ link: parseTeamJoinLink(valid) }));
+      expect(screen.getByText('Continue joining')).toBeOnTheScreen();
+      await act(async () => answer({ granted }));
+      expect(screen.getByText('Continue joining')).toBeOnTheScreen();
+      expect(screen.queryByText(/Allow camera access/)).toBeNull();
+      expect(screen.queryByTestId('camera')).toBeNull();
+    },
+  );
+
+  it('keeps pasting available when camera access is refused', async () => {
+    mockPermission.current = { granted: false };
+    views();
+    fireEvent.press(screen.getByLabelText('Scan QR code'));
+    expect(
+      await screen.findByText(
+        'Allow camera access in Settings to scan an invitation, or paste the link.',
+      ),
+    ).toBeOnTheScreen();
+    expect(mockRequestPermission).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('camera')).toBeNull();
+    expect(screen.getByLabelText('Paste')).toBeOnTheScreen();
+  });
+});
+
 describe('joinRedirect', () => {
   it('hands a join link with its fragment to the join screen', () => {
     const target = joinRedirect(valid)!;
@@ -124,4 +237,41 @@ describe('joinRedirect', () => {
     expect(joinRedirect('https://verity.build/mcp/oauth/callback?code=1')).toBeUndefined();
     expect(joinRedirect(valid.replace('verity.build', 'evil.example'))).toBeUndefined();
   });
+});
+
+it('keeps an overlong name editable before starting enrollment', async () => {
+  const props = views({ initialLink: valid });
+  fireEvent.changeText(screen.getByLabelText('Your name in the team'), 'x'.repeat(81));
+  expect(screen.getByText('Use 80 characters or fewer.')).toBeOnTheScreen();
+  expect(screen.getByLabelText('Join project')).toBeDisabled();
+  expect(props.join).not.toHaveBeenCalled();
+  fireEvent.changeText(screen.getByLabelText('Your name in the team'), 'Lena');
+  fireEvent.press(screen.getByLabelText('Join project'));
+  await waitFor(() => expect(props.join).toHaveBeenCalled());
+});
+
+it('keeps formatting characters out of the request and lets the name be corrected', async () => {
+  const props = views({ initialLink: valid });
+  fireEvent.changeText(screen.getByLabelText('Your name in the team'), 'Lena\u200b');
+  expect(screen.getByLabelText('Join project')).toBeDisabled();
+  expect(props.join).not.toHaveBeenCalled();
+  fireEvent.changeText(screen.getByLabelText('Your name in the team'), 'Lena');
+  fireEvent.press(screen.getByLabelText('Join project'));
+  await waitFor(() => expect(props.join).toHaveBeenCalled());
+});
+
+it('returns server name validation failures to the editable acceptance form', async () => {
+  const join = jest
+    .fn()
+    .mockRejectedValueOnce(new TeamJoinError('name', 'Check your name.'))
+    .mockResolvedValue({ projectId: 'p1' });
+  views({ initialLink: valid, join });
+  fireEvent.changeText(screen.getByLabelText('Your name in the team'), 'Lena');
+  fireEvent.press(screen.getByLabelText('Join project'));
+  await screen.findByText('Check your name.');
+  fireEvent.changeText(screen.getByLabelText('Your name in the team'), 'Sam');
+  fireEvent.press(screen.getByLabelText('Join project'));
+  await waitFor(() =>
+    expect(join).toHaveBeenLastCalledWith(expect.anything(), 'Sam', expect.anything()),
+  );
 });

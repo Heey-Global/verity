@@ -7,6 +7,7 @@ import {
   planRelaySweep,
   runDockerGc,
   describeBuildCapacityReclamation,
+  dockerGcDiagnostics,
   startDockerGcScheduler,
   type DockerGcDeps,
 } from './docker-gc.js';
@@ -907,6 +908,34 @@ describe('startDockerGcScheduler', () => {
     }
   });
 
+  // A low-disk warning that named only free space could not say whether any
+  // pass would ever relieve the disk.
+  it('names what the data volume holds in the low-disk warning', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T12:00:00Z'));
+    try {
+      const warn = vi.fn();
+      const scheduler = startDockerGcScheduler(
+        deps(fakeDocker({}), {
+          log: { ...silentLog, warn } as unknown as DockerGcDeps['log'],
+          now: () => Date.now(),
+          freeBytes: () => Promise.resolve(5 * 1024 ** 3),
+          policy: { lowDiskFreeBytes: 40 * 1024 ** 3 },
+          describeCapacity: () => ' Data volume as of then: 1.0 GiB regenerable.',
+        }),
+      );
+      // Boot pass at 5 minutes; the probe may run again 30 minutes after it.
+      await vi.advanceTimersByTimeAsync(45 * 60_000);
+      scheduler.stop();
+      expect(warn).toHaveBeenCalledWith(
+        { freeBytes: 5 * 1024 ** 3, capacity: 'Data volume as of then: 1.0 GiB regenerable.' },
+        'docker gc running early: free disk space is low',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('exposes runOnce as a timer-free seam', async () => {
     vi.useFakeTimers();
     try {
@@ -1006,8 +1035,8 @@ it('describes what a build-capacity pass freed and what stopped containers keep'
     stoppedContainerPins: { images: 6, containers: 29, estimatedBytes: 35 * 1024 ** 3 },
   } as DockerGcReport;
   expect(describeBuildCapacityReclamation(report)).toBe(
-    'Reclamation removed 1 image(s) (about 9.0 GiB) and 0.0 GiB of build cache. ' +
-      '35.0 GiB of images stay for 29 stopped container(s).',
+    'Reclamation removed 0 container(s) and 1 image(s) (9.0 GiB apparent upper bound; exclusive layer bytes unavailable), ' +
+      'plus 0.0 GiB of build cache. Protected: 35.0 GiB apparent image bytes pinned by 29 stopped container(s).',
   );
 });
 
@@ -1061,4 +1090,159 @@ it('retires cache helpers before capacity image inventory without full maintenan
   } finally {
     scheduler.stop();
   }
+});
+
+it('retires policy-approved stopped containers before planning capacity images', async () => {
+  const state = {
+    images: [
+      image({ id: 'new', repoTags: ['verity-devc-example:new'], created: 200 }),
+      image({ id: 'old', repoTags: ['verity-devc-example:old'], created: 100, size: 100 }),
+    ],
+    containers: [{ id: 'stopped', imageId: 'old', state: 'exited' }],
+  };
+  const docker = fakeDocker(state);
+  docker.removeImage = async () => {
+    state.images = state.images.filter((image) => image.id !== 'old');
+  };
+  docker.imageDiskUsage = async () =>
+    new Map([
+      ['new', 20],
+      ['old', 30],
+    ]);
+  const retirement = vi.fn(async () => {
+    state.containers = [];
+    return {
+      removed: ['stopped'],
+      errors: [],
+      retained: [{ name: 'protected', reason: 'Grace period' }],
+    };
+  });
+  const report = await runDockerGc(
+    deps(docker, { retireCapacityContainers: retirement, policy: { keepImagesPerRepo: 1 } }),
+    'build-capacity',
+  );
+  expect(retirement).toHaveBeenCalledOnce();
+  expect(report.containersRemoved).toEqual(['stopped']);
+  expect(report.imagesRemoved).toEqual(['verity-devc-example:old']);
+  expect(report.exclusiveImageLayerBytes).toBe(30);
+  expect(report.estimatedImageBytes).toBe(100);
+  expect(report.measuredFreeBytesDelta).toBe(0);
+  expect(describeBuildCapacityReclamation(report)).toContain('Retained: Grace period');
+});
+
+it('does not count image layers when removing a reference only untags it', async () => {
+  const state = {
+    images: [
+      image({ id: 'new', repoTags: ['verity-devc-example:new'], created: 200 }),
+      image({
+        id: 'old',
+        repoTags: ['verity-devc-example:old', 'retained:stable'],
+        created: 100,
+        size: 100,
+      }),
+    ],
+  };
+  const docker = fakeDocker(state);
+  docker.imageDiskUsage = async () => new Map([['old', 30]]);
+  const report = await runDockerGc(
+    deps(docker, { policy: { keepImagesPerRepo: 1 } }),
+    'build-capacity',
+  );
+  expect(report.imagesRemoved).toContain('verity-devc-example:old');
+  expect(report.exclusiveImageLayerBytes).toBe(0);
+});
+
+it('keeps removal notifications when post-removal measurement is unavailable', async () => {
+  const docker = fakeDocker({
+    images: [
+      image({ id: 'new', repoTags: ['verity-devc-example:new'], created: 200 }),
+      image({ id: 'old', repoTags: ['verity-devc-example:old'], created: 100 }),
+    ],
+  });
+  docker.imageDiskUsage = async () => new Map([['old', 30]]);
+  const list = docker.listImages!.bind(docker);
+  let reads = 0;
+  docker.listImages = async () => {
+    if (reads++ > 0) throw new Error('measurement unavailable');
+    return list();
+  };
+  const onProjectImageRemoved = vi.fn(async () => {});
+  const report = await runDockerGc(
+    deps(docker, { onProjectImageRemoved, policy: { keepImagesPerRepo: 1 } }),
+    'build-capacity',
+  );
+  expect(report.exclusiveImageLayerBytes).toBeUndefined();
+  expect(onProjectImageRemoved).toHaveBeenCalledWith({
+    ref: 'verity-devc-example:old',
+    imageId: 'old',
+  });
+});
+
+// Under disk pressure two server and three sandbox generations no container
+// used stayed on disk (~9 GB each), and the pass reported one error with no
+// detail, so nothing about why it freed nothing was visible from outside.
+describe('low-disk release retention and diagnostics', () => {
+  const repository = 'ghcr.io/heey-global/verity/verity-server';
+  const releases = () => [
+    image({
+      id: 'sha256:v3',
+      repoDigests: [`${repository}@sha256:${'a'.repeat(64)}`],
+      created: 300,
+    }),
+    image({
+      id: 'sha256:v2',
+      repoDigests: [`${repository}@sha256:${'b'.repeat(64)}`],
+      created: 200,
+    }),
+    image({
+      id: 'sha256:v1',
+      repoDigests: [`${repository}@sha256:${'c'.repeat(64)}`],
+      created: 100,
+    }),
+    image({
+      id: 'sha256:c1',
+      repoDigests: [`ghcr.io/heey-global/verity/verity-preview-connector@sha256:${'d'.repeat(64)}`],
+      created: 100,
+    }),
+    image({
+      id: 'sha256:c2',
+      repoDigests: [`ghcr.io/heey-global/verity/verity-preview-connector@sha256:${'e'.repeat(64)}`],
+      created: 200,
+    }),
+    image({
+      id: 'sha256:c3',
+      repoDigests: [`ghcr.io/heey-global/verity/verity-preview-connector@sha256:${'f'.repeat(64)}`],
+      created: 300,
+    }),
+  ];
+  it('keeps one unused release generation under disk pressure, never an in-use one', async () => {
+    const docker = fakeDocker({
+      images: releases(),
+      containers: [{ id: 'server', imageId: 'sha256:v2', state: 'running' }],
+    });
+    await runDockerGc(deps(docker, { freeBytes: () => Promise.resolve(1024 ** 3) }));
+    expect(docker.removedImages.sort()).toEqual(['sha256:c1', 'sha256:c2', 'sha256:v1']);
+  });
+  it('keeps the rollback generation with free space', async () => {
+    const docker = fakeDocker({ images: releases(), containers: [] });
+    await runDockerGc(deps(docker));
+    expect(docker.removedImages.sort()).toEqual(['sha256:c1', 'sha256:v1']);
+  });
+  it('exposes bounded error details and what each category freed', async () => {
+    const docker = fakeDocker({
+      images: releases(),
+      containers: [],
+      removeImage: (ref) =>
+        ref === 'sha256:v1'
+          ? Promise.reject(new Error('conflict: see https://u:ghp_secret@ghcr.io/x'))
+          : Promise.resolve(),
+      pruneBuildCache: () => Promise.resolve(1234),
+    });
+    const diagnostics = dockerGcDiagnostics(await runDockerGc(deps(docker)));
+    expect(diagnostics.errors).toBe(1);
+    expect(diagnostics.errorDetails).toEqual([
+      { resource: 'image sha256:v1', message: 'conflict: see https://[redacted]@ghcr.io/x' },
+    ]);
+    expect(diagnostics.freed).toMatchObject({ buildCacheBytes: 1234, volumesRemoved: 0 });
+  });
 });

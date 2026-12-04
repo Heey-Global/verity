@@ -90,6 +90,32 @@ const invoke = (f: ReturnType<typeof fixture>, mode: 'register' | 'check' = 'reg
   registerReleaseTags(mode, head, { repository: 'example/repo', run: f.run });
 
 describe('release tag registration', () => {
+  it.each([true, false])('retries a rejected PR page once (recovery: %s)', (recovers) => {
+    const f = fixture();
+    const invalidPage = Object.assign(new Error('GitHub CLI failed'), {
+      stderr: "invalid character 'u' looking for beginning of value",
+      stdout: f.run('gh', []).replace('github-actions[bot]', 'untrusted-user'),
+    });
+    let attempts = 0;
+    const run = (command: string, args: string[]) => {
+      if (command === 'gh' && args.includes('--paginate')) {
+        expect(f.writes).toHaveLength(0);
+        if (++attempts === 1 || !recovers) throw invalidPage;
+      }
+      return f.run(command, args);
+    };
+    const register = () => invoke({ ...f, run });
+
+    if (recovers) {
+      expect(register()[0]).toEqual({ tag: 'v3.0.0', sha: release });
+      expect(f.writes).toHaveLength(1);
+    } else {
+      expect(register).toThrow(invalidPage);
+      expect(f.writes).toHaveLength(0);
+    }
+    expect(attempts).toBe(2);
+  });
+
   it('reserves the exact merged source before publication, without pending labels', () => {
     const f = fixture();
     expect(invoke(f)[0]).toEqual({ tag: 'v3.0.0', sha: release });
@@ -701,7 +727,7 @@ it.each(['register', 'check'] as const)(
       git(['commit', '--allow-empty', '-qm', 'duplicate release PR']);
       const empty = git(['rev-parse', 'HEAD']);
       git(['remote', 'add', 'origin', cwd]);
-      git(['tag', 'mobile-v1.89.0', original]);
+      git(['update-ref', 'refs/tags/mobile-v1.89.0', original]);
       let duplicate = empty;
       const run = (command: string, args: string[]): string => {
         if (command === 'git') return git(args);

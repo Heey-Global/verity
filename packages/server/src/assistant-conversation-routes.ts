@@ -1,4 +1,5 @@
 import {
+  type AttachmentUpload,
   assistantAnswerRequestSchema,
   assistantMessagePrompt,
   assistantMessageRequestSchema,
@@ -11,9 +12,17 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
 import {
+  attachHandoffResults,
+  handoffTargets,
   projectAssistantConversation,
   type AssistantSessionFacts,
 } from './assistant-conversation.js';
+import {
+  describeRejectedTurnAttachments,
+  rejectedTurnAttachmentsMessage,
+  turnAttachments,
+} from './server-support.js';
+import { TURN_BODY_LIMIT_BYTES } from './session-turn-route.js';
 
 /** How a turn dispatch ended; a refusal carries the HTTP status the turn route would use. */
 export type AssistantDispatchResult = { ok: true } | { ok: false; status: number; error: string };
@@ -28,13 +37,19 @@ export interface AssistantConversationRouteDeps {
   subscribe(sessionId: string, listener: () => void): () => void;
   /** The projects Verity may use for `userId`, listed in each message's context. */
   projects(userId: string): Promise<AssistantContextProject[]>;
-  /** Sends one turn as `userId`; `requestId` doubles as the conductor's replay key. */
+  /** Sends one turn as `userId`; `requestId` doubles as the conductor's replay key.
+   *  Attachments travel as a session turn's do: images to the model, files into
+   *  the session's working directory. */
   dispatch(
     sessionId: string,
     prompt: string,
-    turn: { userId: string; requestId: string },
+    turn: { userId: string; requestId: string; attachments?: readonly AttachmentUpload[] },
   ): Promise<AssistantDispatchResult>;
 }
+
+/** The session turn route's size caps, checked before the message schema so a
+ *  refused file is named rather than answered with a bare 400. */
+const attachmentLimits = z.object({ attachments: turnAttachments.optional() }).passthrough();
 
 /** The longest a read waits for a change; well inside common proxy and client timeouts. */
 const ASSISTANT_WAIT_MAX_MS = 25_000;
@@ -76,8 +91,19 @@ export function registerAssistantConversationRoutes(
     return { sessionId: settings.session_id };
   };
 
-  const conversation = async (sessionId: string) =>
-    projectAssistantConversation(await deps.recentEvents(sessionId), await deps.facts(sessionId));
+  /** The projection, with each handoff card carrying the result recorded for it. */
+  const conversation = async (sessionId: string) => {
+    const projected = projectAssistantConversation(
+      await deps.recentEvents(sessionId),
+      await deps.facts(sessionId),
+    );
+    const targets = handoffTargets(projected.items);
+    attachHandoffResults(
+      projected.items,
+      await store.assistant.recordedResults(sessionId, targets),
+    );
+    return projected;
+  };
 
   /** Refuses non-administrators and an assistant that cannot take a turn. */
   const gate = async (request: FastifyRequest, reply: FastifyReply) => {
@@ -104,9 +130,14 @@ export function registerAssistantConversationRoutes(
     target: { sessionId: string; userId: string },
     requestId: string,
     prompt: string,
+    attachments?: readonly AttachmentUpload[],
   ) => {
     const result = await deps
-      .dispatch(target.sessionId, prompt, { userId: target.userId, requestId })
+      .dispatch(target.sessionId, prompt, {
+        userId: target.userId,
+        requestId,
+        ...(attachments !== undefined ? { attachments } : {}),
+      })
       .catch(async (error: unknown) => {
         await store.assistant.releaseRequest(requestId);
         throw error;
@@ -136,8 +167,14 @@ export function registerAssistantConversationRoutes(
     const changed = wait > 0 && query.after !== undefined ? watch(reply, found.sessionId) : null;
     try {
       let current = await conversation(found.sessionId);
-      if (changed !== null && current.revision === query.after && (await changed.next(wait)))
-        current = await conversation(found.sessionId);
+      let waitMs = 0;
+      if (changed !== null && current.revision === query.after) {
+        const waitingSince = performance.now();
+        const didChange = await changed.next(wait);
+        waitMs = performance.now() - waitingSince;
+        if (didChange) current = await conversation(found.sessionId);
+      }
+      reply.header('Server-Timing', `assistant-wait;dur=${waitMs.toFixed(2)}`);
       return {
         availability: 'ready',
         sessionId: found.sessionId,
@@ -179,30 +216,52 @@ export function registerAssistantConversationRoutes(
     };
   };
 
-  app.post('/assistant/conversation/messages', async (request, reply): Promise<unknown> => {
-    const body = assistantMessageRequestSchema.parse(request.body);
-    const target = await gate(request, reply);
-    if (target === undefined) return reply;
-    // Context only: a project deleted meanwhile is left out rather than refused.
-    const project =
-      body.projectId === undefined ? undefined : await store.getProject(body.projectId);
-    // Before the claim: a failure here must not leave the request id pending.
-    const projects = await deps.projects(target.userId);
-    const claim = await store.assistant.claimRequest({
-      requestId: body.requestId,
-      sessionId: target.sessionId,
-      userId: target.userId,
-      kind: 'message',
-    });
-    if (!claim.claimed) return replay(reply, claim, target, body.requestId, 'message');
-    const prompt = assistantMessagePrompt(body.text, {
-      device: body.device,
-      input: body.input,
-      projects,
-      ...(project !== undefined ? { project: `${project.owner}/${project.repo}` } : {}),
-    });
-    return send(reply, target, body.requestId, prompt);
-  });
+  // Photos and files make this body as large as a session turn's, so it takes that route's limit.
+  app.post(
+    '/assistant/conversation/messages',
+    { bodyLimit: TURN_BODY_LIMIT_BYTES },
+    async (request, reply): Promise<unknown> => {
+      // Every refusal here carries a code: the app reads a bare 400 as a server
+      // from before attachments and asks the user to update it.
+      const limits = attachmentLimits.safeParse(request.body);
+      if (!limits.success) {
+        const rejected = describeRejectedTurnAttachments(request.body, limits.error);
+        return reply.code(400).send({
+          error:
+            rejected.length > 0
+              ? rejectedTurnAttachmentsMessage(rejected)
+              : 'Too many attachments, or too large together.',
+          code: 'invalidAttachments',
+          attachments: rejected,
+        });
+      }
+      const parsed = assistantMessageRequestSchema.safeParse(request.body);
+      if (!parsed.success)
+        return reply.code(400).send({ error: 'invalid request', code: 'invalidMessage' });
+      const body = parsed.data;
+      const target = await gate(request, reply);
+      if (target === undefined) return reply;
+      // Context only: a project deleted meanwhile is left out rather than refused.
+      const project =
+        body.projectId === undefined ? undefined : await store.getProject(body.projectId);
+      // Before the claim: a failure here must not leave the request id pending.
+      const projects = await deps.projects(target.userId);
+      const claim = await store.assistant.claimRequest({
+        requestId: body.requestId,
+        sessionId: target.sessionId,
+        userId: target.userId,
+        kind: 'message',
+      });
+      if (!claim.claimed) return replay(reply, claim, target, body.requestId, 'message');
+      const prompt = assistantMessagePrompt(body.text, {
+        device: body.device,
+        input: body.input,
+        projects,
+        ...(project !== undefined ? { project: `${project.owner}/${project.repo}` } : {}),
+      });
+      return send(reply, target, body.requestId, prompt, body.attachments);
+    },
+  );
 
   app.post('/assistant/conversation/answers', async (request, reply): Promise<unknown> => {
     const body = assistantAnswerRequestSchema.parse(request.body);

@@ -31,7 +31,42 @@ it('bounds even a stalled initial lookup and returns a retryable response', asyn
     const res = await response;
     expect(res.statusCode).toBe(503);
     expect(res.headers['retry-after']).toBe('5');
-    expect(res.json().error).toContain('pending');
+    expect(res.json().error).toContain('try again');
+  } finally {
+    finish?.({});
+    vi.useRealTimers();
+    await app.close();
+  }
+});
+
+// The deadline only bounds the request. Once the tombstone is durable the server
+// finishes the deletion itself, so the answer must be success, not "could not delete".
+it('accepts with 202 when the deadline passes after the deletion was admitted', async () => {
+  const app = Fastify();
+  let started!: () => void;
+  let finish: ((value: unknown) => void) | undefined;
+  const entered = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  registerSessionDeleteRoute(app, {
+    isAdmitted: (id) => id === 'admitted',
+    remove: async () => {
+      started();
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    },
+  });
+  await app.ready();
+  vi.useFakeTimers();
+  try {
+    const response = app.inject({ method: 'DELETE', url: '/sessions/admitted' });
+    await entered;
+    await vi.advanceTimersByTimeAsync(15_000);
+    const res = await response;
+    expect(res.statusCode).toBe(202);
+    expect(res.headers['retry-after']).toBeUndefined();
+    expect(res.json()).toEqual({ sessionId: 'admitted', cleanup: 'pending', deletion: 'pending' });
   } finally {
     finish?.({});
     vi.useRealTimers();

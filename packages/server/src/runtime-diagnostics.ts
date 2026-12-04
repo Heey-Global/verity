@@ -1,16 +1,13 @@
 import { nativeRetirementSchema, runnerCacheReclamationSchema } from '@verity/events';
-import {
-  builderAdmissionMessage,
-  readBuilderAdmissionState,
-  readHostStorageEvidence,
-  type UnresolvedBuildAttempt,
-} from './build-storage.js';
+import { builderAdmissionMessage, readBuilderAdmissionState } from './builder-admission.js';
+import { readHostStorageEvidence, type UnresolvedBuildAttempt } from './build-storage.js';
 import { request as httpRequest } from 'node:http';
 import { open, stat, statfs } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { availableParallelism, freemem, loadavg, totalmem } from 'node:os';
 import { getHeapStatistics } from 'node:v8';
 import { z } from 'zod';
+import type { DependencyCapacity } from './dependency-capacity.js';
 import { parseUnixBaseUrl } from './docker.js';
 
 const number = z.number().finite().nonnegative();
@@ -159,6 +156,22 @@ const storageReclamationSchema = z.object({
       imagesRemoved: z.number().int().nonnegative(),
       lowDisk: z.boolean(),
       errors: z.number().int().nonnegative(),
+      // Optional: passes from servers before error details and freed amounts omit them.
+      errorDetails: z
+        .array(z.object({ resource: z.string().max(200), message: z.string().max(500) }))
+        .max(20)
+        .optional(),
+      freed: z
+        .object({
+          estimatedImageBytes: number,
+          exclusiveImageLayerBytes: number.nullable(),
+          buildCacheBytes: number,
+          volumesRemoved: number,
+          builderVolumesRemoved: number,
+          relaysRemoved: number,
+          measuredFreeBytesDelta: z.number().finite().nullable(),
+        })
+        .optional(),
       stoppedContainerPins: z.object({
         images: number,
         containers: number,
@@ -172,9 +185,59 @@ const storageReclamationSchema = z.object({
   worktrees: z
     .object({
       observedAt: timestamp,
+      // Optional: diagnostics from servers before session coverage omit both.
+      completed: z.boolean().optional(),
+      sessions: z
+        .object({
+          total: number,
+          visited: number,
+          held: number,
+          noActivity: number,
+          busy: number,
+          unmanaged: number.optional(),
+        })
+        .optional(),
+      cycle: z
+        .object({
+          startedAt: timestamp,
+          passes: number,
+          sessionsVisited: number,
+          dependenciesRemoved: number,
+          worktreesRetired: number,
+          dependencyBytesRemoved: number,
+        })
+        .optional(),
       dependenciesRemoved: number,
       worktreesRetired: number,
       comparedDependencyBytes: number,
+      // Optional: passes from servers before shared dependency files omit it.
+      sharedDependencyBytes: number.optional(),
+      dependencyCopies: z
+        .array(
+          z.object({
+            path: z.string().max(500),
+            availableBytes: number,
+            freeInodes: number,
+            reserveBytes: number,
+            reserveInodes: number,
+            requiredBytes: number,
+            requiredInodes: number,
+            copiedFiles: number,
+            copiedBytes: number,
+            sharingEnabled: z.boolean(),
+            observedAt: timestamp,
+          }),
+        )
+        .max(20)
+        .optional(),
+      recoveryHolds: z
+        .object({
+          count: number,
+          sampledBytes: number,
+          oldestObservedAt: number.nullable(),
+          complete: z.boolean(),
+        })
+        .optional(),
       worktreeSampledBytes: number.nullable(),
       dependencySampledBytes: number.nullable(),
       usageComplete: z.boolean(),
@@ -183,12 +246,61 @@ const storageReclamationSchema = z.object({
     })
     .nullable(),
   runnerCaches: runnerCacheReclamationSchema.nullable().optional(),
+  // Optional: diagnostics from servers before the data-volume breakdown omit it.
+  dataVolume: z
+    .object({
+      complete: z
+        .object({
+          startedAt: timestamp,
+          observedAt: timestamp,
+          durationMs: number,
+          entries: number,
+          unreadable: number,
+          approximate: z.boolean(),
+          categories: z.record(z.string().max(40), number),
+          // Optional: breakdowns from servers before shared dependency files omit it.
+          sharedBytes: number.optional(),
+          regenerableBytes: number,
+          protectedBytes: number,
+          unknownBytes: number,
+          unknown: z.array(z.object({ name: z.string().max(255), bytes: number })).max(10),
+        })
+        .nullable(),
+      round: z.object({ startedAt: timestamp, entries: number }).nullable(),
+    })
+    .nullable()
+    .optional(),
   databaseBytes: number.nullable(),
   nativeBuildkit: nativeRetirementSchema.nullable(),
   activeBuildkitBytes: number.nullable(),
 });
 export type StorageReclamation = z.infer<typeof storageReclamationSchema>;
 export const runtimeDiagnosticSnapshotSchema = z.object({
+  dependencyCapacity: z
+    .object({
+      initialized: z.boolean(),
+      count: z.number().int().nonnegative(),
+      reservedBytes: z.number().int().nonnegative().optional(),
+      reservedInodes: z.number().int().nonnegative().optional(),
+      oldestAt: timestamp.optional(),
+      problem: z.string().max(200).optional(),
+      leases: z
+        .array(
+          z
+            .object({
+              id: z.uuid(),
+              kind: z.enum(['dependency-copy', 'dependency-prepare', 'dependency-private']),
+              state: z.enum(['reserved', 'started', 'uncertain', 'settled']),
+              bytes: z.number().int().nonnegative(),
+              inodes: z.number().int().nonnegative(),
+              createdAt: timestamp,
+            })
+            .strict(),
+        )
+        .max(20),
+    })
+    .strict()
+    .optional(),
   storageReclamation: storageReclamationSchema.optional(),
   builderAdmission: builderAdmissionSchema.optional(),
   /** The selected project's last failed devcontainer build, until one succeeds. */
@@ -571,6 +683,8 @@ export function createRuntimeDiagnostics(deps: {
   buildStorageReportPath?: string | undefined;
   /** Attempts still reserving build storage, as the Server's build storage tracks them. */
   buildStorageReservations?: (() => UnresolvedBuildAttempt[]) | undefined;
+  dependencyCapacity?:
+    (() => ReturnType<DependencyCapacity['diagnostics']> | undefined) | undefined;
   buildQueue?:
     | (() => {
         holder?: { label: string; projectId?: string; since: number };
@@ -1016,6 +1130,7 @@ export function createRuntimeDiagnostics(deps: {
     }
     const reservations = deps.buildStorageReservations?.();
     const queue = deps.buildQueue?.();
+    const dependencyCapacity = deps.dependencyCapacity?.();
     const buildFailure =
       request.projectId === undefined ? undefined : deps.projectBuildFailure?.(request.projectId);
     let storageReclamation: StorageReclamation | undefined;
@@ -1025,6 +1140,7 @@ export function createRuntimeDiagnostics(deps: {
       /* Missing evidence is not zero usage. */
     }
     return runtimeDiagnosticSnapshotSchema.parse({
+      ...(dependencyCapacity ? { dependencyCapacity } : {}),
       ...(storageReclamation ? { storageReclamation } : {}),
       ...(builderAdmission === undefined ? {} : { builderAdmission }),
       ...(buildFailure === undefined ? {} : { projectBuildFailure: buildFailure }),

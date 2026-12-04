@@ -1,3 +1,17 @@
+import type { CreatePreviewShareInput, PublicPreviewShare } from './preview-share-types.js';
+export type { CreatePreviewShareInput, PublicPreviewShare } from './preview-share-types.js';
+import { createPreviewShareChanges } from './preview-share-changes.js';
+import { publicShare } from './preview-share-types.js';
+import { phaseTimer, type PhaseTimer } from './preview-share-diagnostics.js';
+import {
+  authorizedPreviewPort,
+  assertManagedConnectorTarget,
+  authorizedManagedPreviewPort,
+  previewSandboxFor,
+  previewTargetIsLive,
+  previewConnectorIsLive,
+} from './preview-target-activity.js';
+import { managedRunProviderCurrent, managedPreviewInstance } from './managed-dev-server-secrets.js';
 import { validOpenCodeGatewayConfig } from './preview-artifact-validation.js';
 import {
   PreviewShareConflictError,
@@ -21,6 +35,7 @@ import { lstat, readFile, readdir, realpath } from 'node:fs/promises';
 import {
   type EventStore,
   type ProjectRecord,
+  type SessionRecord,
   type PublicPreviewShareRecord,
   type PublicPreviewShareState,
 } from '@verity/store';
@@ -28,12 +43,17 @@ import { DockerError, type DockerClient } from './docker.js';
 import { SIGNING_BROKER_TOKEN_HASH_LABEL } from './git-signer.js';
 import { PROJECT_RUNSC_RUNTIME } from './gvisor-runtime-config.js';
 import {
-  sessionDevServers,
+  webSessionDevServers as sessionDevServers,
   type ListeningProcess,
   type SessionDevServer,
 } from './listening-ports.js';
 import { containerPathFor } from './project-backend.js';
 import { containerGenerationOf } from './project-relay-migration.js';
+import {
+  livePublicShares,
+  removeContainer,
+  sweepEndedConnectors,
+} from './preview-share-liveness.js';
 import {
   codexGatewayConfig,
   projectClonePath,
@@ -118,12 +138,9 @@ export interface PreviewEdgeControl {
   onSharingDisabled?(listener: () => void): () => void;
 }
 
+type ListenerRead = { fresh?: boolean };
 export interface PreviewShareManagerOptions {
-  /**
-   * The container and network of the sandbox a managed dev server runs in: its
-   * person's own sandbox, or the original one (ADR 0023 §4). Absent, every
-   * preview targets the project's original sandbox.
-   */
+  /** Managed server sandbox, defaulting to the project's original sandbox (ADR 0023 §4). */
   sandboxFor?:
     | ((
         project: ProjectRecord,
@@ -137,22 +154,20 @@ export interface PreviewShareManagerOptions {
   dataVolume?: string;
   dataVolumeRoot?: string;
   hostCloneRoot?: string;
-  /** Host source the provisioner binds onto `/opt/agent-seed`. Legacy
-   *  unversioned seed sources remain supported for existing containers. */
+  /** Host seed directory the provisioner binds onto `/opt/agent-seed`. */
   agentSeedHostPath?: string;
   isDevServerRunning: (input: {
     project: NonNullable<Awaited<ReturnType<EventStore['getProject']>>>;
     devServer: NonNullable<Awaited<ReturnType<EventStore['getDevServer']>>>;
   }) => Promise<boolean>;
-  /** Lists the sandbox's TCP listeners; absent where no project runtime exists,
-   *  which leaves session dev servers undiscoverable rather than guessed. */
-  listSessionServers?: (sessionId: string) => Promise<SessionDevServer[]>;
+  listSessionServers?: (sessionId: string, options?: ListenerRead) => Promise<SessionDevServer[]>;
   prepareTargetPort?: (
     project: NonNullable<Awaited<ReturnType<EventStore['getProject']>>>,
     port: number,
   ) => Promise<number>;
   listListeningProcesses?: (
     project: NonNullable<Awaited<ReturnType<EventStore['getProject']>>>,
+    options?: ListenerRead,
   ) => Promise<ListeningProcess[]>;
   now?: () => Date;
   connectorReadyTimeoutMs?: number;
@@ -169,74 +184,10 @@ export interface PreviewShareManagerOptions {
     contents?: string;
   }>;
   listArtifactDirectory?: (path: string) => Promise<string[]>;
-  /** One line per create and per stop, carrying how long each step took. A
-   * link that takes ten seconds is otherwise one opaque request: the Uplink
-   * round trip, the connector start and the wait for its edge connection all
-   * sit behind the same spinner. */
+  /** Report create/stop step durations to distinguish Uplink, start and readiness delays. */
   log?: Pick<Console, 'info' | 'warn'>;
-  /** Called once a share has ended, revoked or expired. Managed dev servers stop
-   *  when their last access ends (concept 2.6). */
+  /** Ends managed access when its last share ends (concept 2.6). */
   onShareEnded?: (share: { id: string; managedInstanceId: string | null }) => void;
-}
-
-/** Records the milliseconds spent in each named step, in the order they ran. */
-type PhaseTimer = {
-  mark(phase: string): void;
-  readonly phasesMs: Record<string, number>;
-  readonly lastPhase: string | undefined;
-  totalMs(): number;
-};
-
-function phaseTimer(): PhaseTimer {
-  const startedAt = performance.now();
-  let last = startedAt;
-  let lastPhase: string | undefined;
-  const phasesMs: Record<string, number> = {};
-  return {
-    mark(phase) {
-      const now = performance.now();
-      phasesMs[phase] = Math.round(now - last);
-      last = now;
-      lastPhase = phase;
-    },
-    phasesMs,
-    get lastPhase() {
-      return lastPhase;
-    },
-    totalMs: () => Math.round(performance.now() - startedAt),
-  };
-}
-
-export interface CreatePreviewShareInput {
-  managedInstanceId?: string | undefined;
-  projectId?: string;
-  sessionId?: string;
-  devServerId?: string;
-  staticPath?: string;
-  /** A port something in the session's worktree listens on; requires `sessionId`. */
-  targetPort?: number;
-  pin: string;
-  ttlSeconds: number;
-}
-
-export interface PublicPreviewShare {
-  managedInstanceId: string | null;
-  pinLocked?: boolean;
-  id: string;
-  projectId: string;
-  devServerId: string | null;
-  targetKind: 'dev-server' | 'static-folder';
-  targetPort: number | null;
-  staticPath: string | null;
-  sessionId: string | null;
-  state: PublicPreviewShareState;
-  publicOrigin: string | null;
-  pin: string;
-  expiresAt: Date;
-  revokedAt: Date | null;
-  failure: string | null;
-  createdAt: Date;
-  updatedAt: Date;
 }
 
 export class PreviewShareManager {
@@ -245,26 +196,19 @@ export class PreviewShareManager {
   private readonly now: () => Date;
   private connectorImage: string | undefined;
 
+  /** Announces every write that can change a project's share list. */
+  readonly changes: ReturnType<typeof createPreviewShareChanges>;
+
   constructor(private readonly options: PreviewShareManagerOptions) {
     this.now = options.now ?? (() => new Date());
+    this.changes = createPreviewShareChanges(options.store);
   }
 
-  /**
-   * The project as seen from the sandbox a preview targets: a managed server's
-   * person's sandbox, else the original one. Its container and network are the
-   * ones a connector must reach, and no other sandbox's network is joined.
-   */
   async previewSandbox(
     project: ProjectRecord,
     managedInstanceId: string | null | undefined,
   ): Promise<ProjectRecord & { previewNetwork: string }> {
-    const instance = managedInstanceId
-      ? await this.options.store.managedDevServers.getInstance(managedInstanceId)
-      : undefined;
-    if (instance === undefined || this.options.sandboxFor === undefined)
-      return { ...project, previewNetwork: projectNetworkName(project.id) };
-    const target = await this.options.sandboxFor(project, instance.lastRunUserId);
-    return { ...project, containerName: target.containerName, previewNetwork: target.networkName };
+    return previewSandboxFor(this.options, project, managedInstanceId);
   }
 
   async prepareLocalTarget(
@@ -301,11 +245,31 @@ export class PreviewShareManager {
       staticMount = this.staticMount(root, path);
     } else if (
       target.targetPort !== undefined &&
-      !(await this.sessionPortReachable(project, session.worktree, target.targetPort))
+      !(await this.sessionPortAuthorized(
+        project,
+        session,
+        target.targetPort,
+        target.managedInstanceId ?? null,
+      ))
     ) {
       throw new PreviewShareConflictError('nothing in this session listens on that port');
     }
     return { project, session, generation, staticMount };
+  }
+
+  hasLiveTarget(share: PublicPreviewShareRecord): Promise<boolean> {
+    return previewTargetIsLive(share, this.options, {
+      sandbox: (project, id) => this.previewSandbox(project, id),
+      sessionPort: (project, session, port) => this.reachableSessionPort(project, session, port),
+      staticDirectory: async (project, worktree, path) => {
+        await this.validateStaticDirectory(await this.staticSourceRoot(project, worktree), path);
+      },
+    });
+  }
+
+  async isOnline(share: PublicPreviewShareRecord): Promise<boolean> {
+    if (!share.connectorContainerId || !(await this.hasLiveTarget(share))) return false;
+    return previewConnectorIsLive(this.options.docker, share.connectorContainerId);
   }
 
   isAvailable(): boolean {
@@ -378,8 +342,7 @@ export class PreviewShareManager {
       throw error;
     }
     if (!sandbox.running) return [];
-    // Without discovery wired there is simply nothing to show; a 409 here would
-    // park the sheet's default tab on an error it can never leave.
+    // Keep the preview sheet usable when discovery is unavailable.
     if (!this.options.listListeningProcesses || !this.options.hostCloneRoot) return [];
     return (
       this.options.listSessionServers?.(sessionId) ?? this.sessionServers(project, session.worktree)
@@ -389,6 +352,7 @@ export class PreviewShareManager {
   private async sessionServers(
     project: NonNullable<Awaited<ReturnType<EventStore['getProject']>>>,
     worktree: string,
+    options: { fresh?: boolean } = {},
   ): Promise<SessionDevServer[]> {
     if (!this.options.listListeningProcesses || !this.options.hostCloneRoot) {
       throw new PreviewShareConflictError('dev server discovery is not configured');
@@ -400,38 +364,45 @@ export class PreviewShareManager {
         projectClonePath(this.options.hostCloneRoot, project),
       );
     } catch {
-      throw new PreviewShareConflictError('session worktree is outside the project checkout');
+      throw new PreviewShareConflictError('session worktree is outside the project checkout', {
+        cause: new Error('unsafe static directory'),
+      });
     }
     let processes: ListeningProcess[];
     try {
-      processes = await this.options.listListeningProcesses(project);
+      processes = await this.options.listListeningProcesses(project, options);
     } catch {
-      // A stopped sandbox or a timed-out exec is a state to report, not a 500
-      // carrying raw runner output.
       throw new PreviewShareConflictError('could not inspect the project sandbox');
     }
     return sessionDevServers(processes, sandboxWorktree);
   }
 
-  /** The connector dials the sandbox over the project network, so a listener
-   *  bound to loopback only would publish a link that can never answer. */
-  private async sessionPortReachable(
-    project: NonNullable<Awaited<ReturnType<EventStore['getProject']>>>,
-    worktree: string,
+  private async reachableSessionPort(project: ProjectRecord, session: SessionRecord, port: number) {
+    const servers = this.options.listSessionServers
+      ? await this.options.listSessionServers(session.sessionId, { fresh: true })
+      : await this.sessionServers(project, session.worktree, { fresh: true });
+    const forwarded = this.options.prepareTargetPort !== undefined;
+    return servers.find((server) => server.port === port && (server.reachable || forwarded));
+  }
+
+  private async sessionPortAuthorized(
+    project: ProjectRecord,
+    session: SessionRecord,
     port: number,
-  ): Promise<boolean> {
-    const session = this.options.listSessionServers
-      ? (await this.options.store.listSessions()).find(
-          (entry) => entry.projectId === project.id && entry.worktree === worktree,
-        )
-      : undefined;
-    const servers = session
-      ? await this.options.listSessionServers!(session.sessionId)
-      : await this.sessionServers(project, worktree);
-    return servers.some(
-      (server) =>
-        server.port === port && (server.reachable || this.options.prepareTargetPort !== undefined),
-    );
+    managedId?: string | null,
+  ) {
+    if (managedId)
+      return authorizedManagedPreviewPort(
+        this.options,
+        project,
+        session.sessionId,
+        port,
+        managedId,
+      );
+    const target = await this.reachableSessionPort(project, session, port);
+    const { store } = this.options;
+    const { sessionId } = session;
+    return authorizedPreviewPort(store, project.id, sessionId, target, managedId);
   }
 
   async create(input: CreatePreviewShareInput): Promise<PublicPreviewShare> {
@@ -500,14 +471,7 @@ export class PreviewShareManager {
       throw new PreviewShareInputError('PIN must contain exactly 6 digits');
     }
     const isStatic = input.staticPath !== undefined;
-    const managed = input.managedInstanceId
-      ? await this.options.store.managedDevServers.getInstance(input.managedInstanceId)
-      : undefined;
-    if (
-      input.managedInstanceId &&
-      (!managed || managed.sessionId !== input.sessionId || managed.state !== 'running')
-    )
-      throw new PreviewShareConflictError('managed server is not running in this session');
+    let managed = await managedPreviewInstance(this.options.store, input);
     if (managed && input.targetPort !== undefined && input.targetPort !== managed.sandboxPort)
       throw new PreviewShareInputError('managed server port changed; refresh and try again');
     const port = managed?.sandboxPort ?? input.targetPort;
@@ -542,26 +506,29 @@ export class PreviewShareManager {
     }
     const project = await this.options.store.getProject(projectId);
     if (!project) throw new PreviewShareNotFoundError('project not found');
-    if (managed && managed.projectId !== project.id)
-      throw new PreviewShareInputError('managed server does not belong to project');
     if (project.state !== 'active') throw new PreviewShareConflictError('project is not active');
-    const sandboxProject = await this.previewSandbox(project, managed?.id);
     if (devServer && !(await this.options.isDevServerRunning({ project, devServer }))) {
       throw new PreviewShareConflictError('dev server is not running');
     }
-    if (
-      port !== undefined &&
-      !(await this.sessionPortReachable(project, session!.worktree, port))
-    ) {
+    const target =
+      port === undefined || managed
+        ? undefined
+        : await this.reachableSessionPort(project, session!, port);
+    if (port !== undefined && !managed && !target) {
       throw new PreviewShareConflictError(
         'nothing in this session listens on that port on a reachable address',
       );
     }
+    managed ??= await managedPreviewInstance(this.options.store, {
+      ...input,
+      managedInstanceId: target?.managedInstanceId,
+    });
+    if (managed && (managed.projectId !== project.id || managed.sandboxPort !== port))
+      throw new PreviewShareConflictError('managed server ownership or port changed');
+    const sandboxProject = await this.previewSandbox(project, managed?.id);
     if (
       managed &&
-      !(await this.options.listListeningProcesses?.(project))?.some(
-        (listener) => listener.instanceId === managed.id && listener.port === managed.sandboxPort,
-      )
+      !(await this.sessionPortAuthorized(sandboxProject, session!, managed.sandboxPort, managed.id))
     )
       throw new PreviewShareConflictError('managed server listener is unavailable');
     const staticPath = isStatic
@@ -629,8 +596,7 @@ export class PreviewShareManager {
     try {
       shareId = validShareId(binding.shareId);
     } catch (error) {
-      // Even a contract-violating id is the only handle for the object the Uplink
-      // just created. Revoke bounded strings before rejecting the response.
+      // Revoke the new Uplink object by its returned ID, even on an invalid response.
       if (
         typeof binding.shareId === 'string' &&
         binding.shareId.length > 0 &&
@@ -686,7 +652,7 @@ export class PreviewShareManager {
     let record: PublicPreviewShareRecord;
     try {
       this.assertEdgeAvailable();
-      record = await this.options.store.createPublicPreviewShare(recordInput);
+      record = await this.changes.create(recordInput);
       timer.mark('persist');
     } catch (error) {
       const removal = await Promise.allSettled([this.options.edge.remove(shareId)]);
@@ -703,7 +669,7 @@ export class PreviewShareManager {
             .catch(() => undefined);
         }
         if (recovery) {
-          await this.options.store.transitionPublicPreviewShare(shareId, ['creating'], 'revoking', {
+          await this.changes.transition(shareId, ['creating'], 'revoking', {
             failure: safeFailure(error),
             revokedAt: this.now(),
           });
@@ -745,9 +711,7 @@ export class PreviewShareManager {
     this.creations.set(shareId, creationFinished);
     try {
       this.assertEdgeAvailable();
-      // External calls above leave a race window after the initial path check.
-      // Revalidate at the mount boundary so a swapped ancestor cannot be handed
-      // to Docker as the connector's static source.
+      // Revalidate the static mount immediately before handing it to Docker.
       if (staticPath && staticRoot) {
         const currentRoot = await this.staticSourceRoot(project, session?.worktree);
         if (currentRoot !== staticRoot) throw new Error('static preview source changed');
@@ -796,17 +760,14 @@ export class PreviewShareManager {
       }
       if (
         port !== undefined &&
-        !(await this.sessionPortReachable(project, session!.worktree, port))
+        !(await this.sessionPortAuthorized(sandboxProject, session!, port, managed?.id ?? null))
       ) {
         throw new Error('the session port stopped listening while the share was being created');
       }
       this.assertEdgeAvailable();
-      const active = await this.options.store.transitionPublicPreviewShare(
-        shareId,
-        ['creating'],
-        'active',
-        { connectorContainerId: connectorId },
-      );
+      const active = await this.changes.transition(shareId, ['creating'], 'active', {
+        connectorContainerId: connectorId,
+      });
       if (!active) throw new Error('share was revoked while it was being created');
       timer.mark('activate');
       becameActive = true;
@@ -824,7 +785,7 @@ export class PreviewShareManager {
         if (result.status === 'rejected') cleanupFailures.push(result.reason);
       }
       if (cleanupFailures.length > 0) {
-        await this.options.store.transitionPublicPreviewShare(
+        await this.changes.transition(
           shareId,
           becameActive ? ['active'] : ['creating'],
           'revoking',
@@ -836,12 +797,9 @@ export class PreviewShareManager {
           { cause: error },
         );
       }
-      await this.options.store.transitionPublicPreviewShare(
-        shareId,
-        becameActive ? ['active'] : ['creating'],
-        'failed',
-        { failure: safeFailure(error) },
-      );
+      await this.changes.transition(shareId, becameActive ? ['active'] : ['creating'], 'failed', {
+        failure: safeFailure(error),
+      });
       throw error;
     } finally {
       this.creations.delete(shareId);
@@ -849,7 +807,6 @@ export class PreviewShareManager {
     }
   }
 
-  /** Validation must not revoke a public link for a move that will be refused. */
   async beginSessionMove(projectId: string): Promise<() => void> {
     return await this.acquireLifecycleLocks([`project:${projectId}`]);
   }
@@ -866,55 +823,58 @@ export class PreviewShareManager {
     }
   }
 
-  /** Fence preview lifecycle changes while retaining every active share during GC. */
+  /** Fence preview lifecycle changes while retaining every active share during GC. A
+   *  project-wide mutation refuses only while a share serves content now; with
+   *  `sessionId` the caller decides under this fence which shares serve that session. */
   async withProjectStorageMutation<T>(
     projectId: string,
     mutation: () => Promise<T>,
-    options: { waitForIdle?: boolean } = {},
+    options: { waitForIdle?: boolean; sessionId?: string | undefined } = {},
   ): Promise<T> {
     if (options.waitForIdle === false && this.lifecycleTails.has(`project:${projectId}`))
       throw new PreviewShareConflictError('Project preview lifecycle is in progress');
     return this.withLifecycleLocks([`project:${projectId}`], async () => {
-      if (
-        (await this.options.store.listPublicPreviewShares(projectId)).some((share) =>
-          ACTIVE_STATES.includes(share.state),
-        )
-      )
+      if (options.sessionId === undefined && (await this.liveShares(projectId)).length > 0)
         throw new Error('Project has an active public preview');
       return mutation();
     });
   }
 
+  liveShares(projectId: string): Promise<PublicPreviewShareRecord[]> {
+    return livePublicShares(this.options, projectId);
+  }
+
   async withProjectMutation<T>(projectId: string, mutation: () => Promise<T>): Promise<T> {
     return this.withLifecycleLocks([`project:${projectId}`], async () => {
-      for (const share of await this.options.store.listPublicPreviewShares(projectId)) {
-        if (!ACTIVE_STATES.includes(share.state)) continue;
-        if (share.state !== 'active') {
-          await this.stop(share.id);
-          continue;
-        }
-        try {
-          await this.replaceConnector(share, true);
-        } catch (error) {
-          if (
-            typeof error !== 'object' ||
-            error === null ||
-            !removedUnreadyConnectorFailures.has(error)
-          )
-            throw error;
-          // The offline page is a courtesy to visitors, not a precondition of the
-          // mutation. A connector the edge refuses (an unknown share answers 404)
-          // failed every Repair of the project before its container was created.
-          // replaceConnector has already removed both connectors, so the link is
-          // simply unreachable until reconcile() brings one up again.
-          this.options.log?.warn(
-            { shareId: share.id, projectId, err: error },
-            'public preview stays unreachable during the project change: its offline connector did not start',
-          );
-        }
-      }
+      await this.retireProjectShares(projectId);
       return mutation();
     });
+  }
+
+  /** Call only while this project's lifecycle fence is held. */
+  async retireProjectShares(projectId: string): Promise<void> {
+    for (const share of await this.options.store.listPublicPreviewShares(projectId)) {
+      if (!ACTIVE_STATES.includes(share.state)) continue;
+      if (share.state !== 'active') {
+        await this.stop(share.id);
+        continue;
+      }
+      try {
+        await this.replaceConnector(share, true);
+      } catch (error) {
+        if (
+          typeof error !== 'object' ||
+          error === null ||
+          !removedUnreadyConnectorFailures.has(error)
+        )
+          throw error;
+        // An unavailable offline page must not prevent project repair.
+        this.options.log?.warn(
+          { shareId: share.id, projectId, err: error },
+          'public preview stays unreachable during the project change: its offline connector did not start',
+        );
+      }
+    }
   }
 
   async withDevServerMutation<T>(devServerId: string, mutation: () => Promise<T>): Promise<T> {
@@ -1008,7 +968,7 @@ export class PreviewShareManager {
       shares
         .filter((share) => ACTIVE_STATES.includes(share.state))
         .map(async (share) => {
-          const claimed = await this.options.store.transitionPublicPreviewShare(
+          const claimed = await this.changes.transition(
             share.id,
             ['creating', 'active'],
             'revoking',
@@ -1021,16 +981,11 @@ export class PreviewShareManager {
             current.connectorContainerId ?? current.connectorContainerName,
           );
           await this.options.edge.remove(current.id);
-          await this.options.store.transitionPublicPreviewShare(
-            current.id,
-            ['revoking'],
-            'revoked',
-            {
-              connectorContainerId: null,
-              revokedAt: current.revokedAt ?? current.updatedAt,
-              failure: current.failure,
-            },
-          );
+          await this.changes.transition(current.id, ['revoking'], 'revoked', {
+            connectorContainerId: null,
+            revokedAt: current.revokedAt ?? current.updatedAt,
+            failure: current.failure,
+          });
           this.notifyEnded(current);
         }),
     );
@@ -1046,20 +1001,16 @@ export class PreviewShareManager {
   async stop(id: string, terminal: 'revoked' | 'expired' = 'revoked'): Promise<boolean> {
     const record = await this.options.store.getPublicPreviewShare(id);
     if (!record) return false;
-    const claimed = await this.options.store.transitionPublicPreviewShare(
-      id,
-      ['creating', 'active'],
-      'revoking',
-      { revokedAt: this.now() },
-    );
+    const claimed = await this.changes.transition(id, ['creating', 'active'], 'revoking', {
+      revokedAt: this.now(),
+    });
     const current = claimed ?? (await this.options.store.getPublicPreviewShare(id));
     if (!current || current.state === 'revoked' || current.state === 'expired') return true;
     if (current.state !== 'revoking') return false;
     const startedAt = performance.now();
     await this.creations.get(id);
     const waitedForCreationMs = Math.round(performance.now() - startedAt);
-    // Timed separately because they run in parallel: the slower of the two is
-    // what the user waits for, and the total alone would not say which.
+    // Time parallel cleanup steps separately to identify the slower one.
     const timed = async (operation: () => Promise<void>): Promise<number> => {
       const began = performance.now();
       await operation();
@@ -1075,10 +1026,7 @@ export class PreviewShareManager {
       timed(() => this.options.edge.remove(id)),
     ]);
     const [connectorRemove, uplinkRemove] = cleanup;
-    // A queued Uplink removal is durable: it is persisted before this error is
-    // raised and retried whenever the Uplink connects. Treating it as a failure
-    // left the share in `revoking` for as long as the Uplink was unreachable,
-    // so stopping it answered 500 and every Repair of its project aborted.
+    // A durable queued Uplink removal can finish once the Uplink reconnects.
     const uplinkQueued =
       uplinkRemove?.status === 'rejected' &&
       uplinkRemove.reason instanceof PreviewShareRemovalQueuedError;
@@ -1104,7 +1052,7 @@ export class PreviewShareManager {
     }
     const resolvedTerminal =
       current.expiresAt.getTime() <= this.now().getTime() ? 'expired' : terminal;
-    await this.options.store.transitionPublicPreviewShare(id, ['revoking'], resolvedTerminal, {
+    await this.changes.transition(id, ['revoking'], resolvedTerminal, {
       connectorContainerId: null,
       revokedAt: current.revokedAt ?? current.updatedAt,
     });
@@ -1128,12 +1076,9 @@ export class PreviewShareManager {
   async finishExpiredByUplink(id: string): Promise<void> {
     const record = await this.options.store.getPublicPreviewShare(id);
     if (!record || !ACTIVE_STATES.includes(record.state)) return;
-    const claimed = await this.options.store.transitionPublicPreviewShare(
-      id,
-      ['creating', 'active'],
-      'revoking',
-      { revokedAt: this.now() },
-    );
+    const claimed = await this.changes.transition(id, ['creating', 'active'], 'revoking', {
+      revokedAt: this.now(),
+    });
     const current = claimed ?? (await this.options.store.getPublicPreviewShare(id));
     if (!current || current.state !== 'revoking') return;
     await this.creations.get(id);
@@ -1141,7 +1086,7 @@ export class PreviewShareManager {
       this.options.docker,
       current.connectorContainerId ?? current.connectorContainerName,
     );
-    await this.options.store.transitionPublicPreviewShare(id, ['revoking'], 'expired', {
+    await this.changes.transition(id, ['revoking'], 'expired', {
       connectorContainerId: null,
       revokedAt: current.revokedAt ?? current.updatedAt,
     });
@@ -1184,6 +1129,7 @@ export class PreviewShareManager {
         failures.push(error);
       }
     }
+    await sweepEndedConnectors(this.options);
     if (failures.length > 0) {
       throw new AggregateError(failures, 'one or more public previews did not reconcile');
     }
@@ -1232,12 +1178,7 @@ export class PreviewShareManager {
               devServer.containerPort !== String(share.targetPort) ||
               !(await this.options.isDevServerRunning({ project, devServer }));
           } else if (session && share.targetPort !== null) {
-            // A reused port must never expose another session on the retained link.
-            offline = !(await this.sessionPortReachable(
-              project,
-              session.worktree,
-              share.targetPort,
-            ));
+            offline = !(await this.sessionPortAuthorized(project, session, share.targetPort, null));
           }
         }
       }
@@ -1292,22 +1233,21 @@ export class PreviewShareManager {
       ? await this.options.store.getSession(share.sessionId)
       : undefined;
     const project = await this.options.store.getProject(share.projectId);
+    const authority = instance && (await managedRunProviderCurrent(this.options.store, instance));
     if (
       !instance ||
       !project ||
       instance.projectId !== project.id ||
-      session?.projectId !== project.id
+      session?.projectId !== project.id ||
+      (authority === false && instance.desired === 'running')
     ) {
       await this.stop(share.id);
       return;
     }
+    const target = await this.previewSandbox(project, instance.id);
     const sandbox =
       project.state === 'active'
-        ? await this.options.docker
-            .inspectContainer(
-              (await this.previewSandbox(project, share.managedInstanceId)).containerName,
-            )
-            .catch(() => undefined)
+        ? await this.options.docker.inspectContainer(target.containerName).catch(() => undefined)
         : undefined;
     try {
       if (sandbox) assertPreviewNetworkSupported(sandbox);
@@ -1318,9 +1258,15 @@ export class PreviewShareManager {
     }
     let offline = true;
     let generation = share.containerGeneration;
-    if (sandbox !== undefined && instance.state === 'running' && instance.desired === 'running') {
+    if (
+      authority &&
+      sandbox !== undefined &&
+      instance.state === 'running' &&
+      instance.desired === 'running'
+    ) {
       const currentGeneration = containerGenerationOf(sandbox);
-      const listeners = (await this.options.listListeningProcesses?.(project)) ?? [];
+      const listeners =
+        (await this.options.listListeningProcesses?.(target, { fresh: true })) ?? [];
       offline =
         !sandbox.running ||
         !currentGeneration ||
@@ -1341,15 +1287,14 @@ export class PreviewShareManager {
       ?.slice('VERITY_PREVIEW_TARGET_ORIGIN='.length);
     const preparedPort = offline
       ? instance.sandboxPort
-      : ((await this.options.prepareTargetPort?.(project, instance.sandboxPort)) ??
+      : ((await this.options.prepareTargetPort?.(target, instance.sandboxPort)) ??
         instance.sandboxPort);
     if (
       connector?.running &&
       wasOffline === offline &&
       (offline ||
         (share.containerGeneration === generation &&
-          origin ===
-            `http://${(await this.previewSandbox(project, share.managedInstanceId)).containerName}:${preparedPort}`))
+          origin === `http://${target.containerName}:${preparedPort}`))
     )
       return;
     await this.replaceConnector(
@@ -1380,16 +1325,11 @@ export class PreviewShareManager {
       offline,
     );
     try {
-      const updated = await this.options.store.transitionPublicPreviewShare(
-        share.id,
-        ['active'],
-        'active',
-        {
-          connectorContainerId: id,
-          ...(share.targetPort === null ? {} : { targetPort: share.targetPort }),
-          containerGeneration: share.containerGeneration,
-        },
-      );
+      const updated = await this.changes.transition(share.id, ['active'], 'active', {
+        connectorContainerId: id,
+        ...(share.targetPort === null ? {} : { targetPort: share.targetPort }),
+        containerGeneration: share.containerGeneration,
+      });
       if (!updated) await removeContainer(this.options.docker, id);
     } catch (error) {
       await removeContainer(this.options.docker, id);
@@ -1405,7 +1345,8 @@ export class PreviewShareManager {
     timer?: PhaseTimer,
     offline = false,
   ): Promise<string> {
-    const project = await this.options.store.getProject(share.projectId);
+    const record = await this.options.store.getProject(share.projectId);
+    const project = record && (await this.previewSandbox(record, share.managedInstanceId));
     const targetPort =
       offline || share.targetPort === null || !project
         ? share.targetPort
@@ -1459,14 +1400,14 @@ export class PreviewShareManager {
       created = await this.options.docker.createContainer(spec);
     }
     try {
+      if (!offline) await assertManagedConnectorTarget(this.options, share, targetContainerName);
       await this.options.docker.startContainer(created.id);
       timer?.mark('connectorStart');
       await this.waitConnectorReady(created.id);
       timer?.mark('connectorReady');
       return created.id;
     } catch (error) {
-      // A failed removal propagates as itself: the connector it leaves behind
-      // would collide with the next one by name, so nothing may skip past it.
+      // A failed removal propagates: a leftover connector would collide by name.
       await removeContainer(this.options.docker, created.id);
       if (typeof error === 'object' && error !== null) removedUnreadyConnectorFailures.add(error);
       throw error;
@@ -1527,13 +1468,15 @@ export class PreviewShareManager {
     ) {
       throw new PreviewShareConflictError('project is outside Verity storage');
     }
-    const clone = await realpath(clonePath).catch(() => {
-      throw new PreviewShareConflictError('project checkout does not exist');
+    const clone = await realpath(clonePath).catch((cause: unknown) => {
+      throw new PreviewShareConflictError('project checkout does not exist', { cause });
     });
     if (!worktree) return clone;
     const source = resolve(worktree);
-    const canonical = await realpath(source).catch(() => undefined);
-    const within = canonical ? relative(clone, canonical).split('\\').join('/') : undefined;
+    const canonical = await realpath(source).catch((cause: unknown) => {
+      throw new PreviewShareConflictError('session worktree does not exist', { cause });
+    });
+    const within = relative(clone, canonical).split('\\').join('/');
     if (
       canonical !== source ||
       !within ||
@@ -1541,7 +1484,9 @@ export class PreviewShareManager {
       within.startsWith('../') ||
       posix.isAbsolute(within)
     ) {
-      throw new PreviewShareConflictError('session worktree is outside the project checkout');
+      throw new PreviewShareConflictError('session worktree is outside the project checkout', {
+        cause: new Error('unsafe static directory'),
+      });
     }
     return source;
   }
@@ -1676,28 +1621,6 @@ export class PreviewShareUpstreamError extends Error {}
 /** Revocation is durable locally, but Uplink has not acknowledged it yet. */
 export class PreviewShareRemovalQueuedError extends Error {}
 
-function publicShare(record: PublicPreviewShareRecord): PublicPreviewShare {
-  return {
-    id: record.id,
-    projectId: record.projectId,
-    devServerId: record.devServerId,
-    managedInstanceId: record.managedInstanceId ?? null,
-    targetKind: record.targetKind ?? 'dev-server',
-    targetPort: record.targetPort,
-    staticPath: record.staticPath ?? null,
-    sessionId: record.sessionId ?? null,
-    state: record.state,
-    publicOrigin: record.publicOrigin,
-    pin: record.pin!,
-    pinLocked: record.pinLocked ?? false,
-    expiresAt: record.expiresAt,
-    revokedAt: record.revokedAt,
-    failure: record.failure,
-    createdAt: record.createdAt,
-    updatedAt: record.updatedAt,
-  };
-}
-
 /** A live share of `port` in `sessionId`, as opposed to that session's folder share. */
 function sessionPortShare(
   share: PublicPreviewShareRecord,
@@ -1826,9 +1749,7 @@ async function assertEligibleSandbox(
     ) {
       continue;
     }
-    // Compare against the source the provisioner actually binds, not a guessed
-    // suffix: since seeds are published atomically the source is `<root>/.current`,
-    // and a hard-coded suffix rejected every share once that layout changed.
+    // Match the provisioner's actual seed path, including atomic `.current` layouts.
     if (
       mount.readWrite === STANDARD_MOUNTS.agentSeed.writable &&
       mount.destination === STANDARD_MOUNTS.agentSeed.target &&
@@ -2180,14 +2101,6 @@ async function hashPin(pin: string): Promise<string> {
     scrypt(pin, salt, 32, (error, key) => (error ? reject(error) : resolve(key))),
   );
   return `scrypt:${salt}:${derived.toString('hex')}`;
-}
-
-async function removeContainer(docker: DockerClient, id: string): Promise<void> {
-  try {
-    await docker.removeContainer(id);
-  } catch (error) {
-    if (!(error instanceof DockerError && error.kind === 'container_not_found')) throw error;
-  }
 }
 
 function safeFailure(error: unknown): string {

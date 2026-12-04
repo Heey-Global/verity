@@ -1,3 +1,4 @@
+import { ForegroundUpdateSync } from '../components/ForegroundUpdateSync';
 import { completeMcpOAuthPopup } from '../lib/mcpOAuth';
 import { startRuntimeDiagnostics, setRuntimeDiagnosticsScreen } from '../lib/runtimeDiagnostics';
 // Root layout mounts the provider stack (gesture handler + safe area) and the themed router
@@ -7,12 +8,19 @@ import { startRuntimeDiagnostics, setRuntimeDiagnosticsScreen } from '../lib/run
 import { VerityBubble } from '../components/VerityBubble';
 import { BrowserAlertHost } from '../components/ui/BrowserAlertHost';
 import { installBrowserAlerts } from '../lib/browserAlerts';
+import { AppErrorBoundary } from '../components/AppErrorBoundary';
+import {
+  installFatalErrorCapture,
+  setLastCrashRoute,
+  shareCrash,
+  takeUnseenCrash,
+} from '../lib/lastCrash';
 
 import { Link, Redirect, router, Stack, useGlobalSearchParams, usePathname } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
-  AppState,
+  Alert,
   Appearance,
   Platform,
   Pressable,
@@ -34,6 +42,7 @@ import { KeyCommands } from '../components/KeyCommands';
 import { LiveConnectionLifecycle } from '../components/LiveConnectionLifecycle';
 import { WindowControlsProbe } from '../components/WindowControls';
 import { useServerUpdateNotice } from '../lib/serverUpdateBadge';
+import { useIsAdministrator } from '../lib/useIsAdministrator';
 import {
   serverUpdateBannerFor,
   useServerUpdateBannerDismissal,
@@ -41,7 +50,7 @@ import {
 import { installHardwareKeyboardDetection } from '../hardwareKeyboard';
 import { useOnboardingGate } from '../hooks/useOnboardingGate';
 import { restoreUnprotectedAuthToken } from '../lib/authToken';
-import { applyStartupUpdate, downloadAppUpdate } from '../lib/automaticUpdates';
+import { applyStartupUpdate } from '../lib/automaticUpdates';
 import { getVerityBaseUrl, hydrateVerityBaseUrl } from '../lib/client';
 import { isDemoMode, useDemoRevision } from '../lib/demoMode';
 import { restoreOtherServerCredentials, useServerRevision } from '../lib/serverSwitch';
@@ -68,14 +77,37 @@ import { NO_WINDOW_CONTROLS_INSET, type WindowControlsInset } from '../lib/windo
 // in app.config.ts (which only applies to freshly built binaries).
 if (Platform.OS !== 'web') Appearance.setColorScheme('dark');
 
+// Keep the message of a fatal JavaScript error before the native abort erases it.
+installFatalErrorCapture();
+
 installBrowserAlerts();
 
 // Complete the popup before setup/auth redirects can discard the OAuth callback.
 completeMcpOAuthPopup();
 
-const FOREGROUND_UPDATE_POLL_MS = 30_000;
-
 export default function RootLayout() {
+  return (
+    <AppErrorBoundary>
+      <RootLayoutContent />
+    </AppErrorBoundary>
+  );
+}
+
+/** Tell the operator once that the previous launch ended in a JavaScript crash. */
+function announceLastCrash(): void {
+  const record = takeUnseenCrash();
+  if (record === null) return;
+  Alert.alert(
+    'Verity stopped unexpectedly',
+    `${record.message.slice(0, 300)}\n\nThe details stay under Settings › Diagnostics.`,
+    [
+      { text: 'Share details', onPress: () => void shareCrash(record).catch(() => undefined) },
+      { text: 'OK', style: 'cancel' },
+    ],
+  );
+}
+
+function RootLayoutContent() {
   useEffect(() => startRuntimeDiagnostics(), []);
   const { theme } = useUnistyles();
   const demoRevision = useDemoRevision();
@@ -141,6 +173,10 @@ export default function RootLayout() {
     };
   }, []);
 
+  useEffect(() => {
+    if (hydrated) announceLastCrash();
+  }, [hydrated]);
+
   if (!hydrated || !fontsReady) {
     return (
       <GestureHandlerRootView style={{ flex: 1, backgroundColor: theme.colors.background }}>
@@ -164,6 +200,7 @@ function HydratedRoot() {
   const pathname = usePathname();
   useEffect(() => {
     setRuntimeDiagnosticsScreen(pathname);
+    setLastCrashRoute(pathname);
   }, [pathname]);
   const params = useGlobalSearchParams<{ id?: string; selected?: string }>();
   const handleSearchShortcut = useCallback(
@@ -364,27 +401,6 @@ function HydratedRoot() {
   );
 }
 
-function ForegroundUpdateSync() {
-  useEffect(() => {
-    let appState = AppState.currentState;
-    const checkIfActive = (): void => {
-      if (AppState.currentState === 'active') void downloadAppUpdate();
-    };
-    const subscription = AppState.addEventListener('change', (nextState) => {
-      const becameActive = nextState === 'active' && appState !== 'active';
-      appState = nextState;
-      if (becameActive) void downloadAppUpdate();
-    });
-    const timer = setInterval(checkIfActive, FOREGROUND_UPDATE_POLL_MS);
-    return () => {
-      subscription.remove();
-      clearInterval(timer);
-    };
-  }, []);
-
-  return null;
-}
-
 function AppHeader({
   navigation,
   route,
@@ -429,6 +445,8 @@ function AppHeader({
   // header — so the screen tells the hook whether to poll at all rather than
   // filtering its answer afterwards.
   const pendingServerUpdate = useServerUpdateNotice(isHome);
+  // Only administrators create projects; a member's tap would only be refused.
+  const administrator = useIsAdministrator(isHome);
   const bannerDismissal = useServerUpdateBannerDismissal(
     pendingServerUpdate?.baseUrl ?? null,
     pendingServerUpdate?.version ?? null,
@@ -461,17 +479,19 @@ function AppHeader({
                   <Icon name="more-horizontal" size={19} color={theme.colors.textMuted} />
                 </Pressable>
               </Link>
-              <Link href="/new-project" accessibilityLabel="New project" asChild>
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.headerIconButton,
-                    pressed ? styles.headerPressed : null,
-                  ]}
-                  accessibilityRole="button"
-                >
-                  <Icon name="folder-plus" size={20} color={theme.colors.signature} />
-                </Pressable>
-              </Link>
+              {administrator === true ? (
+                <Link href="/new-project" accessibilityLabel="New project" asChild>
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.headerIconButton,
+                      pressed ? styles.headerPressed : null,
+                    ]}
+                    accessibilityRole="button"
+                  >
+                    <Icon name="folder-plus" size={20} color={theme.colors.signature} />
+                  </Pressable>
+                </Link>
+              ) : null}
             </>
           ) : null}
           {/* Never on the overview: home is the root of every path through the

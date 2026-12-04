@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SessionRecord } from '@verity/store';
 import type { PullRequestStatus } from './github.js';
-import { createSessionPrCache } from './session-pr-cache.js';
+import { SETTLED_MERGED_READ_MS, createSessionPrCache } from './session-pr-cache.js';
 
 const session: SessionRecord = {
   sessionId: 's1',
@@ -389,4 +389,318 @@ it('keeps explicit observation failures non-actionable and backed off', async ()
   now = 15_000;
   await cache.get(session);
   expect(load).toHaveBeenCalledTimes(1);
+});
+
+describe('fresh reads for an opened session', () => {
+  // Opening a session must show the forge's status now, not one up to thirty
+  // seconds old; several devices opening it at once must still cost one read.
+  it('reads fresh for an opened session, once per two seconds, sharing reads on their way', async () => {
+    let now = 0;
+    const load = vi.fn<() => Promise<PullRequestStatus | null>>().mockResolvedValue(pr);
+    const changes = vi.fn();
+    const cache = createSessionPrCache({ load, now: () => now, onChange: changes });
+    await cache.get(session);
+    expect(load).toHaveBeenCalledTimes(1);
+
+    // Within the normal interval a plain read keeps the cached status.
+    now = 5_000;
+    await cache.get(session);
+    expect(load).toHaveBeenCalledTimes(1);
+
+    // Opened: read now, and devices opening it at the same moment share it.
+    load.mockResolvedValue({ ...pr, pipeline: 'success' });
+    const opened = [cache.get(session, { fresh: true }), cache.get(session, { fresh: true })];
+    await expect(Promise.all(opened)).resolves.toMatchObject([
+      { pipeline: 'success' },
+      { pipeline: 'success' },
+    ]);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(changes).toHaveBeenLastCalledWith(
+      session,
+      expect.objectContaining({ pipeline: 'success' }),
+    );
+
+    // Reopened within two seconds: the read that just finished answers.
+    now = 6_000;
+    await cache.get(session, { fresh: true });
+    expect(load).toHaveBeenCalledTimes(2);
+    now = 7_000;
+    await cache.get(session, { fresh: true });
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps a failing forge on its backoff when asked fresh', async () => {
+    let now = 0;
+    const load = vi
+      .fn<() => Promise<PullRequestStatus | null>>()
+      .mockRejectedValue(new Error('rate limited'));
+    const cache = createSessionPrCache({ load, now: () => now });
+    await cache.get(session);
+    now = 3_000;
+    await cache.get(session, { fresh: true });
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  // Without this gate every opening of a long-merged session costs a forge read.
+  it('keeps a merged pull request on its slow cadence when asked fresh', async () => {
+    let now = 0;
+    const load = vi
+      .fn<() => Promise<PullRequestStatus | null>>()
+      .mockResolvedValue({ ...pr, phase: 'merged', pipeline: 'success' });
+    const cache = createSessionPrCache({ load, now: () => now });
+    await cache.get(session);
+    now = 3_000;
+    await cache.get(session, { fresh: true });
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+});
+
+// The branch list shows an observation as it is only while it is younger than
+// a bound. Activity moves the read time back to ask again soon; were the age
+// taken from it, every pending refresh after agent activity would look stale
+// and the session would show a lone Refresh again.
+it('ages an observation from its read, not from an invalidation or a pending read', async () => {
+  let now = 0;
+  const later = deferred<PullRequestStatus | null>();
+  const load = vi
+    .fn<() => Promise<PullRequestStatus | null>>()
+    .mockResolvedValueOnce(pr)
+    .mockReturnValue(later.promise);
+  const cache = createSessionPrCache({ load, now: () => now });
+  expect(cache.age(session.worktree)).toBeUndefined();
+  await cache.get(session);
+  now = 10_000;
+  cache.invalidate(session.worktree, true);
+  void cache.get(session);
+  await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  expect(cache.age(session.worktree)).toBe(10_000);
+  // The route masks by how long the refresh is out, not by the age alone.
+  now = 25_000;
+  expect(cache.pendingFor(session.worktree)).toBe(15_000);
+  later.resolve(pr);
+  await vi.waitFor(() => expect(cache.pendingFor(session.worktree)).toBeUndefined());
+});
+
+// Agent activity replaces a read that is still out. Restarting the clock with
+// each replacement would let a forge that never answers keep Merge on screen.
+it('counts a refresh as out since the first read the forge has not answered', async () => {
+  let now = 0;
+  const hung = new Promise<PullRequestStatus | null>(() => undefined);
+  const load = vi
+    .fn<() => Promise<PullRequestStatus | null>>()
+    .mockResolvedValueOnce(pr)
+    .mockReturnValue(hung);
+  const cache = createSessionPrCache({ load, now: () => now });
+  await cache.get(session);
+  now = 10_000;
+  cache.invalidate(session.worktree, true);
+  void cache.get(session);
+  await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  now = 20_000;
+  cache.invalidate(session.worktree, true);
+  void cache.get(session);
+  now = 45_000;
+  expect(cache.pendingFor(session.worktree)).toBe(35_000);
+});
+
+// A busy agent turn replaces reads faster than the forge answers them. The
+// forge is healthy as long as it answers one of them, replaced or not.
+it('counts a refresh as out only since the forge last answered', async () => {
+  let now = 0;
+  const first = deferred<PullRequestStatus | null>();
+  const load = vi
+    .fn<() => Promise<PullRequestStatus | null>>()
+    .mockResolvedValueOnce(pr)
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValue(new Promise<PullRequestStatus | null>(() => undefined));
+  const cache = createSessionPrCache({ load, now: () => now });
+  await cache.get(session);
+  now = 10_000;
+  cache.invalidate(session.worktree, true);
+  void cache.get(session);
+  await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  now = 20_000;
+  cache.invalidate(session.worktree, true);
+  void cache.get(session);
+  now = 28_000;
+  first.resolve(pr);
+  await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(3));
+  now = 45_000;
+  expect(cache.pendingFor(session.worktree)).toBe(17_000);
+});
+
+// An error is no answer: a replaced read that failed must not make a hung
+// refresh look fresh and keep Merge on screen.
+it('does not count a failed replaced read as an answer', async () => {
+  let now = 0;
+  const first = deferred<PullRequestStatus | null>();
+  const load = vi
+    .fn<() => Promise<PullRequestStatus | null>>()
+    .mockResolvedValueOnce(pr)
+    .mockReturnValueOnce(first.promise.then(() => Promise.reject(new Error('forge down'))))
+    .mockReturnValue(new Promise<PullRequestStatus | null>(() => undefined));
+  const cache = createSessionPrCache({ load, now: () => now });
+  await cache.get(session);
+  now = 10_000;
+  cache.invalidate(session.worktree, true);
+  void cache.get(session);
+  await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  now = 20_000;
+  cache.invalidate(session.worktree, true);
+  void cache.get(session);
+  now = 28_000;
+  first.resolve(null);
+  await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(3));
+  now = 45_000;
+  expect(cache.pendingFor(session.worktree)).toBe(35_000);
+});
+
+// Reads run one at a time. A read queued behind others' waits on the queue;
+// while the forge answers them, masking its status would bring back the lone
+// Refresh even though nothing is wrong.
+it('counts a queued refresh as out only since the forge last answered any read', async () => {
+  let now = 0;
+  const cache = createSessionPrCache({ load: async () => pr, now: () => now });
+  await cache.get(session);
+  const other = (id: string) => ({ ...session, sessionId: id, worktree: `/wt/${id}` });
+  const first = deferred<PullRequestStatus | null>();
+  const second = deferred<PullRequestStatus | null>();
+  void cache.get(other('o1'), { load: () => first.promise });
+  void cache.get(other('o2'), { load: () => second.promise });
+  now = 1_000;
+  cache.invalidate(session.worktree, true);
+  void cache.get(session, { load: () => new Promise(() => undefined) });
+  now = 25_000;
+  first.resolve(pr);
+  await vi.waitFor(() => expect(cache.pendingFor('/wt/o1')).toBeUndefined());
+  now = 40_000;
+  // Still queued behind o2: counted from o1's answer, not from its own ask.
+  expect(cache.pendingFor(session.worktree)).toBe(15_000);
+  // Leaving the queue starts its own wait on the forge, not the queue's.
+  second.resolve(pr);
+  await vi.waitFor(() => expect(cache.pendingFor('/wt/o2')).toBeUndefined());
+  now = 45_000;
+  expect(cache.pendingFor(session.worktree)).toBe(5_000);
+});
+
+// Most sessions the sweep reads have been quiet for days; reading their pull
+// requests every two minutes spent quota on state that does not move.
+it('reads a dormant session in the background every half hour unless CI runs', async () => {
+  const reads = async (status: PullRequestStatus, dormant: boolean) => {
+    let now = 0;
+    const load = vi.fn(async () => status);
+    const cache = createSessionPrCache({ load, now: () => now });
+    for (; now < 2 * 60 * 60_000; now += 30_000)
+      await cache.get(session, { background: true, dormant });
+    return load.mock.calls.length;
+  };
+  const quiet: PullRequestStatus = {
+    ...pr,
+    pipeline: 'success',
+    mergeable: true,
+    checks: { completed: 1, total: 1, successful: 1, failed: 0, pending: 0 },
+  };
+  expect(await reads(quiet, false)).toBe(60);
+  expect(await reads(quiet, true)).toBe(4);
+  expect(await reads({ ...quiet, phase: 'merged' }, true)).toBe(4);
+  // A repair or a ready notification waits for running CI.
+  expect(await reads(pr, true)).toBe(240);
+});
+
+// A viewer's read is never stretched.
+it('keeps a viewer read of a dormant session at the foreground cadence', async () => {
+  let now = 0;
+  const load = vi.fn(async () => pr);
+  const cache = createSessionPrCache({ load, now: () => now });
+  await cache.get(session, { background: true, dormant: true });
+  now = 20_000;
+  await cache.get(session, { dormant: true });
+  expect(load).toHaveBeenCalledTimes(2);
+});
+
+// A failed read of a dormant session's pull request is a retry like any other,
+// not its half-hourly read: the failure backoff decides when to ask again.
+it('retries a failed read of a dormant session on the failure backoff', async () => {
+  let now = 0;
+  const load = vi
+    .fn<() => Promise<PullRequestStatus | null>>()
+    .mockResolvedValueOnce({ ...pr, pipeline: 'success' })
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValue({ ...pr, pipeline: 'success' });
+  const cache = createSessionPrCache({ load, now: () => now });
+  await cache.get(session, { background: true, dormant: true });
+  now = 31 * 60_000;
+  await cache.get(session, { background: true, dormant: true });
+  expect(load).toHaveBeenCalledTimes(2);
+  now += 30_000;
+  await cache.get(session, { background: true, dormant: true });
+  expect(load).toHaveBeenCalledTimes(3);
+});
+
+// Merged sessions were most of the overview's GitHub quota: each was re-read
+// every five minutes for a head lookup and its merge commit's workflow runs,
+// though a green merged pull request no longer changes on its own.
+describe('a merged pull request with green CI', () => {
+  const green: PullRequestStatus = {
+    ...pr,
+    pipeline: 'success',
+    checks: { completed: 1, total: 1, successful: 1, failed: 0, pending: 0 },
+  };
+  const WINDOW_MS = 2 * 60 * 60_000;
+  const reads = async (status: PullRequestStatus, background: boolean) => {
+    let now = 0;
+    const load = vi.fn(async () => status);
+    const cache = createSessionPrCache({ load, now: () => now });
+    for (; now < WINDOW_MS; now += 30_000) await cache.get(session, { background });
+    return load.mock.calls.length;
+  };
+
+  it('is read by the sweep every half hour', async () => {
+    expect(await reads({ ...green, phase: 'merged' }, true)).toBe(
+      WINDOW_MS / SETTLED_MERGED_READ_MS,
+    );
+  });
+
+  // A closed pull request can be reopened on the forge with no session activity.
+  it('leaves a closed one at five minutes', async () => {
+    expect(await reads({ ...green, phase: 'closed' }, true)).toBe(24);
+  });
+
+  it('keeps the five-minute cadence while CI is unfinished or failed', async () => {
+    // A failure is reported fail-fast, and a re-run on the merge commit is common.
+    expect(await reads({ ...green, phase: 'merged', pipeline: 'failure' }, true)).toBe(24);
+    expect(await reads({ ...pr, phase: 'merged', pipeline: 'running' }, true)).toBe(24);
+    expect(await reads({ ...pr, phase: 'merged', pipeline: 'pending' }, true)).toBe(24);
+    // Just merged: both providers read the merge commit, which has no runs yet.
+    expect(
+      await reads(
+        {
+          ...green,
+          phase: 'merged',
+          pipeline: 'unknown',
+          checks: { completed: 0, total: 0, successful: 0, failed: 0, pending: 0 },
+        },
+        true,
+      ),
+    ).toBe(24);
+  });
+
+  it('keeps the five-minute cadence for a viewer', async () => {
+    expect(await reads({ ...green, phase: 'merged' }, false)).toBe(24);
+  });
+
+  // Further work on the branch reaches the overview through the session's
+  // activity, which forgets the observation; the long cadence must not hide it.
+  it('reads again at once after the session invalidates it', async () => {
+    let now = 0;
+    const load = vi.fn(async () => ({ ...green, phase: 'merged' as const }));
+    const cache = createSessionPrCache({ load, now: () => now });
+    await cache.get(session, { background: true });
+    now = 60_000;
+    await cache.get(session, { background: true });
+    expect(load).toHaveBeenCalledTimes(1);
+    cache.invalidate(session.worktree, true);
+    await cache.get(session, { background: true });
+    expect(load).toHaveBeenCalledTimes(2);
+  });
 });

@@ -5,6 +5,7 @@ import {
   inboxItems,
   markerAttention,
   projectDisplayName,
+  recentSessions,
   sessionWorkSections,
   retainWorkMembers,
   WORK_PROBLEM_LABELS,
@@ -21,6 +22,7 @@ import {
   type ProjectRecord,
   type SessionStatus,
   type SessionSummary,
+  type SessionAgentMark,
   type SessionTile,
   type VerityClient,
   projectTitle,
@@ -37,6 +39,8 @@ import { AnswerButtons, AnswerSheet } from './AnswerSheet';
 import { SessionMarkerColumn, sessionMarkers, sessionMarkersLabel } from '../SessionMarkerColumn';
 import { SwipeableSessionRow } from '../SessionRowActions';
 import { SessionSettingsDialog } from '../SessionSettingsDialog';
+import { projectAccess, sessionProjectAccess } from '../../lib/projectAccess';
+import { useIsAdministrator } from '../../lib/useIsAdministrator';
 import type { IconName } from '../Icon';
 import { deleteSessionRequest } from '../../lib/deleteSessionRequest';
 import {
@@ -51,9 +55,8 @@ import {
   TileMark,
   useConfirm,
 } from '../ui';
-import type { TileMarkGlyph, TileMarkTone } from '../ui';
+import type { Leading, TileMarkGlyph, TileMarkTone } from '../ui';
 import type { StatusIntent } from '../ui/Status';
-import { isLinkableSession } from '../../lib/sessionLinks';
 import { useSessionPreviews } from '../../lib/sessionPreviews';
 import { useUnread } from '../../hooks/useUnread';
 
@@ -85,6 +88,16 @@ const TONE_INTENT: Record<InboxItem['tone'], StatusIntent> = {
 
 const FLAG_TAG = WORK_PROBLEM_LABELS;
 
+/** The tile corner of a "Needs you" entry, in the tone of the tag it carries. */
+const WAITING_TONE: Record<StatusIntent, TileMarkTone> = {
+  action: 'action',
+  ready: 'success',
+  needsSetup: 'attention',
+  transient: 'action',
+  optional: 'muted',
+  unknown: 'muted',
+};
+
 /** Answers a row can give in place. A permission is never a row: it is drawn as
  *  its card, which has room for the request to read before allowing it. */
 const IN_PLACE: ReadonlySet<InboxAction['kind']> = new Set([
@@ -92,6 +105,7 @@ const IN_PLACE: ReadonlySet<InboxAction['kind']> = new Set([
   'merge',
   'resume',
   'repair_project',
+  'qa_decision',
 ]);
 
 export { isActive };
@@ -104,9 +118,17 @@ function openSandbox(projectId: string) {
 export type NeedsYouEntry = SessionWorkEntry;
 export const nowSections = sessionWorkSections;
 
-/** Which sessions the All and favorites filters keep. */
-export function workFilter(session: SessionSummary, filter: Exclude<WorkFilter, 'now'>): boolean {
-  return filter === 'all' || session.favorite === true;
+/**
+ * Which sessions the All and favorites filters keep. All leaves out the sessions
+ * QA works its cases in; a session the user made a favorite stays one.
+ */
+export function workFilter(
+  session: SessionSummary,
+  filter: Exclude<WorkFilter, 'now'>,
+  hidden?: ReadonlySet<string>,
+): boolean {
+  if (filter === 'favorites') return session.favorite === true;
+  return hidden?.has(session.sessionId) !== true;
 }
 
 // The tile's phase glyph: git symbols for code, so a pull request's verdict is
@@ -160,6 +182,15 @@ function workSubtitle(session: SessionSummary, unread: boolean): string | undefi
   return session.model ? modelDisplayName(session.model) : undefined;
 }
 
+/** The item carries its own answers or input, beyond a way into the session. */
+function decidedInPlace(item: InboxItem): boolean {
+  return (
+    (item.kind === 'permission' && item.message !== undefined) ||
+    item.lines !== undefined ||
+    item.actions.some((action) => action.kind !== 'open_session')
+  );
+}
+
 /** What an item asks, under its session's name: the question, else what happened. */
 function itemSubtitle(item: InboxItem, label: string): string | undefined {
   return item.title === label ? item.message : item.title;
@@ -180,8 +211,8 @@ function itemSubtitle(item: InboxItem, label: string): string | undefined {
  *
  * Each row leads with its {@link sessionTile}: the pull request's phase and
  * verdict, else automation, else a neutral tile, with the agent's state (working,
- * new answer, waiting) as the tile's top mark; a "Needs you" row keeps the status
- * dot of what it waits for. The trailing column keeps the star, automation and
+ * new answer, waiting) as the tile's top mark; in "Needs you" that corner takes
+ * the tone of what it waits for, and a permission card leads with the same tile. The trailing column keeps the star, automation and
  * link markers. A row opens its session; swipe actions
  * and the browser context menu offer favorite, session settings (rename, move,
  * linked sessions) and delete.
@@ -192,10 +223,13 @@ export function ProjectWork({
   sessions: serverSessions,
   feed,
   leadingRows = [],
+  qaSessions,
+  hiddenSessions,
   initialFilter = 'now',
   layoutRevision = 0,
   overview = false,
   projects = [],
+  viewer,
   onSectionsChange,
   onOpenSession,
   selectedSessionId,
@@ -213,10 +247,18 @@ export function ProjectWork({
   feed?: InboxFeed | undefined;
   /** Rows the page adds at the top of "Needs you", such as severe findings. */
   leadingRows?: readonly ReactElement[];
+  /** Sessions QA started or sent repairs to: marked "From QA". */
+  qaSessions?: ReadonlySet<string> | undefined;
+  /** Sessions QA works its cases in: reached through the case on the QA page,
+   *  listed here only while they wait for the user. */
+  hiddenSessions?: ReadonlySet<string> | undefined;
   initialFilter?: WorkFilter;
   /** Home reuses the same list without the project-only toolbar. */
   overview?: boolean;
   projects?: readonly ProjectRecord[];
+  /** The person's rights in `projectId`, for a list of one project's sessions;
+   *  a session of a project in `projects` follows that project's rights. */
+  viewer?: ProjectRecord['viewer'];
   onSectionsChange?: (counts: { needs: number; active: number; results: number }) => void;
   /** Explicit refreshes reset order; live reloads update group membership. */
   layoutRevision?: number | undefined;
@@ -287,10 +329,17 @@ export function ProjectWork({
   useEffect(() => {
     if (answeringKey !== null && answering === null) setAnsweringKey(null);
   }, [answeringKey, answering]);
-  const freshNow = useMemo(
-    () => nowSections(sessions, items ?? [], unreadIds, ordered),
-    [sessions, items, unreadIds, ordered],
-  );
+  const freshNow = useMemo(() => {
+    const sections = nowSections(sessions, items ?? [], unreadIds, ordered);
+    if (!hiddenSessions?.size) return sections;
+    // A QA case's session shows up here only when it waits for the user.
+    const shown = (session: SessionSummary) => !hiddenSessions.has(session.sessionId);
+    return {
+      ...sections,
+      active: sections.active.filter(shown),
+      results: sections.results.filter(shown),
+    };
+  }, [sessions, items, unreadIds, ordered, hiddenSessions]);
   // The visible item of each session, so All tags it the way Now does.
   const itemFor = useMemo(() => {
     const map = new Map<string, InboxItem>();
@@ -299,8 +348,11 @@ export function ProjectWork({
     return map;
   }, [items]);
   const freshListed = useMemo(
-    () => (filter === 'now' ? [] : ordered.filter((session) => workFilter(session, filter))),
-    [filter, ordered],
+    () =>
+      filter === 'now'
+        ? []
+        : ordered.filter((session) => workFilter(session, filter, hiddenSessions)),
+    [filter, ordered, hiddenSessions],
   );
   // Store identity and placement only: every row still reads live status/actions.
   const [layout, setLayout] = useState(() => ({
@@ -351,7 +403,7 @@ export function ProjectWork({
   const ids = retain(
     filter === 'favorites'
       ? layout.ids.filter((id) => live.get(id)?.favorite === true)
-      : layout.ids,
+      : layout.ids.filter((id) => hiddenSessions?.has(id) !== true),
     freshListed.map((s) => s.sessionId),
   );
   if (reset || layout.source !== sessions || layout.nowSource !== freshNow) {
@@ -381,6 +433,18 @@ export function ProjectWork({
     results: results.map((id) => live.get(id)!),
   };
   const listed = ids.map((id) => live.get(id)!);
+  // Home only: the latest sessions none of the sections above holds, so one that
+  // finished and was read stays reachable without opening its project.
+  const recent = overview
+    ? recentSessions(
+        sessions,
+        new Set([
+          ...now.needsYou.flatMap((e) => (e.kind === 'session' ? [e.session.sessionId] : [])),
+          ...now.active.map((s) => s.sessionId),
+          ...now.results.map((s) => s.sessionId),
+        ]),
+      )
+    : [];
   const needsCount = leadingRows.length + now.needsYou.length;
   const nowCount = needsCount + now.active.length + now.results.length;
   useEffect(() => {
@@ -397,19 +461,47 @@ export function ProjectWork({
   ];
   const [settings, setSettings] = useState<{
     session: SessionSummary;
-    links: boolean;
-    // Linking reaches sessions in other projects, which this page does not hold.
+    // Moving reaches other projects, which this page does not hold.
     projects: ProjectRecord[];
-    everySession: SessionSummary[];
   }>();
 
+  // A session follows its project's rights; this page's own project is
+  // `viewer`. Outside any project it is an administrator's (ADR 0023 §1).
+  const administrator = useIsAdministrator();
+  const accessOf = (session: SessionSummary, list: readonly ProjectRecord[] = projects) => {
+    const find = (from: readonly ProjectRecord[]) =>
+      from.find((project) => project.id === session.projectId);
+    const listed = find(list) ?? find(projects);
+    if (listed === undefined && projectId !== undefined && session.projectId === projectId)
+      return projectAccess(viewer);
+    return sessionProjectAccess(listed, administrator);
+  };
+  const settingsAccess = settings
+    ? accessOf(settings.session, settings.projects)
+    : projectAccess(viewer);
   const failed = (title: string) => (caught: unknown) =>
     Alert.alert(title, caught instanceof Error ? caught.message : 'Please try again.');
-  const openSettings = (session: SessionSummary, links = false) => {
-    void Promise.all([
-      client.listProjects().catch(() => [] as ProjectRecord[]),
-      client.listSessions().catch(() => [...sessions]),
-    ]).then(([projects, everySession]) => setSettings({ session, links, projects, everySession }));
+  const openSettings = (session: SessionSummary) => {
+    void client
+      .listProjects()
+      .catch(() => [] as ProjectRecord[])
+      .then((projects) => setSettings({ session, projects }));
+  };
+  // The settings need Execute in the session's project, deleting needs Manage
+  // (ADR 0023 §1); a star is the person's own. The row leaves out what the
+  // server would refuse.
+  const rowActions = (session: SessionSummary) => {
+    const access = accessOf(session);
+    return {
+      // Starring needs only read access, which a session outside a project
+      // gives an administrator alone.
+      onToggleFavorite:
+        session.projectId != null || administrator !== false
+          ? () => toggleFavorite(session)
+          : undefined,
+      onEdit: access.execute ? () => openSettings(session) : undefined,
+      onDelete: access.manage ? () => confirmRemove(session) : undefined,
+    };
   };
   const toggleFavorite = (session: SessionSummary) =>
     void client
@@ -464,6 +556,59 @@ export function ProjectWork({
       ),
     );
 
+  /**
+   * A session's tile, the same in every section: the pull request's phase and
+   * verdict, with the agent's state on the top corner. In "Needs you" the top
+   * corner carries what the entry waits for, in the tone of its tag, so every
+   * entry there leads the same way (docs/design-system.md § 5.2).
+   */
+  const tileLeading = (
+    session: SessionSummary,
+    tile: SessionTile,
+    agent: SessionAgentMark | undefined,
+    waitingIntent?: StatusIntent,
+  ): Leading => {
+    const result = tile.result !== undefined ? RESULT_MARK[tile.result] : undefined;
+    const tileIntent = TILE_INTENT[tile.tone];
+    // An agent asking keeps its "?" everywhere; otherwise a waiting entry's
+    // corner takes its tag's tone, which outranks working or unread.
+    const shownAgent = waitingIntent === undefined || agent === 'question' ? agent : undefined;
+    const top =
+      shownAgent !== undefined ? (
+        <AgentTileMark mark={shownAgent} testID={`work-agent-${session.sessionId}`} />
+      ) : waitingIntent !== undefined ? (
+        <View testID={`work-waiting-${session.sessionId}`}>
+          <TileMark tone={WAITING_TONE[waitingIntent]} />
+        </View>
+      ) : undefined;
+    return {
+      icon: TILE_ICON[tile.glyph],
+      ...(tileIntent !== undefined ? { intent: tileIntent } : { quiet: true }),
+      marks: {
+        top,
+        bottom:
+          result !== undefined ? (
+            <View
+              testID={`work-result-${session.sessionId}`}
+              accessibilityRole="image"
+              accessibilityLabel={tile.label}
+            >
+              <TileMark tone={result.tone} glyph={result.glyph} />
+            </View>
+          ) : undefined,
+      },
+    };
+  };
+  const tileOf = (session: SessionSummary) =>
+    sessionTile({ ...session, pr: session.pr ?? session.pullRequest });
+  // Active work owns the status mark until the agent finishes.
+  const activityOf = (session: SessionSummary) => {
+    const working = isActive(session);
+    return { working, unread: !working && unreadIds.has(session.sessionId) };
+  };
+  const agentOf = (session: SessionSummary) =>
+    sessionAgentMark({ status: session.status, ...activityOf(session) });
+
   const sessionRow = (
     session: SessionSummary,
     waiting?: {
@@ -471,26 +616,26 @@ export function ProjectWork({
       intent: StatusIntent;
       subtitle?: string | undefined;
       item?: InboxItem;
-      /** Drawn in "Needs you": a status dot instead of the activity dot, the
+      /** Drawn in "Needs you": the tile's corner in the tag's tone, the
        *  item's question as subtitle, its answers, and the chevron. */
       needs?: boolean;
     },
   ) => {
     const needs = waiting?.needs === true;
     const label = sessionLabel(session);
-    const working = isActive(session);
-    // Active work owns the status mark until the agent finishes.
-    const unread = !working && unreadIds.has(session.sessionId);
+    const { working, unread } = activityOf(session);
     const context = overview ? projects.find((p) => p.id === session.projectId) : undefined;
     const subtitle = waiting?.subtitle ?? workSubtitle(session, unread);
-    const displaySubtitle = context
-      ? `${projectDisplayName(context)} · ${subtitle ?? ''}`
-      : subtitle;
+    const marked =
+      qaSessions?.has(session.sessionId) === true
+        ? subtitle
+          ? `From QA · ${subtitle}`
+          : 'From QA'
+        : subtitle;
+    const displaySubtitle = context ? `${projectDisplayName(context)} · ${marked ?? ''}` : marked;
     const item = waiting?.item;
-    const tile = sessionTile({ ...session, pr: session.pr ?? session.pullRequest });
+    const tile = tileOf(session);
     const agent = sessionAgentMark({ status: session.status, working, unread });
-    const result = tile.result !== undefined ? RESULT_MARK[tile.result] : undefined;
-    const tileIntent = TILE_INTENT[tile.tone];
     const statusTag =
       waiting !== undefined
         ? { label: waiting.tag, intent: waiting.intent }
@@ -532,9 +677,7 @@ export function ProjectWork({
         key={session.sessionId}
         favorite={session.favorite === true}
         label={label}
-        onToggleFavorite={() => toggleFavorite(session)}
-        onEdit={() => openSettings(session)}
-        onDelete={() => confirmRemove(session)}
+        {...rowActions(session)}
       >
         <Row
           title={label}
@@ -549,30 +692,7 @@ export function ProjectWork({
             session.favorite !== true
           }
           subtitle={displaySubtitle}
-          leading={
-            needs && waiting !== undefined
-              ? { dot: waiting.intent }
-              : {
-                  icon: TILE_ICON[tile.glyph],
-                  ...(tileIntent !== undefined ? { intent: tileIntent } : { quiet: true }),
-                  marks: {
-                    top:
-                      agent !== undefined ? (
-                        <AgentTileMark mark={agent} testID={`work-agent-${session.sessionId}`} />
-                      ) : undefined,
-                    bottom:
-                      result !== undefined ? (
-                        <View
-                          testID={`work-result-${session.sessionId}`}
-                          accessibilityRole="image"
-                          accessibilityLabel={tile.label}
-                        >
-                          <TileMark tone={result.tone} glyph={result.glyph} />
-                        </View>
-                      ) : undefined,
-                  },
-                }
-          }
+          leading={tileLeading(session, tile, agent, needs ? waiting?.intent : undefined)}
           // In "Needs you" the tag leads the subtitle, so the title keeps the
           // width the chevron leaves instead of wrapping beside the tag.
           tag={
@@ -605,7 +725,6 @@ export function ProjectWork({
                 <SessionMarkerColumn
                   markers={markers}
                   previewUrl={previews.urls.get(session.sessionId) ?? null}
-                  onOpenLinks={() => openSettings(session, true)}
                 />
               </View>
             ) : undefined
@@ -706,9 +825,11 @@ export function ProjectWork({
       // named on it. Each comes forward in turn once the one before is answered,
       // and the session itself shows them all.
       const also = entry.additionalItems ?? [];
-      // A permission is decided on what the tool will receive, which a row has
-      // no room for; it is drawn as its card, with the request one tap away.
-      if (item.kind === 'permission')
+      // A permission decided here is decided on what the tool will receive,
+      // which a row has no room for; it is drawn as its card, with the request
+      // one tap away. One only reviewed in its session (a command, a secret run)
+      // shows nothing a row cannot, so it stays a row like every other entry.
+      if (item.kind === 'permission' && decidedInPlace(item))
         return (
           <FeedCard
             key={session.sessionId}
@@ -717,6 +838,12 @@ export function ProjectWork({
             selected={session.sessionId === selectedSessionId}
             unread={unreadIds.has(session.sessionId)}
             also={also}
+            leading={tileLeading(
+              session,
+              tileOf(session),
+              agentOf(session),
+              TONE_INTENT[item.tone],
+            )}
           />
         );
       const subtitle = itemSubtitle(item, sessionLabel(session));
@@ -755,13 +882,15 @@ export function ProjectWork({
               compact
             />
           </View>
-          <IconButton
-            icon="plus"
-            accessibilityLabel="New session"
-            onPress={() =>
-              router.push(projectId ? { pathname: '/new', params: { projectId } } : '/new')
-            }
-          />
+          {projectAccess(viewer).execute ? (
+            <IconButton
+              icon="plus"
+              accessibilityLabel="New session"
+              onPress={() =>
+                router.push(projectId ? { pathname: '/new', params: { projectId } } : '/new')
+              }
+            />
+          ) : null}
         </View>
       ) : null}
       {filter === 'now' ? (
@@ -785,6 +914,12 @@ export function ProjectWork({
             <View style={styles.section} testID="work-results">
               <SectionHeader title={`Results · ${String(now.results.length)}`} flush />
               <Group>{now.results.map((session) => sessionRow(session))}</Group>
+            </View>
+          ) : null}
+          {recent.length > 0 ? (
+            <View style={styles.section} testID="work-recent">
+              <SectionHeader title="Recent" flush />
+              <Group>{recent.map((session) => sessionRow(session))}</Group>
             </View>
           ) : null}
         </>
@@ -829,7 +964,6 @@ export function ProjectWork({
       {settings ? (
         <SessionSettingsDialog
           key={settings.session.sessionId}
-          initialSection={settings.links ? 'links' : undefined}
           sessionId={settings.session.sessionId}
           sessionName={settings.session.name ?? null}
           displayName={sessionLabel(settings.session)}
@@ -840,35 +974,24 @@ export function ProjectWork({
             ) ?? 'No project'
           }
           canMove={
+            administrator !== false &&
             settings.session.status !== 'running' &&
             settings.projects.some(
               (project) => project.id === settings.session.projectId && project.kind === 'local',
             )
           }
           moveDisabledReason={
-            settings.session.status === 'running'
-              ? 'Finish the current turn before changing projects.'
-              : 'Moving is available for normal sessions in local projects.'
+            administrator === false
+              ? 'Administrators move sessions between projects.'
+              : settings.session.status === 'running'
+                ? 'Finish the current turn before changing projects.'
+                : 'Moving is available for normal sessions in local projects.'
           }
+          canDelete={settingsAccess.manage}
           client={client}
           projects={settings.projects
             .filter((project) => project.kind === 'local')
             .map((project) => ({ id: project.id, name: projectTitle(project) }))}
-          // The same rule as the session list's dialog, so both offer the same partners.
-          linkableSessions={settings.everySession
-            .filter((candidate) =>
-              isLinkableSession(candidate, settings.session.sessionId, settings.projects),
-            )
-            .map((candidate) => ({
-              id: candidate.sessionId,
-              name: sessionLabel(candidate),
-              projectId: candidate.projectId!,
-              projectName:
-                projectTitle(
-                  settings.projects.find((project) => project.id === candidate.projectId),
-                ) ?? candidate.projectId!,
-              detail: modelDisplayName(candidate.model),
-            }))}
           onClose={() => setSettings(undefined)}
           onDelete={() => {
             // One sheet at a time: the confirmation replaces the settings.

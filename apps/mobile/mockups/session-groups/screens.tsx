@@ -1,6 +1,5 @@
 import { ScrollView, View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
-import { VerityHeader } from '../../components/home/HomeInbox';
 import { HomeTabBar } from '../../components/home/HomeTabBar';
 import {
   Button,
@@ -21,7 +20,7 @@ function Sections({ home = false }: { home?: boolean }) {
   const context = (value: string) => (home ? `verity · ${value}` : value);
   return (
     <>
-      <SectionHeader title="Needs you · 2" variant="eyebrow" flush />
+      <SectionHeader title="Needs you · 2" flush />
       <Group>
         <Row
           title="Project status indicators"
@@ -46,7 +45,7 @@ function Sections({ home = false }: { home?: boolean }) {
           onPress={ignore}
         />
       </Group>
-      <SectionHeader title="In progress · 2" variant="eyebrow" flush />
+      <SectionHeader title="In progress · 2" flush />
       <Group>
         <Row
           title="Agent startup"
@@ -73,7 +72,7 @@ function Sections({ home = false }: { home?: boolean }) {
           onPress={ignore}
         />
       </Group>
-      <SectionHeader title={`New results · ${home ? '2' : '1'}`} variant="eyebrow" flush />
+      <SectionHeader title={`New results · ${home ? '2' : '1'}`} flush />
       <Group>
         <Row
           title="Clarify causes"
@@ -129,7 +128,6 @@ export function HomeGroups() {
   return (
     <View style={styles.root}>
       <ScrollView contentContainerStyle={styles.content}>
-        <VerityHeader summary="2 need you · 2 in progress · 2 new results" />
         <Sections home />
       </ScrollView>
       <HomeTabBar tab="home" onChange={ignore} count={2} bottomInset={0} />
@@ -142,7 +140,7 @@ export function ProjectGroups() {
       <ScrollView contentContainerStyle={styles.content}>
         <WorkHeader />
         <Sections />
-        <SectionHeader title="Content" variant="eyebrow" />
+        <SectionHeader title="Content" />
         <Group>
           <Row title="Wiki" leading={{ icon: 'book-open' }} navigates />
           <Row title="Sources" leading={{ icon: 'folder' }} navigates />
@@ -162,7 +160,7 @@ export function DesktopGroups() {
           </Text>
           <WorkHeader />
           <Sections />
-          <SectionHeader title="Content" variant="eyebrow" />
+          <SectionHeader title="Content" />
           <Group>
             <Row title="Wiki" leading={{ icon: 'book-open' }} navigates />
             <Row title="Sources" leading={{ icon: 'folder' }} navigates />

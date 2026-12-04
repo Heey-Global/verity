@@ -39,6 +39,20 @@ it('uses active membership rights and keeps the control-plane project private', 
     expect(await store.listProjectUserIds('ordinary', 'execute')).toEqual([admin]);
     expect(await store.listProjectUserIds('control', 'read')).toEqual([admin]);
     expect(await store.listActiveAdministratorIds()).toEqual([admin]);
+    await sql`insert into secret_provider_permissions
+      (id, project_id, user_id, binding_id, binding_version, secret_name, tool_id, scope, granted_by, state)
+      values ('grant', 'ordinary', 'member', 'binding', 1, 'API_KEY', 'tool', 'forever', 'member', 'active')`.execute(
+      ctx.db,
+    );
+    const rollback = new Error('rollback');
+    await expect(
+      store.withEgressDestinationTransaction(async () => {
+        expect(await store.deleteUserProjectGrants('ordinary', 'member')).toBe(1);
+        expect(await store.deleteUserProjectGrants('ordinary', 'member')).toBe(0);
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+    expect(await store.deleteUserProjectGrants('ordinary', 'member')).toBe(1);
     await sql`update project_memberships set can_read = false
       where project_id = 'ordinary' and user_id = 'member'`.execute(ctx.db);
     expect(await store.listReadableProjectIds('member')).toEqual([]);

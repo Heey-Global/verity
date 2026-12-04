@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { ProjectRecord } from '@verity/store';
 import { createForgejoForgeProvider } from './forgejo-forge-provider.js';
 import { createGitHubForgeProvider } from './github-forge-provider.js';
+import type { ForgeProvider } from './forge-provider.js';
 import type { HttpFetch } from './github.js';
 import { ForgejoTransport } from './forgejo-transport.js';
 import { createProjectForgeStatusReader } from './project-forge-status.js';
@@ -130,4 +131,31 @@ it('keeps healthy GitHub PRs without CI fresh through the production reader', as
     expect(fetch).toHaveBeenCalledTimes((round + 1) * 4);
     await vi.advanceTimersByTimeAsync(15_001);
   }
+});
+
+it('distinguishes a cold failed observation from a confirmed miss', async () => {
+  const { reader, project, json } = fixture();
+  json.mockRejectedValueOnce(new Error('forge temporarily unavailable'));
+  const read = () => reader.readProjectStatus(project, 'feature', true, undefined, true);
+  await expect(read()).rejects.toThrow('Forge pull request status unavailable');
+  await expect(read()).rejects.toThrow('Forge pull request status unavailable');
+});
+
+// The sweep's background mark has to reach the shared cache; a reader that
+// dropped it would keep the sweep at a viewer's cadence with nothing failing.
+it('answers a background read from an observation a viewer would read past', async () => {
+  vi.useFakeTimers({ now: 0 });
+  const prStatusForBranch = vi.fn(async () => null);
+  const provider = {
+    mintProjectToken: async () => 'token',
+    repositoryPrService: () => ({ prStatusForBranch }),
+  } as unknown as ForgeProvider;
+  const reader = createProjectForgeStatusReader(async () => provider);
+  const project = { id: 'p', kind: 'github', owner: 'o', repo: 'r' } as ProjectRecord;
+  await reader.readProjectStatus(project, 'feature', true, undefined, true, { background: true });
+  vi.setSystemTime(60_000);
+  await reader.readProjectStatus(project, 'feature', true, undefined, true, { background: true });
+  expect(prStatusForBranch).toHaveBeenCalledTimes(1);
+  await reader.readProjectStatus(project, 'feature', true, undefined, true);
+  expect(prStatusForBranch).toHaveBeenCalledTimes(2);
 });

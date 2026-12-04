@@ -13,6 +13,7 @@ import {
   envDriftIsSoleReason,
   type ProjectContainerClass,
 } from './project-relay-migration.js';
+import type { SeccompProfileState } from './sandbox-seccomp-state.js';
 
 const PROJECT_ID = 'heey-global-verity';
 const PROJECT_NETWORK = 'verity-proj-heey-global-verity';
@@ -180,6 +181,41 @@ describe('classifyProjectContainer', () => {
     expect(classify({ networks: { [PROJECT_NETWORK]: {} } }, false)).toBe('foreign');
     expect(classify({ labels: { [PROJECT_ID_LABEL]: PROJECT_ID } }, false)).toBe('legacy');
     expect(classify(null, false)).toBe('absent');
+  });
+
+  describe('seccomp profile', () => {
+    const input = (seccompProfile: SeccompProfileState, env?: readonly string[]) => ({
+      inspect: inspect({ ...MIGRATED_SANDBOX, ...(env ? { env: [...env] } : {}) }),
+      projectId: PROJECT_ID,
+      projectNetwork: PROJECT_NETWORK,
+      seccompProfile,
+    });
+
+    // A Sandbox created under a profile that refuses script isolation cannot start an
+    // agent. As drift it could wait out the budget or be reported ready to a busy turn.
+    it('reports a broken profile legacy, even with drift recreates switched off', () => {
+      expect(classifyProjectContainer(input('broken'))).toBe('legacy');
+      expect(classifyProjectContainer({ ...input('broken'), considerEnvDrift: false })).toBe(
+        'legacy',
+      );
+      expect(envDriftIsSoleReason(input('broken'))).toBe(false);
+    });
+
+    // A Sandbox that still works under its older profile must not be rebuilt with the
+    // whole fleet in one tick: it is drift, under the per-tick cap and the kill switch.
+    it('treats a stale but working profile as drift', () => {
+      expect(classifyProjectContainer(input('stale'))).toBe('legacy');
+      expect(envDriftIsSoleReason(input('stale'))).toBe(true);
+      expect(classifyProjectContainer({ ...input('stale'), considerEnvDrift: false })).toBe(
+        'migrated',
+      );
+    });
+
+    it('keeps a sandbox carrying the current profile migrated', () => {
+      expect(classifyProjectContainer(input('current'))).toBe('migrated');
+      expect(classifyProjectContainer(input('current', CURRENT_ERA_ENV))).toBe('migrated');
+      expect(envDriftIsSoleReason(input('current', CLAUDE_ERA_ENV))).toBe(true);
+    });
   });
 
   it('reports legacy when a migrated sandbox predates env it now needs', () => {

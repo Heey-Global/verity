@@ -12,7 +12,8 @@ import { SecretStoreSection } from '../../../components/settings/SecretStoreSect
 import { settingsStyles as styles } from '../../../components/settings/settingsStyles';
 import { createVerityClient } from '../../../lib/client';
 import { useLoadVeritySettings, useVeritySettings } from '../../../lib/settingsStore';
-export default function AttendeeScreen() {
+import { AdministratorOnly } from '../../../components/settings/AdministratorOnly';
+function AttendeeScreenContent() {
   const client = useMemo(() => createVerityClient(), []);
   return client ? (
     <AttendeeView client={client} />
@@ -133,5 +134,13 @@ function AttendeeSettings({ client, writable }: { client: VerityClient; writable
         {message ? <Text style={styles.reproHint}>{message}</Text> : null}
       </SettingsPanel>
     </SettingsGroup>
+  );
+}
+
+export default function AttendeeScreen() {
+  return (
+    <AdministratorOnly service="Attendee" screenTitle="Attendee">
+      <AttendeeScreenContent />
+    </AdministratorOnly>
   );
 }

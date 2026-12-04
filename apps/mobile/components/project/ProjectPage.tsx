@@ -2,6 +2,7 @@ import { ProjectInquiryCards } from './ProjectInquiryCards';
 import {
   inboxDismissedKeys,
   inboxItems,
+  projectCardState,
   projectTitle,
   type InboxItem,
   type RepositoryPullRequests,
@@ -12,11 +13,12 @@ import {
 } from '@verity/mobile';
 import { Stack, router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, View } from 'react-native';
+import { ActivityIndicator, Alert, RefreshControl, ScrollView, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { useInboxFeed } from '../home/HomeInbox';
 import { KnowledgeColumn } from '../knowledge/KnowledgeBrowser';
+import { useKnowledgePane } from '../knowledge/KnowledgePane';
 import {
   folderIcon,
   folderSubtitle,
@@ -24,13 +26,16 @@ import {
   type KnowledgeScope,
 } from '../knowledge/knowledgeScope';
 import { Button, Group, IconButton, InlineEdit, Row, SectionHeader, StatusTag, Text } from '../ui';
-import { tint } from '../ui/tint';
+import { projectAccess } from '../../lib/projectAccess';
 import { useProjectDetail } from '../../lib/useProjectDetail';
 import { ProjectTasksRow } from './ProjectTasksRow';
 import { ProjectRepositoriesRow } from './ProjectRepositoriesRow';
 import { projectLine } from '../../lib/projectRepositories';
 import { useProjectPullRequests } from '../../lib/useProjectPullRequests';
 import { ProjectWork } from './ProjectWork';
+import { ProjectQARole } from './ProjectQARole';
+import { ProjectStateNote, ProjectStateTile } from './ProjectStateTile';
+import { useProjectQA } from '../../lib/useProjectQA';
 import {
   packagesToUpdate,
   ProjectSecurityRow,
@@ -119,9 +124,34 @@ export function ProjectPage({
     onOpenSession,
     detail?.project.kind === 'github' || detail?.project.kind === 'forgejo',
   );
+  // The project's QA role; its sessions are marked and filterable in the work list.
+  const qaSummary = detail?.project.qaSummary;
+  // A wide screen opens QA in the column beside the project, not over it; another
+  // project's page leaves that project's QA.
+  const pane = useKnowledgePane();
+  const otherQA = !!pane?.qaProjectId && pane.qaProjectId !== projectId;
+  useEffect(() => {
+    if (otherQA) pane?.closeQA?.();
+  }, [otherQA, pane]);
+  const qa = useProjectQA(client, projectId, qaSummary !== undefined, qaSummary);
+  const qaSessions = useMemo(
+    () => new Set(qa.state?.repairSessions.map((row) => row.session_id) ?? []),
+    [qa.state],
+  );
+  // QA's own sessions (its chat and the session of each case) live on the QA page.
+  // Keyed by content: a QA refresh with the same sessions must not re-sort Now.
+  const qaOwnKey = [
+    ...(qa.state?.repairSessions.filter((row) => row.owned).map((row) => row.session_id) ?? []),
+    ...(qa.state?.sessionId ? [qa.state.sessionId] : []),
+  ]
+    .sort()
+    .join('\n');
+  const qaOwnSessions = useMemo(() => new Set(qaOwnKey ? qaOwnKey.split('\n') : []), [qaOwnKey]);
+  // Changing knowledge needs manage (ADR 0023 §1); until the project says so it is only read.
+  const knowledgeReadOnly = detail === undefined || !projectAccess(detail.viewer).manage;
   const knowledgeScope = useMemo<KnowledgeScope>(
-    () => ({ kind: 'project', projectId }),
-    [projectId],
+    () => ({ kind: 'project', projectId, readOnly: knowledgeReadOnly }),
+    [projectId, knowledgeReadOnly],
   );
   const [layoutRevision, setLayoutRevision] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
@@ -239,10 +269,35 @@ export function ProjectPage({
           line={projectLine(detail.project, null, pullRequests.repositories?.length)}
           onSave={detail.viewer?.canManage === true ? saveProfile : undefined}
         />
+        {qaSummary ? (
+          <ProjectQARole
+            summary={qaSummary}
+            canManage={detail.viewer?.canManage === true}
+            selected={pane?.qaProjectId === projectId}
+            onOpen={() =>
+              pane?.openQA
+                ? pane.openQA(projectId)
+                : router.push({ pathname: '/project/[id]/qa', params: { id: projectId } })
+            }
+            onTurnOn={() => {
+              void client.projectQA.setMode(projectId, 'automatic').then(
+                () => load(true),
+                (caught: unknown) =>
+                  Alert.alert(
+                    'Could not turn QA on',
+                    caught instanceof Error ? caught.message : 'Please try again.',
+                  ),
+              );
+            }}
+          />
+        ) : null}
         <ProjectWork
           client={client}
           projectId={projectId}
+          qaSessions={qaSessions}
+          hiddenSessions={qaOwnSessions}
           sessions={detail.sessions}
+          viewer={detail.viewer}
           layoutRevision={layoutRevision}
           selectedSessionId={selectedSessionId}
           feed={feed}
@@ -317,25 +372,34 @@ function ProjectHero({
   onSave?: ((patch: { name?: string; description?: string | null }) => Promise<void>) | undefined;
 }) {
   const name = projectTitle(project);
+  // The card's state, so a project keeps its colour when it is opened.
+  const state = projectCardState(project);
   return (
     <View style={styles.hero}>
-      <View style={styles.initial}>
-        <Text variant="title" tone="action">
-          {(Array.from(name.trim())[0] ?? '?').toUpperCase()}
-        </Text>
-      </View>
+      <ProjectStateTile
+        title={name}
+        state={state.state}
+        size="hero"
+        spoken
+        testID="project-state-tile"
+      />
       <View style={styles.heroBody}>
-        <InlineEdit
-          value={name}
-          label="Project name"
-          variant="title"
-          header
-          required
-          maxLength={100}
-          numberOfLines={1}
-          onSave={onSave && ((next) => onSave({ name: next }))}
-          testID="project-name"
-        />
+        <View style={styles.nameLine}>
+          <View style={styles.name}>
+            <InlineEdit
+              value={name}
+              label="Project name"
+              variant="title"
+              header
+              required
+              maxLength={100}
+              numberOfLines={1}
+              onSave={onSave && ((next) => onSave({ name: next }))}
+              testID="project-name"
+            />
+          </View>
+          <ProjectStateNote state={state} />
+        </View>
         <InlineEdit
           value={description}
           label="Description"
@@ -451,14 +515,9 @@ const styles = StyleSheet.create((theme) => ({
     paddingBottom: theme.spacing.sm,
   },
   heroBody: { flex: 1, gap: theme.spacing.xxs },
-  initial: {
-    width: 48,
-    height: 48,
-    borderRadius: theme.radius.control,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: tint(theme.colors.action, 'fill'),
-  },
+  nameLine: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm },
+  // Reserve the remaining row width for the name, including when it is an input.
+  name: { flex: 1, minWidth: 0 },
   content: {
     paddingHorizontal: theme.spacing.lg,
     paddingBottom: theme.spacing.xl,

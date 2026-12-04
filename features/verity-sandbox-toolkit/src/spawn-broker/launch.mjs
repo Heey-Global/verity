@@ -15,6 +15,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { CAPACITY_LEASE_ROOT } from './capacity-leases.mjs';
 import { join, resolve } from 'node:path';
 import {
   DEFAULT_SCRIPT_SANDBOX_PATH,
@@ -39,6 +40,24 @@ import {
   restrictedOpenCodePolicies,
 } from './session-home.mjs';
 
+function claudePolicyRoots(command) {
+  if (command !== 'claude-agent-acp') return [];
+  const path = '/etc/claude-code';
+  const metadata = lstatSync(path, { throwIfNoEntry: false });
+  if (!metadata) return [];
+  if (
+    !metadata.isDirectory() ||
+    metadata.isSymbolicLink() ||
+    metadata.uid !== 0 ||
+    (metadata.mode & 0o022) !== 0
+  )
+    throw new Error('Invalid Claude managed policy directory');
+  // The SDK reads both managed-settings.json and managed-settings.d. Without
+  // directory access Landlock reports EACCES even for absent policy files.
+  // Keep the system policy read-only, outside the writable session home.
+  return ['--read-root', path];
+}
+
 function normalSessionRoots(options, agentPath) {
   const roots = [];
   for (const [flag, path] of [
@@ -47,6 +66,9 @@ function normalSessionRoots(options, agentPath) {
     ['--read-root', '/opt/verity/package-managers'],
     ['--read-root', '/knowledge'],
     ['--write-root', '/knowledge/insights'],
+    // Dependency installs hold their broker-created capacity lock through this
+    // read-only view; without it every managed install is refused admission.
+    ['--read-root', options.capacityLeaseRoot ?? CAPACITY_LEASE_ROOT],
   ]) {
     try {
       const metadata = lstatSync(path);
@@ -174,6 +196,7 @@ export function agentLaunchSpec(request, options) {
             ...planningRuntimeRoots(request, options).flatMap((path) => ['--runtime-root', path]),
             ...(normalConfinement ? normalSessionRoots(options, agentPath) : []),
             ...(request.planning || request.knowledgeIsolation ? nodeRuntimeRoots() : []),
+            ...claudePolicyRoots(request.command),
             '--',
           ]
         : []),

@@ -12,12 +12,12 @@ import {
 } from '../lib/sessionSwitchTiming';
 import { cancelSessionSwitch, markSessionSwitch, sessionSwitchTiming } from '@verity/mobile';
 import { projectTitle } from '@verity/mobile';
-import { isLinkableSession } from '../lib/sessionLinks';
 import { moveProjectIdToIndex } from '../lib/projectReorder';
 import { createProjectOrderSaver } from '../lib/projectOrderSaver';
 import { SessionDragSlot } from '../components/SessionDragSlot';
 import { ProjectListFooter } from '../components/home/ProjectListFooter';
 import { SessionIssueRef } from '../components/SessionIssueRef';
+import { shownSessionIssue } from '../lib/sessionIssue';
 import { SwipeableSessionRow } from '../components/SessionRowActions';
 import {
   SessionMarkerColumn,
@@ -43,7 +43,6 @@ import {
   projectBadge,
   projectRepoRef,
   sandboxUpdateAlertMessage,
-  sandboxUpdateIndicator,
   sandboxUpdateNeedsAttention,
   sandboxUpdateWaitingLabel,
   sessionBadge,
@@ -54,11 +53,8 @@ import {
   UNAVAILABLE_PROJECT_BADGE,
   UNTRACKED_PROJECT_BADGE,
   type ProjectBadge,
-  providerName,
-  repositoryWebUrl,
   type ForgeConnection,
   type RepoIdentity,
-  parseBranchIssue,
 } from '@verity/mobile';
 import { Link, router, useFocusEffect, useLocalSearchParams, useNavigation } from 'expo-router';
 import {
@@ -81,7 +77,6 @@ import {
   type LayoutChangeEvent,
   type FlatList,
   type ScrollView,
-  Linking,
   type ListRenderItemInfo,
   Pressable,
   Text,
@@ -95,7 +90,8 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { AttentionMarkers, drawsAttentionMarker } from '../components/AttentionMarkers';
 import { Icon } from '../components/Icon';
-import { CodeHostIcon } from '../components/CodeHostIcon';
+import { ProjectGroupActions } from '../components/home/ProjectGroupActions';
+import { sessionProjectAccess, sessionRowRights } from '../lib/projectAccess';
 import { ProjectPortChip } from '../components/ProjectPortChip';
 import { ProjectOverviewList } from '../components/ProjectOverviewList';
 import { ProjectSessionsCollapse } from '../components/ProjectSessionsCollapse';
@@ -138,20 +134,17 @@ import { HomeTabBar, type HomeTab } from '../components/home/HomeTabBar';
 import { pressHomeTab } from '../components/home/pressHomeTab';
 import { useNewDesign } from '../lib/homePreferences';
 import { ProjectPage } from '../components/project/ProjectPage';
-import { KnowledgeFileView } from '../components/knowledge/KnowledgeFileView';
-import {
-  followMove,
-  KnowledgePaneContext,
-  type KnowledgePane,
-} from '../components/knowledge/KnowledgePane';
-import type { KnowledgeScope } from '../components/knowledge/knowledgeScope';
-import { setHomeShowsVerity } from '../lib/homeVerity';
+import { WidePaneOverlay } from '../components/WidePaneOverlay';
+import { KnowledgePaneContext } from '../components/knowledge/KnowledgePane';
+import { useWidePane } from '../lib/useWidePane';
+import { KnowledgeColumn } from '../components/knowledge/KnowledgeBrowser';
+import { SHARED } from '../components/knowledge/knowledgeScope';
 import { ProjectCard } from '../components/project/ProjectCard';
-import { VerityPage } from '../components/verity/VerityPage';
+import { useIsAdministrator } from '../lib/useIsAdministrator';
 import { toneColor } from '../theme/tokens';
 import { useConfirm } from '../components/ui';
 import { tint } from '../components/ui/tint';
-import { deleteSessionRequest } from '../lib/deleteSessionRequest';
+import { deleteSummaryRequest as deleteRequest } from '../lib/deleteSessionRequest';
 
 export default function SessionsScreen() {
   const client = useMemo(() => createVerityClient(), []);
@@ -181,6 +174,8 @@ function SessionList({ client }: { client: VerityClient }) {
   // so it lives for the whole session with a ready client + bearer.
   usePushNotifications(client, baseUrl);
   const insets = useSafeAreaInsets();
+  // Only administrators create projects; a member is shown what was shared.
+  const administrator = useIsAdministrator();
   const { width } = useWindowDimensions();
   const { wide, sidebarWidth } = sessionLayout(width);
   // A `selected` route param preselects a session into the right pane — this is how
@@ -195,54 +190,8 @@ function SessionList({ client }: { client: VerityClient }) {
       mockups?: string;
     }>();
   const [selectedId, setSelectedId] = useState<string | null>(selected ?? null);
-  // A knowledge file read in the wide layout's right column, over the session,
-  // which stays mounted underneath so closing the file shows it unchanged.
-  const [knowledgeFile, setKnowledgeFile] = useState<{
-    scope: KnowledgeScope;
-    file: string;
-  } | null>(null);
-  // Unsaved edits in that file: replacing it asks first, as its own close does.
-  const knowledgeDirty = useRef(false);
-  const afterDiscard = useCallback((action: () => void) => {
-    if (!knowledgeDirty.current) {
-      action();
-      return;
-    }
-    Alert.alert('Discard changes?', 'Your edits to this file are not saved.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Discard',
-        style: 'destructive',
-        onPress: () => {
-          knowledgeDirty.current = false;
-          action();
-        },
-      },
-    ]);
-  }, []);
-  const knowledgePane = useMemo<KnowledgePane>(
-    () => ({
-      openFile: (scope, file) => afterDiscard(() => setKnowledgeFile({ scope, file })),
-      moved: (scope, from, to) =>
-        setKnowledgeFile((current) => followMove(current, scope, from, to)),
-    }),
-    [afterDiscard],
-  );
-  // Any other way to a session (a deep link, a move, a deletion) as well —
-  // unless the file has unsaved edits, which then stay in front to be saved.
-  useEffect(() => {
-    if (!knowledgeDirty.current) setKnowledgeFile(null);
-  }, [selectedId]);
-  // Choosing a session — from the list, Home or a project page — means reading it,
-  // even when it is the one already selected under the file.
-  const selectSession = useCallback(
-    (sessionId: string | null) =>
-      afterDiscard(() => {
-        setKnowledgeFile(null);
-        setSelectedId(sessionId);
-      }),
-    [afterDiscard],
-  );
+  const widePane = useWidePane(selectedId, setSelectedId);
+  const { knowledgeFile, qaProjectId, selectSession } = widePane;
   if (selectedId) markFirstSessionRender(selectedId, 'selection-home-render-entry');
   const finishHomeWork = beginRenderWork('home-body', selectedId ?? undefined);
   useSessionLayoutNavigation(wide, selectedId, {
@@ -561,7 +510,7 @@ function SessionList({ client }: { client: VerityClient }) {
   // The session whose actions sheet is open (its long-press opened the modal), or
   // null when the modal is closed.
   const [moveGeneration, setMoveGeneration] = useState(0);
-  const [renaming, setRenaming] = useState<(SessionSummary & { openLinks?: boolean }) | null>(null);
+  const [renaming, setRenaming] = useState<SessionSummary | null>(null);
 
   // Drop a stale split-pane selection: if the chosen session disappears (deleted,
   // or it was never refreshed in), clear it so the right pane falls back to the
@@ -708,12 +657,6 @@ function SessionList({ client }: { client: VerityClient }) {
   useEffect(() => {
     if (!projectListVisible) reorder.cancel();
   }, [projectListVisible, reorder.cancel]);
-  // On a phone, Home's own header and "Tell Verity" are the way to Verity there.
-  const homeShowsVerity = newDesign && !wide && homeTab === 'home';
-  useEffect(() => {
-    setHomeShowsVerity(homeShowsVerity);
-    return () => setHomeShowsVerity(false);
-  }, [homeShowsVerity]);
   const openProject = useCallback(
     (projectId: string) => {
       if (!wide) {
@@ -726,28 +669,17 @@ function SessionList({ client }: { client: VerityClient }) {
     [wide],
   );
   // `/project/[id]` hands a wide screen over to this column with a `project` param.
-  const { project: projectParam, verity: verityParam } = useLocalSearchParams<{
-    project?: string;
-    verity?: string;
-  }>();
-  // Verity's page in the wide layout's left column, in place of Home. On a phone
-  // it is its own route.
-  const [verityOpen, setVerityOpen] = useState(false);
-  const openVerity = useCallback(() => {
+  const { project: projectParam } = useLocalSearchParams<{ project?: string }>();
+  // Shared knowledge from Home's last row: in the wide layout's left column, in
+  // place of Home, so a page opens beside it; on a phone its own route.
+  const [sharedOpen, setSharedOpen] = useState(false);
+  const openSharedKnowledge = useCallback(() => {
     if (!wide) {
-      router.push('/verity');
+      router.push('/settings/shared-knowledge');
       return;
     }
-    setVerityOpen(true);
-    setHomeTab('home');
+    setSharedOpen(true);
   }, [wide]);
-  // `/verity` hands a wide screen over to this column with a `verity` param.
-  useEffect(() => {
-    if (!verityParam || !newDesign) return;
-    setVerityOpen(true);
-    setHomeTab('home');
-    router.setParams({ verity: undefined });
-  }, [verityParam, newDesign]);
   useEffect(() => {
     if (!projectParam || !newDesign) return;
     setOpenProjectId(projectParam);
@@ -761,9 +693,9 @@ function SessionList({ client }: { client: VerityClient }) {
       tab: homeTab,
       setTab: setHomeTab,
       projectOpen: wide && openProjectId !== null,
-      verityOpen: wide && verityOpen,
+      sharedKnowledgeOpen: wide && sharedOpen,
       closeProject: () => setOpenProjectId(null),
-      closeVerity: () => setVerityOpen(false),
+      closeSharedKnowledge: () => setSharedOpen(false),
       scrollProjects: () =>
         (reorder.listRef.current as FlatList | null)?.scrollToOffset({ offset: 0, animated: true }),
       scrollHome: () => homeScrollRef.current?.scrollTo({ y: 0, animated: true }),
@@ -776,9 +708,9 @@ function SessionList({ client }: { client: VerityClient }) {
       // navigate through their own Link, so Home navigates here, once.
       if (wide) {
         // Nothing happens until unsaved edits in a file beside it are given up.
-        afterDiscard(() => {
+        widePane.afterDiscard(() => {
           if (session) onOpenSession(session);
-          setKnowledgeFile(null);
+          widePane.close();
           setSelectedId(sessionId);
           router.setParams({ selected: sessionId, mockups: options?.mockups ? '1' : undefined });
         });
@@ -790,7 +722,7 @@ function SessionList({ client }: { client: VerityClient }) {
         params: options?.mockups === true ? { id: sessionId, mockups: '1' } : { id: sessionId },
       });
     },
-    [sessions, onOpenSession, wide, afterDiscard],
+    [sessions, onOpenSession, wide, widePane],
   );
   const repairFromHome = useCallback(
     (projectId: string) => void repairProjectRow(projectId),
@@ -926,6 +858,7 @@ function SessionList({ client }: { client: VerityClient }) {
           renamingId={projectGroupSessionId(item, renaming?.sessionId)}
           updatingProjectIds={updatingProjectIds}
           repairingProjectIds={repairingProjectIds}
+          administrator={administrator}
         />
       );
     },
@@ -954,6 +887,7 @@ function SessionList({ client }: { client: VerityClient }) {
       updatingProjectIds,
       repairProjectRow,
       repairingProjectIds,
+      administrator,
       newDesign,
       openProject,
       openSessionFromHome,
@@ -1098,9 +1032,11 @@ function SessionList({ client }: { client: VerityClient }) {
                   {projectsLoading ? 'Loading projects' : 'Welcome to Verity'}
                 </Text>
                 <Text style={styles.emptySubtitle}>
-                  Add a repository from GitHub or Forgejo, or create a local project to get started.
+                  {administrator === false
+                    ? 'Projects shared with you appear here.'
+                    : 'Add a repository from GitHub or Forgejo, or create a local project to get started.'}
                 </Text>
-                {!projectsLoading ? (
+                {!projectsLoading && administrator === true ? (
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="Add your first project"
@@ -1169,7 +1105,6 @@ function SessionList({ client }: { client: VerityClient }) {
       {renaming && client && (
         <SessionSettingsDialog
           key={renaming.sessionId}
-          initialSection={renaming.openLinks ? 'links' : undefined}
           sessionId={renaming.sessionId}
           sessionName={renaming.name}
           displayName={sessionLabel(renaming)}
@@ -1179,31 +1114,29 @@ function SessionList({ client }: { client: VerityClient }) {
             'No project'
           }
           canMove={
+            administrator !== false &&
             renaming.status !== 'running' &&
             projects.some(
               (project) => project.id === renaming.projectId && project.kind === 'local',
             )
           }
           moveDisabledReason={
-            renaming.status === 'running'
-              ? 'Finish the current turn before changing projects.'
-              : 'Moving is available for normal sessions in local projects.'
+            administrator === false
+              ? 'Administrators move sessions between projects.'
+              : renaming.status === 'running'
+                ? 'Finish the current turn before changing projects.'
+                : 'Moving is available for normal sessions in local projects.'
+          }
+          canDelete={
+            sessionProjectAccess(
+              projects.find((project) => project.id === renaming.projectId),
+              administrator,
+            ).manage
           }
           client={client}
           projects={projects
             .filter((project) => project.kind === 'local')
             .map((project) => ({ id: project.id, name: projectTitle(project) }))}
-          linkableSessions={sessions
-            .filter((candidate) => isLinkableSession(candidate, renaming.sessionId, projects))
-            .map((candidate) => ({
-              id: candidate.sessionId,
-              name: sessionLabel(candidate),
-              projectId: candidate.projectId!,
-              projectName:
-                projectTitle(projects.find((project) => project.id === candidate.projectId)) ??
-                candidate.projectId!,
-              detail: modelDisplayName(candidate.model),
-            }))}
           onClose={() => setRenaming(null)}
           onDelete={onDeleteRenaming}
           onChanged={(moved) => {
@@ -1242,14 +1175,18 @@ function SessionList({ client }: { client: VerityClient }) {
     <View style={styles.flex}>
       {/* Both stay mounted so switching keeps scroll positions and Home's count
           stays current while the project list is open. */}
-      {/* Home stays mounted under Verity's page, so its count keeps up. */}
-      {wide && verityOpen && homeTab === 'home' ? (
-        <VerityPage client={client} onBack={() => setVerityOpen(false)} />
+      {/* Home stays mounted under Shared knowledge, so its count keeps up. */}
+      {wide && sharedOpen && homeTab === 'home' ? (
+        <KnowledgeColumn
+          client={client}
+          scope={SHARED}
+          exit={{ label: 'Home', onPress: () => setSharedOpen(false) }}
+        />
       ) : null}
       <View
         style={[
           styles.flex,
-          homeTab === 'home' && !(wide && verityOpen) ? null : styles.hiddenPane,
+          homeTab === 'home' && !(wide && sharedOpen) ? null : styles.hiddenPane,
         ]}
       >
         <HomeInbox
@@ -1269,7 +1206,7 @@ function SessionList({ client }: { client: VerityClient }) {
           onOpenProject={wide ? openProject : undefined}
           onRepairProject={repairFromHome}
           onCountChange={setHomeCount}
-          onOpenVerity={openVerity}
+          onOpenSharedKnowledge={openSharedKnowledge}
         />
       </View>
       <View style={[styles.flex, homeTab === 'projects' ? null : styles.hiddenPane]}>
@@ -1315,38 +1252,32 @@ function SessionList({ client }: { client: VerityClient }) {
       </SchedulingDiagnostics>
     );
 
+  const covered = widePane.covered;
   return (
-    <KnowledgePaneContext.Provider value={knowledgePane}>
+    <KnowledgePaneContext.Provider value={widePane.pane}>
       <View style={styles.splitRow}>
         <View style={[styles.leftPane, { width: sidebarWidth }]}>
           <SchedulingDiagnostics stage="sidebar">{gestureSidebar}</SchedulingDiagnostics>
           {confirmSheet}
         </View>
         <View style={styles.rightPane}>
-          {knowledgeFile ? (
-            <View style={styles.knowledgeOverlay}>
-              <KnowledgeFileView
-                key={JSON.stringify([knowledgeFile.scope, knowledgeFile.file])}
-                client={client}
-                scope={knowledgeFile.scope}
-                file={knowledgeFile.file}
-                chrome="pane"
-                onClose={() => setKnowledgeFile(null)}
-                onDirtyChange={(dirty) => {
-                  knowledgeDirty.current = dirty;
-                }}
-              />
-            </View>
-          ) : null}
-          {/* While a file lies over it, the session stays mounted but takes no
+          <WidePaneOverlay
+            client={client}
+            knowledgeFile={knowledgeFile}
+            qaProjectId={qaProjectId}
+            onClose={widePane.close}
+            onDirtyChange={widePane.setDirty}
+            onOpenSession={selectSession}
+          />
+          {/* While a file or QA lies over it, the session stays mounted but takes no
               touches and is hidden from VoiceOver and TalkBack, so no control under
-              the file (an Allow, say) can be activated unseen. */}
+              it (an Allow, say) can be activated unseen. */}
           <View
             style={styles.flex}
-            pointerEvents={knowledgeFile !== null ? 'none' : 'auto'}
-            accessibilityElementsHidden={knowledgeFile !== null}
-            importantForAccessibility={knowledgeFile !== null ? 'no-hide-descendants' : 'auto'}
-            aria-hidden={knowledgeFile !== null}
+            pointerEvents={covered ? 'none' : 'auto'}
+            accessibilityElementsHidden={covered}
+            importantForAccessibility={covered ? 'no-hide-descendants' : 'auto'}
+            aria-hidden={covered}
           >
             {selectedId && baseUrl ? (
               <DeferredSessionPane
@@ -1452,7 +1383,6 @@ const ProjectSessionEntry = memo(function ProjectSessionEntry({
   reorderable,
   interactionsLocked,
   onRename,
-  onOpenLinks,
   onToggleFavorite,
   onDelete,
   onSelect,
@@ -1489,7 +1419,6 @@ const ProjectSessionEntry = memo(function ProjectSessionEntry({
           reorderable={reorderable}
           interactionsLocked={interactionsLocked}
           onRename={onRename}
-          onOpenLinks={onOpenLinks}
           onToggleFavorite={onToggleFavorite}
           onDelete={onDelete}
           onSelect={onSelect}
@@ -1513,7 +1442,6 @@ const ProjectSessionEntry = memo(function ProjectSessionEntry({
       reorderable,
       interactionsLocked,
       onRename,
-      onOpenLinks,
       onToggleFavorite,
       onDelete,
       onSelect,
@@ -1572,6 +1500,7 @@ const ProjectGroup = memo(function ProjectGroup({
   renamingId,
   updatingProjectIds,
   repairingProjectIds,
+  administrator,
 }: {
   group: SessionProjectGroup;
   floating?: boolean;
@@ -1586,7 +1515,7 @@ const ProjectGroup = memo(function ProjectGroup({
   reordering: boolean;
   sessionReordering: boolean;
   onReorderSession: (scope: string, order: readonly string[]) => void;
-  onRenameSession: (session: SessionSummary & { openLinks?: boolean }) => void;
+  onRenameSession: (session: SessionSummary) => void;
   onToggleFavoriteSession: (session: SessionSummary) => void;
   onDeleteSession: (session: SessionSummary) => void;
   onSelectSession?: (id: string) => void;
@@ -1604,6 +1533,8 @@ const ProjectGroup = memo(function ProjectGroup({
   renamingId?: string | null;
   updatingProjectIds?: ReadonlySet<string>;
   repairingProjectIds?: ReadonlySet<string>;
+  /** The person's role from their profile, `undefined` until it answered. */
+  administrator: boolean | undefined;
 }) {
   const finishGroupWork = beginRenderWork('sidebar-group-body');
   const { theme } = useUnistyles();
@@ -1624,6 +1555,7 @@ const ProjectGroup = memo(function ProjectGroup({
     sessions: group.sessions,
     scope: group.id,
     reordering: sessionReordering,
+    ...sessionRowRights(group.project, administrator),
     onRename: onRenameSession,
     onFavorite: onToggleFavoriteSession,
     onDelete: onDeleteSession,
@@ -1683,23 +1615,7 @@ const ProjectGroup = memo(function ProjectGroup({
     : group.inactiveProjectId
       ? UNAVAILABLE_PROJECT_BADGE
       : UNTRACKED_PROJECT_BADGE;
-  const repairProjectId = badge.needsRepair
-    ? (group.project?.id ?? group.inactiveProjectId)
-    : undefined;
-  const repairing =
-    repairProjectId !== undefined && repairingProjectIds?.has(repairProjectId) === true;
-  const controlPlane = group.project ? isVerityControlPlaneProject(group.project) : false;
   const sessionCount = group.sessions.length;
-  // Undefined unless there is something to report, so the button below is gated on
-  // the glyph itself rather than on a separate boolean that has to be kept in
-  // agreement with it — and the tone is resolved into the same object, so the JSX
-  // has no second `string | undefined` to narrow.
-  const indicator = controlPlane ? undefined : sandboxUpdateIndicator(group.project?.sandboxUpdate);
-  const updateGlyph = indicator
-    ? { ...indicator, color: toneColor(theme.colors, indicator.tone) }
-    : undefined;
-  const updating =
-    group.project !== undefined && updatingProjectIds?.has(group.project.id) === true;
   // Both heights are reported as the row's pitch — the measured height plus the
   // gap to the next row and, on wide layouts, the card border — so that their
   // difference is exactly the session block a fold removes. The compact one is
@@ -1811,137 +1727,19 @@ const ProjectGroup = memo(function ProjectGroup({
               ) : null}
             </View>
           </Pressable>
-          <View style={[styles.projectActions, reordering ? styles.projectActionsHidden : null]}>
-            {/* Repair is only offered for a live project row whose reconciled state is
-              failed. Missing rows may be soft-deleted and cannot use this endpoint. */}
-            {repairProjectId && onRepairProject ? (
-              <Pressable
-                style={[
-                  styles.projectIconButton,
-                  styles.projectRepairButton,
-                  repairing ? styles.projectActionDisabled : null,
-                ]}
-                accessibilityRole="button"
-                accessibilityLabel={`Repair ${group.title}`}
-                onPress={() => onRepairProject(repairProjectId)}
-                disabled={repairing}
-              >
-                {repairing ? (
-                  <ActivityIndicator size="small" color={theme.colors.attention} />
-                ) : (
-                  <Icon name="tool" size={16} color={theme.colors.attention} />
-                )}
-              </Pressable>
-            ) : null}
-            {group.project ? (
-              <>
-                {updateGlyph ? (
-                  <Pressable
-                    style={[
-                      styles.projectIconButton,
-                      styles.projectUpdateButton,
-                      {
-                        borderColor: tint(updateGlyph.color, 'border'),
-                        backgroundColor: tint(updateGlyph.color, 'fill'),
-                      },
-                      updating ? styles.projectActionDisabled : null,
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${updateGlyph.label} for ${group.title}`}
-                    onPress={() => onUpdateProject(group.project!)}
-                    disabled={updating}
-                  >
-                    {updating ? (
-                      <ActivityIndicator size="small" color={updateGlyph.color} />
-                    ) : (
-                      <Icon name={updateGlyph.icon} size={18} color={updateGlyph.color} />
-                    )}
-                  </Pressable>
-                ) : null}
-                {!controlPlane && group.repo?.owner && group.repo.repo ? (
-                  <Pressable
-                    style={styles.projectIconButton}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Open ${group.title} on ${providerName(group.repo.host?.provider ?? 'github')}`}
-                    onPress={() =>
-                      void Linking.openURL(
-                        repositoryWebUrl(
-                          { baseUrl: group.repo?.host?.baseUrl ?? 'https://github.com' },
-                          group.repo!.owner!,
-                          group.repo!.repo!,
-                        ),
-                      ).catch(() => undefined)
-                    }
-                  >
-                    <CodeHostIcon
-                      provider={group.repo.host?.provider ?? 'github'}
-                      color={theme.colors.textMuted}
-                    />
-                  </Pressable>
-                ) : null}
-                {onNewSession ? (
-                  <Pressable
-                    style={styles.projectIconButton}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Start new session in ${group.title}`}
-                    onPress={() => onNewSession(group.project!)}
-                  >
-                    <Icon name="plus" size={20} color={theme.colors.action} />
-                  </Pressable>
-                ) : (
-                  <Link
-                    href={{
-                      pathname: '/new',
-                      params: { projectId: group.project.id },
-                    }}
-                    accessibilityLabel={`Start new session in ${group.title}`}
-                    asChild
-                  >
-                    <Pressable style={styles.projectIconButton} accessibilityRole="button">
-                      <Icon name="plus" size={20} color={theme.colors.action} />
-                    </Pressable>
-                  </Link>
-                )}
-                {!controlPlane ? (
-                  <Link
-                    href={{ pathname: '/project/[id]/settings', params: { id: group.project.id } }}
-                    accessibilityLabel={`Open project settings for ${group.title}`}
-                    asChild
-                  >
-                    <Pressable style={styles.projectOpenButton} accessibilityRole="button">
-                      <Icon name="more-horizontal" size={20} color={theme.colors.textMuted} />
-                    </Pressable>
-                  </Link>
-                ) : null}
-              </>
-            ) : group.inactiveProjectId ? null : defaultNewSessionProject ? (
-              onNewSession ? (
-                <Pressable
-                  style={styles.projectIconButton}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Start new session in ${projectTitle(defaultNewSessionProject)}`}
-                  onPress={() => onNewSession(defaultNewSessionProject)}
-                >
-                  <Icon name="plus" size={20} color={theme.colors.action} />
-                </Pressable>
-              ) : (
-                <Link
-                  href={{
-                    pathname: '/new',
-                    params: {
-                      projectId: defaultNewSessionProject.id,
-                    },
-                  }}
-                  accessibilityLabel={`Start new session in ${projectTitle(defaultNewSessionProject)}`}
-                  asChild
-                >
-                  <Pressable style={styles.projectIconButton} accessibilityRole="button">
-                    <Icon name="plus" size={20} color={theme.colors.action} />
-                  </Pressable>
-                </Link>
-              )
-            ) : null}
-          </View>
+          <ProjectGroupActions
+            group={group}
+            hidden={reordering}
+            needsRepair={badge.needsRepair}
+            controlPlane={group.project ? isVerityControlPlaneProject(group.project) : false}
+            administrator={administrator}
+            repairingProjectIds={repairingProjectIds}
+            updatingProjectIds={updatingProjectIds}
+            onRepairProject={onRepairProject}
+            onUpdateProject={onUpdateProject}
+            onNewSession={onNewSession}
+            defaultNewSessionProject={defaultNewSessionProject}
+          />
         </View>
         {group.sessions.length > 0 ? (
           <ProjectSessionsCollapse collapsed={collapsed}>{sessionRows}</ProjectSessionsCollapse>
@@ -1950,49 +1748,6 @@ const ProjectGroup = memo(function ProjectGroup({
     </Reanimated.View>
   );
 });
-
-// Delete is destructive + irreversible (drops history, removes the worktree), so
-// it is confirmed first, with the offer to keep a project session for its Wiki.
-// Used from the rename modal (opened by a row long-press, closed before asking)
-// and from the row's swipe/context-menu action.
-function deleteRequest(
-  session: SessionSummary,
-  remove: (sessionId: string, opts?: { force?: boolean; wiki?: boolean }) => Promise<void>,
-  afterSheet = false,
-) {
-  const deleteSession = (wiki: boolean, force = false) => {
-    void remove(session.sessionId, { force, wiki }).catch((error: unknown) => {
-      if (error instanceof VerityApiError && error.status === 409 && !force) {
-        Alert.alert(
-          'Session is still running',
-          `Verity could not stop "${sessionLabel(session)}" automatically. Delete it anyway? This permanently removes its history and worktree.`,
-          [
-            { text: 'Cancel', style: 'cancel' },
-            {
-              text: 'Delete anyway',
-              style: 'destructive',
-              onPress: () => deleteSession(wiki, true),
-            },
-          ],
-        );
-        return;
-      }
-      Alert.alert(
-        'Could not delete session',
-        error instanceof Error ? error.message : 'Please try again.',
-      );
-    });
-  };
-  return deleteSessionRequest(
-    {
-      label: sessionLabel(session),
-      projectId: session.projectId ?? null,
-      automation: Boolean(session.automation),
-    },
-    ({ wiki }) => deleteSession(wiki),
-    afterSheet,
-  );
-}
 
 function isVerityControlPlaneProject(project: ProjectRecord): boolean {
   return project.kind === 'control_plane';
@@ -2004,7 +1759,6 @@ function isVerityControlPlaneProject(project: ProjectRecord): boolean {
 const SessionRow = memo(function SessionRow({
   session,
   onRename,
-  onOpenLinks,
   onToggleFavorite,
   onDelete,
   onSelect,
@@ -2027,10 +1781,10 @@ const SessionRow = memo(function SessionRow({
   onMoveDown,
 }: {
   session: SessionSummary;
-  onOpenLinks?: () => void;
-  onRename: () => void;
-  onToggleFavorite: () => void;
-  onDelete: () => void;
+  /** Absent where the person may not rename or star (Execute) or delete (Manage). */
+  onRename: (() => void) | undefined;
+  onToggleFavorite: (() => void) | undefined;
+  onDelete: (() => void) | undefined;
   onSelect?: () => void;
   onOpen?: () => void;
   unread?: boolean;
@@ -2097,7 +1851,7 @@ const SessionRow = memo(function SessionRow({
   const a11yLabel = edgeMarkers.length
     ? `Open session ${label}, ${sessionMarkersLabel(edgeMarkers)}`
     : `Open session ${label}`;
-  const hasIssue = parseBranchIssue(session.branch) !== null;
+  const hasIssue = shownSessionIssue(session.issue, session.branch, repo) !== null;
   // Accent wash marking the row whose rename sheet is open. Driven by an animated
   // value so that on close it lingers a beat and fades out (rather than vanishing)
   // as the sheet dismisses; on open it snaps in.
@@ -2180,7 +1934,7 @@ const SessionRow = memo(function SessionRow({
               <Text style={styles.rowSub} accessible={false} importantForAccessibility="no">
                 ·
               </Text>
-              <SessionIssueRef branch={session.branch} repo={repo} dragExcludedRef={dragIssueRef} />
+              <SessionIssueRef session={session} repo={repo} dragExcludedRef={dragIssueRef} />
               <AttentionMarkers flags={markers} size={13} inline />
             </View>
           ) : null}
@@ -2193,11 +1947,7 @@ const SessionRow = memo(function SessionRow({
         collapsable={false}
         style={{ alignSelf: 'stretch', justifyContent: 'center' }}
       >
-        <SessionMarkerColumn
-          markers={edgeMarkers}
-          previewUrl={previewUrl ?? null}
-          onOpenLinks={interactionsLocked ? undefined : onOpenLinks}
-        />
+        <SessionMarkerColumn markers={edgeMarkers} previewUrl={previewUrl ?? null} />
       </View>
     </View>
   );
@@ -2445,7 +2195,6 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.background,
   },
   // Above the session pane, which stays mounted below it.
-  knowledgeOverlay: { ...StyleSheet.absoluteFillObject, zIndex: 1 },
   rightPanePlaceholder: {
     flex: 1,
     alignItems: 'center',
@@ -2603,45 +2352,6 @@ const styles = StyleSheet.create((theme) => ({
   // container stopped" look like just another progress step.
   projectStatusDanger: {
     color: theme.colors.attention,
-  },
-  projectActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-  },
-  projectActionsHidden: {
-    opacity: 0,
-  },
-  projectOpenButton: {
-    width: 34,
-    height: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: theme.radius.sm,
-    backgroundColor: 'transparent',
-  },
-  projectIconButton: {
-    width: 34,
-    height: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: theme.radius.sm,
-    backgroundColor: 'transparent',
-  },
-  projectUpdateButton: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: tint(theme.colors.action, 'border'),
-    backgroundColor: tint(theme.colors.action, 'fill'),
-  },
-  // Outlined in the same attention tone as the row's status dot, so the broken
-  // project and the action that fixes it read as one signal.
-  projectRepairButton: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: tint(theme.colors.attention, 'border'),
-    backgroundColor: tint(theme.colors.attention, 'fill'),
-  },
-  projectActionDisabled: {
-    opacity: 0.6,
   },
   projectSessions: {
     marginTop: 2,

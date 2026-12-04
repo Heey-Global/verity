@@ -58,12 +58,43 @@ describe('AcpEventAdapter', () => {
         messageId: 'message-1',
         content: { type: 'text', text: 'child message' },
       },
+      { sessionUpdate: 'prompt_suggestions_update', suggestions: [] },
+      {
+        sessionUpdate: 'prompt_suggestions_update',
+        suggestions: [{ prompt: [{ type: 'text', text: 'Run the tests' }] }],
+      },
       { sessionUpdate: 'notice', severity: 'info', title: 'Ready' },
       { sessionUpdate: 'usage_update', used: 1, size: 100 },
       { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'echo' } },
     ];
 
     expect(updates.flatMap((update) => adapter.consume(update))).toEqual([]);
+  });
+
+  it('keeps cursor bookkeeping out of the transcript without interrupting text', () => {
+    const adapter = new AcpEventAdapter();
+    expect(
+      adapter.consume({
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'Before' },
+      }),
+    ).toEqual([{ t: 'text', delta: 'Before', parentToolId: undefined }]);
+    expect(
+      adapter.consume({
+        sessionUpdate: 'cursor_update',
+        cursorId: 'cursor-1',
+        anchor: { type: 'agent_message', messageId: 'message-1', position: 'after' },
+      }),
+    ).toEqual([]);
+    expect(
+      adapter.consume({ sessionUpdate: 'cursor_update', cursorId: 'cursor-1', capabilities: null }),
+    ).toEqual([]);
+    expect(
+      adapter.consume({
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'After' },
+      }),
+    ).toEqual([{ t: 'text', delta: 'After', parentToolId: undefined }]);
   });
 
   // Plans ride on a tool call, not a new event kind: an app build that predates the

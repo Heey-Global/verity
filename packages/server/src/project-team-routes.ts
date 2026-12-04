@@ -7,6 +7,7 @@ import {
 } from '@verity/store';
 import { z } from 'zod';
 import './fastify-augmentation.js';
+import { teamInvitationsPossible, type TeamAvailability } from './uplink-feature-state.js';
 import { viewerId } from './view-state-routes.js';
 
 type Store = Pick<EventStore, 'projectTeam' | 'userProfiles'>;
@@ -19,16 +20,39 @@ const inviteBody = z
     inviteeName: z.string().trim().min(1).max(80),
     /** "Can edit"; without it the person can read. */
     canExecute: z.boolean(),
+    /** "Can work with code"; only with `canExecute`. Absent from apps that predate it. */
+    canCode: z.boolean().optional(),
+    /** Levels in the project's network share folders; folders not named start without access. */
+    networkShareAccess: z
+      .array(
+        z
+          .object({
+            folderId: z.string().min(1).max(200),
+            accessMode: z.enum(['none', 'read-only', 'read-write']),
+          })
+          .strict(),
+      )
+      .max(500)
+      .refine(
+        (levels) => new Set(levels.map((level) => level.folderId)).size === levels.length,
+        'Name each folder once.',
+      )
+      .optional(),
     /** The inviter's own name, as invited people see it (asked once). */
     inviterName: z.string().trim().min(1).max(80).optional(),
   })
   .strict();
-const rightsBody = z.object({ canExecute: z.boolean(), canManage: z.boolean() }).strict();
+// Without `canCode` (an app that predates it) the store keeps the member's Code
+// where their other rights still allow it.
+const rightsBody = z
+  .object({ canExecute: z.boolean(), canCode: z.boolean().optional(), canManage: z.boolean() })
+  .strict();
 
 const publicInvitation = (invitation: ProjectInvitation) => ({
   id: invitation.id,
   inviteeName: invitation.inviteeName,
   canExecute: invitation.canExecute,
+  canCode: invitation.canCode,
   state: invitation.state,
   expiresAt: invitation.expiresAt.toISOString(),
   createdAt: invitation.createdAt.toISOString(),
@@ -39,6 +63,7 @@ const publicMember = (member: ProjectMember) => ({
   displayName: member.displayName,
   canRead: member.canRead,
   canExecute: member.canExecute,
+  canCode: member.canCode,
   canManage: member.canManage,
   creator: member.creator,
   joinedAt: member.joinedAt.toISOString(),
@@ -66,15 +91,23 @@ export function registerProjectTeamRoutes(
           installationHandle: string;
         }
       | undefined;
+    /**
+     * Whether invitations can get their link from Uplink, or why not. Absent
+     * → not reported, and invitations are never refused for it.
+     */
+    teamSharing?: () => TeamAvailability;
     projectName: (projectId: string) => Promise<string | undefined>;
     /** Ends the person's access to the project at once (ADR 0023 §6). */
     onMemberRemoved?: (projectId: string, userId: string) => Promise<void>;
   },
 ): void {
   const team = () => deps.store.projectTeam;
+  // The app hides inviting, or explains a link that cannot come, from this.
+  const sharing = () => (deps.teamSharing === undefined ? {} : { teamSharing: deps.teamSharing() });
   const refusal = (error: unknown) => {
     if (!(error instanceof ProjectTeamError)) throw error;
-    const status = error.code === 'member_not_found' ? 404 : 409;
+    const status =
+      error.code === 'member_not_found' ? 404 : error.code === 'invalid_rights' ? 400 : 409;
     return { status, body: { error: error.message, code: error.code } };
   };
   const linkFields = async (invitation: ProjectInvitation, projectId: string, viewer: string) => {
@@ -109,6 +142,7 @@ export function registerProjectTeamRoutes(
     return {
       members: members.map(publicMember),
       invitations: invitations.map(publicInvitation),
+      ...sharing(),
     };
   });
 
@@ -116,6 +150,15 @@ export function registerProjectTeamRoutes(
     const { id } = projectParams.parse(request.params);
     const body = inviteBody.parse(request.body);
     const viewer = viewerId(request);
+    const availability = deps.teamSharing?.();
+    // Refused before anything is stored: the link could never appear, and the
+    // inviter would wait for it until the invitation expired.
+    if (availability !== undefined && !teamInvitationsPossible(availability))
+      return reply.code(409).send({
+        error: "Team sharing isn't available for this installation",
+        code: 'team_sharing_unavailable',
+        reason: availability,
+      });
     if (body.inviterName !== undefined)
       await deps.store.userProfiles.setDisplayName(viewer, body.inviterName);
     try {
@@ -124,9 +167,17 @@ export function registerProjectTeamRoutes(
         inviterUserId: viewer,
         inviteeName: body.inviteeName,
         canExecute: body.canExecute,
+        ...(body.canCode === undefined ? {} : { canCode: body.canCode }),
+        ...(body.networkShareAccess === undefined
+          ? {}
+          : { networkShareAccess: body.networkShareAccess }),
       });
       reply.header('cache-control', 'no-store').code(201);
-      return { invitation: publicInvitation(invitation), linkFields: null };
+      return {
+        invitation: publicInvitation(invitation),
+        linkFields: null,
+        ...(availability === undefined ? {} : { teamSharing: availability }),
+      };
     } catch (error) {
       const { status, body: answer } = refusal(error);
       return reply.code(status).send(answer);
@@ -144,6 +195,7 @@ export function registerProjectTeamRoutes(
       invitation: publicInvitation(invitation),
       // Only for the inviter's own app, which adds tlsPin and coreOrigin.
       linkFields: await linkFields(invitation, id, viewerId(request)),
+      ...sharing(),
     };
   });
 

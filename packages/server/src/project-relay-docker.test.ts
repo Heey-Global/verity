@@ -28,6 +28,7 @@ function harness(
     containers?: DockerContainerSummary[];
     log?: { warn: (obj: unknown, msg?: string) => void };
     relayGid?: number;
+    onRestartedInPlace?: (binding: typeof identity) => void;
     forgeProxyEnabled?: (projectId: string) => boolean;
     forgeAuthorities?: (projectId: string) => Promise<readonly string[]>;
   } = {},
@@ -57,6 +58,7 @@ function harness(
     docker,
     forgeProxyEnabled: options.forgeProxyEnabled,
     forgeAuthorities: options.forgeAuthorities,
+    onRestartedInPlace: options.onRestartedInPlace,
     ...(options.log === undefined ? {} : { log: options.log }),
     image: `ghcr.io/heey-global/verity/verity-project-relay@sha256:${'a'.repeat(64)}`,
     dataVolume: 'verity-data',
@@ -183,9 +185,11 @@ describe('Docker project relay adapter', () => {
     // an exited container. The lifecycle asks the runtime it holds to put it back;
     // the alternative is recreating the sandbox, which kills the turn inside it.
     const warn = vi.fn();
-    const h = harness({ log: { warn } });
+    const onRestartedInPlace = vi.fn();
+    const h = harness({ log: { warn }, onRestartedInPlace });
     const runtime = await h.start(context);
     h.startContainer.mockClear();
+    expect(onRestartedInPlace).not.toHaveBeenCalled();
 
     vi.mocked(h.docker.inspectContainer).mockResolvedValueOnce({
       id: 'relay-cid',
@@ -195,6 +199,8 @@ describe('Docker project relay adapter', () => {
     await runtime.ensureRunning!();
     expect(h.startContainer).toHaveBeenCalledWith('relay-cid');
     expect(h.createContainer).toHaveBeenCalledOnce();
+    expect(onRestartedInPlace).toHaveBeenCalledExactlyOnceWith(identity);
+    expect(h.startContainer).toHaveBeenCalledBefore(onRestartedInPlace);
     expect(warn).toHaveBeenCalledWith(
       expect.objectContaining({ projectId: 'p1', relay: 'relay-cid', status: 'exited' }),
       expect.stringContaining('restarted in place'),
@@ -204,6 +210,12 @@ describe('Docker project relay adapter', () => {
     vi.mocked(h.docker.inspectContainer).mockResolvedValueOnce({ id: 'relay-cid', running: true });
     await runtime.ensureRunning!();
     expect(h.startContainer).not.toHaveBeenCalled();
+    expect(onRestartedInPlace).toHaveBeenCalledOnce();
+
+    h.docker.inspectContainer.mockResolvedValueOnce({ id: 'relay-cid', running: false });
+    h.startContainer.mockRejectedValueOnce(new Error('Docker unavailable'));
+    await expect(runtime.ensureRunning!()).rejects.toThrow('Docker unavailable');
+    expect(onRestartedInPlace).toHaveBeenCalledOnce();
   });
 
   it('reports a removed relay as gone rather than starting whatever now holds its name', async () => {
@@ -219,7 +231,8 @@ describe('Docker project relay adapter', () => {
   });
 
   it('adopts a running generation without creating or restarting its container', async () => {
-    const h = harness();
+    const onRestartedInPlace = vi.fn();
+    const h = harness({ onRestartedInPlace });
     vi.mocked(h.docker.inspectContainer).mockResolvedValueOnce({
       id: 'existing-relay',
       running: true,
@@ -229,13 +242,16 @@ describe('Docker project relay adapter', () => {
         'verity.container-generation': 'generation-1',
       },
     });
-    await h.start({ ...context, resumeExisting: true });
+    const runtime = await h.start({ ...context, resumeExisting: true });
+    expect(runtime.onRestartedDuringAdoption).toBeUndefined();
+    expect(onRestartedInPlace).not.toHaveBeenCalled();
     expect(h.createContainer).not.toHaveBeenCalled();
     expect(h.startContainer).not.toHaveBeenCalled();
   });
 
   it('quiesces without removing and resumes the exact retained generation', async () => {
-    const h = harness();
+    const onRestartedInPlace = vi.fn();
+    const h = harness({ onRestartedInPlace });
     const runtime = await h.start(context);
 
     await runtime.quiesce();
@@ -251,9 +267,12 @@ describe('Docker project relay adapter', () => {
         'verity.container-generation': 'generation-1',
       },
     });
-    await h.start({ ...context, resumeExisting: true });
+    const adopted = await h.start({ ...context, resumeExisting: true });
     expect(h.createContainer).toHaveBeenCalledOnce();
     expect(h.startContainer).toHaveBeenLastCalledWith('relay-cid');
+    expect(onRestartedInPlace).not.toHaveBeenCalled();
+    adopted.onRestartedDuringAdoption!();
+    expect(onRestartedInPlace).toHaveBeenCalledExactlyOnceWith(identity);
   });
 
   it('runs the fixed relay uid with the configured socket group', async () => {
@@ -496,7 +515,8 @@ describe('Docker project relay adapter', () => {
 });
 
 it('routes new, running and stopped experimental relays through host acknowledgement', async () => {
-  const h = harness();
+  const onRestartedInPlace = vi.fn();
+  const h = harness({ onRestartedInPlace });
   const egress = new ProjectEgressLifecycle(async () => {
     throw new Error('unexpected command');
   }, {});
@@ -529,8 +549,10 @@ it('routes new, running and stopped experimental relays through host acknowledge
     await runtime.ensureRunning!();
   }
   expect(start).toHaveBeenCalledTimes(3);
+  expect(onRestartedInPlace).toHaveBeenCalledExactlyOnceWith(identity);
   start.mockRejectedValueOnce(new Error('host unavailable'));
   await expect(runtime.ensureRunning!()).rejects.toThrow('host unavailable');
+  expect(onRestartedInPlace).toHaveBeenCalledOnce();
   expect(h.startContainer).not.toHaveBeenCalled();
   await runtime.quiesce();
   expect(prepare).toHaveBeenCalledTimes(2);

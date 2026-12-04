@@ -31,6 +31,7 @@ export const BROKER_RELAY_ROUTES: ReadonlySet<string> = new Set([
   'POST /internal/project/memory',
   'POST /internal/project/repo',
   'POST /internal/package-install',
+  'POST /internal/dependency-storage',
   'GET /internal/package-artifacts/*',
   'HEAD /internal/package-artifacts/*',
   'HEAD /internal/package-artifacts/authority',
@@ -258,6 +259,8 @@ export function createBrokerRelayServer(options: BrokerRelayOptions = {}): HttpS
   server.keepAliveTimeout = Math.min(limits.idleTimeoutMs, limits.requestTimeoutMs);
   server.on('connection', (socket) => trackSocket(connections, socket, limits.idleTimeoutMs));
   server.on('connect', (request, socket, head) => {
+    // Node hands off CONNECT and upgrade streams without its HTTP error handler.
+    socket.on('error', () => socket.destroy());
     if (
       options.forgeProxy !== true ||
       !(options.brokerAuthorizesForgeAuthorities === true
@@ -299,6 +302,7 @@ export function createBrokerRelayServer(options: BrokerRelayOptions = {}): HttpS
       socket.destroy();
     });
     upstream.once('connect', (response, tunnel, upstreamHead) => {
+      tunnel.on('error', () => socket.destroy());
       if (response.statusCode !== 200) {
         tunnel.destroy();
         socket.destroy();
@@ -307,8 +311,11 @@ export function createBrokerRelayServer(options: BrokerRelayOptions = {}): HttpS
       trackSocket(connections, tunnel, 60_000);
       if (socket instanceof Socket) socket.setTimeout(60_000);
       socket.once('close', () => tunnel.destroy());
-      tunnel.once('close', () => socket.destroy());
-      tunnel.once('error', () => socket.destroy());
+      tunnel.once('close', () => {
+        // A clean EOF already ends the pipe. Destroying its destination here
+        // discards queued TLS records before a slow client can receive them.
+        if (!tunnel.readableEnded) socket.destroy();
+      });
       socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
       if (upstreamHead.length) socket.write(upstreamHead);
       socket.pipe(tunnel);
@@ -316,7 +323,10 @@ export function createBrokerRelayServer(options: BrokerRelayOptions = {}): HttpS
     });
     upstream.end();
   });
-  server.on('upgrade', (_request, socket) => rejectRawSocket(socket));
+  server.on('upgrade', (_request, socket) => {
+    socket.on('error', () => socket.destroy());
+    rejectRawSocket(socket);
+  });
   server.on('checkContinue', (_request, response) => {
     response.writeHead(417, { connection: 'close', 'content-type': 'application/json' });
     response.end('{"error":"expectation failed"}');
@@ -528,7 +538,13 @@ function forwardBrokerRequest(
         timeout: upstreamTimeoutMs,
       },
       (upstreamResponse) => {
-        if (streamResponse) {
+        // A gateway call held on a permission card answers as an event stream once it has
+        // waited a few seconds, so the agent's MCP client sees headers before its own
+        // first-byte deadline. Buffering it to the end would withhold exactly those headers.
+        const eventStream = /^\s*text\/event-stream\b/i.test(
+          upstreamResponse.headers['content-type'] ?? '',
+        );
+        if (streamResponse || eventStream) {
           let bytes = 0;
           response.writeHead(upstreamResponse.statusCode ?? 502, {
             ...responseHeaders(upstreamResponse.headers),

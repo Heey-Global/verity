@@ -9,6 +9,24 @@ export {
 } from './wire.js';
 export { SessionReducer, reduceFrames, type SessionState } from './reducer.js';
 export { publishSettledPermission, subscribeSettledPermissions } from './permissionSettlement.js';
+export { clearConditionalReads } from './conditionalReads.js';
+export {
+  applyOverviewEvent,
+  appliesToEarlierReads,
+  keptWithout,
+  RevisionGate,
+  withPullRequest,
+  type OverviewEventEffect,
+} from './live/overviewEvents.js';
+export { projectEventUpdate, type ProjectEventUpdate } from './live/projectEvents.js';
+export {
+  OverviewStore,
+  type OverviewEventOutcome,
+  type OverviewRead,
+  type OverviewReadScope,
+} from './live/overviewStore.js';
+export type { LiveTopicSink } from './live/topics.js';
+export type { DomainEvent } from '@verity/events';
 export {
   publishPullRequestStatusMutation,
   subscribePullRequestStatusMutations,
@@ -16,12 +34,10 @@ export {
 } from './pullRequestStatusMutation.js';
 export {
   publishDevServerStatusMutation,
-  publishProjectStatusMutation,
   publishSessionStatusMutation,
   publishServerUpdateStatusMutation,
   publishSessionAutomationMutation,
   subscribeDevServerStatusMutations,
-  subscribeProjectStatusMutations,
   subscribeSessionAutomationMutations,
   subscribeSessionStatusMutations,
   subscribeServerUpdateStatusMutations,
@@ -185,6 +201,8 @@ export {
   type InboxView,
 } from './ui/inbox.js';
 export { parseBranchIssue, forgeRefUrl, type RefHost, type RepoIdentity } from './ui/branchRef.js';
+export { sessionIssueSchema, type SessionIssue } from './branch-api.js';
+export type { SessionIssueLinkChange } from './session-issue-api.js';
 export {
   LEGACY_GITHUB_CONNECTION_ID,
   codeHostForProject,
@@ -242,6 +260,7 @@ export {
   type GmailSendAttachment,
   type GmailSendSummary,
 } from './ui/gmailSendSummary.js';
+export { permissionOverview, type PermissionOverview } from './ui/permissionOverview.js';
 export {
   briefingExtent,
   listSessionsSentence,
@@ -373,6 +392,7 @@ export {
   agentLoginProviderSchema,
   agentLoginSchema,
   branchListSchema,
+  type SessionPullRequestStatus,
   branchSwitchedSchema,
   modelListSchema,
   sessionDirectorySchema,
@@ -409,10 +429,10 @@ export {
   type VeritySettings,
   type VeritySettingsPatch,
   type HttpMcpConnection,
-  type ProjectMcpBinding,
   type MeetingTranscriptionBackendStatus,
   type CreateProjectRequest,
   type ConnectionRepository,
+  type ProjectAvailableRepositories,
   type ForgeConnection,
   type ForgeConnectionList,
   type ForgejoConnectionRequest,
@@ -494,8 +514,11 @@ export type {
   UserTextMessage,
 } from './happy/message.js';
 export { formatChoiceAnswer, type ChoicesOption, type RiskClass } from '@verity/events';
+export { parseProjectInquiryAnswerTurn } from '@verity/events';
 export type { PlanDecision } from '@verity/events';
 export { PROJECT_IMAGE_REBUILDING_WARNING } from '@verity/events';
+export { PROJECTS_COLLECTION_TOPIC, SERVER_ATTENTION_TOPIC } from '@verity/events';
+export { ASSISTANT_HANDOFF_DECLINED } from '@verity/events';
 export { END_PLANNING_TOOL, START_PLANNING_TOOL, planningToolName } from '@verity/events';
 export {
   reprovisionActiveProjects,
@@ -542,7 +565,8 @@ export {
   sameProjectSettingsDraft,
   type ProjectSettingsDraft,
 } from './projectSettings.js';
-export { secretStatusSchema, type SecretStatus } from './api.js';
+export { secretStatusSchema, type SecretStatus } from './secret-status.js';
+export { hostResourcesSchema, usedPercent, type HostResources } from './host-resources-api.js';
 export {
   providerConnectionsSchema,
   type ProviderConnection,
@@ -605,6 +629,33 @@ export {
   type DopplerProjectsResult,
   type DopplerConfigsResult,
 } from './api.js';
+export {
+  dopplerConnectionSchema,
+  dopplerConnectionUsageSchema,
+  personalDopplerTokensSchema,
+  projectDopplerBindingSchema,
+  type DopplerConnection,
+  type DopplerConnectionUsage,
+  type PersonalDopplerTokens,
+  type ProjectDopplerBinding,
+} from './doppler-api.js';
+export {
+  networkShareConnectionSchema,
+  projectNetworkShareFolderSchema,
+  type NetworkShareAccessMode,
+  type NetworkShareConnection,
+  type NetworkShareFolderListing,
+  type NetworkShareMemberAccess,
+  type NetworkShareTeamMember,
+  type NetworkShareTestResult,
+  type ProjectNetworkShareFolder,
+} from './network-shares-api.js';
+export {
+  NETWORK_SHARE_MAX_FILE_BYTES,
+  type NetworkShareEntry,
+  type NetworkShareListing,
+  type NetworkShareText,
+} from './network-share-files-api.js';
 export { signingKeyGenerateSchema, type SigningKeyGenerateResult } from './api.js';
 export {
   driveFileSchema,
@@ -637,6 +688,7 @@ export {
   parsePushPayload,
   parseServerUpdatePush,
   parseVulnerabilityPush,
+  parseQAPush,
   pushPayloadSchema,
   serverUpdatePushSchema,
   type PushKind,
@@ -719,6 +771,7 @@ export {
   type BubbleRest,
 } from './tasks.js';
 export { TaskQueue, type TaskQueueState } from './taskQueue.js';
+export { isViewedTask, listTaskView } from './taskView.js';
 
 export { type ProjectGitHubIssues, type ProjectGitHubIssue, type RepositoryIssues } from './api.js';
 export {
@@ -738,6 +791,16 @@ export type { TransportLane, TransportRequestInit } from './api.js';
 export { sameSnapshotValue, reuseSnapshotRecords } from './snapshotIdentity.js';
 
 export { matrixSendSummary, type MatrixSendSummary } from './ui/matrixSendSummary.js';
+export {
+  NETWORK_SHARE_DELETE_WARNING,
+  NETWORK_SHARE_FOLDER_DELETE_WARNING,
+  networkShareDeleteScope,
+  networkShareApprovalEffect,
+  networkShareApprovalSummary,
+  networkShareItemName,
+  networkSharePlace,
+  type NetworkShareApprovalSummary,
+} from './ui/networkShareApprovalSummary.js';
 
 export type {
   GoogleAccount,
@@ -777,6 +840,54 @@ export type {
 } from './audit.js';
 
 export { qaAssignmentView } from './ui/qaAssignment.js';
+export type {
+  ProjectQAMetrics,
+  ProjectQASummary,
+  ProjectQAState,
+  QAActivity,
+  QAIssue,
+  QAIssueDecision,
+  QAIssueReason,
+  QAMetric,
+  QAMetrics,
+  QAMode,
+  QATimeLost,
+  QASettings,
+} from './project-qa-api.js';
+export {
+  QA_DECISION_LABELS,
+  QA_FRESH_MS,
+  qaActivityView,
+  qaIssueLabel,
+  qaIssueTitle,
+  qaRowView,
+  qaStopReason,
+  qaWhen,
+  type QAActivityView,
+  type QARowState,
+  type QARowView,
+} from './ui/qaRole.js';
+export {
+  QA_CASE_PHASES,
+  QA_HISTORY_DAYS,
+  qaCasePhase,
+  qaFixedOnTheirOwn,
+  qaHistory,
+  qaInProgress,
+  qaNextStep,
+  type QAHistoryView,
+  type QAInProgressView,
+} from './ui/qaCases.js';
+export {
+  QA_METRIC_KEYS,
+  qaMetricDetail,
+  qaMetricLabel,
+  qaMetricSeconds,
+  qaMetricTiles,
+  type QAMetricDetailView,
+  type QAMetricKey,
+  type QAMetricTileView,
+} from './ui/qaMetrics.js';
 export {
   mockupBarView,
   mockupProgress,
@@ -790,6 +901,7 @@ export {
 export { projectEgressPolicySchema, type ProjectEgressPolicy } from './projectEgress.js';
 export type {
   AssistantConversation,
+  AssistantApproval,
   AssistantConversationItem,
   AssistantDelivery,
   AssistantQuestion,
@@ -798,8 +910,26 @@ export type {
 export {
   type ProjectRepository,
   type ProjectInquiry,
+  type ProjectInquiryGrant,
+  type InquiryDecision,
   type RepositoryInstructions,
 } from './projectCollaboration.js';
+export {
+  type CollaborationEntry,
+  type CollaborationDirection,
+  type CollaborationState,
+} from './sessionCollaboration.js';
+export {
+  projectNoun,
+  type ChangeSubmission,
+  type ChangeSubmissionPerson,
+  type ChangeSubmissionState,
+} from './changeSubmissions.js';
+export {
+  changeSubmissionBar,
+  openPullRequestPrompt,
+  type ChangeSubmissionBarModel,
+} from './ui/changeSubmissionBar.js';
 export {
   PULL_REQUEST_STATES,
   pullRequestAction,
@@ -830,18 +960,25 @@ export {
   sessionAgentWorking,
   sessionWorkActive,
   retainWorkMembers,
+  recentSessions,
+  RECENT_SESSION_LIMIT,
   WORK_PROBLEM_LABELS,
   type SessionWorkEntry,
   type SessionWorkSections,
 } from './ui/sessionWork.js';
+export { teamRightLabel, toggleTeamRight, type TeamRight, type TeamRights } from './teamRights.js';
 export {
   invitationLinkFieldsSchema,
   projectTeamSchema,
+  teamSharingUnavailable,
   type InvitationLinkFields,
+  type TeamSharing,
   type TeamJoined,
   type ProjectInvitation as TeamInvitation,
   type ProjectMember,
   type ProjectTeam,
+  type MyGitHub,
+  type MyProfile,
 } from './api.js';
 export {
   CONNECTION_RETRY_DELAYS,
@@ -853,3 +990,23 @@ export {
   type ConnectionReporter,
   type ServerConnectionState,
 } from './connection.js';
+export type {
+  KnowledgeBacklinks,
+  KnowledgeFilesScope,
+  KnowledgeFileUploaded,
+  KnowledgeRelocated,
+} from './knowledge-files-api.js';
+export {
+  DETAIL_MODE_MINUTES,
+  diagnosticReportSchema,
+  monitoringStateSchema,
+  type DetailModeMinutes,
+  type DiagnosticReport,
+  type MonitoringState,
+} from './server-monitoring-api.js';
+export {
+  projectMcpBindingSchema,
+  projectMcpServerSchema,
+  type ProjectMcpBinding,
+  type ProjectMcpServer,
+} from './project-mcp-api.js';

@@ -21,12 +21,28 @@ export const agentLoginSchema = z.object({
 export type AgentLogin = z.infer<typeof agentLoginSchema>;
 export const agentLoginResponseSchema = z.object({ login: agentLoginSchema });
 
+/** What the requesting person may do in a project (ADR 0023 §1). The whole
+ *  object is absent from servers that left every change to administrators;
+ *  `canExecute` and `canCode` from servers that predate the Code permission. */
+export const projectViewerSchema = z.object({
+  canExecute: z.boolean().optional(),
+  canCode: z.boolean().optional(),
+  canManage: z.boolean(),
+  /** Whether the person administers the instance. Absent from older servers. */
+  isAdministrator: z.boolean().optional(),
+  /** Whether the person may delete the project: its creator or an
+   *  administrator. Absent from older servers. */
+  canDelete: z.boolean().optional(),
+});
+
 /** A project's team (ADR 0023 §1): members and open invitations. */
 const projectMemberSchema = z.object({
   userId: z.string(),
   displayName: z.string().nullable(),
   canRead: z.boolean(),
   canExecute: z.boolean(),
+  /** "Can work with code". Absent from servers that predate it. */
+  canCode: z.boolean().optional(),
   canManage: z.boolean(),
   creator: z.boolean(),
   joinedAt: z.string(),
@@ -36,15 +52,30 @@ const projectInvitationSchema = z.object({
   id: z.string(),
   inviteeName: z.string(),
   canExecute: z.boolean(),
+  canCode: z.boolean().optional(),
   /** `failed`: the join or the invitation did not go through; invite again. */
   state: z.enum(['creating', 'open', 'redeemed', 'revoked', 'expired', 'failed']),
   expiresAt: z.string(),
   createdAt: z.string(),
 });
 export type ProjectInvitation = z.infer<typeof projectInvitationSchema>;
+/**
+ * Whether invitations can get their link from Uplink, or why not. Absent from
+ * older servers, and an unknown value reads as absent: neither hides anything.
+ */
+const teamSharingSchema = z
+  .enum(['available', 'uplink_offline', 'not_entitled', 'not_negotiated', 'unavailable'])
+  .optional()
+  .catch(undefined);
+export type TeamSharing = NonNullable<z.infer<typeof teamSharingSchema>>;
+/** Inviting cannot work here: the link would never appear. Offline only waits. */
+export function teamSharingUnavailable(sharing: TeamSharing | undefined): boolean {
+  return sharing === 'not_entitled' || sharing === 'not_negotiated' || sharing === 'unavailable';
+}
 export const projectTeamSchema = z.object({
   members: z.array(projectMemberSchema),
   invitations: z.array(projectInvitationSchema),
+  teamSharing: teamSharingSchema,
 });
 export type ProjectTeam = z.infer<typeof projectTeamSchema>;
 /** What the server holds of a join link; the inviter's app adds pin and address. */
@@ -65,7 +96,9 @@ export type InvitationLinkFields = z.infer<typeof invitationLinkFieldsSchema>;
 const invitationResponseSchema = z.object({
   invitation: projectInvitationSchema,
   linkFields: invitationLinkFieldsSchema.nullable(),
+  teamSharing: teamSharingSchema,
 });
+type InvitationResponse = z.infer<typeof invitationResponseSchema>;
 
 /** A provider account of the signed-in person's own (ADR 0023 §3). */
 const providerConnectionKindSchema = z.enum(['claude', 'codex', 'opencode']);
@@ -90,6 +123,7 @@ const openCodeConnectionSchema = z.object({
 });
 
 const teamJoinedSchema = z.object({
+  completionExpiresAt: z.number().int().positive(),
   token: z.string().min(1),
   tokenId: z.string().min(1),
   userId: z.string().min(1),
@@ -100,9 +134,36 @@ export type TeamJoined = z.infer<typeof teamJoinedSchema>;
 /** The client's own request, which these calls go through. */
 type Request = (path: string, init: TransportRequestInit) => Promise<Response>;
 
+/** The signed-in person (`GET /me/profile`). */
+const myProfileSchema = z.object({
+  userId: z.string(),
+  role: z.string(),
+  displayName: z.string().nullable(),
+});
+export type MyProfile = z.infer<typeof myProfileSchema>;
+
+/** The signed-in person's own GitHub account (ADR 0023 §3). */
+const myGitHubSchema = z.object({
+  /** Whether the administrator gave Verity the App's OAuth client. */
+  configured: z.boolean(),
+  connected: z.boolean(),
+  login: z.string().nullable(),
+});
+export type MyGitHub = z.infer<typeof myGitHubSchema>;
+
 /** The team and personal connection calls, bound to the client's `request`. */
 export function peopleClient(request: Request) {
   return {
+    teamJoinCapabilities: async (): Promise<{ completion: 1 }> => {
+      const res = await request('/team/join/capabilities', { method: 'GET' });
+      return z.object({ completion: z.literal(1) }).parse(await res.json());
+    },
+    completeTeamJoin: async (): Promise<{ projectId: string; confirmed: boolean }> => {
+      const res = await request('/team/join/complete', { method: 'POST' });
+      return z
+        .object({ projectId: z.string().min(1), confirmed: z.boolean() })
+        .parse(await res.json());
+    },
     getProjectTeam: async (projectId: string): Promise<ProjectTeam> => {
       const res = await request(`/projects/${encodeURIComponent(projectId)}/team`, {
         method: 'GET',
@@ -110,11 +171,22 @@ export function peopleClient(request: Request) {
       return projectTeamSchema.parse(await res.json());
     },
 
-    /** Invite a person to read, or to read and send messages ("Can edit"). */
+    /** Invite a person to read, or to read and send messages ("Can edit"),
+     *  optionally working with code. */
     createProjectInvitation: async (
       projectId: string,
-      input: { inviteeName: string; canExecute: boolean; inviterName?: string },
-    ): Promise<{ invitation: ProjectInvitation; linkFields: InvitationLinkFields | null }> => {
+      input: {
+        inviteeName: string;
+        canExecute: boolean;
+        canCode?: boolean;
+        /** Levels in the project's network folders, given on joining; others are no access. */
+        networkShareAccess?: {
+          folderId: string;
+          accessMode: 'none' | 'read-only' | 'read-write';
+        }[];
+        inviterName?: string;
+      },
+    ): Promise<InvitationResponse> => {
       const res = await request(`/projects/${encodeURIComponent(projectId)}/invitations`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -126,7 +198,7 @@ export function peopleClient(request: Request) {
     getProjectInvitation: async (
       projectId: string,
       invitationId: string,
-    ): Promise<{ invitation: ProjectInvitation; linkFields: InvitationLinkFields | null }> => {
+    ): Promise<InvitationResponse> => {
       const res = await request(
         `/projects/${encodeURIComponent(projectId)}/invitations/${encodeURIComponent(invitationId)}`,
         { method: 'GET' },
@@ -144,7 +216,7 @@ export function peopleClient(request: Request) {
     setProjectMemberRights: async (
       projectId: string,
       userId: string,
-      rights: { canExecute: boolean; canManage: boolean },
+      rights: { canExecute: boolean; canCode?: boolean; canManage: boolean },
     ): Promise<ProjectMember> => {
       const res = await request(
         `/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(userId)}`,
@@ -162,6 +234,41 @@ export function peopleClient(request: Request) {
         `/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(userId)}`,
         { method: 'DELETE' },
       );
+    },
+
+    /** The signed-in person and their role on the instance. */
+    myProfile: async (): Promise<MyProfile> => {
+      const res = await request('/me/profile', { method: 'GET' });
+      return myProfileSchema.parse(await res.json());
+    },
+
+    /** The signed-in person's own GitHub account. */
+    myGitHub: async (): Promise<MyGitHub> => {
+      const res = await request('/me/github', { method: 'GET' });
+      return myGitHubSchema.parse(await res.json());
+    },
+
+    /** Starts GitHub's sign-in for the signed-in person; open the returned URL. */
+    authorizeMyGitHub: async (): Promise<{ authorizeUrl: string }> => {
+      const res = await request('/me/github/authorize', { method: 'POST' });
+      return z.object({ authorizeUrl: z.string().url() }).parse(await res.json());
+    },
+
+    /** Hands GitHub's `code` and `state` back to the server after the sign-in. */
+    completeMyGitHub: async (input: {
+      code: string;
+      state: string;
+    }): Promise<{ login: string }> => {
+      const res = await request('/me/github/authorize/complete', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      return z.object({ login: z.string() }).parse(await res.json());
+    },
+
+    disconnectMyGitHub: async (): Promise<void> => {
+      await request('/me/github', { method: 'DELETE' });
     },
 
     /** The signed-in person's own provider accounts; never any credential. */
@@ -246,7 +353,7 @@ export function peopleClient(request: Request) {
       const res = await request('/team/join', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ ...body, completionProtocol: 1 }),
       });
       return teamJoinedSchema.parse(await res.json());
     },

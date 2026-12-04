@@ -1,3 +1,34 @@
+import {
+  devcontainerContentHash,
+  devcontainerBuildInputsConfined,
+  devcontainerImageTag,
+  DEVCONTAINER_IMAGE_PREFIX,
+  NODE_MODULES_TARGET,
+  nodeModulesMountHint,
+  unsupportedDevcontainerRuntimeKeys,
+  runnerSupervisorBoundarySafe,
+  projectDevcontainerVolumeBind,
+  devcontainerRuntimeSettings,
+  devcontainerProvisionWarning,
+  readDevcontainerJson,
+} from './provisioner-devcontainer.js';
+export {
+  devcontainerContentHash,
+  devcontainerBuildInputsConfined,
+  devcontainerImageTag,
+  DEVCONTAINER_IMAGE_PREFIX,
+  NODE_MODULES_TARGET,
+  nodeModulesMountHint,
+  unsupportedDevcontainerRuntimeKeys,
+  runnerSupervisorBoundarySafe,
+  projectDevcontainerVolumeBind,
+} from './provisioner-devcontainer.js';
+import { storageRefusedTurnRepair } from './sandbox-storage-retry.js';
+import {
+  SandboxUpdateTracker,
+  nightlySandboxUpdate,
+  canInterruptSandboxServices,
+} from './sandbox-update-policy.js';
 import { removeLegacyProjectNetwork } from './project-network-cleanup.js';
 import {
   activityObservations,
@@ -20,19 +51,18 @@ import {
   sandboxPersonTag,
   type SandboxIdentity,
 } from './sandbox-identity.js';
-import {
-  topLevelStringArray,
-  topLevelJsonValue,
-  topLevelObjectSource,
-  devcontainerPropertyKeys,
-} from './devcontainer-json.js';
+import { topLevelJsonValue } from './devcontainer-json.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   resolveSandboxMemory,
   DEFAULT_SANDBOX_OOM_SCORE_ADJ,
   FALLBACK_SANDBOX_MEMORY_BYTES,
 } from './sandbox-memory-policy.js';
+import { ProjectCheckoutOperations, updateCheckout } from './project-build-checkout.js';
 import { stripTrailingSlashes } from './path-text.js';
+import { ObservedSet } from './observed-set.js';
+import { currentGitHubUrl, followGitHubOrigin, gitAuthHeader } from './clone-origin.js';
+export { gitAuthHeader } from './clone-origin.js';
 import {
   type CloneConfigGit,
   type CloneWorktreeRepair,
@@ -52,6 +82,14 @@ import {
   type BuildStorage,
   type BuildStorageLease,
 } from './build-storage.js';
+import {
+  buildOutputTail,
+  buildTimeoutMs,
+  describeBuildTimeout,
+  keepFirst,
+  keepLast,
+  STACK_FRAME,
+} from './build-failure-summary.js';
 import type { BuildDiagnosticStore } from './build-diagnostics.js';
 import type { DerivedImageReferences } from './derived-image-references.js';
 import { createSignedEmptyCommit, createSignedMergeCommit } from './signed-bootstrap.js';
@@ -59,6 +97,11 @@ import type { HistorySigningIdentity } from './sign-history.js';
 import { mkdir as mkdirDocumentRoot } from 'node:fs/promises';
 import { FORGE_PROXY_CA_FILE } from './brokered-forge-proxy.js';
 import { DEVCONTAINER_BUILDER_SOCKET_DIRECTORY } from './self-update/deployment-spec.js';
+import {
+  captureDevcontainerBuildEvidence,
+  buildSourceCheck,
+  checkoutBuildCommit,
+} from './devcontainer-build-evidence.js';
 import {
   createDevcontainerBuildSnapshot,
   type DevcontainerBuildSnapshot,
@@ -125,17 +168,16 @@ import {
   mkdtempSync,
   openSync,
   readFileSync,
-  readdirSync,
   renameSync,
   statSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { cpus, tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { type Kysely } from 'kysely';
-import { DEVCONTAINER_ROOT_USER_WARNING, PROJECT_IMAGE_REBUILDING_WARNING } from '@verity/events';
+import { PROJECT_IMAGE_REBUILDING_WARNING } from '@verity/events';
 import { SealedError, isLocalProject } from '@verity/store';
 import {
   resolveSigningPrivateKey,
@@ -164,10 +206,20 @@ import {
 export { RUNNER_RUNTIME_GID, RUNNER_RUNTIME_UID };
 import type { GhTokenCapabilityRegistry } from './github-token-broker.js';
 import type { ClaudeEgressIdentityService } from './claude-egress-identity.js';
+import { AGENT_GATEWAY_PEER_FINGERPRINT_LABEL } from './agent-gateway-projection.js';
 import {
-  AGENT_GATEWAY_PEER_FINGERPRINT_LABEL,
-  recordAgentGatewayProjection,
-} from './agent-gateway-projection.js';
+  parkForReplacement,
+  reconcileRetainedSandboxes,
+  replaceKeepingParked,
+  type ReplacementRollbackHost,
+} from './sandbox-replacement-rollback.js';
+import {
+  CLAUDE_EGRESS_KEY_FILE,
+  GH_BROKER_CAPABILITY_FILE,
+  RetainedResumeError,
+  resumeRetainedSandbox,
+  type RetainedResumeHost,
+} from './sandbox-retained-resume.js';
 import type {
   VeritySettingsRecord,
   Database,
@@ -185,7 +237,6 @@ import {
   type ContainerSpec,
   type CreateContainerResult,
 } from './docker.js';
-import { projectRelayContainerName } from './project-relay-identity.js';
 import {
   defaultContainerCommandRunner,
   NODE_MODULES_INSTALL_ENV,
@@ -205,6 +256,9 @@ import type { GitHubInstallationTokenMint, GitHubProjectTokenMint } from './gith
 import type { ProjectRelayActivation, ProjectRelayBinding } from './project-relay-lifecycle.js';
 import { selectedOpenCodeModels } from './opencode-model-selection.js';
 import { PROJECT_RUNSC_RUNTIME } from './gvisor-runtime-config.js';
+import { carriesCurrentSeccompProfile, sandboxSeccompFor } from './project-sandbox-seccomp.js';
+import { readSupervisorStackHealth } from './runner-supervisor-probes.js';
+import { sandboxSeccompState } from './sandbox-seccomp-state.js';
 import { requestRunnerSupervisor } from '@verity/session';
 import {
   relayHostEntries,
@@ -212,7 +266,7 @@ import {
   sandboxResolvConf,
 } from './gvisor-project-network.js';
 import type { ProjectSandboxLifecycleEvent } from './project-lifecycle-telemetry.js';
-import { getProjectInTx, updateProjectStateInTx, withProjectLock } from './project-persistence.js';
+import { getProjectInTx, updateProjectStateInTx, withProjectWrite } from './project-persistence.js';
 import { UNKNOWN_INITIATOR, type AuditInitiator } from './audit-log.js';
 import type { AuditRecorder } from './audit-recorder.js';
 import {
@@ -231,6 +285,7 @@ import {
   SANDBOX_REPAIR_RETRY_MAX_MS,
   SANDBOX_REPAIR_RETRY_MIN_MS,
 } from './project-relay-migration.js';
+import { probeRelayHealth } from './project-relay-health.js';
 import { automaticSandboxRepairAllowed, owesMissingContainerRepair } from './project-state.js';
 
 export interface ProjectRelayControl {
@@ -244,6 +299,8 @@ export interface ProjectRelayControl {
   /** Reattach a sleeping generation and rotate every generation capability. */
   reactivate?(binding: ProjectRelayBinding): Promise<ProjectRelayActivation>;
   stop(sandbox: ProjectRelaySandboxRef): Promise<void>;
+  /** Remove the relay container of a generation no longer served (a parked Sandbox). */
+  discardGeneration?(generation: { projectId: string; containerGeneration: string }): Promise<void>;
   brokerUrl(activation: ProjectRelayActivation): string;
   claudeGatewayUrl(activation: ProjectRelayActivation): string;
   codexGatewayUrl?(activation: ProjectRelayActivation): string;
@@ -351,13 +408,10 @@ export const RUNNER_BROKER_CAPABILITIES = ['CHOWN', 'SETUID', 'SETGID', 'KILL', 
 // Digest verified against the public OCI manifest; mutable aliases never enter builds.
 export const DEVCONTAINER_NODE_FEATURE_REF =
   'ghcr.io/devcontainers/features/node@sha256:8c0de46939b61958041700ee89e3493f3b2e4131a06dc46b4d9423427d06e5f6';
-const DEVCONTAINER_NODE_FEATURE_OPTIONS = { version: '26.13.1' } as const;
+const DEVCONTAINER_NODE_FEATURE_OPTIONS = { version: '26.14.0' } as const;
 const DEVCONTAINER_TOOLKIT_FEATURE_OPTIONS = { installRunnerSupervisor: true } as const;
 const DEVCONTAINER_TOOLKIT_ENTRYPOINT = ['/bin/sh', '-lc'];
 const DEVCONTAINER_POST_CREATE_READY_FILE = '/tmp/verity-post-create-complete';
-/** In-container path of the read-only GitHub-token-broker capability file. The
- *  credential helper / gh wrapper read it to authenticate to the token broker. */
-const GH_BROKER_CAPABILITY_FILE = '/run/verity/gh-token-capability';
 
 /** In-container path of the read-only PUBLIC SSH signing key — what
  *  `user.signingkey` points at. The `/home/dev/.ssh` spelling is mounted in home
@@ -387,7 +441,6 @@ function mountsSshSigningKey(binds: string[]): boolean {
  *  these and requires the key file to be readable by only the Runner identity. */
 const CLAUDE_EGRESS_CA_FILE = '/run/verity/claude-egress/ca.crt';
 const CLAUDE_EGRESS_CERT_FILE = '/run/verity/claude-egress/client.crt';
-const CLAUDE_EGRESS_KEY_FILE = '/run/verity/claude-egress/client.key';
 
 /** Hand a freshly written secret FILE to the Runner group without requiring the
  *  non-root Verity server to hold effective CAP_CHOWN. The sandbox's regular
@@ -413,24 +466,6 @@ function devcontainerToolkitCommand(waitForPostCreate: boolean): string[] {
     `${wait}if [ -x /usr/local/share/verity-sandbox-toolkit/lifecycle/post-start.sh ]; then VERITY_AGENT_RUN_FOREGROUND=1 exec /usr/local/share/verity-sandbox-toolkit/lifecycle/post-start.sh; fi; exec verity-agent-run`,
   ];
 }
-const UNSUPPORTED_DEVCONTAINER_RUNTIME_KEYS = [
-  'capAdd',
-  'containerEnv',
-  'containerUser',
-  'init',
-  'initializeCommand',
-  'onCreateCommand',
-  'overrideCommand',
-  'postAttachCommand',
-  'privileged',
-  'remoteEnv',
-  'runArgs',
-  'runServices',
-  'securityOpt',
-  'updateContentCommand',
-  'waitFor',
-  'workspaceMount',
-];
 
 /** Async exec seam (so tests can stub `git`/`remote` invocations without
  *  spawning a real process). Each call receives the argv array and returns
@@ -441,22 +476,19 @@ export type GitRunner = (
   opts?: GitRunnerOptions,
 ) => Promise<{ stdout: string; stderr: string }>;
 
-/** Per-invocation overrides. `env` is MERGED over the server's own environment,
- *  never a replacement — dropping `PATH`/`HOME` would break git itself. It exists
- *  for the identity `git commit-tree` reads only from the environment
- *  (`GIT_AUTHOR_*`, `GIT_COMMITTER_*`), which no `-c` flag can express: rebuilding
- *  a commit has to preserve its ORIGINAL author while giving it a new committer.
- *  Optional, so every existing runner (and every test fake) stays valid. */
+/** Per-invocation limits and environment variables, merged over the server environment. */
 export interface GitRunnerOptions {
+  maxBuffer?: number;
+  timeoutMs?: number;
   env?: Readonly<Record<string, string>>;
 }
 
 const defaultGitRunner: GitRunner = async (args, opts) => {
-  return execFileAsync(
-    'git',
-    [...args],
-    opts?.env === undefined ? {} : { env: { ...process.env, ...opts.env } },
-  );
+  return execFileAsync('git', [...args], {
+    ...(opts?.maxBuffer !== undefined && { maxBuffer: opts.maxBuffer }),
+    ...(opts?.timeoutMs !== undefined && { timeout: opts.timeoutMs }),
+    ...(opts?.env && { env: { ...process.env, ...opts.env } }),
+  });
 };
 
 /** Injectable seam for the official `@devcontainers/cli` build (ADR 0003 R3.1).
@@ -491,19 +523,12 @@ export type DevcontainerBuildSpawner = (args: {
   noCache?: boolean | undefined;
 }) => Promise<{ stdout: string; stderr: string }>;
 
-/** Options for the container-replacing actions: the recreate the app exposes as
- *  "Update & restart", and the container phase it and `provision` both run. */
+/** Options for explicit replacement and its container phase. */
 export interface RecreateContainerOptions {
   confirmWarnings?: boolean;
-  /** The app's "Rebuild image" action. Skips the derived devcontainer image
-   *  cache and builds with `--no-cache`. Costs a full build, so it is never
-   *  implied by an ordinary provision or update — only an operator asks for it,
-   *  after a change the content hash cannot see (see `resolveOrBuildImage`).
-   *  A project running the base image directly has nothing to rebuild, and the
-   *  flag is inert there rather than an error: which of the two a project is
-   *  depends on whether its clone carries a `.devcontainer/`, which the caller
-   *  is not required to know. */
+  /** Explicit cacheless devcontainer rebuild; inert for base-image projects. */
   forceRebuild?: boolean;
+  interruptServices?: boolean;
   /** Who asked for this; recorded with any project image build it causes (ADR 0028). */
   initiator?: AuditInitiator;
 }
@@ -772,8 +797,12 @@ export const defaultDevcontainerBuildSpawner: DevcontainerBuildSpawner = async (
     });
     return built;
   } catch (cause) {
+    // A stalled step's tail is progress noise; name the limit and step instead.
+    const timeoutMs = buildTimeoutMs(cause);
     throw new Error(
-      `Devcontainer ${phase} failed: ${buildFailureMessage(cause)}` +
+      (timeoutMs === undefined
+        ? `Devcontainer ${phase} failed: ${commandFailureMessage(cause)}`
+        : `Devcontainer ${describeBuildTimeout(phase, cause, timeoutMs)}`) +
         (storageLease?.retainArtifacts
           ? '. The builder has not confirmed that this attempt ended, so it keeps its files and its estimated space until it does; other builds continue and the reservation is released automatically.'
           : ''),
@@ -799,6 +828,7 @@ export interface ProvisioningDirectory {
 }
 
 interface ProjectImage {
+  assertSourceUnchanged?: () => Promise<void>;
   imageRef: string;
   usesDevcontainerImage: boolean;
   usesConfiguredOverride: boolean;
@@ -849,6 +879,21 @@ export interface LinkCloneToGitHubResult {
 }
 
 export interface ProvisionerOptions {
+  sandboxUpdateRecovery?: {
+    prepare?(): Promise<void>;
+    capture(
+      projectId: string,
+    ): Promise<() => Promise<{ state: 'ready' | 'failed'; detail: string }>>;
+  };
+  onSandboxServiceInterruption?: (
+    projectId: string,
+    reason: 'nightly_update' | 'manual_update',
+    blockers: readonly ProjectActivityReason[],
+  ) => void;
+  onSandboxUpdateRecovery?: (
+    projectId: string,
+    result: { state: 'ready' | 'failed'; detail: string },
+  ) => void;
   /** Host egress service client; present only when the host service is configured. */
   projectEgress?: ProjectEgressLifecycle;
   protectedDevcontainerBuild?: DevcontainerBuildSpawner;
@@ -887,9 +932,14 @@ export interface ProvisionerOptions {
   onSandboxWakeFallback?:
     ((event: { projectId: string; reason: SandboxWakeFallbackReason }) => void) | undefined;
   /** Fail-closed hook for generation-bound dependants such as public previews.
-   * Runs after validation/warnings but before the old sandbox is mutated. */
+   * Run beforeRetire under drained fences before mutating any dependant or sandbox. */
   withContainerReplace?:
-    (<T>(project: ProjectRecord, mutation: () => Promise<T>) => Promise<T>) | undefined;
+    | (<T>(
+        project: ProjectRecord,
+        mutation: () => Promise<T>,
+        beforeRetire?: () => Promise<void>,
+      ) => Promise<T>)
+    | undefined;
   /** Default image ref (centrally pinned, §19.5) for projects without an
    *  explicit `image_ref` override. */
   defaultImageRef: ProjectImageRefSource;
@@ -1078,6 +1128,8 @@ export interface ProvisionerOptions {
   supervisorReachable?: ((runtimePath: string) => Promise<void>) | undefined;
   /** Read-only stack probe; undefined means a retained older Runner lacks this operation. */
   supervisorStackHealth?: ((runtimePath: string) => Promise<boolean | undefined>) | undefined;
+  /** The Runner's script isolation verdict (`sandbox-seccomp-state.ts`). Tests inject this. */
+  supervisorScriptIsolation?: ((runtimePath: string) => Promise<boolean | undefined>) | undefined;
   /** Resolvers written into a gVisor Sandbox's resolv.conf instead of its relay, which
    *  otherwise answers for it: Docker's embedded resolver is unreachable from gVisor's
    *  netstack (`gvisor-project-network.ts`). */
@@ -1165,208 +1217,6 @@ export function resolveImage(project: ProjectRecord, defaultRef: string): string
   return project.imageRef ?? defaultRef;
 }
 
-/** Recursively enumerate every file under `dir` (relative POSIX paths, sorted)
- *  paired with its raw byte contents. Deterministic across platforms: entries
- *  are name-sorted at every level and path separators normalized to `/` so the
- *  hash is stable regardless of readdir order or host OS. Symlinks are REFUSED,
- *  not followed (audit M10): this reads an untrusted repo's `.devcontainer`, and a
- *  symlink there could point the server-side read at a host path outside the clone
- *  (e.g. `/etc`, the secrets dir). A symlink entry throws loudly rather than
- *  dereferencing. */
-function collectDirFiles(dir: string): Array<{ path: string; content: Buffer }> {
-  const out: Array<{ path: string; content: Buffer }> = [];
-  const walk = (current: string): void => {
-    const entries = readdirSync(current, { withFileTypes: true }).sort((a, b) =>
-      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
-    );
-    for (const entry of entries) {
-      const abs = join(current, entry.name);
-      if (entry.isSymbolicLink()) {
-        throw new Error(
-          `verity: refusing to follow a symlink in an untrusted clone: ${relative(dir, abs).split(sep).join('/')}`,
-        );
-      }
-      if (entry.isDirectory()) {
-        walk(abs);
-      } else {
-        out.push({
-          path: relative(dir, abs).split(sep).join('/'),
-          content: readFileSync(abs),
-        });
-      }
-    }
-  };
-  walk(dir);
-  return out;
-}
-
-/** Read a file from an untrusted clone, refusing to follow a symlink at the final
- *  component (audit M10) — an `lstat` guard before the read so a repo cannot alias
- *  e.g. `.devcontainer/devcontainer.json` to a host-side file. Throws `ELOOP`-style
- *  on a symlink; passes ENOENT/ENOTDIR through so callers keep their absent-file
- *  handling. */
-function readFileNoFollow(path: string): string {
-  const st = lstatSync(path);
-  if (st.isSymbolicLink()) {
-    throw new Error(`verity: refusing to follow a symlink in an untrusted clone: ${path}`);
-  }
-  return readFileSync(path, 'utf8');
-}
-
-/** Content hash over `(the .devcontainer/ directory contents + the resolved base
- *  image ref)` → the 12-hex-char suffix of the derived image tag (ADR 0003 R3.1).
- *
- *  Inputs mixed in, in order, each length-prefixed so distinct inputs can't
- *  collide by concatenation: the base image ref, then (when provided) the bundled
- *  Feature's content identity, then for every file (sorted by relative path) its
- *  path and its bytes. Same devcontainer + same base + same feature identity ⇒
- *  cache hit; editing any file OR a base-image rollout OR a Feature content
- *  change ⇒ different hash ⇒ rebuild. The `featureIdentity` is optional and
- *  mixed in only when provided. The build-policy version invalidates images
- *  produced before project filesystem confinement. Exported for direct
- *  behaviour-driven testing. */
-export function devcontainerContentHash(
-  devcontainerDir: string,
-  baseImageRef: string,
-  featureIdentity?: string,
-): string {
-  const hash = createHash('sha256');
-  const mix = (label: string, value: string | Buffer): void => {
-    const buf = typeof value === 'string' ? Buffer.from(value, 'utf8') : value;
-    hash.update(`${label}:${String(buf.length)}:`);
-    hash.update(buf);
-    hash.update('\n');
-  };
-  // Images built before filesystem confinement must not survive as cache hits.
-  mix('policy', 'project-build-boundary-v1');
-  mix('base', baseImageRef);
-  if (featureIdentity !== undefined) {
-    mix('feature', featureIdentity);
-  }
-  for (const file of collectDirFiles(devcontainerDir)) {
-    mix('path', file.path);
-    mix('file', file.content);
-  }
-  return hash.digest('hex').slice(0, 12);
-}
-
-/** Keys that can point a devcontainer build at bytes outside `.devcontainer/`.
- *  `build.dockerfile`/`build.context` are the current spelling, `dockerFile`
- *  and `context` the top-level legacy one the devcontainer CLI still honours;
- *  both have to be checked or the legacy form is a silent hole. `dockerFile`
- *  inside `build` is not a spelling the CLI reads, and is listed anyway so the
- *  answer does not depend on that staying true. */
-const DEVCONTAINER_BUILD_PATH_KEYS = ['dockerfile', 'dockerFile', 'context'] as const;
-const DEVCONTAINER_LEGACY_BUILD_PATH_KEYS = ['dockerFile', 'context'] as const;
-
-/** Whether the image this `.devcontainer/` describes is fully determined by the
- *  directory {@link devcontainerContentHash} covers.
- *
- *  `devcontainer.json` may point the build outside that directory:
- *  `"context": ".."` is the documented way to COPY repository files into the
- *  image, and `"dockerfile": "../Dockerfile"` moves the recipe itself out. Those
- *  bytes are build inputs the content hash never reads. The derived tag then
- *  stays constant while the image the repository asks for changes, the cache
- *  check finds that tag, and every later provision runs an image built from an
- *  older commit — with nothing in the failure that names the cache as the
- *  reason. A repository that bakes a checked-in script into its image and
- *  verifies the baked copy against the checkout in `postCreateCommand` fails
- *  that check on every provision and every repair, forever.
- *
- *  Absent keys are confined: the spec defaults `context` to the directory
- *  holding `devcontainer.json`, and an `image`-only devcontainer reads no
- *  context at all. Anything this cannot resolve to a path — a non-string value,
- *  a `${localWorkspaceFolder}`-style variable, a compose file naming services
- *  this runtime does not model — counts as NOT confined. A misread here is the
- *  difference between one redundant build and a permanently stale image, and
- *  only one of those announces itself. */
-export function devcontainerBuildInputsConfined(devcontainerDir: string): boolean {
-  const raw = readDevcontainerJson(devcontainerDir);
-  if (raw === undefined) return true;
-  // Compose is not in UNSUPPORTED_DEVCONTAINER_RUNTIME_KEYS, so such a config
-  // does reach this point. Its files and services are a build shape this
-  // runtime does not model at all; nothing here can say where it reads from.
-  if (topLevelJsonValue(raw, 'dockerComposeFile') !== undefined) return false;
-  const candidates: Array<{ kind: string; value?: string } | undefined> = [];
-  const buildSource = topLevelObjectSource(raw, 'build');
-  if (buildSource === undefined) {
-    // `build` present but unreadable as an object — resolve nothing, trust nothing.
-    if (topLevelJsonValue(raw, 'build') !== undefined) return false;
-  } else {
-    // `build.options` is forwarded to `docker build` verbatim, so it can carry
-    // `-f ../Dockerfile` or `--build-context src=../` — paths in argv positions
-    // this does not parse. Its mere presence means the inputs are unknown.
-    if (topLevelJsonValue(buildSource, 'options') !== undefined) return false;
-    for (const key of DEVCONTAINER_BUILD_PATH_KEYS) {
-      candidates.push(topLevelJsonValue(buildSource, key));
-    }
-  }
-  for (const key of DEVCONTAINER_LEGACY_BUILD_PATH_KEYS) {
-    candidates.push(topLevelJsonValue(raw, key));
-  }
-  for (const candidate of candidates) {
-    if (candidate === undefined) continue;
-    if (candidate.kind !== 'string' || candidate.value === undefined) return false;
-    if (!pathWithin(devcontainerDir, candidate.value)) return false;
-  }
-  return localFeaturePathsConfined(devcontainerDir, raw);
-}
-
-/** A `features` key spelled as a relative path is a Feature built from the
- *  repository rather than pulled from a registry — another build input, on the
- *  same footing as the context. Registry refs (`ghcr.io/…`) name no local
- *  bytes and are already covered by the Feature identity mixed into the hash. */
-function localFeaturePathsConfined(devcontainerDir: string, raw: string): boolean {
-  const features = topLevelObjectSource(raw, 'features');
-  if (features === undefined) {
-    // A `features` value that is not an object is a shape this cannot read.
-    return topLevelJsonValue(raw, 'features') === undefined;
-  }
-  for (const ref of devcontainerPropertyKeys(features)) {
-    const local = ref.startsWith('./') || ref.startsWith('../') || isAbsolute(ref);
-    if (!local && !ref.includes('${')) continue;
-    if (!pathWithin(devcontainerDir, ref)) return false;
-  }
-  return true;
-}
-
-/** Whether `value`, read as a path relative to `dir`, stays inside `dir`.
- *  Variable references are unresolvable here and reported as outside.
- *  Symlinks are not resolved and do not need to be: `collectDirFiles` refuses
- *  any symlink under `.devcontainer/` before this is ever consulted, so a path
- *  that reads as inside cannot secretly resolve out. */
-function pathWithin(dir: string, value: string): boolean {
-  if (value.includes('${')) return false;
-  const rel = relative(dir, resolve(dir, value));
-  return rel === '' || (!rel.startsWith(`..${sep}`) && rel !== '..' && !isAbsolute(rel));
-}
-
-/** Sanitize an `(owner, repo)` pair into the derived-tag repository name
- *  `verity-devc-<owner>-<repo>`. Docker tags allow `[a-zA-Z0-9._-]`; any other
- *  char in owner/repo is replaced with `-` and the result lowercased so the tag
- *  is always valid regardless of the GitHub slug. */
-export function devcontainerImageTag(owner: string, repo: string, hash12: string): string {
-  const clean = (s: string): string => s.toLowerCase().replace(/[^a-z0-9._-]+/g, '-');
-  return `${DEVCONTAINER_IMAGE_PREFIX}${clean(owner)}-${clean(repo)}:${hash12}`;
-}
-
-/** Repository-name prefix of every image {@link devcontainerImageTag} mints.
- *  Exported because the disk GC (`docker-gc.ts`) selects images to retire by this
- *  prefix: `resolveOrBuildImage` is a content-addressed cache that only ever ADDS
- *  tags (a new base image or an edited `.devcontainer/` yields a new hash, and the
- *  superseded tag is never referenced again), so something has to own the other
- *  half of that lifecycle. The prefix lives here, next to the tagger, so the two
- *  cannot drift into a GC that silently matches nothing.
- *
- *  The app mirrors this literal in `packages/mobile/src/ui/devcontainerImage.ts`
- *  to decide whether a project has a build of its own to redo (the "Rebuild
- *  image" action). It cannot import it — the mobile core does not depend on the
- *  server — so the value is pinned by a test here. Change one, change all three. */
-export const DEVCONTAINER_IMAGE_PREFIX = 'verity-devc-';
-
-/** Where a Node project's dependencies are mounted from their own volume. */
-export const NODE_MODULES_TARGET = '/work/node_modules';
-
 function hasMountAtTarget(
   binds: readonly string[],
   volumeMounts: readonly VolumeMount[],
@@ -1388,207 +1238,10 @@ function hasMountAtTarget(
  */
 export { projectNodeModulesVolumeName } from './sandbox-identity.js';
 
-/**
- * gVisor mount hint giving the sandbox exclusive access to its node_modules
- * volume (`runsc/boot/mount_hints.go`: `share=container` maps to
- * `FileAccessExclusive`). Shared access revalidates every cached dentry against
- * the host on each lookup, which is what made dependency-heavy commands several
- * times slower under runsc than runc; exclusive access lets the Sentry trust its
- * own cache. That is sound only because nothing outside this container writes
- * the volume — the Server reads workspace packages from the clone, never from
- * here. A hint missing any field is ignored by runsc, so all three go together.
- */
-export function nodeModulesMountHint(mountpoint: string): Record<string, string> {
-  const prefix = 'dev.gvisor.spec.mount.node-modules';
-  return {
-    [`${prefix}.source`]: mountpoint,
-    [`${prefix}.type`]: 'bind',
-    [`${prefix}.share`]: 'container',
-  };
-}
-
 /** Docker network name for a project's isolated sandbox network (security review
  *  H2). Docker network names allow `[a-zA-Z0-9][a-zA-Z0-9_.-]*`; sanitize the
  *  project id and prefix so it is always valid and Verity-owned. */
 export { projectNetworkName } from './sandbox-identity.js';
-
-/**
- * The keys in `<dir>/devcontainer.json` this runtime refuses to honour, empty
- * when the file is one Verity can provision from.
- *
- * Exported for the repo's own `.devcontainer/`, which this server provisions
- * every session in: nothing else parses that file before a provision attempt,
- * so a stray comma or a rejected key would break every session for the repo
- * with no earlier signal. `provisioner.test.ts` runs this over it.
- */
-export function unsupportedDevcontainerRuntimeKeys(devcontainerDir: string): string[] {
-  let raw: string;
-  try {
-    raw = readFileNoFollow(join(devcontainerDir, 'devcontainer.json'));
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT' || code === 'ENOTDIR') return [];
-    throw error;
-  }
-  const keys = devcontainerPropertyKeys(raw);
-  const unsupported = UNSUPPORTED_DEVCONTAINER_RUNTIME_KEYS.filter((key) => keys.has(key));
-  for (const key of ['remoteUser', 'postCreateCommand'] as const) {
-    const value = topLevelJsonValue(raw, key);
-    if (value !== undefined && value.kind !== 'string') {
-      unsupported.push(`${key} (${value.kind})`);
-    }
-  }
-  unsupported.push(...devcontainerMountBinds(raw).unsupported);
-  return unsupported;
-}
-
-interface DevcontainerRuntimeSettings {
-  remoteUser?: string;
-  postCreateCommand?: string;
-  binds?: string[];
-}
-
-function devcontainerRuntimeSettings(devcontainerDir: string): DevcontainerRuntimeSettings {
-  const raw = readDevcontainerJson(devcontainerDir);
-  if (raw === undefined) return {};
-  return {
-    ...topLevelStringSetting(raw, 'remoteUser', devcontainerDir),
-    ...topLevelStringSetting(raw, 'postCreateCommand', devcontainerDir),
-    ...devcontainerMountSettings(raw),
-  };
-}
-
-function devcontainerProvisionWarning(settings: DevcontainerRuntimeSettings): string | null {
-  if (settings.remoteUser?.toLowerCase() === 'root') {
-    return DEVCONTAINER_ROOT_USER_WARNING;
-  }
-  return null;
-}
-
-/**
- * ADR 0006 D1. Two ways to satisfy the in-sandbox anti-forgery boundary:
- * Verity's own managed default image (known-good by construction), or ANY image
- * that passed {@link attestRunnerSupervisorBoundary} — trusted host-side evidence checks the
- * properties D1 actually names (non-root agent, reserved supervisor UID/GID the
- * agent does not hold, no-new-privileges in effect, root-owned supervisor
- * binaries). Deployment-level relaxations still veto both: added capabilities or
- * `no-new-privileges` opt-out break the boundary regardless of the image.
- *
- * `attestedBoundary` omitted means "no attestation was run", which keeps the
- * identity-only behaviour for callers that cannot attest.
- */
-export function runnerSupervisorBoundarySafe(args: {
-  usesManagedDefaultImage: boolean;
-  allowPrivilegeEscalation: boolean;
-  capAdd?: readonly string[] | undefined;
-  attestedBoundary?: boolean | undefined;
-}): boolean {
-  if (args.allowPrivilegeEscalation) return false;
-  if (!args.usesManagedDefaultImage && args.attestedBoundary !== true) return false;
-  return args.capAdd === undefined || args.capAdd.length === 0;
-}
-
-function readDevcontainerJson(devcontainerDir: string): string | undefined {
-  try {
-    return readFileNoFollow(join(devcontainerDir, 'devcontainer.json'));
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
-    throw error;
-  }
-}
-
-function topLevelStringSetting(
-  raw: string,
-  key: keyof DevcontainerRuntimeSettings,
-  devcontainerDir: string,
-): DevcontainerRuntimeSettings {
-  const found = topLevelJsonValue(raw, key);
-  const value = found?.kind === 'string' ? found.value : undefined;
-  if (value === undefined) return {};
-  const trimmed = value.trim();
-  if (trimmed.length === 0) return {};
-  if (key === 'remoteUser') return { remoteUser: trimmed };
-  void devcontainerDir;
-  return { postCreateCommand: trimmed };
-}
-
-function devcontainerMountSettings(raw: string): Pick<DevcontainerRuntimeSettings, 'binds'> {
-  const parsed = devcontainerMountBinds(raw);
-  return parsed.binds.length > 0 ? { binds: parsed.binds } : {};
-}
-
-function devcontainerMountBinds(raw: string): { binds: string[]; unsupported: string[] } {
-  const value = topLevelJsonValue(raw, 'mounts');
-  if (value === undefined) return { binds: [], unsupported: [] };
-  if (value.kind !== 'array') return { binds: [], unsupported: [`mounts (${value.kind})`] };
-  const mounts = topLevelStringArray(raw, 'mounts');
-  if (mounts === undefined) return { binds: [], unsupported: ['mounts'] };
-  const binds: string[] = [];
-  for (const mount of mounts) {
-    const bind = devcontainerMountBind(mount);
-    if (bind === undefined) return { binds: [], unsupported: ['mounts'] };
-    binds.push(bind);
-  }
-  return { binds, unsupported: [] };
-}
-
-function devcontainerMountBind(mount: string): string | undefined {
-  const fields = new Map<string, string>();
-  for (const part of mount.split(',')) {
-    const eq = part.indexOf('=');
-    if (eq === -1) return undefined;
-    const key = part.slice(0, eq).trim();
-    const value = part.slice(eq + 1).trim();
-    if (key.length === 0 || value.length === 0) return undefined;
-    fields.set(key, value);
-  }
-  const unknown = [...fields.keys()].filter(
-    (key) => !['source', 'src', 'target', 'dst', 'destination', 'type', 'readonly'].includes(key),
-  );
-  if (unknown.length > 0) return undefined;
-  if (fields.get('type') !== 'volume') return undefined;
-  const source = fields.get('source') ?? fields.get('src');
-  const target = fields.get('target') ?? fields.get('dst') ?? fields.get('destination');
-  if (source === undefined || target === undefined) return undefined;
-  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(source)) return undefined;
-  const containerTarget = target
-    .replaceAll('${containerWorkspaceFolder}', '/work')
-    .replaceAll('${workspaceFolder}', '/work');
-  if (!containerTarget.startsWith('/work/')) return undefined;
-  if (
-    containerTarget.includes('/../') ||
-    containerTarget.endsWith('/..') ||
-    containerTarget.includes('//') ||
-    containerTarget.includes('\\') ||
-    containerTarget.includes(':')
-  ) {
-    return undefined;
-  }
-  const readonly = fields.get('readonly');
-  if (readonly !== undefined && readonly !== 'true' && readonly !== 'false') return undefined;
-  return readonly === 'true' ? `${source}:${containerTarget}:ro` : `${source}:${containerTarget}`;
-}
-
-export function projectDevcontainerVolumeBind(projectId: string, bind: string): string {
-  const separator = bind.indexOf(':');
-  const source = bind.slice(0, separator);
-  // Repository volume names are logical names, never authority to mount a
-  // daemon resource belonging to the server or a different project.
-  const digest = createHash('sha256')
-    .update(JSON.stringify([projectId, source]))
-    .digest('hex');
-  return `verity-devc-volume-${digest}${bind.slice(separator)}`;
-}
-
-/** Translate any thrown value into a brief failure message — never leaks the
- *  GitHub token, container id, or full volume args. Mental contract: the
- *  returned string goes into `projects.provision_error` and is visible to the
- *  mobile app, so dogfood decisions about what to surface live here. */
-export function gitAuthHeader(token: string | undefined): string {
-  const credential = Buffer.from(`x-access-token:${token ?? ''}`, 'utf8').toString('base64');
-  return `Authorization: Basic ${credential}`;
-}
 
 function redactSensitive(message: string, values: Array<string | undefined>): string {
   let redacted = message;
@@ -1623,7 +1276,6 @@ const COMMAND_OUTPUT_TAIL_LINES = 12;
 const COMMAND_OUTPUT_MAX_CHARS = 1000;
 const COMMAND_OUTPUT_CAUSE_LINES = 3;
 const COMMAND_OUTPUT_CAUSE_CHARS = 500;
-const STACK_FRAME = /^\s+at\s.+(?:\(.*\)|:\d+:\d+)$/;
 const BUILD_FAILURE_LINE = /^(?:#\d+ )?ERROR\b|failed to solve|did not complete successfully/;
 
 /** Actionable hint for common devcontainer failures under Verity's sandbox
@@ -1649,22 +1301,6 @@ function devcontainerFailureHint(output: string): string | undefined {
   return undefined;
 }
 
-async function readSupervisorStackHealth(runtimePath: string): Promise<boolean | undefined> {
-  const socketPath = join(runtimePath, 'supervisor.sock');
-  try {
-    const response = await requestRunnerSupervisor(socketPath, { kind: 'stack-health' }, 2_000);
-    return response.stackHealthVersion === 1 ? response.healthy === true : undefined;
-  } catch (error) {
-    // Old images keep their existing recovery path at a bounded cadence. Transport
-    // errors must still cause repair rather than being mistaken for compatibility.
-    if (error instanceof Error && /unknown supervisor request/u.test(error.message)) {
-      await requestRunnerSupervisor(socketPath, { kind: 'status' }, 2_000);
-      return undefined;
-    }
-    return false;
-  }
-}
-
 const SUPERVISOR_REACHABLE_TIMEOUT_MS = 10_000;
 
 /** The probe the Server attaches: a legacy boolean, or the activity reasons. */
@@ -1679,7 +1315,6 @@ export function activityIsBusy(answer: ProjectActivityAnswer): boolean {
   return activityObservations(answer).length > 0;
 }
 
-/** Default {@link ProvisionerOptions.supervisorReachable}: the Server's own `status` request. */
 async function serverCanReachSupervisor(runtimePath: string): Promise<void> {
   const socketPath = join(runtimePath, 'supervisor.sock');
   const deadline = Date.now() + SUPERVISOR_REACHABLE_TIMEOUT_MS;
@@ -1700,23 +1335,6 @@ async function serverCanReachSupervisor(runtimePath: string): Promise<void> {
       'Unix sockets bound in the Runner volume to the host; gVisor needs --host-uds=create ' +
       '(the runsc-project runtime; re-run the Verity installer on the host to register it).',
   );
-}
-
-// Callers redact credentials by exact value after formatting. A cut inside a
-// token would leave a fragment that redaction no longer matches, so output is
-// cut only at whitespace and the token the limit falls in is dropped whole.
-function keepLast(text: string, max: number): string {
-  if (text.length <= max) return text;
-  const window = text.slice(-max);
-  const boundary = window.search(/\s/);
-  return boundary === -1 ? '' : window.slice(boundary + 1);
-}
-
-function keepFirst(text: string, max: number): string {
-  if (text.length <= max) return text;
-  const window = text.slice(0, max + 1);
-  const boundary = window.search(/\s\S*$/);
-  return boundary === -1 ? '' : `${window.slice(0, boundary)} …`;
 }
 
 function commandFailureMessage(error: unknown): string {
@@ -1748,48 +1366,6 @@ function commandFailureMessage(error: unknown): string {
   const body = causes.length > 0 ? `${causes.join('\n')}\n…\n${tail}` : tail;
   const hint = devcontainerFailureHint(raw);
   return hint !== undefined ? `${hint}\n\n${body}` : body;
-}
-
-/** Lines a failed build keeps for diagnostics; the surfaced message keeps far fewer. */
-const BUILD_LOG_TAIL_LINES = 100;
-const BUILD_LOG_TAIL_CHARS = 16_000;
-
-/**
- * The end of a failed build's own output, for diagnostics rather than the one-line
- * project status. The provisioning error keeps a dozen lines, which a long pip or
- * ansible-galaxy failure overflows with its own traceback before the cause is
- * reached; this keeps the last {@link BUILD_LOG_TAIL_LINES}. Spawner wrappers hold
- * the command output on their `cause`, so the chain is followed to it.
- */
-export function buildOutputTail(error: unknown): string | undefined {
-  let current: unknown = error;
-  for (let depth = 0; depth < 5 && current !== undefined && current !== null; depth++) {
-    const output = [
-      (current as { stdout?: unknown }).stdout,
-      (current as { stderr?: unknown }).stderr,
-    ]
-      .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
-      .join('\n');
-    if (output.length > 0) {
-      const lines = output
-        .split('\n')
-        .map((line) => line.trimEnd())
-        .filter((line) => line.trim().length > 0 && !STACK_FRAME.test(line));
-      return keepLast(lines.slice(-BUILD_LOG_TAIL_LINES).join('\n'), BUILD_LOG_TAIL_CHARS);
-    }
-    current = (current as { cause?: unknown }).cause;
-  }
-  return undefined;
-}
-
-/** Failure message for a devcontainer build (ADR 0003 R3.1). Prefers the
- *  spawner's `stderr` (the real build's diagnostics land there, not in
- *  `.message`, which `execFile` sets to the terse `Command failed …` line) so
- *  the operator sees WHY the build failed in `provision_error`. Truncated to
- *  keep the surfaced message bounded. Falls back to {@link failureMessage} when
- *  no stderr is present (e.g. a non-`execFile` rejection). */
-function buildFailureMessage(error: unknown): string {
-  return commandFailureMessage(error);
 }
 
 /** Provisioning worker — drives the §19.3 transition for one project. Idempotent
@@ -1930,6 +1506,10 @@ export interface Provisioner {
   turnBlockedSandboxes?(): ReadonlySet<string>;
   /** For each project in {@link turnBlockedSandboxes}, what holds it: a turn, a
    * dev server or a shared preview. Empty when the probe only answered busy. */
+  sandboxUpdateStates?(): ReadonlyMap<
+    string,
+    import('./sandbox-update-policy.js').SandboxUpdateState
+  >;
   sandboxUpdateBlockers?(): ReadonlyMap<string, readonly ProjectActivityReason[]>;
   /** Late-bind the per-project "in use?" probe so relay migration never
    * recreates a sandbox out from under a live session (server.ts owns it). */
@@ -2490,33 +2070,7 @@ export class ProvisionerImpl implements Provisioner {
       error: unknown;
     }
   >();
-  /** Per-project tail promises serialize managed-checkout fetch/reset operations.
-   *  Unlike provisioning single-flight, every queued synchronization must run:
-   *  a later request may correspond to a newer merge that was not visible when
-   *  the preceding fetch began. */
-  private readonly projectCheckoutOperationTails = new Map<string, Promise<void>>();
-
-  private async serializeProjectCheckoutOperation<T>(
-    projectId: string,
-    operation: () => Promise<T>,
-  ): Promise<T> {
-    const previous = this.projectCheckoutOperationTails.get(projectId) ?? Promise.resolve();
-    const attempt = previous.then(operation);
-    // The stored tail always settles successfully so a failed operation does not
-    // poison later queued work. The caller still observes `attempt`'s own error.
-    const tail = attempt.then(
-      () => undefined,
-      () => undefined,
-    );
-    this.projectCheckoutOperationTails.set(projectId, tail);
-    try {
-      return await attempt;
-    } finally {
-      if (this.projectCheckoutOperationTails.get(projectId) === tail) {
-        this.projectCheckoutOperationTails.delete(projectId);
-      }
-    }
-  }
+  private readonly projectCheckoutOperations = new ProjectCheckoutOperations();
 
   /**
    * ADR 0006 D1 attestation for images Verity did not build (see
@@ -2768,6 +2322,59 @@ export class ProvisionerImpl implements Provisioner {
     await this.classifyProjectSandbox(project);
   }
 
+  private replacementRollbackHost(): ReplacementRollbackHost {
+    return {
+      docker: this.opts.docker,
+      projectRelay: this.opts.projectRelay,
+      store: this.opts.store,
+      failure: (message, cause) => new ProvisioningError(message, cause),
+      describe: failureMessage,
+      egressIdle: async (projectId) =>
+        (await this.egressFor()) === undefined &&
+        (await this.opts.projectEgress?.current(projectId)) === undefined,
+      fingerprint: sandboxSleepCompatibilityFingerprint,
+      quiesce: (project) => this.quiesceProjectForSleep(project),
+      resume: (project, inspect, generation, commit) =>
+        resumeRetainedSandbox(this.retainedResumeHost(), {
+          project,
+          inspect,
+          generation,
+          egress: undefined,
+          commit,
+        }),
+    };
+  }
+
+  private async reconcileRetainedSandboxes(projects: readonly ProjectRecord[]): Promise<void> {
+    await reconcileRetainedSandboxes(this.replacementRollbackHost(), projects, {
+      isProvisioning: (id) => this.inFlightProvisions.has(id) || this.retiringSandboxes.has(id),
+      serialize: async (project, restore) => {
+        if (this.inFlightProvisions.has(project.id)) return;
+        await this.trackProvision(
+          project.id,
+          restore().then(async () => (await this.opts.store.getProject(project.id)) ?? project),
+        );
+      },
+    });
+  }
+
+  /** What {@link resumeRetainedSandbox} needs from this provisioner. */
+  private retainedResumeHost(): RetainedResumeHost {
+    return {
+      opts: this.opts,
+      containerCommand: this.containerCommand,
+      relayBinding: (project, generation, egress) => this.relayBinding(project, generation, egress),
+      rewriteMountedSecretFile,
+      chownRunnerFile: this.opts.chownRunnerFile ?? defaultChownRunnerFile,
+      supervisorReachable: this.opts.supervisorReachable ?? serverCanReachSupervisor,
+      sandboxStarted: (project) => {
+        this.supervisorHealthy.delete(project.id);
+        this.runnerReadyNotifications.delete(project.id);
+      },
+      notifyRunnerReady: (project) => this.notifyRunnerReady(project),
+    };
+  }
+
   private notifyRunnerReady(project: ProjectRecord, repaired = false): void {
     if (this.opts.onRunnerReady === undefined) return;
     const generation = this.sandboxReplacementGenerations.get(project.id);
@@ -2949,8 +2556,8 @@ export class ProvisionerImpl implements Provisioner {
    *  idle (SBX-1). */
   private projectBusyProbe?: ProjectBusyProbe;
 
-  /** What held each project in {@link imageUpdateDeferralsSince} on its latest
-   *  deferral, so the report can name the remedy. Maintained with that map. */
+  /** Latest wait reasons, separate from whether a repair failed. */
+  private readonly sandboxUpdateTracker = new SandboxUpdateTracker();
   private readonly imageUpdateDeferralReasons = new Map<string, readonly ProjectActivityReason[]>();
 
   /** Consecutive orphan deferrals for diagnostics only. Elapsed ticks never
@@ -3027,20 +2634,19 @@ export class ProvisionerImpl implements Provisioner {
     this.envDriftRecreates.set(projectId, (this.envDriftRecreates.get(projectId) ?? 0) + 1);
   }
 
-  /** Projects whose sandbox the last reconcile pass classified `orphaned`: it is
-   *  running and intact but cut off from the broker, so every brokered call from
-   *  inside it — signing, GitHub token, secrets, egress — is refused. Either its
-   *  `verity.container-generation` is no longer the one this process serves, or
-   *  that generation's relay container has exited; the two are the same failure
-   *  from inside the sandbox. Written by the reconciler that already computes the
+  /** Projects whose sandbox the last reconcile pass classified `orphaned`: it is running and
+   *  intact but cut off from the broker, so every brokered call from inside it — signing, GitHub
+   *  token, secrets, egress — is refused. Either its `verity.container-generation` is no longer
+   *  the one this process serves, or that generation's relay container has exited; the two are
+   *  the same failure from inside the sandbox. Written by the reconciler that already computes the
    *  classification, so reading it costs a `Set.has` and never touches Docker.
    *
-   *  Kept so the condition can be REPORTED, not only acted on. Acting on it is
-   *  deferrable — a turn in flight holds the recreate off — and it is exactly
-   *  then that an operator is staring at a session whose every brokered call
-   *  fails for no visible reason. In-memory for the same reason as
-   *  {@link orphanDeferrals}: the next process reclassifies from Docker. */
-  private readonly disconnectedSandboxes = new Set<string>();
+   *  Kept so the condition can be REPORTED, not only acted on; observed, so the project's sessions
+   *  announce their row at once. Acting on it is deferrable — a turn in flight holds the recreate
+   *  off — and it is exactly then that an operator is staring at a session whose every brokered
+   *  call fails for no visible reason. In-memory for the same reason as {@link orphanDeferrals}:
+   *  the next process reclassifies from Docker. */
+  private readonly disconnectedSandboxes = new ObservedSet<string>();
 
   /** Per project, how many CONSECUTIVE reconcile passes have tried to recreate its
    *  sandbox and failed. Past {@link SANDBOX_SELF_REPAIR_FAILURE_LIMIT} the
@@ -3507,7 +3113,7 @@ export class ProvisionerImpl implements Provisioner {
       if (this.turnSandboxRepairs.has(projectId)) await initialize();
       else await this.withProjectExclusiveMutation(projectId, initialize);
     }
-    await this.serializeProjectCheckoutOperation(projectId, async () => {
+    await this.projectCheckoutOperations.run(projectId, async () => {
       await this.doClone(project);
       // Session recovery owns sibling creation, branch reuse and retirement journals.
       // Preparing every legacy sibling here races recovery and can replace saved history.
@@ -3607,8 +3213,6 @@ export class ProvisionerImpl implements Provisioner {
           if (this.opts.projectRelay.reactivate === undefined) {
             throw new ProvisioningError('project relay does not support wake');
           }
-          const reactivateRelay = this.opts.projectRelay.reactivate.bind(this.opts.projectRelay);
-          const sleepRelay = this.opts.projectRelay.sleep?.bind(this.opts.projectRelay);
           let inspect: ContainerInspect | null;
           try {
             inspect = await this.opts.docker.inspectContainer(project.containerName);
@@ -3636,7 +3240,8 @@ export class ProvisionerImpl implements Provisioner {
                   : generation === undefined
                     ? 'generation_missing'
                     : sandboxSleepCompatibilityFingerprint(inspect) !==
-                        project.sleepCompatibilityFingerprint
+                          project.sleepCompatibilityFingerprint ||
+                        !carriesCurrentSeccompProfile(inspect)
                       ? 'contract_mismatch'
                       : undefined;
           const egress = await this.egressFor();
@@ -3710,162 +3315,22 @@ export class ProvisionerImpl implements Provisioner {
             throw new Error('compatible retained Sandbox lost its identity');
           }
 
-          let relayAwake = false;
-          let relayMissing = false;
           try {
-            const activation = await reactivateRelay(
-              await this.relayBinding(project, generation, egress),
-            ).catch((error: unknown) => {
-              // The retained relay is adopted by its generation-derived name. When
-              // it no longer exists (removed by host maintenance, a manual cleanup
-              // or an older GC), this generation can never be resumed in place.
-              relayMissing =
-                error instanceof DockerError &&
-                error.kind === 'container_not_found' &&
-                error.id ===
-                  projectRelayContainerName({
-                    projectId: project.id,
-                    containerGeneration: generation,
-                  });
-              throw error;
+            return await resumeRetainedSandbox(this.retainedResumeHost(), {
+              project,
+              inspect,
+              generation,
+              egress,
+              commit: async () =>
+                (await this.opts.store.updateProjectSleepState(project.id, 'active', {
+                  sleepCompatibilityFingerprint: null,
+                  sleepingSince: null,
+                  wakeStartedAt: null,
+                })) as ProjectRecord,
             });
-            relayAwake = true;
-            if (this.opts.gitSecretRoot !== undefined) {
-              const mountedDestinations = new Set(
-                (inspect.mounts ?? []).map((mount) => mount.destination).filter(Boolean),
-              );
-              const oldSigningDigest = inspect.labels?.[SIGNING_BROKER_TOKEN_HASH_LABEL];
-              if (oldSigningDigest !== undefined) {
-                rewriteMountedSecretFile(
-                  join(this.opts.gitSecretRoot, 'git', `signing_broker_token.${oldSigningDigest}`),
-                  activation.signingCapability,
-                  0o600,
-                );
-              }
-              if (mountedDestinations.has(GH_BROKER_CAPABILITY_FILE)) {
-                rewriteMountedSecretFile(
-                  join(this.opts.gitSecretRoot, 'git', `gh_token_capability.${project.id}`),
-                  activation.githubCapability,
-                  0o600,
-                );
-              }
-              if (
-                this.opts.claudeEgressIdentity !== undefined &&
-                mountedDestinations.has(CLAUDE_EGRESS_KEY_FILE)
-              ) {
-                const material = await this.opts.claudeEgressIdentity.sandboxMaterial({
-                  projectId: project.id,
-                  userId: await projectDefaultSandboxUser(this.opts.store, project.id),
-                });
-                rewriteMountedSecretFile(
-                  join(this.opts.gitSecretRoot, 'claude-egress', `egress_ca.${project.id}.crt`),
-                  material.caCertPem,
-                  0o644,
-                );
-                rewriteMountedSecretFile(
-                  join(this.opts.gitSecretRoot, 'claude-egress', `egress_client.${project.id}.crt`),
-                  material.clientCertPem,
-                  0o644,
-                );
-                const keyPath = join(
-                  this.opts.gitSecretRoot,
-                  'claude-egress',
-                  `egress_client.${project.id}.key`,
-                );
-                rewriteMountedSecretFile(keyPath, material.clientKeyPem, 0o600);
-                (this.opts.chownRunnerFile ?? defaultChownRunnerFile)(keyPath, {
-                  uid: this.opts.runnerRuntimeUid ?? RUNNER_RUNTIME_UID,
-                  gid: this.opts.runnerRuntimeGid ?? RUNNER_RUNTIME_GID,
-                });
-                // Sleep revoked the certificate this container was created with, so
-                // the one just written in place has a new fingerprint while the
-                // container's immutable label still names the revoked one. Record
-                // which fingerprint this exact container and generation now holds;
-                // without it the woken Sandbox fails Agent Gateway readiness on
-                // every turn and is pushed into a full recreate it does not need.
-                recordAgentGatewayProjection(this.opts.gitSecretRoot, {
-                  projectId: project.id,
-                  containerId: inspect.id,
-                  containerGeneration: generation,
-                  fingerprint256: material.fingerprint256,
-                });
-              }
-            }
-            if (egress !== undefined) {
-              await egress.start(
-                { projectId: project.id, containerGeneration: generation },
-                'sandbox',
-                inspect.id,
-              );
-              const identity = { projectId: project.id, containerGeneration: generation };
-              const address = await egress.connect(identity);
-              if (
-                !inspect.extraHosts?.length ||
-                inspect.extraHosts.some((entry) => !entry.endsWith(`:${address}`))
-              ) {
-                await egress.prepare(identity);
-                throw new Error('Retained relay projection differs from host transport binding');
-              }
-            } else await this.opts.docker.startContainer(inspect.id);
-            const running = await this.opts.docker.inspectContainer(project.containerName);
-            if (!running.running) throw new Error('Docker did not report the Sandbox as running');
-            this.supervisorHealthy.delete(project.id);
-            this.runnerReadyNotifications.delete(project.id);
-            await this.opts.onContainerStarted?.(project);
-
-            const runnerRuntimePath =
-              this.opts.runnerSupervisor === true && this.opts.dataVolumeRoot !== undefined
-                ? join(this.opts.dataVolumeRoot, 'runners', project.id)
-                : undefined;
-            const connectorEnabled =
-              this.opts.claudeEgressIdentity !== undefined &&
-              this.opts.claudeConnectorPort !== undefined &&
-              this.opts.gitSecretRoot !== undefined;
-            if (
-              (runnerRuntimePath !== undefined || connectorEnabled) &&
-              this.opts.dockerHostForBuild
-            ) {
-              await this.containerCommand({
-                containerName: project.containerName,
-                dockerHost: this.opts.dockerHostForBuild,
-                user:
-                  runnerRuntimePath !== undefined
-                    ? `0:${String(this.opts.runnerRuntimeGid ?? RUNNER_RUNTIME_GID)}`
-                    : `${String(this.opts.runnerRuntimeUid ?? RUNNER_RUNTIME_UID)}:${String(this.opts.runnerRuntimeGid ?? RUNNER_RUNTIME_GID)}`,
-                workdir: runnerRuntimePath !== undefined ? RUNNER_RUNTIME_TARGET : '/',
-                command:
-                  runnerRuntimePath !== undefined
-                    ? 'verity-runner-stack-start'
-                    : 'verity-egress-connector-start --standalone',
-              });
-            }
-            if (runnerRuntimePath !== undefined) {
-              await (this.opts.supervisorReachable ?? serverCanReachSupervisor)(runnerRuntimePath);
-              this.notifyRunnerReady(project);
-            }
-            await this.opts.beforeRunnerAdmission?.(project);
-            return (await this.opts.store.updateProjectSleepState(project.id, 'active', {
-              sleepCompatibilityFingerprint: null,
-              sleepingSince: null,
-              wakeStartedAt: null,
-            })) as ProjectRecord;
-          } catch (cause) {
-            await egress
-              ?.prepare({ projectId: project.id, containerGeneration: generation })
-              .catch(() => undefined);
-            const cleanup = await Promise.allSettled([
-              this.opts.docker.stopContainer(project.containerName),
-              ...(relayAwake && sleepRelay !== undefined
-                ? [sleepRelay(originalSandbox(project.id))]
-                : []),
-              ...(this.opts.claudeEgressIdentity === undefined
-                ? []
-                : [this.opts.claudeEgressIdentity.revokeProject(project.id)]),
-            ]);
-            const cleanupFailures: unknown[] = [];
-            for (const result of cleanup) {
-              if (result.status === 'rejected') cleanupFailures.push(result.reason as unknown);
-            }
+          } catch (error) {
+            if (!(error instanceof RetainedResumeError)) throw error;
+            const { cause, relayMissing, cleanupFailures } = error;
             if (cleanupFailures.length > 0) {
               const message = `project wake rollback failed: ${cleanupFailures.map(failureMessage).join('; ')}`;
               await this.opts.store.updateProjectState(project.id, 'failed', message);
@@ -3878,7 +3343,6 @@ export class ProvisionerImpl implements Provisioner {
             // isStaleGvisorFilestore); returning it to sleep would fail every wake.
             if (isStaleGvisorFilestore(cause)) return await replaceRetained('stale_runtime_state');
             // Returning to sleep would fail every later wake the same way; a cold
-            // wake mints a fresh generation with its own relay and keeps project data.
             if (relayMissing) return await replaceRetained('relay_missing');
             await this.opts.store.updateProjectSleepState(project.id, 'sleeping', {
               sleepCompatibilityFingerprint: project.sleepCompatibilityFingerprint,
@@ -3912,7 +3376,7 @@ export class ProvisionerImpl implements Provisioner {
         durationMs: Math.max(0, Date.now() - startedAt),
       });
     } catch {
-      // Observability never changes Sandbox lifecycle behavior.
+      // Observability must not change lifecycle outcomes.
     }
   }
 
@@ -3920,7 +3384,7 @@ export class ProvisionerImpl implements Provisioner {
     try {
       this.opts.onSandboxWakeFallback?.({ projectId, reason });
     } catch {
-      // Diagnostics never decide whether a retained Sandbox may be reused.
+      // Observability must not change lifecycle outcomes.
     }
   }
 
@@ -3931,58 +3395,70 @@ export class ProvisionerImpl implements Provisioner {
   ): Promise<boolean> {
     const project = await this.opts.store.getProject(projectId);
     if (project === undefined || project.kind === 'control_plane') return false;
+    await this.restoreSandboxRepairIntents();
+    const retry = this.sandboxRepairRetryAt.get(projectId);
+    if (retry?.storage && retry.at > (this.opts.now ?? Date.now)()) {
+      const intent = this.sandboxRepairIntentDetails.get(projectId);
+      const current = await this.opts.docker
+        .inspectContainer(project.containerName)
+        .catch(() => null);
+      if (
+        current?.running &&
+        current.labels?.[PROJECT_ID_LABEL] === projectId &&
+        intent &&
+        (containerGenerationOf(current) ?? null) === intent.sourceGeneration &&
+        (project.imageOverrideRef ?? (await this.defaultImageRef())) === intent.targetImageRef
+      )
+        return true;
+      this.forgetSandboxRepairIntent(projectId);
+      await this.sandboxRepairIntentWrites;
+    }
     const { classification, envDriftOnly } = await this.classifyProjectSandbox(project);
     if (classification === 'migrated' && options.requireFreshAgentGatewayIdentity !== true)
       return true;
-    // Someone else's container: never a Verity recreate target (spike §8).
     if (classification === 'foreign') return false;
-    // The same budget the reconcile tick spends, and for the same reason: the loop
-    // driver here is the client. A session that keeps retrying a blocked turn would
-    // destroy and rebuild this sandbox on every attempt, so a drift that recreating
-    // cannot fix has to stop being recreated from this side too.
-    //
-    // Reported as USABLE rather than as an unrepaired sandbox, which is the one
-    // decision in this method worth arguing. A drift-only sandbox reaches its broker,
-    // signs commits and runs Claude; exactly one leg is dead. Answering `false` would
-    // convert that into "this project cannot run turns at all" — a total outage to
-    // account for a partial one, and permanent, since a project that is never
-    // recreated again never classifies `migrated` and never gets its budget back.
-    // Nothing is admitted that shouldn't be: the caller re-runs its own relay check
-    // on this answer, and a Codex turn into a sandbox with no Codex gateway still
-    // fails — with the connector's 502, which names the actual fault.
     if (envDriftOnly && this.envDriftBudgetSpent(projectId)) return true;
-    // The two busy branches answer "not rebuilt now", which for a structurally legacy
-    // sandbox means unusable — but for a drift-only one means usable and left alone.
-    // Same reasoning as the budget branch: a fault in one leg is not grounds to fail
-    // the turn, and being unable to rebuild is not a worse fault than declining to.
     if ((this.projectSandboxActivities.get(projectId) ?? 0) > 0) return envDriftOnly;
-    // The requesting turn cannot make progress in this sandbox, but another session
-    // still might. Exclude only the caller from the project-wide busy check; never
-    // tear the container down under an unrelated Claude/Codex/OpenCode turn.
     if ((await this.probeProjectBusy(projectId, requestingSessionIds)).busy) return envDriftOnly;
     const inFlight = this.inFlightProvisions.get(projectId);
     if (inFlight !== undefined) {
-      // A provision/recreate already owns this container. Let it finish — its own
-      // container phase produces exactly the relay-era Sandbox we want — then judge
-      // the result below rather than starting a competing stop/remove.
       await inFlight.catch(() => undefined);
     } else {
-      await this.recreateContainer(projectId, {
-        confirmWarnings: true,
-        initiator: sessionInitiator(requestingSessionIds, {
-          kind: 'system',
-          trigger: 'sandbox_reconcile',
-        }),
-      });
-      // Charged only for a recreate this path actually performed and completed —
-      // not for one it waited on, and not for one that threw.
+      try {
+        await this.recreateContainer(projectId, {
+          confirmWarnings: true,
+          initiator: sessionInitiator(requestingSessionIds, {
+            kind: 'system',
+            trigger: 'sandbox_reconcile',
+          }),
+        });
+      } catch (error) {
+        if (!isBuildStorageCapacityRefusal(error)) throw error;
+        const now = (this.opts.now ?? Date.now)();
+        const failures = (this.sandboxRepairFailures.get(projectId) ?? 0) + 1;
+        const inspected = await this.opts.docker.inspectContainer(project.containerName);
+        const intent = storageRefusedTurnRepair({
+          projectId,
+          sourceGeneration: containerGenerationOf(inspected) ?? null,
+          targetImageRef: project.imageOverrideRef ?? (await this.defaultImageRef()),
+          failures,
+          now,
+          error,
+        });
+        const at = intent.retryAt.getTime();
+        await this.writeSandboxRepairIntent((intents) => intents.record(intent));
+        this.sandboxRepairIntentDetails.set(projectId, intent);
+        this.pendingSandboxRepairRetries.add(projectId);
+        this.sandboxRepairFailures.set(projectId, failures);
+        this.sandboxRepairRetryAt.set(projectId, { at, storage: true });
+        this.sandboxRepairLastFailure.set(projectId, { at: now, message: String(error) });
+        return true;
+      }
       if (envDriftOnly) this.noteEnvDriftRecreate(projectId);
     }
     const repaired = await this.opts.store.getProject(projectId);
     if (repaired === undefined) return false;
     const after = await this.classifyProjectSandbox(repaired);
-    // Drift that survived its own recreate is judged the same way as drift that ran
-    // out of budget above: a partially dead sandbox is still a usable one.
     return after.classification === 'migrated' || after.envDriftOnly;
   }
 
@@ -4034,45 +3510,34 @@ export class ProvisionerImpl implements Provisioner {
     const inspect = await this.opts.docker
       .inspectContainer(project.containerName)
       .catch(() => null);
-    // The kill switch rides on the classifier input, so every question asked below —
-    // the classification, the drift attribution, the budget — is asked with drift out
-    // of scope and answers exactly as it did before drift was a reason to recreate
-    // anything. Not by withholding `inspect.env`: that also worked, but only for the
-    // caller that remembered to withhold it.
     const input = {
       inspect,
       projectId: project.id,
       projectNetwork: await this.expectedProjectNetwork(project.id, inspect),
-      relayHealthy: await this.isRelayHealthy(project, containerGenerationOf(inspect)),
+      relayHealthy: await probeRelayHealth(
+        {
+          projectRelay: this.opts.projectRelay,
+          currentProject: (id) => this.opts.store.getProject(id),
+          relayBinding: async (current, generation) =>
+            this.relayBinding(
+              current,
+              generation,
+              await this.generationEgress(current.id, generation),
+            ),
+        },
+        project,
+        containerGenerationOf(inspect),
+      ),
       considerEnvDrift: this.opts.recreateEnvDriftedSandboxes !== false,
+      seccompProfile: await sandboxSeccompState(this.opts, inspect, `runners/${project.id}`),
     };
     const classification = classifyProjectContainer(input);
-    // Every path that asks this question also answers "can a session in this
-    // sandbox reach the broker?", so record it here rather than at each caller:
-    // the reconcile tick, the provision path, and the turn-blocked repair all
-    // keep the report current without a Docker call of their own.
     if (classification === 'orphaned') this.disconnectedSandboxes.add(project.id);
     else this.disconnectedSandboxes.delete(project.id);
-    // A sandbox that came back whole starts its drift budget over — otherwise a
-    // project that drifted once, was repaired, and drifts again years later would
-    // be born already out of attempts.
-    //
-    // "Came back whole" is only knowable when drift was in scope. With the switch
-    // off every sandbox classifies `migrated`, drifted or not, so an unguarded clear
-    // would refund a budget on evidence it never gathered. Costs nothing today —
-    // the switch is read once at startup, so a process that clears this way never
-    // spends the budget anyway — and stops the refund being real the moment the
-    // flag becomes per-project or reloadable.
     if (classification === 'migrated' && input.considerEnvDrift) {
       this.envDriftRecreates.delete(project.id);
       this.envDriftReported.delete(project.id);
     }
-    // Reported alongside, never instead: an env-drifted sandbox classifies `legacy`
-    // like a pre-relay one, and the recreate is the same, but the first deploy of a
-    // new cohort recreates the whole fleet at once and the logs have to say why.
-    // Asks whether drift is the SOLE reason rather than merely a reason, so a
-    // pre-relay sandbox carrying Claude-era vars is not blamed on the new cohort —
-    // and so the bound below can never suppress a structural repair.
     return { classification, envDriftOnly: envDriftIsSoleReason(input) };
   }
 
@@ -4181,8 +3646,6 @@ export class ProvisionerImpl implements Provisioner {
     this.sandboxRepairIntentsRestored ??= (async () => {
       const intents = (this.opts.store as Partial<EventStore>).sandboxRepairIntents;
       if (intents === undefined) return;
-      // A successful repair may still be clearing its durable intent. Reading
-      // before that write settles would resurrect the obsolete failure/backoff.
       await this.sandboxRepairIntentWrites;
       const now = (this.opts.now ?? Date.now)();
       for (const intent of await intents.list()) {
@@ -4196,7 +3659,6 @@ export class ProvisionerImpl implements Provisioner {
           await intents.clear(intent.projectId);
           continue;
         }
-        // A changed target or a replacement generation ends the old mandate.
         const target = project.imageOverrideRef ?? (await this.defaultImageRef());
         if (intent.version !== 1 || intent.targetImageRef !== target) {
           await intents.clear(intent.projectId);
@@ -4243,28 +3705,13 @@ export class ProvisionerImpl implements Provisioner {
         }
       }
     })().catch((error: unknown) => {
-      // Retried on the next pass rather than leaving the owed repairs forgotten
-      // for the life of this process.
       this.sandboxRepairIntentsRestored = undefined;
       throw error;
     });
     return this.sandboxRepairIntentsRestored;
   }
 
-  /**
-   * Projects whose sandbox update has been waiting on an in-flight turn for an
-   * unbroken {@link IMAGE_UPDATE_DEFER_REPORT_AFTER_MS}.
-   *
-   * Deliberately NOT folded into {@link unrepairedSandboxes}. That set means the
-   * automatic repair is not coming; this one means it is coming and cannot start,
-   * and the two have different remedies — look at a failing rebuild versus end the
-   * turn that is holding it off. A client that cannot tell them apart can only
-   * offer the wrong advice to one of them.
-   *
-   * Everything past the threshold is reported, including a project that has been
-   * waiting for days: the wait is unbounded by design, so nothing else ever
-   * retracts it except the turn ending.
-   */
+  /** Reports a continuous wait after thirty minutes; durable timestamps survive restart. */
   turnBlockedSandboxes(): ReadonlySet<string> {
     const blocked = new Set<string>();
     const now = Date.now();
@@ -4274,39 +3721,16 @@ export class ProvisionerImpl implements Provisioner {
     return blocked;
   }
 
+  sandboxUpdateStates() {
+    return this.sandboxUpdateTracker.states;
+  }
+
   sandboxUpdateBlockers(): ReadonlyMap<string, readonly ProjectActivityReason[]> {
     const blockers = new Map<string, readonly ProjectActivityReason[]>();
     for (const projectId of this.turnBlockedSandboxes()) {
       blockers.set(projectId, this.imageUpdateDeferralReasons.get(projectId) ?? []);
     }
     return blockers;
-  }
-
-  /** Is the relay behind a sandbox of this generation still live? Reported only
-   *  when the sandbox carries a generation and the relay control can answer;
-   *  otherwise the health stays UNKNOWN (undefined), never `false`. A probe that
-   *  throws also reads unknown: a flaky Docker call must not be able to condemn a
-   *  working sandbox to a recreate. */
-  private async isRelayHealthy(
-    project: ProjectRecord,
-    containerGeneration: string | undefined,
-  ): Promise<boolean | undefined> {
-    const isHealthy = this.opts.projectRelay.isHealthy;
-    if (isHealthy === undefined || containerGeneration === undefined) return undefined;
-    try {
-      const sandbox = originalSandbox(project.id);
-      if (await isHealthy({ sandbox, containerGeneration })) return true;
-      if (this.opts.projectRelay.resume === undefined) return false;
-      const binding = await this.relayBinding(
-        project,
-        containerGeneration,
-        await this.generationEgress(project.id, containerGeneration),
-      );
-      if (!(await this.opts.projectRelay.resume(binding))) return false;
-      return await isHealthy({ sandbox, containerGeneration });
-    } catch {
-      return undefined;
-    }
   }
 
   private async projectEgressEnabled(): Promise<boolean> {
@@ -4354,13 +3778,9 @@ export class ProvisionerImpl implements Provisioner {
   ): Promise<string> {
     const egress = this.opts.projectEgress;
     if (egress === undefined) return projectNetworkName(projectId);
-    // An unreachable host cannot establish network drift. Let reconciliation defer
-    // instead of replacing a running protected generation with an open one.
     try {
       return (await egress.current(projectId))?.networkName ?? projectNetworkName(projectId);
     } catch (error) {
-      // A staged installation has no controller yet. Only an inspected generation
-      // attached exclusively to its ordinary project network is demonstrably open.
       const networks = Object.keys(inspect?.networks ?? {});
       if (
         !(await this.projectEgressEnabled()) &&
@@ -4381,8 +3801,6 @@ export class ProvisionerImpl implements Provisioner {
       if (binding !== undefined)
         await egress.retire({ projectId, containerGeneration: binding.generation });
     } catch (error) {
-      // With protection off a stale host registration cannot admit anything; never let
-      // an unreachable host service block an open start.
       if (await this.projectEgressEnabled()) throw error;
     }
     await this.opts.projectRelay.stop(originalSandbox(projectId));
@@ -4447,7 +3865,6 @@ export class ProvisionerImpl implements Provisioner {
     );
     return {
       projectId: project.id,
-      // Without a named sandbox, the project's original one (ADR 0023 §4).
       userId: sandbox?.userId ?? (await originalSandboxUser(this.opts.store, project.id)),
       projectDefault: sandbox?.projectDefault ?? true,
       ...(egress === undefined ? {} : { egress }),
@@ -4490,7 +3907,6 @@ export class ProvisionerImpl implements Provisioner {
       try {
         await this.withProjectExclusiveMutation(projectId, async () => {
           const project = await this.opts.store.getProject(projectId);
-          // Active, retained and transitional projects own their network even with no endpoints.
           if (project && project.state !== 'absent' && project.state !== 'failed') return;
           await removeLegacyProjectNetwork(docker, projectId, candidate.Id);
         });
@@ -4556,25 +3972,24 @@ export class ProvisionerImpl implements Provisioner {
      *  is pruned below, which is what keeps the count consecutive rather than
      *  cumulative and stops the map from retaining deleted projects. */
     const deferredThisPass = new Set<string>();
-    /** The same, for an image update deferred behind a live turn. Separate from
-     *  `deferredThisPass` because the two deferrals are decided on different
-     *  classifications and read by different callers — merging them would let an
-     *  orphan's bounded window and the image update's unbounded one prune each
-     *  other's streaks. */
+    /** Image waits have their own lifetime, separate from orphan repair deferrals. */
     const imageDeferredThisPass = new Set<string>();
     /** Drift-only recreates already spent on this pass, and the projects a full
      *  pass turned away. Both are pass-local: nothing about being throttled is
      *  remembered, so a project skipped here is simply reconsidered next tick. */
     let driftRecreatesThisPass = 0;
     const driftThrottledThisPass: string[] = [];
-    // Repairs a previous process owed must be known before deciding who takes
-    // part. A store that cannot answer leaves this pass to the active projects
-    // and is asked again on the next one.
     await this.restoreSandboxRepairIntents().catch((error: unknown) => failures.push(error));
-    // Each project owns its own relay, network and container, so the migrations are
-    // independent, with bookkeeping keyed per project and bounded container creates.
-    // A repair resumes only where its own failure or a vanished container left the project; any
-    // other state was chosen since, and an automatic recreate must not overrule it.
+    await this.reconcileRetainedSandboxes(projects).catch((error: unknown) => failures.push(error));
+    await this.sandboxUpdateTracker.restore(
+      (this.opts.store as Partial<EventStore>).sandboxUpdateState,
+    );
+    for (const [id, state] of this.sandboxUpdateTracker.states) {
+      if (state.reasons.length && !state.reasons.includes('unknown')) {
+        this.imageUpdateDeferralsSince.set(id, state.since);
+        this.imageUpdateDeferralReasons.set(id, state.reasons as ProjectActivityReason[]);
+      }
+    }
     const currentProjects = await Promise.all(
       projects.map(async (project) =>
         this.restoredInterruptedRepairs.has(project.id) && project.state === 'container_starting'
@@ -4590,19 +4005,18 @@ export class ProvisionerImpl implements Provisioner {
           (project.state === 'failed' && this.pendingSandboxRepairRetries.has(project.id)) ||
           owesMissingContainerRepair(project, (this.opts.now ?? Date.now)())),
     );
+    for (const project of pending)
+      if (
+        (callbacks.updateAvailable?.has(project.id) ?? true) &&
+        this.sandboxUpdateTracker.states.get(project.id)?.reasons.length
+      )
+        imageDeferredThisPass.add(project.id);
     let cursor = 0;
     const migrateNext = async (): Promise<void> => {
       for (;;) {
         const project = pending[cursor++];
         if (project === undefined) return;
-        // A provision/recreate already in flight owns this project's container; let
-        // it finish rather than racing a second stop/remove against it. Checked when
-        // the work actually starts, not when the pass was planned.
         if (this.inFlightProvisions.has(project.id)) {
-          // For the same reason the `defer` branch retracts below: a provision in
-          // flight IS the repair, so whatever this project reported before, it is
-          // converging now. Without this a project that hit the stall limit and is
-          // finally being rebuilt keeps reporting "stuck" for the whole rebuild.
           this.sandboxRepairFailures.delete(project.id);
           this.settledSandboxes.delete(project.id);
           continue;
@@ -4617,8 +4031,6 @@ export class ProvisionerImpl implements Provisioner {
               (intent) => intent.projectId === project.id,
             );
             if (!durable || durable.attemptId !== previousIntent.attemptId) {
-              // Explicit cancellation may have happened through another lifecycle
-              // path since this process restored its in-memory retry bookkeeping.
               this.pendingSandboxRepairRetries.delete(project.id);
               this.sandboxRepairIntentDetails.delete(project.id);
               this.sandboxRepairFailures.delete(project.id);
@@ -4634,8 +4046,6 @@ export class ProvisionerImpl implements Provisioner {
           );
           const updateOffered =
             classification === 'migrated' && callbacks.updateAvailable?.has(project.id) === true;
-          // Only an answer from the checker refunds the budget: a pass whose update
-          // discovery failed passes no set at all and says nothing about the image.
           if (
             classification === 'migrated' &&
             callbacks.updateAvailable !== undefined &&
@@ -4651,22 +4061,16 @@ export class ProvisionerImpl implements Provisioner {
             this.imageUpdateReported.add(project.id);
             callbacks.onImageUpdateUnresolved?.(project.id, { attempts: imageUpdateAttempts });
           }
-          // A spent budget falls through as a plain `migrated` sandbox, which settles
-          // it below: reported as stalled, left running, and no longer recreated.
           const imageUpdate = updateOffered && !imageUpdateSpent;
-          // The container may be gone, removed by a failed recreate before its pull/create
-          // phase or outside Verity. For a repair we owe, `absent` means "resume provisioning",
-          // and creating a missing container cannot interrupt a live turn: no busy deferral.
-          // Structural migration and relay health do not prove the sandbox
-          // started. An owned failed repair still owes runtime recovery even
-          // when its replacement already carries all migration metadata.
-          const owedRuntimeRepair = previousIntent !== undefined && project.state === 'failed';
+          const owedRuntimeRepair = previousIntent !== undefined;
+          const nightlyOverride =
+            imageUpdate &&
+            confirmed &&
+            nightlySandboxUpdate((this.opts.now ?? Date.now)(), reasons);
           const action = imageUpdate
             ? decideMigrationAction({
-                // Image updates use legacy's unbounded busy deferral: unlike an
-                // orphan, this sandbox is fully usable and must never interrupt a turn.
                 classification: 'legacy',
-                busy,
+                busy: busy && !nightlyOverride,
                 busyConfirmed: confirmed,
               })
             : classification === 'absent' &&
@@ -4683,21 +4087,10 @@ export class ProvisionerImpl implements Provisioner {
                   orphanDeferrals: this.orphanDeferrals.get(project.id),
                 });
           if (action === 'defer') {
-            // Only a confirmed turn spends the window; a tick that merely could not
-            // reach the probe defers without counting, and lets the streak lapse.
             if (classification === 'orphaned' && confirmed) {
               this.orphanDeferrals.set(project.id, (this.orphanDeferrals.get(project.id) ?? 0) + 1);
               deferredThisPass.add(project.id);
             }
-            // Tracked on the same terms, and for a report rather than a recreate:
-            // past `IMAGE_UPDATE_DEFER_REPORT_AFTER_MS` this project stops claiming
-            // that Verity is about to rebuild it. Only the FIRST tick of a run
-            // stamps the clock, so the answer is how long the wait has lasted
-            // rather than how often it was sampled. An unconfirmed busy state is
-            // excluded for a reason of its own here — a probe that cannot answer
-            // says nothing about a turn existing, and telling an operator to end a
-            // turn that may not exist sends them looking for something that is not
-            // there.
             if (imageUpdate && confirmed) {
               if (!this.imageUpdateDeferralsSince.has(project.id)) {
                 this.imageUpdateDeferralsSince.set(project.id, Date.now());
@@ -4705,18 +4098,23 @@ export class ProvisionerImpl implements Provisioner {
               this.imageUpdateDeferralReasons.set(project.id, reasons);
               imageDeferredThisPass.add(project.id);
             }
-            // A deferral is the repair working as designed — it is waiting for the
-            // turn, and for everything except the image-update report that wait is
-            // bounded. Whatever this project reported before, it is converging
-            // again, so retract both verdicts rather than leaving a stale "stuck"
-            // up for the whole life of the turn.
             this.sandboxRepairFailures.delete(project.id);
             this.settledSandboxes.delete(project.id);
-            callbacks.onDeferred?.(project.id, { imageUpdate, reasons, observations });
+            if (imageUpdate) imageDeferredThisPass.add(project.id);
+            const report =
+              !imageUpdate ||
+              (await this.sandboxUpdateTracker.defer(
+                (this.opts.store as Partial<EventStore>).sandboxUpdateState,
+                project.id,
+                reasons,
+                Date.now(),
+              ));
+            if (report) callbacks.onDeferred?.(project.id, { imageUpdate, reasons, observations });
             continue;
           }
           if (action !== 'migrate') {
-            // This pass looked and decided there is nothing to recreate. Any earlier
+            if (classification === 'foreign' || classification === 'absent')
+              imageDeferredThisPass.delete(project.id);
             // failure streak is over regardless of what ended it (this reconciler, a
             // manual recreate, a deprovision) — and, crucially, this reconciler will
             // NOT come back for this project on its own: it acts on relay generation
@@ -4819,6 +4217,7 @@ export class ProvisionerImpl implements Provisioner {
             this.recreateContainer(project.id, {
               confirmWarnings: true,
               initiator: { kind: 'system', trigger: 'sandbox_reconcile' },
+              ...(nightlyOverride ? { interruptServices: true } : {}),
             }),
           );
           // Counted only once the recreate actually happened. A recreate that THREW
@@ -4836,6 +4235,7 @@ export class ProvisionerImpl implements Provisioner {
           // so retract the report now rather than leaving it up for a tick.
           this.disconnectedSandboxes.delete(project.id);
           this.noteSandboxRebuilt(project.id);
+          imageDeferredThisPass.delete(project.id);
           if (classification === 'orphaned')
             callbacks.onRepaired?.(project.id, {
               interruptedTurn: busy,
@@ -4908,14 +4308,8 @@ export class ProvisionerImpl implements Provisioner {
     await Promise.all(
       Array.from({ length: Math.min(RELAY_MIGRATION_CONCURRENCY, pending.length) }, migrateNext),
     );
-    // Never a silent cap: a throttled pass looks exactly like a finished one from
-    // the outside — some sandboxes rebuilt, no errors — and reading that as "the
-    // fleet is repaired" is precisely the wrong conclusion while N projects are
-    // still drifted and waiting for the next tick. Named, not just counted: a count
-    // says the fleet is not done, the ids say which projects are still answering 502
-    // — the question anyone reading this line actually has. `attempted`, not
-    // `recreated`: the slot is charged when the recreate throws (see above), so a
-    // pass whose four rebuilds all failed would otherwise report four repairs.
+    // Name throttled projects: a completed pass may still leave drifted sandboxes.
+    // Count failed attempts too, so this message never implies successful repairs.
     if (driftThrottledThisPass.length > 0) {
       callbacks.onEnvDriftThrottled?.({
         deferred: driftThrottledThisPass.length,
@@ -4926,15 +4320,17 @@ export class ProvisionerImpl implements Provisioner {
     for (const projectId of this.orphanDeferrals.keys()) {
       if (!deferredThisPass.has(projectId)) this.orphanDeferrals.delete(projectId);
     }
-    // Same rewrite, same reason: the project that went idle and got its update is
-    // not in this pass's set, so the report retracts itself on the tick the wait
-    // ends rather than on the next restart. A project that merely dropped out of
-    // the pass — deprovisioned, no longer active, a provision in flight — also
-    // clears, which is the conservative direction for a claim that an operator has
-    // to act on.
     for (const projectId of this.imageUpdateDeferralsSince.keys()) {
-      if (!imageDeferredThisPass.has(projectId)) this.imageUpdateDeferralsSince.delete(projectId);
+      if (!imageDeferredThisPass.has(projectId)) {
+        this.imageUpdateDeferralsSince.delete(projectId);
+      }
     }
+    for (const id of this.sandboxUpdateTracker.states.keys())
+      if (!imageDeferredThisPass.has(id))
+        await this.sandboxUpdateTracker.clearWait(
+          (this.opts.store as Partial<EventStore>).sandboxUpdateState,
+          id,
+        );
     for (const projectId of this.imageUpdateDeferralReasons.keys()) {
       if (!imageDeferredThisPass.has(projectId)) this.imageUpdateDeferralReasons.delete(projectId);
     }
@@ -5126,7 +4522,7 @@ export class ProvisionerImpl implements Provisioner {
 
     // Phase 2: run the clone (OUTSIDE the lock).
     try {
-      await this.serializeProjectCheckoutOperation(project.id, () => this.doClone(project));
+      await this.projectCheckoutOperations.run(project.id, () => this.doClone(project));
     } catch (cause) {
       // Every failure leaves `cloning`: a row stuck there reads as an update that never
       // ends, and Repair would have nothing to show for why.
@@ -5181,6 +4577,7 @@ export class ProvisionerImpl implements Provisioner {
         inspect?.running === true &&
         inspect.labels?.[PROJECT_ID_LABEL] === projectId &&
         inspect.labels[SANDBOX_PERSON_LABEL] === sandboxPersonTag(userId) &&
+        (await sandboxSeccompState(this.opts, inspect, run.identity.runnerDir)) !== 'broken' &&
         this.opts.projectRelay.isHealthy !== undefined
       ) {
         const generation = inspect.labels[CONTAINER_GENERATION_LABEL];
@@ -5284,9 +4681,7 @@ export class ProvisionerImpl implements Provisioner {
     }
   }
 
-  /** Whether this process still owns provisioning/replacement work for a project.
-   * Durable rebuild notices are cleared by reconciliation only when no such work
-   * survived in this server process (notably after a restart). */
+  /** Reconciliation clears durable rebuild notices only when no local work owns them. */
   isProjectProvisioning(projectId: string): boolean {
     return this.inFlightProvisions.has(projectId);
   }
@@ -5296,64 +4691,55 @@ export class ProvisionerImpl implements Provisioner {
     opts: RecreateContainerOptions,
   ): Promise<ProjectRecord> {
     const project = await this.opts.store.getProject(projectId);
-    if (project === undefined) {
-      throw new ProvisioningError('project gone mid-recreate');
-    }
+    if (project === undefined) throw new ProvisioningError('project gone mid-recreate');
     const automatic =
       opts.initiator?.kind === 'system' && opts.initiator.trigger === 'sandbox_reconcile';
     const automaticIntent = automatic ? this.automaticRepairAttemptContext.getStore() : undefined;
+    if (!automatic && opts.initiator?.kind !== 'session') {
+      this.forgetSandboxRepairIntent(projectId);
+      await this.sandboxRepairIntentWrites;
+    }
     if (automatic && !automaticSandboxRepairAllowed(project)) {
       this.forgetSandboxRepairIntent(projectId);
       await this.sandboxRepairIntentWrites;
       throw new ProvisioningError('Automatic repair no longer authorized by project state');
     }
-
-    if (!(opts.initiator?.kind === 'system' && opts.initiator.trigger === 'sandbox_reconcile')) {
-      this.forgetSandboxRepairIntent(projectId);
-      await this.sandboxRepairIntentWrites;
-    }
     await this.assertNoRunnerCacheMaintenance(projectId);
-    if (project.state === 'cloning' || project.state === 'container_starting') {
+    if (project.state === 'cloning' || project.state === 'container_starting')
       throw new ProvisioningError(`project ${projectId} is already provisioning`);
-    }
-    if (project.state === 'absent') {
+    if (project.state === 'absent')
       throw new ProvisioningError(`project ${projectId} is absent; provision it instead`);
-    }
-
-    // Reject missing protection infrastructure before retiring a usable Sandbox.
     await this.egressFor();
-
-    const warning = await this.devcontainerWarningForProject(project);
-    if (warning !== null && opts.confirmWarnings !== true) {
-      throw new ProvisioningWarning([warning]);
-    }
-
-    // A cacheless devcontainer build can take minutes. Complete it while the
-    // current container is still serving traffic; only retire that container
-    // after the replacement image exists. Keep that result: resolving again
-    // bypasses tag reuse for repository-root contexts and builds a second time.
+    const checkWarning = async (configDir?: string, extra?: string) => {
+      const warnings = [extra, await this.devcontainerWarningForProject(project, configDir)];
+      if (warnings.some(Boolean) && opts.confirmWarnings !== true)
+        throw new ProvisioningWarning(warnings.filter((w): w is string => !!w));
+    };
     let containerPhaseOpts = opts;
     let rebuiltImage: ProjectImage | undefined;
     if (opts.forceRebuild === true) {
       const dirs = projectDirs(this.opts.hostCloneRoot, project);
-      await this.opts.store.updateProjectState(
-        project.id,
-        project.state,
-        project.provisionError,
-        PROJECT_IMAGE_REBUILDING_WARNING,
-      );
       try {
-        rebuiltImage = await this.resolveOrBuildImage(project, dirs, true, opts.initiator);
+        rebuiltImage = await this.projectCheckoutOperations.run(project.id, async () => {
+          if (opts.initiator?.kind === 'user') await this.doClone(project, checkWarning);
+          await checkWarning();
+          await this.opts.store.updateProjectState(
+            project.id,
+            project.state,
+            project.provisionError,
+            PROJECT_IMAGE_REBUILDING_WARNING,
+          );
+          return this.resolveOrBuildImage(project, dirs, true, opts.initiator);
+        });
       } catch (cause) {
-        const detail = redactSensitive(buildFailureMessage(cause), [
+        if (cause instanceof ProvisioningWarning) throw cause;
+        const detail = redactSensitive(commandFailureMessage(cause), [
           process.env.GITHUB_TOKEN,
           process.env.GH_TOKEN,
           process.env.VERITY_REGISTRY_AUTH,
         ]);
         const message = `devcontainer build failed: ${detail}`;
-        // The warning outlives this attempt until a later container start, and
-        // automatic retries do not replace it. Stamp it so it cannot be read as
-        // the outcome of whatever attempt is running when it is shown.
+        // Timestamp retained warnings so they cannot be mistaken for a newer attempt.
         await this.opts.store.updateProjectState(
           project.id,
           project.state,
@@ -5363,15 +4749,13 @@ export class ProvisionerImpl implements Provisioner {
         throw new ProvisioningError(message, cause);
       }
       containerPhaseOpts = { ...opts, forceRebuild: false };
+    } else {
+      await checkWarning();
     }
     let containerPhaseStarted = false;
     let replacementStarted = false;
-
-    // Resolve/build and, for registry-backed images, pull the replacement while
-    // the current sandbox is still serving. A registry timeout must not turn a
-    // usable (if stale) sandbox into a missing one. Passing the resolved image
-    // into the container phase also pins the create to exactly what this
-    // preflight validated instead of resolving a possibly moved tag twice.
+    // Prepare and pin the replacement while the current sandbox still serves traffic.
+    // Registry failures must not strand it, and moved tags must not be resolved twice.
     const dirs = projectDirs(this.opts.hostCloneRoot, project);
     let replacementImage: ProjectImage;
     try {
@@ -5397,32 +4781,18 @@ export class ProvisionerImpl implements Provisioner {
       ]);
       throw new ProvisioningError(`replacement image preparation failed: ${detail}`, cause);
     }
-
-    const replace = async (): Promise<ProjectRecord> => {
+    let checkRecovery: (() => Promise<{ state: 'ready' | 'failed'; detail: string }>) | undefined;
+    let preflightComplete = false,
+      recoveryStarted = false;
+    const beforeRetire = async () => {
+      await replacementImage.assertSourceUnchanged?.();
+      checkRecovery = await this.opts.sandboxUpdateRecovery?.capture(project.id);
       this.resolveRelayClaudeGateway(project);
       const egress = await this.egressFor();
       await this.ensureSandboxRuntime(
         project,
         this.opts.sandboxRuntime ?? (egress === undefined ? undefined : PROJECT_RUNSC_RUNTIME),
       );
-      // Image preparation can take minutes. Recheck under the provision barrier
-      // immediately before retiring the generation, including unknown activity.
-      if (
-        opts.initiator?.kind === 'system' &&
-        opts.initiator.trigger === 'sandbox_reconcile' &&
-        (await this.probeProjectBusy(project.id)).busy
-      ) {
-        const current = await this.opts.docker
-          .inspectContainer(project.containerName)
-          .catch((error: unknown) => {
-            if (error instanceof DockerError && error.kind === 'container_not_found') return null;
-            throw error;
-          });
-        // An offline preview can retain its activity lease after the sandbox
-        // disappeared. Recreating a proven missing container interrupts nothing.
-        if (current !== null)
-          throw new ProvisioningError(`project ${project.id} is busy; automatic repair deferred`);
-      }
       if (automaticIntent) {
         const latestProject = await this.opts.store.getProject(project.id);
         if (
@@ -5458,27 +4828,85 @@ export class ProvisionerImpl implements Provisioner {
           throw new ProvisioningError('Automatic repair generation or target changed');
         }
       }
-      await this.retireEgressGeneration(project.id);
+      const authorize = async () => {
+        const activity = await this.probeProjectBusy(project.id);
+        const override =
+          opts.interruptServices === true &&
+          canInterruptSandboxServices(activity.reasons) &&
+          (!automatic || nightlySandboxUpdate((this.opts.now ?? Date.now)(), activity.reasons));
+        if ((automatic || opts.interruptServices) && activity.busy && !override) {
+          const current = await this.opts.docker
+            .inspectContainer(project.containerName)
+            .catch((error: unknown) => {
+              if (error instanceof DockerError && error.kind === 'container_not_found') return null;
+              throw error;
+            });
+          // A proven missing container has no running work to interrupt.
+          if (current !== null)
+            throw new ProvisioningError(`project ${project.id} is busy; automatic repair deferred`);
+        }
+        return { activity, override };
+      };
+      const { activity, override } = checkRecovery
+        ? await this.sandboxUpdateTracker.authorizeRecovery(
+            (this.opts.store as Partial<EventStore>).sandboxUpdateState,
+            project.id,
+            authorize,
+          )
+        : await authorize();
+      recoveryStarted = checkRecovery !== undefined;
+      if (override)
+        try {
+          this.opts.onSandboxServiceInterruption?.(
+            project.id,
+            automatic ? 'nightly_update' : 'manual_update',
+            activity.reasons,
+          );
+        } catch {
+          /* Telemetry never owns the lifecycle. */
+        }
+      preflightComplete = true;
+    };
+    const replace = async (): Promise<ProjectRecord> => {
+      if (!preflightComplete || (this.opts.sandboxUpdateRecovery && !checkRecovery))
+        throw new ProvisioningError('Replacement requires service capture and preflight');
+      const parked = await parkForReplacement(this.replacementRollbackHost(), project);
+      if (parked === undefined) await this.retireEgressGeneration(project.id);
       replacementStarted = true;
       this.retiringSandboxes.add(project.id);
       this.sandboxReplacementGenerations.set(
         project.id,
         (this.sandboxReplacementGenerations.get(project.id) ?? 0) + 1,
       );
-      await stopAndRemoveExistingContainer(this.opts.docker, project.containerName);
-
-      // ADR 0004 — "Update & restart" actively fetched the target image in the
-      // non-destructive preflight above. Keep forcePull true here to retain the
-      // replacement path's locking contract; preparedImage suppresses a second
-      // pull after the old container has been removed.
+      if (parked === undefined)
+        await stopAndRemoveExistingContainer(this.opts.docker, project.containerName);
       containerPhaseStarted = true;
-      return this.runContainerPhase(project, true, containerPhaseOpts, replacementImage);
+      const run = () => this.runContainerPhase(project, true, containerPhaseOpts, replacementImage);
+      return parked === undefined
+        ? run()
+        : replaceKeepingParked(this.replacementRollbackHost(), project, parked, run);
     };
     try {
-      return await (this.opts.withContainerReplace
-        ? this.opts.withContainerReplace(project, replace)
-        : replace());
+      await this.opts.sandboxUpdateRecovery?.prepare?.();
+      const updated = await (this.opts.withContainerReplace
+        ? this.opts.withContainerReplace(project, replace, beforeRetire)
+        : beforeRetire().then(replace));
+      if (checkRecovery)
+        await this.sandboxUpdateTracker.checkRecovery(
+          (this.opts.store as Partial<EventStore>).sandboxUpdateState,
+          project.id,
+          checkRecovery,
+          this.opts.now ?? Date.now,
+          this.opts.onSandboxUpdateRecovery,
+        );
+      return updated;
     } catch (cause) {
+      if (recoveryStarted)
+        await this.sandboxUpdateTracker.failRecovery(
+          (this.opts.store as Partial<EventStore>).sandboxUpdateState,
+          project.id,
+          cause,
+        );
       if (opts.forceRebuild === true && !containerPhaseStarted) {
         const restoredState = replacementStarted ? 'failed' : project.state;
         const replacementError = `container replacement failed: ${failureMessage(cause)}`;
@@ -5498,7 +4926,6 @@ export class ProvisionerImpl implements Provisioner {
       this.retiringSandboxes.delete(project.id);
     }
   }
-
   async provisionWarnings(projectId: string): Promise<string[]> {
     const project = await this.opts.store.getProject(projectId);
     if (project === undefined) return [];
@@ -5529,7 +4956,7 @@ export class ProvisionerImpl implements Provisioner {
    *  - `absent` / `failed` → transition to `cloning`, return the row.
    */
   private async claimForCloning(projectId: string): Promise<ProjectRecord> {
-    return withProjectLock(this.opts.db, projectId, async (tx) => {
+    return withProjectWrite(this.opts.store, this.opts.db, projectId, async (tx) => {
       const project = await getProjectInTx(tx, projectId);
       if (project === undefined) {
         throw new ProvisioningError('project gone mid-lock (deprovision race?)');
@@ -5543,17 +4970,21 @@ export class ProvisionerImpl implements Provisioner {
       return updated ?? project;
     });
   }
-
   /** Clone (or fetch+reset for a re-provision-after-keep). Does NOT touch
    *  `projects.state` — the caller is responsible for the `failed` transition
    *  on error. On success, the caller transitions to `container_starting`.
    *
    * Local projects retain an internal Git repository. Connected projects clone
    * or fetch their Code repository; document storage never enters that clone. */
-  private async doClone(project: ProjectRecord): Promise<void> {
+  private async doClone(
+    project: ProjectRecord,
+    beforeRebuildUpdate?: (configDir: string, warning?: string) => Promise<void>,
+  ): Promise<void> {
     const dirs = projectDirs(this.opts.hostCloneRoot, project);
     const settings = await this.opts.store.getProjectSettingsRaw(project.id);
     const configuredDefaultBranch = settings?.defaultBranch?.trim() || undefined;
+    if (beforeRebuildUpdate && (isLocalProject(project) || settings?.devcontainerEnabled === false))
+      return;
     if (isLocalProject(project)) {
       if (this.opts.prepareLocalWorkspace) await this.opts.prepareLocalWorkspace(dirs.clonePath);
       else {
@@ -5583,8 +5014,22 @@ export class ProvisionerImpl implements Provisioner {
       throw new ProvisioningError('Forgejo connection unavailable');
     const token = access?.token ?? (await this.resolveProjectToken(project));
     const authHeader = access?.authorization ?? gitAuthHeader(token);
-    const url = access?.url ?? `https://github.com/${project.owner}/${project.repo}`;
+    const url = access?.url ?? (await currentGitHubUrl(this.opts.store, project));
     const git = this.forgeGitRunner(access, project.forgeConnectionId ?? project.id);
+    if (beforeRebuildUpdate) {
+      await updateCheckout({
+        git,
+        clonePath: dirs.clonePath,
+        configuredDefaultBranch,
+        url,
+        authHeader,
+        beforeUpdate: beforeRebuildUpdate,
+        sandbox: { ...this.opts, containerName: project.containerName, run: this.containerCommand },
+        failureDetail: (cause) =>
+          redactSensitive(commandFailureMessage(cause), [token, authHeader]),
+      });
+      return;
+    }
     let remoteIsEmpty: boolean;
     try {
       const remoteHeads = await git([
@@ -5612,9 +5057,8 @@ export class ProvisionerImpl implements Provisioner {
         onRepaired: this.opts.onCloneConfigRepaired,
         fail: (message) => new ProvisioningError(message),
       });
-      // The minted token is used for THIS server-side fetch only — it is never
-      // written into the sandbox (the sandbox redeems its capability at the token
-      // broker instead), so nothing is persisted to a `.gh-token` file.
+      // Follow a GitHub rename recorded by the mint; the token serves this fetch only.
+      await followGitHubOrigin(git, dirs.clonePath, url);
       let defaultBranch = configuredDefaultBranch;
       if (!defaultBranch) {
         if (remoteIsEmpty) {
@@ -6305,7 +5749,7 @@ export class ProvisionerImpl implements Provisioner {
   }
 
   async syncProjectCheckout(projectId: string): Promise<void> {
-    await this.serializeProjectCheckoutOperation(projectId, async () => {
+    await this.projectCheckoutOperations.run(projectId, async () => {
       const project = await this.opts.store.getProject(projectId);
       if (!project) throw new Error(`project ${projectId} not found`);
       await this.doClone(project);
@@ -6431,7 +5875,7 @@ export class ProvisionerImpl implements Provisioner {
       // The build runs with `{ ...process.env, DOCKER_HOST }`, so its stderr can
       // echo a token that lives in the server env. Redact before it lands in the
       // operator-visible `provision_error` — mirrors the git-clone failure path.
-      const detail = redactSensitive(buildFailureMessage(cause), [
+      const detail = redactSensitive(commandFailureMessage(cause), [
         process.env.GITHUB_TOKEN,
         process.env.GH_TOKEN,
         process.env.VERITY_REGISTRY_AUTH,
@@ -7171,6 +6615,7 @@ export class ProvisionerImpl implements Provisioner {
         ...(signingBrokerTokenDigest !== undefined
           ? { [SIGNING_BROKER_TOKEN_HASH_LABEL]: signingBrokerTokenDigest }
           : {}),
+        ...sandboxSeccompFor(sandboxRuntime).labels,
       },
       env: [
         `CLAUDE_CONFIG_DIR=${claudeConfigDir}`,
@@ -7187,23 +6632,13 @@ export class ProvisionerImpl implements Provisioner {
           : []),
         ...(devcontainerOwnsNodeModules ? [`${NODE_MODULES_INSTALL_ENV}=0`] : []),
         // Claude Code: ask it to skip its own bubblewrap bash sandbox since THIS
-        // container already is the sandbox. NOTE: in practice this hint is not
-        // honored reliably — wherever `bwrap` is on PATH, Claude spawns it before
-        // every command anyway. It is kept as a harmless best effort (honored by
-        // some versions), never as the mechanism; the seccomp + AppArmor
-        // relaxation on securityOpt below is what actually makes bwrap survive.
-        //
-        // The baked verity-sandbox image deliberately ships NO bubblewrap —
-        // features/verity-sandbox-toolkit/install.sh installs none — so on the
-        // default image nothing spawns it at all. Do not "fix" a bwrap warning by
-        // adding the package: that would switch ON an inner sandbox that is
-        // redundant with this container and is documented in
-        // to break sessions — it either fails the unprivileged user-namespace
-        // clone or loses the injected
-        // /etc/resolv.conf, taking DNS with it. Only a project whose own
-        // devcontainer installs bubblewrap gets the inner sandbox, and it is the
-        // securityOpt relaxation below that keeps the first of those two from
-        // happening there.
+        // container already is the sandbox. The hint is not honored reliably —
+        // wherever `bwrap` is on PATH, Claude spawns it anyway — so it is a best
+        // effort, never the mechanism. The baked verity-sandbox image ships NO
+        // bubblewrap (features/verity-sandbox-toolkit/install.sh installs none); do
+        // not "fix" a bwrap warning by adding it. The Sandbox's seccomp profile
+        // refuses the namespace clone bwrap starts with, and an inner sandbox loses
+        // the injected /etc/resolv.conf, taking DNS with it.
         //
         // Codex needs no env hint: codex-acp starts turns with
         // sandbox 'danger-full-access', so Codex never spawns
@@ -7277,12 +6712,13 @@ export class ProvisionerImpl implements Provisioner {
         : this.opts.sandboxCapAdd?.length
           ? { capAdd: this.opts.sandboxCapAdd }
           : {}),
-      // Keep Docker's default seccomp and AppArmor confinement. The managed image
-      // does not ship bubblewrap, and weakening both host-kernel boundaries for a
-      // devcontainer that happens to install it is the wrong default for adversarial
-      // agent workloads. Such a devcontainer must be adapted to the outer sandbox.
-      securityOpt:
-        this.opts.sandboxAllowPrivilegeEscalation === true ? [] : ['no-new-privileges=true'],
+      // Keep Docker's default AppArmor and, under runc, seccomp confinement for
+      // adversarial agent workloads. Under gVisor the profile adds exactly the
+      // namespace calls verity-script-sandbox needs (project-sandbox-seccomp.ts).
+      securityOpt: [
+        ...(this.opts.sandboxAllowPrivilegeEscalation === true ? [] : ['no-new-privileges=true']),
+        ...sandboxSeccompFor(sandboxRuntime).securityOpt,
+      ],
       pidsLimit: this.opts.sandboxPidsLimit ?? DEFAULT_SANDBOX_PIDS_LIMIT,
       memoryBytes: sandboxMemoryBytes,
       memoryReservationBytes,
@@ -7506,6 +6942,8 @@ export class ProvisionerImpl implements Provisioner {
           }
         }
         if (devcontainerRuntime.postCreateCommand === undefined) {
+          lifecycleFailureLabel = 'build input consistency';
+          await image.assertSourceUnchanged?.();
           return await sandbox.activate(image.imageRef, recordedToolkitIdentity, provisionWarning);
         }
         let installLockWaitSeconds = NODE_MODULES_INSTALL_LOCK_WAIT_SECONDS;
@@ -7528,6 +6966,8 @@ export class ProvisionerImpl implements Provisioner {
             }
           });
         }
+        lifecycleFailureLabel = 'build input consistency';
+        await image.assertSourceUnchanged?.();
         lifecycleFailureLabel = 'postCreateCommand';
         await this.containerCommand({
           containerName: dirs.containerName,
@@ -7813,13 +7253,10 @@ export class ProvisionerImpl implements Provisioner {
           registryToken = undefined;
         }
       }
-      // Build the derived image onto the target daemon. A non-zero exit rejects
-      // with the build stderr, which the caller truncates into provision_error.
-      // After the cache check, into the private copy only: the hash above was
-      // computed over the project's own configuration.
+      // Capture source evidence before injecting the server's pinned base.
+      const evidence = await captureDevcontainerBuildEvidence(snapshot);
       if (pinsBase) pinDevcontainerBaseImage(snapshot, baseImageRef);
-      // Only claim a base we can identify: Dockerfile/Compose bases and variable
-      // substitutions require resolution by the builder and remain unknown here.
+      // Bases requiring builder resolution remain unknown here.
       const rawConfig = readDevcontainerJson(snapshotDevcontainerDir);
       const configuredImage =
         rawConfig === undefined ? undefined : topLevelJsonValue(rawConfig, 'image');
@@ -7834,15 +7271,15 @@ export class ProvisionerImpl implements Provisioner {
             )
           ? directImage
           : null;
-      // No build without a recorded intent: this throws before anything runs when
-      // audit storage is unavailable (ADR 0028).
+      // No build without a recorded intent (ADR 0028).
       const audit = await this.opts.audit?.beginBuild({
         projectId: project.id,
         projectLabel: `${project.owner}/${project.repo}`,
         initiator,
         imageTag: derivedTag,
         forceRebuild,
-        commit: await this.checkoutCommit(dirs.clonePath),
+        commit: await checkoutBuildCommit((args) => this.git(args), dirs.clonePath),
+        snapshotFingerprint: evidence.fingerprint,
         baseImageRef: auditBaseImageRef,
         configFingerprint: hash,
         features: [DEVCONTAINER_NODE_FEATURE_REF, feature.ref],
@@ -7888,7 +7325,7 @@ export class ProvisionerImpl implements Provisioner {
             ]),
           );
         // eslint-disable-next-line preserve-caught-error -- the raw cause can contain the registry credential
-        throw new Error(redactSensitive(buildFailureMessage(cause), secrets));
+        throw new Error(redactSensitive(commandFailureMessage(cause), secrets));
       }
       this.clearBuildFailure(project.id);
       if (audit !== undefined)
@@ -7899,6 +7336,10 @@ export class ProvisionerImpl implements Provisioner {
         imageRef: derivedTag,
         usesDevcontainerImage: true,
         usesConfiguredOverride: !usesDefaultImage,
+        assertSourceUnchanged: buildSourceCheck(evidence, dirs.clonePath, this.opts.buildStorage, {
+          label: `${project.owner}/${project.repo}`,
+          projectId: project.id,
+        }),
       };
     } finally {
       try {
@@ -7954,18 +7395,6 @@ export class ProvisionerImpl implements Provisioner {
         : undefined;
     } catch {
       return undefined;
-    }
-  }
-
-  /** The checked-out commit a build reads from; null when the clone has none. */
-  private async checkoutCommit(clonePath: string): Promise<string | null> {
-    try {
-      const head = (
-        await this.git(['-C', clonePath, 'rev-parse', '--verify', 'HEAD'])
-      ).stdout.trim();
-      return /^[0-9a-f]{7,64}$/.test(head) ? head : null;
-    } catch {
-      return null;
     }
   }
 
@@ -8042,15 +7471,18 @@ export class ProvisionerImpl implements Provisioner {
     }
   }
 
-  private async devcontainerWarningForProject(project: ProjectRecord): Promise<string | null> {
+  private async devcontainerWarningForProject(
+    project: ProjectRecord,
+    configDir?: string,
+  ): Promise<string | null> {
     const policy = await this.opts.db
       .selectFrom('project_settings')
       .select('devcontainer_enabled')
       .where('project_id', '=', project.id)
       .executeTakeFirst();
     if (policy?.devcontainer_enabled === false) return null;
-    const dirs = projectDirs(this.opts.hostCloneRoot, project);
-    const devcontainerDir = join(dirs.clonePath, '.devcontainer');
+    const devcontainerDir =
+      configDir ?? join(projectClonePath(this.opts.hostCloneRoot, project), '.devcontainer');
     if (!this.isDir(devcontainerDir)) return null;
     return devcontainerProvisionWarning(devcontainerRuntimeSettings(devcontainerDir));
   }
