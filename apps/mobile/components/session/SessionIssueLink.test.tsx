@@ -67,9 +67,11 @@ const branchIssue: SessionIssue = {
 function harness({
   issue,
   editable = true,
+  codeHost,
 }: {
   issue: SessionIssue | null | undefined;
   editable?: boolean;
+  codeHost?: { provider: 'forgejo'; baseUrl: string };
 }) {
   const client = {
     setSessionIssueLink: jest.fn(
@@ -89,13 +91,13 @@ function harness({
   };
   const refresh = jest.fn();
   const link: { current?: ReturnType<typeof useSessionIssueLink> } = {};
-  function Screen() {
+  function Screen({ listed }: { listed: SessionIssue | null | undefined }) {
     const value = useSessionIssueLink({
       client: client as unknown as VerityClient,
       sessionId: 's',
       projectId: 'p',
       branch: 'fix/123-login',
-      branches: { issue, owner: 'northwind', repo: 'app', codeHost: undefined, refresh },
+      branches: { issue: listed, owner: 'northwind', repo: 'app', codeHost, refresh },
       editable,
     });
     link.current = value;
@@ -114,10 +116,12 @@ function harness({
       </>
     );
   }
-  render(<Screen />);
+  const view = render(<Screen listed={issue} />);
+  const relist = (listed: SessionIssue | null | undefined) =>
+    view.rerender(<Screen listed={listed} />);
   const openMenu = () =>
     act(() => link.current?.issue?.onPress?.({ x: 100, y: 40, width: 40, height: 20 }));
-  return { client, refresh, openMenu, link };
+  return { client, refresh, openMenu, link, relist };
 }
 
 describe('linkableIssues', () => {
@@ -194,6 +198,26 @@ describe('useSessionIssueLink', () => {
     fireEvent.press(screen.getByRole('button', { name: 'Link issue' }));
     expect(await screen.findByText('issue #131 is closed')).toBeTruthy();
     expect(screen.getByText('Choose an issue')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Issue 123. Tap for issue actions.' })).toBeTruthy();
+  });
+
+  it('keeps a Forgejo project to the issue its branch names', () => {
+    const { link } = harness({
+      issue: null,
+      codeHost: { provider: 'forgejo', baseUrl: 'https://git.example.org' },
+    });
+    expect(link.current?.onAddIssue).toBeUndefined();
+    expect(screen.queryByRole('button', { name: 'Link an issue' })).toBeNull();
+  });
+
+  it('follows the list again once it moved on, also back to the issue that was removed', async () => {
+    const { openMenu, relist } = harness({ issue: branchIssue });
+    openMenu();
+    fireEvent.press(screen.getByText('Remove issue link'));
+    await waitFor(() => expect(screen.queryByText('#123')).toBeNull());
+    // The list catches up with the removal, then another device links #123 again.
+    relist(null);
+    relist(branchIssue);
     expect(screen.getByRole('button', { name: 'Issue 123. Tap for issue actions.' })).toBeTruthy();
   });
 });

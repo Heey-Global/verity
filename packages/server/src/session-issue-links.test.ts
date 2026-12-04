@@ -168,6 +168,36 @@ describe('automatic links', () => {
     expect(viewIssue).toHaveBeenCalledTimes(10);
   });
 
+  it('hands a finished read its slot to a waiting one, before any new read can take it', async () => {
+    const pending: (() => void)[] = [];
+    let running = 0;
+    let most = 0;
+    viewIssue.mockImplementation(async (bound, number) => {
+      most = Math.max(most, ++running);
+      await new Promise<void>((resolve) => pending.push(resolve));
+      running--;
+      return { state: 'open' as const, title: `${bound.repo} ${String(number)}` };
+    });
+    const service = links();
+    for (let number = 1; number <= 5; number++)
+      await service.issueFor(session, `fix/${String(number)}-x`);
+    expect(pending).toHaveLength(4);
+    // One read finishes. New issues are asked about at every step after it,
+    // so one lands between the freed slot and the waiting fifth read starting.
+    pending.shift()!();
+    for (let number = 100; number < 120; number++) {
+      void service.issueFor(session, `fix/${String(number)}-x`);
+      await Promise.resolve();
+    }
+    for (let i = 0; i < 10; i++) await settle();
+    expect(most).toBe(4);
+    while (pending.length > 0) {
+      pending.shift()!();
+      for (let i = 0; i < 5; i++) await settle();
+    }
+    expect(viewIssue).toHaveBeenCalledTimes(25);
+  });
+
   it('keeps the last known state while the host cannot be asked', async () => {
     const service = links();
     await service.issueFor(session, 'fix/123-login');

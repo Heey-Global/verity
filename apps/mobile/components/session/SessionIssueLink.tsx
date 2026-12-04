@@ -72,14 +72,24 @@ export function useSessionIssueLink({
   const listed = branches.issue;
   const current =
     applied !== undefined && sameIssue(applied.basis, listed) ? applied.issue : listed;
+  // Once the list moved on, the answer is moot: the list shows the newer state,
+  // also when it later returns to the one the answer replaced.
+  useEffect(() => {
+    if (applied !== undefined && !sameIssue(applied.basis, listed)) setApplied(undefined);
+  }, [applied, listed]);
   const shown = shownSessionIssue(current, branch, {
     owner: branches.owner,
     repo: branches.repo,
     host: branches.codeHost,
   });
-  // A server that answers `issue` can change it; a project needs a code host.
+  // A server that answers `issue` can change it, in a GitHub project: a Forgejo
+  // project (`codeHost` set) keeps the issue its branch names.
   const changeable =
-    editable && projectId != null && listed !== undefined && branches.owner !== undefined;
+    editable &&
+    projectId != null &&
+    listed !== undefined &&
+    branches.owner !== undefined &&
+    branches.codeHost === undefined;
   const [menu, setMenu] = useState<AttachAnchor>();
   const [picking, setPicking] = useState(false);
 

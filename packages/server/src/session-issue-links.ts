@@ -156,14 +156,13 @@ export function createSessionIssueLinks(deps: SessionIssueLinkDeps) {
     read: () => Promise<IssueLookup | null>,
   ) => {
     entry.reading = true;
-    const run = () => {
+    // A finished read hands its slot straight to the next waiting one, so a
+    // read started in between cannot take it as well.
+    let turn: Promise<IssueLookup | null>;
+    if (reads < MAX_ISSUE_READS) {
       reads++;
-      return read();
-    };
-    const turn =
-      reads < MAX_ISSUE_READS
-        ? run()
-        : new Promise<void>((resolve) => waiting.push(resolve)).then(run);
+      turn = read();
+    } else turn = new Promise<void>((resolve) => waiting.push(resolve)).then(read);
     void turn
       .then(
         (value) => {
@@ -179,8 +178,9 @@ export function createSessionIssueLinks(deps: SessionIssueLinkDeps) {
       .finally(() => {
         entry.at = now();
         entry.reading = false;
-        reads--;
-        waiting.shift()?.();
+        const next = waiting.shift();
+        if (next) next();
+        else reads--;
       });
   };
 
