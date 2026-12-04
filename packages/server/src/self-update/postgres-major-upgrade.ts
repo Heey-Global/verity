@@ -57,6 +57,7 @@ export type PostgresUpgradePhase =
   | 'staged'
   | 'switching'
   | 'switched'
+  | 'releasing'
   | 'released'
   | 'reverting'
   | 'reverted';
@@ -67,6 +68,7 @@ const PHASES: ReadonlySet<string> = new Set<PostgresUpgradePhase>([
   'staged',
   'switching',
   'switched',
+  'releasing',
   'released',
   'reverting',
   'reverted',
@@ -193,9 +195,12 @@ export async function postgresUpgradeFor(
  */
 export async function pullRequestedPostgresUpgrade(
   root: string,
+  updateId: string,
   pull: (image: string) => Promise<unknown>,
 ): Promise<string | undefined> {
-  const record = await readPostgresUpgrade(root);
+  // Bound to the operation: a record no live operation owns must never make an
+  // ordinary Server update depend on pulling its image.
+  const record = await postgresUpgradeFor(root, updateId);
   if (record?.phase !== 'requested') return undefined;
   await pull(record.toImage);
   return record.toImage;
@@ -297,11 +302,14 @@ until pg_isready -q -h "$NEW" -U "$PGUSER" -d postgres; do
   i=$((i + 1)); [ "$i" -lt 180 ] || { echo "the PostgreSQL $TO staging server did not start"; exit 5; }
   sleep 1
 done
+others=$(psql -X -w -h "$OLD" -d "$OLDDB" -tAc \
+  "select count(*) from pg_database where not datistemplate and datname not in ('postgres', current_database())")
+[ "$others" = 0 ] || { echo "the PostgreSQL $FROM cluster holds databases other than $OLDDB"; exit 6; }
 pg_dumpall -h "$OLD" -d "$OLDDB" --globals-only --no-tablespaces \\
   | sed "/^CREATE ROLE $PGUSER;\\$/d" \\
-  | psql -X -q -v ON_ERROR_STOP=1 -h "$NEW" -d postgres
+  | psql -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=terse -h "$NEW" -d postgres
 pg_dump -h "$OLD" -d "$OLDDB" --create --no-tablespaces \\
-  | psql -X -q -v ON_ERROR_STOP=1 -h "$NEW" -d postgres
+  | psql -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=terse -h "$NEW" -d postgres
 echo transferred`;
 
 const SWITCH = `set -eu
@@ -314,6 +322,11 @@ fi
   || { echo "no staged PostgreSQL $TO cluster"; exit 3; }
 [ -s "$FROM/docker/PG_VERSION" ] || { echo "the PostgreSQL $FROM cluster is missing"; exit 3; }
 echo switched`;
+
+const HAS_FROM = `set -eu
+[ -s "${DATA_ROOT}/$FROM/docker/PG_VERSION" ] \\
+  || { echo "the PostgreSQL $FROM cluster is missing; it cannot be put back"; exit 3; }
+echo present`;
 
 const RELEASE = `set -eu
 cd "${DATA_ROOT}"
@@ -374,6 +387,13 @@ export const FINGERPRINT_QUERY = `with items(x) as (
   where n.nspname not in ('pg_catalog', 'information_schema')
 )
 select 'fingerprint:' || count(*) filter (where x like 'table:%') || ':' || md5(string_agg(x, E'\\n' order by x)) from items`;
+
+/** Role verifiers and the login password never reach a log, an error or the record. */
+const redact = (text: string): string =>
+  text
+    .replace(/SCRAM-SHA-256\$[^\s'"]*/g, 'SCRAM-SHA-256$<redacted>')
+    .replace(/\bmd5[0-9a-f]{32}\b/g, 'md5<redacted>')
+    .replace(/PASSWORD\s+'[^']*'/gi, "PASSWORD '<redacted>'");
 
 const describe = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -467,7 +487,7 @@ async function runWorker(
     const output = await docker.containerLogs!(created.id, 40).catch(() => '');
     if (exitCode !== 0)
       throw new Error(
-        `PostgreSQL upgrade step ${role} exited ${String(exitCode)}: ${output.trim().slice(-600)}`,
+        `PostgreSQL upgrade step ${role} exited ${String(exitCode)}: ${redact(output).trim().slice(-600)}`,
       );
     return output;
   } finally {
@@ -641,9 +661,10 @@ async function stage(context: Context, record: PostgresUpgradeRecord): Promise<v
     throw new Error(`${target} is not PostgreSQL ${String(record.toMajor)}`);
 
   context.log(`preparing a PostgreSQL ${String(record.toMajor)} cluster beside ${String(running)}`);
-  await onVolume(context, 'upgrade-prepare', target, current.volume, PREPARE);
-
+  // A staging server left running by an interrupted attempt goes first: PREPARE
+  // deletes the directory it would still be writing.
   await reclaim(context, context.stagingName);
+  await onVolume(context, 'upgrade-prepare', target, current.volume, PREPARE);
   const staging = await docker.createContainer({
     image: target,
     name: context.stagingName,
@@ -731,6 +752,9 @@ async function putBack(
   await reclaim(context, context.stagingName);
   const current = await serving(context);
   const from = record.fromImage;
+  // Checked BEFORE the old image is started: on a missing directory its entrypoint
+  // would initialise an empty cluster there and the revert would "succeed" onto it.
+  await onVolume(context, 'upgrade-revert-check', record.toImage, current.volume, HAS_FROM);
   if (from !== null && current.image !== from) {
     context.log(`putting PostgreSQL ${String(record.fromMajor)} back on its own cluster`);
     await docker.replaceContainerImage!(current.id, from, undefined, {
@@ -757,7 +781,8 @@ async function putBack(
 export async function runPostgresMajorUpgrade(options: PostgresMajorUpgradeOptions): Promise<void> {
   const context = contextOf(options);
   let record = options.record;
-  if (record.phase === 'released' || record.phase === 'reverted') return;
+  if (record.phase === 'releasing' || record.phase === 'released' || record.phase === 'reverted')
+    return;
   if (record.phase === 'reverting')
     throw new Error('the PostgreSQL upgrade is being put back; it is not resumed');
   try {
@@ -798,11 +823,14 @@ export async function runPostgresMajorUpgrade(options: PostgresMajorUpgradeOptio
 export async function releasePostgresMajorUpgrade(
   options: PostgresMajorUpgradeOptions,
 ): Promise<void> {
-  const record = options.record;
+  let record = options.record;
   if (record.phase === 'released') return;
-  if (record.phase !== 'switched')
+  if (record.phase !== 'switched' && record.phase !== 'releasing')
     throw new Error(`the PostgreSQL upgrade cannot be kept from phase ${record.phase}`);
   const context = contextOf(options);
+  // Recorded before the old cluster moves: from here on the upgrade is kept, and a
+  // rollback must not look for the old cluster where it no longer is.
+  record = await save(context, record, 'releasing');
   const current = await serving(context);
   await onVolume(context, 'upgrade-release', record.toImage, current.volume, RELEASE);
   await save(context, record, 'released');
@@ -821,7 +849,8 @@ export async function revertPostgresMajorUpgrade(
   failure: string | null = null,
 ): Promise<void> {
   let record = options.record;
-  if (record.phase === 'released' || record.phase === 'reverted') return;
+  if (record.phase === 'releasing' || record.phase === 'released' || record.phase === 'reverted')
+    return;
   const context = contextOf(options);
   // `reverting` is resumed with the phase it came from unknown, so it assumes the switch.
   const switched = !['requested', 'staging', 'staged'].includes(record.phase);

@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ContainerSpec } from '../docker.js';
 import {
@@ -30,9 +31,11 @@ afterEach(() => {
 });
 
 /** Under the worktree, not /tmp: the prepare script demands real free space. */
+const REPO = fileURLToPath(new URL('../../../../', import.meta.url));
+
 function temporary(): string {
-  mkdirSync('.cache', { recursive: true });
-  const root = mkdtempSync(join(process.cwd(), '.cache', 'pg-upgrade-'));
+  mkdirSync(join(REPO, '.cache'), { recursive: true });
+  const root = mkdtempSync(join(REPO, '.cache', 'pg-upgrade-'));
   roots.push(root);
   return root;
 }
@@ -113,7 +116,8 @@ function host(
     } else if (role === 'upgrade-transfer') {
       if (options.failTransfer === true) {
         container.exitCode = 3;
-        container.output = 'psql: ERROR: relation already exists';
+        container.output =
+          "psql:<stdin>:12: ERROR:  syntax error\nLINE 1: ALTER ROLE verity_backup WITH LOGIN PASSWORD 'SCRAM-SHA-256$4096:c2FsdA==$a2V5:c2VydmVy';";
       } else container.output = 'transferred';
     } else if (role === 'upgrade-check-old') container.output = fingerprints.old;
     else if (role === 'upgrade-check-new') container.output = fingerprints.new;
@@ -256,7 +260,7 @@ describe('a guided PostgreSQL major upgrade', () => {
     await writePostgresUpgrade(h.state, h.record);
     await runPostgresMajorUpgrade(await h.options());
     // Read back from what the staging server was told, not restated.
-    const detection = readFileSync('deploy/bin/verity-postgres-image', 'utf8');
+    const detection = readFileSync(join(REPO, 'deploy/bin/verity-postgres-image'), 'utf8');
     expect(detection).toContain('/var/lib/postgresql/*/docker/PG_VERSION');
     expect(
       execFileSync('sh', ['-c', `cd ${h.volume} && echo */docker`], { encoding: 'utf8' }).trim(),
@@ -284,7 +288,11 @@ describe('a guided PostgreSQL major upgrade', () => {
   it('discards a failed import without touching the old cluster', async () => {
     const h = host({ failTransfer: true });
     await writePostgresUpgrade(h.state, h.record);
-    await expect(runPostgresMajorUpgrade(await h.options())).rejects.toThrow(/exited 3/);
+    const failure = await runPostgresMajorUpgrade(await h.options()).catch((error: Error) => error);
+    expect(String(failure)).toMatch(/exited 3/);
+    // The role verifier psql echoes back never reaches the error, log or record.
+    expect(String(failure)).not.toContain('c2FsdA');
+    expect(JSON.stringify(await readPostgresUpgrade(h.state))).not.toContain('c2FsdA');
     expect(listing(h.volume)).toEqual(['18']);
     expect(readFileSync(join(h.volume, '18', 'docker', 'PG_VERSION'), 'utf8')).toBe('18\n');
   });
@@ -323,6 +331,36 @@ describe('a guided PostgreSQL major upgrade', () => {
     await revertPostgresMajorUpgrade(await h.options());
     expect(h.replaced).toHaveLength(1);
     expect(listing(h.volume)).toEqual(['.verity-previous-18-0b5e7d2c', '19']);
+  });
+
+  it('keeps an upgrade whose release was interrupted after the old cluster moved', async () => {
+    const h = host();
+    await writePostgresUpgrade(h.state, h.record);
+    await runPostgresMajorUpgrade(await h.options());
+    await releasePostgresMajorUpgrade(await h.options());
+    // As if the Updater died after RELEASE ran but before `released` was written.
+    await writePostgresUpgrade(h.state, {
+      ...(await readPostgresUpgrade(h.state))!,
+      phase: 'releasing',
+    });
+    await revertPostgresMajorUpgrade(await h.options());
+    expect(h.postgres.image).toBe(NEW);
+    await releasePostgresMajorUpgrade(await h.options());
+    expect((await readPostgresUpgrade(h.state))?.phase).toBe('released');
+    expect(listing(h.volume)).toEqual(['.verity-previous-18-0b5e7d2c', '19']);
+  });
+
+  it('refuses to put the old image back onto a cluster that is not there', async () => {
+    const h = host();
+    await writePostgresUpgrade(h.state, h.record);
+    await runPostgresMajorUpgrade(await h.options());
+    execFileSync('mv', [join(h.volume, '18'), join(h.volume, '.elsewhere')]);
+    await expect(revertPostgresMajorUpgrade(await h.options())).rejects.toThrow(
+      /cannot be put back/,
+    );
+    // The new major stays serving rather than the old image initialising an empty cluster.
+    expect(h.replaced.map((entry) => entry.image)).toEqual([NEW]);
+    expect(listing(h.volume)).toEqual(['.elsewhere', '19']);
   });
 
   it('puts a switched but unreleased upgrade back when the cutover rolls back', async () => {
@@ -375,15 +413,18 @@ describe('a guided PostgreSQL major upgrade', () => {
     const pull = async (image: string) => {
       pulled.push(image);
     };
-    expect(await pullRequestedPostgresUpgrade(h.state, pull)).toBeUndefined();
+    expect(await pullRequestedPostgresUpgrade(h.state, UPDATE_ID, pull)).toBeUndefined();
     await writePostgresUpgrade(h.state, h.record);
-    expect(await pullRequestedPostgresUpgrade(h.state, pull)).toBe(NEW);
+    // A record some other operation left behind is never this update's concern.
+    const other = '11111111-1111-4111-8111-111111111111';
+    expect(await pullRequestedPostgresUpgrade(h.state, other, pull)).toBeUndefined();
+    expect(await pullRequestedPostgresUpgrade(h.state, UPDATE_ID, pull)).toBe(NEW);
     await writePostgresUpgrade(h.state, { ...h.record, phase: 'released' });
-    await pullRequestedPostgresUpgrade(h.state, pull);
+    await pullRequestedPostgresUpgrade(h.state, UPDATE_ID, pull);
     expect(pulled).toEqual([NEW]);
     await writePostgresUpgrade(h.state, h.record);
     await expect(
-      pullRequestedPostgresUpgrade(h.state, async () => {
+      pullRequestedPostgresUpgrade(h.state, UPDATE_ID, async () => {
         throw new Error('registry unreachable');
       }),
     ).rejects.toThrow('registry unreachable');

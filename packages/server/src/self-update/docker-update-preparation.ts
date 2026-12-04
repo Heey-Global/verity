@@ -42,7 +42,7 @@ import { selectPostgresPrefetch } from './postgres-image.js';
 import { pullRequestedPostgresUpgrade } from './postgres-major-upgrade.js';
 import { pullWithRetry } from './pull-retry.js';
 import type { StandbyCandidate, UpdatePreparationDeps } from './update-preparation.js';
-import type { UpdateJournal } from './update-journal.js';
+import { readUpdateJournal, type UpdateJournal } from './update-journal.js';
 
 const UPDATE_ID_LABEL = 'verity.update-id';
 const GENERATION_LABEL = 'verity.generation';
@@ -409,15 +409,17 @@ export async function dockerUpdatePreparation(
         await docker.pullImage!(postgres, pullOptions).catch(() => undefined);
       // A requested major upgrade needs its target before the maintenance window opens,
       // and unlike the digest prefetch it is not optional: failing here costs no downtime.
-      await pullRequestedPostgresUpgrade(options.managedRoot, (image) =>
-        pullWithRetry(image, () => docker.pullImage!(image, pullOptions), {
-          ...(options.pullRetryDelaysMs === undefined
-            ? {}
-            : { delaysMs: options.pullRetryDelaysMs }),
-          ...(options.pullRetrySleep === undefined ? {} : { sleep: options.pullRetrySleep }),
-          log: progressLog,
-        }),
-      );
+      const operation = await readUpdateJournal(options.managedRoot);
+      if (operation !== null)
+        await pullRequestedPostgresUpgrade(options.managedRoot, operation.updateId, (image) =>
+          pullWithRetry(image, () => docker.pullImage!(image, pullOptions), {
+            ...(options.pullRetryDelaysMs === undefined
+              ? {}
+              : { delaysMs: options.pullRetryDelaysMs }),
+            ...(options.pullRetrySleep === undefined ? {} : { sleep: options.pullRetrySleep }),
+            log: progressLog,
+          }),
+        );
     },
     verifyImage: async (journal) => {
       if (journal.deploymentId !== state.spec.deploymentId)

@@ -73,7 +73,7 @@ export function parsePostgresUpgradeRequest(
 }
 
 /** Phases in which an earlier upgrade has left the volume in a state a new one must not touch. */
-const UNSETTLED = new Set(['staging', 'staged', 'switching', 'switched', 'reverting']);
+const UNSETTLED = new Set(['staging', 'staged', 'switching', 'switched', 'releasing', 'reverting']);
 
 export async function acceptPostgresUpgrade(
   options: UpdaterPostgresOptions,
