@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.99.2](https://github.com/Heey-Global/verity/compare/mobile-v1.99.1...mobile-v1.99.2) (2026-12-04)
+
+
+### Features
+
+* **qa:** start a fix session from "Where time is lost" ([#3231](https://github.com/Heey-Global/verity/issues/3231)) ([d3aa8a1](https://github.com/Heey-Global/verity/commit/d3aa8a199aace494cc96964a11e51cd0e7de7f16))
+
+
+### Bug Fixes
+
+* **deps:** update dependency minimatch to v11.0.10 ([#3234](https://github.com/Heey-Global/verity/issues/3234)) ([197e47b](https://github.com/Heey-Global/verity/commit/197e47b8d95578975619eb8921849811a311f62a))
+
 ## [1.99.1](https://github.com/Heey-Global/verity/compare/mobile-v1.99.0...mobile-v1.99.1) (2026-12-03)
 
 
