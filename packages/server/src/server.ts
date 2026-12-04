@@ -566,6 +566,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     isConfiguredProjectSessionModel,
     sharedProject,
     personSessionModel,
+    issueFor: (session, branch, options) => sessionIssueLinks.issueFor(session, branch, options),
   });
 
   installLive(app, ctx, { tickets: liveTickets });

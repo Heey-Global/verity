@@ -21,7 +21,8 @@ interface IssueOption {
 
 const keyOf = (repositoryId: string, number: number) => `${repositoryId}#${String(number)}`;
 
-/** The open GitHub issues of the project's repositories, default repository first. */
+/** The open GitHub issues of the project's repositories, in the server's order:
+ * the default repository first. */
 export function linkableIssues(repositories: readonly RepositoryIssues[]): IssueOption[] {
   return repositories.flatMap((repository) =>
     repository.kind === 'github' && repository.status === 'ok'

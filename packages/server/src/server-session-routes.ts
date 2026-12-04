@@ -104,7 +104,7 @@ export interface SessionRoutesWiring {
     viewer: string,
   ) => Promise<string | undefined>;
   /** The issue the branch list names (docs/session-issue-links.md). */
-  issueFor?: SessionIssueLinks['issueFor'];
+  issueFor: SessionIssueLinks['issueFor'];
 }
 
 /**
@@ -742,7 +742,7 @@ export function installSessionRoutes(
       if (repair !== undefined && rawPullRequest !== undefined)
         await withinBranchReadBudget(repair.done, 100);
       // Absent from an older server, where the app reads the branch itself.
-      const issue = await issueFor?.(session, current, { viewing: true }).catch((err: unknown) => {
+      const issue = await issueFor(session, current, { viewing: true }).catch((err: unknown) => {
         request.log.warn({ err, sessionId: id }, 'verity: session issue unavailable');
         return undefined;
       });

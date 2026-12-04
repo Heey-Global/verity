@@ -161,7 +161,8 @@ export function createSessionIssueLinks(deps: SessionIssueLinkDeps) {
     let turn: Promise<IssueLookup | null>;
     if (reads < MAX_ISSUE_READS) {
       reads++;
-      turn = read();
+      // Inside the chain, so a read that throws at once still frees its slot.
+      turn = Promise.resolve().then(read);
     } else turn = new Promise<void>((resolve) => waiting.push(resolve)).then(read);
     void turn
       .then(
@@ -196,11 +197,14 @@ export function createSessionIssueLinks(deps: SessionIssueLinkDeps) {
     const view = deps.viewIssue;
     if (!view || repository.kind === 'local') return undefined;
     const key = stateKey(project.id, { repositoryId: repository.id, number });
-    let entry = states.get(key);
-    if (!entry) {
-      entry = { at: 0, reading: false, sessions: new Set() };
-      remember(states, key, entry, MAX_ISSUE_STATES);
-    }
+    // Remembered again on every use: the issues rows show stay, the
+    // longest unused go first.
+    const entry = remember(
+      states,
+      key,
+      states.get(key) ?? { at: 0, reading: false, sessions: new Set<string>() },
+      MAX_ISSUE_STATES,
+    );
     entry.sessions.add(sessionId);
     if (!entry.reading && (entry.at === 0 || now() - entry.at >= maxAge)) {
       readState(key, entry, () => view(projectForRepository(project, repository), number));

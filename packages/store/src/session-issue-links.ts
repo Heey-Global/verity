@@ -52,6 +52,13 @@ export class SessionIssueLinkStore {
    */
   async choose(sessionId: string, issue: SessionIssueKey): Promise<void> {
     await this.db.transaction().execute(async (tx) => {
+      // Two choices at once take turns instead of both inserting a choice.
+      await tx
+        .selectFrom('sessions')
+        .select('session_id')
+        .where('session_id', '=', sessionId)
+        .forUpdate()
+        .execute();
       await tx
         .deleteFrom('session_issue_links')
         .where('session_id', '=', sessionId)
