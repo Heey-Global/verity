@@ -221,9 +221,18 @@ describe('manual rebuild from the remote default branch', () => {
       expect(git(f.source, 'rev-parse', 'HEAD')).toBe(f.after);
       expect(git(f.session, 'rev-parse', 'HEAD')).toBe(f.before);
       expect(git(f.source, 'rev-parse', 'other-local')).toBe(f.before);
+      expect(git(f.source, 'status', '--porcelain', '--untracked-files=no')).toBe('');
       expect(readFileSync(join(f.source, 'untracked'), 'utf8')).toBe('keep');
     },
   );
+
+  it('uses the base image for a connected checkout without a devcontainer', async () => {
+    const f = await fixture(false, 'remote');
+    rmSync(join(f.source, '.devcontainer'), { recursive: true });
+    const rebuilt = await f.provisioner.recreateContainer(f.id, { forceRebuild: true });
+    expect(rebuilt.imageRef).toBe('base:current');
+    expect(f.build).not.toHaveBeenCalled();
+  });
 
   it('rejects a connected checkout with missing Git metadata', async () => {
     const f = await fixture(false, 'remote');

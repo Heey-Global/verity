@@ -1,5 +1,6 @@
 import {
   constants,
+  fstatSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -7,6 +8,7 @@ import {
   closeSync,
   rmSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -75,7 +77,7 @@ export async function fastForwardBuildCheckout(options: {
       join(common, 'config'),
       '[core]\nrepositoryformatversion = 0\nlogallrefupdates = true\n',
     );
-    const run = async (args: string[], gitDir = metadata) => {
+    const run = async (args: string[], gitDir = metadata, indexFile?: string) => {
       try {
         return await git(
           [
@@ -95,6 +97,7 @@ export async function fastForwardBuildCheckout(options: {
             maxBuffer: 64 * 1024 * 1024,
             env: {
               GIT_COMMON_DIR: common,
+              ...(indexFile && { GIT_INDEX_FILE: indexFile }),
               GIT_CONFIG_GLOBAL: '/dev/null',
               GIT_CONFIG_NOSYSTEM: '1',
               GIT_NO_REPLACE_OBJECTS: '1',
@@ -113,6 +116,7 @@ export async function fastForwardBuildCheckout(options: {
     // Keep FETCH_HEAD private. A shared fetch destination could be a sandbox-owned symref.
     const fetchDir = join(common, 'fetch');
     mkdirSync(fetchDir);
+    writeFileSync(join(fetchDir, 'commondir'), `${common}\n`);
     writeFileSync(join(fetchDir, 'HEAD'), 'ref: refs/heads/verity-rebuild-fetch\n');
     let branchRef = configuredDefaultBranch ? `refs/heads/${configuredDefaultBranch}` : undefined;
     if (!branchRef) {
@@ -202,12 +206,28 @@ export async function fastForwardBuildCheckout(options: {
         (await run(['cat-file', 'blob', `${tip}:${config}`])).stdout,
       );
     await beforeUpdate(common);
-    if ((await readHead()) !== original || (await readBranch()) !== branchRef) {
-      throw new Error('The project checkout changed before the fast-forward');
-    }
-    await run(['merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', tip]);
-    if ((await readHead()) !== tip || (await readBranch()) !== branchRef) {
-      throw new Error('The project checkout changed during the fast-forward');
+    // Keep the shared HEAD locked while merging through a private, explicitly
+    // attached HEAD. A concurrent checkout cannot redirect the ref Git updates.
+    const headLock = join(metadata, 'HEAD.lock');
+    const lockFd = openSync(headLock, 'wx', 0o600);
+    try {
+      if ((await readHead()) !== original || (await readBranch()) !== branchRef) {
+        throw new Error('The project checkout changed before the fast-forward');
+      }
+      writeFileSync(join(fetchDir, 'HEAD'), `ref: ${branchRef}\n`);
+      await run(
+        ['merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', tip],
+        fetchDir,
+        join(metadata, 'index'),
+      );
+      if ((await readHead()) !== tip || (await readBranch()) !== branchRef) {
+        throw new Error('The project checkout changed during the fast-forward');
+      }
+    } finally {
+      const owned = fstatSync(lockFd);
+      closeSync(lockFd);
+      const current = lstatSync(headLock, { throwIfNoEntry: false });
+      if (current?.ino === owned.ino && current.dev === owned.dev) unlinkSync(headLock);
     }
   } finally {
     for (const fd of handles) closeSync(fd);

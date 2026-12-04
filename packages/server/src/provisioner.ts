@@ -4724,7 +4724,8 @@ export class ProvisionerImpl implements Provisioner {
       const dirs = projectDirs(this.opts.hostCloneRoot, project);
       try {
         rebuiltImage = await this.projectCheckoutOperations.run(project.id, async () => {
-          await this.doClone(project, checkWarning);
+          if (this.isDir(join(dirs.clonePath, '.devcontainer')))
+            await this.doClone(project, checkWarning);
           await checkWarning();
           await this.opts.store.updateProjectState(
             project.id,
@@ -4973,7 +4974,6 @@ export class ProvisionerImpl implements Provisioner {
       return updated ?? project;
     });
   }
-
   /** Clone (or fetch+reset for a re-provision-after-keep). Does NOT touch
    *  `projects.state` — the caller is responsible for the `failed` transition
    *  on error. On success, the caller transitions to `container_starting`.
