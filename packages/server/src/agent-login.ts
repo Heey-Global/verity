@@ -73,6 +73,16 @@ if {[info exists env(VERITY_AGENT_LOGIN_TRANSCRIPT)]} {
   log_file -a $env(VERITY_AGENT_LOGIN_TRANSCRIPT)
 }
 
+# Expect owns the PTY child even if Node begins cleanup while spawn is running.
+trap {
+  if {![catch {exp_pid} child_pid]} {
+    catch {exec kill -TERM -- $child_pid}
+    # Stay alive until the child exits or Node escalates the captured process tree.
+    catch wait
+  }
+  exit 143
+} SIGTERM
+
 spawn claude auth login --claudeai
 
 expect {
