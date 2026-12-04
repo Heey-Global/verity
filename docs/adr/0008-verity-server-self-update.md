@@ -502,8 +502,8 @@ The Updater takes it on. Deliberately only half of it:
 
 The CVE exposure lives entirely in the left column, which is also the column
 that is safe unattended. A major-version difference is **refused**, reported,
-and left to the operator; it stays blocked on Verity shipping a backup facility,
-which does not exist and is not being invented inside a maintenance window.
+and left to the operator. It is not invented inside a Server update's maintenance
+window; the amendment below keeps every supported major maintained instead.
 
 **Distribution reuses the channel that already ships.** The pin travels as an OCI
 label, `org.verity.postgres-image`, baked into the Server image by the release
@@ -543,6 +543,47 @@ The delta between the running digest and the bundled pin is reported by the
 Updater's control boundary at all times, not only during an update — the hosts
 that most need to know they are behind are exactly the ones that are not
 updating.
+
+### D14 amendment — every supported major is maintained (2026-12-04)
+
+D14 shipped one pin per release, the image new installations start on. When
+that pin moved from PostgreSQL 18 to 19, every installed 18 host lost its
+maintenance: the only target on offer was another major, which the gate rightly
+refuses, so the status could only ever say `major-version-change` while the
+host stayed on an unpatched 18. A release now carries one pin per supported
+major.
+
+- **Source.** `deploy/postgres/support.json` lists each supported major with its
+  digest pin and a support state (`supported` or `ending`), the new-install major,
+  and the adjacent upgrades the release offers. `scripts/postgres-support.mjs`
+  validates it and refuses a compose pin that is not the new-install entry.
+  Renovate moves each entry's digest within its major and never across one.
+- **Distribution.** The release bakes the catalog as a second label,
+  `org.verity.postgres-support`. `org.verity.postgres-image` keeps naming the
+  new-install image, because installed Updaters read it with that meaning. A
+  catalog that does not validate is treated as invalid; it never falls back to
+  the single pin, because that fallback is the behaviour this amendment removes.
+- **Target selection.** The target is the pin for the major the live server
+  reports. When the running image is already one of the release's pins, its
+  entry names the major and no probe is needed. The gate is unchanged: the target
+  binaries' `PG_MAJOR` must equal the running major. A major the release does not
+  maintain is refused as before, with a reason that says so.
+- **Preparation** pulls the pin for the major the running image bakes, and the
+  new-install pin when that cannot be read.
+- **Status.** `/v1/postgres` reports the running major and version, the
+  maintained target and its version, the support state, the new-install major and
+  the offered upgrade. `bundled` now names the maintained target for the running
+  major. The Server reads both this and the earlier four-field answer, because
+  Server and Updater run different versions during every self-update. A Server
+  from before this amendment reads the wider answer as unknown; no release uses
+  that route to decide anything.
+- **Compose.** `verity-compose` keeps an installation on the major its data was
+  written by. `deploy/bin/verity-postgres-image` pins that major's image for
+  Compose, and a re-run installer no longer recreates an 18 database from a 19
+  pin.
+
+Major upgrades remain outside the Server update. They are an explicit, guided
+operation with a verified backup.
 
 ## Addendum — promoted-container update path (2026-08-10)
 

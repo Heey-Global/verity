@@ -1722,12 +1722,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # deploy/postgres/support.json is the source; the script refuses a
+          # compose pin that is not the catalog's new-install image.
+          node scripts/postgres-support.mjs check
           mapfile -t pins < <(sed -nE 's/^[[:space:]]*image:[[:space:]]*(postgres:[^[:space:]]+@sha256:[0-9a-f]{64})[[:space:]]*$/\1/p' deploy/docker-compose.yml)
           if [[ ${#pins[@]} -ne 1 ]]; then
             echo "expected exactly one digest-pinned postgres image in deploy/docker-compose.yml, found ${#pins[@]}" >&2
             exit 1
           fi
           echo "image=${pins[0]}" >> "$GITHUB_OUTPUT"
+          # Assigned first so `set -e` sees a failure; inside `echo` it would bake an
+          # empty label, which the Updater reads as "no catalog".
+          support="$(node scripts/postgres-support.mjs label)"
+          echo "support=${support}" >> "$GITHUB_OUTPUT"
 
       - name: Compute architecture tag
         id: tags
@@ -1753,6 +1760,7 @@ jobs:
             VERITY_BUNDLED_PROJECT_RELAY_IMAGE=${{ needs.stage-bundled-images.outputs.project-relay-image }}
             VERITY_BUNDLED_MATRIX_CONNECTOR_IMAGE=${{ needs.stage-bundled-images.outputs.matrix-connector-image }}
             VERITY_BUNDLED_POSTGRES_IMAGE=${{ steps.postgres.outputs.image }}
+            VERITY_BUNDLED_POSTGRES_SUPPORT=${{ steps.postgres.outputs.support }}
             STAGING_GOOGLE_AUTH_ID=${{ secrets.STAGING_GOOGLE_AUTH_ID }}
             GOOGLE_AUTH_ID=${{ vars.GOOGLE_AUTH_ID || '340053543157-ohufghcdnc5do2lkjg7cgnkk67oac0e7.apps.googleusercontent.com' }}
           labels: |
@@ -1919,12 +1927,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # deploy/postgres/support.json is the source; the script refuses a
+          # compose pin that is not the catalog's new-install image.
+          node scripts/postgres-support.mjs check
+          # Every maintained major, not just the new-install one: the digest
+          # exists, ships linux/amd64 and linux/arm64, and its binaries are the
+          # major the catalog files them under.
+          node scripts/postgres-support.mjs registry
           mapfile -t pins < <(sed -nE 's/^[[:space:]]*image:[[:space:]]*(postgres:[^[:space:]]+@sha256:[0-9a-f]{64})[[:space:]]*$/\1/p' deploy/docker-compose.yml)
           if [[ ${#pins[@]} -ne 1 ]]; then
             echo "expected exactly one digest-pinned postgres image in deploy/docker-compose.yml, found ${#pins[@]}" >&2
             exit 1
           fi
           echo "image=${pins[0]}" >> "$GITHUB_OUTPUT"
+          # Assigned first so `set -e` sees a failure; inside `echo` it would bake an
+          # empty label, which the Updater reads as "no catalog".
+          support="$(node scripts/postgres-support.mjs label)"
+          echo "support=${support}" >> "$GITHUB_OUTPUT"
 
       # Recovery tooling follows the workflow revision, not the older candidate.
       # renovate: datasource=github-actions depName=actions/checkout

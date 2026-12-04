@@ -422,6 +422,15 @@ ENV VERITY_BUNDLED_MATRIX_CONNECTOR_IMAGE=${VERITY_BUNDLED_MATRIX_CONNECTOR_IMAG
 ARG VERITY_BUNDLED_POSTGRES_IMAGE=
 LABEL org.verity.postgres-image=${VERITY_BUNDLED_POSTGRES_IMAGE}
 
+# Every PostgreSQL major this release maintains (ADR 0008 D14, amended): the
+# compact JSON of deploy/postgres/support.json, produced by
+# `node scripts/postgres-support.mjs label`. The label above keeps naming the
+# image new installs start on, which is all Updaters from before the catalog
+# understand; this one lets a host on an older supported major keep receiving
+# that major's fixes. Empty on local builds, which the Updater reads as no claim.
+ARG VERITY_BUNDLED_POSTGRES_SUPPORT=
+LABEL org.verity.postgres-support=${VERITY_BUNDLED_POSTGRES_SUPPORT}
+
 # The Docker runtime registrations this release needs on its host (ADR 0008 Amendment 2):
 # deploy/gvisor/versions.env, as JSON. The managed Updater reads it off the pulled target
 # image and, before creating the standby, has the host component `verity-host-runtime`

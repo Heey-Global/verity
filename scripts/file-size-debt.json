@@ -27,8 +27,8 @@
   "packages/server/src/self-update-live-smoke.ts": 3133,
   "packages/server/src/self-update/docker-update-preparation.test.ts": 1873,
   "packages/server/src/self-update/managed-server-owner.test.ts": 1726,
-  "packages/server/src/self-update/updater-status.test.ts": 1908,
-  "packages/server/src/self-update/updater-status.ts": 1683,
+  "packages/server/src/self-update/updater-status.test.ts": 1852,
+  "packages/server/src/self-update/updater-status.ts": 1647,
   "packages/server/src/server-activity.test.ts": 1559,
   "packages/server/src/server-infrastructure.test.ts": 2148,
   "packages/server/src/server-mcp-routes.ts": 2124,
@@ -47,7 +47,7 @@
   "packages/store/src/projects.test.ts": 1766,
   "packages/store/src/schema.ts": 2054,
   "packages/store/src/store.test.ts": 2605,
-  "scripts/ci-workflow.test.ts": 4656,
+  "scripts/ci-workflow.test.ts": 4634,
   "scripts/probes/project-egress/host-smoke.ts": 1523,
-  "scripts/release-workflow.test.ts": 1842
+  "scripts/release-workflow.test.ts": 1808
 }
