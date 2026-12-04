@@ -131,14 +131,57 @@ export async function fastForwardBuildCheckout(options: {
     if (current.stdout.trim() !== branchRef) {
       throw new Error(`The project checkout must be on ${branchRef.slice('refs/heads/'.length)}`);
     }
-    const status = await run(['status', '--porcelain', '--untracked-files=no']);
-    if (status.stdout.length > 0) throw new Error('The project checkout has uncommitted changes');
     const tip = (await run(['rev-parse', '--verify', source])).stdout.trim();
     try {
       await run(['merge-base', '--is-ancestor', 'HEAD', tip]);
     } catch {
       throw new Error('The project checkout has commits outside the remote default branch');
     }
+    const index = (await run(['ls-files', '-v', '--stage', '-z'])).stdout.split('\0');
+    for (const entry of index) {
+      if (/^[a-zS] /.test(entry)) {
+        throw new Error('Disable skip-worktree and assume-unchanged flags before rebuilding');
+      }
+      if (
+        /^H 160000 /.test(entry) &&
+        lstatSync(join(clonePath, entry.slice(entry.indexOf('\t') + 1), '.git'), {
+          throwIfNoEntry: false,
+        })
+      ) {
+        throw new Error(
+          'The project checkout has initialized submodules; their source cannot be synchronized safely during rebuild',
+        );
+      }
+    }
+    const changes = (
+      await run([
+        'diff-tree',
+        '-r',
+        '--raw',
+        '--no-renames',
+        '--no-ext-diff',
+        '--ignore-submodules=none',
+        '-z',
+        'HEAD',
+        tip,
+      ])
+    ).stdout.split('\0');
+    if (
+      changes.some(
+        (record, index) => index % 2 === 0 && /^:(?:160000 [0-7]{6}|[0-7]{6} 160000) /.test(record),
+      )
+    ) {
+      throw new Error(
+        'The remote commit changes submodules; update the project checkout and submodules before rebuilding',
+      );
+    }
+    const status = await run([
+      'status',
+      '--porcelain',
+      '--untracked-files=no',
+      '--ignore-submodules=all',
+    ]);
+    if (status.stdout.length > 0) throw new Error('The project checkout has uncommitted changes');
     const config = '.devcontainer/devcontainer.json';
     const tree = (await run(['ls-tree', tip, '--', config])).stdout;
     if (tree && !/^100(?:644|755) blob /.test(tree)) {

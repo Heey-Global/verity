@@ -4713,7 +4713,6 @@ export class ProvisionerImpl implements Provisioner {
       throw new ProvisioningError(`project ${projectId} is already provisioning`);
     if (project.state === 'absent')
       throw new ProvisioningError(`project ${projectId} is absent; provision it instead`);
-    // Reject missing protection infrastructure before retiring a usable Sandbox.
     await this.egressFor();
     const checkWarning = async (configDir?: string) => {
       const warning = await this.devcontainerWarningForProject(project, configDir);
@@ -4989,7 +4988,8 @@ export class ProvisionerImpl implements Provisioner {
     const dirs = projectDirs(this.opts.hostCloneRoot, project);
     const settings = await this.opts.store.getProjectSettingsRaw(project.id);
     const configuredDefaultBranch = settings?.defaultBranch?.trim() || undefined;
-    if (beforeRebuildUpdate && isLocalProject(project)) return;
+    if (beforeRebuildUpdate && (isLocalProject(project) || settings?.devcontainerEnabled === false))
+      return;
     if (isLocalProject(project)) {
       if (this.opts.prepareLocalWorkspace) await this.opts.prepareLocalWorkspace(dirs.clonePath);
       else {
@@ -7487,8 +7487,8 @@ export class ProvisionerImpl implements Provisioner {
       .where('project_id', '=', project.id)
       .executeTakeFirst();
     if (policy?.devcontainer_enabled === false) return null;
-    const dirs = projectDirs(this.opts.hostCloneRoot, project);
-    const devcontainerDir = configDir ?? join(dirs.clonePath, '.devcontainer');
+    const devcontainerDir =
+      configDir ?? join(projectClonePath(this.opts.hostCloneRoot, project), '.devcontainer');
     if (!this.isDir(devcontainerDir)) return null;
     return devcontainerProvisionWarning(devcontainerRuntimeSettings(devcontainerDir));
   }

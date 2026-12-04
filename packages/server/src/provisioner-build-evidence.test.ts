@@ -256,6 +256,42 @@ describe('manual rebuild from the remote default branch', () => {
     expect(f.build).not.toHaveBeenCalled();
   });
 
+  it.each(['--assume-unchanged', '--skip-worktree'])(
+    'rejects a checkout whose index hides edits with %s',
+    async (flag) => {
+      const f = await remoteFixture();
+      git(f.source, 'update-index', flag, 'input');
+      writeFileSync(join(f.source, 'input'), 'hidden edit');
+      await expect(f.provisioner.recreateContainer(f.id, { forceRebuild: true })).rejects.toThrow(
+        'Disable skip-worktree and assume-unchanged',
+      );
+      expect(git(f.source, 'rev-parse', 'HEAD')).toBe(f.before);
+      expect(readFileSync(join(f.source, 'input'), 'utf8')).toBe('hidden edit');
+    },
+  );
+
+  it.each([false, true])(
+    'rejects stale submodule sources (initialized=%s)',
+    async (initialized) => {
+      const f = await remoteFixture();
+      git(f.remotePath, 'update-index', '--add', '--cacheinfo', `160000,${f.before},submodule`);
+      git(f.remotePath, 'commit', '-m', 'Add a submodule');
+      if (initialized) {
+        git(f.source, 'fetch', f.remotePath, 'release');
+        git(f.source, 'merge', '--ff-only', 'FETCH_HEAD');
+        const nested = join(f.source, 'submodule');
+        mkdirSync(nested, { recursive: true });
+        git(nested, 'init');
+      }
+      const before = git(f.source, 'rev-parse', 'HEAD');
+      await expect(f.provisioner.recreateContainer(f.id, { forceRebuild: true })).rejects.toThrow(
+        initialized ? 'initialized submodules' : 'remote commit changes submodules',
+      );
+      expect(git(f.source, 'rev-parse', 'HEAD')).toBe(before);
+      expect(f.build).not.toHaveBeenCalled();
+    },
+  );
+
   it('builds the existing checkout for a project without a remote', async () => {
     const f = await fixture(false, 'local');
     git(f.source, 'init', '-b', 'main');

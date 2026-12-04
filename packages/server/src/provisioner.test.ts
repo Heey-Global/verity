@@ -6922,7 +6922,8 @@ describe('ProvisionerImpl (#174)', () => {
   // depends on the clone carrying a `.devcontainer/`). So the server has to treat
   // a rebuild with nothing to build as an ordinary recreate, not an error.
   it('forceRebuild is inert for a project on the base image', async () => {
-    const id = await seedProject('active', 'local');
+    const id = await seedProject('active');
+    await ctx.store.updateProjectSettings(id, { devcontainerEnabled: false });
     const build = vi.fn<DevcontainerBuildSpawner>(async () => ({ stdout: '', stderr: '' }));
     const { client: docker } = fakeDocker({ createdContainerId: 'cid-base' });
     const provisioner = createProvisioner({
@@ -6934,7 +6935,6 @@ describe('ProvisionerImpl (#174)', () => {
       hostCloneRoot: '/data/dev',
       devcontainerBuild: build,
       dockerHostForBuild: 'unix:///var/run/docker.sock',
-      // No `.devcontainer/` in the clone → nothing was ever built for it.
       isDirectory: () => false,
     });
 
