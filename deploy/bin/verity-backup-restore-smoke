@@ -49,6 +49,19 @@ cleanup() {
 }
 declare -A preparing=()
 trap cleanup EXIT
+# The local registry gives each request a fixed time to answer. On a loaded
+# runner, committing a large layer can outlast it ("timeout awaiting response
+# headers") and fail the whole leg. A repeated push skips every layer the
+# registry already holds, so retrying only resends what did not land.
+push_image() {
+  local ref=$1 attempt
+  for attempt in 1 2 3; do
+    if inner push --quiet "$ref" >/dev/null; then return 0; fi
+    echo "registry push of $ref failed (attempt $attempt of 3)" >&2
+    if [[ $attempt != 3 ]]; then sleep $((attempt * 5)); fi
+  done
+  return 1
+}
 # Loading the multi-GiB candidate into a fresh daemon takes about a minute, so
 # the next host is prepared in the background while the current one is still
 # under test. A preparation touches only its own daemon, volume and socket
@@ -86,7 +99,7 @@ prepare_host() {
   done
   inner tag "$image" "$repo:restore-acceptance"
   phase_started=$SECONDS
-  inner push --quiet "$repo:restore-acceptance" >/dev/null
+  push_image "$repo:restore-acceptance"
   printf 'Recovery timing (%s): candidate pushed in %ss\n' "${daemon_name##*-}" "$((SECONDS - phase_started))"
   digest=$(inner image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$repo:restore-acceptance" | awk -v prefix="$repo@sha256:" 'index($0,prefix)==1 {print;exit}')
   [[ $digest =~ ^ghcr.io/heey-global/verity/verity-server@sha256:[a-f0-9]{64}$ ]]
@@ -209,7 +222,7 @@ RUN node --input-type=module -e 'import {readFileSync,writeFileSync,readdirSync}
 USER 1000:1000
 DOCKERFILE
 inside docker build --quiet --build-arg "BASE=$digest" --tag "$repo:backup-enabled-acceptance" "$root/enabled-build" >/dev/null
-inner push --quiet "$repo:backup-enabled-acceptance" >/dev/null
+push_image "$repo:backup-enabled-acceptance"
 enabled_digest=$(inner image inspect --format '{{index .RepoDigests 0}}' "$repo:backup-enabled-acceptance")
 [[ $enabled_digest =~ ^ghcr.io/heey-global/verity/verity-server@sha256:[a-f0-9]{64}$ && $enabled_digest != "$digest" ]]
 }
@@ -302,7 +315,7 @@ finish_host "$fresh"
 printf 'Recovery %s candidate: %s\n' "$part" "$digest"
 host_docker cp "$work/copied/." "$fresh:$root"
 inner load --input "$work/unsupported-release.tar" >/dev/null
-inner push --quiet "$repo:restore-unsupported" >/dev/null
+push_image "$repo:restore-unsupported"
 inside test ! -e "$root/original"
 inside test ! -e "$root/original-index"
 

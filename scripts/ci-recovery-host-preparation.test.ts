@@ -59,6 +59,39 @@ describe('restore host preparation', () => {
     expect(failed.stdout).toBe('');
   });
 
+  it('retries a registry push that timed out, and only a bounded number of times', () => {
+    // Runs the real push_image against a stub registry that fails `failures` times.
+    const push = (failures: number) =>
+      spawnSync(
+        'bash',
+        [
+          '-c',
+          [
+            'set -euo pipefail',
+            'calls=0',
+            `inner() { calls=$((calls + 1)); [[ $1 == push ]]; (( calls > ${failures} )); }`,
+            'sleep() { :; }',
+            definition('push_image'),
+            'status=0; push_image ghcr.io/x:tag || status=$?',
+            'printf "%s|%s" "$status" "$calls"',
+          ].join('\n'),
+        ],
+        { encoding: 'utf8' },
+      );
+    expect(push(0).stdout).toBe('0|1');
+    // One slow layer commit on a loaded runner used to fail the whole recovery leg.
+    expect(push(2).stdout).toBe('0|3');
+    expect(push(5).stdout).toBe('1|3');
+    expect(push(5).stderr).toContain('attempt 3 of 3');
+  });
+
+  it('pushes to the restore registry only through the retrying helper', () => {
+    const body = definition('push_image');
+    const outside = source.replace(body, '');
+    expect(outside).not.toMatch(/\binner push\b/u);
+    expect(definition('prepare_host')).toMatch(/^\s*push_image "\$repo:/mu);
+  });
+
   it('adopts every prepared host, the fresh one only after the original is gone', () => {
     const lines = source.split('\n');
     const at = (line: string) => lines.indexOf(line);
