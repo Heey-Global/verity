@@ -9,7 +9,7 @@ import { FEATURE_HINT_KEYS } from '../lib/featureHints';
 // suite is watching for.
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { settingsChecklist, settingsChecklistHeadline, VerityApiError } from '@verity/mobile';
-import { Alert } from 'react-native';
+import { Alert, StyleSheet, View } from 'react-native';
 
 jest.mock('expo-clipboard', () => require('./support/settingsHarness').clipboardMock());
 jest.mock('react-native/Libraries/Linking/Linking', () =>
@@ -123,6 +123,11 @@ describe('settings index — destinations', () => {
         (node) => node.type === SettingsNavRow || node.type === SettingsToggleRow,
       );
       expect(rows.map((row) => row.props.title ?? row.props.label)).toEqual(expectedRows[index]);
+      // Rows inside a fragment render, but the list can miss the dividers between them.
+      const dividers = group
+        .findAllByType(View)
+        .filter((view) => StyleSheet.flatten(view.props.style)?.height === 1);
+      expect(dividers).toHaveLength(rows.length - 1);
     });
     expect(screen.queryByText('All changes saved')).toBeNull();
     expect(screen.queryByLabelText(/^Version /)).toBeNull();

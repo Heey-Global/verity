@@ -325,29 +325,31 @@ function SettingsIndexView({ client, baseUrl }: { client: VerityClient; baseUrl:
       <SettingsGroup title="Features">
         <SettingsListPanel>
           {administrator ? (
-            <>
-              <SettingsNavRow
-                icon="user"
-                title="Assistant"
-                subtitle="Voice notes, mail and calendar, project tasks"
-                onPress={() => router.push('/settings/assistant')}
-              />
-              <SettingsNavRow
-                icon="activity"
-                title="QA"
-                subtitle="Watches and repairs CI in every coding project"
-                onPress={() => router.push('/settings/repairs')}
-              />
-              <SettingsNavRow
-                icon="link"
-                title="Connectors"
-                subtitle="AI, code, documents and other services"
-                status={
-                  githubActionPending ? { intent: 'needsSetup', label: 'Action needed' } : undefined
-                }
-                onPress={() => router.push('/settings/services')}
-              />
-            </>
+            <SettingsNavRow
+              icon="user"
+              title="Assistant"
+              subtitle="Voice notes, mail and calendar, project tasks"
+              onPress={() => router.push('/settings/assistant')}
+            />
+          ) : null}
+          {administrator ? (
+            <SettingsNavRow
+              icon="activity"
+              title="QA"
+              subtitle="Watches and repairs CI in every coding project"
+              onPress={() => router.push('/settings/repairs')}
+            />
+          ) : null}
+          {administrator ? (
+            <SettingsNavRow
+              icon="link"
+              title="Connectors"
+              subtitle="AI, code, documents and other services"
+              status={
+                githubActionPending ? { intent: 'needsSetup', label: 'Action needed' } : undefined
+              }
+              onPress={() => router.push('/settings/services')}
+            />
           ) : null}
           <SettingsNavRow
             icon="check-square"
@@ -361,81 +363,79 @@ function SettingsIndexView({ client, baseUrl }: { client: VerityClient; baseUrl:
             onPress={() => router.push('/settings/tasks')}
           />
           {administrator ? (
-            <>
-              <SettingsNavRow
-                icon="mic"
-                title="Meeting transcription"
-                onPress={() => router.push('/settings/transcription')}
-              />
-              <SettingsNavRow
-                icon="shield"
-                title="Vulnerability scan"
-                subtitle="Known vulnerabilities in code projects"
-                onPress={() => router.push('/settings/vulnerability-scan')}
-              />
-              <SettingsNavRow
-                icon="zap"
-                signature
-                title="Verity Premium"
-                subtitle="Online sharing, remote access"
-                status={
-                  !settings?.uplinkSubscriptionKeyConfigured
-                    ? { intent: 'optional', label: 'Not active' }
-                    : uplinkState === 'rejected'
-                      ? { intent: 'needsSetup', label: 'Key rejected' }
-                      : uplinkState === 'active'
-                        ? { intent: 'ready', label: 'Active' }
-                        : { intent: 'optional', label: 'Configured' }
-                }
-                onPress={() => router.push('/settings/premium')}
-              />
-              <SettingsToggleRow
-                label="Verity Control"
-                subtitle="Advanced mode for server administration sessions"
-                value={pendingAdvancedMode ?? settings?.advancedModeEnabled ?? false}
-                disabled={settings === null || pendingAdvancedMode !== undefined}
-                onValueChange={(value) => void saveAdvancedMode(value)}
-              />
-            </>
+            <SettingsNavRow
+              icon="mic"
+              title="Meeting transcription"
+              onPress={() => router.push('/settings/transcription')}
+            />
+          ) : null}
+          {administrator ? (
+            <SettingsNavRow
+              icon="shield"
+              title="Vulnerability scan"
+              subtitle="Known vulnerabilities in code projects"
+              onPress={() => router.push('/settings/vulnerability-scan')}
+            />
+          ) : null}
+          {administrator ? (
+            <SettingsNavRow
+              icon="zap"
+              signature
+              title="Verity Premium"
+              subtitle="Online sharing, remote access"
+              status={
+                !settings?.uplinkSubscriptionKeyConfigured
+                  ? { intent: 'optional', label: 'Not active' }
+                  : uplinkState === 'rejected'
+                    ? { intent: 'needsSetup', label: 'Key rejected' }
+                    : uplinkState === 'active'
+                      ? { intent: 'ready', label: 'Active' }
+                      : { intent: 'optional', label: 'Configured' }
+              }
+              onPress={() => router.push('/settings/premium')}
+            />
+          ) : null}
+          {administrator ? (
+            <SettingsToggleRow
+              label="Verity Control"
+              subtitle="Advanced mode for server administration sessions"
+              value={pendingAdvancedMode ?? settings?.advancedModeEnabled ?? false}
+              disabled={settings === null || pendingAdvancedMode !== undefined}
+              onValueChange={(value) => void saveAdvancedMode(value)}
+            />
           ) : null}
         </SettingsListPanel>
       </SettingsGroup>
 
       <SettingsGroup title="App & Server">
         <SettingsListPanel>
+          <SettingsNavRow
+            icon="download"
+            title={administrator ? 'Updates' : 'App updates'}
+            subtitle={administrator || updateSummary.status ? updateSummary.subtitle : undefined}
+            status={updateSummary.status}
+            onPress={() =>
+              router.push(
+                administrator ? '/settings/server-update' : '/settings/server-update?appOnly=1',
+              )
+            }
+          />
           {administrator ? (
-            <>
-              <SettingsNavRow
-                icon="download"
-                title="Updates"
-                subtitle={updateSummary.subtitle}
-                status={updateSummary.status}
-                onPress={() => router.push('/settings/server-update')}
-              />
-              <SettingsNavRow
-                icon="shield"
-                title="Network protection"
-                subtitle={networkProtectionStatus(settings)}
-                onPress={() => router.push('/settings/network-protection' as Href)}
-              />
-              {backup !== null ? (
-                <SettingsNavRow
-                  icon="hard-drive"
-                  title="Backup"
-                  {...backupRowSummary(backup)}
-                  onPress={() => router.push('/settings/backup' as Href)}
-                />
-              ) : null}
-            </>
-          ) : (
             <SettingsNavRow
-              icon="download"
-              title="App updates"
-              subtitle={updateSummary.status ? updateSummary.subtitle : undefined}
-              status={updateSummary.status}
-              onPress={() => router.push('/settings/server-update?appOnly=1')}
+              icon="shield"
+              title="Network protection"
+              subtitle={networkProtectionStatus(settings)}
+              onPress={() => router.push('/settings/network-protection' as Href)}
             />
-          )}
+          ) : null}
+          {administrator && backup !== null ? (
+            <SettingsNavRow
+              icon="hard-drive"
+              title="Backup"
+              {...backupRowSummary(backup)}
+              onPress={() => router.push('/settings/backup' as Href)}
+            />
+          ) : null}
           <SettingsNavRow
             icon="server"
             title="Server address"
