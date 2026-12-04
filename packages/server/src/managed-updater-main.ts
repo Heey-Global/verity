@@ -1,3 +1,4 @@
+import { offeredPostgresUpgrade } from './self-update/postgres-major-upgrade.js';
 import { reconcileInstalledProjectEgressHost } from './self-update/project-egress-provisioning.js';
 import {
   freeBytesBesideVolume,
@@ -149,6 +150,8 @@ export async function startManagedUpdaterMain(): Promise<void> {
         network: state.spec.network,
       });
     },
+    postgresUpgradeImage: (serverImage, from, to) =>
+      offeredPostgresUpgrade(docker, serverImage, from, to),
     ...(agentSeedPath === undefined ? {} : { agentSeedPath }),
     ...(peerGid === undefined ? {} : { peerGid }),
     onOperationAccepted: () => {
