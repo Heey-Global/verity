@@ -1,3 +1,4 @@
+import type { SecretAccess } from './secret-access.js';
 import { assertBrokeredDopplerBinding } from './brokered-doppler-binding.js';
 import { createHash } from 'node:crypto';
 import type { TrustedCliOutputStore } from './trusted-cli-output.js';
@@ -14,9 +15,7 @@ import {
 } from '@verity/secret-contracts';
 import {
   referencedSnapshot,
-  resolveReferencedSecret,
   type BrokeredHttpProjectBinding,
-  type BrokeredSecretResolver,
   type BrokeredToolCall,
 } from './brokered-http-tool.js';
 
@@ -49,7 +48,7 @@ export function createTrustedCliTool(options: {
   requireApprovalBinding?: boolean;
   outputStore?: TrustedCliOutputStore;
   getProjectBindings: (projectId: string) => Promise<readonly BrokeredHttpProjectBinding[]>;
-  resolveSecret: BrokeredSecretResolver;
+  secretAccess: Pick<SecretAccess, 'release' | 'recordUse'>;
   consumeApproval: (input: {
     projectId: string;
     sessionId: string;
@@ -119,7 +118,7 @@ export function createTrustedCliTool(options: {
       // third secret must not have already started the command with the first two
       // in its environment.
       for (const entry of request.secrets) {
-        const raw = await resolveReferencedSecret(options.resolveSecret, bindings, {
+        const raw = await options.secretAccess.release(bindings, {
           projectId,
           reference: entry.secretAlias,
           person: { sessionId, turnId },
@@ -159,6 +158,14 @@ export function createTrustedCliTool(options: {
       };
       const dispatch: typeof execute = async (execution, streamOptions) => {
         assertBrokeredDopplerBinding(await current(), binding);
+        await options.secretAccess.recordUse?.({
+          projectId,
+          person: { sessionId, turnId },
+          references,
+          delivery: 'cli',
+        });
+        if (options.secretAccess.recordUse !== undefined)
+          assertBrokeredDopplerBinding(await current(), binding);
         return execute(execution, streamOptions);
       };
       const redactors =

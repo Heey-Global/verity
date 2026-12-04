@@ -764,3 +764,35 @@ migrations['0251_qa_metrics'] = qaMetricsMigration;
 migrations['0252_session_process_reports'] = sessionProcessReportsMigration;
 migrations['0253_qa_repair_now'] = qaRepairNowMigration;
 migrations['0254_personal_overview'] = personalOverviewMigration;
+
+async function installSecretAuditEventConstraints(
+  db: Kysely<unknown>,
+  supportsUsage: boolean,
+): Promise<void> {
+  const gatewayKinds = sql`'gateway_call_received', 'gateway_call_served', 'gateway_call_rejected'`;
+  const withoutRequestHash = supportsUsage ? sql`${gatewayKinds}, 'secret_used'` : gatewayKinds;
+  await sql`alter table secret_audit_events
+    drop constraint secret_audit_events_kind_check,
+    drop constraint secret_audit_events_identifier_check,
+    add constraint secret_audit_events_kind_check check (kind in (
+      'approval_approved', 'approval_denied', 'grant_issued', 'grant_redeemed',
+      'grant_redemption_refused', 'job_succeeded', 'job_failed', 'job_cancelled',
+      'cleanup_complete', 'cleanup_attention', ${withoutRequestHash}
+    )),
+    add constraint secret_audit_events_identifier_check check (
+      (kind in (${withoutRequestHash})) = (request_hash is null)
+      and not (request_hash is not null and request_mac is not null)
+      and (kind not in ('gateway_call_received', 'gateway_call_served') or request_mac is not null)
+      and (kind in (${gatewayKinds}) or request_mac is null)
+    )`.execute(db);
+}
+
+migrations['0255_secret_usage_audit'] = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await installSecretAuditEventConstraints(db, true);
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    // Refuse to roll back if usage events exist. Removing them would break the chain.
+    await installSecretAuditEventConstraints(db, false);
+  },
+};

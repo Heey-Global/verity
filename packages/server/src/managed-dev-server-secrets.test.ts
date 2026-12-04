@@ -1,3 +1,4 @@
+import { createLocalSecretAccess } from './secret-access.js';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createManagedDevServerSecretResolver,
@@ -32,7 +33,7 @@ describe('managed dev server secret resolution', () => {
     });
     const resolve = createManagedDevServerSecretResolver({
       getProjectBindings: async () => projectBindings(),
-      resolveSecret,
+      secretAccess: createLocalSecretAccess(resolveSecret),
     });
     expect(await resolve('p1', bindings, authority(), 'lena')).toEqual([
       { env: 'API_KEY', value: 'synthetic-key-0' },
@@ -63,10 +64,10 @@ describe('managed dev server secret resolution', () => {
     let count = 0;
     const resolve = createManagedDevServerSecretResolver({
       getProjectBindings: async () => projectBindings(),
-      resolveSecret: async () => {
+      secretAccess: createLocalSecretAccess(async () => {
         if (count++ === 0) return first;
         throw new Error('synthetic-sensitive-value');
-      },
+      }),
     });
     await expect(resolve('p1', bindings, authority(), 'lena')).rejects.toThrow(
       'Could not resolve managed server secrets',
@@ -79,7 +80,7 @@ describe('managed dev server secret resolution', () => {
     async (raw) => {
       const resolve = createManagedDevServerSecretResolver({
         getProjectBindings: async () => projectBindings(),
-        resolveSecret: async () => raw,
+        secretAccess: createLocalSecretAccess(async () => raw),
       });
       await expect(resolve('p1', bindings.slice(0, 1), authority(), 'lena')).rejects.toThrow(
         'Could not resolve',
@@ -101,7 +102,7 @@ it('rejects a changed provider before retrieving any secret', async () => {
         dopplerConfig: 'production',
       },
     ],
-    resolveSecret,
+    secretAccess: createLocalSecretAccess(resolveSecret),
   });
   await expect(resolve('p1', bindings, authority('staging'), 'lena')).rejects.toThrow(
     'Could not resolve',
@@ -122,10 +123,10 @@ it('discards and zeroizes values when the provider changes during resolution', a
         dopplerConfig: config,
       },
     ],
-    resolveSecret: async () => {
+    secretAccess: createLocalSecretAccess(async () => {
       config = 'production';
       return raw;
-    },
+    }),
   });
   await expect(resolve('p1', bindings.slice(0, 1), authority('staging'), 'lena')).rejects.toThrow(
     'Could not resolve',

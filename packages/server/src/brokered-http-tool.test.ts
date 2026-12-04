@@ -1,3 +1,4 @@
+import { createLocalSecretAccess } from './secret-access.js';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
@@ -35,7 +36,7 @@ describe('brokered HTTP tool integration', () => {
           dopplerConfig: 'prod',
         },
       ],
-      resolveSecret: async () => Buffer.from('doppler-secret-marker'),
+      secretAccess: createLocalSecretAccess(async () => Buffer.from('doppler-secret-marker')),
       consumeApproval: async () => true,
       transport: async (input) => {
         await input.authorizeRequest();

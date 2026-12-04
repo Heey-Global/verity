@@ -1,3 +1,4 @@
+import { createLocalSecretAccess } from './secret-access.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { BrokeredDopplerBinding } from './brokered-doppler-binding.js';
@@ -22,10 +23,10 @@ describe('trusted CLI tool', () => {
         order.push('consume');
         return true;
       },
-      resolveSecret: async () => {
+      secretAccess: createLocalSecretAccess(async () => {
         order.push('resolve');
         return secret;
-      },
+      }),
     });
     const execute = vi.fn(
       async (input: { secrets: readonly { env: string; secret: string }[] }) => {
@@ -77,11 +78,11 @@ describe('trusted CLI tool', () => {
         },
       ],
       consumeApproval: async () => true,
-      resolveSecret: async ({ secretName }) => {
+      secretAccess: createLocalSecretAccess(async ({ secretName }) => {
         const secret = resolved.get(secretName);
         if (secret === undefined) throw new Error(`unexpected alias ${secretName}`);
         return secret;
-      },
+      }),
     });
     const execute = vi.fn(
       async (input: {
@@ -134,11 +135,11 @@ describe('trusted CLI tool', () => {
         },
       ],
       consumeApproval: async () => true,
-      resolveSecret: async ({ secretName }) => {
+      secretAccess: createLocalSecretAccess(async ({ secretName }) => {
         if (secretName === 'FIRST') return first;
         // A binary secret cannot be injected into an environment.
         return Uint8Array.from([0xff, 0xfe]);
-      },
+      }),
     });
 
     await expect(
@@ -178,7 +179,7 @@ describe('trusted CLI tool', () => {
         },
       ],
       consumeApproval: async () => false,
-      resolveSecret,
+      secretAccess: createLocalSecretAccess(resolveSecret),
     });
     await expect(
       tool(
@@ -248,7 +249,7 @@ describe('trusted CLI tool', () => {
           bindings = [...bindings, { ...billing, id: 'b3', dopplerConfig: 'stg' }];
           return true;
         },
-        resolveSecret,
+        secretAccess: createLocalSecretAccess(resolveSecret),
       });
       const execute = vi.fn(
         async (run: { secrets: readonly { env: string; secret: string }[] }) => {
@@ -283,7 +284,7 @@ describe('trusted CLI tool', () => {
         requireApprovalBinding: true,
         getProjectBindings: async () => [portal, { ...billing, connectionId: 'platform' }],
         consumeApproval: async () => true,
-        resolveSecret,
+        secretAccess: createLocalSecretAccess(resolveSecret),
       });
       const execute = vi.fn();
       await expect(
