@@ -44,6 +44,8 @@ const REQUEST_FRAME_TIMEOUT_MS = 5_000;
 /** Covers three Doppler attempts, the DNS answer, the approval and the 15 s upstream call. */
 const CLIENT_TIMEOUT_MS = 120_000;
 const MAX_CONNECTIONS = 32;
+/** How long the Safe holds a built credential while the Server commits the approval. */
+const DECISION_TIMEOUT_MS = 30_000;
 const JWT_MESSAGE = /^[A-Za-z0-9 _.,:;()'`/-]{1,300}$/u;
 
 /** The Safe's fixed limits; the Server cannot widen them. */
@@ -258,7 +260,9 @@ async function serveConnection(
       // Called by the transport after the address check, right before connecting.
       consumeApproval: async (requestHash) => {
         writeFrame(socket, { type: 'ready', requestHash });
-        const decision = decisionFrameSchema.safeParse(await frames.next());
+        const decision = decisionFrameSchema.safeParse(
+          await withTimeout(frames.next(), DECISION_TIMEOUT_MS),
+        );
         return decision.success && decision.data.type === 'proceed';
       },
       transport: (request) =>

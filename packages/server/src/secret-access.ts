@@ -132,7 +132,7 @@ async function useHttpViaSafe(
     throw new Error('brokered HTTP through the Safe service does not accept a local transport');
   }
   // Validates the request first, so an invalid call never decrypts a token.
-  restrictedHttpRequestHash(input.request);
+  const expectedHash = restrictedHttpRequestHash(input.request);
   if (deps.socketPath === undefined) throw new SecretSafeUnavailableError();
   const tokens: Uint8Array[] = [];
   let secrets: SecretHttpSource[];
@@ -181,6 +181,8 @@ async function useHttpViaSafe(
       request: input.request,
       secrets,
       authorize: async (requestHash) => {
+        // Commit only the fence of the request this Server sent.
+        if (requestHash !== expectedHash) return false;
         if (!(await input.consumeApproval(requestHash))) return false;
         await assertProjectTransportAuthority();
         return true;
