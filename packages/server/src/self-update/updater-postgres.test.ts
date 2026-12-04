@@ -143,6 +143,32 @@ describe('the PostgreSQL upgrade request', () => {
     });
   });
 
+  it('offers only Alpine targets, whose shell the copy relies on', async () => {
+    const debian = `postgres:19@sha256:${'2'.repeat(64)}`;
+    const docker = {
+      inspectImageLabels: async () => ({
+        'org.verity.postgres-support': Buffer.from(
+          JSON.stringify({
+            schemaVersion: 1,
+            newInstallMajor: 19,
+            majors: [
+              {
+                major: 18,
+                image: `postgres:18-alpine@sha256:${'1'.repeat(64)}`,
+                support: 'ending',
+              },
+              { major: 19, image: debian, support: 'supported' },
+            ],
+            upgrades: [{ from: 18, to: 19 }],
+          }),
+        ).toString('base64'),
+      }),
+    };
+    expect(await offeredPostgresUpgrade(docker, SERVER, 18, 19)).toEqual({
+      refused: `${debian} is not an Alpine image the upgrade can run in`,
+    });
+  });
+
   it('shares the single operation slot with Server updates', async () => {
     const { options } = await fixture();
     await acceptPostgresUpgrade(options, { idempotencyKey: 'k1', toMajor: 19 });

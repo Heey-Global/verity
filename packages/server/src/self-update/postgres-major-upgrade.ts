@@ -250,6 +250,20 @@ export async function offeredPostgresUpgrade(
   // 18 introduced; an older volume keeps its data elsewhere and is not upgraded here.
   if (fromMajor < 18)
     return { refused: `PostgreSQL ${String(fromMajor)} predates the layout the upgrade needs` };
+  const offered = await offeredImage(docker, serverImage, fromMajor, toMajor);
+  // The copy pipes pg_dump into psql under `set -o pipefail`, which the Alpine images'
+  // shell has and Debian's dash does not; refused here rather than in the window.
+  if ('image' in offered && !/^postgres:[^@]*alpine[^@]*@/.test(offered.image))
+    return { refused: `${offered.image} is not an Alpine image the upgrade can run in` };
+  return offered;
+}
+
+async function offeredImage(
+  docker: Pick<DockerClient, 'inspectImageLabels'>,
+  serverImage: string,
+  fromMajor: number,
+  toMajor: number,
+): Promise<{ readonly image: string } | { readonly refused: string }> {
   const targets = await readPostgresTargets(docker, serverImage);
   if (upgradeFrom(targets, fromMajor) !== toMajor)
     return {
@@ -348,6 +362,13 @@ echo switched`;
 const HAS_FROM = `set -eu
 [ -s "${DATA_ROOT}/$FROM/docker/PG_VERSION" ] \\
   || { echo "the PostgreSQL $FROM cluster is missing; it cannot be put back"; exit 3; }
+echo present`;
+
+const HAS_TO = `set -eu
+cd "${DATA_ROOT}"
+[ ! -e ".verity-upgrade-$TO" ] || { echo "the PostgreSQL $TO cluster was never switched in"; exit 3; }
+[ -s "$TO/docker/PG_VERSION" ] && [ "$(cat "$TO/docker/PG_VERSION")" = "$TO" ] \\
+  || { echo "no switched-in PostgreSQL $TO cluster"; exit 3; }
 echo present`;
 
 const RELEASE = `set -eu
@@ -937,6 +958,9 @@ export async function revertPostgresMajorUpgrade(
       // The old image may have been started and failed to serve; the new cluster is
       // still in place, so the new image goes back onto it.
       if (now.image !== record.toImage) {
+        // Only onto a cluster the switch already put in place: on a missing <to>/ the
+        // entrypoint would initialise an empty one and the Server would serve that.
+        await onVolume(context, 'upgrade-keep-check', now.image, now.volume, HAS_TO);
         await context.options.docker.replaceContainerImage!(now.id, record.toImage, undefined, {
           env: await imageEnvironment(context, record.toImage),
           portBindings: {},

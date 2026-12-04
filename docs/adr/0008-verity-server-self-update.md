@@ -630,9 +630,13 @@ A release offers a major upgrade only for a path listed in the catalog's
     Server image is the same release on both sides.
   - Dot-directories are invisible to `deploy/bin/verity-postgres-image`, so the
     volume always reads as one major.
+- **Targets** must be Alpine images: the copy runs under `set -o pipefail`,
+  which Debian's `dash` lacks. Other targets are refused when requested.
 - **Resume.** Each step is recorded before it runs and is repeatable. A resumed
   switch is proven rather than redone. An unreadable record stops the operation
-  instead of reading as "no upgrade".
+  instead of reading as "no upgrade". A rollback that cannot read it leaves
+  the volume alone and logs it for the operator; the Server comes back either
+  way, because its image is the same on both sides.
 
 ## Addendum — promoted-container update path (2026-08-10)
 

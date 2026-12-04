@@ -368,6 +368,25 @@ Only the Server's database, roles and host access settings (`pg_hba.conf`,
 `postgres` database starts empty, and a cluster with other databases is not
 upgraded.
 
+The upgrade keeps its progress in `postgres-upgrade.json` beside the update
+journal in the Updater's managed directory. In two situations an operator has
+to settle the volume by hand:
+
+- **The record no longer settles.** A new upgrade request is refused with
+  `operation-in-progress` although no operation is running.
+- **The record cannot be read.** The Updater logs that the database was left
+  as it is.
+
+In either case:
+
+1. Stop the stack.
+2. Check the data volume. Exactly one `<major>/docker` directory must remain
+   outside the dot-directories, and it must be the major the PostgreSQL
+   container is configured to run.
+3. Remove the record.
+
+The upgrade can then be requested again.
+
 After a successful upgrade, the old cluster stays in the data volume as
 `.verity-previous-<major>-<id>`. Remove it once you no longer need it. The data
 volume needs free space for a second copy of the database, plus a quarter

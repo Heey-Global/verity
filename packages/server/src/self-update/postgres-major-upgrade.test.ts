@@ -62,6 +62,7 @@ function host(
     failTransfer?: boolean;
     targetPulled?: boolean;
     oldBrokenAfterSwitch?: boolean;
+    oldNeverServes?: boolean;
   } = {},
 ) {
   const volume = temporary();
@@ -133,7 +134,11 @@ function host(
         postgres.image === NEW ? (options.servedMajorAfterSwitch ?? 19) : majorOf(postgres.image);
       container.output = `${String(major)}0001`;
     } else if (role === 'proof') {
-      if (options.oldBrokenAfterSwitch === true && postgres.image === OLD && replaced.length > 0) {
+      if (
+        postgres.image === OLD &&
+        (options.oldNeverServes === true ||
+          (options.oldBrokenAfterSwitch === true && replaced.length > 0))
+      ) {
         container.exitCode = 2;
         container.output = 'psql: error: connection refused';
       } else container.output = '1';
@@ -434,6 +439,17 @@ describe('a guided PostgreSQL major upgrade', () => {
     // The new cluster was not moved aside before the old major had proven itself.
     expect(listing(h.volume)).toEqual(['.verity-previous-18-0b5e7d2c', '19']);
     expect((await readPostgresUpgrade(h.state))?.phase).toBe('released');
+  });
+
+  it('never starts the new major on a cluster the switch did not put in place', async () => {
+    const h = host({ oldNeverServes: true });
+    // Interrupted after `switching` was recorded but before the staged cluster moved.
+    mkdirSync(join(h.volume, '.verity-upgrade-19', 'docker'), { recursive: true });
+    writeFileSync(join(h.volume, '.verity-upgrade-19', 'docker', 'PG_VERSION'), '19\n');
+    await writePostgresUpgrade(h.state, { ...h.record, phase: 'switching', fromImage: OLD });
+    await expect(revertPostgresMajorUpgrade(await h.options())).rejects.toThrow();
+    expect(h.replaced).toEqual([]);
+    expect(listing(h.volume)).toEqual(['.verity-upgrade-19', '18']);
   });
 
   it('keeps the proven new major when the old cluster cannot be put back', async () => {
