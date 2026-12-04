@@ -18,8 +18,9 @@ const unsupported = Math.min(...catalog.majors.map((entry) => entry.major)) - 1;
 const PROJECT = 'verity';
 
 let root: string | undefined;
+const roots: string[] = [];
 afterEach(() => {
-  if (root !== undefined) rmSync(root, { recursive: true, force: true });
+  for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
   root = undefined;
 });
 
@@ -36,6 +37,7 @@ function host(options: {
   broken?: boolean;
 }) {
   root = mkdtempSync(join(tmpdir(), 'verity-pg-image-'));
+  roots.push(root);
   const bin = join(root, 'bin');
   mkdirSync(bin);
   const log = join(root, 'docker.log');
@@ -221,6 +223,12 @@ describe('the PostgreSQL image an installation keeps', () => {
         versions: { [pin]: `${String(major)}.1` },
       }).run();
     await expect(run(`${String(major)}.2`)).resolves.toMatchObject({ code: 0, stdout: other });
+    // Compared as numbers: as text, .10 would sort before .9.
+    const tenth = host({
+      containers: [{ image: other, major, version: `${String(major)}.10` }],
+      versions: { [pin]: `${String(major)}.9` },
+    });
+    await expect(tenth.run()).resolves.toMatchObject({ code: 0, stdout: other });
     await expect(run(`${String(major)}.0`)).resolves.toMatchObject({ code: 0, stdout: '' });
   });
 });

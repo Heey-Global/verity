@@ -81,9 +81,8 @@ else
   volumes="$(docker volume ls -q --filter "name=^${volume}\$" 2>/dev/null)" \
     || undetermined "the volumes of $project could not be listed"
   printf '%s\n' "$volumes" | grep -Fxq "$volume" || exit 0
-  # Only reads PG_VERSION, so it never pulls: on an offline host the image Compose is
-  # about to start is the one that has to be present anyway.
-  probe="$(docker run --rm --pull never --network none --user 0:0 --entrypoint sh \
+  # The image Compose is about to start; pulled here if missing, as Compose would.
+  probe="$(docker run --rm --network none --user 0:0 --entrypoint sh \
     --mount "type=volume,src=$volume,dst=/var/lib/postgresql,readonly" "$new_install" \
     -c 'found=0
         for f in /var/lib/postgresql/*/docker/PG_VERSION /var/lib/postgresql/data/PG_VERSION /var/lib/postgresql/PG_VERSION; do

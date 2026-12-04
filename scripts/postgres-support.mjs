@@ -96,6 +96,8 @@ export function parseCatalog(text) {
     // skipped major is a path nobody tested.
     else if (to.major !== from.major + 1)
       problems.push(`upgrade ${from.major} -> ${to.major} must go to the next major`);
+    else if (upgrades.some((existing) => existing.from === from.major))
+      problems.push(`upgrade ${from.major} -> ${to.major} is listed twice`);
     else upgrades.push({ from: from.major, to: to.major });
   }
   // A major whose support is ending has to offer the way off it, or the status would
@@ -205,8 +207,8 @@ export async function checkRegistry(entry, get = fetch) {
   const missing = PLATFORMS.filter((architecture) => linux(architecture) === undefined);
   if (missing.length > 0)
     throw new Error(`${entry.image} is not published for linux/${missing.join(', linux/')}`);
-  /** @type {string | undefined} */
-  let version;
+  /** @type {Set<string | undefined>} */
+  const versions = new Set();
   for (const architecture of PLATFORMS) {
     const manifest = await read(`manifests/${String(linux(architecture))}`);
     const configRef = isRecord(manifest.config) ? manifest.config.digest : undefined;
@@ -220,9 +222,12 @@ export async function checkRegistry(entry, get = fetch) {
       throw new Error(
         `${entry.image} (${architecture}) ships PG_MAJOR=${String(major)}, not ${entry.major}`,
       );
-    version = value('PG_VERSION');
+    versions.add(value('PG_VERSION'));
   }
-  return version ?? 'unknown';
+  // One pin is one release; architectures that disagree are not the same PostgreSQL.
+  if (versions.size !== 1)
+    throw new Error(`${entry.image} ships different PG_VERSION per architecture`);
+  return [...versions][0] ?? 'unknown';
 }
 
 /** @param {string[]} argv */

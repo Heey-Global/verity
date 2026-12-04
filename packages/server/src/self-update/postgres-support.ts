@@ -92,6 +92,7 @@ export function parsePostgresSupport(value: string): PostgresSupportCatalog | un
     if (path.to !== path.from + 1) return undefined;
     if (!majors.some((entry) => entry.major === path.from)) return undefined;
     if (!majors.some((entry) => entry.major === path.to)) return undefined;
+    if (upgrades.some((existing) => existing.from === path.from)) return undefined;
     upgrades.push({ from: path.from, to: path.to });
   }
   return { newInstallMajor: parsed.newInstallMajor, majors, upgrades };

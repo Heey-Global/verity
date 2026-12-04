@@ -13,6 +13,7 @@ import {
   newInstallImage,
   parseCatalog,
 } from './postgres-support.mjs';
+import { parsePostgresSupport } from '../packages/server/src/self-update/postgres-support.js';
 
 const catalogText = readFileSync(CATALOG_FILE, 'utf8');
 const compose = readFileSync(COMPOSE_FILE, 'utf8');
@@ -82,6 +83,13 @@ describe('the PostgreSQL support catalog', () => {
       /image tag names major/,
     ],
     [
+      'a duplicated upgrade path',
+      (value: Record<string, unknown>) => {
+        value.upgrades = [...(value.upgrades as unknown[]), ...(value.upgrades as unknown[])];
+      },
+      /is listed twice/,
+    ],
+    [
       'a major the Updater would refuse',
       (value: Record<string, unknown>) => {
         (value.majors as Array<Record<string, unknown>>)[0]!.major = 1000;
@@ -102,6 +110,16 @@ describe('the PostgreSQL support catalog', () => {
     expect(JSON.parse(Buffer.from(printed, 'base64').toString('utf8'))).toEqual(
       JSON.parse(catalogText),
     );
+  });
+
+  it('bakes a label the Updater accepts as the same catalog', () => {
+    // Two validators guard the same file; a label this side bakes and the host
+    // rejects would stop PostgreSQL maintenance on every host.
+    expect(parsePostgresSupport(labelValue(catalog))).toEqual({
+      newInstallMajor: catalog.newInstallMajor,
+      majors: catalog.majors,
+      upgrades: catalog.upgrades,
+    });
   });
 
   it('verifies a built image label against the catalog', () => {
