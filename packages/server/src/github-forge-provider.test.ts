@@ -427,6 +427,42 @@ describe('discovery revalidation', () => {
     }
   });
 
+  // GitHub never answers the repository resource with 304: `pushed_at` moves
+  // with every push. Read on each pass, it was a charged request every time
+  // QA monitoring listed a repository, for the one field discovery uses.
+  it('reads the default branch once an hour and does not keep a failed read', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-01T00:05:00Z'));
+      let failRepository = true;
+      const calls: string[] = [];
+      const fetch: HttpFetch = async (url) => {
+        const path = new URL(url).pathname;
+        calls.push(path);
+        if (url.includes('/actions/runs?')) return json(runs);
+        if (url.includes('/pulls?')) return json(pulls);
+        if (failRepository) return { ok: false, status: 502, json: async () => ({}) };
+        return json({ default_branch: 'main' });
+      };
+      const forge = provider(fetch);
+      const repositoryReads = () => calls.filter((path) => path === '/repos/acme/app/').length;
+      expect((await forge.discover!(project, 1)).runs).toEqual([]);
+      failRepository = false;
+      expect((await forge.discover!(project, 1)).runs.map((run) => run.id)).toEqual(['1']);
+      expect(repositoryReads()).toBe(2);
+      vi.setSystemTime(new Date('2026-12-01T01:04:00Z'));
+      const cached = await forge.discover!(project, 1);
+      expect(cached.runs.map((run) => run.id)).toEqual(['1']);
+      expect(cached.errors).toEqual([]);
+      expect(repositoryReads()).toBe(2);
+      vi.setSystemTime(new Date('2026-12-01T01:06:00Z'));
+      await forge.discover!(project, 1);
+      expect(repositoryReads()).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('revalidates the open pull request listing', async () => {
     const { forge, calls } = revalidating();
     expect(await forge.openPullHeads!(project)).toEqual(new Set(['feat/a']));
