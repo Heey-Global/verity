@@ -326,6 +326,8 @@ echo prepared`;
  */
 const TRANSFER = `set -eu
 set -o pipefail
+# pg_dump --create would recreate the database the staging cluster already has.
+[ "$OLDDB" != postgres ] || { echo "the Server's database is named postgres; it cannot be copied"; exit 6; }
 i=0
 until pg_isready -q -h "$NEW" -U "$PGUSER" -d postgres; do
   i=$((i + 1)); [ "$i" -lt 180 ] || { echo "the PostgreSQL $TO staging server did not start"; exit 5; }
@@ -815,7 +817,6 @@ async function switchOver(context: Context, record: PostgresUpgradeRecord): Prom
     );
 }
 
-/** Put the old major back on its untouched cluster and move the new one aside. */
 /** The target image is serving and reports the target major, or this throws. */
 async function provenTarget(
   context: Context,
@@ -830,7 +831,9 @@ async function provenTarget(
   return now;
 }
 
-/** `false` when the old major is back but the new cluster still sits at `<to>/`. */
+/**
+ * Put the old major back on its untouched cluster and move the new one aside.
+ * `false` when the old major is back but the new cluster still sits at `<to>/`. */
 async function putBack(context: Context, record: PostgresUpgradeRecord): Promise<boolean> {
   const { docker } = context.options;
   await reclaimStaging(context);
@@ -924,11 +927,12 @@ export async function releasePostgresMajorUpgrade(
   if (record.phase !== 'switched' && record.phase !== 'releasing')
     throw new Error(`the PostgreSQL upgrade cannot be kept from phase ${record.phase}`);
   const context = contextOf(options);
+  // The old cluster moves only from under a server that is not using it. Proven first,
+  // so a failed proof leaves the upgrade `switched` and still able to be put back.
+  const current = await provenTarget(context, record);
   // Recorded before the old cluster moves: from here on the upgrade is kept, and a
   // rollback must not look for the old cluster where it no longer is.
   record = await save(context, record, 'releasing');
-  // The old cluster moves only from under a server that is not using it.
-  const current = await provenTarget(context, record);
   await onVolume(context, 'upgrade-release', record.toImage, current.volume, RELEASE);
   await save(context, record, 'released');
   context.log(

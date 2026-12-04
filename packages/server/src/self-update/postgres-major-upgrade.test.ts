@@ -394,6 +394,18 @@ describe('a guided PostgreSQL major upgrade', () => {
     expect(listing(h.volume)).toEqual(['.verity-previous-18-0b5e7d2c', '19']);
   });
 
+  it('keeps an upgrade that cannot be proven at activation able to be put back', async () => {
+    const h = host();
+    await writePostgresUpgrade(h.state, h.record);
+    await runPostgresMajorUpgrade(await h.options());
+    const serving = h.postgres.image;
+    h.postgres.image = OLD; // the proof of the target now fails
+    await expect(releasePostgresMajorUpgrade(await h.options())).rejects.toThrow(/not 19/);
+    expect((await readPostgresUpgrade(h.state))?.phase).toBe('switched');
+    expect(listing(h.volume)).toEqual(['18', '19']);
+    h.postgres.image = serving;
+  });
+
   it('keeps an upgrade whose release was interrupted after the old cluster moved', async () => {
     const h = host();
     await writePostgresUpgrade(h.state, h.record);
