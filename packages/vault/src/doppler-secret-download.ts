@@ -27,6 +27,12 @@ export interface DopplerDownloadOptions {
   maxAttempts?: number;
   retryDelayMs?: number;
   sleep?: (delayMs: number) => Promise<void>;
+  /**
+   * Ends the download early: no further attempt or retry pause starts once it fires, and the
+   * running attempt is abandoned. The caller's deadline across several downloads, or the
+   * caller going away. Reported as a Doppler request timeout.
+   */
+  signal?: AbortSignal;
 }
 
 export const DOPPLER_API_ORIGIN = 'https://api.doppler.com';
@@ -222,16 +228,32 @@ export async function downloadDopplerSecrets(
     url.searchParams.set('secrets', [...providerKeys].sort().join(','));
 
     const doFetch: DopplerFetch = options.fetch ?? ((input, init) => fetch(input, init));
+    const external = options.signal;
+    // A function, not a narrowed property: the signal can fire during any await below.
+    const isCancelled = (): boolean => external?.aborted === true;
+    const cancelled = (): DopplerSecretResolutionError =>
+      dopplerResolutionRejected('Doppler request timeout', { binding });
     const maxAttempts = options.maxAttempts ?? DOPPLER_MAX_ATTEMPTS;
     const retryDelayMs = options.retryDelayMs ?? DOPPLER_RETRY_DELAY_MS;
-    const sleep =
+    const pause =
       options.sleep ??
-      ((delayMs: number) => new Promise((resolve) => setTimeout(resolve, delayMs)));
+      ((delayMs: number) => new Promise<void>((resolve) => setTimeout(resolve, delayMs)));
+    // A retry pause ends as soon as the caller cancels, rather than sleeping it out.
+    const sleep = async (delayMs: number): Promise<void> => {
+      if (external === undefined) return pause(delayMs);
+      try {
+        await raceAbort(pause(delayMs), external);
+      } catch {
+        throw cancelled();
+      }
+    };
     let response: DopplerHttpResponse | undefined;
     let responseSignal: AbortSignal | undefined;
     let raw: string | undefined;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      const signal = AbortSignal.timeout(timeoutMs);
+      if (isCancelled()) throw cancelled();
+      const timeout = AbortSignal.timeout(timeoutMs);
+      const signal = external === undefined ? timeout : AbortSignal.any([timeout, external]);
       try {
         response = await raceAbort(
           doFetch(url.toString(), {
@@ -247,6 +269,7 @@ export async function downloadDopplerSecrets(
         );
         responseSignal = signal;
       } catch {
+        if (isCancelled()) throw cancelled();
         if (signal.aborted) {
           if (attempt === maxAttempts)
             throw dopplerResolutionRejected('Doppler request timeout', { binding });
@@ -266,6 +289,7 @@ export async function downloadDopplerSecrets(
           );
           break;
         } catch (error) {
+          if (isCancelled()) throw cancelled();
           const timedOut = responseSignal.aborted;
           const retryable =
             timedOut ||
@@ -341,6 +365,8 @@ export async function resolveDopplerProjectSecret(options: {
   token: Uint8Array;
   secretName: string;
   fetch?: DopplerFetch;
+  /** See {@link DopplerDownloadOptions.signal}. */
+  signal?: AbortSignal;
 }): Promise<Uint8Array> {
   if (!DOPPLER_SECRET_NAME.test(options.secretName)) throw dopplerResolutionRejected();
   const values = await downloadDopplerSecrets(
@@ -356,7 +382,10 @@ export async function resolveDopplerProjectSecret(options: {
     }),
     [options.secretName],
     options.token,
-    { ...(options.fetch === undefined ? {} : { fetch: options.fetch }) },
+    {
+      ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    },
   );
   const value = values.get(options.secretName);
   // The download succeeded; the config simply holds no secret under this name.
