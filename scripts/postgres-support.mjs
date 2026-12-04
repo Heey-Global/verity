@@ -20,7 +20,8 @@ import { pathToFileURL } from 'node:url';
 export const CATALOG_FILE = 'deploy/postgres/support.json';
 export const COMPOSE_FILE = 'deploy/docker-compose.yml';
 
-/** Mirrors POSTGRES_IMAGE in packages/server/src/self-update/postgres-image.ts. */
+/** The shape parsePostgresSupport in packages/server/src/self-update/postgres-support.ts
+ *  accepts, with the major the tag must name captured. */
 const IMAGE = /^postgres:([1-9][0-9]{0,2})(?:[.-][A-Za-z0-9._-]*)?@sha256:[a-f0-9]{64}$/u;
 const SUPPORT = new Set(['supported', 'ending']);
 const PLATFORMS = ['amd64', 'arm64'];
@@ -177,7 +178,8 @@ export async function checkRegistry(entry, get = fetch) {
   const digest = entry.image.slice(entry.image.indexOf('@') + 1);
   /** @param {string} url @param {RequestInit} [init] @returns {Promise<Record<string, unknown>>} */
   const json = async (url, init) => {
-    const response = await get(url, init);
+    // A stalled registry fails the release step instead of holding it until timeout.
+    const response = await get(url, { ...init, signal: AbortSignal.timeout(30_000) });
     if (!response.ok) throw new Error(`${entry.image}: ${url} answered ${response.status}`);
     /** @type {unknown} */
     const body = await response.json();

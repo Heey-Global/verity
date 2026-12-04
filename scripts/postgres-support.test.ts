@@ -53,8 +53,8 @@ describe('the PostgreSQL support catalog', () => {
   // Derived from the catalog, so each case keeps failing for its own reason after the
   // supported majors move on.
   const first = catalog.majors[0]!;
-  const second = catalog.majors[1]!;
-  it.each([
+  const second = catalog.majors[1] ?? first;
+  it.skipIf(catalog.majors.length < 2).each([
     [
       'a step that is not to the next major',
       (value: Record<string, unknown>) =>

@@ -188,6 +188,12 @@
       "matchPackageNames": ["postgres"],
       "matchUpdateTypes": ["major"],
       "enabled": false
+    },
+    {
+      "description": "Bump every `postgres` digest pin together, in deploy/docker-compose.yml and deploy/postgres/support.json alike. The compose pin must equal the catalog's new-install entry (`node scripts/postgres-support.mjs check`), so a branch that moved only one of them would fail until both landed.",
+      "matchPackageNames": ["postgres"],
+      "matchUpdateTypes": ["digest", "pinDigest"],
+      "groupName": "PostgreSQL image digests"
     }
   ],
   "customManagers": [

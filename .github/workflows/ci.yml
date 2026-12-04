@@ -1813,7 +1813,8 @@ jobs:
           # Server too, and the release keeps receiving its fixes only while it works.
           smoke_against() {
             local postgres_image=$1
-            docker rm -f "$VERITY_CI_SERVER" "$VERITY_CI_POSTGRES" >/dev/null 2>&1 || true
+            # -v: each major leaves an anonymous data volume otherwise.
+            docker rm -fv "$VERITY_CI_SERVER" "$VERITY_CI_POSTGRES" >/dev/null 2>&1 || true
             # The server now requires a real Postgres (pglite removed from the
             # runtime). Bring one up exactly like the compose stack does: internal
             # only, trust auth (no password), no published port.

@@ -293,6 +293,18 @@ describe('Renovate PostgreSQL support lines', () => {
     );
   });
 
+  it('moves the compose pin and its catalog entry in one branch', () => {
+    // `postgres-support.mjs check` requires them equal; split across two branches,
+    // every routine digest PR would fail.
+    const rule = config.packageRules.find(
+      (candidate) =>
+        (candidate.matchPackageNames ?? []).includes('postgres') &&
+        (candidate.matchUpdateTypes ?? []).includes('digest'),
+    );
+    expect(rule?.groupName).toBeDefined();
+    expect(rule?.matchFileNames).toBeUndefined();
+  });
+
   it('never moves a support line to another major', () => {
     const rule = config.packageRules.find(
       (candidate) =>

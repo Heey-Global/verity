@@ -11,13 +11,13 @@
 #
 # Exit codes: 0 with or without output; 65 when the installed major is one this
 # release does not support (the caller must not start PostgreSQL from the
-# new-install pin then); 69 when an installation exists but its major cannot be
-# determined, or installations disagree. That is fail-closed on purpose: a newer
+# new-install pin then); 69 when an installation may exist but its major cannot be
+# determined — Docker does not answer, evidence is unreadable, or installations
+# disagree. That is fail-closed on purpose: a newer
 # PostgreSQL started on the same volume initialises an EMPTY cluster beside the old
 # one under /var/lib/postgresql/<major>, and the Server would then migrate an empty
-# database. Only a Docker that does not answer at all prints nothing and exits 0;
-# Compose cannot start anything then either. verity-compose blocks only the
-# commands that start workloads, so teardown and diagnostics stay available.
+# database. verity-compose blocks only the commands that start workloads, so teardown
+# and diagnostics stay available.
 
 set -eu
 
@@ -25,8 +25,13 @@ script_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 deploy_dir="$(CDPATH= cd -- "$script_dir/.." && pwd)"
 catalog="$deploy_dir/postgres/support.json"
 compose="$deploy_dir/docker-compose.yml"
-# Compose's own default project name is the directory of the first file: deploy.
-project="${COMPOSE_PROJECT_NAME:-$(basename -- "$deploy_dir")}"
+# The project name exactly as Compose derives it: the environment, then the project
+# directory's .env, then the directory of the first file (deploy).
+env_project=''
+if [ -z "${COMPOSE_PROJECT_NAME:-}" ] && [ -f "$deploy_dir/.env" ]; then
+  env_project="$(sed -n 's/^[[:space:]]*COMPOSE_PROJECT_NAME=["'"'"']\{0,1\}\([^"'"'"']*\)["'"'"']\{0,1\}[[:space:]]*$/\1/p' "$deploy_dir/.env" | tail -n 1)"
+fi
+project="${COMPOSE_PROJECT_NAME:-${env_project:-$(basename -- "$deploy_dir")}}"
 
 new_install="$(sed -nE 's/^[[:space:]]*image:[[:space:]]*(postgres:[^[:space:]]+@sha256:[0-9a-f]{64})[[:space:]]*$/\1/p' "$compose")"
 case "$new_install" in
@@ -46,9 +51,9 @@ undetermined() {
   exit 69
 }
 
-# Docker that does not answer at all: nothing can be started, so nothing to protect.
 ids="$(docker ps -aq --filter "label=com.docker.compose.project=$project" \
-  --filter 'label=com.docker.compose.service=postgres' 2>/dev/null)" || exit 0
+  --filter 'label=com.docker.compose.service=postgres' 2>/dev/null)" \
+  || undetermined 'Docker did not list the containers of this installation'
 
 majors=''
 running_images=''
@@ -99,7 +104,23 @@ if [ "$(printf '%s\n' "$majors" | wc -l | tr -d ' ')" != 1 ]; then
     "$(printf '%s' "$majors" | tr '\n' ' ')" >&2
   exit 69
 fi
-[ "$majors" = "$new_major" ] && exit 0
+running="$(printf '%s' "$running_images" | sed '/^$/d' | sort -u)"
+# Keep the digest the container already runs when it is an official pin of its major:
+# the Updater moves it forward with every Server update (ADR 0008 D14), and this host's
+# installer payload may be older than the Server image that did so. Recreating it from
+# an older compose file or catalog would step the database back within its major.
+keep_running() {
+  case "$running" in
+    postgres:"$majors"[.-]*@sha256:* | postgres:"$majors"@sha256:*) ;;
+    *) return 1 ;;
+  esac
+  [ "$(printf '%s\n' "$running" | wc -l | tr -d ' ')" = 1 ] \
+    && printf '%s\n' "$running" | grep -Eq '^postgres:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$'
+}
+if [ "$majors" = "$new_major" ]; then
+  if keep_running && [ "$running" != "$new_install" ]; then printf '%s\n' "$running"; fi
+  exit 0
+fi
 
 image="$(grep -oE "\"image\":[[:space:]]*\"postgres:${majors}[.-][^\"]*@sha256:[0-9a-f]{64}\"" "$catalog" 2>/dev/null \
   | sed -E 's/^"image":[[:space:]]*"(.*)"$/\1/' | head -n 1)"
@@ -109,17 +130,5 @@ if [ -z "$image" ]; then
     "$new_major" "$majors" >&2
   exit 65
 fi
-# Keep the digest the container already runs when it is an official pin of that major:
-# the Updater moves it forward with every Server update (ADR 0008 D14), and this host's
-# installer payload may be older than the Server image that did so. Recreating it from
-# an older catalog would step the database back within its major.
-running="$(printf '%s' "$running_images" | sed '/^$/d' | sort -u)"
-case "$running" in
-  postgres:"$majors"[.-]*@sha256:* | postgres:"$majors"@sha256:*)
-    if [ "$(printf '%s\n' "$running" | wc -l | tr -d ' ')" = 1 ] \
-      && printf '%s\n' "$running" | grep -Eq '^postgres:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$'; then
-      image="$running"
-    fi
-    ;;
-esac
+if keep_running; then image="$running"; fi
 printf '%s\n' "$image"
