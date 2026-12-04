@@ -91,7 +91,15 @@ export interface CheckoutSandbox {
   run: ContainerCommandRunner;
 }
 
-const SANDBOX_STATE_SCRIPT = 'git symbolic-ref --quiet HEAD || echo; git rev-parse --verify HEAD';
+// Login shells may print profile output; only the marked line is the result.
+const RESULT = 'verity-checkout-result';
+const SANDBOX_STATE_SCRIPT = `echo "${RESULT} $(git symbolic-ref --quiet HEAD || true) $(git rev-parse --verify HEAD)"`;
+const result = (stdout: string) =>
+  stdout
+    .split('\n')
+    .findLast((line) => line.startsWith(`${RESULT} `))
+    ?.slice(RESULT.length + 1)
+    .trim() ?? '';
 
 // Runs in the Sandbox with its own rights and configuration. The shared repository
 // belongs to the Sandbox, so its Git config, hooks and symbolic links act only where
@@ -111,7 +119,7 @@ git index-pack --stdin --fix-thin >/dev/null
 git rev-list --objects --quiet "$3" --not "$2" >/dev/null 2>&1 ||
   fail 'The transferred history is incomplete'
 git merge --ff-only --no-autostash --no-overwrite-ignore --quiet "$3"
-git rev-parse --verify HEAD`;
+echo "${RESULT} $(git rev-parse --verify HEAD)"`;
 
 const OBJECT_ID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 
@@ -151,11 +159,9 @@ export async function updateCheckout(options: {
       return fail(failureDetail(cause));
     }
   };
-  const [currentBranch = '', original = ''] = (
-    await guarded(() => sandbox(SANDBOX_STATE_SCRIPT, []))
-  )
-    .split('\n')
-    .map((line) => line.trim());
+  const state = result(await guarded(() => sandbox(SANDBOX_STATE_SCRIPT, []))).split(' ');
+  // A detached HEAD leaves only the commit; branch names never contain spaces.
+  const [currentBranch = '', original = ''] = state.length === 1 ? ['', ...state] : state;
   if (!OBJECT_ID.test(original)) fail('The project checkout has no valid HEAD commit');
 
   const repo = mkdtempSync(join(tmpdir(), 'verity-rebuild-git-'));
@@ -284,9 +290,9 @@ export async function updateCheckout(options: {
     if (tip === original) return;
     const pack = join(repo, 'update.pack');
     await guarded(() => writePack(repo, pack, `${tip}\n^${original}\n`));
-    const head = (
-      await guarded(() => sandbox(SANDBOX_APPLY_SCRIPT, [branch, original, tip], pack))
-    ).trim();
+    const head = result(
+      await guarded(() => sandbox(SANDBOX_APPLY_SCRIPT, [branch, original, tip], pack)),
+    );
     if (head !== tip) fail('The project checkout changed during the fast-forward');
   } finally {
     rmSync(repo, { recursive: true, force: true });

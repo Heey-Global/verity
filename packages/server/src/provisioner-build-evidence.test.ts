@@ -68,12 +68,17 @@ async function fixture(
   const command = vi.fn<ContainerCommandRunner>(async ({ command: script, inputFile }) => {
     if (!script.startsWith('set -- ')) return { stdout: '', stderr: '' };
     try {
-      const stdout = execFileSync('sh', ['-c', script], {
-        cwd: source,
-        encoding: 'utf8',
-        input: inputFile === undefined ? '' : readFileSync(inputFile),
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
+      // Like a login shell's profile, print noise around the script's own output.
+      const stdout = execFileSync(
+        'sh',
+        ['-c', `echo profile noise\n${script}\necho trailing noise`],
+        {
+          cwd: source,
+          encoding: 'utf8',
+          input: inputFile === undefined ? '' : readFileSync(inputFile),
+          stdio: ['pipe', 'pipe', 'pipe'],
+        },
+      );
       return { stdout, stderr: '' };
     } catch (error) {
       throw new Error(String((error as { stderr?: unknown }).stderr), { cause: error });
