@@ -1860,7 +1860,7 @@ jobs:
                 return 0
               fi
               echo "part $part download attempt $attempt failed" >&2
-              sleep $((attempt * 5))
+              ((attempt == 3)) || sleep $((attempt * 5))
             done
             return 1
           }
