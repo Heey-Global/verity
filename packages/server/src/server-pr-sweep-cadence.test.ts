@@ -1,3 +1,5 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { expect, it, vi } from 'vitest';
 import {
   branchSvc,
@@ -6,6 +8,12 @@ import {
   createExistingSession,
   ctx,
 } from './server-fixture.test-helper.js';
+import {
+  createGitHubRateBudget,
+  trackGitHubFetch,
+  withGitHubReader,
+} from './github-rate-budget.js';
+import { ExternalCallObserver, type ExternalObservation } from './metrics/external-calls.js';
 import { buildServer, type ServerDeps } from './server.js';
 
 // The repair sweep reads the pull requests of every session every 30 s,
@@ -202,5 +210,73 @@ it('reads a dormant session again at once after a failed read', async () => {
     });
   } finally {
     await server.close();
+  }
+});
+
+// The overview's background reads and a viewer's go through the same status
+// reader. Unnamed, a diagnostic report counted the sweep's reads as the
+// overview's, and a cadence change for background reads looked like it had
+// done nothing.
+it('names the background reads of a session apart from a viewer reading its branches', async () => {
+  await createExistingSession('s1');
+  branchSvc.current.mockResolvedValue('feature');
+  branchSvc.switchable.mockResolvedValue(['main']);
+  branchSvc.sessionBranches.mockResolvedValue(['feature']);
+  const observed: ExternalObservation[] = [];
+  const observer = new ExternalCallObserver((call) => observed.push(call));
+  const forge = createServer((_request, response) => response.end('[]'));
+  await new Promise<void>((resolve) => forge.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${(forge.address() as AddressInfo).port}/repos/team/app/pulls`;
+  const tracked = trackGitHubFetch(
+    createGitHubRateBudget({ now: () => 0 }),
+    'repository-status',
+    fetch,
+  );
+  // Names its reads itself, as the embedded status reader does: the
+  // background name has to enclose it rather than be replaced by it.
+  const branchPrStatus = vi.fn(async () =>
+    withGitHubReader('session-overview', async () => {
+      await (await tracked(url)).text();
+      return null;
+    }),
+  );
+  const serve = (pullRequestRepairPollMs: number) =>
+    buildServer({
+      eventStore: ctx.store,
+      bus,
+      conductor,
+      branches: branchSvc as unknown as NonNullable<ServerDeps['branches']>,
+      branchPrStatus,
+      pullRequestRepairPollMs,
+    });
+  observer.setActive(true);
+  try {
+    const sweeping = serve(20);
+    try {
+      await sweeping.ready();
+      await vi.waitFor(() => expect(observed.length).toBeGreaterThan(0));
+    } finally {
+      await sweeping.close();
+    }
+    expect(new Set(observed.map((call) => call.cause))).toEqual(
+      new Set(['github:repository-status:session-background']),
+    );
+    // The sweep runs on its interval only, and closing waits for one in
+    // flight, so the viewer's calls are the route's alone.
+    const viewing = serve(60 * 60_000);
+    try {
+      await viewing.ready();
+      observed.length = 0;
+      await viewing.inject({ url: '/sessions/s1/branches' });
+      await vi.waitFor(() => expect(observed.length).toBeGreaterThan(0));
+    } finally {
+      await viewing.close();
+    }
+    expect(new Set(observed.map((call) => call.cause))).toEqual(
+      new Set(['github:repository-status:session-overview']),
+    );
+  } finally {
+    observer.setActive(false);
+    await new Promise<void>((resolve) => forge.close(() => resolve()));
   }
 });
