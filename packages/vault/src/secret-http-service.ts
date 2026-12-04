@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { BrokeredJwtError } from './brokered-jwt.js';
 import { closeUnixServer, listenUnix, prepareControlSocketPath } from './control-socket.js';
 import {
+  DOPPLER_SECRET_RESOLUTION_PHASES,
   DopplerSecretResolutionError,
   resolveDopplerProjectSecret,
 } from './doppler-secret-download.js';
@@ -33,6 +34,12 @@ import {
  * and a retired session still stops a request in flight. The secret values never reach
  * the Server on this path.
  *
+ * The same socket serves two more dialogues. `release` fetches one value for the trusted
+ * CLI and managed dev servers, whose values have to pass through the Server into the
+ * sandbox; Doppler failures come back with their phase, so the agent still learns why.
+ * `status` lists the operations this Safe offers, so a Server can refuse clearly instead
+ * of sending work to a gateway from an older release.
+ *
  * The socket lives next to the gateway control socket, on the volume only the two
  * containers mount. Each connection is independent, so a slow upstream cannot hold up
  * gateway configuration, which is serialized on the control socket.
@@ -47,6 +54,13 @@ const MAX_CONNECTIONS = 32;
 /** How long the Safe holds a built credential while the Server commits the approval. */
 const DECISION_TIMEOUT_MS = 30_000;
 const JWT_MESSAGE = /^[A-Za-z0-9 _.,:;()'`/-]{1,300}$/u;
+/** A released value, base64-encoded, stays well inside one frame. */
+const RELEASE_VALUE_BYTES = 512 * 1024;
+const PROJECT_CONFIGURATION = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}@v[1-9]\d{0,15}$/u;
+
+/** What this Safe offers; a Server checks the operation it needs before decrypting anything. */
+const SECRET_SAFE_OPERATIONS = ['use-http', 'release'] as const;
+export type SecretSafeOperation = (typeof SECRET_SAFE_OPERATIONS)[number];
 
 /** The Safe's fixed limits; the Server cannot widen them. */
 const PROFILE = {
@@ -79,6 +93,27 @@ const useHttpFrameSchema = z
     secrets: z.array(secretSourceSchema).min(1).max(8),
   })
   .strict();
+const statusRequestSchema = z.object({ type: z.literal('status') }).strict();
+const statusFrameSchema = z
+  .object({ type: z.literal('status'), operations: z.array(z.string().max(64)).max(32) })
+  .strict();
+const releaseFrameSchema = z
+  .object({
+    type: z.literal('release'),
+    version: z.literal(1),
+    projectId: nameSchema,
+    source: secretSourceSchema.omit({ reference: true }),
+  })
+  .strict();
+const valueFrameSchema = z
+  .object({
+    type: z.literal('value'),
+    value: z
+      .base64()
+      .min(1)
+      .max(Math.ceil(RELEASE_VALUE_BYTES / 3) * 4),
+  })
+  .strict();
 const readyFrameSchema = z
   .object({ type: z.literal('ready'), requestHash: z.string().regex(/^[0-9a-f]{64}$/u) })
   .strict();
@@ -95,13 +130,21 @@ const resultFrameSchema = z
 const errorFrameSchema = z
   .object({
     type: z.literal('error'),
-    kind: z.enum(['rejected', 'jwt']),
+    kind: z.enum(['rejected', 'jwt', 'doppler']),
     message: z.string().regex(JWT_MESSAGE).optional(),
+    phase: z.enum(DOPPLER_SECRET_RESOLUTION_PHASES).optional(),
+    httpStatus: z.number().int().min(100).max(599).optional(),
+    projectConfiguration: z.string().regex(PROJECT_CONFIGURATION).optional(),
   })
   .strict();
 
 /** Where one referenced secret is read from, with the person's Doppler token. */
 export type SecretHttpSource = z.infer<typeof secretSourceSchema>;
+/** One value to release: a {@link SecretHttpSource} without the request's reference. */
+export type SecretReleaseSource = Omit<SecretHttpSource, 'reference'>;
+type SafeSecretResolver = (
+  source: SecretReleaseSource & { projectId: string },
+) => Promise<Uint8Array>;
 
 /**
  * The Safe service cannot be reached on its socket: the gateway container is down, or it
@@ -114,6 +157,17 @@ export class SecretSafeUnavailableError extends DopplerSecretResolutionError {
       'Secret Safe connection',
     );
     this.name = 'SecretSafeUnavailableError';
+  }
+}
+
+/**
+ * The Safe answers, but does not offer the operation: its gateway container is from an
+ * older release than the Server. Reported like an unreachable Safe, so nothing falls back.
+ */
+export class SecretSafeOutdatedError extends SecretSafeUnavailableError {
+  constructor(readonly operation: SecretSafeOperation) {
+    super();
+    this.name = 'SecretSafeOutdatedError';
   }
 }
 
@@ -193,11 +247,11 @@ export interface SecretHttpServer {
 export async function startSecretHttpServer(options: {
   socketPath: string;
   /** Test seam; production fetches from Doppler. */
-  resolveSecret?: (source: SecretHttpSource & { projectId: string }) => Promise<Uint8Array>;
+  resolveSecret?: SafeSecretResolver;
   /** Test seam; production uses the guarded HTTPS transport. */
   transport?: RestrictedHttpJsonTransport;
 }): Promise<SecretHttpServer> {
-  const resolveSecret =
+  const resolveSecret: SafeSecretResolver =
     options.resolveSecret ??
     ((source) =>
       resolveDopplerProjectSecret({
@@ -211,7 +265,7 @@ export async function startSecretHttpServer(options: {
   await prepareControlSocketPath({
     socketPath: options.socketPath,
     label: 'Secret HTTP',
-    probe: { type: 'probe' },
+    probe: { type: 'status' },
   });
   const sockets = new Set<Socket>();
   const server = createServer((socket) => {
@@ -230,18 +284,61 @@ export async function startSecretHttpServer(options: {
   };
 }
 
+/** The error frame for a failure; only validated, value-free fields leave the Safe. */
+function errorFrame(error: unknown): z.infer<typeof errorFrameSchema> {
+  if (error instanceof BrokeredJwtError && JWT_MESSAGE.test(error.message)) {
+    return { type: 'error', kind: 'jwt', message: error.message };
+  }
+  if (error instanceof DopplerSecretResolutionError) {
+    const frame = errorFrameSchema.safeParse({
+      type: 'error',
+      kind: 'doppler',
+      phase: error.phase,
+      httpStatus: error.httpStatus,
+      projectConfiguration: error.projectConfiguration,
+    });
+    if (frame.success) return frame.data;
+  }
+  return { type: 'error', kind: 'rejected' };
+}
+
+async function serveRelease(
+  socket: Socket,
+  frame: z.infer<typeof releaseFrameSchema>,
+  resolveSecret: SafeSecretResolver,
+): Promise<void> {
+  let value: Uint8Array | undefined;
+  try {
+    value = await resolveSecret({ ...frame.source, projectId: frame.projectId });
+    if (value.length === 0 || value.length > RELEASE_VALUE_BYTES) {
+      throw new RestrictedHttpJsonRejectedError();
+    }
+    writeFrame(socket, { type: 'value', value: Buffer.from(value).toString('base64') }, true);
+  } finally {
+    value?.fill(0);
+  }
+}
+
 async function serveConnection(
   socket: Socket,
-  resolveSecret: (source: SecretHttpSource & { projectId: string }) => Promise<Uint8Array>,
+  resolveSecret: SafeSecretResolver,
   transport: RestrictedHttpJsonTransport,
 ): Promise<void> {
   const frames = frameReader(socket);
   const aborted = new AbortController();
   socket.once('close', () => aborted.abort());
   try {
-    const parsed = useHttpFrameSchema.safeParse(
-      await withTimeout(frames.next(), REQUEST_FRAME_TIMEOUT_MS),
-    );
+    const first = await withTimeout(frames.next(), REQUEST_FRAME_TIMEOUT_MS);
+    if (statusRequestSchema.safeParse(first).success) {
+      writeFrame(socket, { type: 'status', operations: [...SECRET_SAFE_OPERATIONS] }, true);
+      return;
+    }
+    const release = releaseFrameSchema.safeParse(first);
+    if (release.success) {
+      await serveRelease(socket, release.data, resolveSecret);
+      return;
+    }
+    const parsed = useHttpFrameSchema.safeParse(first);
     if (!parsed.success) throw new RestrictedHttpJsonRejectedError();
     const frame = parsed.data;
     const sources = new Map(frame.secrets.map((source) => [source.reference, source]));
@@ -277,14 +374,100 @@ async function serveConnection(
     const result = await connector.execute(frame.request);
     writeFrame(socket, { type: 'result', ...result }, true);
   } catch (error) {
-    writeFrame(
-      socket,
-      error instanceof BrokeredJwtError && JWT_MESSAGE.test(error.message)
-        ? { type: 'error', kind: 'jwt', message: error.message }
-        : { type: 'error', kind: 'rejected' },
-      true,
+    writeFrame(socket, errorFrame(error), true);
+  }
+}
+
+/** Sends one frame and reads the single answer; any transport failure throws `failure()`. */
+async function exchange(
+  socketPath: string,
+  frame: unknown,
+  options: { timeoutMs: number; signal?: AbortSignal | undefined; failure: () => Error },
+): Promise<unknown> {
+  const socket = await connect(socketPath);
+  const abort = (): void => {
+    socket.destroy();
+  };
+  options.signal?.addEventListener('abort', abort, { once: true });
+  try {
+    if (options.signal?.aborted === true) throw options.failure();
+    const frames = frameReader(socket);
+    writeFrame(socket, frame);
+    return await withTimeout(frames.next(), options.timeoutMs);
+  } catch {
+    throw options.failure();
+  } finally {
+    options.signal?.removeEventListener('abort', abort);
+    socket.destroy();
+  }
+}
+
+/**
+ * Asks the Safe whether it offers `operation`. Throws {@link SecretSafeUnavailableError}
+ * when it cannot be reached and {@link SecretSafeOutdatedError} when it answers without
+ * offering it. Call this before decrypting anything the operation would need.
+ */
+export async function assertSecretSafeOperation(
+  socketPath: string,
+  operation: SecretSafeOperation,
+  options: { timeoutMs?: number } = {},
+): Promise<void> {
+  const answer = await exchange(
+    socketPath,
+    { type: 'status' },
+    {
+      timeoutMs: options.timeoutMs ?? REQUEST_FRAME_TIMEOUT_MS,
+      failure: () => new SecretSafeUnavailableError(),
+    },
+  );
+  const status = statusFrameSchema.safeParse(answer);
+  // A Safe that predates `status` answers it with a rejection.
+  if (!status.success || !status.data.operations.includes(operation)) {
+    throw new SecretSafeOutdatedError(operation);
+  }
+}
+
+/**
+ * Fetches one value through the Safe for delivery into a sandbox (trusted CLI, managed dev
+ * server). Doppler failures surface as {@link DopplerSecretResolutionError} with the phase
+ * the Safe reported; the caller owns and wipes the returned buffer.
+ */
+export async function releaseSecretValue(options: {
+  socketPath: string;
+  projectId: string;
+  source: SecretReleaseSource;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}): Promise<Uint8Array> {
+  const generic = (): DopplerSecretResolutionError =>
+    new DopplerSecretResolutionError('Secret resolution failed. No secret value was exposed.');
+  const answer = await exchange(
+    options.socketPath,
+    { type: 'release', version: 1, projectId: options.projectId, source: options.source },
+    {
+      timeoutMs: options.timeoutMs ?? CLIENT_TIMEOUT_MS,
+      signal: options.signal,
+      failure: generic,
+    },
+  );
+  const value = valueFrameSchema.safeParse(answer);
+  if (value.success) return Buffer.from(value.data.value, 'base64');
+  const failure = errorFrameSchema.safeParse(answer);
+  if (failure.success && failure.data.kind === 'doppler' && failure.data.phase !== undefined) {
+    const { phase, httpStatus, projectConfiguration } = failure.data;
+    const status = httpStatus === undefined ? '' : ` (HTTP ${String(httpStatus)})`;
+    const configuration =
+      projectConfiguration === undefined
+        ? ''
+        : `, project configuration \`${projectConfiguration}\``;
+    throw new DopplerSecretResolutionError(
+      `Secret resolution failed during ${phase}${status}${configuration}. No secret value was exposed.`,
+      phase,
+      httpStatus,
+      projectConfiguration,
     );
   }
+  throw generic();
 }
 
 /**
