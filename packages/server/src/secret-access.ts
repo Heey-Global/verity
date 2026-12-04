@@ -166,7 +166,7 @@ async function useHttpViaSafe(
         // The frame is JSON, so the token crosses as a string. Strings cannot be wiped;
         // that copy lives until this call returns and is accepted (ADR 0034: the Server
         // still decrypts each Doppler credential a request needs).
-        token: Buffer.from(token).toString('utf8'),
+        token: Buffer.from(token.buffer, token.byteOffset, token.byteLength).toString('utf8'),
       });
     }
   } catch {
@@ -263,7 +263,7 @@ export function createSecretAccess(
     let tokenText: string;
     try {
       // As for brokered HTTP, the token crosses the socket as a string (see above).
-      tokenText = Buffer.from(token).toString('utf8');
+      tokenText = Buffer.from(token.buffer, token.byteOffset, token.byteLength).toString('utf8');
     } finally {
       token.fill(0);
     }

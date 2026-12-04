@@ -41,7 +41,7 @@ async function socket(): Promise<string> {
 }
 
 async function start(
-  resolveSecret: Parameters<typeof startSecretHttpServer>[0]['resolveSecret'],
+  resolveSecret: NonNullable<Parameters<typeof startSecretHttpServer>[0]['resolveSecret']>,
 ): Promise<string> {
   const socketPath = await socket();
   safe = await startSecretHttpServer({ socketPath, resolveSecret });
@@ -143,6 +143,13 @@ describe('Safe release', () => {
       phase: undefined,
       message: 'Secret resolution failed. No secret value was exposed.',
     });
+  });
+
+  it('reports a Safe that drops the connection as a Safe connection failure', async () => {
+    const socketPath = await socket();
+    raw = createServer((peer) => peer.once('data', () => peer.destroy()));
+    await new Promise<void>((resolve) => raw!.listen(socketPath, resolve));
+    await expect(release(socketPath)).rejects.toBeInstanceOf(SecretSafeUnavailableError);
   });
 
   it('reports an unreachable Safe as a Safe connection failure', async () => {

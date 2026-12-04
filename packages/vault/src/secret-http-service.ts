@@ -313,7 +313,10 @@ async function serveRelease(
     if (value.length === 0 || value.length > RELEASE_VALUE_BYTES) {
       throw new RestrictedHttpJsonRejectedError();
     }
-    writeFrame(socket, { type: 'value', value: Buffer.from(value).toString('base64') }, true);
+    // A view, not `Buffer.from(value)`: a copy could land in Node's shared pool, where
+    // the wipe below would not reach it.
+    const view = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+    writeFrame(socket, { type: 'value', value: view.toString('base64') }, true);
   } finally {
     value?.fill(0);
   }
@@ -441,13 +444,15 @@ export async function releaseSecretValue(options: {
 }): Promise<Uint8Array> {
   const generic = (): DopplerSecretResolutionError =>
     new DopplerSecretResolutionError('Secret resolution failed. No secret value was exposed.');
+  // A Safe that drops the connection or never answers is reported like an unreachable one,
+  // so the operator learns to look at the gateway rather than at Doppler.
   const answer = await exchange(
     options.socketPath,
     { type: 'release', version: 1, projectId: options.projectId, source: options.source },
     {
       timeoutMs: options.timeoutMs ?? CLIENT_TIMEOUT_MS,
       signal: options.signal,
-      failure: generic,
+      failure: () => new SecretSafeUnavailableError(),
     },
   );
   const value = valueFrameSchema.safeParse(answer);
