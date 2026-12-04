@@ -140,6 +140,17 @@ describe('resolveTurnAccount', () => {
     await expect(resolveTurnAccount(store(MAX, reassigned), lena, 'claude', 's1')).resolves.toEqual(
       { refusal: SESSION_ACCOUNT_UNAVAILABLE },
     );
+    // An explicitly chosen account serves even a person without a default.
+    const noDefault = {
+      userProviderConnections: {
+        get: async () => undefined,
+        getById: async (id: string) => accounts.get(id),
+        sessionConnection: async () => MAX,
+      },
+    } as never;
+    await expect(resolveTurnAccount(noDefault, lena, 'claude', 's1')).resolves.toEqual({
+      connectionId: MAX,
+    });
     // Without any account of the provider the existing refusal stands.
     await expect(resolveTurnAccount(store(null, new Map()), lena, 'claude', 's1')).resolves.toEqual(
       { refusal: 'Connect your Claude account in Verity to send messages with this model.' },

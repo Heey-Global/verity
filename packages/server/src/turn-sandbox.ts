@@ -98,20 +98,28 @@ export async function resolveTurnAccount(
   provider: TurnProvider | undefined,
   sessionId: string | undefined,
 ): Promise<TurnAccount> {
-  const refusal = await personalTurnRefusal(store, sandbox, provider);
-  if (refusal !== undefined) return { refusal };
-  if (sandbox.personlessIn !== undefined || provider === undefined || sessionId === undefined)
-    return {};
+  const unchosen = async (): Promise<TurnAccount> => {
+    const refusal = await personalTurnRefusal(store, sandbox, provider);
+    return refusal === undefined ? {} : { refusal };
+  };
+  if (
+    sandbox.personlessIn !== undefined ||
+    provider === undefined ||
+    sessionId === undefined ||
+    // OpenCode is one account per person; a stale choice never names one.
+    provider === 'opencode'
+  )
+    return unchosen();
   const chosen = await store.userProviderConnections.sessionConnection(sessionId, sandbox.userId);
-  if (chosen === null) return {};
-  // OpenCode is one account per person; a stale choice never names one.
-  if (provider === 'opencode') return {};
+  if (chosen === null) return unchosen();
   const connection = await store.userProviderConnections.getById(chosen);
   // A choice made for another provider's model says nothing about this one:
   // the person's default serves it. A removed account has already cleared the
   // choice. Only an account of this provider that no longer serves them refuses.
-  if (connection !== undefined && connection.provider !== provider) return {};
+  if (connection !== undefined && connection.provider !== provider) return unchosen();
   if (connection?.userId !== sandbox.userId) return { refusal: SESSION_ACCOUNT_UNAVAILABLE };
+  // Their own account, chosen for this session: it serves the turn whether or
+  // not they have a default.
   return { connectionId: connection.id };
 }
 

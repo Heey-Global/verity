@@ -64,7 +64,11 @@ export function createPersonalProviderCredentials(options: {
 
   const claudeProvider = (userId: string, connectionId: string): ClaudeOAuthTokenProvider => {
     const existing = claude.get(connectionId);
-    if (existing !== undefined) return existing;
+    // An account that now serves someone else gets a refresher of its own for
+    // them; the old one reads nothing for a person it no longer serves.
+    if (existing !== undefined && claudeOwners.get(connectionId)?.userId === userId)
+      return existing;
+    if (existing !== undefined) dropClaude(connectionId);
     // The login this refresher last read. Its refresh is written back only while
     // it is still the stored one, and only to this account.
     let source: string | undefined;
