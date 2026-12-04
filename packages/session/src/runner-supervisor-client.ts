@@ -1048,14 +1048,14 @@ export class SupervisorRunnerClient implements RunnerClient {
     if (opts.onSteer !== undefined || opts.onPermissionRequest !== undefined) {
       throw new Error('turn options are not yet supported by the supervisor worker');
     }
-    // Verity's own per-turn runtime context is the one part of `opts.env` that must
-    // survive: in-Sandbox helpers such as `verity-code-review` read it to start a
-    // reviewer on this turn's backend/model. Forward that allowlist only — never the
+    // Verity's per-turn runtime context (see broker-spawner.ts) is the one part of
+    // `opts.env` that must survive; forward that allowlist only — never the
     // Server's ambient environment.
     const SESSION_RUNTIME_ENV_KEYS = [
       'VERITY_SESSION_BACKEND',
       'VERITY_SESSION_MODEL',
       'VERITY_SESSION_ID',
+      'VERITY_SESSION_ACCOUNT',
     ];
     const sessionEnv: Record<string, string> = { VERITY_SESSION_ID: opts.storeSessionId };
     for (const key of SESSION_RUNTIME_ENV_KEYS) {

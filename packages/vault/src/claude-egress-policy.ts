@@ -7,6 +7,8 @@
  * the security boundary testable independently from CONNECT/TLS plumbing.
  */
 
+import { parseConnectionPlaceholder } from './provider-connection-placeholder.js';
+
 export const CLAUDE_EGRESS_ORIGIN = 'https://api.anthropic.com';
 export const CLAUDE_EGRESS_PLACEHOLDER = 'verity-claude-egress-placeholder-v1';
 
@@ -50,6 +52,8 @@ export interface ValidatedClaudeEgressRequest {
   url: URL;
   headers: Headers;
   redirect: 'manual';
+  /** The account the sandbox's bearer names; absent for its person's default. */
+  connectionId?: string;
 }
 
 const FORBIDDEN_CLIENT_HEADERS = new Set([
@@ -124,8 +128,11 @@ export function validateClaudeEgress(
     throw new ClaudeEgressPolicyError('Claude egress project identity does not match credential');
   }
   const headers = new Headers(request.headers);
-  const expected = `Bearer ${CLAUDE_EGRESS_PLACEHOLDER}`;
-  if (headers.get('authorization') !== expected) {
+  const authorization = headers.get('authorization');
+  const placeholder = authorization?.startsWith('Bearer ')
+    ? parseConnectionPlaceholder(CLAUDE_EGRESS_PLACEHOLDER, authorization.slice('Bearer '.length))
+    : undefined;
+  if (placeholder === undefined) {
     throw new ClaudeEgressPolicyError('Claude egress placeholder is missing');
   }
   if (headers.has('x-api-key')) {
@@ -136,7 +143,7 @@ export function validateClaudeEgress(
       throw new ClaudeEgressPolicyError(`Claude egress header is not allowed: ${name}`);
     }
   }
-  return { url, headers, redirect: 'manual' };
+  return { url, headers, redirect: 'manual', ...placeholder };
 }
 
 /** Inject a Server-only credential into an already validated request copy. */

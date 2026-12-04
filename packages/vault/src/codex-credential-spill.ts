@@ -11,7 +11,7 @@ export interface CodexSpillPayload {
 
 /** Encrypted write-ahead storage for the gateway-owned rotating Codex login. */
 export class CodexCredentialSpill {
-  constructor(private readonly path: string) {}
+  constructor(readonly path: string) {}
 
   async read(keyMaterial: string): Promise<CodexSpillPayload | undefined> {
     let stored: string;

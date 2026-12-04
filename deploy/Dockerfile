@@ -44,7 +44,14 @@ COPY apps/mobile/package.json apps/mobile/
 # attacks must not itself execute an arbitrary transitive `postinstall` as root at
 # build time. The server's deps (fastify, zod, ws, pglite, kysely) are pure JS/wasm
 # and need no build step; `tsc -b` compiles from source below.
-RUN npm ci --ignore-scripts
+#
+# The image build never runs the root agent CLIs, but their platform binaries are
+# about 800 MB of nearly incompressible data, and every CI build transfers this
+# layer from the build cache before it can compile. Removing them in the same
+# instruction keeps them out of the layer; a later RUN would not.
+RUN npm ci --ignore-scripts \
+    && rm -rf node_modules/@openai/codex/node_modules/@openai/codex-linux-* \
+        node_modules/@anthropic-ai/claude-agent-sdk-linux-*
 
 FROM builder-deps AS builder
 

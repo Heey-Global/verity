@@ -1,4 +1,7 @@
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
@@ -12,6 +15,41 @@ const outfile = /outfile = '([^']+)'/u.exec(
 )?.[1];
 
 describe('the committed runner worker bundle', () => {
+  it('accepts a named account in a supervisor start request', () => {
+    if (outfile === undefined) throw new Error('Runner worker bundle path missing');
+    const turnDir = mkdtempSync(join(tmpdir(), 'runner-account-'));
+    try {
+      const request = join(turnDir, 'request.json');
+      writeFileSync(
+        request,
+        JSON.stringify({
+          protocolVersion: 1,
+          kind: 'start-turn',
+          turnId: 'turn',
+          startCommandId: 'start',
+          sessionId: 'session',
+          backend: 'claude-acp',
+          worktree: turnDir,
+          cwd: turnDir,
+          prompt: '',
+          steerable: false,
+          permissionControl: false,
+          sessionEnv: { VERITY_SESSION_ACCOUNT: '0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e' },
+        }),
+        { mode: 0o600 },
+      );
+      const result = spawnSync(process.execPath, [outfile, request], {
+        encoding: 'utf8',
+        env: { VERITY_RUNNER_TURN_DIR: turnDir },
+        timeout: 10_000,
+      });
+      // Stop after startup validation by omitting the broker socket.
+      expect(result.stderr).toContain('runner worker requires the agent spawn broker');
+    } finally {
+      rmSync(turnDir, { recursive: true, force: true });
+    }
+  });
+
   it('names no module by where npm happened to install it', () => {
     expect(outfile, 'scripts/build-runner-worker.mjs no longer declares an outfile').toBeDefined();
     const bundle = readFileSync(outfile as string, 'utf8');

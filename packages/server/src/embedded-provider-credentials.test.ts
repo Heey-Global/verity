@@ -147,12 +147,29 @@ describe('embedded provider credentials', () => {
     const write = vi.fn(async () => {});
     expect(bindings.claudeOAuthTokenProvider).toBe(context.claudeCredentialSync.getAccessToken);
     expect(await bindings.personalClaudeAccessToken!('person')).toBe('personal-token');
+    await bindings.personalClaudeAccessToken!('person', 'account');
     await bindings.persistPersonalProviderCredentials!('person', 'opencode', write);
-    expect(context.personalProviderCredentials.claudeAccessToken).toHaveBeenCalledWith('person');
+    await bindings.persistPersonalProviderCredentials!('person', 'claude', write, 'account');
+    expect(context.personalProviderCredentials.claudeAccessToken).toHaveBeenCalledWith(
+      'person',
+      undefined,
+    );
+    // The account rides along, so a usage probe or a sign-in touches only it.
+    expect(context.personalProviderCredentials.claudeAccessToken).toHaveBeenCalledWith(
+      'person',
+      'account',
+    );
     expect(context.personalProviderCredentials.persist).toHaveBeenCalledWith(
       'person',
       'opencode',
       write,
+      undefined,
+    );
+    expect(context.personalProviderCredentials.persist).toHaveBeenCalledWith(
+      'person',
+      'claude',
+      write,
+      'account',
     );
   });
 
@@ -164,7 +181,9 @@ describe('embedded provider credentials', () => {
     const enabled = createEmbeddedProviderCredentialBindings(context);
     expect(readCodexAccessToken).not.toHaveBeenCalled();
     await enabled.codexGatewayCredentialFor!('person')();
-    expect(readCodexAccessToken).toHaveBeenCalledWith('/gateway.sock', 'person');
+    expect(readCodexAccessToken).toHaveBeenCalledWith('/gateway.sock', 'person', undefined);
+    await enabled.codexGatewayCredentialFor!('person', 'account')();
+    expect(readCodexAccessToken).toHaveBeenCalledWith('/gateway.sock', 'person', 'account');
   });
 
   it('materializes instance OpenCode settings before asking the gateway to refresh', async () => {

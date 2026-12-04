@@ -13,7 +13,12 @@ import type { DockerClient } from './docker.js';
 import { projectClonePath, type ProvisionerImpl } from './provisioner.js';
 import type { createEmbeddedSandboxTurnPreparation } from './embedded-sandbox-turn-preparation.js';
 import type { createEmbeddedAgentGatewayReadiness } from './embedded-agent-gateway-routing.js';
-import { personalTurnRefusal, resolveTurnSandbox } from './turn-sandbox.js';
+import {
+  resolveTurnAccount,
+  resolveTurnSandbox,
+  SESSION_ACCOUNT_UNAVAILABLE,
+} from './turn-sandbox.js';
+import { sessionAccountEnv } from './session-account-env.js';
 import { sandboxIdentity, sandboxRunnerDir } from './sandbox-identity.js';
 import {
   isProjectSettingsReader,
@@ -177,8 +182,13 @@ export function createEmbeddedSessionBackend(
         : isOpenCodeSession
           ? 'opencode'
           : undefined;
-    const loginRefusal = await personalTurnRefusal(store, turnSandbox, turnProvider);
-    if (loginRefusal !== undefined) throw new Error(loginRefusal);
+    const turnAccount = await resolveTurnAccount(
+      store,
+      turnSandbox,
+      turnProvider,
+      preparation.sessionId,
+    );
+    if (turnAccount.refusal !== undefined) throw new Error(turnAccount.refusal);
     if (!turnSandbox.projectDefault && runtime.provisioner?.ensurePersonalSandbox === undefined)
       throw new Error('Personal sandboxes need the project provisioner.');
     const supervisorRefusal = acpSupervisorWiringRefusal({
@@ -327,6 +337,10 @@ export function createEmbeddedSessionBackend(
           isClaudeSession,
           egressActive: claudeEgressActive,
         });
+        // A named account travels only in the routed placeholder; without the
+        // route the turn would run on whatever login the agent finds instead.
+        if (turnAccount.connectionId !== undefined && isClaudeSession && !egressRouted)
+          throw new Error(SESSION_ACCOUNT_UNAVAILABLE);
         return new DockerExecBackend({
           containerName: sandbox.containerName,
           hostProjectRoot: projectClonePath(hostCloneRoot, project),
@@ -337,6 +351,12 @@ export function createEmbeddedSessionBackend(
             ...claudeEgressAgentEnv({
               routed: egressRouted,
               connectorPort: config.claudeConnectorPort,
+            }),
+            // The account this turn runs on, in the agent's placeholder and for
+            // the in-Sandbox runner, which builds its own placeholder from it.
+            ...sessionAccountEnv(turnAccount.connectionId, {
+              claude: egressRouted,
+              codex: isCodexSession,
             }),
           },
         });

@@ -375,6 +375,10 @@ export {
   type ProviderConnectionKind,
   type UserProviderConnection,
   type UserProviderConnectionStatus,
+  type ProviderConnection,
+  type ProviderConnectionInput,
+  type ProviderConnectionOwnership,
+  type DefaultChoice,
 } from './user-provider-connections.js';
 export {
   ProjectSandboxStore,

@@ -17,6 +17,20 @@ const loginProvider = z.object({ provider: z.enum(['claude', 'codex']) }).strict
 const anyProvider = z.object({ provider: z.enum(['claude', 'codex', 'opencode']) }).strict();
 const loginSession = z.object({ sessionId: z.string().min(1).max(100) }).strict();
 const codeBody = z.object({ code: z.string().trim().min(1).max(4096) }).strict();
+const connectionId = z
+  .string()
+  .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u);
+const accountParams = z.object({ connectionId }).strict();
+/** Another account, or a new sign-in of one the person already has. */
+const loginBody = z
+  .union([
+    z.object({}).strict(),
+    z.object({ account: z.literal('add') }).strict(),
+    z.object({ account: connectionId }).strict(),
+  ])
+  .optional();
+const defaultBody = z.object({ connectionId: connectionId.nullable() }).strict();
+const renameBody = z.object({ label: z.string().trim().min(1).max(60).nullable() }).strict();
 const openCodeBody = z
   .object({
     baseUrl: z.string().trim().url().max(2048),
@@ -44,6 +58,7 @@ export function registerProviderConnectionRoutes(
       userId: string,
       provider: ProviderConnectionKind,
       write: () => Promise<void>,
+      connectionId?: string | null,
     ) => Promise<void>;
   },
 ): void {
@@ -51,7 +66,8 @@ export function registerProviderConnectionRoutes(
     userId: string,
     provider: ProviderConnectionKind,
     write: () => Promise<void>,
-  ): Promise<void> => deps.persist?.(userId, provider, write) ?? write();
+    connectionId?: string | null,
+  ): Promise<void> => deps.persist?.(userId, provider, write, connectionId) ?? write();
   const unsealed = () => {
     if (deps.secretCipher?.isSealed() === true) throw new SealedError();
   };
@@ -60,16 +76,36 @@ export function registerProviderConnectionRoutes(
     reply.header('cache-control', 'no-store');
     const userId = viewerId(request);
     const ownsInstance = deps.administratorAccounts.owns(userId);
-    const connections = ownsInstance
-      ? await deps.administratorAccounts.status()
-      : await deps.store.userProviderConnections.status(userId);
+    const own = await deps.store.userProviderConnections.status(userId);
+    const instance = ownsInstance ? await deps.administratorAccounts.status() : [];
+    const models = (value: string | null) =>
+      value === null ? [] : value.split('\n').filter(Boolean);
     return {
-      connections: connections.map((connection) => ({
-        provider: connection.provider,
-        baseUrl: connection.baseUrl,
-        models: connection.models === null ? [] : connection.models.split('\n').filter(Boolean),
-        updatedAt: connection.updatedAt.toISOString(),
-      })),
+      // The instance logins first: they are the administrator's default unless
+      // they chose one of their own accounts.
+      connections: [
+        ...instance.map((connection) => ({
+          provider: connection.provider,
+          baseUrl: connection.baseUrl,
+          models: models(connection.models),
+          updatedAt: connection.updatedAt.toISOString(),
+          label: null,
+          managed: false,
+          isDefault: !own.some(
+            (account) => account.provider === connection.provider && account.isDefault,
+          ),
+        })),
+        ...own.map((connection) => ({
+          id: connection.id,
+          provider: connection.provider,
+          baseUrl: connection.baseUrl,
+          models: models(connection.models),
+          updatedAt: connection.updatedAt.toISOString(),
+          label: connection.label,
+          managed: connection.kind === 'managed',
+          isDefault: connection.isDefault,
+        })),
+      ],
       // The administrator's turns fall back to the instance login, which was theirs.
       usesInstanceLogins: ownsInstance,
     };
@@ -78,8 +114,33 @@ export function registerProviderConnectionRoutes(
   app.post('/me/provider-connections/:provider/login', async (request, reply) => {
     unsealed();
     const { provider } = loginProvider.parse(request.params);
+    const parsed = loginBody.parse(request.body ?? undefined);
+    // An empty body is the plain sign-in of the default account.
+    const body = parsed !== undefined && 'account' in parsed ? parsed : undefined;
+    const userId = viewerId(request);
     reply.header('cache-control', 'no-store');
-    return { login: await deps.agentLogin.start(provider, viewerId(request)) };
+    if (body !== undefined && body.account !== 'add') {
+      const current = await deps.store.userProviderConnections.getById(body.account);
+      // Only one's own personal account can be signed in again; a managed one is
+      // the administrator's to renew.
+      if (
+        current?.kind !== 'personal' ||
+        current.userId !== userId ||
+        current.provider !== provider
+      )
+        return reply.code(404).send({ error: 'account not found' });
+    }
+    return {
+      login: await deps.agentLogin.start(
+        provider,
+        userId,
+        body === undefined
+          ? undefined
+          : body.account === 'add'
+            ? { kind: 'add' }
+            : { kind: 'replace', connectionId: body.account },
+      ),
+    };
   });
 
   app.get('/me/provider-connections/logins/:sessionId', async (request, reply) => {
@@ -136,6 +197,70 @@ export function registerProviderConnectionRoutes(
     return { provider: 'opencode', baseUrl: input.data.baseUrl, models };
   });
 
+  // One of the person's own accounts (ADR 0023 §3a). A managed account is not
+  // theirs to remove; it goes back when the administrator unassigns it.
+  app.delete('/me/provider-connections/accounts/:connectionId', async (request, reply) => {
+    unsealed();
+    const { connectionId: id } = accountParams.parse(request.params);
+    const userId = viewerId(request);
+    const current = await deps.store.userProviderConnections.getById(id);
+    if (current?.kind !== 'personal' || current.userId !== userId)
+      return reply.code(404).send({ error: 'account not found' });
+    await persist(
+      userId,
+      current.provider,
+      async () => {
+        // The administrator's default without one of their own is the instance login.
+        await deps.store.userProviderConnections.remove(
+          userId,
+          id,
+          !deps.administratorAccounts.owns(userId),
+        );
+      },
+      id,
+    );
+    return reply.code(204).send();
+  });
+
+  app.patch('/me/provider-connections/accounts/:connectionId', async (request, reply) => {
+    unsealed();
+    const { connectionId: id } = accountParams.parse(request.params);
+    const { label } = renameBody.parse(request.body);
+    const current = await deps.store.userProviderConnections.getById(id);
+    if (current?.kind !== 'personal' || current.userId !== viewerId(request))
+      return reply.code(404).send({ error: 'account not found' });
+    await deps.store.userProviderConnections.rename(id, label);
+    return reply.code(204).send();
+  });
+
+  /** The account the person's new sessions start on for a provider; `null`
+   *  gives the administrator their instance login back. */
+  app.put('/me/provider-connections/:provider/default', async (request, reply) => {
+    unsealed();
+    const { provider } = loginProvider.parse(request.params);
+    const { connectionId: id } = defaultBody.parse(request.body);
+    const userId = viewerId(request);
+    if (id === null && !deps.administratorAccounts.owns(userId))
+      return reply.code(400).send({ error: 'choose one of your accounts' });
+    const chosen = await persist(
+      userId,
+      provider,
+      () =>
+        deps.store.userProviderConnections.setDefault(userId, provider, id).then((ok) => {
+          if (!ok) throw new AccountNotFound();
+        }),
+      null,
+    ).then(
+      () => true,
+      (error: unknown) => {
+        if (error instanceof AccountNotFound) return false;
+        throw error;
+      },
+    );
+    if (!chosen) return reply.code(404).send({ error: 'account not found' });
+    return reply.code(204).send();
+  });
+
   app.delete('/me/provider-connections/:provider', async (request, reply) => {
     const { provider } = anyProvider.parse(request.params);
     const userId = viewerId(request);
@@ -147,3 +272,5 @@ export function registerProviderConnectionRoutes(
     return reply.code(204).send();
   });
 }
+
+class AccountNotFound extends Error {}

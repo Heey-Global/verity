@@ -5,14 +5,15 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createEmbeddedSessionBackend } from './embedded-session-backend.js';
-import { resolveTurnSandbox, personalTurnRefusal } from './turn-sandbox.js';
+import { resolveTurnSandbox, resolveTurnAccount } from './turn-sandbox.js';
 import { waitForSandboxTurnReadiness } from './sandbox-turn-readiness.js';
 import { DockerExecBackend } from './project-backend.js';
 import { CONTROL_PLANE_PROJECT_ID } from './control-plane-project.js';
 
 vi.mock('./turn-sandbox.js', () => ({
   resolveTurnSandbox: vi.fn(),
-  personalTurnRefusal: vi.fn(),
+  resolveTurnAccount: vi.fn(),
+  SESSION_ACCOUNT_UNAVAILABLE: 'account unavailable',
 }));
 vi.mock('./sandbox-turn-readiness.js', () => ({ waitForSandboxTurnReadiness: vi.fn() }));
 
@@ -111,7 +112,7 @@ function fixture() {
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(resolveTurnSandbox).mockResolvedValue({ userId: 'person', projectDefault: true });
-  vi.mocked(personalTurnRefusal).mockResolvedValue(undefined);
+  vi.mocked(resolveTurnAccount).mockResolvedValue({});
 });
 const directories: string[] = [];
 afterEach(async () => {
@@ -152,7 +153,7 @@ describe('embedded session backend', () => {
 
   it('refuses missing personal credentials before preparing a sandbox', async () => {
     const f = fixture();
-    vi.mocked(personalTurnRefusal).mockResolvedValue('Connect your account');
+    vi.mocked(resolveTurnAccount).mockResolvedValue({ refusal: 'Connect your account' });
     await expect(f.resolve()).rejects.toThrow('Connect your account');
     expect(f.context.serializeProjectTurnPreparation).not.toHaveBeenCalled();
     expect(f.context.refreshAgentGatewayCredential).not.toHaveBeenCalled();
