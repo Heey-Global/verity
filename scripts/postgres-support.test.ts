@@ -152,18 +152,19 @@ describe('checking a pin against the registry', () => {
   const entry = catalog.majors[0]!;
   const fakeRegistry = (env: string[], architectures = ['amd64', 'arm64']) =>
     (async (url: string) => {
-      const body = url.startsWith('https://auth.docker.io')
-        ? { token: 't' }
-        : url.includes('/blobs/')
-          ? { config: { Env: env } }
-          : url.endsWith(entry.image.slice(entry.image.indexOf('@') + 1))
-            ? {
-                manifests: architectures.map((architecture) => ({
-                  digest: `sha256:${architecture}`,
-                  platform: { os: 'linux', architecture },
-                })),
-              }
-            : { config: { digest: 'sha256:config' } };
+      const body =
+        new URL(url).origin === 'https://auth.docker.io'
+          ? { token: 't' }
+          : url.includes('/blobs/')
+            ? { config: { Env: env } }
+            : url.endsWith(entry.image.slice(entry.image.indexOf('@') + 1))
+              ? {
+                  manifests: architectures.map((architecture) => ({
+                    digest: `sha256:${architecture}`,
+                    platform: { os: 'linux', architecture },
+                  })),
+                }
+              : { config: { digest: 'sha256:config' } };
       return { ok: true, status: 200, json: async () => body };
     }) as unknown as typeof fetch;
 
