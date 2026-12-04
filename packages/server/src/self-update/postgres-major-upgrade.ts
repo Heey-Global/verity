@@ -831,6 +831,9 @@ async function provenTarget(
   return now;
 }
 
+/** The old major cannot come back: its cluster is gone, or it was started and does not serve. */
+class PutBackImpossible extends Error {}
+
 /**
  * Put the old major back on its untouched cluster and move the new one aside.
  * `false` when the old major is back but the new cluster still sits at `<to>/`. */
@@ -842,7 +845,14 @@ async function putBack(context: Context, record: PostgresUpgradeRecord): Promise
   // Checked BEFORE the old image is started: on a missing directory its entrypoint
   // would initialise an empty cluster there and the revert would "succeed" onto it.
   // Run on the image that is serving: the target may never have been pulled.
-  await onVolume(context, 'upgrade-revert-check', current.image, current.volume, HAS_FROM);
+  try {
+    await onVolume(context, 'upgrade-revert-check', current.image, current.volume, HAS_FROM);
+  } catch (error) {
+    // The script's own verdict is final; a worker that could not run is not.
+    if (/upgrade-revert-check exited 3:/.test(describe(error)))
+      throw new PutBackImpossible(describe(error));
+    throw error;
+  }
   if (from !== null && current.image !== from) {
     context.log(`putting PostgreSQL ${String(record.fromMajor)} back on its own cluster`);
     await docker.replaceContainerImage!(current.id, from, undefined, {
@@ -852,9 +862,14 @@ async function putBack(context: Context, record: PostgresUpgradeRecord): Promise
   }
   const now = await serving(context);
   // Proven BEFORE the new cluster moves aside: until then it can still be switched back.
-  const major = await provenMajor(context, now.id, now.image);
+  let major: number;
+  try {
+    major = await provenMajor(context, now.id, now.image);
+  } catch (error) {
+    throw new PutBackImpossible(`the old major does not serve: ${describe(error)}`);
+  }
   if (major !== record.fromMajor)
-    throw new Error(
+    throw new PutBackImpossible(
       `PostgreSQL ${String(major)} is serving after putting ${String(record.fromMajor)} back`,
     );
   // The old major is back and proven; moving the new cluster aside is cleanup now, and
@@ -983,6 +998,9 @@ export async function revertPostgresMajorUpgrade(
   try {
     settled = await putBack(context, record);
   } catch (error) {
+    // Anything short of a definitive verdict is retried by the next rollback pass, with
+    // the record still `reverting`; only an old major that cannot return keeps the new.
+    if (!(error instanceof PutBackImpossible)) throw error;
     // The old major cannot come back (its cluster is gone, or it will not serve). If the
     // new one is serving and proven, keep it: the Server image is the same on both sides,
     // so the rollback can still bring the Server back instead of holding it down.

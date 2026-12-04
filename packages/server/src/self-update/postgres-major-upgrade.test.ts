@@ -503,6 +503,28 @@ describe('a guided PostgreSQL major upgrade', () => {
     expect(listing(h.volume)).toEqual(['18', '19']);
   });
 
+  it('retries a put-back that failed for a passing reason instead of keeping the new major', async () => {
+    const h = host();
+    await writePostgresUpgrade(h.state, h.record);
+    await runPostgresMajorUpgrade(await h.options());
+    const list = h.docker.listContainers!.bind(h.docker);
+    let calls = 0;
+    // Only the first call fails: Docker is fine again by the time a fallback could act.
+    h.docker.listContainers = async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('Docker is briefly unavailable');
+      return list();
+    };
+    await expect(revertPostgresMajorUpgrade(await h.options())).rejects.toThrow(/briefly/);
+    expect(h.postgres.image).toBe(NEW);
+    expect((await readPostgresUpgrade(h.state))?.phase).toBe('reverting');
+    expect(listing(h.volume)).toEqual(['18', '19']);
+    h.docker.listContainers = list;
+    await revertPostgresMajorUpgrade(await h.options());
+    expect(h.postgres.image).toBe(OLD);
+    expect((await readPostgresUpgrade(h.state))?.phase).toBe('reverted');
+  });
+
   it('keeps the proven new major when the old cluster cannot be put back', async () => {
     const h = host();
     await writePostgresUpgrade(h.state, h.record);
