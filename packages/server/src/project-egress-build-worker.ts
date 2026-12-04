@@ -68,8 +68,15 @@ export async function superviseProtectedBuild(
           await retry({ operation: 'heartbeat', ...reference });
         } catch (error) {
           const current = await retry({ operation: 'status', ...reference });
-          if ('record' in current && confirmed(current))
-            return { success: current.record.phase === 'succeeded' };
+          if ('record' in current && confirmed(current)) {
+            if (current.record.phase === 'succeeded') return { success: true };
+            return {
+              success: false,
+              ...(error instanceof ProtectedBuildFailure
+                ? { failure: protectedBuildFailure(error) }
+                : {}),
+            };
+          }
           throw error;
         }
       }

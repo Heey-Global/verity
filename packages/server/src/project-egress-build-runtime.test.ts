@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createProtectedBuildRuntime,
@@ -117,6 +118,31 @@ function fixture() {
   };
 }
 describe('protected build fixed host runtime', () => {
+  it.runIf(process.env.VERITY_TEST_SYSTEMD_MOUNTS === '1')(
+    'mounts the resolver runtime directory without propagation on a systemd host',
+    () => {
+      const plan = protectedBuildLaunch(request, anchor);
+      const mountProperties = plan.args.filter((argument) =>
+        /^--property=(PrivateMounts|MountFlags|TemporaryFileSystem|ProtectSystem)=/u.test(argument),
+      );
+      const mountInfo = execFileSync(
+        plan.executable,
+        [
+          '--wait',
+          '--pipe',
+          '--collect',
+          ...mountProperties,
+          '/usr/bin/cat',
+          '/proc/self/mountinfo',
+        ],
+        { encoding: 'utf8', timeout: 15_000 },
+      );
+      const runtimeMount = mountInfo.split('\n').find((line) => line.split(' ')[4] === '/run');
+      expect(runtimeMount).toMatch(/ - tmpfs /u);
+      expect(runtimeMount).not.toMatch(/ (?:shared|master):/u);
+    },
+    20_000,
+  );
   it('prepares no workload, then records launch intent before starting fixed supervisor', async () => {
     const f = fixture();
     const runtime = createProtectedBuildRuntime(f.io);
@@ -172,6 +198,7 @@ describe('protected build fixed host runtime', () => {
     ]);
     expect(plan.args).toContain(`--property=NetworkNamespacePath=${anchor.namespacePath}`);
     expect(plan.args).toContain('--slice=verity-buildkit.slice');
+    expect(plan.args).toContain('--property=MountFlags=private');
     expect(plan.args).toContain(
       '--property=TemporaryFileSystem=/run:rw,size=64M /var/lib/cni:rw,size=16M',
     );

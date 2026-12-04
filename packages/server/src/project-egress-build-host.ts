@@ -837,16 +837,12 @@ export async function createNativeProtectedBuildHost(options: NativeProtectedBui
       closeSync(sourceFd);
     }
   };
-  const exportResult = async (request: ProtectedBuildRequest) => {
+  const exportBuildLog = async (request: ProtectedBuildRequest) => {
     try {
       await exportFile(request, 'build.log');
     } catch {
-      // Optional diagnostics cannot turn a stopped attempt into an unknown process.
+      // Optional diagnostics cannot block cleanup of a stopped attempt.
     }
-    const result = protectedBuildResult.safeParse(
-      await privateRead(join(folder(request), 'result.json')),
-    );
-    if (result.success && result.data.state === 'succeeded') await exportFile(request, 'image.tar');
   };
   const runtime = createProtectedBuildRuntime({
     networks,
@@ -953,25 +949,22 @@ export async function createNativeProtectedBuildHost(options: NativeProtectedBui
       if (!raw || typeof raw !== 'object' || !('request' in raw)) return 'failed';
       const request = protectedBuildRequest.parse(raw.request);
       if (unit(request) !== name) return 'failed';
-      if (value.Result !== 'success') {
-        try {
-          await exportFile(request, 'build.log');
-        } catch {
-          /* Diagnostics are optional. */
-        }
-        return 'failed';
-      }
+      await exportBuildLog(request);
+      if (value.Result !== 'success') return 'failed';
       const result = protectedBuildResult.safeParse(
         await privateRead(join(folder(request), 'result.json')),
       );
       if (!result.success || result.data.state !== 'succeeded') return 'failed';
-      await exportResult(request);
+      await exportFile(request, 'image.tar');
       return 'succeeded';
     },
     stop: stopUnit,
     // Termination proof must survive disposal of the Server's exported artifacts.
     ended,
     async cleanup(request, plan) {
+      // Renewal failures can go straight to containment and skip the status path.
+      // The runtime has already verified the unit ended before removing its files.
+      await exportBuildLog(request);
       const server = dns.get(attemptKey(request));
       if (server) {
         await new Promise<void>((accept, reject) =>

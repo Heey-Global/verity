@@ -98,20 +98,31 @@ describe('protected build worker supervision', () => {
   });
 });
 
-it('recovers completion between a running status and heartbeat refusal', async () => {
-  let statuses = 0;
-  const command = vi.fn(async (input: ProtectedBuildCommand): Promise<ProtectedBuildReply> => {
-    if (input.operation === 'health') return { version: 1, available: true };
-    if (input.operation === 'heartbeat') throw new Error('terminal');
-    if (input.operation === 'status')
-      return ++statuses === 1 ? record(false) : record(true, 'succeeded');
-    return record(false);
-  });
-  expect(await superviseProtectedBuild(request, command, { pause: async () => undefined })).toEqual(
-    { success: true },
-  );
-  expect(command.mock.calls.some(([input]) => input.operation === 'cancel')).toBe(false);
-});
+it.each(['succeeded', 'failed'] as const)(
+  'reports a confirmed %s build after heartbeat refusal',
+  async (phase) => {
+    let statuses = 0;
+    const correlationId = '22222222-2222-4222-8222-222222222222';
+    const command = vi.fn(async (input: ProtectedBuildCommand): Promise<ProtectedBuildReply> => {
+      if (input.operation === 'health') return { version: 1, available: true };
+      if (input.operation === 'heartbeat')
+        throw new ProtectedBuildFailure('renew_failed', { correlationId });
+      if (input.operation === 'status')
+        return ++statuses === 1
+          ? record(false)
+          : { version: 1, record: { request, phase, ended: true } };
+      return record(false);
+    });
+    expect(
+      await superviseProtectedBuild(request, command, { pause: async () => undefined }),
+    ).toEqual(
+      phase === 'succeeded'
+        ? { success: true }
+        : { success: false, failure: { reason: 'renew_failed', correlationId } },
+    );
+    expect(command.mock.calls.some(([input]) => input.operation === 'cancel')).toBe(false);
+  },
+);
 
 it('releases a failed begin only after matching terminal cancellation confirmation', async () => {
   const command = vi.fn(async (input: ProtectedBuildCommand): Promise<ProtectedBuildReply> => {

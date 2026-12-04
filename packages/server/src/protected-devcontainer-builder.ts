@@ -105,6 +105,10 @@ export function createProtectedDevcontainerBuilder(options: {
               ? ` (${outcome.failure.reason}${outcome.failure.detail ? `: ${outcome.failure.detail}` : ''}; reference ${outcome.failure.correlationId ?? 'unavailable'})`
               : ''),
         );
+        if (outcome.failure) {
+          // Provisioning preserves ERROR lines even when long build output fills its tail.
+          Object.assign(failure, { stdout: `ERROR: ${failure.message}` });
+        }
         let fd: number | undefined;
         try {
           fd = openSync(
