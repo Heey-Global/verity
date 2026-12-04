@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
 # Full capture and installer recovery on separate disposable Docker hosts.
 set -euo pipefail
-image=${1:?usage: verity-backup-restore-smoke <server-image> <daemon-fixture-image> <image-archive>}
-fixture_image=${2:?daemon fixture image required}
-archive=${3:?server image archive required}
+if [[ $# != 4 || ( $1 != rejection && $1 != acceptance && $1 != ownership ) ]]; then
+  echo 'usage: verity-backup-restore-smoke <rejection|acceptance|ownership> <server-image> <daemon-fixture-image> <image-archive>' >&2
+  exit 2
+fi
+part=$1
+image=${2:?server image required}
+fixture_image=${3:?daemon fixture image required}
+archive=${4:?server image archive required}
 : "${GITHUB_RUN_ID:?CI run identity required}"
 : "${GITHUB_RUN_ATTEMPT:?CI attempt required}"
 : "${RUNNER_TEMP:?private CI temporary directory required}"
 outer=unix:///var/run/docker.sock
 work=$(mktemp -d "$RUNNER_TEMP/verity-backup-restore.XXXXXXXX")
 chmod 0700 "$work"
-prefix="verity-backup-restore-dind-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+prefix="verity-backup-restore-dind-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$part"
 original="$prefix-original"
 fresh="$prefix-fresh"
 first_fresh=$fresh
@@ -49,7 +54,7 @@ trap cleanup EXIT
 # under test. A preparation touches only its own daemon, volume and socket
 # directory, and its result is adopted only after it succeeded (finish_host).
 prepare_host() {
-  local daemon_name=$1 socket daemon_id digest
+  local daemon_name=$1 socket daemon_id digest phase_started=$SECONDS
   [[ $daemon_name = "$original" || $daemon_name = "$fresh" || $daemon_name = "$second" ]]
   local socket_dir="$work/${daemon_name##*-}"
   mkdir -m 0700 "$socket_dir"
@@ -69,7 +74,11 @@ prepare_host() {
   [[ -n $daemon_id && $daemon_id != "$(host_docker info --format '{{.ID}}')" ]]
   [[ $daemon_id = "$(inside docker info --format '{{.ID}}')" ]]
   [[ -z $(inner ps -aq) && -z $(inner volume ls -q) ]]
+  printf 'Recovery timing (%s): daemon ready in %ss\n' "${daemon_name##*-}" "$((SECONDS - phase_started))"
+  phase_started=$SECONDS
   inner load --input "$archive" >/dev/null
+  printf 'Recovery timing (%s): candidate loaded in %ss\n' "${daemon_name##*-}" "$((SECONDS - phase_started))"
+  phase_started=$SECONDS
   inner run -d --name restore-registry --publish 80:5000 --publish 443:5000 "$registry" >/dev/null
   for attempt in $(seq 1 120); do
     if inside curl --fail --silent http://127.0.0.1/v2/ >/dev/null; then break; fi
@@ -81,6 +90,7 @@ prepare_host() {
   digest=$(inner image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$repo:restore-acceptance" | awk -v prefix="$repo@sha256:" 'index($0,prefix)==1 {print;exit}')
   [[ $digest =~ ^ghcr.io/heey-global/verity/verity-server@sha256:[a-f0-9]{64}$ ]]
   inner pull --quiet "$digest" >/dev/null
+  printf 'Recovery timing (%s): candidate available by digest in %ss\n' "${daemon_name##*-}" "$((SECONDS - phase_started))"
   inside mkdir -p "$root"
   host_docker cp "$repo_root/.github/scripts/backup-restore-docker.mjs" "$daemon_name:$root/driver.mjs"
   host_docker cp "$repo_root/.github/scripts/backup-restore-diagnostics.mjs" "$daemon_name:$root/backup-restore-diagnostics.mjs"
@@ -94,9 +104,10 @@ begin_host() {
   preparing[$1]=$!
 }
 finish_host() {
-  local name=$1 status=0
+  local name=$1 status=0 wait_started=$SECONDS
   [[ -n ${preparing[$name]:-} ]]
   wait "${preparing[$name]}" || status=$?
+  printf 'Recovery timing (%s): waited %ss for preparation\n' "${name##*-}" "$((SECONDS - wait_started))" >&2
   unset "preparing[$name]"
   cat "$work/${name##*-}.prepare.log" >&2
   if [[ $status != 0 ]]; then
@@ -160,93 +171,6 @@ prepare_reviewed() {
   run_driver advance
 }
 
-begin_host "$original"
-finish_host "$original"
-original_id=$daemon_id
-original_digest=$digest
-# Prepared while the original captures; it is adopted only after the original
-# host is gone, so the restore below still runs without it.
-begin_host "$fresh"
-run_driver capture
-echo '--- recovery: actual ENOSPC on a private destination'
-run_driver destination-full
-mkdir -m 0700 "$work/copied"
-host_docker cp "$original:$root/backup" "$work/copied/backup"
-host_docker cp "$original:$root/input" "$work/copied/input"
-# This tiny intentionally unsupported image represents a downloadable historical release.
-host_docker cp "$original:$root/unsupported-release.tar" "$work/unsupported-release.tar"
-# This deletes the source database, source projects, original identity and local deduplication index.
-host_docker rm -f "$original" >/dev/null
-host_docker volume rm "$original-data" >/dev/null
-finish_host "$fresh"
-[[ $daemon_id != "$original_id" && $digest = "$original_digest" ]]
-host_docker cp "$work/copied/." "$fresh:$root"
-inner load --input "$work/unsupported-release.tar" >/dev/null
-inner push --quiet "$repo:restore-unsupported" >/dev/null
-inside test ! -e "$root/original"
-inside test ! -e "$root/original-index"
-
-run_driver seed-compose
-
-echo '--- recovery: wrong recovery key and retry'
-run_driver begin
-run_driver wrong-key
-run_driver abort
-echo '--- recovery: unauthenticated historical release and snapshot rejection'
-run_driver begin
-run_driver bad-release
-run_driver abort
-run_driver begin
-# Damage only the copied snapshot, then restore its bytes before retrying.
-snapshot="$root/backup/repositories/$(inside jq -r .repository "$root/input")/snapshots/$(inside jq -r .sequence "$root/input")-manual"
-[[ -n $snapshot ]]
-inside cp "$snapshot" "$root/snapshot-original"
-inside sh -c 'printf tampered > "$1"' sh "$snapshot"
-run_driver rejected-snapshot
-inside cp "$root/snapshot-original" "$snapshot"
-run_driver abort
-# The verification root is a genuinely constrained filesystem, below its 64 MiB reserve.
-run_driver no-space
-run_driver unsupported
-run_driver abort
-
-echo '--- recovery: copied revocation history missing requires explicit review'
-inside mv "$root/backup/revocations" "$root/revocations-held"
-run_driver begin
-for step in 1 2 3; do run_driver advance; done
-run_driver inspect-missing-history
-run_driver abort
-inside mv "$root/revocations-held" "$root/backup/revocations"
-
-echo '--- recovery: actual process interruption after each preparation transition'
-for effect in verify stage trial review; do
-  run_driver begin
-  case "$effect" in
-    verify) ;;
-    stage) run_driver advance ;;
-    trial) run_driver advance; run_driver advance ;;
-    review) run_driver advance; run_driver advance; run_driver advance; run_driver review ;;
-  esac
-  expect_interruption "$effect"
-  run_driver advance
-  run_driver abort
-done
-echo '--- recovery: interrupted publication and abort restore only owned resources'
-prepare_reviewed
-expect_interruption promote
-run_driver abort
-run_driver assert-aborted
-
-echo '--- recovery: preserved identity, master authentication and restart-safe acceptance'
-prepare_reviewed
-run_driver late-revoke
-expect_interruption promote
-run_driver advance
-run_driver assert-restored
-expect_interruption accept
-run_driver advance
-expect_interruption initialize
-
 activate_installer() {
   local payload monitor status=0
   inside mkdir -p /opt/verity-install
@@ -271,11 +195,7 @@ activate_installer() {
     return "$status"
   fi
 }
-activate_installer
-run_driver verify-api
 
-run_driver verify-restored-schedule
-run_driver assert-prerequisites
 build_test_image() {
 inside mkdir -p "$root/enabled-build"
 host_docker exec -i "$fresh" sh -c 'cat >"$1/Dockerfile"' sh "$root/enabled-build" <<'DOCKERFILE'
@@ -324,6 +244,126 @@ install_test_image() {
     return "$status"
   fi
 }
+
+accept_new_identity() {
+  new_identity=1
+  prepare_reviewed
+  run_driver advance
+  run_driver assert-restored
+  run_driver advance
+  activate_installer
+  run_driver verify-api
+}
+
+begin_host "$original"
+# Prepared alongside the original, whose capture would otherwise leave the
+# fresh host's candidate load on the critical path. It is adopted only after
+# the original host is gone, so the restore below still runs without it.
+begin_host "$fresh"
+finish_host "$original"
+original_id=$daemon_id
+original_digest=$digest
+run_driver capture
+echo '--- recovery setup: actual ENOSPC on a private destination'
+run_driver destination-full
+mkdir -m 0700 "$work/copied"
+host_docker cp "$original:$root/backup" "$work/copied/backup"
+host_docker cp "$original:$root/input" "$work/copied/input"
+# This tiny intentionally unsupported image represents a downloadable historical release.
+host_docker cp "$original:$root/unsupported-release.tar" "$work/unsupported-release.tar"
+# This deletes the source database, source projects, original identity and local deduplication index.
+host_docker rm -f "$original" >/dev/null
+host_docker volume rm "$original-data" >/dev/null
+finish_host "$fresh"
+[[ $daemon_id != "$original_id" && $digest = "$original_digest" ]]
+printf 'Recovery %s candidate: %s\n' "$part" "$digest"
+host_docker cp "$work/copied/." "$fresh:$root"
+inner load --input "$work/unsupported-release.tar" >/dev/null
+inner push --quiet "$repo:restore-unsupported" >/dev/null
+inside test ! -e "$root/original"
+inside test ! -e "$root/original-index"
+
+run_driver seed-compose
+
+case "$part" in
+rejection)
+echo '--- recovery: wrong recovery key and retry'
+run_driver begin
+run_driver wrong-key
+run_driver abort
+echo '--- recovery: unauthenticated historical release'
+run_driver begin
+run_driver bad-release
+run_driver abort
+echo '--- recovery: damaged snapshot'
+run_driver begin
+# Damage only the copied snapshot, then restore its bytes before retrying.
+snapshot="$root/backup/repositories/$(inside jq -r .repository "$root/input")/snapshots/$(inside jq -r .sequence "$root/input")-manual"
+[[ -n $snapshot ]]
+inside cp "$snapshot" "$root/snapshot-original"
+inside sh -c 'printf tampered > "$1"' sh "$snapshot"
+run_driver rejected-snapshot
+inside cp "$root/snapshot-original" "$snapshot"
+run_driver abort
+# The verification root is a genuinely constrained filesystem, below its 64 MiB reserve.
+echo '--- recovery: insufficient storage'
+run_driver no-space
+echo '--- recovery: unsupported recovery release'
+run_driver unsupported
+run_driver abort
+
+echo '--- recovery: copied revocation history missing requires explicit review'
+inside mv "$root/backup/revocations" "$root/revocations-held"
+run_driver begin
+for step in 1 2 3; do run_driver advance; done
+run_driver inspect-missing-history
+run_driver abort
+inside mv "$root/revocations-held" "$root/backup/revocations"
+
+echo '--- recovery: actual process interruption after each preparation transition'
+for effect in verify stage trial review; do
+  run_driver begin
+  case "$effect" in
+    verify) ;;
+    stage) run_driver advance ;;
+    trial) run_driver advance; run_driver advance ;;
+    review) run_driver advance; run_driver advance; run_driver advance; run_driver review ;;
+  esac
+  expect_interruption "$effect"
+  run_driver advance
+  run_driver abort
+done
+echo '--- recovery: interrupted publication and abort restore only owned resources'
+prepare_reviewed
+expect_interruption promote
+run_driver abort
+run_driver assert-aborted
+
+echo '--- recovery: successful restore after all aborts'
+prepare_reviewed
+run_driver late-revoke
+run_driver advance
+run_driver assert-restored
+run_driver advance
+inside jq -e '.phase == "accepted"' "$root/host/restore/job" >/dev/null
+echo 'Recovery rejection passed: capture and ENOSPC, wrong key, unauthenticated release, damaged snapshot, insufficient storage, unsupported release, missing revocation history, interrupted preparation, interrupted publication and successful restore after aborts.'
+;;
+acceptance)
+echo '--- recovery: preserved identity, master authentication and restart-safe acceptance'
+prepare_reviewed
+run_driver late-revoke
+expect_interruption promote
+run_driver advance
+run_driver assert-restored
+expect_interruption accept
+run_driver advance
+expect_interruption initialize
+
+activate_installer
+run_driver verify-api
+
+run_driver verify-restored-schedule
+run_driver assert-prerequisites
 build_test_image
 install_test_image "$enabled_digest"
 run_driver verify-enabled-restart
@@ -361,7 +401,6 @@ run_driver verify-rotated-api
 run_driver retired-identity
 
 echo '--- recovery: interrupted rollback refences resumed managed writers'
-begin_host "$second"
 new_identity=1
 prepare_reviewed
 run_driver advance
@@ -374,14 +413,13 @@ run_driver abort
 run_driver assert-aborted
 
 echo '--- recovery: new identity retains no old device credentials'
-new_identity=1
-prepare_reviewed
-run_driver advance
-run_driver assert-restored
-run_driver advance
-activate_installer
-run_driver verify-api
+accept_new_identity
+echo 'Recovery acceptance passed: capture and ENOSPC, preserved identity, root helper, identity rotation, interrupted rollback and new identity.'
+;;
+ownership)
 echo '--- recovery: two independently accepted hosts retain and collect only owned repositories'
+begin_host "$second"
+accept_new_identity
 run_driver owned-maintenance
 host_docker cp "$first_fresh:$root/ownership-result" "$work/first-ownership.json"
 host_docker cp "$first_fresh:$root/new-backups/repositories" "$work/peer-repositories"
@@ -392,7 +430,7 @@ if (( ${#parked_containers[@]} )); then inner stop "${parked_containers[@]}" >/d
 fresh=$second
 new_identity=0
 finish_host "$fresh"
-[[ $daemon_id != "$first_daemon_id" && $daemon_id != "$original_id" ]]
+[[ $daemon_id != "$first_daemon_id" && $daemon_id != "$original_id" && $digest = "$original_digest" ]]
 host_docker cp "$work/copied/." "$fresh:$root"
 host_docker cp "$work/peer-repositories" "$fresh:$root/peer-repositories"
 run_driver seed-compose
@@ -419,4 +457,6 @@ daemon_name=$first_fresh
 socket="unix://$work/fresh/docker.sock"
 daemon_id=$first_daemon_id
 run_driver verify-owned-unchanged
-echo 'Separate-host capture, restore, interruption, abort, acceptance and identity checks passed.'
+echo 'Recovery ownership passed: capture and ENOSPC, independent acceptance with new and preserved identities and two-host repository ownership.'
+;;
+esac

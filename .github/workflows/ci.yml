@@ -1482,6 +1482,9 @@ jobs:
     if: needs.resolve-check-plan.outputs.server_image == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 45
+    outputs:
+      # Failed consumer reruns read this from the successful producer attempt.
+      archive_sha256: ${{ steps.archive.outputs.sha256 }}
     # Failed installer reruns reuse the successful producer from the same run.
     env:
       VERITY_CI_IMAGE: verity-server:ci-${{ github.run_id }}
@@ -1646,13 +1649,118 @@ jobs:
           #
           # One producer writes this scope; every server-image leg only loads its archive.
           cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=verity-server-amd64,ignore-error=true' || '' }}
-      # Avoid recompressing the multi-GB Docker archive on the runner.
-      - name: Upload Server image archive
+      # One 3 GB artifact downloads as one stream, and that stream's speed varies
+      # several-fold between runners: 26 s to almost 9 minutes for the same
+      # archive. Eight artifacts fetched concurrently cut the median transfer
+      # plus `docker load` from 196 s to 94 s and the slowest of 12 samples from
+      # 257 s to 110 s. The consumers reassemble the parts in order and compare
+      # the SHA-256 recorded here before any daemon loads the result.
+      - name: Split Server image archive
+        id: archive
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          mkdir server-image-parts
+          sha256sum "$VERITY_CI_IMAGE_ARCHIVE" >server-image-parts/archive.sha256 &
+          checksum=$!
+          split --number=8 --numeric-suffixes --suffix-length=1 \
+            "$VERITY_CI_IMAGE_ARCHIVE" server-image-parts/part-
+          wait "$checksum"
+          read -r sha256 _ <server-image-parts/archive.sha256
+          [[ "$sha256" =~ ^[0-9a-f]{64}$ ]]
+          echo "sha256=$sha256" >>"$GITHUB_OUTPUT"
+          rm "$VERITY_CI_IMAGE_ARCHIVE" server-image-parts/archive.sha256
+      - name: Upload Server image archive part 0
         # renovate: datasource=github-actions depName=actions/upload-artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: server-image-${{ github.run_id }}
-          path: ${{ runner.temp }}/${{ env.VERITY_CI_IMAGE_ARCHIVE }}
+          name: server-image-${{ github.run_id }}-part-0
+          path: ${{ runner.temp }}/server-image-parts/part-0
+          # Avoid recompressing the multi-GB Docker archive on the runner.
+          compression-level: 0
+          overwrite: true
+          # Failed-job reruns can reuse the successful build for 30 days.
+          retention-days: 30
+          if-no-files-found: error
+      - name: Upload Server image archive part 1
+        # renovate: datasource=github-actions depName=actions/upload-artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-image-${{ github.run_id }}-part-1
+          path: ${{ runner.temp }}/server-image-parts/part-1
+          # Avoid recompressing the multi-GB Docker archive on the runner.
+          compression-level: 0
+          overwrite: true
+          # Failed-job reruns can reuse the successful build for 30 days.
+          retention-days: 30
+          if-no-files-found: error
+      - name: Upload Server image archive part 2
+        # renovate: datasource=github-actions depName=actions/upload-artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-image-${{ github.run_id }}-part-2
+          path: ${{ runner.temp }}/server-image-parts/part-2
+          # Avoid recompressing the multi-GB Docker archive on the runner.
+          compression-level: 0
+          overwrite: true
+          # Failed-job reruns can reuse the successful build for 30 days.
+          retention-days: 30
+          if-no-files-found: error
+      - name: Upload Server image archive part 3
+        # renovate: datasource=github-actions depName=actions/upload-artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-image-${{ github.run_id }}-part-3
+          path: ${{ runner.temp }}/server-image-parts/part-3
+          # Avoid recompressing the multi-GB Docker archive on the runner.
+          compression-level: 0
+          overwrite: true
+          # Failed-job reruns can reuse the successful build for 30 days.
+          retention-days: 30
+          if-no-files-found: error
+      - name: Upload Server image archive part 4
+        # renovate: datasource=github-actions depName=actions/upload-artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-image-${{ github.run_id }}-part-4
+          path: ${{ runner.temp }}/server-image-parts/part-4
+          # Avoid recompressing the multi-GB Docker archive on the runner.
+          compression-level: 0
+          overwrite: true
+          # Failed-job reruns can reuse the successful build for 30 days.
+          retention-days: 30
+          if-no-files-found: error
+      - name: Upload Server image archive part 5
+        # renovate: datasource=github-actions depName=actions/upload-artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-image-${{ github.run_id }}-part-5
+          path: ${{ runner.temp }}/server-image-parts/part-5
+          # Avoid recompressing the multi-GB Docker archive on the runner.
+          compression-level: 0
+          overwrite: true
+          # Failed-job reruns can reuse the successful build for 30 days.
+          retention-days: 30
+          if-no-files-found: error
+      - name: Upload Server image archive part 6
+        # renovate: datasource=github-actions depName=actions/upload-artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-image-${{ github.run_id }}-part-6
+          path: ${{ runner.temp }}/server-image-parts/part-6
+          # Avoid recompressing the multi-GB Docker archive on the runner.
+          compression-level: 0
+          overwrite: true
+          # Failed-job reruns can reuse the successful build for 30 days.
+          retention-days: 30
+          if-no-files-found: error
+      - name: Upload Server image archive part 7
+        # renovate: datasource=github-actions depName=actions/upload-artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-image-${{ github.run_id }}-part-7
+          path: ${{ runner.temp }}/server-image-parts/part-7
+          # Avoid recompressing the multi-GB Docker archive on the runner.
           compression-level: 0
           overwrite: true
           # Failed-job reruns can reuse the successful build for 30 days.
@@ -1663,12 +1771,16 @@ jobs:
         run: docker buildx prune --builder verity-ci-bounded-v1 --force --keep-storage 40GB >/dev/null 2>&1 || true
       - name: Clean image archive
         if: always()
-        run: rm -f "$RUNNER_TEMP/$VERITY_CI_IMAGE_ARCHIVE"
+        run: rm -rf "$RUNNER_TEMP/$VERITY_CI_IMAGE_ARCHIVE" "$RUNNER_TEMP/server-image-parts"
 
   server-image:
     needs: [resolve-check-plan, server-image-build]
     if: needs.resolve-check-plan.outputs.server_image == 'true'
     runs-on: ubuntu-26.04
+    # `actions: read` lets `gh run download` fetch the archive parts concurrently.
+    permissions:
+      actions: read
+      contents: read
     # Bounded below the cache janitor's grace period (`CACHE_MIN_AGE_MINUTES` in
     # cache-janitor.yml). The janitor only deletes entries nothing has read for
     # that long, and that is the whole reason it cannot pull a cache out from
@@ -1678,19 +1790,18 @@ jobs:
     # bound only ever catches a hang. scripts/ci-workflow.test.ts enforces it for
     # every step in the repo that reads or writes a gha cache.
     timeout-minutes: 45
-    # Both installer paths and the backup recovery acceptance exercise the
-    # exact same archive from one build. Independent verdicts remain visible
-    # when any of them fails. Recovery is its own leg: its separate-host
-    # capture/restore acceptance takes about 14 minutes, and run after the
-    # managed installer it made that leg the critical path of every main run
-    # — which every release PR waits for.
+    # Both installer paths and all recovery parts exercise the same archive.
+    # Each recovery leg keeps its own disposable Docker hosts and reports its
+    # verdict even if another leg fails.
     strategy:
       fail-fast: false
       matrix:
         include:
           - installer: compose
           - installer: managed
-          - installer: recovery
+          - installer: recovery-rejection
+          - installer: recovery-acceptance
+          - installer: recovery-ownership
     # Namespace every mutable smoke-test resource. This remains useful for local
     # reproduction and protects against future runner-layout changes.
     env:
@@ -1714,12 +1825,81 @@ jobs:
     steps:
       # renovate: datasource=github-actions depName=actions/checkout
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Start recovery daemon fixture build
+        if: startsWith(matrix.installer, 'recovery-')
+        env:
+          RECOVERY_LEG: ${{ matrix.installer }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The recovery hosts run the same pinned runsc daemon fixture with the
+          # installer prerequisites as the managed leg; this leg builds its own.
+          # It needs no candidate, so it builds while the archive downloads. The
+          # recovery step adopts it only from a recorded successful status.
+          fixture_dir="$RUNNER_TEMP/recovery-fixture"
+          mkdir -m 0700 "$fixture_dir"
+          gvisor_image="verity-gvisor-recovery:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${RECOVERY_LEG}"
+          recovery_dind_image="verity-recovery:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${RECOVERY_LEG}"
+          (
+            status=0
+            {
+              docker build --file deploy/gvisor-ci.Dockerfile --tag "$gvisor_image" . &&
+                docker build --file deploy/managed-install-ci.Dockerfile --build-arg "VERITY_GVISOR_CI_IMAGE=$gvisor_image" --tag "$recovery_dind_image" .
+            } || status=$?
+            printf '%s\n' "$status" >"$fixture_dir/status.partial"
+            mv "$fixture_dir/status.partial" "$fixture_dir/status"
+          ) </dev/null >"$fixture_dir/build.log" 2>&1 &
+          printf '%s\n' "$!" >"$fixture_dir/pid"
       - name: Download Server image archive
-        # renovate: datasource=github-actions depName=actions/download-artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: server-image-${{ github.run_id }}
-          path: ${{ runner.temp }}
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE_SHA256: ${{ needs.server-image-build.outputs.archive_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          mkdir server-image-parts
+          fetch() {
+            local part=$1 attempt
+            for attempt in 1 2 3; do
+              rm -rf "server-image-parts/$part.d"
+              if gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+                --name "server-image-$GITHUB_RUN_ID-part-$part" --dir "server-image-parts/$part.d"; then
+                return 0
+              fi
+              echo "part $part download attempt $attempt failed" >&2
+              ((attempt == 3)) || sleep $((attempt * 5))
+            done
+            return 1
+          }
+          pids=()
+          for part in {0..7}; do
+            fetch "$part" &
+            pids+=("$!")
+          done
+          failed=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || failed=1
+          done
+          [[ "$failed" -eq 0 ]]
+          # A missing part fails `cat`; a wrong or reordered one fails the digest.
+          parts=()
+          for part in {0..7}; do
+            parts+=("server-image-parts/$part.d/part-$part")
+          done
+          # Drop each part once streamed so disk peaks near one archive, not two.
+          actual=$(
+            for part in "${parts[@]}"; do
+              cat "$part" || exit 1
+              rm "$part"
+            done | tee "$VERITY_CI_IMAGE_ARCHIVE" | sha256sum | cut -d' ' -f1
+          )
+          rm -rf server-image-parts
+          if [[ "$actual" != "$ARCHIVE_SHA256" ]]; then
+            echo "reassembled archive sha256 $actual does not match the build's $ARCHIVE_SHA256" >&2
+            exit 1
+          fi
       - name: Load Verity server image into the runner's Docker
         if: matrix.installer == 'compose'
         run: docker load --input "$RUNNER_TEMP/$VERITY_CI_IMAGE_ARCHIVE"
@@ -1996,21 +2176,31 @@ jobs:
             deploy/bin/verity-managed-install-smoke "$VERITY_CI_IMAGE" "$VERITY_CI_MANAGED_DIND"
 
       - name: Verify backup recovery on separate disposable Docker hosts
-        if: matrix.installer == 'recovery'
+        if: startsWith(matrix.installer, 'recovery-')
+        env:
+          RECOVERY_LEG: ${{ matrix.installer }}
         shell: bash
         run: |
           set -euo pipefail
-          # The recovery hosts run the same pinned runsc daemon fixture with the
-          # installer prerequisites as the managed leg; this leg builds its own.
-          gvisor_image="verity-gvisor-recovery:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          recovery_dind_image="verity-recovery:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          fixture_dir="$RUNNER_TEMP/recovery-fixture"
+          gvisor_image="verity-gvisor-recovery:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${RECOVERY_LEG}"
+          recovery_dind_image="verity-recovery:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${RECOVERY_LEG}"
           cleanup_recovery_images() {
             docker --host unix:///var/run/docker.sock image rm --force "$recovery_dind_image" "$gvisor_image" >/dev/null 2>&1 || true
           }
           trap cleanup_recovery_images EXIT
-          docker build --file deploy/gvisor-ci.Dockerfile --tag "$gvisor_image" .
-          docker build --file deploy/managed-install-ci.Dockerfile --build-arg "VERITY_GVISOR_CI_IMAGE=$gvisor_image" --tag "$recovery_dind_image" .
-          deploy/bin/verity-backup-restore-smoke "$VERITY_CI_IMAGE" "$recovery_dind_image" "$RUNNER_TEMP/$VERITY_CI_IMAGE_ARCHIVE"
+          # Bounded by the job timeout, like the inline build this replaces.
+          builder_pid=$(cat "$fixture_dir/pid" 2>/dev/null || true)
+          while [[ ! -e $fixture_dir/status && $builder_pid =~ ^[0-9]+$ ]] && kill -0 "$builder_pid" 2>/dev/null; do
+            sleep 1
+          done
+          cat "$fixture_dir/build.log" 2>/dev/null || true
+          # A missing status is a build that died without recording one or never started.
+          if [[ "$(cat "$fixture_dir/status" 2>/dev/null)" != 0 ]]; then
+            echo 'recovery daemon fixture build failed or did not finish' >&2
+            exit 1
+          fi
+          deploy/bin/verity-backup-restore-smoke "${RECOVERY_LEG#recovery-}" "$VERITY_CI_IMAGE" "$recovery_dind_image" "$RUNNER_TEMP/$VERITY_CI_IMAGE_ARCHIVE"
 
       - name: Clean Docker smoke artifacts
         if: always()
@@ -2020,6 +2210,7 @@ jobs:
           docker network rm "$VERITY_CI_NETWORK" >/dev/null 2>&1 || true
           docker image rm -f "$VERITY_CI_IMAGE" >/dev/null 2>&1 || true
           rm -f "$RUNNER_TEMP/$VERITY_CI_IMAGE_ARCHIVE"
+          rm -rf "$RUNNER_TEMP/server-image-parts"
           # THE canonical note for the cache prune; the other three image
           # workflows point back here.
           #
