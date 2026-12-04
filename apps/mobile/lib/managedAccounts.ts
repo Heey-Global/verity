@@ -1,16 +1,21 @@
 // How the administrator's managed AI accounts read (ADR 0023 §3a): by
 // provider and plan, by who holds them, and since when they are signed in.
-import type { ManagedProviderAccount } from '@verity/mobile';
+import { accountDisplayName, type ManagedProviderAccount } from '@verity/mobile';
 
 const PROVIDERS: Record<ManagedProviderAccount['provider'], string> = {
   claude: 'Claude',
   codex: 'Codex',
 };
 
-/** "Claude · Max 20x", or the provider alone for an account without a name. */
-export function managedAccountTitle(account: Pick<ManagedProviderAccount, 'provider' | 'label'>) {
+/** "Claude · Max 20x"; an account without a name reads "Claude (3f2a)", as an
+ *  administrator's list usually holds several of a provider. */
+export function managedAccountTitle(
+  account: Pick<ManagedProviderAccount, 'id' | 'provider' | 'label'>,
+) {
   const provider = PROVIDERS[account.provider];
-  return account.label === null ? provider : `${provider} · ${account.label}`;
+  return account.label === null
+    ? accountDisplayName(account, provider, true)
+    : `${provider} · ${account.label}`;
 }
 
 /** A person without a chosen name still needs a line of their own. */

@@ -2646,7 +2646,7 @@ export const SessionChat = memo(function SessionChat({
     refresh: enginePickerOpen,
     notice: rateNotice,
     running: busy && !terminationUnconfirmed,
-    switchTo: switchModel,
+    switchModel,
   });
 
   // Bumped on every send so the input's TextInput remounts fresh (one line). A
@@ -4140,7 +4140,7 @@ export const SessionChat = memo(function SessionChat({
                     text: 'Switch anyway',
                     style: 'destructive',
                     onPress: () => {
-                      switchModel(m, account, accountChoice.inUse);
+                      accountChoice.switchTo(m, account);
                       setEnginePickerOpen(false);
                     },
                   },
@@ -4148,7 +4148,7 @@ export const SessionChat = memo(function SessionChat({
               );
               return;
             }
-            switchModel(m, account, accountChoice.inUse);
+            accountChoice.switchTo(m, account);
             setEnginePickerOpen(false);
           }}
           onClose={() => setEnginePickerOpen(false)}

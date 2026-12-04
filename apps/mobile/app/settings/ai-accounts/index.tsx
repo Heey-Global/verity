@@ -2,7 +2,12 @@
 // several per provider, their own and those an administrator handed them. Their
 // turns run only on these (ADR 0023 §3, §3a); no credential ever reaches this
 // screen, only which accounts are connected and which one is the default.
-import type { ProviderConnectionKind, ProviderConnections, VerityClient } from '@verity/mobile';
+import {
+  accountDisplayName,
+  type ProviderConnectionKind,
+  type ProviderConnections,
+  type VerityClient,
+} from '@verity/mobile';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { View } from 'react-native';
@@ -120,7 +125,7 @@ export function AiAccountsView({ client }: { client: VerityClient }) {
                     <Row
                       key={connection.id ?? `instance-${provider}`}
                       leading={{ element: <ProviderMark provider={provider} /> }}
-                      title={connection.label ?? title}
+                      title={accountDisplayName(connection, title, own.length > 1)}
                       subtitle={accountSubtitle(connection)}
                       trailing={
                         own.length > 1 && connection.isDefault ? (

@@ -1211,18 +1211,17 @@ export class SessionModel {
   /**
    * Switch the engine/model this session uses, persisted server-side (`PATCH
    * /sessions/:id`) rather than for one turn; the model string routes to a backend
-   * (ADR 0001). `account` also picks which of the person's AI accounts runs it;
-   * without one their chosen account stays. `from` names the account in use. A turn in flight IS interrupted: the
-   * server writes the new model once the old agent is confirmed gone, so the PATCH
-   * can take a few seconds on a busy session.
+   * (ADR 0001). `account` picks the person's AI account (`null`: their default; absent:
+   * keep), `from` names the one in use. A turn in flight IS interrupted: the PATCH
+   * waits until the old agent is confirmed gone, a few seconds on a busy session.
    *
    * The header chip reflects the new engine on success; a 400 / 404 / 503 (the old
    * agent's exit could not be confirmed — nothing changed, retry) sets {@link
    * SessionModelState.switchModelError}. No-op when nothing would change or a switch
    * is in flight. */
-  async switchModel(model: string, account?: string, from?: string): Promise<void> {
-    const previous = from ?? this._shared.account;
-    const sameAccount = account === undefined || account === previous;
+  async switchModel(model: string, account?: string | null, from?: string | null) {
+    const previous = from === undefined ? this._shared.account : (from ?? undefined);
+    const sameAccount = account === undefined || (account ?? undefined) === previous;
     if (this._switchingModel || (model === this._model && sameAccount)) return;
     this._switchingModel = true;
     this._switchModelError = undefined;
@@ -1231,11 +1230,12 @@ export class SessionModel {
       await this._ready; // the chip is live before the session exists; hold the PATCH
       const result = await this.opts.client.setSessionModel(this.opts.sessionId, model, account);
       this._model = result.model;
-      if (account !== undefined) this._shared = { ...this._shared, account };
+      if (account !== undefined) this._shared = { ...this._shared, account: account ?? undefined };
       this._modelSwitched = true;
       this._modelSwitchPending = result.deferred === true;
       this._modelSwitchPendingAfterActivityRequest = this._activityRequest;
-      if (!sameAccount) this._leftLimits.leave(previous, account, this.state.session.rateLimit);
+      if (!sameAccount)
+        this._leftLimits.leave(previous, account ?? undefined, this.state.session.rateLimit);
       this._detailRateLimit = undefined;
       this.stream.clearRateLimit();
       void this.loadDetail();

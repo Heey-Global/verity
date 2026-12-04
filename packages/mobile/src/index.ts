@@ -179,6 +179,7 @@ export {
   type RateLimitNotice,
   type RateLimitWindow,
 } from './ui/rateLimit.js';
+export { accountDisplayName } from './ui/accountName.js';
 export {
   attentionNotice,
   attentionNoticeText,

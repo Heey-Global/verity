@@ -2,6 +2,7 @@
 // §3a): the accounts the model picker groups by, and — when the account in use
 // reached its limit — another of the same provider that still has room.
 import {
+  accountDisplayName,
   engineLabel,
   type ProviderConnections,
   type RateLimitNotice,
@@ -21,9 +22,11 @@ const PROVIDER_BY_ENGINE: Record<string, Connection['provider']> = {
   OpenCode: 'opencode',
 };
 
-/** An account's name with whose it is, as the picker and the banner show it. */
+/** An account's name with whose it is, and whether new sessions start on it. */
 function accountName(connection: Connection, engine: string): string {
-  return `${connection.label ?? engine} · ${connection.managed ? 'Managed' : 'Personal'}`;
+  const name = accountDisplayName(connection, engine, true);
+  const owner = connection.managed ? 'Managed' : 'Personal';
+  return `${name} · ${owner}${connection.isDefault ? ' · Default' : ''}`;
 }
 
 /** Whether a quota reading of this account says it cannot take a turn now. */
@@ -41,17 +44,17 @@ function atLimit(limits: readonly ProviderLimitSummary[], id: string, nowSeconds
 export interface SessionAccountChoice {
   /** The picker's account groups; absent with fewer than two accounts. */
   picker: EngineAccounts | undefined;
-  /** The account the turns run on now, as the picker marks it. */
-  inUse: string | undefined;
   /** Whether picking `account` would change the account the turns run on. */
   changes: (account: string | undefined) => boolean;
   /** The limit banner's offer of another account with room. */
   limitAction: { label: string; onPress: () => void } | undefined;
+  /** Apply a pick from the picker; picking the default follows the default again. */
+  switchTo: (model: string, account?: string) => void;
 }
 
 /**
  * The person's accounts for the session's model. `chosen` is the account they
- * picked in this session (absent: their default); `switchTo` applies a pick.
+ * picked in this session (absent: their default).
  * Accounts and limits are read again whenever the picker opens or a limit shows.
  */
 export function useSessionAccounts({
@@ -61,7 +64,7 @@ export function useSessionAccounts({
   refresh,
   notice,
   running = false,
-  switchTo,
+  switchModel,
 }: {
   client: VerityClient;
   model: string | undefined;
@@ -71,8 +74,8 @@ export function useSessionAccounts({
   notice: RateLimitNotice | null;
   /** A turn is running that a switch would interrupt; the offer asks first, as the picker does. */
   running?: boolean;
-  /** `from` is the account in use, so the session knows which one it leaves. */
-  switchTo: (model: string, account: string, from: string | undefined) => void;
+  /** `account` null: the default; `from`: the account left, null the default. */
+  switchModel: (model: string, account?: string | null, from?: string | null) => void;
 }): SessionAccountChoice {
   const [connections, setConnections] = useState<Connection[]>([]);
   const [limits, setLimits] = useState<ProviderLimitSummary[]>([]);
@@ -103,17 +106,27 @@ export function useSessionAccounts({
   );
   // A choice made with another provider's model says nothing about this one: the
   // server runs the turn on the default, so the picker marks that one.
-  const current =
-    own.find((connection) => connection.id === chosen)?.id ??
-    own.find((connection) => connection.isDefault)?.id;
+  const defaultId = own.find((connection) => connection.isDefault)?.id;
+  const pinned = own.find((connection) => connection.id === chosen)?.id;
+  const current = pinned ?? defaultId;
   const nowSeconds = Math.floor(Date.now() / 1000);
+
+  // Picking the default clears the session's choice rather than pinning that
+  // account by id: the session then follows a default changed later, too.
+  const switchTo = useCallback(
+    (next: string, account?: string) =>
+      account === undefined
+        ? switchModel(next)
+        : switchModel(next, account === defaultId ? null : account, pinned ?? null),
+    [switchModel, defaultId, pinned],
+  );
 
   const changes = useCallback(
     (account: string | undefined) => account !== undefined && account !== current,
     [current],
   );
   if (own.length < 2 || model === undefined)
-    return { picker: undefined, inUse: current, changes, limitAction: undefined };
+    return { picker: undefined, changes, limitAction: undefined, switchTo };
 
   const picker: EngineAccounts = {
     engine,
@@ -134,15 +147,15 @@ export function useSessionAccounts({
       : undefined;
   return {
     picker,
-    inUse: current,
     changes,
+    switchTo,
     limitAction:
       spare === undefined
         ? undefined
         : {
-            label: `Use ${spare.label ?? engine}`,
+            label: `Use ${accountDisplayName(spare, engine, true)}`,
             onPress: () => {
-              if (!running) return switchTo(model, spare.id!, current);
+              if (!running) return switchTo(model, spare.id!);
               Alert.alert(
                 'Interrupt the running turn?',
                 'Switching the account stops the agent that is working right now. Its progress so far stays in the transcript.',
@@ -151,7 +164,7 @@ export function useSessionAccounts({
                   {
                     text: 'Switch anyway',
                     style: 'destructive',
-                    onPress: () => switchTo(model, spare.id!, current),
+                    onPress: () => switchTo(model, spare.id!),
                   },
                 ],
               );
