@@ -181,7 +181,7 @@ export async function checkRegistry(entry, get = fetch) {
   /** @param {string} url @param {RequestInit} [init] @returns {Promise<Record<string, unknown>>} */
   const json = async (url, init) => {
     // A stalled registry fails the release step instead of holding it until timeout.
-    const response = await get(url, { ...init, signal: AbortSignal.timeout(30_000) });
+    const response = await get(url, { ...init, signal: globalThis.AbortSignal.timeout(30_000) });
     if (!response.ok) throw new Error(`${entry.image}: ${url} answered ${response.status}`);
     /** @type {unknown} */
     const body = await response.json();
