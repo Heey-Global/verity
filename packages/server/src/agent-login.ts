@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { stopLoginProcess } from './agent-login-process.js';
 import type { VeritySettingsPatch } from '@verity/store';
 
 type AgentLoginProvider = 'claude' | 'codex';
@@ -34,7 +35,7 @@ export interface AgentLoginService {
   start(provider: AgentLoginProvider, owner?: string): Promise<AgentLoginPublic>;
   get(sessionId: string, requester?: string): Promise<AgentLoginPublic>;
   submitCode(sessionId: string, code: string, requester?: string): Promise<AgentLoginPublic>;
-  close(): void;
+  close(): void | Promise<void>;
 }
 
 export type AgentLoginSettingsUpdater = (patch: VeritySettingsPatch) => Promise<void>;
@@ -57,6 +58,7 @@ interface LoginSession {
   output: string;
   cleanupTimer: NodeJS.Timeout;
   submitTimer: NodeJS.Timeout | null;
+  cleanupDone: Promise<void> | null;
 }
 
 const MAX_OUTPUT_CHARS = 48_000;
@@ -70,6 +72,13 @@ set timeout -1
 if {[info exists env(VERITY_AGENT_LOGIN_TRANSCRIPT)]} {
   log_file -a $env(VERITY_AGENT_LOGIN_TRANSCRIPT)
 }
+
+# Expect owns the PTY child even if Node begins cleanup while spawn is running.
+trap {
+  # Let Node terminate the child without handing it a signal handler that can fork.
+  catch wait
+  exit 143
+} SIGTERM
 
 spawn claude auth login --claudeai
 
@@ -139,20 +148,23 @@ function isMoreCompleteUrl(candidate: string, current: string | null): boolean {
   );
 }
 
-function extractFirstUrl(output: string): string | null {
+/** `terminated` is false while the URL may still be arriving: nothing follows it yet. */
+function extractFirstUrl(output: string): { url: string; terminated: boolean } | null {
   const lines = cleanOutput(output).split('\n');
   for (let i = 0; i < lines.length; i += 1) {
     const index = lines[i]?.indexOf('https://') ?? -1;
     if (index < 0) continue;
     let url = lines[i]!.slice(index).trim();
+    let terminated = false;
     for (let j = i + 1; j < lines.length; j += 1) {
       const part = lines[j]!.trim();
-      if (part.length === 0) break;
-      if (/^[A-Za-z][A-Za-z ]+:/.test(part)) break;
-      if (part.includes(' ')) break;
+      if (part.length === 0 || /^[A-Za-z][A-Za-z ]+:/.test(part) || part.includes(' ')) {
+        terminated = true;
+        break;
+      }
       url += part;
     }
-    return url;
+    return { url, terminated };
   }
   return null;
 }
@@ -161,8 +173,29 @@ function extractCodexCode(output: string): string | null {
   return cleanOutput(output).match(/\b[A-Z0-9]{4}-[A-Z0-9]{5}\b/)?.[0] ?? null;
 }
 
+/**
+ * Claude Code 2.1.332 shortens the sign-in link to
+ * `https://claude.ai/oauth/authorize?<scope bits><code_challenge>` unless
+ * CLAUDE_CODE_FULL_SIGN_IN_LINK is set. Verity sets it, but a CLI that ignores
+ * it must not leave the person stuck at "Starting the sign-in".
+ */
+function isShortClaudeLoginUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === 'https:' &&
+      url.hostname === 'claude.ai' &&
+      url.pathname === '/oauth/authorize' &&
+      /^\?[A-Za-z0-9_-]{44,}(?:&|$)/.test(url.search)
+    );
+  } catch {
+    return false;
+  }
+}
+
 function isClaudeLoginUrlReady(value: string | null): boolean {
   if (!value) return false;
+  if (isShortClaudeLoginUrl(value)) return true;
   try {
     const url = new URL(value);
     return (
@@ -244,7 +277,9 @@ function toPublic(session: LoginSession): AgentLoginPublic {
 }
 
 function markFromOutput(session: LoginSession): void {
-  const url = extractFirstUrl(session.output);
+  const found = extractFirstUrl(session.output);
+  // A Claude link read mid-line can look complete (`state=` with half a value).
+  const url = found && (found.terminated || session.provider !== 'claude') ? found.url : null;
   if (url) {
     try {
       if (isMoreCompleteUrl(url, session.verificationUri)) session.verificationUri = url;
@@ -275,25 +310,42 @@ export function createProcessAgentLoginService(options: {
     | ((userId: string, provider: AgentLoginProvider, credential: string) => Promise<void>)
     | undefined;
   sessionTtlMs?: number;
+  codeSubmitTimeoutMs?: number;
 }): AgentLoginService {
   const sessions = new Map<string, LoginSession>();
   const sessionTtlMs = options.sessionTtlMs ?? SESSION_TTL_MS;
 
-  const cleanup = (session: LoginSession): void => {
+  const cleanup = (session: LoginSession): Promise<void> => {
+    if (session.cleanupDone) return session.cleanupDone;
     clearTimeout(session.cleanupTimer);
     if (session.submitTimer) clearTimeout(session.submitTimer);
     const removeDirectory = () => rmSync(session.dir, { recursive: true, force: true });
-    if (session.child) {
-      session.child.once('close', removeDirectory);
-      session.child.kill('SIGTERM');
-    } else {
-      removeDirectory();
-    }
+    const child = session.child;
+    const removeDirectorySafely = (): void => {
+      try {
+        removeDirectory();
+      } catch (error) {
+        console.warn('verity: could not remove provider login directory', error);
+      }
+    };
+    session.cleanupDone = child
+      ? stopLoginProcess(child).then(removeDirectorySafely, (error: unknown) => {
+          console.warn('verity: could not stop provider login process', error);
+          // Every captured process has been SIGKILLed; an escaped holder of the
+          // pipes must not keep a home that can contain credentials on disk.
+          removeDirectorySafely();
+          child.once('close', removeDirectorySafely);
+        })
+      : Promise.resolve().then(removeDirectorySafely);
+    return session.cleanupDone;
   };
 
   const fail = (session: LoginSession, message: string): void => {
+    // The first failure is the one the person needs to see; later timers must not replace it.
+    if (session.status === 'failed') return;
     session.status = 'failed';
     session.message = message;
+    void cleanup(session);
     if (session.submitTimer) {
       clearTimeout(session.submitTimer);
       session.submitTimer = null;
@@ -388,11 +440,11 @@ export function createProcessAgentLoginService(options: {
       child: null,
       output: '',
       submitTimer: null,
+      cleanupDone: null,
       cleanupTimer: setTimeout(() => {
         const current = sessions.get(id);
         if (!current || current.status === 'complete') return;
         fail(current, 'Login timed out. Start a new login and try again.');
-        cleanup(current);
       }, sessionTtlMs),
     };
     sessions.set(id, session);
@@ -407,6 +459,8 @@ export function createProcessAgentLoginService(options: {
           ...agentLoginBaseEnv(),
           HOME: home,
           CLAUDE_CONFIG_DIR: join(home, '.claude'),
+          // Verity reads and validates the full link; the short one drops state.
+          CLAUDE_CODE_FULL_SIGN_IN_LINK: '1',
           VERITY_AGENT_LOGIN_TRANSCRIPT: transcriptPath,
           NO_COLOR: '1',
           TERM: process.env.TERM ?? 'xterm-256color',
@@ -427,6 +481,7 @@ export function createProcessAgentLoginService(options: {
     session.child = child;
 
     const collect = (chunk: Buffer): void => {
+      if (session.status === 'failed') return;
       session.output = `${session.output}${chunk.toString('utf8')}`.slice(-MAX_OUTPUT_CHARS);
       markFromOutput(session);
       if (session.provider === 'codex') {
@@ -443,7 +498,7 @@ export function createProcessAgentLoginService(options: {
     child.on('error', (error) => fail(session, error.message));
     child.on('close', () => {
       session.child = null;
-      if (!sessions.has(session.id)) return;
+      if (!sessions.has(session.id) || session.status === 'failed') return;
       const transcript = existsSync(transcriptPath) ? readFileSync(transcriptPath, 'utf8') : '';
       session.output = `${session.output}\n${transcript}`.slice(-MAX_OUTPUT_CHARS);
       markFromOutput(session);
@@ -500,16 +555,17 @@ export function createProcessAgentLoginService(options: {
           current,
           'Claude did not finish the login after the code was submitted. Start a new login and try again.',
         );
-      }, CLAUDE_CODE_SUBMIT_TIMEOUT_MS);
+      }, options.codeSubmitTimeoutMs ?? CLAUDE_CODE_SUBMIT_TIMEOUT_MS);
       if (typeof session.submitTimer === 'object' && 'unref' in session.submitTimer) {
         session.submitTimer.unref();
       }
       await maybeComplete(session);
       return toPublic(session);
     },
-    close(): void {
-      for (const session of sessions.values()) cleanup(session);
+    async close(): Promise<void> {
+      const pending = [...sessions.values()].map(cleanup);
       sessions.clear();
+      await Promise.all(pending);
     },
   };
 }
