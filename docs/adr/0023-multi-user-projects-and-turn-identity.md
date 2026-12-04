@@ -564,9 +564,18 @@ never the instance login. A gateway or Sandbox toolkit that predates accounts
 refuses a named account instead of ignoring it, so an old component can make a
 turn fail but never run it on the wrong account.
 
+**Invitations.** An administrator may give a free managed account with an
+invitation that grants the right to edit. It is assigned to the invitee when
+Uplink confirms their join, in the same transaction that makes them an active
+member — and only if the inviter is still an active administrator and nobody
+holds the account by then. A join that never completes holds nothing, and an
+account given to someone else in the meantime is never taken from them.
+
 **Audit.** Signing in, assigning, unassigning and removing a managed account
-is audited with the acting administrator, the account id and the assignee. As
-elsewhere in section 3, no upstream account identifier is written into audit
+is audited with the acting administrator, the account id and the assignee and
+previous assignee. Giving one with an invitation is audited with the
+invitation id; the invitation records who redeemed it. As elsewhere in
+section 3, no upstream account identifier or label is written into audit
 payloads.
 
 ### 4. Execution isolation and gateway routing

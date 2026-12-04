@@ -1777,9 +1777,7 @@ jobs:
     needs: [resolve-check-plan, server-image-build]
     if: needs.resolve-check-plan.outputs.server_image == 'true'
     runs-on: ubuntu-26.04
-    # `actions: read` lets `gh run download` fetch the archive parts concurrently.
     permissions:
-      actions: read
       contents: read
     # Bounded below the cache janitor's grace period (`CACHE_MIN_AGE_MINUTES` in
     # cache-janitor.yml). The janitor only deletes entries nothing has read for
@@ -1851,42 +1849,25 @@ jobs:
           ) </dev/null >"$fixture_dir/build.log" 2>&1 &
           printf '%s\n' "$!" >"$fixture_dir/pid"
       - name: Download Server image archive
+        # Same-run downloads use the artifact service without spending REST API quota.
+        # renovate: datasource=github-actions depName=actions/download-artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: server-image-${{ github.run_id }}-part-*
+          path: ${{ runner.temp }}/server-image-parts
+          merge-multiple: true
+      - name: Reassemble Server image archive
         working-directory: ${{ runner.temp }}
         env:
-          GH_TOKEN: ${{ github.token }}
           ARCHIVE_SHA256: ${{ needs.server-image-build.outputs.archive_sha256 }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]
-          mkdir server-image-parts
-          fetch() {
-            local part=$1 attempt
-            for attempt in 1 2 3; do
-              rm -rf "server-image-parts/$part.d"
-              if gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
-                --name "server-image-$GITHUB_RUN_ID-part-$part" --dir "server-image-parts/$part.d"; then
-                return 0
-              fi
-              echo "part $part download attempt $attempt failed" >&2
-              ((attempt == 3)) || sleep $((attempt * 5))
-            done
-            return 1
-          }
-          pids=()
-          for part in {0..7}; do
-            fetch "$part" &
-            pids+=("$!")
-          done
-          failed=0
-          for pid in "${pids[@]}"; do
-            wait "$pid" || failed=1
-          done
-          [[ "$failed" -eq 0 ]]
           # A missing part fails `cat`; a wrong or reordered one fails the digest.
           parts=()
           for part in {0..7}; do
-            parts+=("server-image-parts/$part.d/part-$part")
+            parts+=("server-image-parts/part-$part")
           done
           # Drop each part once streamed so disk peaks near one archive, not two.
           actual=$(

@@ -166,6 +166,9 @@ export class ProjectTeamStore {
       folderId: string;
       accessMode: 'none' | 'read-only' | 'read-write';
     }[];
+    /** A free managed AI account the invitee is given on joining (ADR 0023 §3a);
+     *  only an administrator can hand one out. */
+    managedConnectionId?: string;
     ttlMs?: number;
     now?: Date;
   }): Promise<{ invitation: ProjectInvitation; secret: string }> {
@@ -181,6 +184,11 @@ export class ProjectTeamStore {
         'invalid_rights',
         'Network folders are used through agents, which needs the right to edit.',
       );
+    if (input.managedConnectionId !== undefined && !input.canExecute)
+      throw new ProjectTeamError(
+        'invalid_rights',
+        'An AI account is used through agents, which needs the right to edit.',
+      );
     const now = input.now ?? new Date();
     const ttl = Math.min(input.ttlMs ?? INVITATION_MAX_TTL_MS, INVITATION_MAX_TTL_MS);
     const expiresAt = new Date(now.getTime() + ttl);
@@ -188,6 +196,8 @@ export class ProjectTeamStore {
     const id = randomUUID();
     return this.db.transaction().execute(async (tx) => {
       await this.requireShareable(tx, input.projectId);
+      if (input.managedConnectionId !== undefined)
+        await requireFreeManagedAccount(tx, input.managedConnectionId, input.inviterUserId);
       const row = await tx
         .insertInto('project_invitations')
         .values({
@@ -201,6 +211,7 @@ export class ProjectTeamStore {
           secret_encrypted: this.cipher.encrypt(secret),
           state: 'creating',
           expires_at: expiresAt,
+          managed_connection_id: input.managedConnectionId ?? null,
         })
         .returningAll()
         .executeTakeFirstOrThrow();
@@ -824,7 +835,7 @@ export class ProjectTeamStore {
     const confirmed = await this.db.transaction().execute(async (tx) => {
       const row = await tx
         .selectFrom('project_invitations')
-        .select(['redeemed_by_user_id', 'state'])
+        .select(['redeemed_by_user_id', 'state', 'managed_connection_id', 'inviter_user_id'])
         .where('redemption_id', '=', redemptionId)
         .forUpdate()
         .executeTakeFirst();
@@ -857,6 +868,13 @@ export class ProjectTeamStore {
         .set({ status: 'active' })
         .where('id', '=', row.redeemed_by_user_id)
         .execute();
+      if (row.managed_connection_id !== null)
+        await assignInvitedAccount(
+          tx,
+          row.managed_connection_id,
+          row.redeemed_by_user_id,
+          row.inviter_user_id,
+        );
       joined = row.redeemed_by_user_id;
       return true;
     });
@@ -1175,4 +1193,69 @@ export class ProjectTeamStore {
       throw new ProjectTeamError('creator_unchangeable', "The project's creator stays on it.");
     return row;
   }
+}
+
+/**
+ * Give a joining person the managed account their invitation carried (ADR
+ * 0023 §3a) — only while the inviter is still an active administrator and
+ * nobody holds it; it then becomes their default. Never takes it from anyone.
+ */
+async function assignInvitedAccount(
+  tx: Transaction<Database>,
+  connectionId: string,
+  userId: string,
+  inviterUserId: string,
+): Promise<void> {
+  const inviter = await tx
+    .selectFrom('users')
+    .select('id')
+    .where('id', '=', inviterUserId)
+    .where('role', '=', 'administrator')
+    .where('status', '=', 'active')
+    .executeTakeFirst();
+  if (inviter === undefined) return;
+  const assigned = await tx
+    .updateTable('provider_connections')
+    .set({ assignee_id: userId, updated_at: sql`now()` })
+    .where('id', '=', connectionId)
+    .where('kind', '=', 'managed')
+    .where('assignee_id', 'is', null)
+    .returning('provider')
+    .executeTakeFirst();
+  if (assigned === undefined) return;
+  await tx
+    .insertInto('user_provider_defaults')
+    .values({ user_id: userId, provider: assigned.provider, connection_id: connectionId })
+    .onConflict((conflict) => conflict.columns(['user_id', 'provider']).doNothing())
+    .execute();
+}
+
+/** Only an active administrator hands out a managed account, and only one nobody holds. */
+async function requireFreeManagedAccount(
+  tx: Transaction<Database>,
+  connectionId: string,
+  inviterUserId: string,
+): Promise<void> {
+  const inviter = await tx
+    .selectFrom('users')
+    .select('id')
+    .where('id', '=', inviterUserId)
+    .where('role', '=', 'administrator')
+    .where('status', '=', 'active')
+    .executeTakeFirst();
+  if (inviter === undefined)
+    throw new ProjectTeamError(
+      'invalid_rights',
+      'Only an administrator can give a managed AI account.',
+    );
+  const account = await tx
+    .selectFrom('provider_connections')
+    .select('id')
+    .where('id', '=', connectionId)
+    .where('kind', '=', 'managed')
+    .where('assignee_id', 'is', null)
+    .where('provider', 'in', ['claude', 'codex'])
+    .executeTakeFirst();
+  if (account === undefined)
+    throw new ProjectTeamError('invalid_rights', 'This AI account is no longer free.');
 }

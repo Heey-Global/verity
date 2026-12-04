@@ -226,8 +226,13 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   });
 
   const { projectActivity, isProjectBusy } = createServerProjectSandboxRuntime(ctx);
-  const { storeAgentCredentials, persistPersonal, agentLogin, administratorAccounts } =
-    createServerAgentCredentials(ctx);
+  const {
+    storeAgentCredentials,
+    persistPersonal,
+    agentLogin,
+    administratorAccounts,
+    managedAccounts,
+  } = createServerAgentCredentials(ctx);
   // `sessionPrStatus` comes from the session overview further down, which itself
   // takes `maybeDispatchPrRepairTurns`, so the repair turns read it lazily.
   const {
@@ -333,7 +338,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   });
   installRepositoryTools(app, ctx, branchesForSession);
   installUserContext(app, ctx);
-  installPeople(ctx, { agentLogin, persistPersonal, administratorAccounts });
+  installPeople(ctx, { agentLogin, persistPersonal, administratorAccounts, managedAccounts });
   installProjectContext(app, ctx);
   const { wikiProposals, installWikiFiles } = createServerWikiProposals(app, ctx);
   const decidePendingLinkedMessage = registerServerMcpRoutes({

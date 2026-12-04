@@ -1,3 +1,4 @@
+import type { AuditRecorder } from './audit-recorder.js';
 import type { FastifyInstance } from 'fastify';
 import {
   ProjectTeamError,
@@ -10,7 +11,7 @@ import './fastify-augmentation.js';
 import { teamInvitationsPossible, type TeamAvailability } from './uplink-feature-state.js';
 import { viewerId } from './view-state-routes.js';
 
-type Store = Pick<EventStore, 'projectTeam' | 'userProfiles'>;
+type Store = Pick<EventStore, 'projectTeam' | 'userProfiles' | 'userProviderConnections'>;
 
 const projectParams = z.object({ id: z.string().min(1).max(200) }).strict();
 const invitationParams = projectParams.extend({ invitationId: z.string().uuid() }).strict();
@@ -40,6 +41,8 @@ const inviteBody = z
       .optional(),
     /** The inviter's own name, as invited people see it (asked once). */
     inviterName: z.string().trim().min(1).max(80).optional(),
+    /** A free managed AI account the invitee holds once they join (ADR 0023 §3a). */
+    managedConnectionId: z.string().uuid().optional(),
   })
   .strict();
 // Without `canCode` (an app that predates it) the store keeps the member's Code
@@ -99,6 +102,8 @@ export function registerProjectTeamRoutes(
     projectName: (projectId: string) => Promise<string | undefined>;
     /** Ends the person's access to the project at once (ADR 0023 §6). */
     onMemberRemoved?: (projectId: string, userId: string) => Promise<void>;
+    /** Records that an administrator gave a managed AI account with an invitation. */
+    auditOffer?: AuditRecorder['managedAccountOffered'];
   },
 ): void {
   const team = () => deps.store.projectTeam;
@@ -171,7 +176,21 @@ export function registerProjectTeamRoutes(
         ...(body.networkShareAccess === undefined
           ? {}
           : { networkShareAccess: body.networkShareAccess }),
+        ...(body.managedConnectionId === undefined
+          ? {}
+          : { managedConnectionId: body.managedConnectionId }),
       });
+      if (body.managedConnectionId !== undefined) {
+        const account = await deps.store.userProviderConnections.getById(body.managedConnectionId);
+        if (account?.provider === 'claude' || account?.provider === 'codex')
+          await deps.auditOffer?.({
+            connectionId: body.managedConnectionId,
+            provider: account.provider,
+            invitationId: invitation.id,
+            projectId: id,
+            initiator: { kind: 'user', userId: viewer },
+          });
+      }
       reply.header('cache-control', 'no-store').code(201);
       return {
         invitation: publicInvitation(invitation),

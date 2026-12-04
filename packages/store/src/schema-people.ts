@@ -94,6 +94,8 @@ interface ProjectInvitationsTable {
   redeemed_by_user_id: string | null;
   redeemed_at: ColumnType<Date | null, string | Date | null | undefined, string | Date | null>;
   revoked_at: ColumnType<Date | null, string | Date | null | undefined, string | Date | null>;
+  /** A managed AI account given to the invitee on joining, while still unassigned. */
+  managed_connection_id: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 /** Core's stored decision on one team join's tunnel (team bootstrap v1). */
