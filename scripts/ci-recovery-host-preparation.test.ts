@@ -69,7 +69,8 @@ describe('restore host preparation', () => {
           [
             'set -euo pipefail',
             'calls=0',
-            `inner() { calls=$((calls + 1)); [[ $1 == push ]]; (( calls > ${failures} )); }`,
+            // `exit`, not a failed test: push_image calls inner as an `if` condition.
+            `inner() { [[ "$*" == 'push --quiet ghcr.io/x:tag' ]] || exit 97; calls=$((calls + 1)); (( calls > ${failures} )); }`,
             'sleep() { :; }',
             definition('push_image'),
             'status=0; push_image ghcr.io/x:tag || status=$?',
@@ -81,8 +82,9 @@ describe('restore host preparation', () => {
     expect(push(0).stdout).toBe('0|1');
     // One slow layer commit on a loaded runner used to fail the whole recovery leg.
     expect(push(2).stdout).toBe('0|3');
-    expect(push(5).stdout).toBe('1|3');
-    expect(push(5).stderr).toContain('attempt 3 of 3');
+    const exhausted = push(5);
+    expect(exhausted.stdout).toBe('1|3');
+    expect(exhausted.stderr).toContain('attempt 3 of 3');
   });
 
   it('pushes to the restore registry only through the retrying helper', () => {
