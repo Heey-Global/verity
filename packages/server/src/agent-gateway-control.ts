@@ -284,6 +284,10 @@ export async function readCodexAccessToken(
   /** One of that person's accounts; absent → their default. */
   connectionId?: string,
 ): Promise<CodexAccessToken | undefined> {
+  // An account is always someone's; without the person this would read the
+  // instance login under the account's name.
+  if (connectionId !== undefined && userId === undefined)
+    throw new Error('an account needs its person');
   if (userId !== undefined) {
     // A gateway without per-person logins ignores `userId` and would answer with
     // the instance login, which is not this person's; one without accounts would
@@ -295,7 +299,7 @@ export async function readCodexAccessToken(
   const response = await exchange(socketPath, {
     type: 'read-codex-access-token',
     ...(userId === undefined ? {} : { userId }),
-    ...(userId === undefined || connectionId === undefined ? {} : { connectionId }),
+    ...(connectionId === undefined ? {} : { connectionId }),
   });
   if (!response.ok) {
     if (response.signInRejected === true) throw new CodexAccessTokenRejectedError(response.error);

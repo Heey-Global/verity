@@ -212,7 +212,7 @@ export class AgentGatewayPersonalCredentials {
   private async codexFor(
     userId: string,
     connectionId: string | undefined,
-    source: AgentGatewayCodexLogin,
+    source: AgentGatewayCodexLogin & { isDefault: boolean },
     unsealKey: string,
     previous: ReadonlyMap<string, PersonCodex>,
     spillWrites: Array<() => Promise<void>>,
@@ -230,7 +230,13 @@ export class AgentGatewayPersonalCredentials {
       return current;
     const spill = new CodexCredentialSpill(path);
     let recovered = await spill.read(unsealKey).catch(() => undefined);
-    if (recovered?.sourceRevision !== source.sourceRevision && connectionId !== undefined) {
+    // Before accounts a person had one Codex login, now their default; no other
+    // account ever had that spill.
+    if (
+      recovered?.sourceRevision !== source.sourceRevision &&
+      connectionId !== undefined &&
+      source.isDefault
+    ) {
       const legacy = previous.get(this.codexSpillPathFor(userId));
       if (legacy?.sourceRevision === source.sourceRevision && legacy.userId === userId)
         return legacy;

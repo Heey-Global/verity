@@ -141,7 +141,7 @@ export class UserProviderConnectionStore {
     return row === undefined ? undefined : this.decode(row);
   }
 
-  /** Every account that serves a person, decrypted, default first. */
+  /** Every account that serves a person, decrypted, by provider and age. */
   async connectionsOf(
     userId: string,
     provider?: ProviderConnectionKind,
@@ -311,13 +311,19 @@ export class UserProviderConnectionStore {
     }
     const connection = await this.getById(connectionId);
     if (connection?.userId !== userId || connection.provider !== provider) return false;
-    await this.db
-      .insertInto('user_provider_defaults')
-      .values({ user_id: userId, provider, connection_id: connectionId })
-      .onConflict((conflict) =>
-        conflict.columns(['user_id', 'provider']).doUpdateSet({ connection_id: connectionId }),
-      )
-      .execute();
+    try {
+      await this.db
+        .insertInto('user_provider_defaults')
+        .values({ user_id: userId, provider, connection_id: connectionId })
+        .onConflict((conflict) =>
+          conflict.columns(['user_id', 'provider']).doUpdateSet({ connection_id: connectionId }),
+        )
+        .execute();
+    } catch (error) {
+      // Removed in the meantime: it is not theirs to choose any more.
+      if ((error as { code?: unknown }).code === '23503') return false;
+      throw error;
+    }
     return true;
   }
 
