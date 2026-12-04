@@ -574,20 +574,27 @@ export class UserProviderConnectionStore {
   }
 
   /** Record the person's model for a session, with the account it runs on
-   *  (`null`: their default for the model's provider). */
+   *  (`null`: their default for the model's provider; absent: the account they
+   *  already chose, so switching only the model never drops that choice). */
   async setSessionModel(
     sessionId: string,
     userId: string,
     model: string,
-    connectionId: string | null = null,
+    connectionId?: string | null,
   ): Promise<void> {
+    const account = connectionId === undefined ? {} : { connection_id: connectionId };
     await this.db
       .insertInto('session_user_models')
-      .values({ session_id: sessionId, user_id: userId, model, connection_id: connectionId })
+      .values({
+        session_id: sessionId,
+        user_id: userId,
+        model,
+        connection_id: connectionId ?? null,
+      })
       .onConflict((conflict) =>
         conflict
           .columns(['session_id', 'user_id'])
-          .doUpdateSet({ model, connection_id: connectionId, updated_at: sql`now()` }),
+          .doUpdateSet({ model, ...account, updated_at: sql`now()` }),
       )
       .execute();
   }

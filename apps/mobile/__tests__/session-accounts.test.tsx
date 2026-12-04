@@ -74,6 +74,37 @@ describe('the session’s AI accounts', () => {
     expect(result.current.changes(undefined)).toBe(false);
   });
 
+  // A Claude account stays chosen when the person switches to a Codex model; the
+  // server then runs Codex turns on the default. Marking nothing would make every
+  // pick look like a change, and the default would never read as the one in use.
+  it('marks the default when the chosen account belongs to another provider', async () => {
+    const codex = (id: string, isDefault: boolean) =>
+      account(id, id, { provider: 'codex', isDefault });
+    const accounts = {
+      ...client(),
+      listProviderConnections: jest.fn().mockResolvedValue({
+        connections: [account('pro', 'Pro'), codex('plus', true), codex('team', false)],
+        usesInstanceLogins: false,
+      }),
+    } as unknown as VerityClient;
+    const { result } = renderHook(() =>
+      useSessionAccounts({
+        client: accounts,
+        model: 'codex/gpt-5.5',
+        chosen: 'pro',
+        refresh: true,
+        notice: null,
+        switchTo: jest.fn(),
+      }),
+    );
+    await waitFor(() => expect(result.current.picker).toBeDefined());
+    expect(result.current.picker?.items.map((item) => [item.id, item.selected])).toEqual([
+      ['plus', true],
+      ['team', false],
+    ]);
+    expect(result.current.changes('plus')).toBe(false);
+  });
+
   // The offer must skip the account at its limit as well as the one in use;
   // offering either would only move the person onto another refusal.
   it('offers another account with room when the one in use reached its limit', async () => {

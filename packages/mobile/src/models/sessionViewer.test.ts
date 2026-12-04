@@ -186,3 +186,40 @@ it('switches only the account when the model stays, and shows the chosen one', a
     model.stop();
   }
 });
+
+// Session readings carry no account. Were the detail read after an account switch
+// to bring back the old account's "limit reached", the banner would stay up for
+// an account with room and offer the very account that was just refused.
+it('leaves the abandoned account’s limit behind when switching accounts', async () => {
+  const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+  const blocked = { status: 'rejected', resetsAt, window: 'five_hour', providerLabel: 'Claude' };
+  const detail = { resumable: true, status: 'idle', model: 'claude-opus-5-5' };
+  const getSession = vi
+    .fn()
+    .mockResolvedValueOnce({ ...detail, rateLimits: [blocked] })
+    .mockResolvedValue({ ...detail, account: 'pro', rateLimits: [blocked] });
+  const model = new SessionModel({
+    client: {
+      getSession,
+      setSessionModel: vi
+        .fn()
+        .mockResolvedValue({ sessionId: 's1', model: 'claude-opus-5-5', deferred: false }),
+      getActivity: vi.fn().mockResolvedValue({ busy: false, queued: [] }),
+      getBoundedHistory: vi.fn().mockReturnValue(new Promise(() => undefined)),
+    } as unknown as VerityClient,
+    sessionId: 's1',
+    transport: new FakeTransport(),
+    activityPollMs: 0,
+  });
+  try {
+    model.start();
+    await vi.waitFor(() => expect(model.state.session.rateLimit?.status).toBe('rejected'));
+    await model.switchModel('claude-opus-5-5', 'pro');
+    await vi.waitFor(() => expect(getSession).toHaveBeenCalledTimes(2));
+    await flush();
+    expect(model.state.account).toBe('pro');
+    expect(model.state.session.rateLimit).toBeUndefined();
+  } finally {
+    model.stop();
+  }
+});

@@ -118,8 +118,13 @@ it('remembers the account chosen with a session model', async () => {
   const session = { id: 's1' };
   await connections.setSessionModel(session.id, 'lena', 'codex/gpt-5.5', id);
   expect(await connections.sessionConnection(session.id, 'lena')).toBe(id);
-  // Picking a model without an account goes back to the default.
-  await connections.setSessionModel(session.id, 'lena', 'codex/gpt-5.5');
+  // Switching only the model keeps the account: dropping it would silently move
+  // the person's turns back to their default account.
+  await connections.setSessionModel(session.id, 'lena', 'codex/gpt-5.4');
+  expect(await connections.sessionConnection(session.id, 'lena')).toBe(id);
+  expect(await connections.sessionModel(session.id, 'lena')).toBe('codex/gpt-5.4');
+  // Only an explicit null goes back to the default.
+  await connections.setSessionModel(session.id, 'lena', 'codex/gpt-5.5', null);
   expect(await connections.sessionConnection(session.id, 'lena')).toBeNull();
   // A removed account leaves the session on the person's default.
   await connections.setSessionModel(session.id, 'lena', 'codex/gpt-5.5', id);

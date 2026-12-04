@@ -279,12 +279,13 @@ export class SessionModel {
   private _streamError: string | undefined;
   private _connectionState: SessionStreamConnectionState = 'connecting';
   private _detailRateLimit: SessionState['rateLimit'];
+  // `resetsAt` of the limit of the account the person switched away from.
+  private _leftLimit: number | undefined;
   private _sending = false;
   private _sendError: string | undefined;
   private _resumable: boolean | undefined;
   private _name: string | null | undefined;
-  // The session's current (persisted) engine/model + its project, both from the
-  // session detail; `switchModel` updates `_model` on a successful switch.
+  // The persisted engine/model + project from the detail; `switchModel` updates `_model`.
   private _model: string | undefined;
   private _modelSwitched = false;
   private _googleStatus: SessionDetail['googleStatus'];
@@ -1168,13 +1169,13 @@ export class SessionModel {
       if (!this._activityLoaded) {
         this._busy = detail.busy === true || detail.status === 'running';
       }
-      // Don't clobber a model the operator just switched to (a slow detail probe that
-      // started before the switch would otherwise revert the chip): only seed it while
-      // still unset OR when no switch is in flight, so the switch's value wins.
+      // A slow probe that started before a switch must not revert the chip: seed only
+      // while unset or with no switch made or in flight, so the switch's value wins.
       if (this._model === undefined || (!this._modelSwitched && !this._switchingModel)) {
         this._model = detail.model;
       }
-      this._detailRateLimit = normalizeDetailRateLimit(detail, this._model ?? detail.model);
+      const rateLimit = normalizeDetailRateLimit(detail, this._model ?? detail.model);
+      this._detailRateLimit = rateLimit?.resetsAt === this._leftLimit ? undefined : rateLimit;
       // Only seed the initial value: don't let a slow probe that started while the
       // worktree still existed overwrite a `false` already latched by a 410 mid-probe
       // (that would briefly re-enable a session the send proved dead).
@@ -1212,17 +1213,15 @@ export class SessionModel {
   /**
    * Switch the engine/model this session uses, persisted server-side (`PATCH
    * /sessions/:id`) rather than for one turn; the model string routes to a backend
-   * (ADR 0001). `account` also picks which of the person's AI accounts runs it.
-   *
-   * A turn in flight IS interrupted: the server cancels the running agent and writes
-   * the new model only once that process is confirmed gone, so the PATCH resolves
-   * after the handover and can take a few seconds on a busy session.
+   * (ADR 0001). `account` also picks which of the person's AI accounts runs it;
+   * without one their chosen account stays. A turn in flight IS interrupted: the
+   * server writes the new model once the old agent is confirmed gone, so the PATCH
+   * can take a few seconds on a busy session.
    *
    * The header chip reflects the new engine on success; a 400 / 404 / 503 (the old
    * agent's exit could not be confirmed — nothing changed, retry) sets {@link
    * SessionModelState.switchModelError}. No-op when nothing would change or a switch
-   * is in flight (the picker guards too, but mirror sendTurn's re-entrancy guard).
-   */
+   * is in flight. */
   async switchModel(model: string, account?: string): Promise<void> {
     const sameAccount = account === undefined || account === this._shared.account;
     if (this._switchingModel || (model === this._model && sameAccount)) return;
@@ -1237,6 +1236,7 @@ export class SessionModel {
       this._modelSwitched = true;
       this._modelSwitchPending = result.deferred === true;
       this._modelSwitchPendingAfterActivityRequest = this._activityRequest;
+      if (!sameAccount) this._leftLimit = this.state.session.rateLimit?.resetsAt;
       this._detailRateLimit = undefined;
       this.stream.clearRateLimit();
       void this.loadDetail();

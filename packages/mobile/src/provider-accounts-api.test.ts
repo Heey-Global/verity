@@ -56,6 +56,27 @@ describe('provider accounts', () => {
     const listed = await client.listProviderConnections();
     expect(listed.connections[0]).toMatchObject({ label: null, managed: false, isDefault: true });
     expect(listed.connections[0]?.id).toBeUndefined();
+    // The defaults above fill in `managed`; the screen must still tell this server
+    // apart, or it offers the administrator a second account it would refuse.
+    expect(listed.namesAccounts).toBe(false);
+  });
+
+  it('reads an id-less instance sign-in of a new server as one that names accounts', async () => {
+    const { client } = clientAnswering({
+      connections: [
+        {
+          provider: 'claude',
+          baseUrl: null,
+          models: [],
+          updatedAt: '2026-11-01T00:00:00.000Z',
+          label: null,
+          managed: false,
+          isDefault: true,
+        },
+      ],
+      usesInstanceLogins: true,
+    });
+    expect((await client.listProviderConnections()).namesAccounts).toBe(true);
   });
 
   it("sends the person's own account calls where the server expects them", async () => {

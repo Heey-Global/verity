@@ -23,8 +23,7 @@ const PROVIDER_BY_ENGINE: Record<string, Connection['provider']> = {
 
 /** An account's name with whose it is, as the picker and the banner show it. */
 function accountName(connection: Connection, engine: string): string {
-  const name = connection.label ?? (connection.id === undefined ? 'Server sign-in' : engine);
-  return `${name} · ${connection.managed ? 'Managed' : 'Personal'}`;
+  return `${connection.label ?? engine} · ${connection.managed ? 'Managed' : 'Personal'}`;
 }
 
 /** Whether a quota reading of this account says it cannot take a turn now. */
@@ -99,7 +98,11 @@ export function useSessionAccounts({
       ),
     [connections, engine],
   );
-  const current = chosen ?? own.find((connection) => connection.isDefault)?.id;
+  // A choice made with another provider's model says nothing about this one: the
+  // server runs the turn on the default, so the picker marks that one.
+  const current =
+    own.find((connection) => connection.id === chosen)?.id ??
+    own.find((connection) => connection.isDefault)?.id;
   const nowSeconds = Math.floor(Date.now() / 1000);
 
   const changes = useCallback(

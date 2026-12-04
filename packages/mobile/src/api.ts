@@ -5945,7 +5945,7 @@ export class VerityClient {
 
   /** Switch the engine/model a session uses, persisted rather than for one turn; the
    * model routes to a backend per ADR 0001. `account` picks which of the person's AI
-   * accounts runs their turns with it (ADR 0023 §3a); without it their default does.
+   * accounts runs their turns with it (ADR 0023 §3a); without it the account they chose stays.
    *
    * A switch INTERRUPTS a running turn: the server cancels it, waits until its
    * termination is confirmed and only then persists the new model, so a resolved call
