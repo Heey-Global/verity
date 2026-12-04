@@ -41,6 +41,8 @@ function atLimit(limits: readonly ProviderLimitSummary[], id: string, nowSeconds
 export interface SessionAccountChoice {
   /** The picker's account groups; absent with fewer than two accounts. */
   picker: EngineAccounts | undefined;
+  /** The account the turns run on now, as the picker marks it. */
+  inUse: string | undefined;
   /** Whether picking `account` would change the account the turns run on. */
   changes: (account: string | undefined) => boolean;
   /** The limit banner's offer of another account with room. */
@@ -69,7 +71,8 @@ export function useSessionAccounts({
   notice: RateLimitNotice | null;
   /** A turn is running that a switch would interrupt; the offer asks first, as the picker does. */
   running?: boolean;
-  switchTo: (model: string, account: string) => void;
+  /** `from` is the account in use, so the session knows which one it leaves. */
+  switchTo: (model: string, account: string, from: string | undefined) => void;
 }): SessionAccountChoice {
   const [connections, setConnections] = useState<Connection[]>([]);
   const [limits, setLimits] = useState<ProviderLimitSummary[]>([]);
@@ -110,7 +113,7 @@ export function useSessionAccounts({
     [current],
   );
   if (own.length < 2 || model === undefined)
-    return { picker: undefined, changes, limitAction: undefined };
+    return { picker: undefined, inUse: current, changes, limitAction: undefined };
 
   const picker: EngineAccounts = {
     engine,
@@ -131,6 +134,7 @@ export function useSessionAccounts({
       : undefined;
   return {
     picker,
+    inUse: current,
     changes,
     limitAction:
       spare === undefined
@@ -138,7 +142,7 @@ export function useSessionAccounts({
         : {
             label: `Use ${spare.label ?? engine}`,
             onPress: () => {
-              if (!running) return switchTo(model, spare.id!);
+              if (!running) return switchTo(model, spare.id!, current);
               Alert.alert(
                 'Interrupt the running turn?',
                 'Switching the account stops the agent that is working right now. Its progress so far stays in the transcript.',
@@ -147,7 +151,7 @@ export function useSessionAccounts({
                   {
                     text: 'Switch anyway',
                     style: 'destructive',
-                    onPress: () => switchTo(model, spare.id!),
+                    onPress: () => switchTo(model, spare.id!, current),
                   },
                 ],
               );

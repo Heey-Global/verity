@@ -1212,7 +1212,7 @@ export class SessionModel {
    * Switch the engine/model this session uses, persisted server-side (`PATCH
    * /sessions/:id`) rather than for one turn; the model string routes to a backend
    * (ADR 0001). `account` also picks which of the person's AI accounts runs it;
-   * without one their chosen account stays. A turn in flight IS interrupted: the
+   * without one their chosen account stays. `from` names the account in use. A turn in flight IS interrupted: the
    * server writes the new model once the old agent is confirmed gone, so the PATCH
    * can take a few seconds on a busy session.
    *
@@ -1220,8 +1220,8 @@ export class SessionModel {
    * agent's exit could not be confirmed — nothing changed, retry) sets {@link
    * SessionModelState.switchModelError}. No-op when nothing would change or a switch
    * is in flight. */
-  async switchModel(model: string, account?: string): Promise<void> {
-    const previous = this._shared.account;
+  async switchModel(model: string, account?: string, from?: string): Promise<void> {
+    const previous = from ?? this._shared.account;
     const sameAccount = account === undefined || account === previous;
     if (this._switchingModel || (model === this._model && sameAccount)) return;
     this._switchingModel = true;
@@ -1235,8 +1235,7 @@ export class SessionModel {
       this._modelSwitched = true;
       this._modelSwitchPending = result.deferred === true;
       this._modelSwitchPendingAfterActivityRequest = this._activityRequest;
-      if (!sameAccount)
-        this._leftLimits.leave(previous, account, this.state.session.rateLimit?.resetsAt);
+      if (!sameAccount) this._leftLimits.leave(previous, account, this.state.session.rateLimit);
       this._detailRateLimit = undefined;
       this.stream.clearRateLimit();
       void this.loadDetail();

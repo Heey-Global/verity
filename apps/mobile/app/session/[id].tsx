@@ -4140,7 +4140,7 @@ export const SessionChat = memo(function SessionChat({
                     text: 'Switch anyway',
                     style: 'destructive',
                     onPress: () => {
-                      switchModel(m, account);
+                      switchModel(m, account, accountChoice.inUse);
                       setEnginePickerOpen(false);
                     },
                   },
@@ -4148,7 +4148,7 @@ export const SessionChat = memo(function SessionChat({
               );
               return;
             }
-            switchModel(m, account);
+            switchModel(m, account, accountChoice.inUse);
             setEnginePickerOpen(false);
           }}
           onClose={() => setEnginePickerOpen(false)}

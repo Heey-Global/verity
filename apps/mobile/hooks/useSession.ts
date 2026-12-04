@@ -55,7 +55,7 @@ export interface UseSession extends SessionModelState {
   /** Switch the session's engine/model from its next turn onward; the choice is
    * persisted, so the header chip + subsequent turns reflect it. */
   /** `account`: which of the person's AI accounts runs the model; absent keeps theirs. */
-  switchModel: (model: string, account?: string) => void;
+  switchModel: (model: string, account?: string, from?: string) => void;
 }
 
 /**
@@ -227,7 +227,7 @@ export function useSession(client: VerityClient, sessionId: string, baseUrl: str
   );
 
   const switchModel = useCallback(
-    (next: string, account?: string) => void model.switchModel(next, account),
+    (next: string, account?: string, from?: string) => void model.switchModel(next, account, from),
     [model],
   );
 
