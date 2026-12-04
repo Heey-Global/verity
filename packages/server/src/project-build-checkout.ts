@@ -111,7 +111,7 @@ fail() { echo "$1" >&2; exit 3; }
 [ -z "$(git status --porcelain --untracked-files=no --ignore-submodules=all)" ] ||
   fail 'The project checkout has uncommitted changes'
 if git ls-files -v | grep -q '^[a-zS] '; then
-  fail 'Disable skip-worktree and assume-unchanged flags before rebuilding'
+  fail 'Disable skip-worktree and assume-unchanged flags (including sparse checkout) before rebuilding'
 fi
 [ -z "$(git ls-files --others -- .devcontainer)" ] ||
   fail 'The project checkout has untracked devcontainer files'
@@ -258,7 +258,9 @@ export async function updateCheckout(options: {
     const tip = (await run(['rev-parse', '--verify', 'refs/verity/tip^{commit}'])).stdout.trim();
     try {
       if (!(await hasOriginal())) throw new Error('missing');
-      await git(['--git-dir=' + repo, 'merge-base', '--is-ancestor', original, tip]);
+      await git(['--git-dir=' + repo, 'merge-base', '--is-ancestor', original, tip], {
+        env: { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+      });
     } catch {
       fail('The project checkout has commits outside the remote default branch');
     }
