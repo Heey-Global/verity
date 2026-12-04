@@ -1,6 +1,6 @@
 import {
   installManagedProviderAccounts,
-  managedProviderAccounts,
+  type ManagedProviderAccounts,
 } from './managed-provider-accounts.js';
 import { installDopplerBindings } from './project-doppler-binding-routes.js';
 import type { administratorProviderConnections } from './administrator-provider-connections.js';
@@ -307,8 +307,10 @@ export function installPeople(
     agentLogin,
     persistPersonal,
     administratorAccounts,
+    managedAccounts,
   }: {
     agentLogin: AgentLoginService;
+    managedAccounts: ManagedProviderAccounts;
     administratorAccounts: ReturnType<typeof administratorProviderConnections>;
     persistPersonal: (
       userId: string,
@@ -334,15 +336,7 @@ export function installPeople(
     listOpenCodeModels: (baseUrl, apiKey) => fetchOpenCodeModels(baseUrl, apiKey),
     persist: persistPersonal,
   });
-  installManagedProviderAccounts(app, ctx, {
-    agentLogin,
-    accounts: managedProviderAccounts({
-      store: deps.eventStore,
-      persist: persistPersonal,
-      ownsInstance: (userId) => administratorAccounts.owns(userId),
-      audit: (event) => deps.audit?.recorder.managedAccount(event) ?? Promise.resolve(),
-    }),
-  });
+  installManagedProviderAccounts(app, ctx, { agentLogin, accounts: managedAccounts });
   const revokeMember = createMemberRevocation({
     store: deps.eventStore,
     dequeue: (sessionId, id) => conductor.dequeue(sessionId, id),

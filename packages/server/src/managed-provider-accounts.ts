@@ -208,12 +208,12 @@ export function installManagedProviderAccounts(
   // A new managed account, or with `account` a new sign-in of one. The login
   // session is the administrator's and is read through their own login routes.
   app.post('/managed-provider-accounts/:provider/login', async (request, reply) => {
-    unsealed();
-    const { provider } = providerParams.parse(request.params);
-    const body = loginBody.parse(request.body ?? undefined);
     const userId = viewerId(request);
     reply.header('cache-control', 'no-store');
     if (!(await administrator(userId))) return reply.code(403).send({ error: 'forbidden' });
+    unsealed();
+    const { provider } = providerParams.parse(request.params);
+    const body = loginBody.parse(request.body ?? undefined);
     if (body !== undefined) {
       const current = await store.userProviderConnections.getById(body.account);
       if (current?.kind !== 'managed' || current.provider !== provider)
@@ -228,11 +228,11 @@ export function installManagedProviderAccounts(
   });
 
   app.patch('/managed-provider-accounts/:connectionId', async (request, reply) => {
+    if (!(await administrator(viewerId(request))))
+      return reply.code(403).send({ error: 'forbidden' });
     unsealed();
     const { connectionId: id } = accountParams.parse(request.params);
     const { label } = renameBody.parse(request.body);
-    if (!(await administrator(viewerId(request))))
-      return reply.code(403).send({ error: 'forbidden' });
     const current = await store.userProviderConnections.getById(id);
     if (current?.kind !== 'managed') return reply.code(404).send({ error: 'account not found' });
     await store.userProviderConnections.rename(id, label);
@@ -240,11 +240,11 @@ export function installManagedProviderAccounts(
   });
 
   app.put('/managed-provider-accounts/:connectionId/assignee', async (request, reply) => {
+    const userId = viewerId(request);
+    if (!(await administrator(userId))) return reply.code(403).send({ error: 'forbidden' });
     unsealed();
     const { connectionId: id } = accountParams.parse(request.params);
     const { userId: assigneeId } = assigneeBody.parse(request.body);
-    const userId = viewerId(request);
-    if (!(await administrator(userId))) return reply.code(403).send({ error: 'forbidden' });
     if (assigneeId !== null && !(await store.isActiveLocalUser(assigneeId)))
       return reply.code(400).send({ error: 'this person is not an active member' });
     if (!(await services.accounts.assign(userId, id, assigneeId)))
@@ -253,10 +253,10 @@ export function installManagedProviderAccounts(
   });
 
   app.delete('/managed-provider-accounts/:connectionId', async (request, reply) => {
-    unsealed();
-    const { connectionId: id } = accountParams.parse(request.params);
     const userId = viewerId(request);
     if (!(await administrator(userId))) return reply.code(403).send({ error: 'forbidden' });
+    unsealed();
+    const { connectionId: id } = accountParams.parse(request.params);
     if (!(await services.accounts.remove(userId, id)))
       return reply.code(404).send({ error: 'account not found' });
     return reply.code(204).send();

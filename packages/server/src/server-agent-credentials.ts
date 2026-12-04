@@ -110,7 +110,13 @@ export function createServerAgentCredentials(ctx: ServerContext) {
       },
     });
   lifecycle.onClose(() => agentLogin.close());
-  return { storeAgentCredentials, persistPersonal, agentLogin, administratorAccounts };
+  return {
+    storeAgentCredentials,
+    persistPersonal,
+    agentLogin,
+    administratorAccounts,
+    managedAccounts,
+  };
 }
 
 /** Create usage probes at their original point in server initialization. */
