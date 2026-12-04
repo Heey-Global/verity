@@ -633,8 +633,13 @@ A release offers a major upgrade only for a path listed in the catalog's
     the release both majors are visible. A running container still names its
     major there. A host left without one in that window is refused (exit 69)
     rather than guessed at, until the Updater resumes the operation.
-- **Targets** must be Alpine images: the copy runs under `set -o pipefail`,
-  which Debian's `dash` lacks. Other targets are refused when requested.
+- **Images.** The target and the running image must both be Alpine images. The
+  copy runs under `set -o pipefail`, which Debian's `dash` lacks, and as the
+  Alpine `postgres` user, which owns only a cluster an Alpine image created.
+  Anything else is refused when requested.
+- **Unsettled upgrades** (staging through reverting) make the preparation of
+  every other operation fail before its maintenance window. Such a volume may
+  hold two majors.
 - **Resume.** Each step is recorded before it runs and is repeatable. A resumed
   switch is proven rather than redone. An unreadable record stops the operation
   instead of reading as "no upgrade". A rollback that cannot read it leaves

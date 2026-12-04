@@ -197,6 +197,30 @@ export async function postgresUpgradeFor(
   return record?.updateId === updateId ? record : undefined;
 }
 
+/** Phases in which an upgrade has left the volume in a state nothing else may touch. */
+export const UNSETTLED_PHASES: ReadonlySet<PostgresUpgradePhase> = new Set<PostgresUpgradePhase>([
+  'staging',
+  'staged',
+  'switching',
+  'switched',
+  'releasing',
+  'reverting',
+]);
+
+/**
+ * Refuse, before any maintenance window, an operation other than the one an unsettled
+ * upgrade belongs to. Such a volume may hold two majors, which a plain Server update
+ * would start PostgreSQL against; a damaged record is treated the same way.
+ */
+export async function assertPostgresUpgradeSettled(root: string, updateId: string): Promise<void> {
+  const record = await readPostgresUpgrade(root);
+  if (record !== undefined && record.updateId !== updateId && UNSETTLED_PHASES.has(record.phase))
+    throw new Error(
+      `a PostgreSQL ${String(record.fromMajor)} → ${String(record.toMajor)} upgrade is unsettled ` +
+        `(${record.phase}); settle the data volume before another operation`,
+    );
+}
+
 /**
  * Pull the target of a requested upgrade during preparation, while the old Server still
  * serves. Unlike the digest prefetch this is not best effort: a failure here fails the
@@ -1042,7 +1066,7 @@ export async function revertPostgresMajorUpgrade(
     );
     return;
   }
-  // Left `reverting` while <to>/ is still in place: a later rollback pass retries the
-  // move, and a new request is refused before any window opens rather than inside it.
+  // Left `reverting` while <to>/ is still in place: every later operation is refused in
+  // preparation, before any window, until an operator settles the volume (see the guide).
   if (settled) await save(context, record, 'reverted');
 }

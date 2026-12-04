@@ -366,14 +366,16 @@ major cannot be put back, the proven new major stays in service instead.
 Only the Server's database, roles and host access settings (`pg_hba.conf`,
 `pg_ident.conf`, `postgresql.auto.conf`) are carried over. The default
 `postgres` database starts empty, and a cluster with other databases is not
-upgraded.
+upgraded. Upgrades are offered only to installations that run the Alpine
+PostgreSQL images Verity ships.
 
 The upgrade keeps its progress in `postgres-upgrade.json` beside the update
 journal in the Updater's managed directory. In two situations an operator has
 to settle the volume by hand:
 
 - **The record no longer settles.** A new upgrade request is refused with
-  `operation-in-progress` although no operation is running.
+  `operation-in-progress` although no operation is running, and other updates
+  fail in preparation with "a PostgreSQL … upgrade is unsettled".
 - **The record cannot be read.** Every operation that keeps the installed
   Server version stops, including a redeploy, and the Updater logs that the
   database was left as it is.

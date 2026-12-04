@@ -7,6 +7,7 @@ import type { ContainerSpec } from '../docker.js';
 import {
   POSTGRES_UPGRADE_FILE,
   POSTGRES_UPGRADE_SCRIPTS,
+  assertPostgresUpgradeSettled,
   postgresUpgradeFor,
   pullRequestedPostgresUpgrade,
   readPostgresUpgrade,
@@ -307,6 +308,12 @@ describe('a guided PostgreSQL major upgrade', () => {
 
   it('stages under PGDATA in a dot-directory the major detection does not see', async () => {
     const h = host();
+    const created: Array<{ name: string; env: string[] }> = [];
+    const create = h.docker.createContainer.bind(h.docker);
+    h.docker.createContainer = async (spec) => {
+      created.push({ name: spec.name, env: spec.env ?? [] });
+      return create(spec);
+    };
     await writePostgresUpgrade(h.state, h.record);
     await runPostgresMajorUpgrade(await h.options());
     // Read back from what the staging server was told, not restated.
@@ -315,6 +322,9 @@ describe('a guided PostgreSQL major upgrade', () => {
     expect(
       execFileSync('sh', ['-c', `cd ${h.volume} && echo */docker`], { encoding: 'utf8' }).trim(),
     ).toBe('18/docker 19/docker');
+    expect(
+      created.find((item) => item.name === 'verity-managed-postgres-upgrade-g7')?.env,
+    ).toContain('PGDATA=/var/lib/postgresql/.verity-upgrade-19/docker');
   });
 
   it('puts back whatever reference the old container ran on', async () => {
@@ -497,8 +507,8 @@ describe('a guided PostgreSQL major upgrade', () => {
     await revertPostgresMajorUpgrade(await h.options());
     expect(h.replaced.map((entry) => entry.image)).toEqual([NEW, OLD]);
     expect(h.postgres.image).toBe(OLD);
-    // Not settled while 19/ is still in place: a new request is refused before any
-    // window, and the next rollback pass retries the move.
+    // Not settled while 19/ is still in place: other operations are refused in
+    // preparation until an operator settles the volume.
     expect((await readPostgresUpgrade(h.state))?.phase).toBe('reverting');
     expect(listing(h.volume)).toEqual(['18', '19']);
   });
@@ -607,6 +617,20 @@ describe('a guided PostgreSQL major upgrade', () => {
         throw new Error('registry unreachable');
       }),
     ).rejects.toThrow('registry unreachable');
+  });
+
+  it('refuses other operations, before any window, while an upgrade is unsettled', async () => {
+    const h = host();
+    const other = '11111111-1111-4111-8111-111111111111';
+    await assertPostgresUpgradeSettled(h.state, other);
+    for (const phase of ['requested', 'released', 'reverted'] as const) {
+      await writePostgresUpgrade(h.state, { ...h.record, phase });
+      await assertPostgresUpgradeSettled(h.state, other);
+    }
+    await writePostgresUpgrade(h.state, { ...h.record, phase: 'reverting', fromImage: OLD });
+    await expect(assertPostgresUpgradeSettled(h.state, other)).rejects.toThrow(/unsettled/);
+    // The upgrade's own operation is not refused by its own record.
+    await assertPostgresUpgradeSettled(h.state, UPDATE_ID);
   });
 
   it('treats a damaged record as a stop, never as "no upgrade"', async () => {

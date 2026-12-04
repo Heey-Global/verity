@@ -2,7 +2,11 @@ import { randomUUID } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
 import { readManagedDeployment } from './managed-deployment.js';
 import { UNKNOWN_POSTGRES_STATE, type ControlPlanePostgresState } from './postgres-image.js';
-import { readPostgresUpgrade, writePostgresUpgrade } from './postgres-major-upgrade.js';
+import {
+  readPostgresUpgrade,
+  UNSETTLED_PHASES,
+  writePostgresUpgrade,
+} from './postgres-major-upgrade.js';
 import { clearUpdateAttempt } from './update-attempt.js';
 import {
   archiveUpdateJournal,
@@ -73,8 +77,6 @@ export function parsePostgresUpgradeRequest(
 }
 
 /** Phases in which an earlier upgrade has left the volume in a state a new one must not touch. */
-const UNSETTLED = new Set(['staging', 'staged', 'switching', 'switched', 'releasing', 'reverting']);
-
 export async function acceptPostgresUpgrade(
   options: UpdaterPostgresOptions,
   body: { readonly idempotencyKey: string; readonly toMajor: number },
@@ -131,7 +133,7 @@ export async function acceptPostgresUpgrade(
     if (current !== null && !isTerminalOperationState(projectUpdateOperation(current).state))
       throw new RequestError(409, 'operation-in-progress');
     const previous = await readPostgresUpgrade(root);
-    if (previous !== undefined && UNSETTLED.has(previous.phase))
+    if (previous !== undefined && UNSETTLED_PHASES.has(previous.phase))
       throw new RequestError(409, 'operation-in-progress');
     if (current !== null) await archiveUpdateJournal(root);
     await clearUpdateAttempt(root).catch(() => undefined);
