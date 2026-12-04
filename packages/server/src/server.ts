@@ -2,6 +2,10 @@ import { installOverviewEvents } from './live/overview-events.js';
 import { installSessionProjectAudit } from './session-project-audit.js';
 import { installProjectEvents } from './live/project-events.js';
 import { createPrEvents } from './live/pr-events.js';
+import {
+  createServerSessionIssueLinks,
+  installSessionIssueLinkRoute,
+} from './session-issue-links.js';
 import { installSummaryEvents } from './live/summary-events.js';
 import { installBranchEvents } from './live/branch-events.js';
 import { DomainEventBus, sessionOpen } from './live/domain-events.js';
@@ -249,6 +253,9 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 
   installInfrastructureRoutes(app, ctx);
 
+  const prEvents = createPrEvents(app, ctx);
+  // Announces through the summary events installed below the overview.
+  const sessionIssueLinks = createServerSessionIssueLinks(app, ctx, (id) => announce(id));
   const {
     prunePrSummaryCache,
     pruneBranchCache,
@@ -290,13 +297,21 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     pushFirePoints,
     describePushSession,
     vulnerabilitySessions,
-    onPrStatus: createPrEvents(app, ctx),
+    onPrStatus: (session, status) => {
+      sessionIssueLinks.observePullRequestStatus(session.sessionId, status);
+      prEvents(session, status);
+    },
     // Bound below, once the session rows it announces are installed.
     onBranchChange: (worktree) => branchChanged(worktree),
     isSessionOpen: (sessionId) => sessionOpen(ctx.domainEvents, sessionId),
+    issueFor: (session, branch) => sessionIssueLinks.issueFor(session, branch),
   });
   const { summaryRevision, announce } = installSummaryEvents(app, ctx, summarizeSessions);
   const branchChanged = installBranchEvents(app, ctx, refreshBranch, announce);
+  installSessionIssueLinkRoute(app, ctx, sessionIssueLinks, {
+    branchesForSession,
+    currentBranchCached,
+  });
 
   const { readSecretStatus, listSessionsAs } = installSessionList(app, ctx, {
     codexUsage,
@@ -551,6 +566,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     isConfiguredProjectSessionModel,
     sharedProject,
     personSessionModel,
+    issueFor: (session, branch, options) => sessionIssueLinks.issueFor(session, branch, options),
   });
 
   installLive(app, ctx, { tickets: liveTickets });

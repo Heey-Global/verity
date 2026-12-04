@@ -8,15 +8,12 @@ import {
 import {
   branchListSchema,
   pullRequestSchema,
+  sessionIssueFieldSchema,
   sessionPrSchema,
   type BranchList,
 } from './branch-api.js';
-export {
-  branchListSchema,
-  type BranchList,
-  type SessionPr,
-  type SessionPullRequestStatus,
-} from './branch-api.js';
+export * from './branch-api.js';
+import { sessionIssueLinkClient } from './session-issue-api.js';
 import { addressedToViewerSchema, openChoicesSchema } from './sessionRequests.js';
 import { changeSubmissionsClient, sessionChangeSubmissionSchema } from './changeSubmissions.js';
 import { sessionFavoriteClient } from './sessionFavorite.js';
@@ -368,6 +365,7 @@ export const sessionSummarySchema = z
      * (`<type>/<issue>-<slug>`). ABSENT on an older server, while the server's label
      * is cold, or once the worktree is gone — all read as "no issue". */
     branch: z.string().optional(),
+    issue: sessionIssueFieldSchema,
     /** Nonempty agent-text events — the overview compares this
      * against the server-persisted "last seen" mark for the unread dot. OPTIONAL on
      * the wire: an OLDER server omits it on the list, and absent simply reads as "no
@@ -2411,6 +2409,7 @@ export class VerityClient {
   readonly changeSubmissions = changeSubmissionsClient((path, init) => this.request(path, init));
   readonly saveSessionToProject = this.changeSubmissions.saveToProject;
   readonly setSessionFavorite = sessionFavoriteClient((path, init) => this.request(path, init));
+  readonly setSessionIssueLink = sessionIssueLinkClient((path, init) => this.request(path, init));
   readonly repositorySources = repositorySourcesClient((path, init) => this.request(path, init));
   readonly listConnectionRepositories = this.repositorySources.forConnection;
   /** What a project's managers may add (`null` from an older server). */

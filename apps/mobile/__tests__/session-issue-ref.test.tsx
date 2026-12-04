@@ -10,7 +10,7 @@ describe('SessionIssueRef', () => {
     render(
       <Pressable onPress={openRow} accessibilityLabel="Open session">
         <SessionIssueRef
-          branch="feat/1198-brokered-forwarding"
+          session={{ branch: 'feat/1198-brokered-forwarding' }}
           repo={{ owner: 'acme', repo: 'verity' }}
         />
       </Pressable>,
@@ -30,7 +30,7 @@ describe('SessionIssueRef', () => {
     const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
     render(
       <SessionIssueRef
-        branch="feat/122-preview"
+        session={{ branch: 'feat/122-preview' }}
         repo={{
           owner: 'team',
           repo: 'website',
@@ -45,15 +45,58 @@ describe('SessionIssueRef', () => {
   });
 
   it('stays plain text when the repo is unknown, so no broken link is offered', () => {
-    render(<SessionIssueRef branch="fix/42-keyboard-gap" repo={undefined} />);
+    render(<SessionIssueRef session={{ branch: 'fix/42-keyboard-gap' }} repo={undefined} />);
 
     expect(screen.getByText('#42')).toBeTruthy();
     expect(screen.queryByRole('link')).toBeNull();
   });
 
   it('renders nothing for a branch without an issue number', () => {
-    render(<SessionIssueRef branch="agent/d0626bd8" repo={{ owner: 'acme', repo: 'verity' }} />);
+    render(
+      <SessionIssueRef
+        session={{ branch: 'agent/d0626bd8' }}
+        repo={{ owner: 'acme', repo: 'verity' }}
+      />,
+    );
 
+    expect(screen.toJSON()).toBeNull();
+  });
+
+  it("shows the server's issue over the branch's: none once unlinked or closed", () => {
+    render(
+      <SessionIssueRef
+        session={{ branch: 'fix/123-login', issue: null }}
+        repo={{ owner: 'acme', repo: 'verity' }}
+      />,
+    );
+    expect(screen.toJSON()).toBeNull();
+  });
+
+  it('links a hand-picked issue to its own repository', () => {
+    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+    render(
+      <SessionIssueRef
+        session={{
+          branch: 'fix/123-login',
+          issue: { number: 128, source: 'chosen', kind: 'github', owner: 'acme', repo: 'api' },
+        }}
+        repo={{ owner: 'acme', repo: 'verity' }}
+      />,
+    );
+    expect(screen.queryByText('#123')).toBeNull();
+    fireEvent.press(screen.getByLabelText('Issue 128. Open on GitHub.'), {
+      stopPropagation: jest.fn(),
+    });
+    expect(open).toHaveBeenCalledWith('https://github.com/acme/api/issues/128');
+  });
+
+  it('shows no issue of a branch the session has since left', () => {
+    render(
+      <SessionIssueRef
+        session={{ branch: 'fix/131-help', issue: { number: 123, source: 'branch' } }}
+        repo={{ owner: 'acme', repo: 'verity' }}
+      />,
+    );
     expect(screen.toJSON()).toBeNull();
   });
 });
