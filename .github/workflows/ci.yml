@@ -1704,6 +1704,30 @@ jobs:
     steps:
       # renovate: datasource=github-actions depName=actions/checkout
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Start recovery daemon fixture build
+        if: startsWith(matrix.installer, 'recovery-')
+        env:
+          RECOVERY_LEG: ${{ matrix.installer }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The recovery hosts run the same pinned runsc daemon fixture with the
+          # installer prerequisites as the managed leg; this leg builds its own.
+          # It needs no candidate, so it builds while the archive downloads. The
+          # recovery step adopts it only from a recorded successful status.
+          fixture_dir="$RUNNER_TEMP/recovery-fixture"
+          mkdir -m 0700 "$fixture_dir"
+          gvisor_image="verity-gvisor-recovery:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${RECOVERY_LEG}"
+          recovery_dind_image="verity-recovery:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${RECOVERY_LEG}"
+          (
+            status=0
+            {
+              docker build --file deploy/gvisor-ci.Dockerfile --tag "$gvisor_image" . &&
+                docker build --file deploy/managed-install-ci.Dockerfile --build-arg "VERITY_GVISOR_CI_IMAGE=$gvisor_image" --tag "$recovery_dind_image" .
+            } || status=$?
+            printf '%s\n' "$status" >"$fixture_dir/status.partial"
+            mv "$fixture_dir/status.partial" "$fixture_dir/status"
+          ) </dev/null >"$fixture_dir/build.log" 2>&1 &
       - name: Download Server image archive
         # renovate: datasource=github-actions depName=actions/download-artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1962,16 +1986,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # The recovery hosts run the same pinned runsc daemon fixture with the
-          # installer prerequisites as the managed leg; this leg builds its own.
+          fixture_dir="$RUNNER_TEMP/recovery-fixture"
           gvisor_image="verity-gvisor-recovery:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${RECOVERY_LEG}"
           recovery_dind_image="verity-recovery:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${RECOVERY_LEG}"
           cleanup_recovery_images() {
             docker --host unix:///var/run/docker.sock image rm --force "$recovery_dind_image" "$gvisor_image" >/dev/null 2>&1 || true
           }
           trap cleanup_recovery_images EXIT
-          docker build --file deploy/gvisor-ci.Dockerfile --tag "$gvisor_image" .
-          docker build --file deploy/managed-install-ci.Dockerfile --build-arg "VERITY_GVISOR_CI_IMAGE=$gvisor_image" --tag "$recovery_dind_image" .
+          for _ in $(seq 1 600); do
+            [[ ! -e $fixture_dir/status ]] || break
+            sleep 1
+          done
+          cat "$fixture_dir/build.log" 2>/dev/null || true
+          # A missing status is a build still running or one that never started.
+          if [[ "$(cat "$fixture_dir/status" 2>/dev/null)" != 0 ]]; then
+            echo 'recovery daemon fixture build failed or did not finish' >&2
+            exit 1
+          fi
           deploy/bin/verity-backup-restore-smoke "${RECOVERY_LEG#recovery-}" "$VERITY_CI_IMAGE" "$recovery_dind_image" "$RUNNER_TEMP/$VERITY_CI_IMAGE_ARCHIVE"
 
       - name: Clean Docker smoke artifacts

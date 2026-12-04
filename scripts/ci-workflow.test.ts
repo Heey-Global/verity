@@ -4252,60 +4252,6 @@ describe('managed installer CI acceptance', () => {
   const dispatch = recovery.match(/^case "\$part" in\n([\s\S]*?)^esac$/m)?.[1] ?? '';
   const parts = [...dispatch.matchAll(/^(rejection|acceptance)\)\n([\s\S]*?)^;;$/gm)];
 
-  it('runs two distinct recovery matrix legs against the same candidate archive', () => {
-    const runners = job.steps.filter((entry) =>
-      entry.run?.includes('deploy/bin/verity-backup-restore-smoke '),
-    );
-    expect(runners).toHaveLength(1);
-    const runner = runners[0];
-    const legs = job.strategy.matrix.include
-      .map((leg) => leg.installer)
-      .filter((installer) => installer.startsWith('recovery'));
-    expect(legs).toHaveLength(2);
-    expect(new Set(legs).size).toBe(2);
-    expect(legs.toSorted()).toEqual(parts.map((part) => `recovery-${part[1]}`).toSorted());
-    expect(runner?.if).toBe("startsWith(matrix.installer, 'recovery-')");
-    expect(runner?.env?.RECOVERY_LEG).toBe('${{ matrix.installer }}');
-    expect(step?.run).not.toContain('verity-backup-restore-smoke');
-    expect(runner?.run).toContain('--file deploy/gvisor-ci.Dockerfile');
-    expect(runner?.run).toContain('--file deploy/managed-install-ci.Dockerfile');
-    for (const leg of legs) {
-      const fixtureTag = `verity-recovery:123-1-${leg}`;
-      const result = spawnSync(
-        'bash',
-        [
-          '-c',
-          [
-            'docker() { :; }',
-            'function deploy/bin/verity-backup-restore-smoke() { printf "%s\\n" "$@"; }',
-            runner?.run,
-          ].join('\n'),
-        ],
-        {
-          encoding: 'utf8',
-          env: {
-            ...process.env,
-            GITHUB_RUN_ID: '123',
-            GITHUB_RUN_ATTEMPT: '1',
-            RECOVERY_LEG: leg,
-            RUNNER_TEMP: '/runner-temp',
-            ...job.env,
-          },
-        },
-      );
-      expect(result.stderr).toBe('');
-      expect(result.status).toBe(0);
-      expect(result.stdout.trim().split('\n')).toEqual([
-        leg.slice('recovery-'.length),
-        job.env.VERITY_CI_IMAGE,
-        fixtureTag,
-        archive
-          .replace('$RUNNER_TEMP', '/runner-temp')
-          .replace('$VERITY_CI_IMAGE_ARCHIVE', job.env.VERITY_CI_IMAGE_ARCHIVE),
-      ]);
-    }
-  });
-
   it('requires the complete server-image matrix in the aggregate verdict', () => {
     const aggregate = workflow.jobs['ci-checks'];
     expect(aggregate.needs).toContain('server-image');

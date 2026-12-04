@@ -172,12 +172,13 @@ prepare_reviewed() {
 }
 
 begin_host "$original"
+# Prepared alongside the original, whose capture would otherwise leave the
+# fresh host's candidate load on the critical path. It is adopted only after
+# the original host is gone, so the restore below still runs without it.
+begin_host "$fresh"
 finish_host "$original"
 original_id=$daemon_id
 original_digest=$digest
-# Prepared while the original captures; it is adopted only after the original
-# host is gone, so the restore below still runs without it.
-begin_host "$fresh"
 run_driver capture
 echo '--- recovery setup: actual ENOSPC on a private destination'
 run_driver destination-full

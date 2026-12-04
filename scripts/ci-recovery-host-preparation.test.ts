@@ -1,9 +1,10 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
 
 describe('restore host preparation', () => {
@@ -65,7 +66,6 @@ describe('restore host preparation', () => {
       expect(at(`begin_host "$${host}"`)).toBeGreaterThanOrEqual(0);
     }
     expect(source.match(/^finish_host /gm)).toHaveLength(3);
-    expect(at('finish_host "$original"')).toBeLessThan(at('begin_host "$fresh"'));
     // The restore is original-host-free: preparing the fresh host early must
     // not let it be adopted while the original daemon still exists.
     expect(at('host_docker rm -f "$original" >/dev/null')).toBeGreaterThanOrEqual(0);
@@ -95,5 +95,143 @@ describe('restore host preparation', () => {
     expect(new Set(paths).size).toBe(3);
     // Linux sockaddr_un reserves one of its 108 bytes for the terminating NUL.
     for (const path of paths) expect(Buffer.byteLength(path)).toBeLessThanOrEqual(107);
+  });
+});
+
+type Step = {
+  name?: string;
+  if?: string;
+  uses?: string;
+  run?: string;
+  env?: Record<string, string>;
+};
+
+describe('recovery matrix legs', () => {
+  const workflow = parse(readFileSync('.github/workflows/ci.yml', 'utf8')) as {
+    jobs: {
+      'server-image-build': { steps: (Step & { with?: Record<string, string> })[] };
+      'server-image': {
+        env: Record<string, string>;
+        steps: Step[];
+        strategy: { matrix: { include: { installer: string }[] } };
+      };
+    };
+  };
+  const job = workflow.jobs['server-image'];
+  const archive = String(
+    workflow.jobs['server-image-build'].steps.find(
+      (entry) => entry.name === 'Build Verity server image',
+    )?.with?.outputs ?? '',
+  )
+    .replace(/^type=docker,dest=/, '')
+    .replace('${{ runner.temp }}', '$RUNNER_TEMP')
+    .replace(/\$\{\{ env\.(\w+) \}\}/g, (_, name: string) => job.env[name] ?? '');
+  const recovery = readFileSync('deploy/bin/verity-backup-restore-smoke', 'utf8');
+  const dispatch = recovery.match(/^case "\$part" in\n([\s\S]*?)^esac$/m)?.[1] ?? '';
+  const parts = [...dispatch.matchAll(/^(rejection|acceptance)\)\n([\s\S]*?)^;;$/gm)].map(
+    (part) => part[1],
+  );
+  const runners = job.steps.filter((entry) =>
+    entry.run?.includes('deploy/bin/verity-backup-restore-smoke '),
+  );
+  const runner = runners[0];
+  // Other legs build the same fixture for themselves; this one serves recovery.
+  const builders = job.steps.filter(
+    (entry) =>
+      entry !== runner &&
+      entry.if === runner?.if &&
+      entry.run?.includes('--file deploy/gvisor-ci.Dockerfile'),
+  );
+  const builder = builders[0];
+  const legs = job.strategy.matrix.include
+    .map((leg) => leg.installer)
+    .filter((installer) => installer.startsWith('recovery'));
+
+  // Runs the real fixture and recovery steps in order against a stubbed docker,
+  // sharing one RUNNER_TEMP the way consecutive steps of a job do.
+  const runLeg = async (leg: string, build: string) => {
+    const temp = await mkdtemp(join(tmpdir(), 'verity-recovery-leg-'));
+    try {
+      const env = {
+        ...process.env,
+        ...job.env,
+        GITHUB_RUN_ID: '123',
+        GITHUB_RUN_ATTEMPT: '1',
+        RECOVERY_LEG: leg,
+        RUNNER_TEMP: temp,
+      };
+      const stub = `docker() { if [[ $1 = build ]]; then ${build}; fi; }`;
+      const started = spawnSync('bash', ['-c', `${stub}\n${builder?.run}\nwait`], {
+        encoding: 'utf8',
+        env,
+      });
+      expect(started.status).toBe(0);
+      const smoke = spawnSync(
+        'bash',
+        [
+          '-c',
+          [
+            stub,
+            'function deploy/bin/verity-backup-restore-smoke() { printf "%s\\n" "$@"; }',
+            runner?.run,
+          ].join('\n'),
+        ],
+        { encoding: 'utf8', env },
+      );
+      const tags = join(temp, 'tags');
+      const built = existsSync(tags) ? readFileSync(tags, 'utf8').trim().split('\n') : [];
+      return { ...smoke, built, archive: archive.replace('$RUNNER_TEMP', temp) };
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  };
+
+  it('runs two distinct parts against the same candidate archive', async () => {
+    expect(runners).toHaveLength(1);
+    expect(legs).toHaveLength(2);
+    expect(new Set(legs).size).toBe(2);
+    expect(legs.toSorted()).toEqual(parts.map((part) => `recovery-${part}`).toSorted());
+    expect(runner?.if).toBe("startsWith(matrix.installer, 'recovery-')");
+    expect(runner?.env?.RECOVERY_LEG).toBe('${{ matrix.installer }}');
+    const managed = job.steps.find((entry) =>
+      entry.run?.includes('deploy/bin/verity-managed-install-smoke '),
+    );
+    expect(managed?.run).not.toContain('verity-backup-restore-smoke');
+    for (const leg of legs) {
+      // The smoke receives the tag the fixture step actually built, not one
+      // the recovery step merely names.
+      const result = await runLeg(leg, 'printf "%s\\n" "${@: -2:1}" >>"$RUNNER_TEMP/tags"');
+      expect(result.stderr).toBe('');
+      expect(result.status).toBe(0);
+      const lines = result.stdout.trim().split('\n');
+      expect(lines.slice(0, 2)).toEqual([leg.slice('recovery-'.length), job.env.VERITY_CI_IMAGE]);
+      expect(lines.at(-1)).toBe(result.archive);
+      expect(result.built).toHaveLength(2);
+      expect(lines.at(-2)).toBe(result.built.at(-1));
+      expect(lines.at(-2)).toContain(leg);
+    }
+  });
+
+  it('builds the daemon fixture while the candidate archive downloads', () => {
+    expect(builders).toHaveLength(1);
+    expect(builder?.run).toContain('--file deploy/managed-install-ci.Dockerfile');
+    const at = (step?: Step) => job.steps.indexOf(step as Step);
+    const download = job.steps.find((entry) =>
+      entry.uses?.startsWith('actions/download-artifact@'),
+    );
+    // After the download the build would sit on the critical path again.
+    expect(at(builder)).toBeLessThan(at(download));
+    expect(at(download)).toBeLessThan(at(runner));
+    // Holding the step's output open would make the runner wait for the build.
+    expect(builder?.run).toMatch(/<\/dev\/null >"\$fixture_dir\/build\.log" 2>&1 &$/m);
+  });
+
+  it('refuses a fixture whose build failed', async () => {
+    // Without the recorded status, the smoke would start daemons from a stale
+    // or missing fixture image and fail far from the cause, or not at all.
+    const result = await runLeg(legs[0] ?? '', 'return 3');
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('recovery daemon fixture build failed or did not finish');
   });
 });
