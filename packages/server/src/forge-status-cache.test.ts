@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createForgeStatusCache, selectBranchStatus } from './forge-status-cache.js';
+import {
+  SETTLED_MERGED_READ_MS,
+  createForgeStatusCache,
+  selectBranchStatus,
+} from './forge-status-cache.js';
 import type { PullRequestStatus } from './forge-provider.js';
 const id = { authority: 'connection:v1', owner: 'team', repo: 'app' };
 const status: PullRequestStatus = {
@@ -352,5 +356,71 @@ describe('settled heads', () => {
       (await cache.read(id, 'feature', load, false, { background: true, headSha: 'bbb' }))?.headSha,
     ).toBe('bbb');
     expect(load).toHaveBeenCalledTimes(2);
+  });
+});
+
+// The session sweep reads every pull request a session has recorded, merged
+// ones included, through this cache. At five minutes each merged one cost a
+// head lookup and the merge commit's workflow runs, forever; the session cache
+// above it had the longer cadence, but this one read again regardless.
+describe('a merged pull request read in the background', () => {
+  const WINDOW_MS = 2 * 60 * 60_000;
+  const reads = async (value: PullRequestStatus, background: boolean) => {
+    let now = 0;
+    const cache = createForgeStatusCache(() => now);
+    const load = vi.fn(async () => value);
+    for (; now < WINDOW_MS; now += 30_000)
+      await cache.read(id, 'feature\u00007', load, false, { background });
+    return load.mock.calls.length;
+  };
+  const merged: PullRequestStatus = {
+    ...status,
+    phase: 'merged',
+    pipeline: 'success',
+    checks: { completed: 2, total: 2, failed: 0, pending: 0, successful: 2 },
+  };
+
+  it('is read every half hour once its merge commit has finished, green or red', async () => {
+    expect(await reads(merged, true)).toBe(WINDOW_MS / SETTLED_MERGED_READ_MS);
+    expect(
+      await reads(
+        {
+          ...merged,
+          pipeline: 'failure',
+          checks: { completed: 2, total: 2, failed: 1, pending: 0, successful: 1 },
+        },
+        true,
+      ),
+    ).toBe(WINDOW_MS / SETTLED_MERGED_READ_MS);
+  });
+
+  // New work on the branch reaches the sweep through the session's activity,
+  // which invalidates the branch; the half hour must not hide it.
+  it('reads again at once after its branch is invalidated', async () => {
+    let now = 0;
+    const cache = createForgeStatusCache(() => now);
+    const load = vi.fn(async () => merged);
+    await cache.read(id, 'feature\u00007', load, false, { background: true });
+    now = 60_000;
+    await cache.read(id, 'feature\u00007', load, false, { background: true });
+    expect(load).toHaveBeenCalledTimes(1);
+    cache.invalidateBranches(id, ['feature']);
+    await cache.read(id, 'feature\u00007', load, false, { background: true });
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps five minutes for a viewer, a closed one and unfinished CI', async () => {
+    expect(await reads(merged, false)).toBe(24);
+    expect(await reads({ ...merged, phase: 'closed' }, true)).toBe(24);
+    expect(
+      await reads(
+        {
+          ...merged,
+          pipeline: 'failure',
+          checks: { completed: 1, total: 2, failed: 1, pending: 1, successful: 0 },
+        },
+        true,
+      ),
+    ).toBe(24);
   });
 });

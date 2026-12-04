@@ -25,6 +25,42 @@ export interface ForgeStatusReadOptions {
   headSha?: string;
 }
 
+/** How seldom background reads (the session sweep, which reads every pull
+ * request a session has recorded) read a merged pull request once every run on
+ * its merge commit has finished, green or not. It no longer changes on its own: new
+ * commits or a new pull request on the branch come from the session's activity,
+ * which forgets the observation and reads it again at once. A failed run counts
+ * as finished too: on a default branch release and deployment workflows fail
+ * regularly, and the merged session cannot act on them, so about half of all
+ * merged sessions were re-read every five minutes for as long as they existed.
+ * Re-reading cost two GitHub requests each (the head lookup and the merge
+ * commit's workflow runs). A closed pull request can be reopened on the forge
+ * without any session activity, so it keeps the shorter cadence, as does a merge
+ * with runs still pending or with no run registered yet: a failure is reported
+ * as soon as one run fails, while others may still run. Workflows that register
+ * only after every listed run has finished, a re-run on the merge commit, and a
+ * new pull request someone opens on the forge for the branch without any
+ * session activity, are seen up to this long late in the overview. The session
+ * cache reads through this one without the background mark, so the two do not
+ * add up there; the rows of a session quiet for days, which the sweep reads only
+ * every half hour itself, can be seen up to an hour late. */
+export const SETTLED_MERGED_READ_MS = 30 * 60_000;
+
+/** A merged pull request whose merge commit's runs have all finished. */
+export function settledMerge(status: PullRequestStatus): boolean {
+  const { checks, pipeline } = status;
+  if (status.phase !== 'merged') return false;
+  if (pipeline === 'success') return true;
+  // A failure is reported as soon as one run fails; only once none is pending
+  // is it the merge commit's final result.
+  return (
+    pipeline === 'failure' &&
+    checks.total > 0 &&
+    checks.pending === 0 &&
+    checks.completed === checks.total
+  );
+}
+
 /** How long a background read keeps finished CI on a head that has not moved. */
 const SETTLED_HEAD_MS = 600_000;
 
@@ -45,7 +81,8 @@ function freshFor(entry: Entry, background: boolean, headSha?: string): number {
   const { value, failures } = entry;
   if (failures) return Math.min(300_000, 30_000 * 2 ** Math.min(failures - 1, 4));
   if (!value) return background ? 120_000 : 5_000;
-  if (value.phase !== 'open') return 300_000;
+  if (value.phase !== 'open')
+    return background && settledMerge(value) ? SETTLED_MERGED_READ_MS : 300_000;
   // QA monitoring lists every open pull request with its head every two minutes
   // and used to re-read the status of each one, which at about four GitHub
   // calls per read made it the largest consumer of the quota.
