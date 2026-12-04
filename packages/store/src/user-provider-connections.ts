@@ -217,7 +217,12 @@ export class UserProviderConnectionStore {
   ): Promise<void> {
     const current = await this.get(userId, provider);
     if (current?.kind === 'personal') {
-      await this.updateCredential(current.id, input);
+      // A sign-in replaces the whole login, endpoint included.
+      await this.updateCredential(current.id, {
+        credential: input.credential,
+        baseUrl: input.baseUrl ?? null,
+        models: input.models ?? null,
+      });
       return;
     }
     await this.add(userId, provider, input, 'always');
@@ -270,21 +275,30 @@ export class UserProviderConnectionStore {
     input: ProviderConnectionInput,
     expected?: string,
   ): Promise<boolean> {
-    if (expected !== undefined) {
-      const current = await this.getById(id);
-      if (current?.credential !== expected) return false;
-    }
-    const result = await this.db
-      .updateTable('provider_connections')
-      .set({
-        credential: this.cipher.encrypt(input.credential),
-        ...(input.baseUrl === undefined ? {} : { base_url: input.baseUrl }),
-        ...(input.models === undefined ? {} : { models: input.models }),
-        updated_at: sql`now()`,
-      })
-      .where('id', '=', id)
-      .executeTakeFirst();
-    return result.numUpdatedRows > 0n;
+    return this.db.transaction().execute(async (tx) => {
+      if (expected !== undefined) {
+        // Locked, so a sign-in or removal cannot land between the comparison
+        // and the write.
+        const row = await tx
+          .selectFrom('provider_connections')
+          .select('credential')
+          .where('id', '=', id)
+          .forUpdate()
+          .executeTakeFirst();
+        if (row === undefined || this.cipher.decrypt(row.credential) !== expected) return false;
+      }
+      const result = await tx
+        .updateTable('provider_connections')
+        .set({
+          credential: this.cipher.encrypt(input.credential),
+          ...(input.baseUrl === undefined ? {} : { base_url: input.baseUrl }),
+          ...(input.models === undefined ? {} : { models: input.models }),
+          updated_at: sql`now()`,
+        })
+        .where('id', '=', id)
+        .executeTakeFirst();
+      return result.numUpdatedRows > 0n;
+    });
   }
 
   async rename(id: string, label: string | null): Promise<void> {
@@ -332,6 +346,13 @@ export class UserProviderConnectionStore {
    */
   async remove(userId: string, connectionId: string, promote = true): Promise<boolean> {
     return this.db.transaction().execute(async (tx) => {
+      const wasDefault =
+        (await tx
+          .selectFrom('user_provider_defaults')
+          .select('connection_id')
+          .where('user_id', '=', userId)
+          .where('connection_id', '=', connectionId)
+          .executeTakeFirst()) !== undefined;
       const removed = await tx
         .deleteFrom('provider_connections')
         .where('id', '=', connectionId)
@@ -340,7 +361,8 @@ export class UserProviderConnectionStore {
         .returning('provider')
         .executeTakeFirst();
       if (removed === undefined) return false;
-      if (promote) await promoteDefault(tx, userId, removed.provider);
+      // Only a removed default is replaced; a person without one keeps it so.
+      if (promote && wasDefault) await promoteDefault(tx, userId, removed.provider);
       return true;
     });
   }

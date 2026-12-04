@@ -409,7 +409,12 @@ function parseRequest(value: unknown): ControlRequest {
   if (value.type === 'read-codex-access-token') {
     if (value.userId !== undefined && (typeof value.userId !== 'string' || !value.userId))
       throw new ControlProtocolError('invalid control request');
-    if (!optionalConnectionId(value.connectionId))
+    // An account is always someone's: without a person it would read the
+    // instance login under an account's name.
+    if (
+      !optionalConnectionId(value.connectionId) ||
+      (value.connectionId !== undefined && value.userId === undefined)
+    )
       throw new ControlProtocolError('invalid control request');
     return {
       type: value.type,
@@ -424,7 +429,12 @@ function parseRequest(value: unknown): ControlRequest {
   ) {
     if (value.userId !== undefined && (typeof value.userId !== 'string' || !value.userId))
       throw new ControlProtocolError('invalid control request');
-    if (!optionalConnectionId(value.connectionId))
+    // An account is always someone's: without a person it would read the
+    // instance login under an account's name.
+    if (
+      !optionalConnectionId(value.connectionId) ||
+      (value.connectionId !== undefined && value.userId === undefined)
+    )
       throw new ControlProtocolError('invalid control request');
     return {
       type: value.type,

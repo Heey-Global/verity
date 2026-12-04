@@ -64,6 +64,8 @@ export interface SessionMetadataRouteDeps {
   /** Why `viewer` may not run `model` on `account`, checked before anything is
    *  applied, and the write that records the choice once everything else took. */
   sessionAccount?: {
+    /** The model `viewer` chose for themselves in this session, if any. */
+    model: (sessionId: string, viewer: string) => Promise<string | null>;
     refusal: (viewer: string, model: string, account: string) => Promise<string | undefined>;
     choose: (
       sessionId: string,
@@ -125,7 +127,14 @@ export function registerSessionMetadataRoute(
       }
     }
 
-    const accountModel = model ?? current?.model;
+    // An account without a model goes with the asking person's own model, not
+    // the session's: in a shared session they may run another one.
+    const accountModel =
+      model ??
+      (account !== undefined
+        ? await deps.sessionAccount?.model(id, viewerId(request))
+        : undefined) ??
+      current?.model;
     if (account !== undefined && deps.sessionAccount === undefined) {
       reply.code(400);
       return { error: 'choosing an account is not available here' };

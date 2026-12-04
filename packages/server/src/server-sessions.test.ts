@@ -68,6 +68,11 @@ describe('PATCH /sessions/:id (rename + switch engine)', () => {
     expect(await accounts.sessionConnection('s1', legacyAdministratorId)).toBe(own);
     expect((await patch(null)).statusCode).toBe(200);
     expect(await accounts.sessionConnection('s1', legacyAdministratorId)).toBeNull();
+    // An account without a model goes with the person's own model, which may
+    // differ from the session's, and leaves that model as it is.
+    await accounts.setSessionModel('s1', legacyAdministratorId, 'codex/gpt-5.5');
+    expect((await patch(codex)).statusCode).toBe(200);
+    expect(await accounts.sessionModel('s1', legacyAdministratorId)).toBe('codex/gpt-5.5');
   });
 
   it('clears a name when passed null', async () => {

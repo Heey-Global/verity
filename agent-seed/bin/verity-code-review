@@ -773,7 +773,17 @@ NODE
         CLAUDE_EGRESS_ENV=()
         if claude_egress_placeholder_applies; then
           # Mirrors CLAUDE_EGRESS_PLACEHOLDER in packages/server/src/claude-egress-policy.ts.
-          CLAUDE_EGRESS_ENV=(CLAUDE_CODE_OAUTH_TOKEN=verity-claude-egress-placeholder-v1) # gitleaks:allow
+          egress_placeholder=verity-claude-egress-placeholder-v1 # gitleaks:allow
+          # A turn on one of its person's other accounts (ADR 0023 §3a) names it,
+          # and the review runs on that account too, never on their default.
+          if [ -n "${VERITY_SESSION_ACCOUNT:-}" ]; then
+            if [[ ! "$VERITY_SESSION_ACCOUNT" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+              echo "verity-code-review: this turn's AI account is not readable." >&2
+              exit 2
+            fi
+            egress_placeholder="$egress_placeholder.$VERITY_SESSION_ACCOUNT"
+          fi
+          CLAUDE_EGRESS_ENV=(CLAUDE_CODE_OAUTH_TOKEN="$egress_placeholder")
         elif [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && [ -z "${ANTHROPIC_API_KEY:-}" ]; then
           # Nothing to hand the reviewer and nothing it inherits: it is about to
           # fail as "Not logged in", which says nothing about why. Name the two

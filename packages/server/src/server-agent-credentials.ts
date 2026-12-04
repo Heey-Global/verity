@@ -67,17 +67,18 @@ export function createServerAgentCredentials(ctx: ServerContext) {
           return;
         }
         if (target?.kind === 'replace') {
-          const current = await connections.getById(target.connectionId);
-          if (
-            current?.kind !== 'personal' ||
-            current.userId !== userId ||
-            current.provider !== provider
-          )
-            throw new Error('this account is not yours to sign in again');
           await persistPersonal(
             userId,
             provider,
             async () => {
+              // Checked in the person's queue, so a removal cannot slip in between.
+              const current = await connections.getById(target.connectionId);
+              if (
+                current?.kind !== 'personal' ||
+                current.userId !== userId ||
+                current.provider !== provider
+              )
+                throw new Error('this account is not yours to sign in again');
               await connections.updateCredential(target.connectionId, { credential });
               if (label !== null) await connections.rename(target.connectionId, label);
             },

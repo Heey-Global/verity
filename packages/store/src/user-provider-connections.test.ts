@@ -106,6 +106,11 @@ it('keeps several accounts per person and provider with one default', async () =
   await connections.delete('lena', 'claude');
   expect(await connections.status('lena')).toEqual([]);
   expect(await connections.getById(admins)).toMatchObject({ userId: ADMIN, isDefault: false });
+  // Removing an account that was not the default never makes another one the
+  // default: the administrator stays on the instance login.
+  const adminsSecond = await connections.add(ADMIN, 'claude', { credential: 'b' }, 'never');
+  expect(await connections.remove(ADMIN, adminsSecond)).toBe(true);
+  expect(await connections.get(ADMIN, 'claude')).toBeUndefined();
 });
 
 it('remembers the account chosen with a session model', async () => {

@@ -564,9 +564,10 @@ never the instance login. A gateway or Sandbox toolkit that predates accounts
 refuses a named account instead of ignoring it, so an old component can make a
 turn fail but never run it on the wrong account.
 
-**Audit.** Every use of an account records the initiator and the account id;
-for a managed account also the administrator who manages it. As elsewhere in
-section 3, no upstream account identifier is written into audit payloads.
+**Audit.** Signing in, assigning, unassigning and removing a managed account
+is audited with the acting administrator, the account id and the assignee. As
+elsewhere in section 3, no upstream account identifier is written into audit
+payloads.
 
 ### 4. Execution isolation and gateway routing
 

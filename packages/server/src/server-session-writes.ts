@@ -119,6 +119,8 @@ export function installSessionMetadata(
     choosePersonModel,
     personModelRefusal: personalModelRefusal,
     sessionAccount: {
+      model: (sessionId, viewer) =>
+        deps.eventStore.userProviderConnections.sessionModel(sessionId, viewer),
       // Only an account that serves this person, for the model's provider.
       refusal: async (viewer, model, account) => {
         const connection = await deps.eventStore.userProviderConnections.getById(account);
