@@ -22,7 +22,7 @@
   "packages/server/src/preview-share-manager.test.ts": 2967,
   "packages/server/src/preview-share-manager.ts": 2109,
   "packages/server/src/provisioner.test.ts": 13770,
-  "packages/server/src/provisioner.ts": 7590,
+  "packages/server/src/provisioner.ts": 7589,
   "packages/server/src/runner-boundary-attestation.test.ts": 1611,
   "packages/server/src/self-update-live-smoke.ts": 3133,
   "packages/server/src/self-update/docker-update-preparation.test.ts": 1873,

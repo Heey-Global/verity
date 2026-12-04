@@ -195,6 +195,9 @@ export async function fastForwardBuildCheckout(options: {
       '--ignore-submodules=all',
     ]);
     if (status.stdout.length > 0) throw new Error('The project checkout has uncommitted changes');
+    if ((await run(['ls-files', '--others', '-z', '--', '.devcontainer'])).stdout.length > 0) {
+      throw new Error('The project checkout has untracked devcontainer files');
+    }
     const config = '.devcontainer/devcontainer.json';
     const tree = (await run(['ls-tree', tip, '--', config])).stdout;
     if (tree && !/^100(?:644|755) blob /.test(tree)) {

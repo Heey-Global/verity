@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
@@ -208,6 +208,7 @@ describe('manual rebuild from the remote default branch', () => {
       const hash = (contents: Buffer) => createHash('sha256').update(contents).digest('hex');
       f.build.mockImplementation(async ({ workspaceFolder, noCache }) => {
         expect(noCache).toBe(true);
+        expect(existsSync(join(workspaceFolder, 'untracked'))).toBe(false);
         expect(hash(readFileSync(join(workspaceFolder, 'input')))).toBe(
           hash(readFileSync(join(f.remotePath, 'input'))),
         );
@@ -226,11 +227,29 @@ describe('manual rebuild from the remote default branch', () => {
     },
   );
 
-  it('uses the base image for a connected checkout without a devcontainer', async () => {
-    const f = await fixture(false, 'remote');
-    rmSync(join(f.source, '.devcontainer'), { recursive: true });
-    const rebuilt = await f.provisioner.recreateContainer(f.id, { forceRebuild: true });
-    expect(rebuilt.imageRef).toBe('base:current');
+  it('fetches a devcontainer first added on the remote branch', async () => {
+    const f = await remoteFixture();
+    git(f.source, 'rm', '-r', '.devcontainer');
+    git(f.source, 'commit', '-m', 'Project without a devcontainer');
+    git(f.remotePath, 'fetch', f.source, 'release');
+    git(f.remotePath, 'switch', '-C', 'release', 'FETCH_HEAD');
+    const config = join(f.remotePath, '.devcontainer');
+    mkdirSync(config);
+    writeFileSync(join(config, 'devcontainer.json'), '{"image":"base:current"}');
+    git(f.remotePath, 'add', '.devcontainer');
+    git(f.remotePath, 'commit', '-m', 'Add the devcontainer');
+    await f.provisioner.recreateContainer(f.id, { forceRebuild: true });
+    expect(f.build).toHaveBeenCalledOnce();
+  });
+
+  it('rejects untracked devcontainer inputs without deleting them', async () => {
+    const f = await remoteFixture();
+    const extra = join(f.source, '.devcontainer/local-file');
+    writeFileSync(extra, 'local');
+    await expect(f.provisioner.recreateContainer(f.id, { forceRebuild: true })).rejects.toThrow(
+      'untracked devcontainer files',
+    );
+    expect(readFileSync(extra, 'utf8')).toBe('local');
     expect(f.build).not.toHaveBeenCalled();
   });
 

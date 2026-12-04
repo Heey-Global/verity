@@ -4724,8 +4724,7 @@ export class ProvisionerImpl implements Provisioner {
       const dirs = projectDirs(this.opts.hostCloneRoot, project);
       try {
         rebuiltImage = await this.projectCheckoutOperations.run(project.id, async () => {
-          if (this.isDir(join(dirs.clonePath, '.devcontainer')))
-            await this.doClone(project, checkWarning);
+          await this.doClone(project, checkWarning);
           await checkWarning();
           await this.opts.store.updateProjectState(
             project.id,
