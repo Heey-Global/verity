@@ -2179,7 +2179,6 @@ jobs:
         if: startsWith(matrix.installer, 'recovery-')
         env:
           RECOVERY_LEG: ${{ matrix.installer }}
-          VERITY_LOAD_BENCH: '1'
         shell: bash
         run: |
           set -euo pipefail
@@ -2202,10 +2201,6 @@ jobs:
             exit 1
           fi
           deploy/bin/verity-backup-restore-smoke "${RECOVERY_LEG#recovery-}" "$VERITY_CI_IMAGE" "$recovery_dind_image" "$RUNNER_TEMP/$VERITY_CI_IMAGE_ARCHIVE"
-          # TEMPORARY load measurement after the smoke; reverted before merge.
-          bench_order=per-host-first
-          [[ $RECOVERY_LEG != recovery-acceptance ]] || bench_order=shared-first
-          [[ ${VERITY_LOAD_BENCH:-} != 1 ]] || timeout 900 deploy/bin/verity-recovery-load-bench "$recovery_dind_image" "$VERITY_CI_IMAGE" "$RUNNER_TEMP/$VERITY_CI_IMAGE_ARCHIVE" "$bench_order" || echo "bench failed (measurement only)" >&2
 
       - name: Clean Docker smoke artifacts
         if: always()
