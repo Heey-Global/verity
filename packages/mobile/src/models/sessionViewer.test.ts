@@ -193,17 +193,21 @@ it('switches only the account when the model stays, and shows the chosen one', a
 it('leaves the abandoned account’s limit behind when switching accounts', async () => {
   const resetsAt = Math.floor(Date.now() / 1000) + 3600;
   const blocked = { status: 'rejected', resetsAt, window: 'five_hour', providerLabel: 'Claude' };
-  const detail = { resumable: true, status: 'idle', model: 'claude-opus-5-5' };
-  const getSession = vi
-    .fn()
-    .mockResolvedValueOnce({ ...detail, rateLimits: [blocked] })
-    .mockResolvedValue({ ...detail, account: 'pro', rateLimits: [blocked] });
+  let chosen = 'max';
+  const getSession = vi.fn().mockImplementation(async () => ({
+    resumable: true,
+    status: 'idle',
+    model: 'claude-opus-5-5',
+    account: chosen,
+    rateLimits: [blocked],
+  }));
   const model = new SessionModel({
     client: {
       getSession,
-      setSessionModel: vi
-        .fn()
-        .mockResolvedValue({ sessionId: 's1', model: 'claude-opus-5-5', deferred: false }),
+      setSessionModel: vi.fn().mockImplementation(async (_id, _model, account: string) => {
+        chosen = account;
+        return { sessionId: 's1', model: 'claude-opus-5-5', deferred: false };
+      }),
       getActivity: vi.fn().mockResolvedValue({ busy: false, queued: [] }),
       getBoundedHistory: vi.fn().mockReturnValue(new Promise(() => undefined)),
     } as unknown as VerityClient,
@@ -211,13 +215,20 @@ it('leaves the abandoned account’s limit behind when switching accounts', asyn
     transport: new FakeTransport(),
     activityPollMs: 0,
   });
+  const reread = async (times: number) => {
+    await vi.waitFor(() => expect(getSession).toHaveBeenCalledTimes(times));
+    await flush();
+  };
   try {
     model.start();
     await vi.waitFor(() => expect(model.state.session.rateLimit?.status).toBe('rejected'));
     await model.switchModel('claude-opus-5-5', 'pro');
-    await vi.waitFor(() => expect(getSession).toHaveBeenCalledTimes(2));
-    await flush();
+    await reread(2);
     expect(model.state.account).toBe('pro');
+    expect(model.state.session.rateLimit).toBeUndefined();
+    // A second switch shows nothing to leave behind, and must not forget the first.
+    await model.switchModel('claude-opus-5-5', 'team');
+    await reread(3);
     expect(model.state.session.rateLimit).toBeUndefined();
     // Back on the account at its limit, its reading counts again.
     await model.switchModel('claude-opus-5-5', 'max');

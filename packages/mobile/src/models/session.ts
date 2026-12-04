@@ -6,6 +6,7 @@ import {
 import {
   DETAIL_RETRY_MS,
   detailReadRefused,
+  LeftAccountLimits,
   normalizeDetailRateLimit,
   toDisplayAttachment,
 } from './sessionDetailNormalize.js';
@@ -279,8 +280,7 @@ export class SessionModel {
   private _streamError: string | undefined;
   private _connectionState: SessionStreamConnectionState = 'connecting';
   private _detailRateLimit: SessionState['rateLimit'];
-  // `resetsAt` of the limit of the account the person switched away from.
-  private _leftLimit: number | undefined;
+  private readonly _leftLimits = new LeftAccountLimits();
   private _sending = false;
   private _sendError: string | undefined;
   private _resumable: boolean | undefined;
@@ -1134,10 +1134,8 @@ export class SessionModel {
     return changed;
   }
 
-  /** Fetch the session detail for its REST-only metadata. A failure here is
-   * non-fatal (transient REST hiccup): leave `resumable` undefined so the screen
-   * doesn't block sending on a flaky probe — a real dead session still surfaces via
-   * a 410 on send, which flips the flag false. */
+  /** Fetch the session detail for its REST-only metadata. A failure is non-fatal: `resumable`
+   * stays undefined, not blocking sends; a dead session still surfaces as a 410 on send. */
   private async loadDetail(): Promise<void> {
     const seqAtRequest = this.stream.newestSeq;
     this.detailRead?.abort();
@@ -1175,7 +1173,7 @@ export class SessionModel {
         this._model = detail.model;
       }
       const rateLimit = normalizeDetailRateLimit(detail, this._model ?? detail.model);
-      this._detailRateLimit = rateLimit?.resetsAt === this._leftLimit ? undefined : rateLimit;
+      this._detailRateLimit = this._leftLimits.current(rateLimit);
       // Only seed the initial value: don't let a slow probe that started while the
       // worktree still existed overwrite a `false` already latched by a 410 mid-probe
       // (that would briefly re-enable a session the send proved dead).
@@ -1223,7 +1221,8 @@ export class SessionModel {
    * SessionModelState.switchModelError}. No-op when nothing would change or a switch
    * is in flight. */
   async switchModel(model: string, account?: string): Promise<void> {
-    const sameAccount = account === undefined || account === this._shared.account;
+    const previous = this._shared.account;
+    const sameAccount = account === undefined || account === previous;
     if (this._switchingModel || (model === this._model && sameAccount)) return;
     this._switchingModel = true;
     this._switchModelError = undefined;
@@ -1236,7 +1235,8 @@ export class SessionModel {
       this._modelSwitched = true;
       this._modelSwitchPending = result.deferred === true;
       this._modelSwitchPendingAfterActivityRequest = this._activityRequest;
-      if (!sameAccount) this._leftLimit = this.state.session.rateLimit?.resetsAt;
+      if (!sameAccount)
+        this._leftLimits.leave(previous, account, this.state.session.rateLimit?.resetsAt);
       this._detailRateLimit = undefined;
       this.stream.clearRateLimit();
       void this.loadDetail();
