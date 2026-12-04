@@ -70,6 +70,8 @@ export async function startAgentGatewayRuntime(options: {
   /** Override where finished Codex egress requests are recorded. */
   onCodexRequestEnd?: CodexEgressRequestObserver;
   startCodexGateway?: (options: CodexEgressGatewayOptions) => Promise<CodexEgressGateway>;
+  /** Test seams of the Secret Safe service: a fake Doppler and a fake upstream. */
+  secretHttp?: Pick<Parameters<typeof startSecretHttpServer>[0], 'resolveSecret' | 'transport'>;
 }): Promise<AgentGatewayRuntime> {
   let configuration: AgentGatewayConfiguration | undefined;
   let accessToken: string | undefined;
@@ -441,6 +443,7 @@ export async function startAgentGatewayRuntime(options: {
   try {
     // Brokered HTTP delivery, beside the control socket: the Server derives the same path.
     secretHttp = await startSecretHttpServer({
+      ...options.secretHttp,
       socketPath: secretHttpSocketPath(options.controlSocketPath),
     });
     health = createServer((request, response) => {

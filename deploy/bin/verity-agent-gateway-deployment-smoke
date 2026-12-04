@@ -265,6 +265,48 @@ if (codexDenied !== 403) throw new Error(`Codex non-member peer returned ${codex
 NODE
 }
 
+# The Secret Safe service shares the control volume. Reach it the way the Server
+# does, check that it offers both operations, and run one real `release`
+# dialogue: an invalid secret name is refused inside the Safe before any Doppler
+# request, so the round trip needs no network and no credential.
+probe_secret_safe() {
+  docker run --rm -i --network none \
+    --mount "type=volume,src=$control_volume,dst=/run/verity-agent-gateway" \
+    --entrypoint=node "$image" --input-type=module - <<'NODE'
+import { lstat } from 'node:fs/promises';
+import {
+  assertSecretSafeOperation,
+  DopplerSecretResolutionError,
+  releaseSecretValue,
+} from '@verity/vault';
+
+const socketPath = '/run/verity-agent-gateway/secret-http.sock';
+const stat = await lstat(socketPath);
+if (!stat.isSocket() || (stat.mode & 0o777) !== 0o600) {
+  throw new Error(`Secret Safe socket mode is ${(stat.mode & 0o777).toString(8)}`);
+}
+await assertSecretSafeOperation(socketPath, 'use-http');
+await assertSecretSafeOperation(socketPath, 'release');
+try {
+  await releaseSecretValue({
+    socketPath,
+    projectId: 'deployment-smoke',
+    source: {
+      dopplerProject: 'smoke',
+      dopplerConfig: 'smoke',
+      secretName: 'not-a-secret-name',
+      token: 'dp.st.smoke.not-a-token',
+    },
+  });
+  throw new Error('Secret Safe released a value for an invalid secret name');
+} catch (error) {
+  if (!(error instanceof DopplerSecretResolutionError) || error.phase !== 'project configuration') {
+    throw error;
+  }
+}
+NODE
+}
+
 health_gateway() {
   local expected_revision="$1"
   docker exec "$gateway" node -e "
@@ -283,6 +325,7 @@ start_gateway
 configure_gateway initial
 health_gateway deployment-initial
 probe_gateway
+probe_secret_safe
 initial_pid="$(docker inspect -f '{{.State.Pid}}' "$gateway")"
 if docker logs "$gateway" 2>&1 | grep -Fq "$fixture_token" ||
    docker logs "$gateway" 2>&1 | grep -Fq "$fixture_codex_access" ||
@@ -316,6 +359,9 @@ fi
 configure_gateway recovered
 health_gateway deployment-recovered
 probe_gateway
+# The restart leaves the previous socket file on the volume; the Safe must
+# replace it rather than fail to start.
+probe_secret_safe
 if docker logs "$gateway" 2>&1 | grep -Fq "$fixture_token" ||
    docker logs "$gateway" 2>&1 | grep -Fq "$fixture_codex_access" ||
    docker logs "$gateway" 2>&1 | grep -Fq "$fixture_codex_refresh" ||
