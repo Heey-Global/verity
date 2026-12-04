@@ -34,7 +34,6 @@ it('names the failed checks from check-runs and commit statuses, once each', asy
         { name: 'typecheck', status: 'completed', conclusion: 'timed_out' },
         { name: 'lint', status: 'completed', conclusion: 'success' },
         { name: 'e2e', status: 'completed', conclusion: 'cancelled' },
-        { name: 'build', status: 'in_progress', conclusion: null },
         { name: 'x'.repeat(300), status: 'completed', conclusion: 'action_required' },
       ],
     }),
@@ -46,11 +45,27 @@ it('names the failed checks from check-runs and commit statuses, once each', asy
     }),
   );
   const svc = createGitHubPrService({ repoDir: '/r', token: 'tok', git: githubRemote, fetch });
-  // The QA case page lists these; a passing, running or cancelled check named there
+  // The QA case page lists these; a passing or cancelled check named there
   // would send the user to the wrong job.
   expect((await svc.prStatusForBranch('feat/names'))?.failedChecks).toEqual([
     'typecheck',
     'x'.repeat(100),
     'ci/external',
   ]);
+});
+
+// Commit statuses are read once every check run has finished, so this one only
+// guards that a running check is never named.
+it('does not name a check that is still running', async () => {
+  const { fetch } = fakeFetch(
+    ok([{ number: 124, state: 'open', title: 'Running', head: { sha: 'def456' } }]),
+    ok({
+      check_runs: [
+        { name: 'typecheck', status: 'completed', conclusion: 'failure' },
+        { name: 'build', status: 'in_progress', conclusion: null },
+      ],
+    }),
+  );
+  const svc = createGitHubPrService({ repoDir: '/r', token: 'tok', git: githubRemote, fetch });
+  expect((await svc.prStatusForBranch('feat/running'))?.failedChecks).toEqual(['typecheck']);
 });

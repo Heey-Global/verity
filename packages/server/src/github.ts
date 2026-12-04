@@ -512,10 +512,19 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
     sha: string,
     token: string,
   ): Promise<CheckCountsResult> => {
-    const [runs, statuses] = await Promise.all([
-      checkRunCounts(id, sha, token),
-      commitStatusCounts(id, sha, token),
-    ]);
+    const runs = await checkRunCounts(id, sha, token);
+    // Legacy commit statuses come from outside services and most repositories
+    // have none; read on every poll of running CI, they were a charged request
+    // each time. They are read once every check run has finished, green or red.
+    // While one still runs, a failing status is deliberately not seen: the
+    // pipeline reads running (or failed, if a check run failed) until CI
+    // finishes, the status is not named, and the counts leave statuses out. A
+    // check run that never starts, such as one awaiting approval, keeps it
+    // unseen; the pipeline reads running throughout, so nothing merges on it. A
+    // repository without check runs still reads them, as does one whose check
+    // runs cannot be read.
+    if (runs.ok && runs.checks.pending > 0) return runs;
+    const statuses = await commitStatusCounts(id, sha, token);
     if (runs.ok && statuses.ok)
       return {
         ok: true,

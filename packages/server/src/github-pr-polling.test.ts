@@ -281,7 +281,6 @@ it('retains a renewed rate-limit deadline from optional recovery detail reads', 
     .mockResolvedValueOnce(response({}, 429, { 'retry-after': '120' }))
     .mockResolvedValueOnce(response([{ number: 7, state: 'open', head: { sha: 'fixture-sha' } }]))
     .mockResolvedValueOnce(response({ check_runs: [{ status: 'in_progress', conclusion: null }] }))
-    .mockResolvedValueOnce(response({ statuses: [] }))
     .mockResolvedValueOnce(response({}, 429, { 'retry-after': '120' }))
     .mockResolvedValue(response([]));
   const mint = async () => 'fixture';
@@ -301,14 +300,14 @@ it('retains a renewed rate-limit deadline from optional recovery detail reads', 
     pipeline: 'running',
     mergeable: null,
   });
-  expect(fetch).toHaveBeenCalledTimes(5);
+  expect(fetch).toHaveBeenCalledTimes(4);
   await expect(service.prStatusForBranch('another')).rejects.toMatchObject({
     category: 'unavailable',
   });
-  expect(fetch).toHaveBeenCalledTimes(5);
+  expect(fetch).toHaveBeenCalledTimes(4);
   vi.setSystemTime(240_002);
   expect(await service.prStatusForBranch('another')).toBeNull();
-  expect(fetch).toHaveBeenCalledTimes(6);
+  expect(fetch).toHaveBeenCalledTimes(5);
 });
 
 it('revalidates with the shared ETag after an invalidation creates a new observation scope', async () => {
