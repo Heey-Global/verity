@@ -8,6 +8,9 @@
   "references": [
     {
       "path": "../project-relay"
+    },
+    {
+      "path": "../secret-contracts"
     }
   ],
   "include": ["src/**/*.ts"]

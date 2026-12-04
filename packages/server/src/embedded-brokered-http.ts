@@ -14,19 +14,20 @@ import {
   referencedSnapshot,
   type BrokeredHttpProjectBinding,
 } from './brokered-http-tool.js';
-import { createNodeRestrictedHttpJsonTransport } from './restricted-http-json-connector.js';
+import { secretHttpSocketPath } from '@verity/vault';
+import type { EmbeddedServerConfig } from './embedded-types.js';
 
 export function createEmbeddedBrokeredHttp(
   db: Kysely<Database>,
   eventStore: Pick<EventStore, 'projectDopplerBindings'>,
   dopplerCredentialFor: ReturnType<typeof createStoreDopplerCredentials>,
   dopplerPersonId: (person: DopplerPerson) => Promise<string | null>,
+  config: Pick<EmbeddedServerConfig, 'agentGatewayControlSocket'>,
 ) {
   const brokeredHttpConsumptions = createBrokeredHttpConsumptionStore(db);
   const brokeredHttpGrants = createBrokeredHttpGrantStore(db, {
     requireCurrentDopplerBinding: true,
   });
-  const restrictedHttpTransport = createNodeRestrictedHttpJsonTransport();
   /** The project's Doppler bindings (ADR 0031); empty when it has none. */
   const getBrokeredProjectBindings = async (
     projectId: string,
@@ -61,13 +62,15 @@ export function createEmbeddedBrokeredHttp(
     dopplerCredentialFor,
     dopplerPersonId,
     createPostgresSecretAuditLog(db),
+    config.agentGatewayControlSocket === undefined
+      ? undefined
+      : secretHttpSocketPath(config.agentGatewayControlSocket),
   );
   const brokeredHttpTool = createBrokeredHttpTool({
     requireApprovalBinding: true,
     getProjectBindings: getBrokeredProjectBindings,
     secretAccess,
     consumeApproval: (input) => brokeredHttpConsumptions.consume(input),
-    transport: restrictedHttpTransport,
   });
 
   return {

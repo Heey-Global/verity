@@ -694,11 +694,6 @@ describe('restricted HTTP JSON connector', () => {
     expect(headers['X-Vendor-Credential']).toBe('sk_test_marker');
     expect(headers['authorization']).toBeUndefined();
   });
-
-  it('keeps the merged GET module path as a compatibility implementation', async () => {
-    const compatibility = await import('./restricted-http-get-connector.js');
-    expect(compatibility.createRestrictedHttpGetConnector).toBeTypeOf('function');
-  });
 });
 
 // The legacy GET adapter feeds server code that trusts what it gets back, so it

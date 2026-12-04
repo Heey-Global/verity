@@ -1,4 +1,11 @@
 import { createHash } from 'node:crypto';
+import { brokeredHttpRequestAliases } from '@verity/secret-contracts';
+import {
+  restrictedHttpRequestHash,
+  SecretSafeUnavailableError,
+  useSecretHttp,
+  type SecretHttpSource,
+} from '@verity/vault';
 import type { BrokeredHttpProjectBinding } from './brokered-http-tool.js';
 import type { createStoreDopplerCredentials, DopplerPerson } from './doppler-credential.js';
 import { resolveSecretReference } from './doppler-secret-reference.js';
@@ -7,7 +14,12 @@ import {
   listDopplerProjectSecretNames,
 } from './doppler-secret-resolver.js';
 import {
+  assertProjectTransportAuthority,
+  projectTransportSignal,
+} from './project-transport-authority.js';
+import {
   createRestrictedHttpJsonConnector,
+  RestrictedHttpJsonRejectedError,
   type RestrictedHttpJsonRequest,
   type RestrictedHttpJsonTransport,
 } from './restricted-http-json-connector.js';
@@ -56,6 +68,18 @@ function releaseReferencedSecret(
   });
 }
 
+/** One brokered HTTP call as the tool hands it to the secret access layer. */
+export interface UseHttpInput {
+  request: RestrictedHttpJsonRequest;
+  projectId: string;
+  sessionId: string;
+  turnId: string;
+  bindings: readonly BrokeredHttpProjectBinding[];
+  /** Local delivery only (tests and the canary); the Safe service owns its transport. */
+  transport?: RestrictedHttpJsonTransport;
+  consumeApproval: (requestHash: string) => Promise<boolean>;
+}
+
 function useHttpSecret({
   request,
   projectId,
@@ -65,16 +89,8 @@ function useHttpSecret({
   resolveSecret,
   transport,
   consumeApproval,
-}: {
-  request: RestrictedHttpJsonRequest;
-  projectId: string;
-  sessionId: string;
-  turnId: string;
-  bindings: readonly BrokeredHttpProjectBinding[];
-  resolveSecret: BrokeredSecretResolver;
-  transport: RestrictedHttpJsonTransport;
-  consumeApproval: (requestHash: string) => Promise<boolean>;
-}) {
+}: UseHttpInput & { resolveSecret: BrokeredSecretResolver }) {
+  if (transport === undefined) throw new Error('local brokered HTTP requires a transport');
   const connector = createRestrictedHttpJsonConnector({
     profile: {
       id: 'project-http',
@@ -96,10 +112,103 @@ function useHttpSecret({
   return connector.execute(request);
 }
 
+/**
+ * Brokered HTTP through the Safe service (ADR 0034). The Server decrypts the person's
+ * Doppler token for each referenced binding and hands it over with the request; the Safe
+ * fetches the values, builds the credential, checks the destination and redacts the
+ * answer. The approval is committed here, when the Safe reports it is ready to connect,
+ * and the session's transport authority is rechecked at the same moment, exactly as the
+ * in-process transport did. Nothing falls back to resolving values in the Server.
+ */
+async function useHttpViaSafe(
+  input: UseHttpInput,
+  deps: {
+    socketPath: string | undefined;
+    dopplerCredentialFor: ReturnType<typeof createStoreDopplerCredentials>;
+    dopplerPersonId: (person: DopplerPerson) => Promise<string | null>;
+  },
+) {
+  if (input.transport !== undefined) {
+    throw new Error('brokered HTTP through the Safe service does not accept a local transport');
+  }
+  // Validates the request first, so an invalid call never decrypts a token.
+  const expectedHash = restrictedHttpRequestHash(input.request);
+  if (deps.socketPath === undefined) throw new SecretSafeUnavailableError();
+  const tokens: Uint8Array[] = [];
+  let secrets: SecretHttpSource[];
+  try {
+    const userId = await deps.dopplerPersonId({
+      sessionId: input.sessionId,
+      turnId: input.turnId,
+    });
+    secrets = [];
+    for (const reference of new Set(brokeredHttpRequestAliases(input.request))) {
+      const { binding, name } = resolveSecretReference(input.bindings, reference);
+      const scope = {
+        projectId: input.projectId,
+        dopplerProject: binding.dopplerProject,
+        dopplerConfig: binding.dopplerConfig,
+        secretName: name,
+      };
+      const token = await deps.dopplerCredentialFor(
+        userId,
+        input.projectId,
+        binding.connectionId,
+        scope,
+      );
+      tokens.push(token);
+      secrets.push({
+        reference,
+        dopplerProject: scope.dopplerProject,
+        dopplerConfig: scope.dopplerConfig,
+        secretName: name,
+        // The frame is JSON, so the token crosses as a string. Strings cannot be wiped;
+        // that copy lives until this call returns and is accepted (ADR 0034: the Server
+        // still decrypts each Doppler credential a request needs).
+        token: Buffer.from(token).toString('utf8'),
+      });
+    }
+  } catch {
+    // The in-process connector reported every credential failure as a rejection.
+    throw new RestrictedHttpJsonRejectedError();
+  } finally {
+    for (const token of tokens) token.fill(0);
+  }
+  try {
+    return await useSecretHttp({
+      socketPath: deps.socketPath,
+      projectId: input.projectId,
+      request: input.request,
+      secrets,
+      authorize: async (requestHash) => {
+        // Commit only the fence of the request this Server sent.
+        if (requestHash !== expectedHash) return false;
+        if (!(await input.consumeApproval(requestHash))) return false;
+        await assertProjectTransportAuthority();
+        return true;
+      },
+      signal: projectTransportSignal(AbortSignal.timeout(SAFE_HTTP_TIMEOUT_MS)),
+    });
+  } catch (error) {
+    if (error instanceof SecretSafeUnavailableError) {
+      console.error(
+        `verity: the Secret Safe service is unreachable at ${deps.socketPath}; brokered HTTP ` +
+          'needs an agent gateway container from the same release as the Server',
+      );
+    }
+    throw error;
+  }
+}
+
+/** Upper bound of one delegated call: Doppler retries, DNS, approval and the upstream. */
+const SAFE_HTTP_TIMEOUT_MS = 120_000;
+
 export function createSecretAccess(
   dopplerCredentialFor: ReturnType<typeof createStoreDopplerCredentials>,
   dopplerPersonId: (person: DopplerPerson) => Promise<string | null>,
   audit: SecretAuditLog,
+  /** The Safe service's brokered HTTP socket; undefined when no gateway is configured. */
+  secretHttpSocketPath?: string,
 ) {
   const resolveSecret: BrokeredSecretResolver = async ({ person, connectionId, ...input }) => {
     const token = await dopplerCredentialFor(
@@ -137,7 +246,15 @@ export function createSecretAccess(
       recordedAt: new Date().toISOString(),
     });
   };
-  return createLocalSecretAccess(resolveSecret, recordUse);
+  return {
+    ...createLocalSecretAccess(resolveSecret, recordUse),
+    useHttp: (input: UseHttpInput) =>
+      useHttpViaSafe(input, {
+        socketPath: secretHttpSocketPath,
+        dopplerCredentialFor,
+        dopplerPersonId,
+      }),
+  };
 }
 
 export function createLocalSecretAccess(
@@ -145,8 +262,7 @@ export function createLocalSecretAccess(
   recordUse?: RecordSecretUse,
 ) {
   return {
-    useHttp: (input: Omit<Parameters<typeof useHttpSecret>[0], 'resolveSecret'>) =>
-      useHttpSecret({ ...input, resolveSecret }),
+    useHttp: (input: UseHttpInput) => useHttpSecret({ ...input, resolveSecret }),
     release: (
       bindings: Parameters<typeof releaseReferencedSecret>[1],
       input: Parameters<typeof releaseReferencedSecret>[2],

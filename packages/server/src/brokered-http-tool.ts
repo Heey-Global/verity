@@ -85,7 +85,8 @@ export function createBrokeredHttpTool(options: {
     callId: string;
     requestHash: string;
   }) => Promise<boolean>;
-  transport: RestrictedHttpJsonTransport;
+  /** Local delivery only; the Safe service brings its own transport. */
+  transport?: RestrictedHttpJsonTransport;
 }) {
   return async (
     projectId: string,
@@ -111,7 +112,7 @@ export function createBrokeredHttpTool(options: {
       sessionId,
       turnId,
       bindings,
-      transport: options.transport,
+      ...(options.transport === undefined ? {} : { transport: options.transport }),
       consumeApproval: async (requestHash) => {
         assertBrokeredDopplerBinding(await current(), binding);
         const consumed = await options.consumeApproval({

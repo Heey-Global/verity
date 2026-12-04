@@ -8,6 +8,11 @@ import {
   type CodexCredentialUpdate,
 } from './agent-gateway-control.js';
 import type { Socket } from 'node:net';
+import {
+  secretHttpSocketPath,
+  startSecretHttpServer,
+  type SecretHttpServer,
+} from './secret-http-service.js';
 import { AgentGatewayPersonalCredentials } from './agent-gateway-personal.js';
 import {
   buildClaudeEgressPeerBindings,
@@ -432,7 +437,12 @@ export async function startAgentGatewayRuntime(options: {
     },
   });
   let health: Server | undefined;
+  let secretHttp: SecretHttpServer | undefined;
   try {
+    // Brokered HTTP delivery, beside the control socket: the Server derives the same path.
+    secretHttp = await startSecretHttpServer({
+      socketPath: secretHttpSocketPath(options.controlSocketPath),
+    });
     health = createServer((request, response) => {
       if (request.method !== 'GET' || request.url !== '/healthz') {
         response.writeHead(404).end();
@@ -462,13 +472,19 @@ export async function startAgentGatewayRuntime(options: {
         await Promise.all([
           closeHealth(health!),
           control.close(),
+          secretHttp?.close(),
           listener?.close(),
           codexListener?.close(),
         ]);
       },
     };
   } catch (error) {
-    await Promise.all([control.close(), listener?.close(), codexListener?.close()]);
+    await Promise.all([
+      control.close(),
+      secretHttp?.close(),
+      listener?.close(),
+      codexListener?.close(),
+    ]);
     throw error;
   }
 }
