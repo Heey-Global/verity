@@ -628,8 +628,11 @@ A release offers a major upgrade only for a path listed in the catalog's
     to `.verity-previous-<from>-<id>`, where it stays until an operator removes
     it. A later rollback of that cutover keeps the new major, because the
     Server image is the same release on both sides.
-  - Dot-directories are invisible to `deploy/bin/verity-postgres-image`, so the
-    volume always reads as one major.
+  - Dot-directories are invisible to `deploy/bin/verity-postgres-image`, so
+    outside the upgrade the volume reads as one major. Between the switch and
+    the release both majors are visible. A running container still names its
+    major there. A host left without one in that window is refused (exit 69)
+    rather than guessed at, until the Updater resumes the operation.
 - **Targets** must be Alpine images: the copy runs under `set -o pipefail`,
   which Debian's `dash` lacks. Other targets are refused when requested.
 - **Resume.** Each step is recorded before it runs and is repeatable. A resumed

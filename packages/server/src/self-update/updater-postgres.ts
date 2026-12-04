@@ -200,6 +200,11 @@ export async function servePostgresRequest(
         .catch(() => undefined);
   } catch (error) {
     const known = error instanceof RequestError;
+    // A damaged upgrade record or a lease failure surfaces here; say which.
+    if (!known)
+      console.error(
+        `[updater] PostgreSQL upgrade request failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
     res
       .writeHead(known ? error.status : 503)
       .end(JSON.stringify({ error: known ? error.code : 'unavailable' }));

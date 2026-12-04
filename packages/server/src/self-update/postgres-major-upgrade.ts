@@ -42,8 +42,9 @@ import { maintainedImage, readPostgresTargets, upgradeFrom } from './postgres-su
  * Server serving on it is the same release that served on the old major.
  *
  * Dot-directories are invisible to the major detection of `deploy/bin/verity-postgres-image`
- * (`/var/lib/postgresql/*\/docker`), so between `release` and disposal a host whose
- * container was removed still reads as exactly one major.
+ * (`/var/lib/postgresql/*\/docker`), so after `release` a host whose container was removed
+ * reads as one major. Between `switch` and `release` both are visible, and such a host is
+ * refused rather than guessed at until the operation resumes.
  */
 
 export const POSTGRES_UPGRADE_FILE = 'postgres-upgrade.json';
