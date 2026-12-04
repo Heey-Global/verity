@@ -1,6 +1,6 @@
 import { codexRateLimitReached, codexRateLimitWindow, type RateLimitState } from '@verity/events';
 import type { FetchLike } from './claudeUsage.js';
-import { CodexSignInUnusableError } from './codex-sign-in-error.js';
+import { CodexSignInUnusableError } from '@verity/vault';
 
 /**
  * Codex subscription quota probe — the Codex counterpart to {@link ./claudeUsage.ts}.

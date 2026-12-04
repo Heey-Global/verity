@@ -925,7 +925,7 @@ export async function validateSpawnRequest(raw, options) {
 
 /**
  * What Claude sees as its OAuth token behind the local egress connector, which
- * swaps in the real one (see packages/server/src/claude-egress-policy.ts). Named
+ * swaps in the real one (see packages/vault/src/claude-egress-policy.ts). Named
  * here rather than written inline so the shipped bundle never pairs the token's
  * variable name with a literal that reads like a credential.
  */

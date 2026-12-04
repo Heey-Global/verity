@@ -5,17 +5,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ClaudeEgressCaRecord, ClaudeEgressClientCertRecord } from '@verity/store';
 
 import type { SandboxEgressMaterial } from './claude-egress-ca.js';
-import type { ClaudeEgressForward } from './claude-egress-gateway.js';
+import type { ClaudeEgressForward } from '@verity/vault';
 import {
   createClaudeEgressIdentityService,
   type ClaudeEgressIdentityStore,
 } from './claude-egress-identity.js';
-import {
-  CLAUDE_EGRESS_PLACEHOLDER,
-  ClaudeEgressCredentialUnavailableError,
-} from './claude-egress-policy.js';
+import { CLAUDE_EGRESS_PLACEHOLDER, ClaudeEgressCredentialUnavailableError } from '@verity/vault';
 import { createClaudeEgressPeerRegistry } from './claude-egress-peer-registry.js';
-import { startClaudeEgressMtlsGateway } from './claude-egress-mtls.js';
+import { startClaudeEgressMtlsGateway } from '@verity/vault';
 
 /**
  * Integration test of the exact wiring `embedded.ts` encodes for the multi-tenant

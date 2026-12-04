@@ -190,7 +190,7 @@ import {
   ensureSharedKnowledge,
   knowledgeSandboxBinds,
 } from './knowledge-folder.js';
-import { OPENCODE_EGRESS_PLACEHOLDER } from './opencode-egress-policy.js';
+import { OPENCODE_EGRESS_PLACEHOLDER } from '@verity/vault';
 import { RUNNER_CLAUDE_HOME_DIRNAME, RUNNER_CODEX_SESSIONS_DIRNAME } from './runner-transcript.js';
 import {
   attestRunnerSupervisorBoundary,

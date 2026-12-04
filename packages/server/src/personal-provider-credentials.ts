@@ -1,10 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { EventStore, ProviderConnectionKind } from '@verity/store';
-import type {
-  AgentGatewayAccount,
-  AgentGatewayPerson,
-  CodexCredentialUpdate,
-} from './agent-gateway-control.js';
+import type { AgentGatewayAccount, AgentGatewayPerson, CodexCredentialUpdate } from '@verity/vault';
 import {
   ClaudeOAuthResolutionError,
   createClaudeOAuthTokenProvider,

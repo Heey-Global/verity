@@ -155,7 +155,7 @@ configure_gateway() {
     --mount "type=volume,src=$config_volume,dst=/config,readonly" \
     --entrypoint=node "$image" --input-type=module - "$snapshot" <<'NODE'
 import { readFile } from 'node:fs/promises';
-import { configureAgentGateway } from './packages/server/dist/agent-gateway-control.js';
+import { configureAgentGateway } from '@verity/vault';
 
 const snapshot = JSON.parse(await readFile(`/config/${process.argv[2]}.json`, 'utf8'));
 let lastError;

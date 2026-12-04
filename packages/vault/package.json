@@ -1,0 +1,22 @@
+{
+  "name": "@verity/vault",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Verity Safe service: the agent credential gateway that holds provider credentials outside the Server",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./main": {
+      "types": "./dist/main.d.ts",
+      "default": "./dist/main.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b"
+  }
+}

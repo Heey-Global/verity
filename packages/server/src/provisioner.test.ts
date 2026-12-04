@@ -108,7 +108,7 @@ import {
   createClaudeEgressIdentityService,
   type ClaudeEgressIdentityService,
 } from './claude-egress-identity.js';
-import { normalizeFingerprint } from './claude-egress-mtls.js';
+import { normalizeFingerprint } from '@verity/vault';
 import { projectedAgentGatewayFingerprint } from './agent-gateway-projection.js';
 import type { ProjectRelayBinding } from './project-relay-lifecycle.js';
 import { sandboxIdentity, sandboxPersonTag } from './sandbox-identity.js';

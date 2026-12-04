@@ -1,16 +1,16 @@
 import { createHash } from 'node:crypto';
 import type { EmbeddedServerConfig } from './embedded-types.js';
-import type { ClaudeEgressMtlsMaterial, ClaudeEgressPeerBinding } from './claude-egress-mtls.js';
+import type { ClaudeEgressMtlsMaterial, ClaudeEgressPeerBinding } from '@verity/vault';
 import {
   readCodexAccessToken,
   type AgentGatewayConfiguration,
   type AgentGatewayPerson,
-} from './agent-gateway-control.js';
+} from '@verity/vault';
 import {
   startAgentGatewaySynchronizer,
   type AgentGatewaySynchronizer,
 } from './agent-gateway-sync.js';
-import { validateAgentGatewayRoutingConfig } from './agent-gateway-url.js';
+import { validateAgentGatewayRoutingConfig } from '@verity/vault';
 import type { CodexUsageCredentialProvider } from './codexUsage.js';
 import type { startClaudeCredentialSync } from './embedded-support.js';
 import type { createPersonalProviderCredentials } from './personal-provider-credentials.js';

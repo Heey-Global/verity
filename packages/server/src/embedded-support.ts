@@ -28,7 +28,7 @@ import { containerNameFor } from './canonical.js';
 import { dockerHostFor } from './project-backend.js';
 import { type ProjectEnvironmentSettings } from './project-settings-env.js';
 import { createClaudeOAuthTokenProvider, type ClaudeOAuthTokenProvider } from './claudeUsage.js';
-import { type CodexCredentialUpdate } from './agent-gateway-control.js';
+import { type CodexCredentialUpdate } from '@verity/vault';
 import { DEFAULT_TOOLKIT_FEATURE_FALLBACK } from './sandbox-artifacts.js';
 
 export async function resolveInstallationListToken(

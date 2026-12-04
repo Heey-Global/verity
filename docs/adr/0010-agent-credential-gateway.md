@@ -14,7 +14,7 @@ Implementation status.
 
 - **Claude** could route through a local Sandbox connector and an mTLS egress
   gateway that injects the OAuth token upstream
-  (`packages/server/src/claude-egress-gateway.ts`), so no real credential
+  (`packages/vault/src/claude-egress-gateway.ts`), so no real credential
   existed in the Sandbox. But the gateway ran **inside the Server process**:
   its listener drained for only 5 seconds on shutdown before
   `closeAllConnections()`, so every Server deploy killed all in-flight Claude
@@ -516,7 +516,7 @@ a provider key in a writable shared volume no longer describe the current code:
   configuration directory read-only at `/run/verity/opencode-config`, separately
   from OpenCode's writable startup and state directories. The old
   `opencode-config-verity` mount is absent from generated container specs.
-- `packages/server/src/codex-egress-gateway.ts` handles OpenCode inference through
+- `packages/vault/src/codex-egress-gateway.ts` handles OpenCode inference through
   the authenticated project gateway. `opencode-egress-policy.ts` restricts the
   routes to models, chat completions and responses, rejects caller credentials,
   requires an HTTPS upstream and injects the server-held provider key. Upstream

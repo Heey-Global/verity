@@ -9,7 +9,7 @@ import {
   type CodexUsageCredential,
   type CodexUsageLogger,
 } from './codexUsage.js';
-import { CodexSignInUnusableError } from './codex-sign-in-error.js';
+import { CodexSignInUnusableError } from '@verity/vault';
 
 const USAGE_URL = 'https://chatgpt.com/backend-api/wham/usage';
 const LEGACY_USAGE_URL = 'https://chatgpt.com/backend-api/api/codex/usage';

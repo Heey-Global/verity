@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DockerError } from './docker.js';
-import type { AgentGatewayConfiguration } from './agent-gateway-control.js';
+import type { AgentGatewayConfiguration } from '@verity/vault';
 import {
   createEmbeddedAgentGatewayBindingCallbacks,
   createEmbeddedAgentGatewayIdentityProjection,

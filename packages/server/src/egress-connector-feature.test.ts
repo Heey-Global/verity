@@ -10,7 +10,7 @@ import {
   type EgressConnectorOptions,
 } from '../../../features/verity-sandbox-toolkit/bin/verity-egress-connector.mjs';
 import { runnerEgressReadiness } from '../../../features/verity-sandbox-toolkit/bin/verity-agent-spawn-broker.mjs';
-import { CLAUDE_EGRESS_PLACEHOLDER } from './claude-egress-policy.js';
+import { CLAUDE_EGRESS_PLACEHOLDER } from '@verity/vault';
 
 const LOCAL_AUTHORITY = '127.0.0.1:43123';
 const EGRESS_URL = 'https://claude-gateway.internal:9443';

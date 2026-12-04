@@ -9,16 +9,16 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { runEgressConnector } from '../features/verity-sandbox-toolkit/bin/verity-egress-connector.mjs';
 import { startRelay } from '../packages/project-relay/src/relay.js';
-import { configureAgentGateway } from '../packages/server/src/agent-gateway-control.js';
+import { configureAgentGateway } from '../packages/vault/src/agent-gateway-control.js';
 import {
   createProjectEgressCa,
   gatewayMtlsMaterial,
   issueGatewayServerCertificate,
   issueProjectClientCertificate,
 } from '../packages/server/src/claude-egress-ca.js';
-import type { CodexEgressForwardRequest } from '../packages/server/src/codex-egress-gateway.js';
-import { startCodexEgressGateway } from '../packages/server/src/codex-egress-gateway.js';
-import { startAgentGatewayRuntime } from '../packages/server/src/agent-gateway-runtime.js';
+import type { CodexEgressForwardRequest } from '../packages/vault/src/codex-egress-gateway.js';
+import { startCodexEgressGateway } from '../packages/vault/src/codex-egress-gateway.js';
+import { startAgentGatewayRuntime } from '../packages/vault/src/agent-gateway-runtime.js';
 import { startProjectClaudeUnixListener } from '../packages/server/src/project-claude-unix-listener.js';
 import { codexGatewayConfig } from '../packages/server/src/provisioner.js';
 

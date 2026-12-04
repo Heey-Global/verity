@@ -24,6 +24,9 @@
     },
     {
       "path": "../project-relay"
+    },
+    {
+      "path": "../vault"
     }
   ],
   "include": ["src/**/*.ts", "src/seccomp/*.json"]

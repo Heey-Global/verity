@@ -6,7 +6,7 @@ import {
   identifyClaudeEgressPeer,
   type ClaudeEgressPeerBinding,
   type ClaudeEgressPeerIdentity,
-} from './claude-egress-mtls.js';
+} from '@verity/vault';
 
 /**
  * A live fingerprint→project binding set for the Claude-egress gateway. Unlike

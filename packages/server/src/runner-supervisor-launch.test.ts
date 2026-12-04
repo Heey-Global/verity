@@ -2,7 +2,7 @@ import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { CLAUDE_EGRESS_PLACEHOLDER } from './claude-egress-policy.js';
+import { CLAUDE_EGRESS_PLACEHOLDER } from '@verity/vault';
 import { agentLaunchSpec } from '../../../features/verity-sandbox-toolkit/bin/verity-agent-spawn-broker.mjs';
 import { execFileAsync } from './runner-supervisor-feature.test-helper.js';
 

@@ -1,6 +1,8 @@
-import { CLAUDE_EGRESS_PLACEHOLDER } from './claude-egress-policy.js';
-import { CODEX_EGRESS_PLACEHOLDER } from './codex-egress-policy.js';
-import { connectionPlaceholder } from './provider-connection-placeholder.js';
+import {
+  CLAUDE_EGRESS_PLACEHOLDER,
+  CODEX_EGRESS_PLACEHOLDER,
+  connectionPlaceholder,
+} from '@verity/vault';
 
 /**
  * The environment that runs a turn on `connectionId`: the agent's placeholders

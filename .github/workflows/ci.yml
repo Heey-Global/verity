@@ -553,7 +553,7 @@ jobs:
                   mobile_app=true
                   server_image=true
                   ;;
-                packages/adapter-claude/*|packages/project-relay/*|packages/events/*|packages/preview-tunnel/*|packages/secret-contracts/*|packages/server/*|packages/session/*|packages/store/*|scripts/*)
+                packages/adapter-claude/*|packages/project-relay/*|packages/events/*|packages/preview-tunnel/*|packages/secret-contracts/*|packages/server/*|packages/session/*|packages/store/*|packages/vault/*|scripts/*)
                   lint=true
                   typecheck=true
                   test=true

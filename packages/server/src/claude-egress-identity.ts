@@ -14,7 +14,7 @@ import {
   type ProjectClientCertificate,
   type SandboxEgressMaterial,
 } from './claude-egress-ca.js';
-import type { ClaudeEgressMtlsMaterial, ClaudeEgressPeerBinding } from './claude-egress-mtls.js';
+import type { ClaudeEgressMtlsMaterial, ClaudeEgressPeerBinding } from '@verity/vault';
 
 /**
  * The persistence the identity service composes over. A narrow projection of the

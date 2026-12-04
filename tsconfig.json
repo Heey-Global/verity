@@ -4,6 +4,7 @@
   "references": [
     { "path": "packages/events" },
     { "path": "packages/secret-contracts" },
+    { "path": "packages/vault" },
     { "path": "packages/adapter-claude" },
     { "path": "packages/project-relay" },
     { "path": "packages/preview-tunnel" },

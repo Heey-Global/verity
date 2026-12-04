@@ -9,7 +9,7 @@ import {
   claudeProjectEgressRefusal,
   claudeTransportRefusal,
 } from './claude-egress-agent-env.js';
-import { CLAUDE_EGRESS_PLACEHOLDER } from './claude-egress-policy.js';
+import { CLAUDE_EGRESS_PLACEHOLDER } from '@verity/vault';
 import { ProvisioningError } from './provisioner.js';
 
 describe('agentGatewayUnavailableMessage', () => {

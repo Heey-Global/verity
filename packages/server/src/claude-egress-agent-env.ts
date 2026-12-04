@@ -1,4 +1,4 @@
-import { CLAUDE_EGRESS_PLACEHOLDER } from './claude-egress-policy.js';
+import { CLAUDE_EGRESS_PLACEHOLDER } from '@verity/vault';
 
 export interface ClaudeEgressAgentEnvOptions {
   /** True to route the agent's Claude traffic through the sandbox-local connector

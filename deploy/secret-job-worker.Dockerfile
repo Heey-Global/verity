@@ -11,6 +11,7 @@ COPY packages/secret-contracts/package.json packages/secret-contracts/
 COPY packages/adapter-claude/package.json packages/adapter-claude/
 COPY packages/project-relay/package.json packages/project-relay/
 COPY packages/store/package.json packages/store/
+COPY packages/vault/package.json packages/vault/
 COPY packages/session/package.json packages/session/
 COPY packages/server/package.json packages/server/
 COPY packages/preview-tunnel/package.json packages/preview-tunnel/
@@ -22,6 +23,7 @@ COPY packages/secret-contracts packages/secret-contracts
 COPY packages/adapter-claude packages/adapter-claude
 COPY packages/project-relay packages/project-relay
 COPY packages/store packages/store
+COPY packages/vault packages/vault
 COPY packages/session packages/session
 COPY packages/server packages/server
 COPY packages/preview-tunnel packages/preview-tunnel
@@ -38,6 +40,7 @@ COPY packages/secret-contracts/package.json packages/secret-contracts/
 COPY packages/adapter-claude/package.json packages/adapter-claude/
 COPY packages/project-relay/package.json packages/project-relay/
 COPY packages/store/package.json packages/store/
+COPY packages/vault/package.json packages/vault/
 COPY packages/session/package.json packages/session/
 COPY packages/server/package.json packages/server/
 COPY packages/preview-tunnel/package.json packages/preview-tunnel/

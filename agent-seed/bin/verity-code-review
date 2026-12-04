@@ -772,7 +772,7 @@ NODE
         # ambient login elsewhere is left untouched.
         CLAUDE_EGRESS_ENV=()
         if claude_egress_placeholder_applies; then
-          # Mirrors CLAUDE_EGRESS_PLACEHOLDER in packages/server/src/claude-egress-policy.ts.
+          # Mirrors CLAUDE_EGRESS_PLACEHOLDER in packages/vault/src/claude-egress-policy.ts.
           egress_placeholder=verity-claude-egress-placeholder-v1 # gitleaks:allow
           # A turn on one of its person's other accounts (ADR 0023 §3a) names it,
           # and the review runs on that account too, never on their default.
