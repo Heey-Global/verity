@@ -91,8 +91,9 @@ export type TurnAccount =
  * account of this provider that no longer serves them refuses the turn rather
  * than running it on a different account. Without a usable choice this is
  * `personalTurnRefusal`; with one, the only check that applies differently is
- * the default-login requirement, which the chosen account satisfies — a turn
- * without a person or in the project's original sandbox never reaches it.
+ * the default-login requirement, which the chosen account satisfies. A turn
+ * without a person never names an account; in the project's original sandbox
+ * the gateway serves a named account only when it is its owner's.
  */
 export async function resolveTurnAccount(
   store: Pick<EventStore, 'userProviderConnections' | 'projectSandboxes' | 'projectTeam'>,

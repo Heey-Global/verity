@@ -16,6 +16,8 @@ export type PersonalCredential<T> =
   { kind: 'instance' } | { kind: 'own'; value: T } | { kind: 'none' };
 
 interface PersonCodex {
+  /** The person its rotations are reported for. */
+  userId: string;
   sourceRevision: string;
   authority: CodexCredentialAuthority;
   spill: CodexCredentialSpill;
@@ -218,12 +220,16 @@ export class AgentGatewayPersonalCredentials {
     // spill of the time before accounts.
     const path = this.codexSpillPathFor(connectionId ?? userId);
     const current = previous.get(path);
-    if (current?.sourceRevision === source.sourceRevision) return current;
+    // Only for the same person: an account that moved to someone else starts a
+    // fresh authority whose rotations are reported for them.
+    if (current?.sourceRevision === source.sourceRevision && current.userId === userId)
+      return current;
     const spill = new CodexCredentialSpill(path);
     let recovered = await spill.read(unsealKey).catch(() => undefined);
     if (recovered?.sourceRevision !== source.sourceRevision && connectionId !== undefined) {
       const legacy = previous.get(this.codexSpillPathFor(userId));
-      if (legacy?.sourceRevision === source.sourceRevision) return legacy;
+      if (legacy?.sourceRevision === source.sourceRevision && legacy.userId === userId)
+        return legacy;
       const older = await new CodexCredentialSpill(this.codexSpillPathFor(userId))
         .read(unsealKey)
         .catch(() => undefined);
@@ -259,7 +265,7 @@ export class AgentGatewayPersonalCredentials {
     } else if (!recoverable) {
       spillWrites.push(() => spill.write(unsealKey, source.sourceRevision, authJson));
     }
-    return { sourceRevision: source.sourceRevision, authority, spill };
+    return { userId, sourceRevision: source.sourceRevision, authority, spill };
   }
 
   private pick<T>(

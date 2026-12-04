@@ -200,6 +200,7 @@ export function registerProviderConnectionRoutes(
   // One of the person's own accounts (ADR 0023 §3a). A managed account is not
   // theirs to remove; it goes back when the administrator unassigns it.
   app.delete('/me/provider-connections/accounts/:connectionId', async (request, reply) => {
+    unsealed();
     const { connectionId: id } = accountParams.parse(request.params);
     const userId = viewerId(request);
     const current = await deps.store.userProviderConnections.getById(id);
@@ -222,6 +223,7 @@ export function registerProviderConnectionRoutes(
   });
 
   app.patch('/me/provider-connections/accounts/:connectionId', async (request, reply) => {
+    unsealed();
     const { connectionId: id } = accountParams.parse(request.params);
     const { label } = renameBody.parse(request.body);
     const current = await deps.store.userProviderConnections.getById(id);
@@ -234,6 +236,7 @@ export function registerProviderConnectionRoutes(
   /** The account the person's new sessions start on for a provider; `null`
    *  gives the administrator their instance login back. */
   app.put('/me/provider-connections/:provider/default', async (request, reply) => {
+    unsealed();
     const { provider } = loginProvider.parse(request.params);
     const { connectionId: id } = defaultBody.parse(request.body);
     const userId = viewerId(request);
