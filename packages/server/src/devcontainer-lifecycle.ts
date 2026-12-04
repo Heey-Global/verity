@@ -1,5 +1,6 @@
 import { measureDockerExec } from './docker-exec-diagnostics.js';
 import { execFile } from 'node:child_process';
+import { createReadStream } from 'node:fs';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -13,6 +14,8 @@ export type ContainerCommandRunner = (args: {
   user?: string | undefined;
   workdir?: string | undefined;
   timeoutMs?: number | undefined;
+  /** File streamed to the command's standard input. */
+  inputFile?: string | undefined;
 }) => Promise<{ stdout: string; stderr: string }>;
 
 export function devcontainerLifecyclePath(user: string | undefined): string {
@@ -37,12 +40,14 @@ export const defaultContainerCommandRunner: ContainerCommandRunner = async ({
   user,
   workdir = '/work',
   timeoutMs,
+  inputFile,
 }) =>
-  measureDockerExec('lifecycle', () =>
-    execFileAsync(
+  measureDockerExec('lifecycle', () => {
+    const run = execFileAsync(
       'docker',
       [
         'exec',
+        ...(inputFile !== undefined ? ['-i'] : []),
         ...(user !== undefined && user.length > 0 ? ['--user', user] : []),
         '--env',
         `PATH=${devcontainerLifecyclePath(user)}`,
@@ -58,8 +63,17 @@ export const defaultContainerCommandRunner: ContainerCommandRunner = async ({
         maxBuffer: DEVCONTAINER_POST_CREATE_MAX_BUFFER_BYTES,
         ...(timeoutMs !== undefined ? { timeout: timeoutMs } : {}),
       },
-    ),
-  );
+    );
+    const stdin = run.child.stdin;
+    if (inputFile !== undefined && stdin) {
+      // A command that exits before reading its input must not fail on the closed pipe.
+      stdin.on('error', () => undefined);
+      createReadStream(inputFile)
+        .on('error', (error) => stdin.destroy(error))
+        .pipe(stdin);
+    }
+    return run;
+  });
 
 /** How long a postCreateCommand waits for the dependency install it shares
  *  node_modules with before failing the provision with a message that says so. */

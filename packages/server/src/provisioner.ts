@@ -58,7 +58,7 @@ import {
   DEFAULT_SANDBOX_OOM_SCORE_ADJ,
   FALLBACK_SANDBOX_MEMORY_BYTES,
 } from './sandbox-memory-policy.js';
-import { fastForwardBuildCheckout, ProjectCheckoutOperations } from './project-build-checkout.js';
+import { ProjectCheckoutOperations, updateCheckout } from './project-build-checkout.js';
 import { stripTrailingSlashes } from './path-text.js';
 import { ObservedSet } from './observed-set.js';
 import { currentGitHubUrl, followGitHubOrigin, gitAuthHeader } from './clone-origin.js';
@@ -4710,10 +4710,10 @@ export class ProvisionerImpl implements Provisioner {
     if (project.state === 'absent')
       throw new ProvisioningError(`project ${projectId} is absent; provision it instead`);
     await this.egressFor();
-    const checkWarning = async (configDir?: string) => {
-      const warning = await this.devcontainerWarningForProject(project, configDir);
-      if (warning !== null && opts.confirmWarnings !== true)
-        throw new ProvisioningWarning([warning]);
+    const checkWarning = async (configDir?: string, extra?: string) => {
+      const warnings = [extra, await this.devcontainerWarningForProject(project, configDir)];
+      if (warnings.some(Boolean) && opts.confirmWarnings !== true)
+        throw new ProvisioningWarning(warnings.filter((w): w is string => !!w));
     };
     let containerPhaseOpts = opts;
     let rebuiltImage: ProjectImage | undefined;
@@ -4978,7 +4978,7 @@ export class ProvisionerImpl implements Provisioner {
    * or fetch their Code repository; document storage never enters that clone. */
   private async doClone(
     project: ProjectRecord,
-    beforeRebuildUpdate?: (configDir: string) => Promise<void>,
+    beforeRebuildUpdate?: (configDir: string, warning?: string) => Promise<void>,
   ): Promise<void> {
     const dirs = projectDirs(this.opts.hostCloneRoot, project);
     const settings = await this.opts.store.getProjectSettingsRaw(project.id);
@@ -5017,15 +5017,14 @@ export class ProvisionerImpl implements Provisioner {
     const url = access?.url ?? (await currentGitHubUrl(this.opts.store, project));
     const git = this.forgeGitRunner(access, project.forgeConnectionId ?? project.id);
     if (beforeRebuildUpdate) {
-      if (!this.isRepoDir(dirs.clonePath))
-        throw new Error('Project checkout is missing Git metadata');
-      await fastForwardBuildCheckout({
+      await updateCheckout({
         git,
         clonePath: dirs.clonePath,
         configuredDefaultBranch,
         url,
         authHeader,
         beforeUpdate: beforeRebuildUpdate,
+        sandbox: { ...this.opts, containerName: project.containerName, run: this.containerCommand },
         failureDetail: (cause) =>
           redactSensitive(commandFailureMessage(cause), [token, authHeader]),
       });

@@ -9,7 +9,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { createPostgresAuditLog } from './audit-log.js';
 import { createAuditRecorder } from './audit-recorder.js';
 import type { ProjectEgressLifecycle } from './project-egress-lifecycle.js';
-import type { DevcontainerBuildSpawner } from './provisioner.js';
+import type { ContainerCommandRunner, DevcontainerBuildSpawner } from './provisioner.js';
+import { SANDBOX_STOPPED_WARNING } from './project-build-checkout.js';
 import { createProvisioner, fakeDocker } from './provisioner.test-helper.js';
 
 let ctx: TestDb;
@@ -63,7 +64,21 @@ async function fixture(
     }),
   });
   const build = vi.fn<DevcontainerBuildSpawner>(async () => ({ stdout: '', stderr: '' }));
-  const command = vi.fn(async () => ({ stdout: '', stderr: '' }));
+  // Checkout scripts run as they would in the Sandbox: in the checkout, reading the pack.
+  const command = vi.fn<ContainerCommandRunner>(async ({ command: script, inputFile }) => {
+    if (!script.startsWith('set -- ')) return { stdout: '', stderr: '' };
+    try {
+      const stdout = execFileSync('sh', ['-c', script], {
+        cwd: source,
+        encoding: 'utf8',
+        input: inputFile === undefined ? '' : readFileSync(inputFile),
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      return { stdout, stderr: '' };
+    } catch (error) {
+      throw new Error(String((error as { stderr?: unknown }).stderr), { cause: error });
+    }
+  });
   const log = createPostgresAuditLog(ctx.db);
   const provisioner = createProvisioner({
     store: ctx.store,
@@ -76,7 +91,9 @@ async function fixture(
             const stdout = execFileSync(
               'git',
               args.map((arg) =>
-                arg === 'https://github.com/example-org/example-repo' ? remotePath : arg,
+                arg === 'https://github.com/example-org/example-repo'
+                  ? `file://${remotePath}`
+                  : arg,
               ),
               {
                 encoding: 'utf8',
@@ -184,6 +201,8 @@ describe('manual rebuild from the remote default branch', () => {
         'user.email=test@example.com',
         '-c',
         'commit.gpgsign=false',
+        '-c',
+        'core.hooksPath=/dev/null',
         ...args,
       ],
       { encoding: 'utf8' },
@@ -285,28 +304,39 @@ describe('manual rebuild from the remote default branch', () => {
     expect(f.build).not.toHaveBeenCalled();
   });
 
-  it('fails promptly for a malformed index in the shared checkout', async () => {
+  it('asks to build the current checkout while the Sandbox is stopped', async () => {
     const f = await remoteFixture();
-    const index = join(f.source, '.git/index');
-    rmSync(index);
-    execFileSync('mkfifo', [index]);
-    await expect(f.provisioner.recreateContainer(f.id, { forceRebuild: true })).rejects.toThrow(
-      'Invalid project Git index',
-    );
+    let stopped = true;
+    const inspect = f.docker.client.inspectContainer.bind(f.docker.client);
+    f.docker.client.inspectContainer = async (id) => ({
+      ...(await inspect(id)),
+      running: !stopped,
+    });
+    f.build.mockImplementation(async () => {
+      stopped = false;
+      return { stdout: '', stderr: '' };
+    });
+    await expect(
+      f.provisioner.recreateContainer(f.id, { forceRebuild: true }),
+    ).rejects.toMatchObject({ name: 'ProvisioningWarning', warnings: [SANDBOX_STOPPED_WARNING] });
     expect(f.build).not.toHaveBeenCalled();
+
+    await f.provisioner.recreateContainer(f.id, { forceRebuild: true, confirmWarnings: true });
+    expect(f.build).toHaveBeenCalledOnce();
+    expect(git(f.source, 'rev-parse', 'HEAD')).toBe(f.before);
   });
 
-  it('ignores executable filter configuration in the shared checkout', async () => {
-    const f = await remoteFixture();
-    git(f.source, 'config', 'filter.fixture.clean', 'false');
-    git(f.source, 'config', 'filter.fixture.smudge', 'false');
-    git(f.source, 'config', 'filter.fixture.required', 'true');
-    writeFileSync(join(f.remotePath, '.gitattributes'), 'input filter=fixture\n');
-    git(f.remotePath, 'add', '.gitattributes');
-    git(f.remotePath, 'commit', '-m', 'Set file attributes');
+  it('runs Server-side Git only in its private repository', async () => {
+    const calls: (readonly string[])[] = [];
+    const f = await remoteFixture(false, (args) => calls.push(args));
     await f.provisioner.recreateContainer(f.id, { forceRebuild: true });
-    expect(f.build).toHaveBeenCalledOnce();
-    expect(git(f.source, 'config', 'filter.fixture.smudge')).toBe('false');
+    expect(git(f.source, 'rev-parse', 'HEAD')).toBe(f.after);
+    const fetches = calls.filter((args) => args.includes('fetch'));
+    expect(fetches.length).toBeGreaterThan(0);
+    for (const args of fetches) {
+      expect(args.some((arg) => arg.startsWith('--git-dir='))).toBe(true);
+      expect(args.some((arg) => arg.includes(f.source))).toBe(false);
+    }
   });
 
   it('checks warnings from the fetched commit before changing the checkout', async () => {
@@ -336,27 +366,16 @@ describe('manual rebuild from the remote default branch', () => {
     },
   );
 
-  it.each([false, true])(
-    'rejects stale submodule sources (initialized=%s)',
-    async (initialized) => {
-      const f = await remoteFixture();
-      git(f.remotePath, 'update-index', '--add', '--cacheinfo', `160000,${f.before},submodule`);
-      git(f.remotePath, 'commit', '-m', 'Add a submodule');
-      if (initialized) {
-        git(f.source, 'fetch', f.remotePath, 'release');
-        git(f.source, 'merge', '--ff-only', 'FETCH_HEAD');
-        const nested = join(f.source, 'submodule');
-        mkdirSync(nested, { recursive: true });
-        git(nested, 'init');
-      }
-      const before = git(f.source, 'rev-parse', 'HEAD');
-      await expect(f.provisioner.recreateContainer(f.id, { forceRebuild: true })).rejects.toThrow(
-        initialized ? 'initialized submodules' : 'remote commit changes submodules',
-      );
-      expect(git(f.source, 'rev-parse', 'HEAD')).toBe(before);
-      expect(f.build).not.toHaveBeenCalled();
-    },
-  );
+  it('rejects remote submodule changes it cannot synchronize', async () => {
+    const f = await remoteFixture();
+    git(f.remotePath, 'update-index', '--add', '--cacheinfo', `160000,${f.before},submodule`);
+    git(f.remotePath, 'commit', '-m', 'Add a submodule');
+    await expect(f.provisioner.recreateContainer(f.id, { forceRebuild: true })).rejects.toThrow(
+      'remote commit changes submodules',
+    );
+    expect(git(f.source, 'rev-parse', 'HEAD')).toBe(f.before);
+    expect(f.build).not.toHaveBeenCalled();
+  });
 
   it('builds the existing checkout for a project without a remote', async () => {
     const f = await fixture(false, 'local');
