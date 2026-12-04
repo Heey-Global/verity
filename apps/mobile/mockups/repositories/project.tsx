@@ -15,7 +15,7 @@ export default function ProjectMockup() {
   return (
     <ScrollView contentContainerStyle={styles.content}>
       <ProjectHeroSample line="Self-hosted AI agent workspace with mobile app" />
-      <SectionHeader title="Needs you" variant="eyebrow" />
+      <SectionHeader title="Needs you" />
       <Group>
         <Row
           leading={{ icon: 'message-square' }}
@@ -32,7 +32,7 @@ export default function ProjectMockup() {
           onPress={ignore}
         />
       </Group>
-      <SectionHeader title="Content" variant="eyebrow" />
+      <SectionHeader title="Content" />
       <Group>
         <Row
           leading={{ icon: 'book-open' }}

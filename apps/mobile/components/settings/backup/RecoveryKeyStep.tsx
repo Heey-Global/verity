@@ -34,7 +34,7 @@ export function RecoveryKeyStep({ recoveryKey }: { recoveryKey: string }) {
   };
   return (
     <View style={styles.stack}>
-      <SectionHeader title="Recovery key" variant="eyebrow" />
+      <SectionHeader title="Recovery key" />
       <Text variant="body" tone="muted">
         You need this key to restore. Verity keeps no copy, so store it somewhere safe, for example
         in your password manager.

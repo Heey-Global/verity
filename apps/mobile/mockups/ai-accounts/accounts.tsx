@@ -5,7 +5,7 @@ import { ignore, Page, ProviderMark } from './parts';
 export default function AccountsMockup() {
   return (
     <Page>
-      <SectionHeader title="Connected" variant="eyebrow" />
+      <SectionHeader title="Connected" />
       <Group>
         <Row
           leading={{ element: <ProviderMark provider="claude" /> }}
@@ -16,7 +16,7 @@ export default function AccountsMockup() {
           onPress={ignore}
         />
       </Group>
-      <SectionHeader title="Not connected" variant="eyebrow" />
+      <SectionHeader title="Not connected" />
       <Group>
         <Row
           leading={{ element: <ProviderMark provider="codex" /> }}

@@ -65,7 +65,7 @@ function AccessList({
 }) {
   return (
     <View style={styles.stack}>
-      <SectionHeader title="Access" variant="eyebrow" />
+      <SectionHeader title="Access" />
       <Group>
         <NetworkShareAccessRow
           icon="shield"
@@ -89,7 +89,7 @@ function AccessList({
       <Text variant="bodySmall" tone="muted">
         What each person’s agents and automations may do in this folder. Changes apply immediately.
       </Text>
-      <SectionHeader title="What agents may do" variant="eyebrow" />
+      <SectionHeader title="What agents may do" />
       <NetworkShareLevelsExplained />
     </View>
   );

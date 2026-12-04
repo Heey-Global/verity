@@ -7,7 +7,7 @@ export default function IssuesMockup() {
     <QAPage>
       <QAStatusCard />
       <QATabs value="issues" />
-      <SectionHeader title="Needs you · 1" variant="eyebrow" />
+      <SectionHeader title="Needs you · 1" />
       <Group>
         <Row
           title="Renovate PR #88 failed"
@@ -18,7 +18,7 @@ export default function IssuesMockup() {
           onPress={ignore}
         />
       </Group>
-      <SectionHeader title="In progress · 2" variant="eyebrow" />
+      <SectionHeader title="In progress · 2" />
       <Group>
         <Row
           title="PR #91 failed"
@@ -37,7 +37,7 @@ export default function IssuesMockup() {
           onPress={ignore}
         />
       </Group>
-      <SectionHeader title="Resolved this week · 4" variant="eyebrow" />
+      <SectionHeader title="Resolved this week · 4" />
       <Group>
         <Row
           title="Nightly build on main"

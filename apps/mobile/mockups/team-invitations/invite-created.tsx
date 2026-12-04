@@ -19,7 +19,7 @@ export default function InviteCreatedMockup() {
         </>
       }
     >
-      <SectionHeader title="Send to Lena" variant="eyebrow" />
+      <SectionHeader title="Send to Lena" />
       <View style={styles.qrFrame}>
         <QRCode
           value={LINK}

@@ -18,7 +18,7 @@ function HomeList({ selected = false }: { selected?: boolean }) {
   return (
     // Room under the last row, so it scrolls clear of the floating V.
     <ScrollView contentContainerStyle={[styles.content, styles.clearOfV]}>
-      <SectionHeader title="In progress · 5" variant="eyebrow" flush />
+      <SectionHeader title="In progress · 5" flush />
       <Group>
         <Row
           title="Bug: dependency install fails with masked ENOENT path"
@@ -56,7 +56,7 @@ function HomeList({ selected = false }: { selected?: boolean }) {
           onPress={ignore}
         />
       </Group>
-      <SectionHeader title="Results · 4" variant="eyebrow" flush />
+      <SectionHeader title="Results · 4" flush />
       <Group>
         <Row
           title="KI Dokumentenmanagement"

@@ -127,7 +127,7 @@ export function InvitationView({
         </>
       }
     >
-      {name ? <SectionHeader title={`Send to ${name}`} variant="eyebrow" /> : null}
+      {name ? <SectionHeader title={`Send to ${name}`} /> : null}
       {unavailable ? (
         <Group>
           <Row
