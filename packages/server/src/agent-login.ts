@@ -288,18 +288,26 @@ export function createProcessAgentLoginService(options: {
     if (session.submitTimer) clearTimeout(session.submitTimer);
     const removeDirectory = () => rmSync(session.dir, { recursive: true, force: true });
     const child = session.child;
+    const removeDirectorySafely = (): void => {
+      try {
+        removeDirectory();
+      } catch (error) {
+        console.warn('verity: could not remove provider login directory', error);
+      }
+    };
     session.cleanupDone = child
-      ? stopLoginProcess(child).then(removeDirectory)
-      : Promise.resolve().then(removeDirectory);
+      ? stopLoginProcess(child).then(removeDirectorySafely, (error: unknown) => {
+          console.warn('verity: could not stop provider login process', error);
+          child.once('close', removeDirectorySafely);
+        })
+      : Promise.resolve().then(removeDirectorySafely);
     return session.cleanupDone;
   };
 
   const fail = (session: LoginSession, message: string): void => {
     session.status = 'failed';
     session.message = message;
-    void cleanup(session).catch((error: unknown) => {
-      console.warn('verity: could not clean up provider login', error);
-    });
+    void cleanup(session);
     if (session.submitTimer) {
       clearTimeout(session.submitTimer);
       session.submitTimer = null;

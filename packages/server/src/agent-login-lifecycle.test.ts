@@ -36,7 +36,7 @@ const { writeFileSync } = require('node:fs');
 const { join, dirname } = require('node:path');
 process.on('SIGTERM', () => {});
 const child = spawn(process.execPath, ['-e', "process.on('SIGTERM',()=>{});process.on('SIGHUP',()=>{});setInterval(()=>{},1000)"], { detached: true, stdio: 'ignore' });
-writeFileSync(join(dirname(process.env.HOME), 'pids'), JSON.stringify([process.pid, child.pid]));
+writeFileSync(join(${JSON.stringify(root)}, 'attempt-' + process.pid), JSON.stringify({ dir: dirname(process.env.HOME), pids: [process.pid, child.pid] }));
 console.log('Open https://claude.com/cai/oauth/authorize?code=true&redirect_uri=callback&code_challenge=challenge&state=state');
 setInterval(()=>{},1000);
 `,
@@ -65,18 +65,19 @@ function alive(pid: number): boolean {
 }
 
 async function started(service: AgentLoginService, owner: string) {
-  const previous = new Set(readdirSync(tmpdir()));
+  const previous = new Set(readdirSync(root));
   const login = await service.start('claude', owner);
   let dir = '';
   let pids: number[] = [];
   await vi.waitFor(() => {
-    const candidate = readdirSync(tmpdir())
-      .filter((name) => name.startsWith('verity-claude-login-') && !previous.has(name))
-      .map((name) => join(tmpdir(), name))
-      .find((path) => existsSync(join(path, 'pids')));
+    const candidate = readdirSync(root).find(
+      (name) => name.startsWith('attempt-') && !previous.has(name),
+    );
     expect(candidate).toBeDefined();
-    dir = candidate!;
-    pids = JSON.parse(readFileSync(join(dir, 'pids'), 'utf8')) as number[];
+    ({ dir, pids } = JSON.parse(readFileSync(join(root, candidate!), 'utf8')) as {
+      dir: string;
+      pids: number[];
+    });
   });
   for (const [pid, time] of collectProcessTree(process.pid)) processes.set(pid, time);
   return { login, dir, pids };
