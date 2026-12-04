@@ -418,7 +418,9 @@ carries `linux/amd64` and `linux/arm64`, and ships the major it is filed under.
   major. It never moves an entry to another major.
 - **Adding a major.** Add its entry and the upgrade path from the previous
   major. CI starts the Server against every listed image, so the new major has to
-  pass the same checks as the existing ones.
+  pass the same checks as the existing ones. CI also runs every listed upgrade
+  path with real data: a full upgrade and release, a rollback after the switch,
+  and a failed copy (`.github/scripts/postgres-upgrade-smoke.mjs`).
 - **Changing the new-install default.** Change `newInstallMajor` and the image in
   `deploy/docker-compose.yml` together; `check` refuses a tree where they differ.
   A Renovate pull request that moves the compose file to a new major fails this

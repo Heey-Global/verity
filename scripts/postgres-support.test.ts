@@ -146,6 +146,16 @@ describe('the PostgreSQL support catalog', () => {
     });
     expect(printed.trim().split('\n')).toEqual(catalog.majors.map((entry) => entry.image));
   });
+
+  it('lists every offered upgrade by its two images for the CI upgrade smoke', () => {
+    const printed = execFileSync('node', ['scripts/postgres-support.mjs', 'upgrades'], {
+      encoding: 'utf8',
+    });
+    const image = (major: number) => catalog.majors.find((entry) => entry.major === major)?.image;
+    expect(printed.split('\n').filter(Boolean)).toEqual(
+      catalog.upgrades.map((path) => `${String(image(path.from))} ${String(image(path.to))}`),
+    );
+  });
 });
 
 describe('checking a pin against the registry', () => {

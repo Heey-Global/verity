@@ -152,3 +152,39 @@ describe('the released Server image and its PostgreSQL pins', () => {
     expect(pins).toHaveLength(1);
   });
 });
+
+describe('the CI upgrade smoke', () => {
+  const workflow = parse(readFileSync('.github/workflows/ci.yml', 'utf8')) as Workflow;
+  const step = steps(workflow, 'server-image').find(
+    (candidate) => candidate.name === 'Verify guided PostgreSQL major upgrades against real data',
+  );
+  const script = readFileSync('.github/scripts/postgres-upgrade-smoke.mjs', 'utf8');
+
+  it('runs every upgrade the catalog offers, not a list of its own', () => {
+    // A hand-written image pair would keep passing after the catalog moved on.
+    expect(step?.run).toContain('node scripts/postgres-support.mjs upgrades');
+    expect(step?.run).toContain('.github/scripts/postgres-upgrade-smoke.mjs');
+    expect(step?.if).toBe("matrix.installer == 'compose'");
+  });
+
+  it('imports only what the Server build actually exports', () => {
+    // The script loads the compiled modules by path inside the image, outside any type
+    // check; a rename would otherwise surface only as a CI failure in the image job.
+    const imports = [
+      ...script.matchAll(/import \{([^}]+)\} from '\/app\/packages\/server\/dist\/([^']+)\.js'/g),
+    ];
+    expect(imports.length).toBeGreaterThan(0);
+    for (const [, names, module] of imports) {
+      const source = readFileSync(`packages/server/src/${module!}.ts`, 'utf8');
+      for (const name of names!
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean))
+        expect(source).toMatch(
+          new RegExp(
+            `export (async )?(function|const|class) ${name}\\b|export \\{[^}]*\\b${name}\\b`,
+          ),
+        );
+    }
+  });
+});
