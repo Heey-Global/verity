@@ -254,7 +254,9 @@ describe('recovery matrix legs', () => {
     const body = (name: string) => parts.find(([, part]) => part === name)?.[2] ?? '';
     const rejection = scenarios(body('rejection'));
     expect(rejection.at(-1)).toMatch(/^successful restore after all aborts'\n/);
-    expect(rejection.at(-1)).toMatch(/^run_driver assert-restored$/m);
+    expect(rejection.at(-1)).toContain(
+      'run_driver assert-restored\nrun_driver advance\ninside jq -e \'.phase == "accepted"\'',
+    );
     // Keep publication abort and the installer acceptance on the same host.
     const [publication, preserved] = scenarios(body('acceptance'));
     expect(publication).toMatch(
