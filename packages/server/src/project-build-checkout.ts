@@ -93,7 +93,9 @@ export interface CheckoutSandbox {
 
 // Login shells may print profile output; only the marked line is the result.
 const RESULT = 'verity-checkout-result';
-const SANDBOX_STATE_SCRIPT = `echo "${RESULT} $(git symbolic-ref --quiet HEAD || true) $(git rev-parse --verify HEAD)"`;
+const SANDBOX_GIT = 'git() { command git --git-dir=./.git --work-tree=. "$@"; }';
+const SANDBOX_STATE_SCRIPT = `${SANDBOX_GIT}
+echo "${RESULT} $(git symbolic-ref --quiet HEAD || true) $(git rev-parse --verify HEAD)"`;
 const result = (stdout: string) =>
   stdout
     .split('\n')
@@ -105,9 +107,13 @@ const result = (stdout: string) =>
 // belongs to the Sandbox, so its Git config, hooks and symbolic links act only where
 // the Sandbox can already act; the Server never writes there.
 const SANDBOX_APPLY_SCRIPT = `set -eu
+${SANDBOX_GIT}
 fail() { echo "$1" >&2; exit 3; }
-[ "$(git symbolic-ref --quiet HEAD)" = "$1" ] && [ "$(git rev-parse --verify HEAD)" = "$2" ] ||
-  fail 'The project checkout changed before the fast-forward'
+check_head() {
+  [ "$(git symbolic-ref --quiet HEAD)" = "$1" ] && [ "$(git rev-parse --verify HEAD)" = "$2" ] ||
+    fail 'The project checkout changed before the fast-forward'
+}
+check_head "$1" "$2"
 [ -z "$(git status --porcelain --untracked-files=no --ignore-submodules=all)" ] ||
   fail 'The project checkout has uncommitted changes'
 if git ls-files -v | grep -q '^[a-zS] '; then
@@ -118,6 +124,7 @@ fi
 git index-pack --stdin --fix-thin >/dev/null
 git rev-list --objects --quiet "$3" --not "$2" >/dev/null 2>&1 ||
   fail 'The transferred history is incomplete'
+check_head "$1" "$2"
 git merge --ff-only --no-autostash --no-overwrite-ignore --quiet "$3"
 echo "${RESULT} $(git rev-parse --verify HEAD)"`;
 
