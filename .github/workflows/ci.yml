@@ -1879,7 +1879,13 @@ jobs:
           for part in {0..7}; do
             parts+=("server-image-parts/$part.d/part-$part")
           done
-          actual=$(cat "${parts[@]}" | tee "$VERITY_CI_IMAGE_ARCHIVE" | sha256sum | cut -d' ' -f1)
+          # Drop each part once streamed so disk peaks near one archive, not two.
+          actual=$(
+            for part in "${parts[@]}"; do
+              cat "$part" || exit 1
+              rm "$part"
+            done | tee "$VERITY_CI_IMAGE_ARCHIVE" | sha256sum | cut -d' ' -f1
+          )
           rm -rf server-image-parts
           if [[ "$actual" != "$ARCHIVE_SHA256" ]]; then
             echo "reassembled archive sha256 $actual does not match the build's $ARCHIVE_SHA256" >&2
