@@ -203,6 +203,17 @@ if (mode === 'wrapped-claude-url') {
     process.stdout.write(url.slice(-2) + '\\u0007\\u001b[94m' + url + '\\u001b[39m\\u001b]8;;\\u0007\\r\\n');
     process.stdout.write('Paste code here if prompted > ');
   }, 150);
+} else if (mode === 'claude-short-link' || mode === 'claude-short-link-only') {
+  // Claude Code 2.1.332 shortens the link unless CLAUDE_CODE_FULL_SIGN_IN_LINK is
+  // set, and prints it as an OSC 8 hyperlink: no state, no code=true.
+  const full = 'https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference&code_challenge=challenge&code_challenge_method=S256&state=state';
+  const short = 'https://claude.ai/oauth/authorize?z-' + 'c'.repeat(43);
+  const url = mode === 'claude-short-link' && process.env.CLAUDE_CODE_FULL_SIGN_IN_LINK === '1' ? full : short;
+  process.stdout.write('spawn claude auth login --claudeai\\r\\nOpening browser to sign in\\u2026\\r\\n');
+  process.stdout.write("If the browser didn't open, visit:\\r\\n\\u001b]8;;" + url + '\\u0007' + url.slice(0, -5));
+  setTimeout(() => {
+    process.stdout.write(url.slice(-5) + '\\u001b]8;;\\u0007\\r\\nPaste code here if prompted > ');
+  }, 150);
 } else if (mode === 'claude-terminal-wrapped-url') {
   process.stdout.write('Browser did not open? Use the url below to sign in\\r\\r\\n\\r\\r\\n');
   process.stdout.write('https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88\\r\\r\\n');
@@ -458,6 +469,32 @@ describe('createProcessAgentLoginService', () => {
       new Set([
         'https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference&code_challenge=challenge&code_challenge_method=S256&state=state',
       ]),
+    );
+  });
+
+  it('asks Claude Code for the full sign-in link', async () => {
+    // Without CLAUDE_CODE_FULL_SIGN_IN_LINK the CLI prints only a short link and
+    // the person waited at "Starting the sign-in" until the login timed out.
+    process.env.VERITY_FAKE_AGENT_LOGIN_MODE = 'claude-short-link';
+
+    const started = await service.start('claude');
+    const ready = await waitForSession(started.sessionId, (session) => session.status === 'ready');
+    expect(ready.verificationUri).toBe(
+      'https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference&code_challenge=challenge&code_challenge_method=S256&state=state',
+    );
+  });
+
+  it('offers a complete short Claude sign-in link and never a partly read one', async () => {
+    process.env.VERITY_FAKE_AGENT_LOGIN_MODE = 'claude-short-link-only';
+
+    const started = await service.start('claude');
+    const offered: string[] = [];
+    await waitForSession(started.sessionId, (session) => {
+      if (session.verificationUri !== null) offered.push(session.verificationUri);
+      return session.status === 'ready';
+    });
+    expect(new Set(offered)).toEqual(
+      new Set([`https://claude.ai/oauth/authorize?z-${'c'.repeat(43)}`]),
     );
   });
 
