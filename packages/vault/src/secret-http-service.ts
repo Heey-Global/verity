@@ -375,7 +375,7 @@ function connect(socketPath: string): Promise<Socket> {
     const onError = (error: NodeJS.ErrnoException): void => {
       socket.destroy();
       reject(
-        error.code === 'ENOENT' || error.code === 'ECONNREFUSED' || error.code === 'ENOTSOCK'
+        ['ENOENT', 'ECONNREFUSED', 'ENOTSOCK', 'EACCES', 'EPERM'].includes(error.code ?? '')
           ? new SecretSafeUnavailableError()
           : new RestrictedHttpJsonRejectedError(),
       );
