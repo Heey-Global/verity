@@ -61,7 +61,12 @@ async function fixture(overrides: Partial<UpdaterPostgresOptions> = {}) {
   const accepted: UpdateJournal[] = [];
   const options: UpdaterPostgresOptions = {
     managedRoot,
-    postgres: async () => ({ ...UNKNOWN_POSTGRES_STATE, runningMajor: 18, upgradeTo: 19 }),
+    postgres: async () => ({
+      ...UNKNOWN_POSTGRES_STATE,
+      running: `postgres:18-alpine@sha256:${'1'.repeat(64)}`,
+      runningMajor: 18,
+      upgradeTo: 19,
+    }),
     postgresUpgradeImage: async () => ({ image: PG19 }),
     onOperationAccepted: (journal) => {
       accepted.push(journal);
@@ -131,6 +136,18 @@ describe('the PostgreSQL upgrade request', () => {
     await expect(
       acceptPostgresUpgrade(refused.options, { idempotencyKey: 'k1', toMajor: 19 }),
     ).rejects.toMatchObject({ status: 409, code: 'not-offered' });
+    // A cluster a Debian image created belongs to a user the Alpine copy cannot act as.
+    const debian = await fixture({
+      postgres: async () => ({
+        ...UNKNOWN_POSTGRES_STATE,
+        running: `postgres:18@sha256:${'1'.repeat(64)}`,
+        runningMajor: 18,
+        upgradeTo: 19,
+      }),
+    });
+    await expect(
+      acceptPostgresUpgrade(debian.options, { idempotencyKey: 'k1', toMajor: 19 }),
+    ).rejects.toMatchObject({ code: 'not-offered' });
     const unknown = await fixture({ postgres: async () => UNKNOWN_POSTGRES_STATE });
     await expect(
       acceptPostgresUpgrade(unknown.options, { idempotencyKey: 'k1', toMajor: 19 }),

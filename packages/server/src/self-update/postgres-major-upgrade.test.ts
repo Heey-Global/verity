@@ -63,6 +63,7 @@ function host(
     targetPulled?: boolean;
     oldBrokenAfterSwitch?: boolean;
     oldNeverServes?: boolean;
+    failRevertMove?: boolean;
   } = {},
 ) {
   const volume = temporary();
@@ -102,7 +103,13 @@ function host(
     steps.push(role);
     container.exitCode = 0;
     container.output = '';
-    if (container.spec.entrypoint?.[0] === 'sh' && container.spec.volumeMounts?.length === 1) {
+    if (role === 'upgrade-revert' && options.failRevertMove === true) {
+      container.exitCode = 1;
+      container.output = 'mv: permission denied';
+    } else if (
+      container.spec.entrypoint?.[0] === 'sh' &&
+      container.spec.volumeMounts?.length === 1
+    ) {
       const script = String(container.spec.command?.[0]).replaceAll(
         POSTGRES_UPGRADE_SCRIPTS.root,
         volume,
@@ -450,6 +457,16 @@ describe('a guided PostgreSQL major upgrade', () => {
     await expect(revertPostgresMajorUpgrade(await h.options())).rejects.toThrow();
     expect(h.replaced).toEqual([]);
     expect(listing(h.volume)).toEqual(['.verity-upgrade-19', '18']);
+  });
+
+  it('keeps a proven put-back when only moving the new cluster aside fails', async () => {
+    const h = host({ failRevertMove: true });
+    await writePostgresUpgrade(h.state, h.record);
+    await runPostgresMajorUpgrade(await h.options());
+    await revertPostgresMajorUpgrade(await h.options());
+    expect(h.replaced.map((entry) => entry.image)).toEqual([NEW, OLD]);
+    expect(h.postgres.image).toBe(OLD);
+    expect((await readPostgresUpgrade(h.state))?.phase).toBe('reverted');
   });
 
   it('keeps the proven new major when the old cluster cannot be put back', async () => {

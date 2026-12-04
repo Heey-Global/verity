@@ -109,6 +109,10 @@ export async function acceptPostgresUpgrade(
   const from = postgres.runningMajor;
   if (from === null || postgres.upgradeTo !== body.toMajor)
     throw new RequestError(409, 'not-offered');
+  // The copy runs in the target's Alpine image as its `postgres` user, which owns only a
+  // cluster an Alpine image created; a Debian-created one would fail inside the window.
+  if (postgres.running === null || !/^[^@]*postgres:[^@]*alpine/.test(postgres.running))
+    throw new RequestError(409, 'not-offered');
   const offered = await options.postgresUpgradeImage(state.spec.image, from, body.toMajor);
   if (!('image' in offered)) throw new RequestError(409, 'not-offered');
 
@@ -119,6 +123,11 @@ export async function acceptPostgresUpgrade(
     // another release, whose catalog has not been asked.
     if (sealed.spec.image !== state.spec.image) throw new RequestError(409, 'not-offered');
     const current = await readUpdateJournal(root);
+    // A concurrent request with the same key, accepted while this one waited for the lease.
+    if (current !== null && current.idempotencyKey === body.idempotencyKey) {
+      const bound = await readPostgresUpgrade(root);
+      if (bound?.updateId === current.updateId && bound.toMajor === body.toMajor) return current;
+    }
     if (current !== null && !isTerminalOperationState(projectUpdateOperation(current).state))
       throw new RequestError(409, 'operation-in-progress');
     const previous = await readPostgresUpgrade(root);

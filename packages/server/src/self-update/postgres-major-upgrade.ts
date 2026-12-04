@@ -835,7 +835,15 @@ async function putBack(context: Context, record: PostgresUpgradeRecord): Promise
     throw new Error(
       `PostgreSQL ${String(major)} is serving after putting ${String(record.fromMajor)} back`,
     );
-  await onVolume(context, 'upgrade-revert', now.image, now.volume, REVERT, ['SWITCHED=1']);
+  // The old major is back and proven; moving the new cluster aside is cleanup now, and
+  // its failure must not undo a put-back that worked.
+  try {
+    await onVolume(context, 'upgrade-revert', now.image, now.volume, REVERT, ['SWITCHED=1']);
+  } catch (error) {
+    context.log(
+      `the PostgreSQL ${String(record.toMajor)} cluster was not moved aside: ${describe(error)}`,
+    );
+  }
 }
 
 /**
