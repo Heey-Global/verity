@@ -78,7 +78,10 @@ export function createPersonalProviderCredentials(options: {
       expirySkewMs: 10 * 60_000,
       credentialsJsonProvider: async () => {
         const connection = await options.store.userProviderConnections.getById(connectionId);
-        source = connection?.userId === userId ? connection.credential : undefined;
+        source =
+          connection?.userId === userId && connection.provider === 'claude'
+            ? connection.credential
+            : undefined;
         return source !== undefined && source.trim().length > 0 ? source : undefined;
       },
       credentialsJsonUpdater: async (credentialsJson) => {

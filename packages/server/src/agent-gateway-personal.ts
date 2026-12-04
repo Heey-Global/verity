@@ -198,8 +198,12 @@ export class AgentGatewayPersonalCredentials {
     }
     const errors: unknown[] = [];
     for (const write of spillWrites) await write().catch((error: unknown) => errors.push(error));
+    // By path, not by authority: a new sign-in of the same account writes the
+    // same file, which must survive its predecessor.
+    const keptPaths = new Set([...kept].map((codex) => codex.spill.path));
     for (const codex of previousCodex.values()) {
-      if (!kept.has(codex)) await codex.spill.clear().catch((error: unknown) => errors.push(error));
+      if (!keptPaths.has(codex.spill.path))
+        await codex.spill.clear().catch((error: unknown) => errors.push(error));
     }
     if (errors.length > 0)
       throw new AggregateError(errors, 'Agent gateway personal Codex spill failed');
