@@ -4248,29 +4248,6 @@ describe('managed installer CI acceptance', () => {
     expect(command).toMatch(/(?:^|\s)--init(?:\s|$)/);
   });
 
-  it('keeps restore daemon sockets within the Linux Unix-socket path limit', () => {
-    const source = readFileSync('deploy/bin/verity-backup-restore-smoke', 'utf8');
-    const assignment = source.match(/^ {2}local socket_dir=(.+)$/m)?.[0];
-    expect(assignment).toBeDefined();
-    const workTemplate = source.match(/^work=\$\(mktemp -d "(.+)"\)$/m)?.[1];
-    expect(workTemplate).toBeDefined();
-    const paths = ['original', 'fresh', 'second'].map((host) =>
-      execFileSync(
-        'bash',
-        [
-          '-c',
-          `RUNNER_TEMP=/home/runner/work/_temp; work="${workTemplate}"; daemon_name="$1"; socket_path() { ${assignment}; printf '%s' "$socket_dir/docker.sock"; }; socket_path`,
-          'socket-guard',
-          `verity-backup-restore-dind-40510879161-1-acceptance-${host}`,
-        ],
-        { encoding: 'utf8' },
-      ),
-    );
-    expect(new Set(paths).size).toBe(3);
-    // Linux sockaddr_un reserves one of its 108 bytes for the terminating NUL.
-    for (const path of paths) expect(Buffer.byteLength(path)).toBeLessThanOrEqual(107);
-  });
-
   const recovery = readFileSync('deploy/bin/verity-backup-restore-smoke', 'utf8');
   const dispatch = recovery.match(/^case "\$part" in\n([\s\S]*?)^esac$/m)?.[1] ?? '';
   const parts = [...dispatch.matchAll(/^(rejection|acceptance)\)\n([\s\S]*?)^;;$/gm)];
@@ -4347,17 +4324,23 @@ describe('managed installer CI acceptance', () => {
   });
 
   it('assigns every recovery scenario to exactly one part', () => {
-    const scenarios = (source: string) =>
-      [...source.matchAll(/^echo '--- recovery: (.+)'$/gm)].map((match) => match[1]);
+    const scenarios = (source: string) => source.split(/^echo '--- recovery: /m).slice(1);
+    const name = (scenario: string) => scenario.split("'\n", 1)[0];
     expect(parts.map((part) => part[1])).toEqual(['rejection', 'acceptance']);
     const assigned = parts.flatMap(([, part, body]) => {
       const covered = scenarios(body);
       expect(covered.length).toBeGreaterThan(0);
       expect(body).toContain(`echo 'Recovery ${part} passed:`);
-      return covered;
+      // A surviving banner alone cannot demonstrate that its scenario still runs.
+      for (const scenario of covered) {
+        expect(scenario, name(scenario)).toMatch(
+          /^ *(?:run_driver (?!begin\b|abort\b)\S+|expect_interruption |run_identity_helper$)/m,
+        );
+      }
+      return covered.map(name);
     });
     // An unassigned scenario would run outside the dispatch or be skipped altogether.
-    expect(assigned).toEqual(scenarios(recovery));
+    expect(assigned).toEqual(scenarios(recovery).map(name));
     expect(new Set(assigned).size).toBe(assigned.length);
   });
 

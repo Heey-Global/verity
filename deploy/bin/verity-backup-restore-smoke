@@ -206,10 +206,11 @@ echo '--- recovery: wrong recovery key and retry'
 run_driver begin
 run_driver wrong-key
 run_driver abort
-echo '--- recovery: unauthenticated historical release and snapshot rejection'
+echo '--- recovery: unauthenticated historical release'
 run_driver begin
 run_driver bad-release
 run_driver abort
+echo '--- recovery: damaged snapshot'
 run_driver begin
 # Damage only the copied snapshot, then restore its bytes before retrying.
 snapshot="$root/backup/repositories/$(inside jq -r .repository "$root/input")/snapshots/$(inside jq -r .sequence "$root/input")-manual"
@@ -220,8 +221,9 @@ run_driver rejected-snapshot
 inside cp "$root/snapshot-original" "$snapshot"
 run_driver abort
 # The verification root is a genuinely constrained filesystem, below its 64 MiB reserve.
-echo '--- recovery: insufficient storage and unsupported recovery release'
+echo '--- recovery: insufficient storage'
 run_driver no-space
+echo '--- recovery: unsupported recovery release'
 run_driver unsupported
 run_driver abort
 

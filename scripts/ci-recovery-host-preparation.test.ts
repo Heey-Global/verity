@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -73,5 +73,27 @@ describe('restore host preparation', () => {
     // An abandoned preparation would otherwise outlive the cleanup that
     // removes its daemon.
     expect(definition('cleanup')).toContain('kill "$pid"');
+  });
+
+  it('keeps restore daemon sockets within the Linux Unix-socket path limit', () => {
+    const assignment = source.match(/^ {2}local socket_dir=(.+)$/m)?.[0];
+    expect(assignment).toBeDefined();
+    const workTemplate = source.match(/^work=\$\(mktemp -d "(.+)"\)$/m)?.[1];
+    expect(workTemplate).toBeDefined();
+    const paths = ['original', 'fresh', 'second'].map((host) =>
+      execFileSync(
+        'bash',
+        [
+          '-c',
+          `RUNNER_TEMP=/home/runner/work/_temp; work="${workTemplate}"; daemon_name="$1"; socket_path() { ${assignment}; printf '%s' "$socket_dir/docker.sock"; }; socket_path`,
+          'socket-guard',
+          `verity-backup-restore-dind-40510879161-1-acceptance-${host}`,
+        ],
+        { encoding: 'utf8' },
+      ),
+    );
+    expect(new Set(paths).size).toBe(3);
+    // Linux sockaddr_un reserves one of its 108 bytes for the terminating NUL.
+    for (const path of paths) expect(Buffer.byteLength(path)).toBeLessThanOrEqual(107);
   });
 });
