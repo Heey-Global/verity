@@ -1,7 +1,15 @@
 import { execFile } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
@@ -46,8 +54,6 @@ function host(options: {
     '#!/bin/sh',
     `printf '%s\\n' "$*" >> '${log}'`,
     options.broken ? 'exit 1' : ':',
-    // The wrapper removes its overlay after Compose returns; keep what Compose saw.
-    'if [ "$1" = compose ]; then for a; do case "$a" in */postgres-image.yml) cp "$a" "$(dirname "$0")/overlay.yml" ;; esac; done; fi',
     'case "$*" in',
     // Only this project's postgres service; anything else is another installation.
     `  "ps -aq --filter label=com.docker.compose.project=${PROJECT} --filter label=com.docker.compose.service=postgres")`,
@@ -191,22 +197,22 @@ describe('the PostgreSQL image an installation keeps', () => {
   });
 });
 
+const compose = (h: ReturnType<typeof host>, args: string[]) =>
+  run('deploy/bin/verity-compose', args, {
+    env: {
+      ...h.env,
+      VERITY_HOST_CLONE_ROOT: join(root!, 'workspaces'),
+      VERITY_SECRET_MATERIALIZATION_ROOT: join(root!, 'secrets'),
+      TMPDIR: root!,
+    },
+  }).then(
+    () => 0,
+    (error: { code: number }) => error.code,
+  );
+
 describe.skipIf(olderEntry === undefined)(
   'verity-compose on a host that runs an older major',
   () => {
-    const compose = (h: ReturnType<typeof host>, args: string[]) =>
-      run('deploy/bin/verity-compose', args, {
-        env: {
-          ...h.env,
-          VERITY_HOST_CLONE_ROOT: join(root!, 'workspaces'),
-          VERITY_SECRET_MATERIALIZATION_ROOT: join(root!, 'secrets'),
-          TMPDIR: root!,
-        },
-      }).then(
-        () => 0,
-        (error: { code: number }) => error.code,
-      );
-
     it('adds an overlay after the base files that pins the installed major', async () => {
       const h = host({ containers: [{ image: 'postgres:running', major: older.major }] });
       await expect(compose(h, ['config'])).resolves.toBe(0);
@@ -217,18 +223,29 @@ describe.skipIf(olderEntry === undefined)(
         join(process.cwd(), 'deploy/docker-compose.yml'),
         join(process.cwd(), 'deploy/docker-compose.runner-supervisor.yml'),
       ]);
-      expect(files.at(-1)).toMatch(/verity-postgres-image\.\w+\/postgres-image\.yml$/);
-      expect(readFileSync(join(root!, 'bin', 'overlay.yml'), 'utf8')).toBe(
+      const overlay = files.at(-1)!;
+      expect(overlay).toMatch(/verity-postgres-image-\d+\/postgres-image\.yml$/);
+      expect(readFileSync(overlay, 'utf8')).toBe(
         `services:\n  postgres:\n    image: ${older.image}\n`,
       );
-      // Removed once Compose has read it, so nothing is left for another run to trust.
-      expect(() => readFileSync(files.at(-1)!)).toThrow();
+      // Compose reads it with Docker-socket privileges: nobody else may plant it.
+      expect(statSync(dirname(overlay)).mode & 0o777).toBe(0o700);
     });
 
-    it('keeps teardown available when the installed major is unsupported', async () => {
-      const h = host({ containers: [{ image: 'postgres:old', major: unsupported }] });
-      await expect(compose(h, ['down'])).resolves.toBe(0);
-      expect(readFileSync(h.log, 'utf8').trim().split('\n').at(-1)).toMatch(/^compose .* down$/);
+    it('refuses an overlay directory another user could have prepared', async () => {
+      const h = host({ containers: [{ image: 'postgres:running', major: older.major }] });
+      const planted = join(root!, `verity-postgres-image-${String(process.getuid?.() ?? 0)}`);
+      mkdirSync(planted);
+      chmodSync(planted, 0o777);
+      await expect(compose(h, ['config'])).resolves.toBe(70);
     });
   },
 );
+
+describe('verity-compose on a host whose major is unsupported', () => {
+  it('keeps teardown available', async () => {
+    const h = host({ containers: [{ image: 'postgres:old', major: unsupported }] });
+    await expect(compose(h, ['down'])).resolves.toBe(0);
+    expect(readFileSync(h.log, 'utf8').trim().split('\n').at(-1)).toMatch(/^compose .* down$/);
+  });
+});

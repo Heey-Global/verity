@@ -44,6 +44,15 @@ describe('the PostgreSQL support catalog', () => {
     expect(() => checkCompose(catalog, other)).toThrow(/names .* for new installs/);
   });
 
+  it('pins every line by major-only tag, so Renovate moves only digests', () => {
+    // A versioned tag (`18.1-alpine`) would turn patch releases into minor/patch
+    // updates that Renovate opens per file, and `check` fails each half.
+    const service = (parse(compose) as { services: { postgres: { image: string } } }).services
+      .postgres;
+    for (const image of [service.image, ...catalog.majors.map((entry) => entry.image)])
+      expect(image).toMatch(/^postgres:\d+(?:-[a-z][a-z0-9]*)?@sha256:[a-f0-9]{64}$/);
+  });
+
   it('keeps every supported major on its own digest pin', () => {
     for (const entry of catalog.majors)
       expect(entry.image).toMatch(
@@ -85,7 +94,8 @@ describe('the PostgreSQL support catalog', () => {
     [
       'a duplicated upgrade path',
       (value: Record<string, unknown>) => {
-        value.upgrades = [...(value.upgrades as unknown[]), ...(value.upgrades as unknown[])];
+        const path = { from: first.major, to: second.major };
+        value.upgrades = [path, path];
       },
       /is listed twice/,
     ],

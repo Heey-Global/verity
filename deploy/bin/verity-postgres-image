@@ -109,6 +109,12 @@ fi
 # same catalog on every Server start, so a second policy here would only fight it.
 [ "$majors" = "$new_major" ] && exit 0
 
+if [ ! -r "$catalog" ]; then
+  printf 'verity-postgres-image: %s is missing from this installer payload; cannot tell whether PostgreSQL %s is supported\n' \
+    "$catalog" "$majors" >&2
+  exit 69
+fi
+
 image="$(grep -oE "\"image\":[[:space:]]*\"postgres:${majors}[.-][^\"]*@sha256:[0-9a-f]{64}\"" "$catalog" 2>/dev/null \
   | sed -E 's/^"image":[[:space:]]*"(.*)"$/\1/' | head -n 1)"
 if [ -z "$image" ]; then

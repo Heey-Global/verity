@@ -53,7 +53,10 @@ const isMajor = (value: unknown): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value >= 10 && value <= 999;
 
 /**
- * Validate the catalog the way `scripts/postgres-support.mjs check` does at release time.
+ * Validate the catalog's shape, as `scripts/postgres-support.mjs check` does at release time.
+ *
+ * The release check also enforces policy (an `ending` major offers an upgrade, new
+ * installs never start on one); here only what decides a swap is checked.
  *
  * Checked again here because the label is input like any other: it reaches the host
  * inside a signed image, but the decision it drives — which digest replaces a running

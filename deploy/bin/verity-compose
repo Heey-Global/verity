@@ -45,17 +45,8 @@ fi
 # script. A refusal blocks only the commands that start workloads: teardown and
 # diagnostics stay available.
 postgres_overlay=''
-postgres_overlay_dir=''
 postgres_resolved=0
 postgres_project=''
-cleanup_postgres_overlay() {
-  [ -z "$postgres_overlay_dir" ] || rm -rf "$postgres_overlay_dir"
-}
-# Set once, before managed-up installs its own handlers, which call it as well.
-trap cleanup_postgres_overlay EXIT
-trap 'cleanup_postgres_overlay; exit 129' HUP
-trap 'cleanup_postgres_overlay; exit 130' INT
-trap 'cleanup_postgres_overlay; exit 143' TERM
 resolve_postgres_overlay() {
   [ "$postgres_resolved" = 0 ] || return 0
   postgres_resolved=1
@@ -70,11 +61,22 @@ resolve_postgres_overlay() {
   if [ "$postgres_status" != 0 ]; then
     [ "$requires_gvisor_smoke" = 0 ] || exit "$postgres_status"
   elif [ -n "$postgres_image" ]; then
-    # A private directory with an unpredictable name: Compose reads this file with
-    # Docker-socket privileges, so another local user must not be able to plant it.
-    postgres_overlay_dir="$(mktemp -d "${TMPDIR:-/tmp}/verity-postgres-image.XXXXXX")" || exit 70
+    # A private directory of this user, reused on every run, so the final Compose call
+    # can stay an `exec` (signals reach Compose) without leaving a file per run behind.
+    # Compose reads the overlay with Docker-socket privileges, so the directory must be
+    # this user's own, not a symlink, and closed to everyone else.
+    postgres_overlay_dir="${TMPDIR:-/tmp}/verity-postgres-image-$(id -u)"
+    mkdir -m 0700 "$postgres_overlay_dir" 2>/dev/null || true
+    overlay_owner="$(stat -c '%u' "$postgres_overlay_dir" 2>/dev/null || stat -f '%u' "$postgres_overlay_dir" 2>/dev/null || true)"
+    overlay_mode="$(stat -c '%a' "$postgres_overlay_dir" 2>/dev/null || stat -f '%Lp' "$postgres_overlay_dir" 2>/dev/null || true)"
+    if [ -L "$postgres_overlay_dir" ] || [ ! -d "$postgres_overlay_dir" ] \
+      || [ "$overlay_owner" != "$(id -u)" ] || [ "$overlay_mode" != 700 ]; then
+      printf 'verity-compose: %s is not a private directory of this user\n' "$postgres_overlay_dir" >&2
+      exit 70
+    fi
     postgres_overlay="$postgres_overlay_dir/postgres-image.yml"
-    printf 'services:\n  postgres:\n    image: %s\n' "$postgres_image" >"$postgres_overlay" || exit 70
+    printf 'services:\n  postgres:\n    image: %s\n' "$postgres_image" >"$postgres_overlay.$$" \
+      && mv -f "$postgres_overlay.$$" "$postgres_overlay" || exit 70
     printf 'verity-compose: keeping the installed PostgreSQL major: %s\n' "$postgres_image" >&2
   fi
 }
@@ -413,13 +415,11 @@ EOF
     status=$?
     trap - EXIT HUP INT TERM
     if [ "$transition_active" -eq 1 ]; then rollback_managed || true; fi
-    cleanup_postgres_overlay
     exit "$status"
   }
   transition_signal() {
     trap - EXIT HUP INT TERM
     if [ "$transition_active" -eq 1 ]; then rollback_managed || true; fi
-    cleanup_postgres_overlay
     exit 130
   }
   # Bootstrap is fail-closed and idempotent. The legacy Server remains running if
@@ -572,11 +572,5 @@ for compose_arg in "$@"; do
   esac
 done
 resolve_postgres_overlay
-if [ -z "$postgres_overlay" ]; then
-  exec docker compose -f "$base_compose" -f "$supervisor_compose" "$@"
-fi
-# Not `exec`: the overlay has to be removed once Compose has read it.
-postgres_compose_status=0
-docker compose -f "$base_compose" -f "$supervisor_compose" -f "$postgres_overlay" "$@" \
-  || postgres_compose_status=$?
-exit "$postgres_compose_status"
+exec docker compose -f "$base_compose" -f "$supervisor_compose" \
+  ${postgres_overlay:+-f "$postgres_overlay"} "$@"
