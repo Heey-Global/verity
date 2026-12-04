@@ -1,5 +1,6 @@
 import { measureDockerExec } from './docker-exec-diagnostics.js';
 import { execFile } from 'node:child_process';
+import { createReadStream } from 'node:fs';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -13,6 +14,8 @@ export type ContainerCommandRunner = (args: {
   user?: string | undefined;
   workdir?: string | undefined;
   timeoutMs?: number | undefined;
+  /** File streamed to the command's standard input. */
+  inputFile?: string | undefined;
 }) => Promise<{ stdout: string; stderr: string }>;
 
 export function devcontainerLifecyclePath(user: string | undefined): string {
@@ -37,12 +40,14 @@ export const defaultContainerCommandRunner: ContainerCommandRunner = async ({
   user,
   workdir = '/work',
   timeoutMs,
+  inputFile,
 }) =>
-  measureDockerExec('lifecycle', () =>
-    execFileAsync(
+  measureDockerExec('lifecycle', () => {
+    const run = execFileAsync(
       'docker',
       [
         'exec',
+        ...(inputFile !== undefined ? ['-i'] : []),
         ...(user !== undefined && user.length > 0 ? ['--user', user] : []),
         '--env',
         `PATH=${devcontainerLifecyclePath(user)}`,
@@ -58,8 +63,32 @@ export const defaultContainerCommandRunner: ContainerCommandRunner = async ({
         maxBuffer: DEVCONTAINER_POST_CREATE_MAX_BUFFER_BYTES,
         ...(timeoutMs !== undefined ? { timeout: timeoutMs } : {}),
       },
-    ),
-  );
+    );
+    const stdin = run.child.stdin;
+    if (inputFile === undefined || !stdin) return run;
+    // A command that exits before reading its input must not fail on the closed pipe,
+    // but a failure to read the input is the cause worth reporting.
+    let readError: Error | undefined;
+    stdin.on('error', () => undefined);
+    const input = createReadStream(inputFile);
+    input
+      .on('error', (error) => {
+        readError = error;
+        stdin.destroy();
+      })
+      .pipe(stdin);
+    return run
+      .finally(() => input.destroy())
+      .then(
+        (result) => {
+          if (readError !== undefined) throw readError;
+          return result;
+        },
+        (error: unknown) => {
+          throw readError ?? error;
+        },
+      );
+  });
 
 /** How long a postCreateCommand waits for the dependency install it shares
  *  node_modules with before failing the provision with a message that says so. */
