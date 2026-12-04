@@ -6,7 +6,7 @@ import { createSecretCipher } from './crypto.js';
 import { migrationProvider } from './migrations.js';
 import { EventStore } from './store.js';
 import { createRawDb, createTestDb, truncateAll, type TestDb } from './testing.js';
-import { UserProviderConnectionStore } from './user-provider-connections.js';
+import { SIGN_IN_CLOCK_SKEW_MS, UserProviderConnectionStore } from './user-provider-connections.js';
 
 const ADMIN = '00000000-0000-4000-8000-000000000001';
 let ctx: TestDb;
@@ -67,6 +67,29 @@ it('keeps a sign-in that is newer than the refusal', async () => {
   expect(await connections.markSignIn(id, 'expired', observedAt)).toBeUndefined();
   expect(await stateOf(id)).toBe('ok');
   expect(await connections.markSignIn(id, 'expired', new Date(Date.now() + 60_000))).toBe('ok');
+});
+
+// The server's clock is not the database's: a sign-in written moments before
+// the observation, as the database tells time, may still be the newer one.
+it('treats a sign-in within the clock tolerance as newer than the refusal', async () => {
+  const id = await connections.add('lena', 'claude', { credential: 'new' });
+  const justAfter = new Date(Date.now() + SIGN_IN_CLOCK_SKEW_MS / 2);
+  expect(await connections.markSignIn(id, 'expired', justAfter)).toBeUndefined();
+  expect(await stateOf(id)).toBe('ok');
+});
+
+// Only a new login makes an observation stale; renaming or reassigning the
+// account must not swallow a refusal of the login it still has.
+it('records a refusal observed before the account was renamed', async () => {
+  const id = await connections.add('lena', 'claude', { credential: 'old' });
+  await ctx.db
+    .updateTable('provider_connections')
+    .set({ credential_changed_at: new Date(Date.now() - 3_600_000).toISOString() })
+    .where('id', '=', id)
+    .execute();
+  const observedAt = new Date(Date.now() - 60_000);
+  await connections.rename(id, 'Pro');
+  expect(await connections.markSignIn(id, 'expired', observedAt)).toBe('ok');
 });
 
 it('upgrades existing accounts as signed in and rolls back cleanly', async () => {

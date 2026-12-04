@@ -60,8 +60,9 @@ function accountSubtitle(connection: Connection, several: boolean): string | und
       ? (connection.baseUrl ?? undefined)
       : 'Personal';
   if (connection.signIn !== 'expired') return whose;
-  if (connection.managed) return 'Managed · ask your administrator';
-  return several && connection.isDefault && whose !== undefined ? `${whose} · Default` : whose;
+  const marked =
+    several && connection.isDefault && whose !== undefined ? `${whose} · Default` : whose;
+  return connection.managed ? `${marked} · ask your administrator` : marked;
 }
 
 export function AiAccountsView({ client }: { client: VerityClient }) {

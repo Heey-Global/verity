@@ -576,11 +576,13 @@ its sign-in: `ok`, or `expired` once the provider refused it. The server
 records the state only where it already learns it, without calling a provider
 for this purpose. For Claude, resolving the account's token either succeeds
 or ends in a login that must be signed in again. For Codex, a usage reading
-succeeds, the token is rejected with 401 or 403, or the gateway refuses the
-sign-in. Rate limits, network failures and server errors leave the state
-unchanged. An observation older than the account's last change is ignored, so
-a refusal of the old token cannot mark a newer sign-in expired. A new sign-in
-or a refreshed token resets the state to `ok`. The managed account list and
+succeeds, the token is rejected with 401 on two attempts in a row, or the
+gateway refuses the sign-in. A single 401 can be a token about to be
+refreshed. A 403 can be an edge challenge or a plan refusal, so it leaves the
+state unchanged, like rate limits, network failures and server errors. An observation is ignored when the
+account's login changed after it began, with a few seconds' allowance for the
+server and database clocks, so a refusal of the old token cannot mark a newer
+sign-in expired. A new sign-in or a refreshed token resets the state to `ok`. The managed account list and
 the person's own account list report it, and an expired account is shown so
 that it is signed in again before turns are refused on it. A managed account
 is re-authenticated by its administrator. A holder is told to ask them.

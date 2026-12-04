@@ -174,6 +174,17 @@ describe('embedded provider credentials', () => {
     );
   });
 
+  // Without the subscription the server never hears a Claude sign-in refused,
+  // and every account keeps reading "Connected".
+  it('passes the sign-in states of personal Claude accounts to the server', () => {
+    const { context, bindings } = fixture();
+    const listener = vi.fn();
+    const stop = vi.fn();
+    vi.mocked(context.personalProviderCredentials.onSignIn).mockReturnValue(stop);
+    expect(bindings.onProviderSignIn!(listener)).toBe(stop);
+    expect(context.personalProviderCredentials.onSignIn).toHaveBeenCalledWith(listener);
+  });
+
   it('leaves Codex probing absent without a gateway and scopes enabled probes to the person', async () => {
     const { context, bindings } = fixture();
     expect(bindings).not.toHaveProperty('codexGatewayCredentialFor');

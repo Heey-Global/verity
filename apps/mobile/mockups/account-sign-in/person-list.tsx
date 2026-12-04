@@ -6,7 +6,7 @@ import { ignore, ProviderMark } from '../managed-ai-accounts/parts';
 
 /**
  * Settings › AI Account as the app draws it today. An expired account reads
- * "Sign-in expired"; a managed one says whom to ask.
+ * "Expired"; a managed one says whom to ask.
  */
 export default function PersonListMockup() {
   return (

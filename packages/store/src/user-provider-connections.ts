@@ -77,6 +77,9 @@ export interface ProviderConnectionInput {
  */
 export type DefaultChoice = 'ifNone' | 'always' | 'never';
 
+/** How far apart the server's and the database's clocks may be (see `markSignIn`). */
+export const SIGN_IN_CLOCK_SKEW_MS = 5_000;
+
 type Row = {
   id: string;
   provider: ProviderConnectionKind;
@@ -302,6 +305,7 @@ export class UserProviderConnectionStore {
           // A new login, or a refreshed one, is one the provider just issued.
           sign_in_state: 'ok',
           sign_in_checked_at: sql`now()`,
+          credential_changed_at: sql`now()`,
           updated_at: sql`now()`,
         })
         .where('id', '=', id)
@@ -314,8 +318,11 @@ export class UserProviderConnectionStore {
    * Record what the provider said about the account's sign-in. Returns the
    * state it had before when this changed it, so a caller can report the
    * change once; undefined when it was already so or the account is gone.
-   * With `observedAt`, an account changed since then — signed in again while
-   * the provider was answering the old token — keeps its state.
+   * With `observedAt`, an account whose login changed since then — signed in
+   * again while the provider was answering the old token — keeps its state.
+   * The observer's clock is not the database's, so a login changed within
+   * {@link SIGN_IN_CLOCK_SKEW_MS} before the observation counts as newer: such
+   * an observation is dropped, and the next one records the state.
    */
   async markSignIn(
     id: string,
@@ -327,7 +334,12 @@ export class UserProviderConnectionStore {
       .set({ sign_in_state: state, sign_in_checked_at: sql`now()` })
       .where('id', '=', id)
       .where('sign_in_state', '<>', state);
-    if (observedAt !== undefined) update = update.where('updated_at', '<=', observedAt);
+    if (observedAt !== undefined)
+      update = update.where(
+        'credential_changed_at',
+        '<=',
+        new Date(observedAt.getTime() - SIGN_IN_CLOCK_SKEW_MS),
+      );
     const changed = await update.returning('id').executeTakeFirst();
     return changed === undefined ? undefined : state === 'ok' ? 'expired' : 'ok';
   }

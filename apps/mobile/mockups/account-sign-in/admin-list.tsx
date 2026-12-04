@@ -4,7 +4,7 @@ import { ignore, ProviderMark } from '../managed-ai-accounts/parts';
 
 /**
  * Settings › Connectors › Managed AI accounts as the app draws it today; an
- * account whose sign-in expired reads "Sign-in expired" instead of "Connected".
+ * account whose sign-in expired reads "Expired" instead of "Connected".
  */
 export default function AdminListMockup() {
   return (

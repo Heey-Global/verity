@@ -110,6 +110,15 @@ describe('for the person', () => {
           own({ id: 'pro', label: 'Pro', isDefault: true, signIn: 'expired' }),
           own({ id: 'max', label: 'Max 20x', managed: true, signIn: 'expired' }),
           own({ id: 'plus', label: 'Plus' }),
+          own({
+            id: 'team',
+            label: 'Team',
+            provider: 'codex',
+            managed: true,
+            isDefault: true,
+            signIn: 'expired',
+          }),
+          own({ id: 'biz', label: 'Biz', provider: 'codex' }),
         ])}
       />,
     );
@@ -118,6 +127,11 @@ describe('for the person', () => {
       screen.getByLabelText('Max 20x, Managed · ask your administrator, Expired'),
     ).toBeOnTheScreen();
     expect(screen.getByLabelText('Plus, Personal, Connected')).toBeOnTheScreen();
+    // The Expired tag takes the Default tag's place; the subtitle keeps it.
+    expect(
+      screen.getByLabelText('Team, Managed · Default · ask your administrator, Expired'),
+    ).toBeOnTheScreen();
+    expect(screen.getByLabelText('Biz, Personal, Connected')).toBeOnTheScreen();
   });
 
   it('leads their own expired account with signing it in again', async () => {

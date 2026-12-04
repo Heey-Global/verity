@@ -55,6 +55,8 @@ interface ProviderConnectionsTable {
   /** Whether the provider still accepts the account's sign-in (ADR 0023 §3a). */
   sign_in_state: ColumnType<'ok' | 'expired', 'ok' | 'expired' | undefined, 'ok' | 'expired'>;
   sign_in_checked_at: ColumnType<Date | null, string | null | undefined, string | null>;
+  /** When the login itself last changed; renaming or assigning leaves it. */
+  credential_changed_at: ColumnType<Date, string | undefined, string | undefined>;
   created_at: ColumnType<Date, string | undefined, never>;
   updated_at: ColumnType<Date, string | undefined, string | undefined>;
 }

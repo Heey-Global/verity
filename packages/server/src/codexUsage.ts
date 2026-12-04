@@ -489,12 +489,20 @@ export interface CodexUsageOptions {
   maxBackoffMs?: number;
   /**
    * Hears what the attempt learned about the account's sign-in: `expired` when
-   * the gateway refused the sign-in or ChatGPT rejected the token (401/403),
-   * `ok` on any 2xx. Rate limits, network and server errors say nothing.
-   * `observedAt` is when the attempt started.
+   * the gateway refused the sign-in, or ChatGPT rejected the token (401) on
+   * {@link CODEX_SIGN_IN_REFUSALS} attempts in a row; `ok` on any 2xx. A 403,
+   * rate limits, network and server errors say nothing: ChatGPT answers 403 to
+   * edge challenges and plan refusals too, which can last. `observedAt` is when the
+   * attempt started.
    */
   onSignIn?: (state: 'ok' | 'expired', observedAt: Date) => void;
 }
+
+/**
+ * 401 answers in a row before a token counts as refused: a token the gateway
+ * is about to refresh can draw one, which must not flag a working account.
+ */
+export const CODEX_SIGN_IN_REFUSALS = 2;
 
 export interface CodexUsageService {
   /** Latest Codex account quota windows, cached + backed off. Never throws; `[]`
@@ -603,6 +611,7 @@ export function createCodexUsageService(opts: CodexUsageOptions = {}): CodexUsag
     sawEmpty = false;
   }
 
+  let refusals = 0;
   async function refresh(): Promise<void> {
     if (!doFetch || credentialProvider === undefined) return;
     const startedAt = new Date(now());
@@ -686,8 +695,13 @@ export function createCodexUsageService(opts: CodexUsageOptions = {}): CodexUsag
         }
         if (res.status !== 404) break;
       }
-      if (res?.ok === true) signIn('ok');
-      else if (res?.status === 401 || res?.status === 403) signIn('expired');
+      if (res?.ok === true) {
+        refusals = 0;
+        signIn('ok');
+      } else if (res?.status === 401) {
+        refusals += 1;
+        if (refusals >= CODEX_SIGN_IN_REFUSALS) signIn('expired');
+      }
       if (res === undefined || !res.ok) {
         // 401/403 (token rejected), 429 (rate-limited), 404 on every candidate, or
         // any other non-2xx: back off, keep last-good. The status distinguishes a
