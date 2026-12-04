@@ -38,6 +38,16 @@ describe('defaultContainerCommandRunner input', () => {
     expect(result.stdout).toBe('pack bytes');
   });
 
+  it('handles a command that exits without reading a large input', async () => {
+    const root = fakeDocker();
+    const input = join(root, 'input');
+    writeFileSync(input, Buffer.alloc(1024 * 1024));
+
+    await expect(
+      defaultContainerCommandRunner({ ...base, command: 'exit 0', inputFile: input }),
+    ).resolves.toMatchObject({ stdout: '' });
+  });
+
   // Without this, a missing pack surfaces as an unrelated failure of the reader.
   it('reports a failure to read the input instead of the command result', async () => {
     const root = fakeDocker();

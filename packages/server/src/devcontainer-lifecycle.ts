@@ -70,21 +70,24 @@ export const defaultContainerCommandRunner: ContainerCommandRunner = async ({
     // but a failure to read the input is the cause worth reporting.
     let readError: Error | undefined;
     stdin.on('error', () => undefined);
-    createReadStream(inputFile)
+    const input = createReadStream(inputFile);
+    input
       .on('error', (error) => {
         readError = error;
         stdin.destroy();
       })
       .pipe(stdin);
-    return run.then(
-      (result) => {
-        if (readError !== undefined) throw readError;
-        return result;
-      },
-      (error: unknown) => {
-        throw readError ?? error;
-      },
-    );
+    return run
+      .finally(() => input.destroy())
+      .then(
+        (result) => {
+          if (readError !== undefined) throw readError;
+          return result;
+        },
+        (error: unknown) => {
+          throw readError ?? error;
+        },
+      );
   });
 
 /** How long a postCreateCommand waits for the dependency install it shares
