@@ -94,7 +94,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const args=process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(path.join(prefix, 'calls'))}, JSON.stringify(args)+'\\n');
-fs.appendFileSync(${JSON.stringify(path.join(prefix, 'caches'))}, process.env.npm_config_cache+'\\n');
+fs.appendFileSync(${JSON.stringify(path.join(prefix, 'caches'))}, JSON.stringify(Object.keys(process.env).filter((key)=>key.toLowerCase()==='npm_config_cache').map((key)=>process.env[key]))+'\\n');
 if(args[0]==='root') {console.log(${JSON.stringify(path.join(prefix, 'lib/node_modules'))});process.exit(0)}
 if(args[0]==='prefix') {console.log(${JSON.stringify(prefix)});process.exit(0)}
 if(args[0]==='install') args[args.indexOf('verity-test-cli@2.0.0')]=${JSON.stringify(tarballs['2.0.0'])};
@@ -129,6 +129,7 @@ process.exit(result.status ?? 1);
             PATH: `${shim}:${process.env.PATH}`,
             TMPDIR: temp,
             npm_config_cache: path.join(prefix, 'cache'),
+            NPM_CONFIG_CACHE: path.join(prefix, 'cache'),
             npm_config_ignore_scripts: 'true',
           },
         },
@@ -226,7 +227,10 @@ describe('locked CLI installation', () => {
     // An image build commits whatever npm caches into the install's layer; the
     // Server image carried about 1 GB of fetched tarballs nobody reads again.
     const assertNoCacheLeft = (item: ReturnType<typeof fixture>) => {
-      const caches = readFileSync(path.join(item.prefix, 'caches'), 'utf8').trim().split('\n');
+      // npm reads NPM_CONFIG_CACHE as well, so the caller's spelling must not reach it.
+      const seen = readFileSync(path.join(item.prefix, 'caches'), 'utf8').trim().split('\n');
+      const caches = seen.flatMap((line) => JSON.parse(line) as string[]);
+      expect(caches).toHaveLength(seen.length);
       expect(new Set(caches).size).toBe(1);
       expect(caches[0]!.startsWith(`${item.temp}${path.sep}`)).toBe(true);
       expect(existsSync(caches[0]!)).toBe(false);

@@ -124,7 +124,12 @@ export function installCli(
   const cache = mkdtempSync(path.join(tmpdir(), 'verity-cli-npm-cache-'));
   const removeCache = () => rmSync(cache, { recursive: true, force: true });
   try {
-    installLocked(id, override, bundleRoot, { ...process.env, npm_config_cache: cache });
+    // npm matches its environment keys case-insensitively, so a caller's
+    // NPM_CONFIG_CACHE could otherwise still win over the private cache.
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => key.toLowerCase() !== 'npm_config_cache'),
+    );
+    installLocked(id, override, bundleRoot, { ...env, npm_config_cache: cache });
   } catch (error) {
     try {
       removeCache();
