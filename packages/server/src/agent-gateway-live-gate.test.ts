@@ -375,8 +375,10 @@ async function callAfterRestart(
 
 describe('hermetic standalone gateway Secret Safe', () => {
   // The Server reaches the Safe only through the path it derives from the control
-  // socket. A gateway that serves it anywhere else, or not at all after a restart,
-  // fails every web request with a secret while all unit tests stay green.
+  // socket, `secretHttpSocketPath(config.agentGatewayControlSocket)` in
+  // embedded-brokered-http.ts, which this test uses the same way. A gateway that
+  // serves it anywhere else, or not at all after a restart, fails every web request
+  // with a secret while all unit tests stay green.
   it('serves a web request with a secret and a release beside the control socket, across a restart', async () => {
     const root = await mkdtemp(join(tmpdir(), 'verity-agent-gateway-safe-gate-'));
     roots.push(root);
