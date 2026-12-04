@@ -17,6 +17,7 @@ import { personalOverviewMigration } from './personal-overview-migration.js';
 import { sessionIssueLinksMigration } from './session-issue-links-migration.js';
 import { providerConnectionsMigration } from './provider-connections-migration.js';
 import { invitationManagedAccountMigration } from './invitation-managed-account-migration.js';
+import { providerSignInStateMigration } from './provider-sign-in-state-migration.js';
 import { qaMetricsMigration } from './qa-metrics-migration.js';
 import { sessionProcessReportsMigration } from './session-process-reports-migration.js';
 import { sessionEventStatsDeleteMigration } from './session-event-stats-delete-migration.js';
@@ -810,3 +811,4 @@ migrations['0256_secret_usage_audit'] = {
 
 migrations['0257_provider_connections'] = providerConnectionsMigration;
 migrations['0258_invitation_managed_account'] = invitationManagedAccountMigration;
+migrations['0259_provider_sign_in_state'] = providerSignInStateMigration;

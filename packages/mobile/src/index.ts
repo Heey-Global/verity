@@ -667,6 +667,7 @@ export {
   type ManagedProviderAccount,
   type ManagedProviderAccounts,
   type RateLimitAccount,
+  type SignInState,
 } from './provider-accounts-api.js';
 export {
   driveFileSchema,

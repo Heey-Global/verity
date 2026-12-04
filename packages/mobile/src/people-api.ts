@@ -103,6 +103,14 @@ type InvitationResponse = z.infer<typeof invitationResponseSchema>;
 /** A provider account of the signed-in person's own (ADR 0023 §3). */
 const providerConnectionKindSchema = z.enum(['claude', 'codex', 'opencode']);
 export type ProviderConnectionKind = z.infer<typeof providerConnectionKindSchema>;
+/**
+ * Whether the provider still accepts an account's sign-in (ADR 0023 §3a). An
+ * older server reports none, and a state this client does not know reads as
+ * working: claiming an account expired would send someone to sign it in again.
+ */
+export const signInStateSchema = z.enum(['ok', 'expired']).catch('ok');
+export type SignInState = z.infer<typeof signInStateSchema>;
+
 const providerConnectionSchema = z.object({
   /** Absent for the administrator's instance sign-in, and from older servers. */
   id: z.string().optional(),
@@ -116,6 +124,7 @@ const providerConnectionSchema = z.object({
   managed: z.boolean().default(false),
   /** The account new sessions start on; older servers had one per provider. */
   isDefault: z.boolean().default(true),
+  signIn: signInStateSchema,
 });
 export type ProviderConnection = z.infer<typeof providerConnectionSchema>;
 export const providerConnectionsSchema = z.preprocess(

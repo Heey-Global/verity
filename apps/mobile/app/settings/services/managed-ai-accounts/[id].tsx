@@ -7,6 +7,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { useUnistyles } from 'react-native-unistyles';
 
 import { AgentProviderIcon } from '../../../../components/AgentProviderIcon';
+import { accountSignInTag } from '../../../../components/settings/AccountSignInTag';
 import { AdministratorOnly } from '../../../../components/settings/AdministratorOnly';
 import {
   SettingsChoiceRow,
@@ -15,14 +16,7 @@ import {
   SettingsMessage,
   SettingsScaffold,
 } from '../../../../components/settings/SettingsChrome';
-import {
-  Button,
-  Group,
-  Row,
-  StatusTag,
-  useConfirm,
-  useTextPrompt,
-} from '../../../../components/ui';
+import { Button, Group, Row, useConfirm, useTextPrompt } from '../../../../components/ui';
 import { createVerityClient } from '../../../../lib/client';
 import {
   holdingsLine,
@@ -144,6 +138,7 @@ export function ManagedAiAccountView({ client, id }: { client: VerityClient; id:
       },
     });
 
+  const renameRow = <Row leading={{ icon: 'edit-2' }} title="Rename" onPress={rename} />;
   return (
     <SettingsScaffold
       title={title}
@@ -171,9 +166,9 @@ export function ManagedAiAccountView({ client, id }: { client: VerityClient; id:
               }}
               title={account.label ?? managedAccountTitle(account)}
               subtitle={signedInLabel(account.updatedAt)}
-              trailing={<StatusTag intent="ready" label="Connected" />}
+              trailing={accountSignInTag(account.signIn)}
             />
-            <Row leading={{ icon: 'edit-2' }} title="Rename" onPress={rename} />
+            {account.signIn === 'expired' ? null : renameRow}
             <Row
               leading={{ icon: 'refresh-cw' }}
               title="Sign in again"
@@ -184,6 +179,8 @@ export function ManagedAiAccountView({ client, id }: { client: VerityClient; id:
                 })
               }
             />
+            {/* An expired account is signed in again first; renaming can wait. */}
+            {account.signIn === 'expired' ? renameRow : null}
           </Group>
           <SettingsGroup
             title="Assigned to"

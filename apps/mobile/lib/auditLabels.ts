@@ -11,6 +11,7 @@ const SYSTEM_TRIGGERS: Record<string, string> = {
   sandbox_reconcile: 'Sandbox update',
   welcome_project: 'Welcome project',
   image_cleanup: 'Automatic cleanup',
+  sign_in_check: 'Sign-in check',
 };
 
 export function auditInitiatorLabel(initiator: AuditInitiator): string {

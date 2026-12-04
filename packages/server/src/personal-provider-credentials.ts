@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { EventStore, ProviderConnectionKind } from '@verity/store';
 import type { AgentGatewayAccount, AgentGatewayPerson, CodexCredentialUpdate } from '@verity/vault';
+import type { SignInRecorder } from './provider-sign-in-recorder.js';
 import {
   ClaudeOAuthResolutionError,
   createClaudeOAuthTokenProvider,
@@ -31,6 +32,7 @@ export function createPersonalProviderCredentials(options: {
   const tails = new Map<string, Promise<void>>();
   const claude = new Map<string, ClaudeOAuthTokenProvider>();
   const listeners = new Set<() => void>();
+  const signInListeners = new Set<SignInRecorder>();
 
   const exclusive = <T>(userId: string, task: () => Promise<T>): Promise<T> => {
     const run = (tails.get(userId) ?? Promise.resolve()).then(task, task);
@@ -107,12 +109,36 @@ export function createPersonalProviderCredentials(options: {
     claudeOwners.delete(connectionId);
   };
 
-  /** A fresh Claude access token for one of this person's accounts, or their default. */
+  const signedIn: SignInRecorder = (connectionId, state, observedAt) => {
+    for (const listener of signInListeners) {
+      try {
+        listener(connectionId, state, observedAt);
+      } catch (error) {
+        options.onError?.(error);
+      }
+    }
+  };
+
+  /**
+   * A fresh Claude access token for one of this person's accounts, or their
+   * default. A token resolved, or a login Anthropic no longer refreshes, is
+   * reported as the account's sign-in state; a transient failure says nothing.
+   */
   const claudeAccessToken = (userId: string, connectionId?: string): Promise<string | undefined> =>
     exclusive(userId, async () => {
       const id =
         connectionId ?? (await options.store.userProviderConnections.get(userId, 'claude'))?.id;
-      return id === undefined ? undefined : claudeProvider(userId, id)();
+      if (id === undefined) return undefined;
+      const observedAt = new Date();
+      try {
+        const token = await claudeProvider(userId, id)();
+        if (token !== undefined) signedIn(id, 'ok', observedAt);
+        return token;
+      } catch (error) {
+        if (error instanceof ClaudeOAuthResolutionError && error.state === 'relogin_required')
+          signedIn(id, 'expired', observedAt);
+        throw error;
+      }
     });
 
   return {
@@ -242,6 +268,12 @@ export function createPersonalProviderCredentials(options: {
     onChanged(listener: () => void): () => void {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+
+    /** Hears what Anthropic said about an account's sign-in while resolving its token. */
+    onSignIn(listener: SignInRecorder): () => void {
+      signInListeners.add(listener);
+      return () => signInListeners.delete(listener);
     },
   };
 }

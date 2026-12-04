@@ -90,6 +90,7 @@ type CredentialBindings = Pick<
   | 'persistPersonalProviderCredentials'
   | 'codexGatewayCredentialProvider'
   | 'codexGatewayCredentialFor'
+  | 'onProviderSignIn'
 >;
 
 /** Bind settings writes and usage probes to the existing credential refresh authorities. */
@@ -106,7 +107,10 @@ export function createEmbeddedProviderCredentialBindings({
   secretRoot: string;
   config: Pick<EmbeddedServerConfig, 'claudeConnectorPort'>;
   claudeCredentialSync: Pick<ClaudeSync, 'persistCredentials' | 'getAccessToken'>;
-  personalProviderCredentials: Pick<PersonalCredentials, 'claudeAccessToken' | 'persist'>;
+  personalProviderCredentials: Pick<
+    PersonalCredentials,
+    'claudeAccessToken' | 'persist' | 'onSignIn'
+  >;
   refreshAgentGatewayCredential: () => Promise<void>;
   codexModelCatalog: { refresh: () => Promise<void> } | undefined;
   codexGatewayCredentialProvider: CodexUsageCredentialProvider | undefined;
@@ -126,6 +130,7 @@ export function createEmbeddedProviderCredentialBindings({
       personalProviderCredentials.claudeAccessToken(userId, connectionId),
     persistPersonalProviderCredentials: (userId, provider, write, connectionId) =>
       personalProviderCredentials.persist(userId, provider, write, connectionId),
+    onProviderSignIn: (listener) => personalProviderCredentials.onSignIn(listener),
     // The Codex quota probe reads its token from the gateway, the single refresh
     // authority for the rotating Codex login (ADR 0010) — deliberately not from the
     // stored `codexAuthJson`, which would make the Server a second writer. Without a

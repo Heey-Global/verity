@@ -487,7 +487,22 @@ export interface CodexUsageOptions {
    * with every test still green.
    */
   maxBackoffMs?: number;
+  /**
+   * Hears what the attempt learned about the account's sign-in: `expired` when
+   * the gateway refused the sign-in, or ChatGPT rejected the token (401) on
+   * {@link CODEX_SIGN_IN_REFUSALS} attempts in a row; `ok` on any 2xx. A 403,
+   * rate limits, network and server errors say nothing: ChatGPT answers 403 to
+   * edge challenges and plan refusals too, which can last. `observedAt` is when the
+   * attempt started.
+   */
+  onSignIn?: (state: 'ok' | 'expired', observedAt: Date) => void;
 }
+
+/**
+ * 401 answers in a row before a token counts as refused: a token the gateway
+ * is about to refresh can draw one, which must not flag a working account.
+ */
+export const CODEX_SIGN_IN_REFUSALS = 2;
 
 export interface CodexUsageService {
   /** Latest Codex account quota windows, cached + backed off. Never throws; `[]`
@@ -596,8 +611,20 @@ export function createCodexUsageService(opts: CodexUsageOptions = {}): CodexUsag
     sawEmpty = false;
   }
 
+  let refusals = 0;
   async function refresh(): Promise<void> {
     if (!doFetch || credentialProvider === undefined) return;
+    const startedAt = new Date(now());
+    // Only 401s on consecutive attempts count; any other outcome breaks the run.
+    const earlierRefusals = refusals;
+    refusals = 0;
+    const signIn = (state: 'ok' | 'expired'): void => {
+      try {
+        opts.onSignIn?.(state, startedAt);
+      } catch {
+        // The reading stands whatever a listener does with it.
+      }
+    };
     try {
       // A rejected SIGN-IN gets its own state; anything else the provider throws
       // (control socket down, network) falls through to the catch-all, which is
@@ -618,6 +645,7 @@ export function createCodexUsageService(opts: CodexUsageOptions = {}): CodexUsag
         // also therefore true across a restart, which is when this is most likely
         // to be read.
         health = { state: 'sign-in-rejected', at, since: failingSince(at, 'sign-in-rejected') };
+        signIn('expired');
         lastUnreadable = null;
         backOff();
         return;
@@ -669,6 +697,11 @@ export function createCodexUsageService(opts: CodexUsageOptions = {}): CodexUsag
           break;
         }
         if (res.status !== 404) break;
+      }
+      if (res?.ok === true) signIn('ok');
+      else if (res?.status === 401) {
+        refusals = earlierRefusals + 1;
+        if (refusals >= CODEX_SIGN_IN_REFUSALS) signIn('expired');
       }
       if (res === undefined || !res.ok) {
         // 401/403 (token rejected), 429 (rate-limited), 404 on every candidate, or

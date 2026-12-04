@@ -571,10 +571,28 @@ member — and only if the inviter is still an active administrator and nobody
 holds the account by then. A join that never completes holds nothing, and an
 account given to someone else in the meantime is never taken from them.
 
+**Sign-in state.** Every account records whether its provider still accepts
+its sign-in: `ok`, or `expired` once the provider refused it. The server
+records the state only where it already learns it, without calling a provider
+for this purpose. For Claude, resolving the account's token either succeeds
+or ends in a login that must be signed in again. For Codex, a usage reading
+succeeds, the token is rejected with 401 on two attempts in a row, or the
+gateway refuses the sign-in. A single 401 can be a token about to be
+refreshed. A 403 can be an edge challenge or a plan refusal, so it leaves the
+state unchanged, like rate limits, network failures and server errors. An observation is ignored when the
+account's login changed after it began, with a few seconds' allowance for the
+server and database clocks, so a refusal of the old token cannot mark a newer
+sign-in expired. A new sign-in or a refreshed token resets the state to `ok`. The managed account list and
+the person's own account list report it, and an expired account is shown so
+that it is signed in again before turns are refused on it. A managed account
+is re-authenticated by its administrator. A holder is told to ask them.
+
 **Audit.** Signing in, assigning, unassigning and removing a managed account
 is audited with the acting administrator, the account id and the assignee and
 previous assignee. Giving one with an invitation is audited with the
-invitation id; the invitation records who redeemed it. As elsewhere in
+invitation id; the invitation records who redeemed it. A managed account
+whose sign-in turns expired is audited once per expiry, with the system as
+initiator and its holder as assignee. As elsewhere in
 section 3, no upstream account identifier or label is written into audit
 payloads.
 

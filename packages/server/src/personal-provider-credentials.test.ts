@@ -195,4 +195,31 @@ describe('personal provider credentials', () => {
     await credentials.persist('lena', 'claude', async () => undefined, null);
     expect(announced).toBe(1);
   });
+
+  // An account Anthropic will no longer refresh is reported expired, and one it
+  // served a token for is reported working. A transient failure says nothing:
+  // it must not send anyone to sign in an account that works.
+  it("reports each Claude account's sign-in state while resolving its token", async () => {
+    const heard = async (failure?: Error) => {
+      const { store, rows } = memoryStore(new Set(['lena']));
+      rows.set('lena/claude', { credential: 'login' });
+      const credentials = createPersonalProviderCredentials({
+        store,
+        createClaudeTokenProvider: refreshing(failure),
+      });
+      const states: string[] = [];
+      credentials.onSignIn((id, state, observedAt) => {
+        expect(id).toBe(idOf('lena/claude'));
+        expect(observedAt).toBeInstanceOf(Date);
+        states.push(state);
+      });
+      await credentials.claudeAccessToken('lena', idOf('lena/claude')).catch(() => undefined);
+      return states;
+    };
+    expect(await heard()).toEqual(['ok']);
+    expect(
+      await heard(new ClaudeOAuthResolutionError('relogin_required', 'invalid_grant' as never)),
+    ).toEqual(['expired']);
+    expect(await heard(new Error('network down'))).toEqual([]);
+  });
 });

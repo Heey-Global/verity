@@ -60,7 +60,7 @@ export interface AuditRecorder {
   }): Promise<void>;
   /** A managed AI account was signed in, assigned, freed or removed (ADR 0023 §3a). */
   managedAccount(event: {
-    action: 'signed_in' | 'assigned' | 'unassigned' | 'removed';
+    action: 'signed_in' | 'assigned' | 'unassigned' | 'removed' | 'sign_in_expired';
     connectionId: string;
     provider: 'claude' | 'codex';
     assigneeId: string | null;

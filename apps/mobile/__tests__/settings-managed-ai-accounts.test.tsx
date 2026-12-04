@@ -29,6 +29,7 @@ const managed = (id: string, label: string, assignee: { id: string; name: string
   provider: 'claude' as const,
   label,
   assignee,
+  signIn: 'ok' as const,
   updatedAt: '2026-11-13T10:00:00.000Z',
 });
 const people = [

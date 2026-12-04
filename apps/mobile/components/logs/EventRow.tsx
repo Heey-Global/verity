@@ -16,6 +16,7 @@ const EVENT_TITLES: Record<string, string> = {
   'account.managed.assigned': 'Managed AI account assigned',
   'account.managed.unassigned': 'Managed AI account unassigned',
   'account.managed.removed': 'Managed AI account removed',
+  'account.managed.sign_in_expired': 'Managed AI account sign-in expired',
   'account.managed.offered': 'Managed AI account offered with an invitation',
 };
 export function EventRow({

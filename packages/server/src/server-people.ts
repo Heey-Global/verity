@@ -20,6 +20,7 @@ import { CODEX_DEFAULT_MODEL } from '@verity/session';
 import type { EventStore, ProviderConnectionKind } from '@verity/store';
 import { createClaudeUsageService } from './claudeUsage.js';
 import { createCodexUsageService } from './codexUsage.js';
+import { serverSignInRecorder } from './provider-sign-in-recorder.js';
 import type { AccountLimitsProbe } from './provider-limits-route.js';
 
 type ProviderLimitsProbe = AccountLimitsProbe['probe'];
@@ -59,6 +60,7 @@ export function personalUsageProbes(
 ) {
   const { app, deps } = ctx;
   const byAccount = new Map<string, { probe: ProviderLimitsProbe; userId: string }>();
+  const signIn = serverSignInRecorder(ctx);
   const probeOf = (userId: string, connectionId: string, provider: 'claude' | 'codex') => {
     const known = byAccount.get(connectionId);
     if (known?.userId === userId) return known.probe;
@@ -73,6 +75,7 @@ export function personalUsageProbes(
         : createCodexUsageService({
             log: app.log,
             credentialProvider: deps.codexGatewayCredentialFor?.(userId, connectionId),
+            onSignIn: (state, observedAt) => signIn(connectionId, state, observedAt),
           });
     byAccount.set(connectionId, { probe, userId });
     return probe;

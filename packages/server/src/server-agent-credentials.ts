@@ -10,6 +10,7 @@ import {
 } from './claudeUsage.js';
 import { registerProviderLimitsRoute } from './provider-limits-route.js';
 import { personalUsageProbes } from './server-people.js';
+import { serverSignInRecorder } from './provider-sign-in-recorder.js';
 import { providerAccountLabel } from './provider-account-label.js';
 import { createCodexUsageService } from './codexUsage.js';
 import type { ServerContext } from './server-context.js';
@@ -110,6 +111,9 @@ export function createServerAgentCredentials(ctx: ServerContext) {
       },
     });
   lifecycle.onClose(() => agentLogin.close());
+  // Anthropic refusing or accepting an account's login while its token is resolved.
+  const stopSignIn = deps.onProviderSignIn?.(serverSignInRecorder(ctx));
+  if (stopSignIn !== undefined) lifecycle.onClose(stopSignIn);
   return {
     storeAgentCredentials,
     persistPersonal,
