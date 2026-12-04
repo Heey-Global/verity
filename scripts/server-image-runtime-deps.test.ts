@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 
 const dockerfile = readFileSync('deploy/Dockerfile', 'utf8');
 const depsStage = dockerfile.match(/^FROM \S+ AS deps\n([\s\S]*?)^FROM /mu)?.[1] ?? '';
-const install = depsStage.match(/^RUN npm ci\b.*$/mu)?.[0] ?? '';
+// Include continuation lines, so a flag on a wrapped line is still seen.
+const install = depsStage.match(/^RUN npm ci\b(?:.*\\\n)*.*$/mu)?.[0] ?? '';
 const root = JSON.parse(readFileSync('package.json', 'utf8')) as {
   dependencies?: Record<string, string>;
   optionalDependencies?: Record<string, string>;
