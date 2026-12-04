@@ -260,7 +260,9 @@ describe('recovery matrix legs', () => {
     expect(publication).toMatch(
       /^interrupted publication and abort restore only owned resources'\n/,
     );
-    expect(publication).toMatch(/^run_driver assert-aborted$/m);
+    expect(publication).toMatch(
+      /^expect_interruption promote\nrun_driver abort\nrun_driver assert-aborted$/m,
+    );
     expect(preserved).toMatch(/^preserved identity,/);
     expect(preserved).toMatch(/^activate_installer$/m);
   });
