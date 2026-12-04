@@ -1,3 +1,4 @@
+import type { SecretAccess } from './secret-access.js';
 import { PreviewShareConflictError } from './preview-network-policy.js';
 import { createHash } from 'node:crypto';
 import type { ManagedServerProviderSnapshot } from '@verity/events';
@@ -9,12 +10,7 @@ import {
   type ManagedDevServerRecord,
   type EventStore,
 } from '@verity/store';
-import {
-  referencedSnapshot,
-  resolveReferencedSecret,
-  type BrokeredHttpProjectBinding,
-  type BrokeredSecretResolver,
-} from './brokered-http-tool.js';
+import { referencedSnapshot, type BrokeredHttpProjectBinding } from './brokered-http-tool.js';
 
 type DisplayableDopplerBinding = BrokeredHttpProjectBinding & {
   connectionLabel?: string;
@@ -64,7 +60,7 @@ export function managedDevServerProviderSnapshot(
 /** Fresh project-bound resolution; buffers are consumed and never retained in registration. */
 export function createManagedDevServerSecretResolver(options: {
   getProjectBindings(projectId: string): Promise<readonly BrokeredHttpProjectBinding[]>;
-  resolveSecret: BrokeredSecretResolver;
+  secretAccess: Pick<SecretAccess, 'release' | 'recordUse'>;
 }) {
   /** `startedBy` is the person whose Doppler connection resolves the secrets: who
    *  started the server, also when it is recovered later (ADR 0023 §3). */
@@ -82,7 +78,7 @@ export function createManagedDevServerSecretResolver(options: {
       if (approvedAuthority !== used) throw new Error('provider binding changed');
       const secrets: { env: string; value: string }[] = [];
       for (const entry of normalized) {
-        const raw = await resolveReferencedSecret(options.resolveSecret, projectBindings, {
+        const raw = await options.secretAccess.release(projectBindings, {
           projectId,
           reference: entry.secretAlias,
           person: { userId: startedBy },
@@ -95,6 +91,18 @@ export function createManagedDevServerSecretResolver(options: {
       }
       const current = await options.getProjectBindings(projectId);
       if (managedDevServerProviderSnapshot(current, normalized).authority !== used)
+        throw new Error('provider binding changed');
+      await options.secretAccess.recordUse?.({
+        projectId,
+        person: { userId: startedBy },
+        references: normalized.map((entry) => entry.secretAlias),
+        delivery: 'dev-server',
+      });
+      if (
+        options.secretAccess.recordUse !== undefined &&
+        managedDevServerProviderSnapshot(await options.getProjectBindings(projectId), normalized)
+          .authority !== used
+      )
         throw new Error('provider binding changed');
       return secrets;
     } catch {

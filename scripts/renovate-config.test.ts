@@ -256,6 +256,69 @@ describe('Renovate BuildKit daemon pin', () => {
   });
 });
 
+describe('Renovate PostgreSQL support lines', () => {
+  const catalogFile = 'deploy/postgres/support.json';
+  const config = JSON.parse(readFileSync('renovate.json', 'utf8')) as RenovateConfig;
+  const reaches = (pattern: string) => {
+    const regex = /^\/(.*)\/$/.exec(pattern);
+    return regex !== null && new RegExp(regex[1]).test(catalogFile);
+  };
+
+  it('rewrites the digest of every supported major', () => {
+    // A JSON file is invisible to the stock docker managers. Without a manager that
+    // reaches every entry, the older line would look pinned and never move again,
+    // which is the unpatched-18 state the catalog exists to end.
+    const catalog = JSON.parse(readFileSync(catalogFile, 'utf8')) as {
+      majors: Array<{ image: string }>;
+    };
+    const source = readFileSync(catalogFile, 'utf8');
+    const managers = config.customManagers.filter((manager) =>
+      (manager.managerFilePatterns ?? []).some(reaches),
+    );
+    const captured = managers.flatMap((manager) =>
+      (manager.matchStrings ?? []).flatMap((matchString) =>
+        [...source.matchAll(new RegExp(matchString, 'g'))].map((match) => ({
+          datasource: manager.datasourceTemplate,
+          depName: manager.depNameTemplate,
+          ref: `postgres:${match.groups?.currentValue}@${match.groups?.currentDigest}`,
+        })),
+      ),
+    );
+    expect(captured).toEqual(
+      catalog.majors.map((entry) => ({
+        datasource: 'docker',
+        depName: 'postgres',
+        ref: entry.image,
+      })),
+    );
+  });
+
+  it('moves the compose pin and its catalog entry in one branch', () => {
+    // `postgres-support.mjs check` requires them equal; split across two branches,
+    // every routine digest PR would fail.
+    const rule = config.packageRules.find(
+      (candidate) =>
+        (candidate.matchPackageNames ?? []).includes('postgres') &&
+        (candidate.matchUpdateTypes ?? []).includes('digest'),
+    );
+    expect(rule?.groupName).toBeDefined();
+    expect(rule?.matchFileNames).toBeUndefined();
+  });
+
+  it('never moves a support line to another major', () => {
+    const rule = config.packageRules.find(
+      (candidate) =>
+        (candidate.matchFileNames ?? []).includes(catalogFile) &&
+        (candidate.matchUpdateTypes ?? []).includes('major'),
+    );
+    expect(rule).toMatchObject({
+      matchPackageNames: ['postgres'],
+      matchUpdateTypes: ['major'],
+      enabled: false,
+    });
+  });
+});
+
 describe('Renovate Expo native compatibility', () => {
   it('does not upgrade Expo-governed native packages independently', () => {
     const config = JSON.parse(readFileSync('renovate.json', 'utf8')) as RenovateConfig;

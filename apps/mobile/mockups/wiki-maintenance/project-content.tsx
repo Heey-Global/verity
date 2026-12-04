@@ -11,7 +11,7 @@ import { CountBadge, ignore } from './parts';
 export default function ProjectContentMockup() {
   return (
     <ScrollView contentContainerStyle={styles.content}>
-      <SectionHeader title="Content" variant="eyebrow" />
+      <SectionHeader title="Content" />
       <Group>
         <Row
           leading={{ icon: 'book-open' }}

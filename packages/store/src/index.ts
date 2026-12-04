@@ -488,3 +488,8 @@ export {
 } from './network-share-member-access.js';
 
 export type { PublicPreviewShareTransitionPatch } from './preview-shares.js';
+export {
+  SessionIssueLinkStore,
+  type SessionIssueKey,
+  type SessionIssueLinkState,
+} from './session-issue-links.js';

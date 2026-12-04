@@ -17,6 +17,7 @@ import { createProjectOrderSaver } from '../lib/projectOrderSaver';
 import { SessionDragSlot } from '../components/SessionDragSlot';
 import { ProjectListFooter } from '../components/home/ProjectListFooter';
 import { SessionIssueRef } from '../components/SessionIssueRef';
+import { shownSessionIssue } from '../lib/sessionIssue';
 import { SwipeableSessionRow } from '../components/SessionRowActions';
 import {
   SessionMarkerColumn,
@@ -54,7 +55,6 @@ import {
   type ProjectBadge,
   type ForgeConnection,
   type RepoIdentity,
-  parseBranchIssue,
 } from '@verity/mobile';
 import { Link, router, useFocusEffect, useLocalSearchParams, useNavigation } from 'expo-router';
 import {
@@ -1851,7 +1851,7 @@ const SessionRow = memo(function SessionRow({
   const a11yLabel = edgeMarkers.length
     ? `Open session ${label}, ${sessionMarkersLabel(edgeMarkers)}`
     : `Open session ${label}`;
-  const hasIssue = parseBranchIssue(session.branch) !== null;
+  const hasIssue = shownSessionIssue(session.issue, session.branch, repo) !== null;
   // Accent wash marking the row whose rename sheet is open. Driven by an animated
   // value so that on close it lingers a beat and fades out (rather than vanishing)
   // as the sheet dismisses; on open it snaps in.
@@ -1934,7 +1934,7 @@ const SessionRow = memo(function SessionRow({
               <Text style={styles.rowSub} accessible={false} importantForAccessibility="no">
                 ·
               </Text>
-              <SessionIssueRef branch={session.branch} repo={repo} dragExcludedRef={dragIssueRef} />
+              <SessionIssueRef session={session} repo={repo} dragExcludedRef={dragIssueRef} />
               <AttentionMarkers flags={markers} size={13} inline />
             </View>
           ) : null}

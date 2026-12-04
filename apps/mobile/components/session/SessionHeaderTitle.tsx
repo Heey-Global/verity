@@ -1,6 +1,9 @@
+import { useRef } from 'react';
 import { Linking, Pressable, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
+import { useAttachmentMenuAnchor } from '../../hooks/useAttachmentMenuAnchor';
+import type { AttachAnchor } from '../../lib/attachMenu';
 import { Icon } from '../Icon';
 import { Text } from '../ui';
 
@@ -10,6 +13,9 @@ export interface SessionHeaderIssue {
   url: string | null;
   /** The code host's name, spoken when the issue opens there. */
   hostName: string;
+  /** Opens the issue's menu at the chip, for someone who may change the
+   * link; without it a tap opens the issue (docs/session-issue-links.md). */
+  onPress?: (anchor: AttachAnchor) => void;
 }
 
 /**
@@ -29,6 +35,7 @@ export function SessionHeaderTitle({
   branchLabel,
   onOpenBranches,
   issue,
+  onAddIssue,
 }: {
   title: string;
   /** `null` for a session outside a project, or while the project is unknown. */
@@ -38,6 +45,8 @@ export function SessionHeaderTitle({
   branchLabel: string;
   onOpenBranches: () => void;
   issue: SessionHeaderIssue | null;
+  /** Links an issue to a session without one; absent where none can be. */
+  onAddIssue?: () => void;
 }) {
   const { theme } = useUnistyles();
   return (
@@ -70,7 +79,25 @@ export function SessionHeaderTitle({
           >
             <Icon name="git-branch" size={13} color={theme.colors.textFaint} />
           </Pressable>
-          {issue !== null ? <IssueRef {...issue} /> : null}
+          {issue !== null ? (
+            issue.onPress ? (
+              <IssueMenuRef {...issue} onPress={issue.onPress} />
+            ) : (
+              <IssueRef {...issue} />
+            )
+          ) : onAddIssue ? (
+            <Pressable
+              hitSlop={6}
+              style={styles.fixed}
+              onPress={onAddIssue}
+              accessibilityRole="button"
+              accessibilityLabel="Link an issue"
+            >
+              <Text variant="footnote" tone="action">
+                + Issue
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
       )}
     </View>
@@ -106,6 +133,32 @@ function IssueRef({ number, url, hostName }: SessionHeaderIssue) {
   );
 }
 
+// The issue number with a small chevron: a tap opens its menu (open it on the
+// code host, choose another, remove the link), anchored to the chip.
+function IssueMenuRef({
+  number,
+  onPress,
+}: SessionHeaderIssue & { onPress: (anchor: AttachAnchor) => void }) {
+  const { theme } = useUnistyles();
+  const ref = useRef<View>(null);
+  const open = useAttachmentMenuAnchor(ref, onPress);
+  return (
+    <Pressable
+      ref={ref}
+      hitSlop={6}
+      style={[styles.fixed, styles.menuRef]}
+      onPress={open}
+      accessibilityRole="button"
+      accessibilityLabel={`Issue ${String(number)}. Tap for issue actions.`}
+    >
+      <Text variant="footnote" tone="action">
+        #{String(number)}
+      </Text>
+      <Icon name="chevron-down" size={12} color={theme.colors.action} />
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create((theme) => ({
   // Centred in the space between navigation and actions; long names shrink
   // before the action buttons do.
@@ -128,4 +181,5 @@ const styles = StyleSheet.create((theme) => ({
   project: { flexShrink: 1, minWidth: 0 },
   branch: { flexShrink: 0, flexDirection: 'row', alignItems: 'center' },
   fixed: { flexShrink: 0 },
+  menuRef: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.xxs },
 }));

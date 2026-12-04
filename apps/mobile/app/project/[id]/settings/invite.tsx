@@ -123,18 +123,18 @@ export function InviteView({
         />
       }
     >
-      <SectionHeader title="Who" variant="eyebrow" />
+      <SectionHeader title="Who" />
       <TextField label="Who are you inviting?" value={inviteeName} onChangeText={setInviteeName} />
       <TextField
         label={`Your name, as ${inviteeName.trim() === '' ? 'invited people' : inviteeName.trim()} see${inviteeName.trim() === '' ? '' : 's'} it`}
         value={inviterName}
         onChangeText={setInviterName}
       />
-      <SectionHeader title="Rights in the project" variant="eyebrow" />
+      <SectionHeader title="Rights in the project" />
       <TeamRightsGroup rights={rights} onChange={setRights} code={code} />
       {folders.length > 0 ? (
         <>
-          <SectionHeader title="Network folders" variant="eyebrow" />
+          <SectionHeader title="Network folders" />
           {canExecute ? (
             <>
               <Group>
@@ -164,7 +164,7 @@ export function InviteView({
           )}
         </>
       ) : null}
-      <SectionHeader title={`${invitee} bring${invitee === 'They' ? '' : 's'}`} variant="eyebrow" />
+      <SectionHeader title={`${invitee} bring${invitee === 'They' ? '' : 's'}`} />
       <Group>
         <Row
           leading={{ icon: 'cpu' }}

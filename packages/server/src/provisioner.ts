@@ -58,9 +58,11 @@ import {
   DEFAULT_SANDBOX_OOM_SCORE_ADJ,
   FALLBACK_SANDBOX_MEMORY_BYTES,
 } from './sandbox-memory-policy.js';
+import { ProjectCheckoutOperations, updateCheckout } from './project-build-checkout.js';
 import { stripTrailingSlashes } from './path-text.js';
 import { ObservedSet } from './observed-set.js';
-import { currentGitHubUrl, followGitHubOrigin } from './clone-origin.js';
+import { currentGitHubUrl, followGitHubOrigin, gitAuthHeader } from './clone-origin.js';
+export { gitAuthHeader } from './clone-origin.js';
 import {
   type CloneConfigGit,
   type CloneWorktreeRepair,
@@ -474,22 +476,19 @@ export type GitRunner = (
   opts?: GitRunnerOptions,
 ) => Promise<{ stdout: string; stderr: string }>;
 
-/** Per-invocation overrides. `env` is MERGED over the server's own environment,
- *  never a replacement — dropping `PATH`/`HOME` would break git itself. It exists
- *  for the identity `git commit-tree` reads only from the environment
- *  (`GIT_AUTHOR_*`, `GIT_COMMITTER_*`), which no `-c` flag can express: rebuilding
- *  a commit has to preserve its ORIGINAL author while giving it a new committer.
- *  Optional, so every existing runner (and every test fake) stays valid. */
+/** Per-invocation limits and environment variables, merged over the server environment. */
 export interface GitRunnerOptions {
+  maxBuffer?: number;
+  timeoutMs?: number;
   env?: Readonly<Record<string, string>>;
 }
 
 const defaultGitRunner: GitRunner = async (args, opts) => {
-  return execFileAsync(
-    'git',
-    [...args],
-    opts?.env === undefined ? {} : { env: { ...process.env, ...opts.env } },
-  );
+  return execFileAsync('git', [...args], {
+    ...(opts?.maxBuffer !== undefined && { maxBuffer: opts.maxBuffer }),
+    ...(opts?.timeoutMs !== undefined && { timeout: opts.timeoutMs }),
+    ...(opts?.env && { env: { ...process.env, ...opts.env } }),
+  });
 };
 
 /** Injectable seam for the official `@devcontainers/cli` build (ADR 0003 R3.1).
@@ -802,7 +801,7 @@ export const defaultDevcontainerBuildSpawner: DevcontainerBuildSpawner = async (
     const timeoutMs = buildTimeoutMs(cause);
     throw new Error(
       (timeoutMs === undefined
-        ? `Devcontainer ${phase} failed: ${buildFailureMessage(cause)}`
+        ? `Devcontainer ${phase} failed: ${commandFailureMessage(cause)}`
         : `Devcontainer ${describeBuildTimeout(phase, cause, timeoutMs)}`) +
         (storageLease?.retainArtifacts
           ? '. The builder has not confirmed that this attempt ended, so it keeps its files and its estimated space until it does; other builds continue and the reservation is released automatically.'
@@ -1244,15 +1243,6 @@ export { projectNodeModulesVolumeName } from './sandbox-identity.js';
  *  project id and prefix so it is always valid and Verity-owned. */
 export { projectNetworkName } from './sandbox-identity.js';
 
-/** Translate any thrown value into a brief failure message — never leaks the
- *  GitHub token, container id, or full volume args. Mental contract: the
- *  returned string goes into `projects.provision_error` and is visible to the
- *  mobile app, so dogfood decisions about what to surface live here. */
-export function gitAuthHeader(token: string | undefined): string {
-  const credential = Buffer.from(`x-access-token:${token ?? ''}`, 'utf8').toString('base64');
-  return `Authorization: Basic ${credential}`;
-}
-
 function redactSensitive(message: string, values: Array<string | undefined>): string {
   let redacted = message;
   for (const value of values) {
@@ -1325,7 +1315,6 @@ export function activityIsBusy(answer: ProjectActivityAnswer): boolean {
   return activityObservations(answer).length > 0;
 }
 
-/** Default {@link ProvisionerOptions.supervisorReachable}: the Server's own `status` request. */
 async function serverCanReachSupervisor(runtimePath: string): Promise<void> {
   const socketPath = join(runtimePath, 'supervisor.sock');
   const deadline = Date.now() + SUPERVISOR_REACHABLE_TIMEOUT_MS;
@@ -1377,16 +1366,6 @@ function commandFailureMessage(error: unknown): string {
   const body = causes.length > 0 ? `${causes.join('\n')}\n…\n${tail}` : tail;
   const hint = devcontainerFailureHint(raw);
   return hint !== undefined ? `${hint}\n\n${body}` : body;
-}
-
-/** Failure message for a devcontainer build (ADR 0003 R3.1). Prefers the
- *  spawner's `stderr` (the real build's diagnostics land there, not in
- *  `.message`, which `execFile` sets to the terse `Command failed …` line) so
- *  the operator sees WHY the build failed in `provision_error`. Truncated to
- *  keep the surfaced message bounded. Falls back to {@link failureMessage} when
- *  no stderr is present (e.g. a non-`execFile` rejection). */
-function buildFailureMessage(error: unknown): string {
-  return commandFailureMessage(error);
 }
 
 /** Provisioning worker — drives the §19.3 transition for one project. Idempotent
@@ -2091,33 +2070,7 @@ export class ProvisionerImpl implements Provisioner {
       error: unknown;
     }
   >();
-  /** Per-project tail promises serialize managed-checkout fetch/reset operations.
-   *  Unlike provisioning single-flight, every queued synchronization must run:
-   *  a later request may correspond to a newer merge that was not visible when
-   *  the preceding fetch began. */
-  private readonly projectCheckoutOperationTails = new Map<string, Promise<void>>();
-
-  private async serializeProjectCheckoutOperation<T>(
-    projectId: string,
-    operation: () => Promise<T>,
-  ): Promise<T> {
-    const previous = this.projectCheckoutOperationTails.get(projectId) ?? Promise.resolve();
-    const attempt = previous.then(operation);
-    // The stored tail always settles successfully so a failed operation does not
-    // poison later queued work. The caller still observes `attempt`'s own error.
-    const tail = attempt.then(
-      () => undefined,
-      () => undefined,
-    );
-    this.projectCheckoutOperationTails.set(projectId, tail);
-    try {
-      return await attempt;
-    } finally {
-      if (this.projectCheckoutOperationTails.get(projectId) === tail) {
-        this.projectCheckoutOperationTails.delete(projectId);
-      }
-    }
-  }
+  private readonly projectCheckoutOperations = new ProjectCheckoutOperations();
 
   /**
    * ADR 0006 D1 attestation for images Verity did not build (see
@@ -3160,7 +3113,7 @@ export class ProvisionerImpl implements Provisioner {
       if (this.turnSandboxRepairs.has(projectId)) await initialize();
       else await this.withProjectExclusiveMutation(projectId, initialize);
     }
-    await this.serializeProjectCheckoutOperation(projectId, async () => {
+    await this.projectCheckoutOperations.run(projectId, async () => {
       await this.doClone(project);
       // Session recovery owns sibling creation, branch reuse and retirement journals.
       // Preparing every legacy sibling here races recovery and can replace saved history.
@@ -4569,7 +4522,7 @@ export class ProvisionerImpl implements Provisioner {
 
     // Phase 2: run the clone (OUTSIDE the lock).
     try {
-      await this.serializeProjectCheckoutOperation(project.id, () => this.doClone(project));
+      await this.projectCheckoutOperations.run(project.id, () => this.doClone(project));
     } catch (cause) {
       // Every failure leaves `cloning`: a row stuck there reads as an update that never
       // ends, and Repair would have nothing to show for why.
@@ -4756,25 +4709,31 @@ export class ProvisionerImpl implements Provisioner {
       throw new ProvisioningError(`project ${projectId} is already provisioning`);
     if (project.state === 'absent')
       throw new ProvisioningError(`project ${projectId} is absent; provision it instead`);
-    // Reject missing protection infrastructure before retiring a usable Sandbox.
     await this.egressFor();
-    const warning = await this.devcontainerWarningForProject(project);
-    if (warning !== null && opts.confirmWarnings !== true) throw new ProvisioningWarning([warning]);
-    // Retain cacheless builds so repository-root contexts do not build twice.
+    const checkWarning = async (configDir?: string, extra?: string) => {
+      const warnings = [extra, await this.devcontainerWarningForProject(project, configDir)];
+      if (warnings.some(Boolean) && opts.confirmWarnings !== true)
+        throw new ProvisioningWarning(warnings.filter((w): w is string => !!w));
+    };
     let containerPhaseOpts = opts;
     let rebuiltImage: ProjectImage | undefined;
     if (opts.forceRebuild === true) {
       const dirs = projectDirs(this.opts.hostCloneRoot, project);
-      await this.opts.store.updateProjectState(
-        project.id,
-        project.state,
-        project.provisionError,
-        PROJECT_IMAGE_REBUILDING_WARNING,
-      );
       try {
-        rebuiltImage = await this.resolveOrBuildImage(project, dirs, true, opts.initiator);
+        rebuiltImage = await this.projectCheckoutOperations.run(project.id, async () => {
+          if (opts.initiator?.kind === 'user') await this.doClone(project, checkWarning);
+          await checkWarning();
+          await this.opts.store.updateProjectState(
+            project.id,
+            project.state,
+            project.provisionError,
+            PROJECT_IMAGE_REBUILDING_WARNING,
+          );
+          return this.resolveOrBuildImage(project, dirs, true, opts.initiator);
+        });
       } catch (cause) {
-        const detail = redactSensitive(buildFailureMessage(cause), [
+        if (cause instanceof ProvisioningWarning) throw cause;
+        const detail = redactSensitive(commandFailureMessage(cause), [
           process.env.GITHUB_TOKEN,
           process.env.GH_TOKEN,
           process.env.VERITY_REGISTRY_AUTH,
@@ -4790,6 +4749,8 @@ export class ProvisionerImpl implements Provisioner {
         throw new ProvisioningError(message, cause);
       }
       containerPhaseOpts = { ...opts, forceRebuild: false };
+    } else {
+      await checkWarning();
     }
     let containerPhaseStarted = false;
     let replacementStarted = false;
@@ -5009,17 +4970,21 @@ export class ProvisionerImpl implements Provisioner {
       return updated ?? project;
     });
   }
-
   /** Clone (or fetch+reset for a re-provision-after-keep). Does NOT touch
    *  `projects.state` — the caller is responsible for the `failed` transition
    *  on error. On success, the caller transitions to `container_starting`.
    *
    * Local projects retain an internal Git repository. Connected projects clone
    * or fetch their Code repository; document storage never enters that clone. */
-  private async doClone(project: ProjectRecord): Promise<void> {
+  private async doClone(
+    project: ProjectRecord,
+    beforeRebuildUpdate?: (configDir: string, warning?: string) => Promise<void>,
+  ): Promise<void> {
     const dirs = projectDirs(this.opts.hostCloneRoot, project);
     const settings = await this.opts.store.getProjectSettingsRaw(project.id);
     const configuredDefaultBranch = settings?.defaultBranch?.trim() || undefined;
+    if (beforeRebuildUpdate && (isLocalProject(project) || settings?.devcontainerEnabled === false))
+      return;
     if (isLocalProject(project)) {
       if (this.opts.prepareLocalWorkspace) await this.opts.prepareLocalWorkspace(dirs.clonePath);
       else {
@@ -5051,6 +5016,20 @@ export class ProvisionerImpl implements Provisioner {
     const authHeader = access?.authorization ?? gitAuthHeader(token);
     const url = access?.url ?? (await currentGitHubUrl(this.opts.store, project));
     const git = this.forgeGitRunner(access, project.forgeConnectionId ?? project.id);
+    if (beforeRebuildUpdate) {
+      await updateCheckout({
+        git,
+        clonePath: dirs.clonePath,
+        configuredDefaultBranch,
+        url,
+        authHeader,
+        beforeUpdate: beforeRebuildUpdate,
+        sandbox: { ...this.opts, containerName: project.containerName, run: this.containerCommand },
+        failureDetail: (cause) =>
+          redactSensitive(commandFailureMessage(cause), [token, authHeader]),
+      });
+      return;
+    }
     let remoteIsEmpty: boolean;
     try {
       const remoteHeads = await git([
@@ -5770,7 +5749,7 @@ export class ProvisionerImpl implements Provisioner {
   }
 
   async syncProjectCheckout(projectId: string): Promise<void> {
-    await this.serializeProjectCheckoutOperation(projectId, async () => {
+    await this.projectCheckoutOperations.run(projectId, async () => {
       const project = await this.opts.store.getProject(projectId);
       if (!project) throw new Error(`project ${projectId} not found`);
       await this.doClone(project);
@@ -5896,7 +5875,7 @@ export class ProvisionerImpl implements Provisioner {
       // The build runs with `{ ...process.env, DOCKER_HOST }`, so its stderr can
       // echo a token that lives in the server env. Redact before it lands in the
       // operator-visible `provision_error` — mirrors the git-clone failure path.
-      const detail = redactSensitive(buildFailureMessage(cause), [
+      const detail = redactSensitive(commandFailureMessage(cause), [
         process.env.GITHUB_TOKEN,
         process.env.GH_TOKEN,
         process.env.VERITY_REGISTRY_AUTH,
@@ -7346,7 +7325,7 @@ export class ProvisionerImpl implements Provisioner {
             ]),
           );
         // eslint-disable-next-line preserve-caught-error -- the raw cause can contain the registry credential
-        throw new Error(redactSensitive(buildFailureMessage(cause), secrets));
+        throw new Error(redactSensitive(commandFailureMessage(cause), secrets));
       }
       this.clearBuildFailure(project.id);
       if (audit !== undefined)
@@ -7492,15 +7471,18 @@ export class ProvisionerImpl implements Provisioner {
     }
   }
 
-  private async devcontainerWarningForProject(project: ProjectRecord): Promise<string | null> {
+  private async devcontainerWarningForProject(
+    project: ProjectRecord,
+    configDir?: string,
+  ): Promise<string | null> {
     const policy = await this.opts.db
       .selectFrom('project_settings')
       .select('devcontainer_enabled')
       .where('project_id', '=', project.id)
       .executeTakeFirst();
     if (policy?.devcontainer_enabled === false) return null;
-    const dirs = projectDirs(this.opts.hostCloneRoot, project);
-    const devcontainerDir = join(dirs.clonePath, '.devcontainer');
+    const devcontainerDir =
+      configDir ?? join(projectClonePath(this.opts.hostCloneRoot, project), '.devcontainer');
     if (!this.isDir(devcontainerDir)) return null;
     return devcontainerProvisionWarning(devcontainerRuntimeSettings(devcontainerDir));
   }

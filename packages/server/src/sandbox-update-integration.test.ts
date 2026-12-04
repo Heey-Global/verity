@@ -39,6 +39,7 @@ async function fixture(hour = 3, minute = 0, extra: Partial<ProvisionerOptions> 
   let now = new Date(2026, 10, 16, hour, minute).getTime();
   const project = await ctx.store.upsertProject({
     id: 'p',
+    kind: 'local',
     owner: 'example',
     repo: 'site',
     containerName: 'dev-p',

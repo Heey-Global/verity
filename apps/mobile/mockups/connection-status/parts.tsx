@@ -140,7 +140,7 @@ function HomeSidebar() {
   return (
     <View style={styles.sidebar}>
       <ScrollView contentContainerStyle={styles.content}>
-        <SectionHeader title="In progress · 5" variant="eyebrow" flush />
+        <SectionHeader title="In progress · 5" flush />
         <Group>
           <Row
             title="Koordinaten Fulltext-Tarif"

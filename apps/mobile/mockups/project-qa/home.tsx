@@ -27,7 +27,7 @@ const stopped: InboxItem = {
 export default function HomeMockup() {
   return (
     <FramedScreen footer={<HomeTabBar tab="home" onChange={ignore} count={2} bottomInset={0} />}>
-      <SectionHeader title="Needs you · 2" variant="eyebrow" flush />
+      <SectionHeader title="Needs you · 2" flush />
       <Group>
         <InboxCard
           item={stopped}
@@ -47,7 +47,7 @@ export default function HomeMockup() {
           onPress={ignore}
         />
       </Group>
-      <SectionHeader title="In progress · 1" variant="eyebrow" flush />
+      <SectionHeader title="In progress · 1" flush />
       <Group>
         <Row
           title="Fix Renovate typecheck"

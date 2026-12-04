@@ -249,6 +249,10 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
     { kind: 'session', parameter: 'id', permission: 'execute' },
   ],
   [
+    routeScopeKey('PUT', '/sessions/:id/issue-link'),
+    { kind: 'session', parameter: 'id', permission: 'execute' },
+  ],
+  [
     routeScopeKey('PATCH', '/sessions/:id/live-meetings/:meetingId/result/tasks/:taskId'),
     { kind: 'session', parameter: 'id', permission: 'execute' },
   ],

@@ -1,3 +1,4 @@
+import { createLocalSecretAccess } from './secret-access.js';
 import { InMemoryEventBus, type Conductor } from '@verity/session';
 import { EventStore, createSealableSecretCipher } from '@verity/store';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
@@ -71,7 +72,7 @@ async function exercise(toolName: Tool, drift: Drift, snapshotAvailable = true) 
   const brokeredHttpTool = createBrokeredHttpTool({
     requireApprovalBinding: true,
     getProjectBindings,
-    resolveSecret,
+    secretAccess: createLocalSecretAccess(resolveSecret),
     consumeApproval,
     transport: async (input) => {
       await input.authorizeRequest();
@@ -82,7 +83,7 @@ async function exercise(toolName: Tool, drift: Drift, snapshotAvailable = true) 
   const trustedCliTool = createTrustedCliTool({
     requireApprovalBinding: true,
     getProjectBindings,
-    resolveSecret,
+    secretAccess: createLocalSecretAccess(resolveSecret),
     consumeApproval,
   });
   const executed = vi.fn(async () => ({ exitCode: 0, stdout: 'ok', stderr: '' }));

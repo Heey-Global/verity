@@ -86,7 +86,7 @@ export function AiAccountsView({ client }: { client: VerityClient }) {
     <SettingsScaffold title="AI Account" detail state={{ error, saving: busy }} onRetry={load}>
       {connected.length > 0 ? (
         <>
-          <SectionHeader title="Connected" variant="eyebrow" />
+          <SectionHeader title="Connected" />
           <Group>
             {connected.map(({ provider, title }) => (
               <Row
@@ -113,7 +113,7 @@ export function AiAccountsView({ client }: { client: VerityClient }) {
       ) : null}
       {accounts !== null && notConnected.length > 0 ? (
         <>
-          <SectionHeader title="Not connected" variant="eyebrow" />
+          <SectionHeader title="Not connected" />
           <Group>
             {notConnected.map(({ provider, title, connect }) => (
               <Row

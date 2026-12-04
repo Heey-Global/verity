@@ -17,7 +17,7 @@ import { createCoverageRechecks } from '../lib/coverageRechecks';
 import { liveConnectionFor, subscribeLiveRefresh } from '../lib/liveConnection';
 import { getVerityBaseUrl } from '../lib/client';
 import { listedInOverview } from '../lib/overviewProjects';
-import { useOverviewStore, useOverviewTopics } from '../lib/overviewTopics';
+import { useOverviewSelection, useOverviewTopics } from '../lib/overviewTopics';
 import { useProjectCollection } from '../lib/projectCollection';
 import { beginClientActivity } from '../lib/sessionSwitchTiming';
 import {
@@ -34,7 +34,7 @@ export function useProjects(client: VerityClient) {
   // The same store as the project page (ADR 0033): a change saved or announced
   // there shows here at once, and the other way round.
   const baseUrl = getVerityBaseUrl();
-  const store = useOverviewStore(baseUrl);
+  const [store, held] = useOverviewSelection(baseUrl, (overview) => overview.projects());
   const storeRef = useRef(store);
   storeRef.current = store;
   // The last read: the order of the list, and what it shows while the store
@@ -198,7 +198,6 @@ export function useProjects(client: VerityClient) {
   // lists (an action on a project page made one visible). Per-person fields
   // come from reads only, which the store keeps when it adopts an action's
   // answer.
-  const held = store.projects();
   const projects = useMemo(() => {
     if (!listedInStore) return listed;
     let changed = false;

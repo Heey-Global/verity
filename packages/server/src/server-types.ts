@@ -16,6 +16,7 @@ import type { ProjectAgent } from './project-agent-policy.js';
 import type { ProjectActivityReason } from './project-idle-sleep.js';
 import type { SandboxUpdateStatus } from './sandbox-updates.js';
 import type { SessionGoogleStatus } from './session-google-status.js';
+import type { SessionIssue } from './session-issue-links.js';
 import type { OpenChoices, PendingPermissionRequest } from './session-inbox-facts.js';
 import type { SessionStatus } from './status.js';
 import type { ToolkitCarrier, ToolkitDriftVerdict } from './toolkit-drift.js';
@@ -353,6 +354,9 @@ export interface SessionSummary extends SessionRecord {
    * can show the session's issue (`<type>/<issue>-<slug>`). ABSENT while the label
    * is cold, the worktree is gone, or branch switching is not configured. */
   branch?: string;
+  /** The issue the session works on; null for none. ABSENT while neither the
+   * branch nor a hand-picked issue is known (docs/session-issue-links.md). */
+  issue?: SessionIssue | null;
   /** Background work can continue while the main agent awaits input. */
   backgroundWorking?: boolean;
   /** Nonempty agent-text events; compared against the synced

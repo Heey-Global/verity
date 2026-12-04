@@ -1,3 +1,4 @@
+import { createLocalSecretAccess } from './secret-access.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { BrokeredDopplerBinding } from './brokered-doppler-binding.js';
@@ -22,10 +23,10 @@ describe('trusted CLI tool', () => {
         order.push('consume');
         return true;
       },
-      resolveSecret: async () => {
+      secretAccess: createLocalSecretAccess(async () => {
         order.push('resolve');
         return secret;
-      },
+      }),
     });
     const execute = vi.fn(
       async (input: { secrets: readonly { env: string; secret: string }[] }) => {
@@ -77,11 +78,11 @@ describe('trusted CLI tool', () => {
         },
       ],
       consumeApproval: async () => true,
-      resolveSecret: async ({ secretName }) => {
+      secretAccess: createLocalSecretAccess(async ({ secretName }) => {
         const secret = resolved.get(secretName);
         if (secret === undefined) throw new Error(`unexpected alias ${secretName}`);
         return secret;
-      },
+      }),
     });
     const execute = vi.fn(
       async (input: {
@@ -134,11 +135,11 @@ describe('trusted CLI tool', () => {
         },
       ],
       consumeApproval: async () => true,
-      resolveSecret: async ({ secretName }) => {
+      secretAccess: createLocalSecretAccess(async ({ secretName }) => {
         if (secretName === 'FIRST') return first;
         // A binary secret cannot be injected into an environment.
         return Uint8Array.from([0xff, 0xfe]);
-      },
+      }),
     });
 
     await expect(
@@ -178,7 +179,7 @@ describe('trusted CLI tool', () => {
         },
       ],
       consumeApproval: async () => false,
-      resolveSecret,
+      secretAccess: createLocalSecretAccess(resolveSecret),
     });
     await expect(
       tool(
@@ -248,7 +249,7 @@ describe('trusted CLI tool', () => {
           bindings = [...bindings, { ...billing, id: 'b3', dopplerConfig: 'stg' }];
           return true;
         },
-        resolveSecret,
+        secretAccess: createLocalSecretAccess(resolveSecret),
       });
       const execute = vi.fn(
         async (run: { secrets: readonly { env: string; secret: string }[] }) => {
@@ -283,7 +284,7 @@ describe('trusted CLI tool', () => {
         requireApprovalBinding: true,
         getProjectBindings: async () => [portal, { ...billing, connectionId: 'platform' }],
         consumeApproval: async () => true,
-        resolveSecret,
+        secretAccess: createLocalSecretAccess(resolveSecret),
       });
       const execute = vi.fn();
       await expect(
@@ -292,5 +293,69 @@ describe('trusted CLI tool', () => {
       expect(resolveSecret).not.toHaveBeenCalled();
       expect(execute).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('trusted CLI tool auditing', () => {
+  const run = (recordUse: Parameters<typeof createLocalSecretAccess>[1], order: string[]) =>
+    createTrustedCliTool({
+      getProjectBindings: async () => [
+        {
+          id: 'default',
+          connectionId: 'conn',
+          isDefault: true,
+          dopplerProject: 'acme',
+          dopplerConfig: 'prod',
+        },
+      ],
+      consumeApproval: async () => true,
+      secretAccess: createLocalSecretAccess(
+        async () => Buffer.from('private-key-marker'),
+        recordUse,
+      ),
+    })(
+      'project-1',
+      'session-1',
+      'turn-1',
+      {
+        id: 'call-audit',
+        name: 'verity_secret_run',
+        input: {
+          secrets: [{ secretAlias: 'APP_STORE_CONNECT_PRIVATE_KEY', env: 'ASC_PRIVATE_KEY' }],
+          command: ['/usr/local/bin/fastlane', 'deliver'],
+        },
+      },
+      async () => {
+        order.push('execute');
+        return { exitCode: 0, stdout: '', stderr: '' };
+      },
+    );
+
+  it('records the use before the command runs', async () => {
+    const order: string[] = [];
+    const uses: unknown[] = [];
+    await run(async (use) => {
+      order.push('record');
+      uses.push(use);
+    }, order);
+    expect(order).toEqual(['record', 'execute']);
+    expect(uses).toEqual([
+      {
+        projectId: 'project-1',
+        person: { sessionId: 'session-1', turnId: 'turn-1' },
+        references: ['APP_STORE_CONNECT_PRIVATE_KEY'],
+        delivery: 'cli',
+      },
+    ]);
+  });
+
+  it('never runs the command when the record cannot be written', async () => {
+    const order: string[] = [];
+    await expect(
+      run(async () => {
+        throw new Error('audit unavailable');
+      }, order),
+    ).rejects.toThrow();
+    expect(order).toEqual([]);
   });
 });

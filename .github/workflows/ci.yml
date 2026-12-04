@@ -1574,12 +1574,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # deploy/postgres/support.json is the source; the script refuses a
+          # compose pin that is not the catalog's new-install image.
+          node scripts/postgres-support.mjs check
           mapfile -t pins < <(sed -nE 's/^[[:space:]]*image:[[:space:]]*(postgres:[^[:space:]]+@sha256:[0-9a-f]{64})[[:space:]]*$/\1/p' deploy/docker-compose.yml)
           if [[ ${#pins[@]} -ne 1 ]]; then
             echo "expected exactly one digest-pinned postgres image in deploy/docker-compose.yml, found ${#pins[@]}" >&2
             exit 1
           fi
           echo "image=${pins[0]}" >> "$GITHUB_OUTPUT"
+          # Assigned first so `set -e` sees a failure; inside `echo` it would bake an
+          # empty label, which the Updater reads as "no catalog".
+          support="$(node scripts/postgres-support.mjs label)"
+          echo "support=${support}" >> "$GITHUB_OUTPUT"
 
       - name: Build Verity server image
         # renovate: datasource=github-actions depName=docker/build-push-action
@@ -1603,6 +1610,7 @@ jobs:
           build-args: |
             VERITY_SERVER_VERSION=99.0.0
             VERITY_BUNDLED_POSTGRES_IMAGE=${{ steps.postgres.outputs.image }}
+            VERITY_BUNDLED_POSTGRES_SUPPORT=${{ steps.postgres.outputs.support }}
             VERITY_BUNDLED_PROJECT_RELAY_IMAGE=${{ env.VERITY_CI_RELAY_IMAGE }}
           # THE canonical note for every `type=gha` cache in this repo; the other
           # eight build steps point back here. All three attributes exist because
@@ -1916,6 +1924,17 @@ jobs:
             test -f /opt/verity-install/deploy/docker-compose.managed.yml
             test -f /opt/verity-install/deploy/docker-compose.runner-supervisor.yml
           '
+      - name: Verify the PostgreSQL support label survived the build
+        if: matrix.installer == 'compose'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Build arguments and LABEL substitution both rewrite some characters; a
+          # mangled catalog would read as invalid on every host and stop all
+          # PostgreSQL maintenance (ADR 0008 D14).
+          label="$(docker image inspect --format '{{index .Config.Labels "org.verity.postgres-support"}}' "$VERITY_CI_IMAGE")"
+          node scripts/postgres-support.mjs verify-label "$label"
+
       - name: Verify immutable Server version stamp
         if: matrix.installer == 'compose'
         shell: bash
@@ -1954,21 +1973,7 @@ jobs:
             test -d /opt/verity-features/verity-sandbox-toolkit
             test "$(id -un)" = "node"
           '
-          docker rm -f "$VERITY_CI_SERVER" "$VERITY_CI_POSTGRES" >/dev/null 2>&1 || true
           docker network create "$VERITY_CI_NETWORK" >/dev/null 2>&1 || true
-          # The server now requires a real Postgres (pglite removed from the
-          # runtime). Bring one up exactly like the compose stack does: internal
-          # only, trust auth (no password), no published port.
-          docker run -d --name "$VERITY_CI_POSTGRES" --network "$VERITY_CI_NETWORK" \
-            -e POSTGRES_USER=verity -e POSTGRES_DB=verity \
-            -e POSTGRES_HOST_AUTH_METHOD=trust \
-            postgres:18-alpine
-          for _ in $(seq 1 30); do
-            if docker exec "$VERITY_CI_POSTGRES" pg_isready -U verity -d verity >/dev/null 2>&1; then
-              break
-            fi
-            sleep 1
-          done
           pairing_dir="$(mktemp -d)"
           VERITY_STATE_DIR="$pairing_dir" VERITY_PAIRING_HOST=127.0.0.1 \
             ./deploy/bin/verity-pairing-material >/dev/null
@@ -1983,35 +1988,68 @@ jobs:
             rm -rf "$pairing_dir"
           }
           trap cleanup EXIT
-          docker run -d --name "$VERITY_CI_SERVER" --network "$VERITY_CI_NETWORK" \
-            --group-add 65532 \
-            --mount "type=bind,src=$pairing_dir,dst=/run/verity-pairing,readonly" \
-            -e HOST=0.0.0.0 \
-            -e VERITY_PAIRING_IDENTITY_KEY_PATH=/run/verity-pairing/pairing-identity.pem \
-            -e VERITY_PAIRING_CODE_PATH=/run/verity-pairing/pairing-code \
-            -e VERITY_PAIRING_EXPIRES_AT_PATH=/run/verity-pairing/pairing-expires-at \
-            -e VERITY_REPO_DIR= \
-            -e VERITY_DOCKER_BASE_URL=unix:///var/run/docker.sock \
-            -e VERITY_DATA_VOLUME=verity-data \
-            -e VERITY_PROJECT_RELAY_IMAGE="$VERITY_CI_RELAY_IMAGE" \
-            -e VERITY_AGENT_GATEWAY_CONTROL_SOCKET=/tmp/verity-agent-gateway-control.sock \
-            -e VERITY_AGENT_GATEWAY_UNSEAL_KEY="$VERITY_CI_GATEWAY_UNSEAL_KEY" \
-            -e VERITY_AGENT_GATEWAY_URL=https://verity-agent-gateway:9443 \
-            -e VERITY_CLAUDE_EGRESS_GATEWAY_URL=https://verity:9443 \
-            -e VERITY_CLAUDE_CONNECTOR_PORT=47821 \
-            -e VERITY_CONTROL_PLANE_RUNNER_IDENTITY_DIR=/tmp/verity-control-plane-identity \
-            -e DATABASE_URL="postgres://verity@$VERITY_CI_POSTGRES:5432/verity" \
-            "$VERITY_CI_IMAGE"
-          for _ in $(seq 1 30); do
-            if docker exec "$VERITY_CI_SERVER" node -e \
-              "const r = await fetch('http://127.0.0.1:8082/healthz'); const b = await r.json(); if (!r.ok && !(r.status === 503 && b.secretJobRuntime?.required === true && b.secretJobRuntime?.ready === false)) process.exit(1);"; then
-              exit 0
-            fi
-            sleep 1
+          # Every PostgreSQL major the release maintains (deploy/postgres/support.json),
+          # not one hard-coded image: a host on an older supported major runs this
+          # Server too, and the release keeps receiving its fixes only while it works.
+          smoke_against() {
+            local postgres_image=$1
+            # -v: each major leaves an anonymous data volume otherwise.
+            docker rm -fv "$VERITY_CI_SERVER" "$VERITY_CI_POSTGRES" >/dev/null 2>&1 || true
+            # The server now requires a real Postgres (pglite removed from the
+            # runtime). Bring one up exactly like the compose stack does: internal
+            # only, trust auth (no password), no published port.
+            docker run -d --name "$VERITY_CI_POSTGRES" --network "$VERITY_CI_NETWORK" \
+              -e POSTGRES_USER=verity -e POSTGRES_DB=verity \
+              -e POSTGRES_HOST_AUTH_METHOD=trust \
+              "$postgres_image"
+            for _ in $(seq 1 30); do
+              if docker exec "$VERITY_CI_POSTGRES" pg_isready -U verity -d verity >/dev/null 2>&1; then
+                break
+              fi
+              sleep 1
+            done
+            docker run -d --name "$VERITY_CI_SERVER" --network "$VERITY_CI_NETWORK" \
+              --group-add 65532 \
+              --mount "type=bind,src=$pairing_dir,dst=/run/verity-pairing,readonly" \
+              -e HOST=0.0.0.0 \
+              -e VERITY_PAIRING_IDENTITY_KEY_PATH=/run/verity-pairing/pairing-identity.pem \
+              -e VERITY_PAIRING_CODE_PATH=/run/verity-pairing/pairing-code \
+              -e VERITY_PAIRING_EXPIRES_AT_PATH=/run/verity-pairing/pairing-expires-at \
+              -e VERITY_REPO_DIR= \
+              -e VERITY_DOCKER_BASE_URL=unix:///var/run/docker.sock \
+              -e VERITY_DATA_VOLUME=verity-data \
+              -e VERITY_PROJECT_RELAY_IMAGE="$VERITY_CI_RELAY_IMAGE" \
+              -e VERITY_AGENT_GATEWAY_CONTROL_SOCKET=/tmp/verity-agent-gateway-control.sock \
+              -e VERITY_AGENT_GATEWAY_UNSEAL_KEY="$VERITY_CI_GATEWAY_UNSEAL_KEY" \
+              -e VERITY_AGENT_GATEWAY_URL=https://verity-agent-gateway:9443 \
+              -e VERITY_CLAUDE_EGRESS_GATEWAY_URL=https://verity:9443 \
+              -e VERITY_CLAUDE_CONNECTOR_PORT=47821 \
+              -e VERITY_CONTROL_PLANE_RUNNER_IDENTITY_DIR=/tmp/verity-control-plane-identity \
+              -e DATABASE_URL="postgres://verity@$VERITY_CI_POSTGRES:5432/verity" \
+              "$VERITY_CI_IMAGE"
+            for _ in $(seq 1 30); do
+              if docker exec "$VERITY_CI_SERVER" node -e \
+                "const r = await fetch('http://127.0.0.1:8082/healthz'); const b = await r.json(); if (!r.ok && !(r.status === 503 && b.secretJobRuntime?.required === true && b.secretJobRuntime?.ready === false)) process.exit(1);"; then
+                return 0
+              fi
+              sleep 1
+            done
+            echo "Verity server image did not pass /healthz smoke test" >&2
+            docker logs --tail=120 "$VERITY_CI_SERVER" 2>/dev/null || true
+            return 1
+          }
+          # Not a process substitution: its exit status is lost, and an empty
+          # list would pass this step without starting the Server once.
+          postgres_list="$(node scripts/postgres-support.mjs images)"
+          mapfile -t postgres_images <<<"$postgres_list"
+          if [[ ${#postgres_images[@]} -lt 1 || -z "${postgres_images[0]}" ]]; then
+            echo "deploy/postgres/support.json lists no PostgreSQL image to smoke-test" >&2
+            exit 1
+          fi
+          for postgres_image in "${postgres_images[@]}"; do
+            echo "Smoke-testing against $postgres_image"
+            smoke_against "$postgres_image"
           done
-          echo "Verity server image did not pass /healthz smoke test" >&2
-          docker logs --tail=120 "$VERITY_CI_SERVER" 2>/dev/null || true
-          exit 1
 
       - name: Verify standalone agent gateway deployment lifecycle
         if: matrix.installer == 'compose'

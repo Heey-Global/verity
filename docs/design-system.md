@@ -47,7 +47,7 @@ and restate nothing; if one disagrees with it, this document wins.
 | Faint text     | `textFaint`   | `#80849a`          | `#62677c`             | Placeholders, footnotes, chevrons, inactive                                            |
 | Action         | `action`      | `#18c8f5`          | `#056485`             | Everything that can be tapped: buttons, links, focus, toggle (on), tappable row icons  |
 | Action label   | `actionLabel` | `#6fdcf8`          | `#055a78`             | Label of the tonal primary button                                                      |
-| Signature      | `signature`   | `#ff18b7`          | `#b0107d`             | Brand only: content-screen eyebrows, Premium icon, success moment. **Never an action** |
+| Signature      | `signature`   | `#ff18b7`          | `#b0107d`             | Brand only: the brand eyebrow above a display headline, Premium icon, success moment. **Never an action** |
 | Success        | `success`     | `#2ee6a6`          | `#0e6845`             | Connected, active, done                                                                |
 | Attention      | `attention`   | `#ff5c8a`          | `#d84f74`             | Errors, rejected states, outline of destructive buttons                                |
 | Scrim          | `scrim`       | `rgba(3,4,8,0.72)` | `rgba(10,12,20,0.40)` | The single backdrop behind sheets and dialogs                                          |
@@ -83,13 +83,15 @@ keys use the platform monospace font. All sizes scale with the in-app font-zoom 
 | Subtitle  | 13   | 400    | 0        | 1.4         | `textMuted` | Second line under titles                      |
 | Footnote  | 12   | 400    | 0        | 1.4         | `textFaint` | Versions, timestamps, hints                   |
 | Caption   | 10   | 400    | 0        | 1.3         | `textMuted` | Meters, counters and badges in dense bars     |
-| Eyebrow   | 11   | 800    | 0.18em   | 1.2         | `signature` | Uppercase group header on content screens     |
+| Eyebrow   | 11   | 800    | 0.18em   | 1.2         | `signature` | Uppercase brand line above a display headline |
 | Label     | 11   | 700    | 0.14em   | 1.2         | `textMuted` | Uppercase section headers in lists, tags      |
 | Code      | 14   | 400    | 0        | 1.4         | `text`      | Branches, commands, keys (monospace)          |
 
 - Weights in use: 400, 600, 700, plus 750 for Display and 800 for Eyebrow only.
-- **Section headers:** `Label` style (grey) in navigation and settings lists; `Eyebrow`
-  style (pink) only on content screens with few sections (e.g. Verity Premium, meetings).
+- **Section headers:** always `Label` style (grey), on every screen: settings, lists and
+  content screens alike (`SectionHeader` has no other variant). `Eyebrow` (pink) is never a
+  section header; it is only the brand line above a display headline (“Verity” on the web
+  connect screen).
 
 ## 4. Spacing, shape and elevation
 

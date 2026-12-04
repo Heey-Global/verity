@@ -160,13 +160,18 @@ describe('useProjects project events', () => {
   it('keeps the order of its read and the same list when nothing changed', async () => {
     const second = { ...starting, id: 'p2', name: 'P2' } satisfies ProjectRecord;
     const client = { listProjects: jest.fn().mockResolvedValue([second, starting]) };
-    const { result, unmount } = renderHook(() => useProjects(client as unknown as VerityClient));
+    const render = jest.fn();
+    const { result, unmount } = renderHook(() => {
+      render();
+      return useProjects(client as unknown as VerityClient);
+    });
     await waitFor(() => expect(result.current.projects).toHaveLength(2));
     const before = result.current.projects;
     expect(before.map((project) => project.id)).toEqual(['p2', 'p1']);
     // A session read changes the store but no project: no new list, so the
     // project cards do not render again for every session change.
     const store = renderHook(() => useOverviewStore('https://core.example'));
+    render.mockClear();
     act(() => {
       store.result.current.applySessions(
         store.result.current.beginRead(),
@@ -175,6 +180,7 @@ describe('useProjects project events', () => {
       );
     });
     expect(store.result.current.session('s')).toBeDefined();
+    expect(render).not.toHaveBeenCalled();
     expect(result.current.projects).toBe(before);
     store.unmount();
     unmount();
