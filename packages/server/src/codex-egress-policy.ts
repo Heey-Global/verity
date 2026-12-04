@@ -1,7 +1,9 @@
+import { parseConnectionPlaceholder } from './provider-connection-placeholder.js';
 import type { CodexGatewayCredential } from './codex-credential-authority.js';
 
 export const CODEX_EGRESS_ORIGIN = 'https://chatgpt.com';
-const CODEX_EGRESS_PLACEHOLDER = 'Bearer verity-codex-gateway-placeholder-v1';
+/** The sandbox's bearer, optionally naming one account (`provider-connection-placeholder`). */
+export const CODEX_EGRESS_PLACEHOLDER = 'verity-codex-gateway-placeholder-v1';
 const CODEX_ACTOR_PLACEHOLDER = 'verity-codex-gateway-placeholder-v1';
 
 const ROUTES = new Map<string, { method: string; upstreamPath: string }>([
@@ -31,6 +33,8 @@ export interface ValidatedCodexEgress {
   url: URL;
   headers: Headers;
   redirect: 'manual';
+  /** The account the sandbox's bearer names; absent for its person's default. */
+  connectionId?: string;
 }
 
 /** Validate every sandbox-controlled field before resolving the real OAuth credential. */
@@ -50,15 +54,17 @@ export function validateCodexEgress(input: {
     throw new CodexEgressPolicyError('Codex egress route is not allowed');
   }
   const headers = new Headers();
-  let placeholderSeen = false;
+  let placeholder: { connectionId?: string } | undefined;
   for (const [rawName, value] of Object.entries(input.headers)) {
     const name = rawName.toLowerCase();
     if (/[\r\n]/u.test(value)) throw new CodexEgressPolicyError('Codex egress header is invalid');
     if (name === 'authorization') {
-      if (value !== CODEX_EGRESS_PLACEHOLDER) {
+      placeholder = value.startsWith('Bearer ')
+        ? parseConnectionPlaceholder(CODEX_EGRESS_PLACEHOLDER, value.slice('Bearer '.length))
+        : undefined;
+      if (placeholder === undefined) {
         throw new CodexEgressPolicyError('Codex egress placeholder credential is invalid');
       }
-      placeholderSeen = true;
       continue;
     }
     // Codex uses this fixed marker to expose its subscription-backed image tool to a
@@ -75,7 +81,7 @@ export function validateCodexEgress(input: {
     }
     headers.set(name, value);
   }
-  if (!placeholderSeen) {
+  if (placeholder === undefined) {
     throw new CodexEgressPolicyError('Codex egress placeholder credential is missing');
   }
   return {
@@ -83,6 +89,7 @@ export function validateCodexEgress(input: {
     url: new URL(route.upstreamPath, CODEX_EGRESS_ORIGIN),
     headers,
     redirect: 'manual',
+    ...placeholder,
   };
 }
 

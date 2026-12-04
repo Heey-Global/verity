@@ -54,12 +54,105 @@ it("keeps each person's provider accounts to themselves, encrypted at rest", asy
     ADMIN,
     'lena',
   ]);
-  const raw = await ctx.db.selectFrom('user_provider_connections').select('credential').execute();
+  const raw = await ctx.db.selectFrom('provider_connections').select('credential').execute();
   expect(raw.map((row) => row.credential).join()).not.toMatch(/lena|admin|sk-/u);
 
   await connections.delete('lena', 'codex');
   expect(await connections.get('lena', 'codex')).toBeUndefined();
   expect((await connections.get(ADMIN, 'codex'))?.credential).toBe('{"tokens":"admin"}');
+});
+
+// A second account must never take over a turn the person did not move to it,
+// and someone else's account id must never select anything for them.
+it('keeps several accounts per person and provider with one default', async () => {
+  const connections = new UserProviderConnectionStore(ctx.db, createSecretCipher('cd'.repeat(32)));
+  const first = await connections.add('lena', 'claude', { credential: 'first', label: 'Pro' });
+  const second = await connections.add('lena', 'claude', { credential: 'second', label: 'Max' });
+  const admins = await connections.add(ADMIN, 'claude', { credential: 'admin' }, 'never');
+
+  expect((await connections.get('lena', 'claude'))?.id).toBe(first);
+  expect((await connections.select('lena', 'claude', second))?.credential).toBe('second');
+  // Another person's account, or one of a different provider, falls back to
+  // the person's own default.
+  expect((await connections.select('lena', 'claude', admins))?.id).toBe(first);
+  expect(await connections.select('lena', 'codex', second)).toBeUndefined();
+  // An administrator's extra account is not their default: their turns keep
+  // the instance login until they choose otherwise.
+  expect(await connections.get(ADMIN, 'claude')).toBeUndefined();
+
+  expect(await connections.setDefault('lena', 'claude', admins)).toBe(false);
+  expect(await connections.setDefault('lena', 'claude', second)).toBe(true);
+  expect((await connections.status('lena')).map((c) => [c.label, c.isDefault, c.kind])).toEqual([
+    ['Pro', false, 'personal'],
+    ['Max', true, 'personal'],
+  ]);
+
+  // A new sign-in replaces the default's login instead of adding an account.
+  await connections.set('lena', 'claude', { credential: 'second-again' });
+  expect((await connections.connectionsOf('lena', 'claude')).map((c) => c.credential)).toEqual([
+    'first',
+    'second-again',
+  ]);
+  // A refresh written back late loses against the newer login.
+  expect(await connections.updateCredential(second, { credential: 'stale' }, 'second')).toBe(false);
+  expect(await connections.updateCredential(second, { credential: 'fresh' }, 'second-again')).toBe(
+    true,
+  );
+
+  // Removing the default promotes the remaining account; nobody else's counts.
+  expect(await connections.remove('lena', admins)).toBe(false);
+  expect(await connections.remove('lena', second)).toBe(true);
+  expect((await connections.get('lena', 'claude'))?.id).toBe(first);
+  await connections.delete('lena', 'claude');
+  expect(await connections.status('lena')).toEqual([]);
+  expect(await connections.getById(admins)).toMatchObject({ userId: ADMIN, isDefault: false });
+});
+
+it('remembers the account chosen with a session model', async () => {
+  const connections = ctx.store.userProviderConnections;
+  const id = await connections.add('lena', 'codex', { credential: 'x' });
+  await ctx.store.createSession({ sessionId: 's1', worktree: '/s1', model: 'm' });
+  const session = { id: 's1' };
+  await connections.setSessionModel(session.id, 'lena', 'codex/gpt-5.5', id);
+  expect(await connections.sessionConnection(session.id, 'lena')).toBe(id);
+  // Picking a model without an account goes back to the default.
+  await connections.setSessionModel(session.id, 'lena', 'codex/gpt-5.5');
+  expect(await connections.sessionConnection(session.id, 'lena')).toBeNull();
+  // A removed account leaves the session on the person's default.
+  await connections.setSessionModel(session.id, 'lena', 'codex/gpt-5.5', id);
+  await connections.remove('lena', id);
+  expect(await connections.sessionConnection(session.id, 'lena')).toBeNull();
+});
+
+it("copies every existing account as its person's default on upgrade", async () => {
+  const raw = createRawDb();
+  try {
+    const migrator = new Migrator({ db: raw.db, provider: migrationProvider });
+    const before = await migrator.migrateTo('0255_session_issue_links');
+    if (before.error) throw new Error('Migration failed', { cause: before.error });
+    const cipher = createSecretCipher('cd'.repeat(32));
+    await sql`insert into users (id, role, status) values ('lena', 'member', 'active'),
+      ('max', 'member', 'active') on conflict (id) do nothing`.execute(raw.db);
+    for (const [user, provider, credential] of <const>[
+      ['lena', 'claude', 'lena-claude'],
+      ['lena', 'codex', 'lena-codex'],
+      ['max', 'claude', 'max-claude'],
+    ])
+      await sql`insert into user_provider_connections (user_id, provider, credential)
+        values (${user}, ${provider}, ${cipher.encrypt(credential)})`.execute(raw.db);
+    const after = await migrator.migrateToLatest();
+    if (after.error) throw new Error('Migration failed', { cause: after.error });
+    const store = new EventStore(raw.db, cipher).userProviderConnections;
+    expect((await store.get('lena', 'claude'))?.credential).toBe('lena-claude');
+    expect((await store.get('lena', 'codex'))?.credential).toBe('lena-codex');
+    expect(await store.get('max', 'claude')).toMatchObject({
+      credential: 'max-claude',
+      kind: 'personal',
+      isDefault: true,
+    });
+  } finally {
+    await raw.close();
+  }
 });
 
 it('keeps a default model per person and project', async () => {

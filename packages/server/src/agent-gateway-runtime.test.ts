@@ -89,6 +89,7 @@ describe('standalone agent gateway runtime', () => {
       credentialReady: false,
       listenerReady: false,
       perUserCredentials: true,
+      perConnectionCredentials: true,
     });
     await configureAgentGateway(socketPath, {
       revision: 'snapshot-2',
@@ -111,6 +112,7 @@ describe('standalone agent gateway runtime', () => {
       listenerReady: true,
       claudePort: 9443,
       perUserCredentials: true,
+      perConnectionCredentials: true,
     });
     expect(startClaudeGateway).toHaveBeenCalledOnce();
     expect(tokenVisibleDuringStart).toBe(true);
@@ -231,6 +233,90 @@ describe('standalone agent gateway runtime', () => {
     });
     await expect(claude?.accessToken('one', lena)).rejects.toThrow('no login for this person');
     await expect(codex?.credential(lena)).rejects.toThrow('no login for this person');
+  });
+
+  // A turn named an account; it runs on exactly that account or not at all.
+  it("serves a named account only to that account's person, with no fallback", async () => {
+    const root = await mkdtemp(join(tmpdir(), 'verity-agent-gateway-runtime-'));
+    roots.push(root);
+    let claude: ClaudeEgressMtlsGatewayOptions | undefined;
+    let codex: CodexEgressGatewayOptions | undefined;
+    const runtime = await startAgentGatewayRuntime({
+      ...runtimeOptions(root, async (options) => {
+        claude = options;
+        return { port: 9443, reloadTls: vi.fn(), close: vi.fn(async () => undefined) };
+      }),
+      codexPort: 9444,
+      codexListenerAuthority: 'verity-agent-gateway:9444',
+      startCodexGateway: async (options) => {
+        codex = options;
+        return { port: 9444, reloadTls: vi.fn(), close: vi.fn(async () => undefined) };
+      },
+    });
+    runtimes.push(runtime);
+    const key = '6b'.repeat(32);
+    const peerBindings = [
+      { projectId: 'one', userId: 'admin', fingerprint256: '1'.repeat(64) },
+      { projectId: 'one', userId: 'lena', fingerprint256: '2'.repeat(64) },
+      { projectId: 'one', userId: 'mia', fingerprint256: '3'.repeat(64) },
+    ];
+    const admin = peer('1'.repeat(64));
+    const lena = peer('2'.repeat(64));
+    const mia = peer('3'.repeat(64));
+    const pro = '11111111-1111-4111-8111-111111111111';
+    const max = '22222222-2222-4222-8222-222222222222';
+    const work = '33333333-3333-4333-8333-333333333333';
+    const miaOwn = '44444444-4444-4444-8444-444444444444';
+    const codexLogin = (token: string) =>
+      JSON.stringify({
+        tokens: { access_token: token, refresh_token: `${token}-r`, account_id: `acct-${token}` },
+      });
+    const base = {
+      ...configuration(key, 'admin-token'),
+      claude: { ...configuration(key, 'admin-token').claude, peerBindings },
+    };
+    await configureAgentGateway(join(root, 'control.sock'), {
+      ...base,
+      revision: 'accounts',
+      personal: {
+        instanceUserId: 'admin',
+        unsealKey: key,
+        people: [
+          {
+            userId: 'lena',
+            claude: { accessToken: 'lena-pro', connectionId: pro },
+            accounts: [
+              { connectionId: max, claude: { accessToken: 'lena-max' } },
+              {
+                connectionId: work,
+                codex: { sourceRevision: 'b'.repeat(64), authJson: codexLogin('work') },
+              },
+            ],
+          },
+          { userId: 'mia', claude: { accessToken: 'mia-own', connectionId: miaOwn } },
+        ],
+      },
+    });
+    await expect(claude?.accessToken('one', lena)).resolves.toBe('lena-pro');
+    await expect(claude?.accessToken('one', lena, pro)).resolves.toBe('lena-pro');
+    await expect(claude?.accessToken('one', lena, max)).resolves.toBe('lena-max');
+    // Someone else's account is nothing for Lena, not her default.
+    await expect(claude?.accessToken('one', lena, miaOwn)).rejects.toThrow('no login');
+    await expect(claude?.accessToken('one', mia, max)).rejects.toThrow('no login');
+    // Nor does a named account fall back to the instance login for its owner.
+    await expect(claude?.accessToken('one', admin, max)).rejects.toThrow('no login');
+    // Codex: only the extra account exists, and only when named.
+    await expect(codex?.credential(lena, work)).resolves.toEqual({
+      accessToken: 'work',
+      accountId: 'acct-work',
+    });
+    await expect(codex?.credential(lena)).rejects.toThrow('no login for this person');
+    await expect(
+      readCodexAccessToken(join(root, 'control.sock'), 'lena', work),
+    ).resolves.toMatchObject({ accessToken: 'work' });
+    await expect(
+      readCodexAccessToken(join(root, 'control.sock'), 'mia', work),
+    ).resolves.toBeUndefined();
   });
 
   it('rejects duplicate peer bindings without replacing the active snapshot', async () => {

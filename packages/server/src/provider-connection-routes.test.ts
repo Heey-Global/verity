@@ -76,7 +76,11 @@ function harness() {
           [...stored.entries()]
             .filter(([key]) => key.startsWith(`${userId}/`))
             .map(([key, value]) => ({
+              id: '00000000-0000-4000-8000-00000000000a',
               provider: key.split('/')[1],
+              kind: 'personal',
+              label: null,
+              isDefault: true,
               baseUrl: value.baseUrl ?? null,
               models: value.models ?? null,
               updatedAt: new Date(0),
@@ -115,7 +119,7 @@ describe('personal provider connection routes', () => {
     expect((await as(app, 'lena', 'POST', '/me/provider-connections/codex/login')).statusCode).toBe(
       200,
     );
-    expect(agentLogin.start).toHaveBeenCalledWith('codex', 'lena');
+    expect(agentLogin.start).toHaveBeenCalledWith('codex', 'lena', undefined);
     expect((await as(app, 'lena', 'GET', '/me/provider-connections/logins/s1')).statusCode).toBe(
       200,
     );
@@ -146,10 +150,14 @@ describe('personal provider connection routes', () => {
     expect(listed.json()).toEqual({
       connections: [
         {
+          id: '00000000-0000-4000-8000-00000000000a',
           provider: 'opencode',
           baseUrl: 'https://llm.example/v1',
           models: ['m1', 'm2'],
           updatedAt: new Date(0).toISOString(),
+          label: null,
+          managed: false,
+          isDefault: true,
         },
       ],
       usesInstanceLogins: false,

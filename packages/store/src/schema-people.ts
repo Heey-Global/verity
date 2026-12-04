@@ -37,14 +37,29 @@ interface UserGitIdentitiesTable {
 }
 
 /** A person's own authorization of the instance's GitHub App (ADR 0023 §3). */
-interface UserProviderConnectionsTable {
-  user_id: string;
+interface ProviderConnectionsTable {
+  id: string;
   provider: 'claude' | 'codex' | 'opencode';
+  kind: 'personal' | 'managed';
+  /** The person a personal account belongs to; null for a managed one. */
+  owner_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** The one person a managed account serves; null while unassigned. */
+  assignee_id: ColumnType<string | null, string | null | undefined, string | null>;
+  label: ColumnType<string | null, string | null | undefined, string | null>;
   /** Encrypted at rest: Claude OAuth credentials, Codex auth.json or an OpenCode key. */
   credential: string;
   base_url: ColumnType<string | null, string | null | undefined, string | null>;
   models: ColumnType<string | null, string | null | undefined, string | null>;
+  /** The administrator who signed a managed account in. */
+  managed_by: ColumnType<string | null, string | null | undefined, string | null>;
+  created_at: ColumnType<Date, string | undefined, never>;
   updated_at: ColumnType<Date, string | undefined, string | undefined>;
+}
+
+interface UserProviderDefaultsTable {
+  user_id: string;
+  provider: 'claude' | 'codex' | 'opencode';
+  connection_id: string;
 }
 
 interface UserProjectPreferencesTable {
@@ -111,6 +126,8 @@ interface SessionUserModelsTable {
   session_id: string;
   user_id: string;
   model: string;
+  /** The account chosen with the model; null means the person's default. */
+  connection_id: ColumnType<string | null, string | null | undefined, string | null>;
   updated_at: ColumnType<Date, string | undefined, string | undefined>;
 }
 
@@ -176,7 +193,8 @@ export interface PeopleDatabase {
   user_github_authorizations: UserGithubAuthorizationsTable;
   user_doppler_connections: UserDopplerConnectionsTable;
   project_sandboxes: ProjectSandboxesTable;
-  user_provider_connections: UserProviderConnectionsTable;
+  provider_connections: ProviderConnectionsTable;
+  user_provider_defaults: UserProviderDefaultsTable;
   user_project_preferences: UserProjectPreferencesTable;
   session_user_models: SessionUserModelsTable;
   session_creators: SessionCreatorsTable;

@@ -31,11 +31,22 @@ export interface AgentLoginService {
   /** `owner` makes the login a person's own (ADR 0023 §3): only that person can
    *  read or finish it, and it is stored as their connection. Without one it is
    *  the instance login, stored in the instance settings. */
-  start(provider: AgentLoginProvider, owner?: string): Promise<AgentLoginPublic>;
+  start(
+    provider: AgentLoginProvider,
+    owner?: string,
+    target?: AgentLoginTarget,
+  ): Promise<AgentLoginPublic>;
   get(sessionId: string, requester?: string): Promise<AgentLoginPublic>;
   submitCode(sessionId: string, code: string, requester?: string): Promise<AgentLoginPublic>;
   close(): void;
 }
+
+/**
+ * Where a person's finished login goes (ADR 0023 §3a): another account of
+ * theirs, or a new sign-in of one account they already have. Without a target
+ * it replaces their default account, as before accounts existed.
+ */
+export type AgentLoginTarget = { kind: 'add' } | { kind: 'replace'; connectionId: string };
 
 export type AgentLoginSettingsUpdater = (patch: VeritySettingsPatch) => Promise<void>;
 
@@ -43,6 +54,7 @@ interface LoginSession {
   id: string;
   /** The person whose own login this is; undefined for the instance login. */
   owner: string | undefined;
+  target: AgentLoginTarget | undefined;
   provider: AgentLoginProvider;
   status: AgentLoginStatus;
   verificationUri: string | null;
@@ -272,7 +284,12 @@ export function createProcessAgentLoginService(options: {
   updateSettings: AgentLoginSettingsUpdater;
   /** Stores a person's own login as their connection (ADR 0023 §3). */
   storePersonal?:
-    | ((userId: string, provider: AgentLoginProvider, credential: string) => Promise<void>)
+    | ((
+        userId: string,
+        provider: AgentLoginProvider,
+        credential: string,
+        target?: AgentLoginTarget,
+      ) => Promise<void>)
     | undefined;
   sessionTtlMs?: number;
 }): AgentLoginService {
@@ -311,7 +328,7 @@ export function createProcessAgentLoginService(options: {
     if (session.owner !== undefined) {
       if (options.storePersonal === undefined)
         throw new Error('personal provider logins are not available');
-      await options.storePersonal(session.owner, session.provider, credential);
+      await options.storePersonal(session.owner, session.provider, credential, session.target);
     } else if (session.provider === 'codex') {
       await options.updateSettings({ codexAuthJson: credential });
     } else {
@@ -337,7 +354,11 @@ export function createProcessAgentLoginService(options: {
     return session;
   };
 
-  const start = (provider: AgentLoginProvider, owner?: string): Promise<AgentLoginPublic> => {
+  const start = (
+    provider: AgentLoginProvider,
+    owner?: string,
+    target?: AgentLoginTarget,
+  ): Promise<AgentLoginPublic> => {
     const binary = provider === 'codex' ? 'codex' : 'claude';
     if (!commandAvailable(binary)) {
       return Promise.resolve({
@@ -375,6 +396,8 @@ export function createProcessAgentLoginService(options: {
     const session: LoginSession = {
       id,
       owner,
+      // Only a person's own login has accounts to choose between.
+      target: owner === undefined ? undefined : target,
       provider,
       status: 'starting',
       verificationUri: null,

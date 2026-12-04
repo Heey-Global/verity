@@ -32788,7 +32788,8 @@ var TURN_CAPABILITY_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
 var SESSION_RUNTIME_ENV_KEYS = [
   "VERITY_SESSION_BACKEND",
   "VERITY_SESSION_MODEL",
-  "VERITY_SESSION_ID"
+  "VERITY_SESSION_ID",
+  "VERITY_SESSION_ACCOUNT"
 ];
 function sessionRuntimeEnv(env) {
   const forwarded = {};
@@ -34071,7 +34072,12 @@ if (request.mcpGatewayToken !== void 0 && request.backend !== "claude-acp" && re
 }
 if (request.sessionEnv !== void 0) {
   const entries = Object.entries(request.sessionEnv);
-  if (entries.length > 8 || entries.some(([key, value]) => !["VERITY_SESSION_BACKEND", "VERITY_SESSION_MODEL", "VERITY_SESSION_ID"].includes(key) || typeof value !== "string" || value.length > 256)) {
+  if (entries.length > 8 || entries.some(([key, value]) => ![
+    "VERITY_SESSION_BACKEND",
+    "VERITY_SESSION_MODEL",
+    "VERITY_SESSION_ID",
+    "VERITY_SESSION_ACCOUNT"
+  ].includes(key) || typeof value !== "string" || value.length > 256)) {
     throw new Error("runner worker received an unsupported session env");
   }
 }

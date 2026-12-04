@@ -1,3 +1,4 @@
+import { isProviderConnectionId } from './provider-connection-placeholder.js';
 import { chmod } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 
@@ -65,14 +66,26 @@ export interface AgentGatewayPersonalConfiguration {
 
 export interface AgentGatewayPerson {
   userId: string;
-  claude?: { accessToken: string };
-  codex?: {
-    /** Digest of the Server-owned login, as for the instance login. */
-    sourceRevision: string;
-    authJson: string;
-  };
+  /** The person's default account; `connectionId` names it, so a turn that
+   *  names it explicitly finds it too. */
+  claude?: { accessToken: string; connectionId?: string };
+  codex?: AgentGatewayCodexLogin & { connectionId?: string };
   opencode?: { baseUrl: string; apiKey: string };
+  /** The person's other accounts (ADR 0023 §3a), served only to a turn whose
+   *  bearer names them. A gateway without `perConnectionCredentials` ignores
+   *  them and refuses such a bearer. */
+  accounts?: readonly AgentGatewayAccount[];
 }
+
+export interface AgentGatewayCodexLogin {
+  /** Digest of the Server-owned login, as for the instance login. */
+  sourceRevision: string;
+  authJson: string;
+}
+
+export type AgentGatewayAccount =
+  | { connectionId: string; claude: { accessToken: string } }
+  | { connectionId: string; codex: AgentGatewayCodexLogin };
 
 export interface AgentGatewayStatus {
   ready: true;
@@ -90,6 +103,8 @@ export interface AgentGatewayStatus {
    *  ignores the personal section and would serve the instance login to every
    *  routed sandbox. */
   perUserCredentials?: boolean;
+  /** This gateway serves the account a turn's bearer names (ADR 0023 §3a). */
+  perConnectionCredentials?: boolean;
 }
 
 type ControlRequest =
@@ -101,11 +116,15 @@ type ControlRequest =
       sourceRevision: string;
       updatedRevision: string;
       userId?: string;
+      connectionId?: string;
     }
-  | { type: 'read-codex-access-token'; userId?: string };
+  | { type: 'read-codex-access-token'; userId?: string; connectionId?: string };
 export interface CodexCredentialUpdate {
   /** Set for a person's own login; absent for the instance login. */
   userId?: string;
+  /** The account the rotated login belongs to; absent for the instance login
+   *  and from a gateway that predates accounts. */
+  connectionId?: string;
   sourceRevision: string;
   updatedRevision: string;
   authJson: string;
@@ -151,12 +170,14 @@ interface ControlHandlers {
     sourceRevision: string,
     updatedRevision: string,
     userId?: string,
+    connectionId?: string,
   ) => void;
   /** Rejects/throws when no Codex login is installed or a refresh fails; the
    *  caller sees only the structural error, never the failure detail. */
   /** `userId` names a person whose own login is read; absent → the instance login. */
   readCodexAccessToken?: (
     userId?: string,
+    connectionId?: string,
   ) => Promise<CodexAccessToken | undefined> | CodexAccessToken | undefined;
 }
 
@@ -260,16 +281,21 @@ export async function readCodexAccessToken(
   socketPath: string,
   /** A person whose own login to read (ADR 0023 §3); absent → the instance login. */
   userId?: string,
+  /** One of that person's accounts; absent → their default. */
+  connectionId?: string,
 ): Promise<CodexAccessToken | undefined> {
   if (userId !== undefined) {
     // A gateway without per-person logins ignores `userId` and would answer with
-    // the instance login, which is not this person's.
+    // the instance login, which is not this person's; one without accounts would
+    // answer for the default instead of the account asked for.
     const status = await readAgentGatewayStatus(socketPath);
     if (status.perUserCredentials !== true) return undefined;
+    if (connectionId !== undefined && status.perConnectionCredentials !== true) return undefined;
   }
   const response = await exchange(socketPath, {
     type: 'read-codex-access-token',
     ...(userId === undefined ? {} : { userId }),
+    ...(userId === undefined || connectionId === undefined ? {} : { connectionId }),
   });
   if (!response.ok) {
     if (response.signInRejected === true) throw new CodexAccessTokenRejectedError(response.error);
@@ -282,7 +308,10 @@ export async function readCodexAccessToken(
 
 export async function ackCodexCredentialUpdate(
   socketPath: string,
-  update: Pick<CodexCredentialUpdate, 'sourceRevision' | 'updatedRevision' | 'userId'>,
+  update: Pick<
+    CodexCredentialUpdate,
+    'sourceRevision' | 'updatedRevision' | 'userId' | 'connectionId'
+  >,
 ): Promise<void> {
   // Name the fields: the update also carries the login itself, which the
   // acknowledgement has no reason to send back.
@@ -291,6 +320,7 @@ export async function ackCodexCredentialUpdate(
     sourceRevision: update.sourceRevision,
     updatedRevision: update.updatedRevision,
     ...(update.userId === undefined ? {} : { userId: update.userId }),
+    ...(update.connectionId === undefined ? {} : { connectionId: update.connectionId }),
   });
   if (!response.ok) throw new Error(`Agent gateway credential ack failed: ${response.error}`);
 }
@@ -318,7 +348,7 @@ async function handleControlSocket(
       // else reaching the outer catch is the frame or the gateway.
       let token: CodexAccessToken | undefined;
       try {
-        token = await options.readCodexAccessToken?.(request.userId);
+        token = await options.readCodexAccessToken?.(request.userId, request.connectionId);
       } catch (error) {
         // The reader decides. "Something threw" is not the same claim as "signing
         // in again fixes this" — a token endpoint that is unreachable, or a bug in
@@ -343,6 +373,7 @@ async function handleControlSocket(
         request.sourceRevision,
         request.updatedRevision,
         request.userId,
+        request.connectionId,
       );
     }
     writeControlFrame(socket, { ok: true, status: options.status() });
@@ -378,9 +409,12 @@ function parseRequest(value: unknown): ControlRequest {
   if (value.type === 'read-codex-access-token') {
     if (value.userId !== undefined && (typeof value.userId !== 'string' || !value.userId))
       throw new ControlProtocolError('invalid control request');
+    if (!optionalConnectionId(value.connectionId))
+      throw new ControlProtocolError('invalid control request');
     return {
       type: value.type,
       ...(typeof value.userId === 'string' ? { userId: value.userId } : {}),
+      ...(typeof value.connectionId === 'string' ? { connectionId: value.connectionId } : {}),
     };
   }
   if (
@@ -390,11 +424,14 @@ function parseRequest(value: unknown): ControlRequest {
   ) {
     if (value.userId !== undefined && (typeof value.userId !== 'string' || !value.userId))
       throw new ControlProtocolError('invalid control request');
+    if (!optionalConnectionId(value.connectionId))
+      throw new ControlProtocolError('invalid control request');
     return {
       type: value.type,
       sourceRevision: value.sourceRevision,
       updatedRevision: value.updatedRevision,
       ...(typeof value.userId === 'string' ? { userId: value.userId } : {}),
+      ...(typeof value.connectionId === 'string' ? { connectionId: value.connectionId } : {}),
     };
   }
   if (value.type !== 'configure' || !isConfiguration(value.configuration)) {
@@ -502,23 +539,58 @@ function isPersonal(value: unknown): value is AgentGatewayPersonalConfiguration 
     // depend on order.
     if (seen.has(person.userId)) return false;
     seen.add(person.userId);
-    const { claude, codex, opencode } = person;
+    const { claude, codex, opencode, accounts } = person;
+    // Each account once per person: a duplicate would make which login a turn
+    // gets depend on order.
+    const ids = new Set<string>();
+    const unique = (id: unknown): boolean => {
+      if (id === undefined) return true;
+      if (typeof id !== 'string' || !isProviderConnectionId(id) || ids.has(id)) return false;
+      ids.add(id);
+      return true;
+    };
     return (
-      (claude === undefined || (isRecord(claude) && isHeaderSafe(claude.accessToken))) &&
+      (claude === undefined ||
+        (isRecord(claude) && isHeaderSafe(claude.accessToken) && unique(claude.connectionId))) &&
       (codex === undefined ||
-        (isRecord(codex) &&
-          typeof codex.sourceRevision === 'string' &&
-          /^[a-f0-9]{64}$/u.test(codex.sourceRevision) &&
-          typeof codex.authJson === 'string' &&
-          codex.authJson.trim().length > 0)) &&
+        (isCodexLogin(codex) && unique((codex as { connectionId?: unknown }).connectionId))) &&
       (opencode === undefined ||
         (isRecord(opencode) &&
           typeof opencode.baseUrl === 'string' &&
           opencode.baseUrl.length > 0 &&
-          isHeaderSafe(opencode.apiKey)))
+          isHeaderSafe(opencode.apiKey))) &&
+      (accounts === undefined ||
+        (Array.isArray(accounts) &&
+          accounts.every(
+            (account: unknown) =>
+              isRecord(account) &&
+              typeof account.connectionId === 'string' &&
+              unique(account.connectionId) &&
+              // Exactly one provider per account.
+              ((account.claude !== undefined &&
+                account.codex === undefined &&
+                isRecord(account.claude) &&
+                isHeaderSafe(account.claude.accessToken)) ||
+                (account.codex !== undefined &&
+                  account.claude === undefined &&
+                  isCodexLogin(account.codex))),
+          )))
     );
   });
 }
+
+function isCodexLogin(value: unknown): value is AgentGatewayCodexLogin {
+  return (
+    isRecord(value) &&
+    typeof value.sourceRevision === 'string' &&
+    /^[a-f0-9]{64}$/u.test(value.sourceRevision) &&
+    typeof value.authJson === 'string' &&
+    value.authJson.trim().length > 0
+  );
+}
+
+const optionalConnectionId = (value: unknown): boolean =>
+  value === undefined || (typeof value === 'string' && isProviderConnectionId(value));
 
 async function exchange(socketPath: string, request: ControlRequest): Promise<ControlResponse> {
   const value = await exchangeControlFrame({ socketPath, request, label: CONTROL_LABEL });
@@ -548,7 +620,8 @@ function isControlResponse(value: unknown): value is ControlResponse {
         typeof update.updatedRevision === 'string' &&
         typeof update.authJson === 'string' &&
         (update.userId === undefined ||
-          (typeof update.userId === 'string' && update.userId.length > 0)))
+          (typeof update.userId === 'string' && update.userId.length > 0)) &&
+        optionalConnectionId(update.connectionId))
     );
   }
   if ('codexAccessToken' in value) {
@@ -577,6 +650,8 @@ function isControlResponse(value: unknown): value is ControlResponse {
     (status.codexPort === undefined || typeof status.codexPort === 'number') &&
     (status.opencodeReady === undefined || typeof status.opencodeReady === 'boolean') &&
     (status.perUserCredentials === undefined || typeof status.perUserCredentials === 'boolean') &&
+    (status.perConnectionCredentials === undefined ||
+      typeof status.perConnectionCredentials === 'boolean') &&
     (status.revision === undefined || typeof status.revision === 'string')
   );
 }

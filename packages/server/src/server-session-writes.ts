@@ -1,3 +1,4 @@
+import { turnProviderOf } from './turn-sandbox.js';
 import type { FastifyInstance } from 'fastify';
 import type { ServerContext } from './server-context.js';
 import type { createServerModels } from './server-models.js';
@@ -117,6 +118,17 @@ export function installSessionMetadata(
     projectAgentRejection: (model, projectId) => projectAgentRejection(model, projectId),
     choosePersonModel,
     personModelRefusal: personalModelRefusal,
+    sessionAccount: {
+      // Only an account that serves this person, for the model's provider.
+      refusal: async (viewer, model, account) => {
+        const connection = await deps.eventStore.userProviderConnections.getById(account);
+        return connection?.userId === viewer && connection.provider === turnProviderOf(model)
+          ? undefined
+          : 'This AI account is not available to you for this model.';
+      },
+      choose: (sessionId, viewer, model, account) =>
+        deps.eventStore.userProviderConnections.setSessionModel(sessionId, viewer, model, account),
+    },
   });
   // Advance a session's "last seen" mark for the overview unread dot (#387). The
   // client sends the `eventCount` it just observed when the operator opened the

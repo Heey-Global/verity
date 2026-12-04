@@ -71,8 +71,52 @@ export async function personalTurnRefusal(
   return own === undefined ? personalLoginMissing(provider) : undefined;
 }
 
+/** Shown when the account a session was moved to no longer serves its person. */
+export const SESSION_ACCOUNT_UNAVAILABLE =
+  'The AI account chosen for this session is no longer available to you. Choose another account under Switch model.';
+
+/** The account a turn runs on, or why it cannot start. */
+export type TurnAccount =
+  | { refusal: string }
+  | {
+      refusal?: undefined;
+      /** The account the session named; absent for the person's default (or,
+       *  in the project's original sandbox, the instance login). */
+      connectionId?: string;
+    };
+
+/**
+ * Which of the initiator's accounts a turn runs on (ADR 0023 §3a): the one
+ * chosen for the session, otherwise their default for the provider. A chosen
+ * account that no longer serves them — removed, reassigned, or of another
+ * provider — refuses the turn rather than running it on a different account.
+ * Everything `personalTurnRefusal` refuses is refused here too.
+ */
+export async function resolveTurnAccount(
+  store: Pick<EventStore, 'userProviderConnections' | 'projectSandboxes' | 'projectTeam'>,
+  sandbox: TurnSandbox,
+  provider: TurnProvider | undefined,
+  sessionId: string | undefined,
+): Promise<TurnAccount> {
+  const refusal = await personalTurnRefusal(store, sandbox, provider);
+  if (refusal !== undefined) return { refusal };
+  if (sandbox.personlessIn !== undefined || provider === undefined || sessionId === undefined)
+    return {};
+  const chosen = await store.userProviderConnections.sessionConnection(sessionId, sandbox.userId);
+  if (chosen === null) return {};
+  // OpenCode is one account per person; a stale choice never names one.
+  if (provider === 'opencode') return {};
+  const connection = await store.userProviderConnections.getById(chosen);
+  // A choice made for another provider's model says nothing about this one:
+  // the person's default serves it. A removed account has already cleared the
+  // choice. Only an account of this provider that no longer serves them refuses.
+  if (connection !== undefined && connection.provider !== provider) return {};
+  if (connection?.userId !== sandbox.userId) return { refusal: SESSION_ACCOUNT_UNAVAILABLE };
+  return { connectionId: connection.id };
+}
+
 /** The provider a Verity model id runs on. */
-function turnProviderOf(model: string): TurnProvider {
+export function turnProviderOf(model: string): TurnProvider {
   return model.startsWith('codex/') ? 'codex' : model.startsWith('verity/') ? 'opencode' : 'claude';
 }
 

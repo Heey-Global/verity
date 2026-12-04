@@ -90,6 +90,9 @@ describe('Codex egress policy', () => {
     'bearer verity-placeholder',
     'Bearer verity-placeholder-extra',
     'Bearer  verity-placeholder',
+    'Bearer verity-codex-gateway-placeholder-v1.',
+    'Bearer verity-codex-gateway-placeholder-v1.not-an-id',
+    'Bearer verity-codex-gateway-placeholder-v1.0F1E2D3C-4B5A-4968-8778-695A4B3C2D1E',
   ])('rejects a credential other than the exact configured placeholder: %s', (authorization) => {
     expect(() =>
       validateCodexEgress({
@@ -98,5 +101,18 @@ describe('Codex egress policy', () => {
         headers: { authorization },
       }),
     ).toThrow();
+  });
+
+  it('reads the account a placeholder names', () => {
+    expect(
+      validateCodexEgress({
+        method: 'GET',
+        url: new URL('https://chatgpt.com/codex/models'),
+        headers: {
+          authorization:
+            'Bearer verity-codex-gateway-placeholder-v1.0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e',
+        },
+      }).connectionId,
+    ).toBe('0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e');
   });
 });

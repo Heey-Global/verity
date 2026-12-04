@@ -18,6 +18,13 @@ const patchSessionBody = z.object({
     .nullable()
     .optional(),
   model: z.string().min(1).optional(),
+  /** Which of the asking person's accounts runs their turns with this model;
+   *  `null` for their default. */
+  account: z
+    .string()
+    .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u)
+    .nullable()
+    .optional(),
   favorite: z.boolean().optional(),
 });
 
@@ -54,6 +61,17 @@ export interface SessionMetadataRouteDeps {
     viewer: string,
     model: string,
   ) => Promise<string | undefined>;
+  /** Why `viewer` may not run `model` on `account`, checked before anything is
+   *  applied, and the write that records the choice once everything else took. */
+  sessionAccount?: {
+    refusal: (viewer: string, model: string, account: string) => Promise<string | undefined>;
+    choose: (
+      sessionId: string,
+      viewer: string,
+      model: string,
+      account: string | null,
+    ) => Promise<void>;
+  };
 }
 
 /** Registers atomic session rename, favorite and backend/model handoff updates. */
@@ -63,10 +81,11 @@ export function registerSessionMetadataRoute(
 ): void {
   app.patch('/sessions/:id', async (request, reply): Promise<unknown> => {
     const { id } = sessionParams.parse(request.params);
-    const { name, model, favorite } = patchSessionBody.parse(request.body);
-    const current = model !== undefined ? await deps.store.getSession(id) : undefined;
+    const { name, model, favorite, account } = patchSessionBody.parse(request.body);
+    const current =
+      model !== undefined || account !== undefined ? await deps.store.getSession(id) : undefined;
 
-    if (model !== undefined && !current) {
+    if ((model !== undefined || account !== undefined) && !current) {
       reply.code(404);
       return { error: `session ${id} not found` };
     }
@@ -100,6 +119,19 @@ export function registerSessionMetadataRoute(
 
     if (model !== undefined && current !== undefined && deps.personModelRefusal !== undefined) {
       const refusal = await deps.personModelRefusal(current, viewerId(request), model);
+      if (refusal !== undefined) {
+        reply.code(400);
+        return { error: refusal };
+      }
+    }
+
+    const accountModel = model ?? current?.model;
+    if (account !== undefined && deps.sessionAccount === undefined) {
+      reply.code(400);
+      return { error: 'choosing an account is not available here' };
+    }
+    if (typeof account === 'string' && accountModel !== undefined) {
+      const refusal = await deps.sessionAccount!.refusal(viewerId(request), accountModel, account);
       if (refusal !== undefined) {
         reply.code(400);
         return { error: refusal };
@@ -189,9 +221,13 @@ export function registerSessionMetadataRoute(
       }
     }
 
+    if (account !== undefined && accountModel !== undefined)
+      await deps.sessionAccount!.choose(id, viewerId(request), accountModel, account);
+
     return {
       sessionId: id,
       ...(name !== undefined ? { name } : {}),
+      ...(account !== undefined ? { account } : {}),
       ...(favorite !== undefined ? { favorite } : {}),
       ...(model !== undefined ? { model, deferred: false } : {}),
     };

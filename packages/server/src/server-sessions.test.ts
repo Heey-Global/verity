@@ -44,6 +44,32 @@ describe('PATCH /sessions/:id (rename + switch engine)', () => {
     expect((await ctx.store.getSession('s1'))?.name).toBe('Fix login bug');
   });
 
+  // The account rides with the model: only the asking person's own, and only
+  // one that can serve the model's provider, is ever recorded for their turns.
+  it("records the asking person's own account for the session's model", async () => {
+    await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'claude-opus' });
+    await ctx.db
+      .insertInto('users')
+      .values({ id: 'mia', role: 'member', status: 'active' })
+      .onConflict((conflict) => conflict.column('id').doNothing())
+      .execute();
+    const accounts = ctx.store.userProviderConnections;
+    const own = await accounts.add(legacyAdministratorId, 'claude', { credential: 'a' }, 'never');
+    const codex = await accounts.add(legacyAdministratorId, 'codex', { credential: 'c' }, 'never');
+    const mias = await accounts.add('mia', 'claude', { credential: 'm' });
+    const patch = (account: string | null) =>
+      app.inject({ method: 'PATCH', url: '/sessions/s1', payload: { account } });
+    expect((await patch(mias)).statusCode).toBe(400);
+    expect((await patch(codex)).statusCode).toBe(400);
+    expect(await accounts.sessionConnection('s1', legacyAdministratorId)).toBeNull();
+    const chosen = await patch(own);
+    expect(chosen.statusCode).toBe(200);
+    expect(chosen.json()).toEqual({ sessionId: 's1', account: own });
+    expect(await accounts.sessionConnection('s1', legacyAdministratorId)).toBe(own);
+    expect((await patch(null)).statusCode).toBe(200);
+    expect(await accounts.sessionConnection('s1', legacyAdministratorId)).toBeNull();
+  });
+
   it('clears a name when passed null', async () => {
     await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'm', name: 'old' });
     const res = await app.inject({ method: 'PATCH', url: '/sessions/s1', payload: { name: null } });

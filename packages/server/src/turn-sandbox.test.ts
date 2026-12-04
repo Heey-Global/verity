@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { PERSONLESS_TURN_REFUSAL } from './personless-credential.js';
-import { personalTurnRefusal, resolveTurnSandbox } from './turn-sandbox.js';
+import {
+  personalTurnRefusal,
+  resolveTurnAccount,
+  resolveTurnSandbox,
+  SESSION_ACCOUNT_UNAVAILABLE,
+} from './turn-sandbox.js';
 
 const store = (owner: string) =>
   ({
@@ -97,5 +102,47 @@ describe('a turn without a person', () => {
     await expect(
       personalTurnRefusal(project(['admin', 'lena']), owners, 'codex'),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe('resolveTurnAccount', () => {
+  const PRO = '11111111-1111-4111-8111-111111111111';
+  const MAX = '22222222-2222-4222-8222-222222222222';
+  const CODEX = '33333333-3333-4333-8333-333333333333';
+  const accounts = new Map([
+    [PRO, { id: PRO, userId: 'lena', provider: 'claude' }],
+    [MAX, { id: MAX, userId: 'lena', provider: 'claude' }],
+    [CODEX, { id: CODEX, userId: 'lena', provider: 'codex' }],
+  ]);
+  const store = (chosen: string | null, owner = new Map(accounts)) =>
+    ({
+      userProviderConnections: {
+        get: async (userId: string, provider: string) =>
+          [...owner.values()].find((a) => a.userId === userId && a.provider === provider),
+        getById: async (id: string) => owner.get(id),
+        sessionConnection: async () => chosen,
+      },
+    }) as never;
+  const lena = { userId: 'lena', projectDefault: false };
+
+  // The session's choice is the account the turn runs on, or the turn does not
+  // run: never on a different account of the same provider.
+  it("runs on the session's account, the default without one, and never on another", async () => {
+    await expect(resolveTurnAccount(store(MAX), lena, 'claude', 's1')).resolves.toEqual({
+      connectionId: MAX,
+    });
+    await expect(resolveTurnAccount(store(null), lena, 'claude', 's1')).resolves.toEqual({});
+    // An account chosen for the other provider's model says nothing about this one.
+    await expect(resolveTurnAccount(store(CODEX), lena, 'claude', 's1')).resolves.toEqual({});
+    // The account now serves someone else (a reassigned managed account).
+    const reassigned = new Map(accounts);
+    reassigned.set(MAX, { id: MAX, userId: 'mia', provider: 'claude' });
+    await expect(resolveTurnAccount(store(MAX, reassigned), lena, 'claude', 's1')).resolves.toEqual(
+      { refusal: SESSION_ACCOUNT_UNAVAILABLE },
+    );
+    // Without any account of the provider the existing refusal stands.
+    await expect(resolveTurnAccount(store(null, new Map()), lena, 'claude', 's1')).resolves.toEqual(
+      { refusal: 'Connect your Claude account in Verity to send messages with this model.' },
+    );
   });
 });

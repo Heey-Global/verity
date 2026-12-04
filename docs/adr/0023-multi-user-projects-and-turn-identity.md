@@ -349,7 +349,7 @@ and its configuration), not from the member.
 
 | Connection                                  | Scope                                            | Applicability                                                       | Required behavior                                                                              |
 | ------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Claude, Codex, and other AI providers       | User                                             | Required to start a turn                                            | Select the initiating user's connection; never fall back to the administrator                  |
+| Claude, Codex, and other AI providers       | User                                             | Required to start a turn                                            | Select the initiating user's connection; never fall back to the administrator (see §3a)        |
 | GitHub                                      | User                                             | Not applicable for `local` projects; optional for `github` projects | User-to-server token of the instance's GitHub App; the user's own repository permissions apply |
 | Git author identity and signing key         | User                                             | Required for any commit that reaches GitHub                         | Author, committer and signature are the initiator's; see signing rule below                    |
 | Google (Drive, Gmail, Docs, Sheets, Slides) | User                                             | Optional; required once the project has a Drive folder              | One personal grant per user via the app's PKCE flow (ADR 0009); never a shared service         |
@@ -518,6 +518,55 @@ model in section 6.
 leaves a tombstone carrying the display name and the public halves of the
 user's signing keys, so historical records and earlier signed commits keep
 resolving to the right person instead of to unknown or to a later user.
+
+### 3a. Several AI accounts per person, and managed accounts
+
+_Amendment, 2026-12._ Section 3 gives each person one connection per AI
+provider. Two needs do not fit that: a person who holds more than one
+subscription of a provider, and an organization that buys subscriptions
+centrally and hands them to its members. This section extends the AI provider
+row of the table above; every other connection keeps its rules.
+
+**Accounts.** A person may hold several accounts per provider (Claude and
+Codex; OpenCode stays one per person). Each account is a record of its own
+with a stable id, and exactly one of a person's accounts per provider is their
+**default**: new sessions start on it, and a turn without an explicit choice
+runs on it. A session may name another of the person's accounts together with
+the model; that choice is the person's own, like their model choice in a
+shared session. The administrator's instance login stays their default until
+they choose one of their own accounts.
+
+**Managed accounts.** An administrator may sign in an account and **assign it
+to exactly one person**. The assignee uses it like their own: it appears among
+their accounts, can be their default, and serves only their turns. Assignment
+is exclusive by construction — one assignee column, never a list — so a
+managed account is never pooled. It is not the administrator's account: their
+turns never fall back to it, and the assignee's turns never fall back to the
+administrator's logins. Reassigning or unassigning it takes effect on the next
+gateway projection; a turn already running on it is refused from then on, and a
+session that named it is refused with a prompt to choose another account
+rather than moved to a different one. A managed account survives its
+assignee's removal, unassigned. Only the administrator can sign it in again,
+rename it or remove it.
+
+**Selection.** A turn runs on the account its session named, when that
+account still serves the initiator and belongs to the model's provider;
+otherwise on the initiator's default; otherwise it is refused with the
+existing "connect your account" message. A choice made for another provider's
+model never refuses a turn — that provider's default serves it.
+
+**Enforcement.** The sandbox's non-secret bearer names the account
+(`<placeholder>.<account id>`; the bare placeholder means the default). The
+gateway serves a named account only when it belongs to the person behind the
+authenticated peer. Anything else — another person's account, an unknown id,
+or an id from a sandbox without a person — gets nothing: never the default and
+never the instance login. A gateway or Sandbox toolkit that predates accounts
+refuses a named account instead of ignoring it, so an old component can make a
+turn fail but never run it on the wrong account.
+
+**Audit.** Every use of an account records the initiator and the account id;
+for a managed account also the administrator who manages it. As elsewhere in
+section 3, no upstream account identifier is written into audit payloads.
 
 ### 4. Execution isolation and gateway routing
 

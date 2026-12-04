@@ -312,6 +312,7 @@ const SESSION_RUNTIME_ENV_KEYS = [
   'VERITY_SESSION_BACKEND',
   'VERITY_SESSION_MODEL',
   'VERITY_SESSION_ID',
+  'VERITY_SESSION_ACCOUNT',
 ];
 const MAX_SESSION_ENV_VALUE_BYTES = 256;
 /**
@@ -335,6 +336,11 @@ const SESSION_ENV_VALUE_SHAPES = {
   // it is an environment value, never a fragment of a command line.
   VERITY_SESSION_MODEL: undefined,
   VERITY_SESSION_ID: undefined,
+  // The person's AI account this turn runs on (ADR 0023 §3a): an account id,
+  // appended to the provider placeholder below. Not a credential — the agent
+  // gateway serves it only to the person it belongs to — but it becomes part of
+  // a bearer value, so it is held to the exact id shape.
+  VERITY_SESSION_ACCOUNT: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u,
 };
 function hasControlCharacter(value) {
   for (let index = 0; index < value.length; index += 1) {
@@ -943,6 +949,13 @@ export function childEnvironment(
     const value = sessionEnv?.[name];
     if (typeof value === 'string' && value.length > 0) runtimeContext[name] = value;
   }
+  // A turn on one named account carries it in its placeholder; without one the
+  // gateway serves the person's default account.
+  const account = runtimeContext.VERITY_SESSION_ACCOUNT;
+  if (account !== undefined && !SESSION_ENV_VALUE_SHAPES.VERITY_SESSION_ACCOUNT.test(account))
+    // Never the default instead: the turn was started on this account.
+    throw new Error('invalid agent session account');
+  const accountPlaceholder = (base) => (account === undefined ? base : `${base}.${account}`);
   const connectorUrl = source.VERITY_CLAUDE_CONNECTOR_URL;
   const isClaude = command === 'claude-agent-acp';
   const connectorEnv =
@@ -951,7 +964,7 @@ export function childEnvironment(
           ANTHROPIC_BASE_URL: connectorUrl,
           // Fixed, non-secret placeholder — the real OAuth token lives only in the
           // egress gateway; the connector rewrites this value. Not a credential.
-          CLAUDE_CODE_OAUTH_TOKEN: CLAUDE_EGRESS_PLACEHOLDER,
+          CLAUDE_CODE_OAUTH_TOKEN: accountPlaceholder(CLAUDE_EGRESS_PLACEHOLDER),
           // Names the arrangement above, because the Claude CLI strips the
           // placeholder from the subprocesses it spawns: an in-Sandbox helper that
           // has to re-supply it (`verity-code-review`'s isolated reviewer) would
@@ -992,7 +1005,7 @@ export function childEnvironment(
     ...(command === 'codex-acp'
       ? {
           ...copy('CODEX_HOME'),
-          VERITY_CODEX_PLACEHOLDER: 'verity-codex-gateway-placeholder-v1',
+          VERITY_CODEX_PLACEHOLDER: accountPlaceholder('verity-codex-gateway-placeholder-v1'),
         }
       : {}),
     // codex-acp otherwise runs the @openai/codex copy bundled with the adapter.

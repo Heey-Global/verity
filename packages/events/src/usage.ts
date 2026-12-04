@@ -17,6 +17,20 @@ export interface RateLimitState {
   providerLabel: string;
   /** Epoch milliseconds when this quota state was observed by Verity. */
   observedAt?: number;
+  /** Which of the viewer's accounts this window belongs to; present only when
+   *  they hold more than one account of the provider (ADR 0023 §3a). */
+  account?: RateLimitAccount;
+}
+
+export interface RateLimitAccount {
+  /** The account's id; absent for the administrator's instance login. */
+  id?: string;
+  /** The account's name, such as its plan; null when it has none. */
+  label: string | null;
+  /** Provided by the server's administrator rather than the person's own. */
+  managed: boolean;
+  /** The account the person's new sessions start on. */
+  isDefault: boolean;
 }
 
 /** Codex reports a quota window by its length in minutes. */

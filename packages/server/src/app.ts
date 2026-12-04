@@ -114,6 +114,8 @@ export interface ControlPlaneDeps {
         userId: string,
         provider: ProviderConnectionKind,
         write: () => Promise<void>,
+        /** The account the write touches; `null` for a new one, absent for any. */
+        connectionId?: string | null,
       ) => Promise<void>)
     | undefined;
   /** Serialized Claude OAuth access-token provider shared across all sessions. */
@@ -135,9 +137,11 @@ export interface ControlPlaneDeps {
         | undefined)
     | undefined;
   /** A fresh access token for a person's own Claude login, if they have one. */
-  personalClaudeAccessToken?: ((userId: string) => Promise<string | undefined>) | undefined;
+  personalClaudeAccessToken?:
+    ((userId: string, connectionId?: string) => Promise<string | undefined>) | undefined;
   /** A person's own Codex access token from the gateway (ADR 0023 §3). */
-  codexGatewayCredentialFor?: ((userId: string) => CodexUsageCredentialProvider) | undefined;
+  codexGatewayCredentialFor?:
+    ((userId: string, connectionId?: string) => CodexUsageCredentialProvider) | undefined;
   /** Activates encrypted runtime services after the store is initialized/unlocked. */
   onSecretUnlocked?: (() => Promise<void>) | undefined;
   onOpenCodeSettingsChanged?: ServerDeps['onOpenCodeSettingsChanged'];

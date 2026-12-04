@@ -16,7 +16,15 @@ it.each([false, true])(
       const migrator = new Migrator({ db: raw.db, provider: migrationProvider });
       const before = await migrator.migrateTo('0227_sandbox_update_state');
       if (before.error) throw new Error('Migration failed', { cause: before.error });
-      const store = new EventStore(raw.db, createSecretCipher('ac'.repeat(32)));
+      const cipher = createSecretCipher('ac'.repeat(32));
+      const store = new EventStore(raw.db, cipher);
+      // The store reads today's schema; at 0227 accounts lived in the old table.
+      const setOld = (userId: string, provider: string, credential: string, extra = false) =>
+        sql`insert into user_provider_connections (user_id, provider, credential, base_url, models)
+          values (${userId}, ${provider}, ${cipher.encrypt(credential)},
+            ${extra ? 'https://personal.example/v1' : null}, ${extra ? 'c' : null})`.execute(
+          raw.db,
+        );
       await sql`insert into users (id, role, status) values (${ADMIN}, 'administrator', 'active'),
       ('member', 'member', 'active') on conflict (id) do nothing`.execute(raw.db);
       await store.updateVeritySettings({
@@ -27,20 +35,19 @@ it.each([false, true])(
         opencodeModels: 'a\nb',
         opencodeDisabledModels: 'b',
       });
-      await store.userProviderConnections.set('member', 'claude', { credential: 'member-only' });
+      await setOld('member', 'claude', 'member-only');
       if (personal) {
         for (const provider of ['claude', 'codex', 'opencode'] as const)
-          await store.userProviderConnections.set(ADMIN, provider, {
-            credential: `personal-${provider}`,
-            baseUrl: 'https://personal.example/v1',
-            models: 'c',
-          });
+          await setOld(ADMIN, provider, `personal-${provider}`, true);
       }
       const encryptedBefore = await store.getVeritySettingsRaw();
-      const personalBefore = await raw.db
-        .selectFrom('user_provider_connections')
-        .selectAll()
-        .execute();
+      const personalBefore = (
+        await sql<{
+          user_id: string;
+          provider: string;
+          credential: string;
+        }>`select user_id, provider, credential from user_provider_connections`.execute(raw.db)
+      ).rows;
       const after = await migrator.migrateToLatest();
       if (after.error) throw new Error('Migration failed', { cause: after.error });
       expect(await store.getVeritySettings()).toMatchObject(
