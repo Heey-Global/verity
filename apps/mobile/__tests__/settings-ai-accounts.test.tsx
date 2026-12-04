@@ -151,13 +151,11 @@ it('shows a personal Claude login timeout and starts a fresh attempt on retry', 
   });
   const client = {
     startProviderConnectionLogin: jest.fn().mockResolvedValue(starting),
-    getProviderConnectionLogin: jest
-      .fn()
-      .mockResolvedValue({
-        ...starting,
-        status: 'failed',
-        message: 'Login timed out. Start a new login and try again.',
-      }),
+    getProviderConnectionLogin: jest.fn().mockResolvedValue({
+      ...starting,
+      status: 'failed',
+      message: 'Login timed out. Start a new login and try again.',
+    }),
   } as unknown as VerityClient;
   render(<ConnectProviderView client={client} provider="claude" onDone={jest.fn()} />);
   await waitFor(() => expect(client.startProviderConnectionLogin).toHaveBeenCalledTimes(1));

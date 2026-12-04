@@ -48,7 +48,7 @@ setInterval(()=>{},1000);
 });
 
 afterEach(async () => {
-  await Promise.all(services.splice(0).map((service) => service.close()));
+  await Promise.all(services.splice(0).map(async (service) => service.close()));
   signalProcessTree(processes, 'SIGKILL');
   processes.clear();
   process.env.PATH = originalPath;
