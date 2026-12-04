@@ -82,6 +82,8 @@ async function started(service: AgentLoginService, owner: string) {
     });
   });
   const owned = new Set([...pids, launcherParent]);
+  // The stub launcher's parent is this worker; never schedule it for SIGKILL.
+  owned.delete(process.pid);
   for (const [pid, time] of collectProcessTree(process.pid)) {
     if (owned.has(pid)) processes.set(pid, time);
   }
