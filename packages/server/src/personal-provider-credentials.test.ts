@@ -182,4 +182,17 @@ describe('personal provider credentials', () => {
     // Only the touched account's refresher was rebuilt.
     expect(built).toBe(3);
   });
+
+  // Choosing another default writes no login, yet changes which account the
+  // bare placeholder serves: the gateway must hear of it all the same.
+  it('announces a write that touches no login, such as a new default', async () => {
+    const { store } = memoryStore();
+    const credentials = createPersonalProviderCredentials({ store });
+    let announced = 0;
+    credentials.onChanged(() => {
+      announced += 1;
+    });
+    await credentials.persist('lena', 'claude', async () => undefined, null);
+    expect(announced).toBe(1);
+  });
 });
