@@ -58,7 +58,6 @@ ids="$(docker ps -aq --filter "label=com.docker.compose.project=$project" \
   || undetermined 'Docker did not list the containers of this installation'
 
 majors=''
-running_images=''
 if [ -n "$ids" ]; then
   for id in $ids; do
     image="$(docker inspect --format '{{.Config.Image}}' "$id" 2>/dev/null)" \
@@ -66,8 +65,6 @@ if [ -n "$ids" ]; then
     major="$(image_major "$image")"
     [ -n "$major" ] || undetermined "the image of container $id ($image) declares no PG_MAJOR"
     majors="$majors$major
-"
-    running_images="$running_images$image
 "
   done
 else
@@ -107,38 +104,10 @@ if [ "$(printf '%s\n' "$majors" | wc -l | tr -d ' ')" != 1 ]; then
     "$(printf '%s' "$majors" | tr '\n' ' ')" >&2
   exit 69
 fi
-running="$(printf '%s' "$running_images" | sed '/^$/d' | sort -u)"
-image_version() {
-  docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null \
-    | sed -n 's/^PG_VERSION=\([0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' | head -n 1
-}
-# 0 when version $1 is at least version $2 (both major.minor).
-version_at_least() {
-  awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, ".");
-    exit !((x[1] > y[1]) || (x[1] == y[1] && x[2] >= y[2])) }'
-}
-# Keep the digest the container already runs only when it is an official pin of its
-# major AND at least as new as the pin this payload offers: the Updater moves it
-# forward with every Server update (ADR 0008 D14) and this host's installer payload may
-# be older, but a host without the Updater must still receive the payload's fixes.
-# Anything unknown falls back to the pin.
-keep_running() {
-  case "$running" in
-    postgres:"$majors"[.-]*@sha256:* | postgres:"$majors"@sha256:*) ;;
-    *) return 1 ;;
-  esac
-  [ "$(printf '%s\n' "$running" | wc -l | tr -d ' ')" = 1 ] || return 1
-  printf '%s\n' "$running" | grep -Eq '^postgres:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$' || return 1
-  [ "$running" != "$1" ] || return 1
-  running_version="$(image_version "$running")"
-  pin_version="$(image_version "$1")"
-  [ -n "$running_version" ] && [ -n "$pin_version" ] || return 1
-  version_at_least "$running_version" "$pin_version"
-}
-if [ "$majors" = "$new_major" ]; then
-  if keep_running "$new_install"; then printf '%s\n' "$running"; fi
-  exit 0
-fi
+# The new-install major is the compose file's own pin. Its digest, like the older
+# majors' below, is this release's choice: the Updater reconciles PostgreSQL to the
+# same catalog on every Server start, so a second policy here would only fight it.
+[ "$majors" = "$new_major" ] && exit 0
 
 image="$(grep -oE "\"image\":[[:space:]]*\"postgres:${majors}[.-][^\"]*@sha256:[0-9a-f]{64}\"" "$catalog" 2>/dev/null \
   | sed -E 's/^"image":[[:space:]]*"(.*)"$/\1/' | head -n 1)"
@@ -148,5 +117,4 @@ if [ -z "$image" ]; then
     "$new_major" "$majors" >&2
   exit 65
 fi
-if keep_running "$image"; then image="$running"; fi
 printf '%s\n' "$image"

@@ -30,9 +30,7 @@ afterEach(() => {
  * bakes), and what a read of the data volume finds when no container is left.
  */
 function host(options: {
-  containers?: Array<{ image: string; major?: number; version?: string }>;
-  /** PG_VERSION of images the daemon holds besides the containers' own, e.g. pins. */
-  versions?: Record<string, string>;
+  containers?: Array<{ image: string; major?: number }>;
   volume?: string[] | 'unreadable';
   broken?: boolean;
 }) {
@@ -65,10 +63,7 @@ function host(options: {
     '    case "$5" in',
     ...containers.map(
       (c) =>
-        `      '${c.image}') ${c.major === undefined ? 'echo PATH=/usr/bin' : `echo 'PG_MAJOR=${String(c.major)}'`}; ${c.version === undefined ? ':' : `echo 'PG_VERSION=${c.version}'`} ;;`,
-    ),
-    ...Object.entries(options.versions ?? {}).map(
-      ([image, version]) => `      '${image}') echo 'PG_VERSION=${version}' ;;`,
+        `      '${c.image}') ${c.major === undefined ? 'echo PATH=/usr/bin' : `echo 'PG_MAJOR=${String(c.major)}'`} ;;`,
     ),
     '    esac ;;',
     `  'volume ls') ${volume === undefined ? ':' : `echo ${PROJECT}_verity-db`} ;;`,
@@ -126,31 +121,13 @@ describe('the PostgreSQL image an installation keeps', () => {
   );
 
   it.skipIf(olderEntry === undefined)(
-    'keeps a newer digest an older-major container already runs',
+    'puts an older-major container on this release’s pin for that major',
     async () => {
-      // The Updater moves that digest forward on every Server update; this host's
-      // installer payload, and so its catalog, may be older.
-      const newer = `postgres:${String(older.major)}-alpine@sha256:${'9'.repeat(64)}`;
-      const h = host({
-        containers: [{ image: newer, major: older.major, version: `${String(older.major)}.99` }],
-        versions: { [older.image]: `${String(older.major)}.1` },
-      });
-      await expect(h.run()).resolves.toMatchObject({ code: 0, stdout: newer });
-    },
-  );
-
-  it.skipIf(olderEntry === undefined)(
-    'moves an older-major container forward to the payload pin',
-    async () => {
-      // A host without the Updater receives database fixes only this way.
-      const stale = `postgres:${String(older.major)}-alpine@sha256:${'7'.repeat(64)}`;
-      for (const version of [`${String(older.major)}.0`, undefined]) {
-        const h = host({
-          containers: [{ image: stale, major: older.major, ...(version ? { version } : {}) }],
-          versions: { [older.image]: `${String(older.major)}.1` },
-        });
-        await expect(h.run()).resolves.toMatchObject({ code: 0, stdout: older.image });
-      }
+      // The digest is the release's choice, as it is for the Updater's reconcile;
+      // a host without the Updater receives database fixes only this way.
+      const other = `postgres:${String(older.major)}-alpine@sha256:${'7'.repeat(64)}`;
+      const h = host({ containers: [{ image: other, major: older.major }] });
+      await expect(h.run()).resolves.toMatchObject({ code: 0, stdout: older.image });
     },
   );
 
@@ -211,25 +188,6 @@ describe('the PostgreSQL image an installation keeps', () => {
     // A transient failure here followed by a working `compose up` would otherwise
     // start the new-install major on whatever data exists.
     await expect(host({ broken: true }).run()).resolves.toMatchObject({ code: 69, stdout: '' });
-  });
-
-  it('keeps a newer digest the Updater gave the new-install major, never an older one', async () => {
-    const pin = newInstallImage(catalog);
-    const major = catalog.newInstallMajor;
-    const other = `postgres:${String(major)}-alpine@sha256:${'8'.repeat(64)}`;
-    const run = (version: string) =>
-      host({
-        containers: [{ image: other, major, version }],
-        versions: { [pin]: `${String(major)}.1` },
-      }).run();
-    await expect(run(`${String(major)}.2`)).resolves.toMatchObject({ code: 0, stdout: other });
-    // Compared as numbers: as text, .10 would sort before .9.
-    const tenth = host({
-      containers: [{ image: other, major, version: `${String(major)}.10` }],
-      versions: { [pin]: `${String(major)}.9` },
-    });
-    await expect(tenth.run()).resolves.toMatchObject({ code: 0, stdout: other });
-    await expect(run(`${String(major)}.0`)).resolves.toMatchObject({ code: 0, stdout: '' });
   });
 });
 
