@@ -189,6 +189,7 @@ describe('provisioner build evidence', () => {
 });
 
 describe('manual rebuild from the remote default branch', () => {
+  const manual = { forceRebuild: true, initiator: { kind: 'user', userId: null } } as const;
   function git(path: string, ...args: string[]) {
     return execFileSync(
       'git',
@@ -248,7 +249,7 @@ describe('manual rebuild from the remote default branch', () => {
       git(f.source, 'branch', 'other-local');
       git(f.source, 'symbolic-ref', 'refs/verity/rebuild-source', 'refs/heads/other-local');
       writeFileSync(join(f.source, 'untracked'), 'keep');
-      await f.provisioner.recreateContainer(f.id, { forceRebuild: true });
+      await f.provisioner.recreateContainer(f.id, manual);
       expect(f.build).toHaveBeenCalledOnce();
       expect(git(f.source, 'rev-parse', 'HEAD')).toBe(f.after);
       expect(git(f.session, 'rev-parse', 'HEAD')).toBe(f.before);
@@ -269,7 +270,7 @@ describe('manual rebuild from the remote default branch', () => {
     writeFileSync(join(config, 'devcontainer.json'), '{"image":"base:current"}');
     git(f.remotePath, 'add', '.devcontainer');
     git(f.remotePath, 'commit', '-m', 'Add the devcontainer');
-    await f.provisioner.recreateContainer(f.id, { forceRebuild: true });
+    await f.provisioner.recreateContainer(f.id, manual);
     expect(f.build).toHaveBeenCalledOnce();
   });
 
@@ -277,7 +278,7 @@ describe('manual rebuild from the remote default branch', () => {
     const f = await remoteFixture();
     const extra = join(f.source, '.devcontainer/local-file');
     writeFileSync(extra, 'local');
-    await expect(f.provisioner.recreateContainer(f.id, { forceRebuild: true })).rejects.toThrow(
+    await expect(f.provisioner.recreateContainer(f.id, manual)).rejects.toThrow(
       'untracked devcontainer files',
     );
     expect(readFileSync(extra, 'utf8')).toBe('local');
@@ -286,7 +287,7 @@ describe('manual rebuild from the remote default branch', () => {
 
   it('rejects a connected checkout with missing Git metadata', async () => {
     const f = await fixture(false, 'remote');
-    await expect(f.provisioner.recreateContainer(f.id, { forceRebuild: true })).rejects.toThrow(
+    await expect(f.provisioner.recreateContainer(f.id, manual)).rejects.toThrow(
       'missing Git metadata',
     );
     expect(f.build).not.toHaveBeenCalled();
@@ -297,7 +298,7 @@ describe('manual rebuild from the remote default branch', () => {
       if (args.includes('cat-file'))
         writeFileSync(join(source, '.devcontainer/Dockerfile'), 'local edit');
     });
-    await expect(f.provisioner.recreateContainer(f.id, { forceRebuild: true })).rejects.toThrow(
+    await expect(f.provisioner.recreateContainer(f.id, manual)).rejects.toThrow(
       'uncommitted changes',
     );
     expect(git(f.source, 'rev-parse', 'HEAD')).toBe(f.before);
@@ -316,12 +317,35 @@ describe('manual rebuild from the remote default branch', () => {
       stopped = false;
       return { stdout: '', stderr: '' };
     });
-    await expect(
-      f.provisioner.recreateContainer(f.id, { forceRebuild: true }),
-    ).rejects.toMatchObject({ name: 'ProvisioningWarning', warnings: [SANDBOX_STOPPED_WARNING] });
+    await expect(f.provisioner.recreateContainer(f.id, manual)).rejects.toMatchObject({
+      name: 'ProvisioningWarning',
+      warnings: [SANDBOX_STOPPED_WARNING],
+    });
     expect(f.build).not.toHaveBeenCalled();
 
-    await f.provisioner.recreateContainer(f.id, { forceRebuild: true, confirmWarnings: true });
+    await f.provisioner.recreateContainer(f.id, { ...manual, confirmWarnings: true });
+    expect(f.build).toHaveBeenCalledOnce();
+    expect(git(f.source, 'rev-parse', 'HEAD')).toBe(f.before);
+  });
+
+  it('deepens past a long merged side branch before handing over the history', async () => {
+    const f = await remoteFixture();
+    git(f.remotePath, 'switch', '-c', 'side', f.before);
+    for (let n = 0; n < 70; n++) git(f.remotePath, 'commit', '--allow-empty', '-qm', `side ${n}`);
+    git(f.remotePath, 'switch', 'release');
+    git(f.remotePath, 'merge', '--no-ff', '-qm', 'Merge side', 'side');
+    const tip = git(f.remotePath, 'rev-parse', 'HEAD');
+    await f.provisioner.recreateContainer(f.id, manual);
+    expect(git(f.source, 'rev-parse', 'HEAD')).toBe(tip);
+    expect(git(f.source, 'rev-list', '--count', 'HEAD')).toBe(
+      git(f.remotePath, 'rev-list', '--count', 'HEAD'),
+    );
+    git(f.source, 'fsck', '--connectivity-only', '--no-dangling');
+  });
+
+  it('leaves the shared checkout alone without a user initiator', async () => {
+    const f = await remoteFixture();
+    await f.provisioner.recreateContainer(f.id, { forceRebuild: true });
     expect(f.build).toHaveBeenCalledOnce();
     expect(git(f.source, 'rev-parse', 'HEAD')).toBe(f.before);
   });
@@ -339,7 +363,7 @@ describe('manual rebuild from the remote default branch', () => {
   it('runs Server-side Git only in its private repository', async () => {
     const calls: (readonly string[])[] = [];
     const f = await remoteFixture(false, (args) => calls.push(args));
-    await f.provisioner.recreateContainer(f.id, { forceRebuild: true });
+    await f.provisioner.recreateContainer(f.id, manual);
     expect(git(f.source, 'rev-parse', 'HEAD')).toBe(f.after);
     const fetches = calls.filter((args) => args.includes('fetch'));
     expect(fetches.length).toBeGreaterThan(0);
@@ -353,9 +377,7 @@ describe('manual rebuild from the remote default branch', () => {
     const f = await remoteFixture();
     writeFileSync(join(f.remotePath, '.devcontainer/devcontainer.json'), '{"remoteUser":"root"}');
     git(f.remotePath, 'commit', '-am', 'Requires root warning');
-    await expect(
-      f.provisioner.recreateContainer(f.id, { forceRebuild: true }),
-    ).rejects.toMatchObject({
+    await expect(f.provisioner.recreateContainer(f.id, manual)).rejects.toMatchObject({
       name: 'ProvisioningWarning',
     });
     expect(git(f.source, 'rev-parse', 'HEAD')).toBe(f.before);
@@ -368,7 +390,7 @@ describe('manual rebuild from the remote default branch', () => {
       const f = await remoteFixture();
       git(f.source, 'update-index', flag, 'input');
       writeFileSync(join(f.source, 'input'), 'hidden edit');
-      await expect(f.provisioner.recreateContainer(f.id, { forceRebuild: true })).rejects.toThrow(
+      await expect(f.provisioner.recreateContainer(f.id, manual)).rejects.toThrow(
         'Disable skip-worktree and assume-unchanged',
       );
       expect(git(f.source, 'rev-parse', 'HEAD')).toBe(f.before);
@@ -380,7 +402,7 @@ describe('manual rebuild from the remote default branch', () => {
     const f = await remoteFixture();
     git(f.remotePath, 'update-index', '--add', '--cacheinfo', `160000,${f.before},submodule`);
     git(f.remotePath, 'commit', '-m', 'Add a submodule');
-    await expect(f.provisioner.recreateContainer(f.id, { forceRebuild: true })).rejects.toThrow(
+    await expect(f.provisioner.recreateContainer(f.id, manual)).rejects.toThrow(
       'remote commit changes submodules',
     );
     expect(git(f.source, 'rev-parse', 'HEAD')).toBe(f.before);
@@ -394,7 +416,7 @@ describe('manual rebuild from the remote default branch', () => {
     git(f.source, 'commit', '-m', 'Initial project');
     const before = git(f.source, 'rev-parse', 'HEAD');
 
-    await f.provisioner.recreateContainer(f.id, { forceRebuild: true });
+    await f.provisioner.recreateContainer(f.id, manual);
     expect(f.build).toHaveBeenCalledOnce();
     expect(git(f.source, 'rev-parse', 'HEAD')).toBe(before);
   });
@@ -412,9 +434,7 @@ describe('manual rebuild from the remote default branch', () => {
     const originalHead = git(f.source, 'rev-parse', 'HEAD');
     const original = readFileSync(join(f.source, 'input'), 'utf8');
 
-    await expect(f.provisioner.recreateContainer(f.id, { forceRebuild: true })).rejects.toThrow(
-      message,
-    );
+    await expect(f.provisioner.recreateContainer(f.id, manual)).rejects.toThrow(message);
     expect((await ctx.store.getProject(f.id))?.provisionWarning).toContain(message);
     expect(git(f.source, 'rev-parse', 'HEAD')).toBe(originalHead);
     expect(readFileSync(join(f.source, 'input'), 'utf8')).toBe(original);

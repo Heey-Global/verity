@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -47,7 +48,7 @@ export class ProjectCheckoutOperations {
 type SandboxCheckout = (script: string, args: string[], inputFile?: string) => Promise<string>;
 
 export const SANDBOX_STOPPED_WARNING =
-  'The project checkout cannot be updated from the remote default branch because the Server cannot run commands in the Sandbox (it is stopped or unreachable). Confirm to rebuild from the current checkout.';
+  'The project checkout cannot be updated from the remote default branch because the Server cannot run Git in the Sandbox: it is stopped, unreachable, or this Server cannot run Sandbox commands. Confirm to rebuild from the current checkout.';
 
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
@@ -64,7 +65,9 @@ async function sandboxCheckout(
   } catch {
     return undefined;
   }
-  // Run as the owner of the shared Git metadata: the identity the Sandbox writes it with.
+  // Run as the owner of the shared Git metadata: the identity the Sandbox writes it
+  // with. Root-owned metadata names no unprivileged identity to act as.
+  if (metadata.uid === 0) return undefined;
   const user = `${String(metadata.uid)}:${String(metadata.gid)}`;
   return async (script, args, inputFile) => {
     const command = `set -- ${args.map(quote).join(' ')}\n${script}`;
@@ -105,6 +108,8 @@ fi
 [ -z "$(git ls-files --others -- .devcontainer)" ] ||
   fail 'The project checkout has untracked devcontainer files'
 git index-pack --stdin --fix-thin >/dev/null
+git rev-list --objects --quiet "$3" --not "$2" >/dev/null 2>&1 ||
+  fail 'The transferred history is incomplete'
 git merge --ff-only --no-autostash --no-overwrite-ignore --quiet "$3"
 git rev-parse --verify HEAD`;
 
@@ -186,6 +191,13 @@ export async function updateCheckout(options: {
     );
   try {
     await run(['init', '--bare', '--quiet', repo]);
+    if (
+      configuredDefaultBranch !== undefined &&
+      (!/^[A-Za-z0-9._/-]+$/.test(configuredDefaultBranch) ||
+        configuredDefaultBranch.includes('..'))
+    ) {
+      fail('The configured default branch is not a valid branch name');
+    }
     let branchRef = configuredDefaultBranch ? `refs/heads/${configuredDefaultBranch}` : undefined;
     if (!branchRef) {
       const remote = await run(['ls-remote', '--symref', '--', url, 'HEAD']);
@@ -206,6 +218,17 @@ export async function updateCheckout(options: {
         return false;
       }
     };
+    // A thin pack against HEAD also needs every commit between HEAD and the tip: a
+    // shallow boundary inside that range (a long merged side branch) would leave the
+    // Sandbox with a tip whose history is missing.
+    const complete = async () => {
+      if (!(await hasOriginal())) return false;
+      const shallow = join(repo, 'shallow');
+      if (!lstatSync(shallow, { throwIfNoEntry: false })) return true;
+      const bounds = new Set(readFileSync(shallow, 'utf8').split('\n'));
+      const range = await run(['rev-list', 'refs/verity/tip', `^${original}`]);
+      return !range.stdout.split('\n').some((commit) => bounds.has(commit));
+    };
     // Deepen until the checkout's HEAD is present, so the pack can be thin against it.
     for (const depth of ['--depth=64', '--depth=1024', '--unshallow']) {
       if (depth === '--unshallow' && !lstatSync(join(repo, 'shallow'), { throwIfNoEntry: false }))
@@ -224,7 +247,7 @@ export async function updateCheckout(options: {
         ],
         600_000,
       );
-      if (await hasOriginal()) break;
+      if (await complete()) break;
     }
     const tip = (await run(['rev-parse', '--verify', 'refs/verity/tip^{commit}'])).stdout.trim();
     try {
@@ -274,15 +297,19 @@ export async function updateCheckout(options: {
 function writePack(repo: string, file: string, revisions: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const output = openSync(file, 'wx', 0o600);
-    const child = spawn(
-      'git',
-      [`--git-dir=${repo}`, 'pack-objects', '--revs', '--thin', '--stdout', '--quiet'],
-      {
-        env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
-        stdio: ['pipe', output, 'pipe'],
-      },
-    );
-    closeSync(output);
+    let child;
+    try {
+      child = spawn(
+        'git',
+        [`--git-dir=${repo}`, 'pack-objects', '--revs', '--thin', '--stdout', '--quiet'],
+        {
+          env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+          stdio: ['pipe', output, 'pipe'],
+        },
+      );
+    } finally {
+      closeSync(output);
+    }
     // pack-objects may exit before reading its input; report that through its exit code.
     child.stdin.on('error', () => undefined);
     let stderr = '';
