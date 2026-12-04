@@ -65,6 +65,10 @@ export async function fastForwardBuildCheckout(options: {
   };
   try {
     const metadata = pin(join(clonePath, '.git'), constants.O_DIRECTORY);
+    const indexPath = join(metadata, 'index');
+    if (!lstatSync(indexPath, { throwIfNoEntry: false })?.isFile()) {
+      throw new Error('Invalid project Git index');
+    }
     for (const name of ['objects', 'refs', 'logs']) {
       symlinkSync(pin(join(metadata, name), constants.O_DIRECTORY), join(common, name));
     }
@@ -95,6 +99,7 @@ export async function fastForwardBuildCheckout(options: {
           ],
           {
             maxBuffer: 64 * 1024 * 1024,
+            timeoutMs: 60_000,
             env: {
               GIT_COMMON_DIR: common,
               ...(indexFile && { GIT_INDEX_FILE: indexFile }),
@@ -188,16 +193,19 @@ export async function fastForwardBuildCheckout(options: {
         'The remote commit changes submodules; update the project checkout and submodules before rebuilding',
       );
     }
-    const status = await run([
-      'status',
-      '--porcelain',
-      '--untracked-files=no',
-      '--ignore-submodules=all',
-    ]);
-    if (status.stdout.length > 0) throw new Error('The project checkout has uncommitted changes');
-    if ((await run(['ls-files', '--others', '-z', '--', '.devcontainer'])).stdout.length > 0) {
-      throw new Error('The project checkout has untracked devcontainer files');
-    }
+    const checkClean = async () => {
+      const status = await run([
+        'status',
+        '--porcelain',
+        '--untracked-files=no',
+        '--ignore-submodules=all',
+      ]);
+      if (status.stdout.length > 0) throw new Error('The project checkout has uncommitted changes');
+      if ((await run(['ls-files', '--others', '-z', '--', '.devcontainer'])).stdout.length > 0) {
+        throw new Error('The project checkout has untracked devcontainer files');
+      }
+    };
+    await checkClean();
     const config = '.devcontainer/devcontainer.json';
     const tree = (await run(['ls-tree', tip, '--', config])).stdout;
     if (tree && !/^100(?:644|755) blob /.test(tree)) {
@@ -217,15 +225,17 @@ export async function fastForwardBuildCheckout(options: {
       if ((await readHead()) !== original || (await readBranch()) !== branchRef) {
         throw new Error('The project checkout changed before the fast-forward');
       }
+      await checkClean();
       writeFileSync(join(fetchDir, 'HEAD'), `ref: ${branchRef}\n`);
       await run(
         ['merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', tip],
         fetchDir,
-        join(metadata, 'index'),
+        indexPath,
       );
       if ((await readHead()) !== tip || (await readBranch()) !== branchRef) {
         throw new Error('The project checkout changed during the fast-forward');
       }
+      await checkClean();
     } finally {
       const owned = fstatSync(lockFd);
       closeSync(lockFd);

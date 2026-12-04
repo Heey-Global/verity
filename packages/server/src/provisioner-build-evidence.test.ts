@@ -23,7 +23,11 @@ afterEach(async () => {
 });
 afterAll(async () => ctx.close());
 
-async function fixture(protectedBuild = false, sourceMode: 'remote' | 'local' = 'local') {
+async function fixture(
+  protectedBuild = false,
+  sourceMode: 'remote' | 'local' = 'local',
+  afterGit?: (args: readonly string[], source: string) => void,
+) {
   const root = mkdtempSync(join(tmpdir(), 'verity-provision-evidence-'));
   roots.push(root);
   const source = join(root, 'example-org-example-repo');
@@ -68,16 +72,21 @@ async function fixture(protectedBuild = false, sourceMode: 'remote' | 'local' = 
     hostCloneRoot: root,
     ...(sourceMode === 'remote'
       ? {
-          git: async (args, options) => ({
-            stdout: execFileSync(
+          git: async (args, options) => {
+            const stdout = execFileSync(
               'git',
               args.map((arg) =>
                 arg === 'https://github.com/example-org/example-repo' ? remotePath : arg,
               ),
-              { encoding: 'utf8', env: { ...process.env, ...options?.env } },
-            ),
-            stderr: '',
-          }),
+              {
+                encoding: 'utf8',
+                env: { ...process.env, ...options?.env },
+                timeout: options?.timeoutMs,
+              },
+            );
+            afterGit?.(args, source);
+            return { stdout, stderr: '' };
+          },
         }
       : {}),
     defaultImageRef: 'base:current',
@@ -181,8 +190,11 @@ describe('manual rebuild from the remote default branch', () => {
     ).trim();
   }
 
-  async function remoteFixture(configureBranch = false) {
-    const f = await fixture(false, 'remote');
+  async function remoteFixture(
+    configureBranch = false,
+    afterGit?: (args: readonly string[], source: string) => void,
+  ) {
+    const f = await fixture(false, 'remote', afterGit);
     git(f.source, 'init', '-b', 'release');
     git(f.source, 'add', '.');
     git(f.source, 'commit', '-m', 'Initial project');
@@ -257,6 +269,29 @@ describe('manual rebuild from the remote default branch', () => {
     const f = await fixture(false, 'remote');
     await expect(f.provisioner.recreateContainer(f.id, { forceRebuild: true })).rejects.toThrow(
       'missing Git metadata',
+    );
+    expect(f.build).not.toHaveBeenCalled();
+  });
+
+  it('refuses tracked edits made while checking the updated devcontainer', async () => {
+    const f = await remoteFixture(false, (args, source) => {
+      if (args.includes('cat-file'))
+        writeFileSync(join(source, '.devcontainer/Dockerfile'), 'local edit');
+    });
+    await expect(f.provisioner.recreateContainer(f.id, { forceRebuild: true })).rejects.toThrow(
+      'uncommitted changes',
+    );
+    expect(git(f.source, 'rev-parse', 'HEAD')).toBe(f.before);
+    expect(f.build).not.toHaveBeenCalled();
+  });
+
+  it('fails promptly for a malformed index in the shared checkout', async () => {
+    const f = await remoteFixture();
+    const index = join(f.source, '.git/index');
+    rmSync(index);
+    execFileSync('mkfifo', [index]);
+    await expect(f.provisioner.recreateContainer(f.id, { forceRebuild: true })).rejects.toThrow(
+      'Invalid project Git index',
     );
     expect(f.build).not.toHaveBeenCalled();
   });

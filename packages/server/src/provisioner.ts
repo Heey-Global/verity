@@ -476,20 +476,17 @@ export type GitRunner = (
   opts?: GitRunnerOptions,
 ) => Promise<{ stdout: string; stderr: string }>;
 
-/** Per-invocation overrides. `env` is MERGED over the server's own environment,
- *  never a replacement — dropping `PATH`/`HOME` would break git itself. It exists
- *  for the identity `git commit-tree` reads only from the environment
- *  (`GIT_AUTHOR_*`, `GIT_COMMITTER_*`), which no `-c` flag can express: rebuilding
- *  a commit has to preserve its ORIGINAL author while giving it a new committer.
- *  Optional, so every existing runner (and every test fake) stays valid. */
+/** Per-invocation limits and environment variables, merged over the server environment. */
 export interface GitRunnerOptions {
   maxBuffer?: number;
+  timeoutMs?: number;
   env?: Readonly<Record<string, string>>;
 }
 
 const defaultGitRunner: GitRunner = async (args, opts) => {
   return execFileAsync('git', [...args], {
     ...(opts?.maxBuffer !== undefined && { maxBuffer: opts.maxBuffer }),
+    ...(opts?.timeoutMs !== undefined && { timeout: opts.timeoutMs }),
     ...(opts?.env && { env: { ...process.env, ...opts.env } }),
   });
 };
