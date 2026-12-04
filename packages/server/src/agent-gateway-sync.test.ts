@@ -7,7 +7,7 @@ import {
   startAgentGatewayControlServer,
   type AgentGatewayConfiguration,
   type AgentGatewayControlServer,
-} from './agent-gateway-control.js';
+} from '@verity/vault';
 import { startAgentGatewaySynchronizer } from './agent-gateway-sync.js';
 
 const roots: string[] = [];

@@ -7,7 +7,7 @@ import { originalSandbox, type ProjectRelaySandboxRef } from './project-relay-li
 import { projectedAgentGatewayFingerprint } from './agent-gateway-projection.js';
 import { claudeEgressRelayHealthy } from './claude-egress-agent-env.js';
 import { CONTAINER_GENERATION_LABEL } from './project-relay-migration.js';
-import type { ClaudeEgressPeerBinding } from './claude-egress-mtls.js';
+import type { ClaudeEgressPeerBinding } from '@verity/vault';
 import { CONTROL_PLANE_RUNNER_PROJECT_ID } from './embedded-support.js';
 import { recordedDefaultSandboxUser } from './project-sandbox.js';
 import { sandboxIdentity } from './sandbox-identity.js';

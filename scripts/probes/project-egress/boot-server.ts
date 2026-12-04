@@ -11,7 +11,7 @@ import {
 import { createDockerClient } from '../../../packages/server/src/docker.js';
 import { createProjectEgressHostClient } from '../../../packages/server/src/project-egress-host-client.js';
 import { ProjectEgressLifecycle } from '../../../packages/server/src/project-egress-lifecycle.js';
-import { startAgentGatewayRuntime } from '../../../packages/server/src/agent-gateway-runtime.js';
+import { startAgentGatewayRuntime } from '../../../packages/vault/src/agent-gateway-runtime.js';
 
 assert.equal(process.env.PROJECT_EGRESS_DISPOSABLE, 'yes');
 const root = '/var/lib/verity-egress-fixture';

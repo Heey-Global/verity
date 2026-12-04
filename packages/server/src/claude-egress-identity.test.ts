@@ -10,16 +10,13 @@ import {
   issueGatewayServerCertificate,
   type EgressCa,
 } from './claude-egress-ca.js';
-import type { ClaudeEgressForward } from './claude-egress-gateway.js';
+import type { ClaudeEgressForward } from '@verity/vault';
 import {
   createClaudeEgressIdentityService,
   type ClaudeEgressIdentityStore,
 } from './claude-egress-identity.js';
-import { CLAUDE_EGRESS_PLACEHOLDER } from './claude-egress-policy.js';
-import {
-  startClaudeEgressMtlsGateway,
-  type ClaudeEgressMtlsMaterial,
-} from './claude-egress-mtls.js';
+import { CLAUDE_EGRESS_PLACEHOLDER } from '@verity/vault';
+import { startClaudeEgressMtlsGateway, type ClaudeEgressMtlsMaterial } from '@verity/vault';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SERVER_NAME = 'localhost';

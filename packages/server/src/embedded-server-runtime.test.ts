@@ -17,10 +17,7 @@ import { type EmbeddedServer } from './embedded.js';
 import { buildTestEmbeddedServer } from './testing.js';
 import { testProjectRelayConfig } from './embedded-server.test-helper.js';
 import { ProvisionerImpl } from './provisioner.js';
-import {
-  startAgentGatewayControlServer,
-  type AgentGatewayConfiguration,
-} from './agent-gateway-control.js';
+import { startAgentGatewayControlServer, type AgentGatewayConfiguration } from '@verity/vault';
 
 describe('buildEmbeddedServer', () => {
   let server: EmbeddedServer | undefined;

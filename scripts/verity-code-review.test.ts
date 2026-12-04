@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { CLAUDE_EGRESS_PLACEHOLDER } from '../packages/server/src/claude-egress-policy.js';
+import { CLAUDE_EGRESS_PLACEHOLDER } from '../packages/vault/src/claude-egress-policy.js';
 
 const review = fileURLToPath(new URL('../agent-seed/bin/verity-code-review', import.meta.url));
 const tempRoots: string[] = [];

@@ -13,9 +13,9 @@ import {
   type PemCertificate,
   type ProjectClientCertificate,
 } from './claude-egress-ca.js';
-import type { ClaudeEgressForward } from './claude-egress-gateway.js';
-import { CLAUDE_EGRESS_PLACEHOLDER } from './claude-egress-policy.js';
-import { normalizeFingerprint, startClaudeEgressMtlsGateway } from './claude-egress-mtls.js';
+import type { ClaudeEgressForward } from '@verity/vault';
+import { CLAUDE_EGRESS_PLACEHOLDER } from '@verity/vault';
+import { normalizeFingerprint, startClaudeEgressMtlsGateway } from '@verity/vault';
 
 const SERVER_NAME = 'localhost';
 const AUTHORITY = 'claude-proxy.project-1:9443';

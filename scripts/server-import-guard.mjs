@@ -287,6 +287,34 @@ export function serverImportViolations(root, files, options = {}) {
     .sort();
 }
 
+const VAULT = 'packages/vault/';
+// The Safe service runs as its own process and holds provider credentials the
+// Server never sees. Reaching back into the Server or its database layer would
+// put that code inside the credential boundary, so neither may be imported.
+const VAULT_FORBIDDEN = ['packages/server/', 'packages/store/'];
+const VAULT_FORBIDDEN_PACKAGES = ['@verity/server', '@verity/store'];
+
+/** Imports from the Safe service package into the Server or the store.
+ * @param {string} root @param {string[]} files */
+export function vaultImportViolations(root, files) {
+  return files
+    .filter((file) => file.startsWith(VAULT) && /\.[cm]?[jt]sx?$/.test(file))
+    .flatMap((file) =>
+      specifiers(file, readFileSync(join(root, file), 'utf8'))
+        .filter((name) => {
+          if (VAULT_FORBIDDEN_PACKAGES.some((pkg) => name === pkg || name.startsWith(`${pkg}/`)))
+            return true;
+          if (!name.startsWith('.')) return false;
+          const target = relative(root, resolve(root, dirname(file), name))
+            .split('\\')
+            .join('/');
+          return VAULT_FORBIDDEN.some((prefix) => target.startsWith(prefix));
+        })
+        .map((name) => `${file} -> ${name}`),
+    )
+    .sort();
+}
+
 /** @param {string} root */
 export function checkServerImports(root) {
   const generated = new Set(generatedFiles(root));
@@ -310,6 +338,8 @@ export function checkServerImports(root) {
   const violations = serverImportViolations(root, [...new Set(files)]);
   if (violations.length)
     throw new Error(`Composition-root back-imports:\n${violations.join('\n')}`);
+  const vault = vaultImportViolations(root, [...new Set(files)]);
+  if (vault.length) throw new Error(`Safe service imports the Server:\n${vault.join('\n')}`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -1,7 +1,7 @@
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
-import { createSecretCipher } from '@verity/store';
+import { createSpillCipher } from './spill-cipher.js';
 
 export interface CodexSpillPayload {
   version: 2;
@@ -21,7 +21,7 @@ export class CodexCredentialSpill {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
       throw error;
     }
-    const cipher = createSecretCipher(keyMaterial);
+    const cipher = createSpillCipher(keyMaterial);
     const value = JSON.parse(cipher.decrypt(stored)) as unknown;
     if (!isPayload(value)) throw new Error('Codex gateway spill payload is invalid');
     return value;
@@ -31,7 +31,7 @@ export class CodexCredentialSpill {
     if (authJson.trim().length === 0) throw new Error('Codex gateway auth JSON is empty');
     if (!/^[a-f0-9]{64}$/u.test(sourceRevision))
       throw new Error('Codex gateway source revision is invalid');
-    const cipher = createSecretCipher(keyMaterial);
+    const cipher = createSpillCipher(keyMaterial);
     const payload: CodexSpillPayload = { version: 2, sourceRevision, authJson };
     await this.writeAtomically(`${cipher.encrypt(JSON.stringify(payload))}\n`);
   }

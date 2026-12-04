@@ -48,6 +48,8 @@ export default defineConfig({
       ),
       '@verity/store': fileURLToPath(new URL('./packages/store/src/index.ts', import.meta.url)),
       '@verity/session': fileURLToPath(new URL('./packages/session/src/index.ts', import.meta.url)),
+      '@verity/vault/main': fileURLToPath(new URL('./packages/vault/src/main.ts', import.meta.url)),
+      '@verity/vault': fileURLToPath(new URL('./packages/vault/src/index.ts', import.meta.url)),
     },
   },
   test: {
@@ -131,6 +133,8 @@ export default defineConfig({
         // connects on import; extracting it into an injectable function is
         // follow-up work, at which point it stops being wiring and leaves this
         // list.
+        // The gateway entry point and the forwarder that keeps its old path.
+        'packages/vault/src/main.ts',
         'packages/server/src/agent-gateway-main.ts',
         'packages/preview-tunnel/src/connector-main.ts',
         'packages/preview-tunnel/src/edge-main.ts',

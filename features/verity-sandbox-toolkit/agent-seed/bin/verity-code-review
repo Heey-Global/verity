@@ -772,7 +772,7 @@ NODE
         # ambient login elsewhere is left untouched.
         CLAUDE_EGRESS_ENV=()
         if claude_egress_placeholder_applies; then
-          # Mirrors CLAUDE_EGRESS_PLACEHOLDER in packages/server/src/claude-egress-policy.ts.
+          # Mirrors CLAUDE_EGRESS_PLACEHOLDER in packages/vault/src/claude-egress-policy.ts.
           CLAUDE_EGRESS_ENV=(CLAUDE_CODE_OAUTH_TOKEN=verity-claude-egress-placeholder-v1) # gitleaks:allow
         elif [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && [ -z "${ANTHROPIC_API_KEY:-}" ]; then
           # Nothing to hand the reviewer and nothing it inherits: it is about to

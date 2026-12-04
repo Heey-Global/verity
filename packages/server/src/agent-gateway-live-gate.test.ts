@@ -14,16 +14,16 @@ import {
   type PemCertificate,
   type ProjectClientCertificate,
 } from './claude-egress-ca.js';
-import type { AgentGatewayConfiguration } from './agent-gateway-control.js';
-import { startAgentGatewayRuntime, type AgentGatewayRuntime } from './agent-gateway-runtime.js';
+import type { AgentGatewayConfiguration } from '@verity/vault';
+import { startAgentGatewayRuntime, type AgentGatewayRuntime } from '@verity/vault';
 import {
   startAgentGatewaySynchronizer,
   type AgentGatewaySynchronizer,
 } from './agent-gateway-sync.js';
 import { claudeEgressAgentEnv, claudeEgressRouteEnabled } from './claude-egress-agent-env.js';
-import type { ClaudeEgressForward } from './claude-egress-gateway.js';
-import { startClaudeEgressMtlsGateway } from './claude-egress-mtls.js';
-import { CLAUDE_EGRESS_PLACEHOLDER } from './claude-egress-policy.js';
+import type { ClaudeEgressForward } from '@verity/vault';
+import { startClaudeEgressMtlsGateway } from '@verity/vault';
+import { CLAUDE_EGRESS_PLACEHOLDER } from '@verity/vault';
 
 const SERVER_NAME = 'verity-agent-gateway';
 const AUTHORITY = 'verity-agent-gateway:9443';

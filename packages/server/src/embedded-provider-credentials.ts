@@ -8,7 +8,7 @@ import {
   personalOpenCodeSubdir,
 } from './provisioner.js';
 import { startClaudeCredentialSync } from './embedded-support.js';
-import { readCodexAccessToken } from './agent-gateway-control.js';
+import { readCodexAccessToken } from '@verity/vault';
 import type { CodexUsageCredentialProvider } from './codexUsage.js';
 import type { EmbeddedServerConfig } from './embedded-types.js';
 import type { ServerDeps } from './server-deps.js';

@@ -11,7 +11,7 @@ import {
   normalizeFingerprint,
   type ClaudeEgressMtlsMaterial,
   type ClaudeEgressPeerBinding,
-} from './claude-egress-mtls.js';
+} from '@verity/vault';
 
 const execFileAsync = promisify(execFile);
 

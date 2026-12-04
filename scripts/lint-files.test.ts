@@ -301,7 +301,7 @@ exit "$LINT_EXIT"
 
 it('retains Fastify request types without rooting the server runtime', () => {
   const config = resolve('packages/server/tsconfig.json');
-  const target = resolve('packages/server/src/agent-gateway-url.ts');
+  const target = resolve('packages/server/src/agent-gateway-unseal-key.ts');
   const program = createLintProgram(config, [target]);
   expect(program.getSourceFile(resolve('packages/server/src/server.ts')) !== undefined).toBe(false);
   expect(program.getSourceFile(resolve('packages/server/src/main.ts')) !== undefined).toBe(false);

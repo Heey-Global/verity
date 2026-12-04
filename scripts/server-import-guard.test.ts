@@ -2,7 +2,11 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { checkServerImports, serverImportViolations } from './server-import-guard.mjs';
+import {
+  checkServerImports,
+  serverImportViolations,
+  vaultImportViolations,
+} from './server-import-guard.mjs';
 
 const roots: string[] = [];
 const prefix = 'packages/server/src/';
@@ -201,6 +205,41 @@ describe('server composition-root imports', () => {
     expect(
       fixture({
         'domain.ts': "// import './server.js';\nconst text = './server.js'; import(runtimePath);",
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe('Safe service imports', () => {
+  function vault(files: Record<string, string>) {
+    const root = mkdtempSync(join(tmpdir(), 'vault-imports-'));
+    roots.push(root);
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(join(root, path, '..'), { recursive: true });
+      writeFileSync(join(root, path), text);
+    }
+    return vaultImportViolations(root, Object.keys(files));
+  }
+  it.each([
+    "import { buildServer } from '@verity/server';",
+    "import { createSecretCipher } from '@verity/store';",
+    "import { createTestDb } from '@verity/store/testing';",
+    "import { x } from '../../server/src/embedded.js';",
+    "export * from '../../store/src/crypto.js';",
+    "const path = '../../server/src/server.js'; await import(path);",
+  ])('rejects %s', (text) => {
+    expect(vault({ 'packages/vault/src/gateway.ts': text })).toEqual([
+      `packages/vault/src/gateway.ts -> ${/'([^']+)'/.exec(text)?.[1] ?? ''}`,
+    ]);
+  });
+  it('allows its own modules, Node built-ins and the relay used by its tests', () => {
+    expect(
+      vault({
+        'packages/vault/src/gateway.ts':
+          "import { createServer } from 'node:http';\nimport { a } from './control-socket.js';",
+        'packages/vault/src/relay.test.ts': "import '../../project-relay/src/relay.js';",
+        // The forwarder lives in the Server and may import the Safe service.
+        'packages/server/src/agent-gateway-main.ts': "import '@verity/vault/main';",
       }),
     ).toEqual([]);
   });

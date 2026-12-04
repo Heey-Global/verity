@@ -4,7 +4,7 @@ import {
   OPENCODE_EGRESS_ORIGIN,
   OPENCODE_EGRESS_PLACEHOLDER,
   validateOpenCodeEgress,
-} from './opencode-egress-policy.js';
+} from '@verity/vault';
 
 const MAX_CATALOG_BYTES = 2 * 1024 * 1024;
 

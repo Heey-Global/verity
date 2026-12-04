@@ -34,7 +34,7 @@ export {
   type ClaudeEgressIdentity,
   type ClaudeEgressRequest,
   type ValidatedClaudeEgressRequest,
-} from './claude-egress-policy.js';
+} from '@verity/vault';
 export {
   createClaudeEgressGatewayHandler,
   type ClaudeEgressOutcome,
@@ -46,7 +46,7 @@ export {
   type ClaudeEgressGatewayHandlerOptions,
   type ClaudeEgressGatewayOptions,
   type ClaudeEgressUpstreamResponse,
-} from './claude-egress-gateway.js';
+} from '@verity/vault';
 export {
   authenticateClaudeEgressPeer,
   buildClaudeEgressPeerBindings,
@@ -58,7 +58,7 @@ export {
   type ClaudeEgressMtlsMaterial,
   type ClaudeEgressPeerBinding,
   type ClaudeEgressPeerCertificate,
-} from './claude-egress-mtls.js';
+} from '@verity/vault';
 export {
   createClaudeEgressPeerRegistry,
   type ClaudeEgressPeerRegistry,

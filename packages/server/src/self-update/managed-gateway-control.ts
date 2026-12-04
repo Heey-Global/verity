@@ -11,7 +11,7 @@ import {
   prepareControlSocketPath,
   readControlFrame,
   writeControlFrame,
-} from '../control-socket.js';
+} from '@verity/vault';
 import type {
   ManagedGatewayBackend,
   ManagedGatewayRuntime,

@@ -5,7 +5,7 @@ import {
   readCodexCredentialUpdate,
   type AgentGatewayConfiguration,
   type CodexCredentialUpdate,
-} from './agent-gateway-control.js';
+} from '@verity/vault';
 
 const DEFAULT_RECONCILE_INTERVAL_MS = 5_000;
 

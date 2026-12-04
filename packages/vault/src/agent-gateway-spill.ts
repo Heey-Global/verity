@@ -1,7 +1,7 @@
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
-import { createSecretCipher } from '@verity/store';
+import { createSpillCipher } from './spill-cipher.js';
 
 interface ClaudeSpillPayload {
   version: 1;
@@ -14,7 +14,7 @@ export class AgentGatewaySpill {
   constructor(private readonly path: string) {}
 
   async unseal(keyMaterial: string, accessToken?: string): Promise<string | undefined> {
-    const cipher = createSecretCipher(keyMaterial);
+    const cipher = createSpillCipher(keyMaterial);
     if (accessToken !== undefined) {
       validateAccessToken(accessToken);
       const payload: ClaudeSpillPayload = { version: 1, accessToken };

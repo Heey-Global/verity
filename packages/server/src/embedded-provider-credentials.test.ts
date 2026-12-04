@@ -11,14 +11,14 @@ import {
 import { sandboxPersonTag } from './sandbox-identity.js';
 import { materializePersonalOpenCodeSettings, personalOpenCodeSubdir } from './provisioner.js';
 import { startClaudeCredentialSync } from './embedded-support.js';
-import { readCodexAccessToken } from './agent-gateway-control.js';
+import { readCodexAccessToken } from '@verity/vault';
 
 vi.mock('./embedded-support.js', async (original) => ({
   ...(await original<typeof import('./embedded-support.js')>()),
   startClaudeCredentialSync: vi.fn(),
 }));
-vi.mock('./agent-gateway-control.js', async (original) => ({
-  ...(await original<typeof import('./agent-gateway-control.js')>()),
+vi.mock('@verity/vault', async (original) => ({
+  ...(await original<typeof import('@verity/vault')>()),
   readCodexAccessToken: vi.fn(),
 }));
 
