@@ -113,6 +113,12 @@ describe('Safe release', () => {
     expect(value.every((byte) => byte === 0)).toBe(true);
   });
 
+  // The size cap must leave the largest allowed value inside the 1 MiB frame limit.
+  it('releases a value of exactly the largest allowed size', async () => {
+    const socketPath = await start(async () => new Uint8Array(512 * 1024).fill(0x41));
+    expect((await release(socketPath)).length).toBe(512 * 1024);
+  });
+
   it.each([
     ['empty', 0],
     ['larger than one frame can carry', 512 * 1024 + 1],
