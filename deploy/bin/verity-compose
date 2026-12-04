@@ -39,11 +39,15 @@ if [ -z "${VERITY_POSTGRES_PASSWORD:-}" ]; then
 fi
 
 compose_base() {
-  docker compose -f "$base_compose" -f "$supervisor_compose" "$@"
+  resolve_postgres_overlay
+  docker compose -f "$base_compose" -f "$supervisor_compose" \
+    ${postgres_overlay:+-f "$postgres_overlay"} "$@"
 }
 
 compose_managed() {
-  docker compose -f "$base_compose" -f "$supervisor_compose" -f "$managed_compose" "$@"
+  resolve_postgres_overlay
+  docker compose -f "$base_compose" -f "$supervisor_compose" -f "$managed_compose" \
+    ${postgres_overlay:+-f "$postgres_overlay"} "$@"
 }
 
 # Teardown must remain available when a broken runtime is the thing being repaired.
@@ -72,6 +76,31 @@ esac
 if [ "$requires_gvisor_smoke" = 1 ]; then
   "$script_dir/verity-gvisor-smoke"
 fi
+
+# An installation keeps the PostgreSQL major its data was written by: Compose must not
+# recreate the database from the new-install pin when a host runs an older supported
+# major (deploy/bin/verity-postgres-image, ADR 0008 D14). Resolved right before the
+# first Compose call, so input validation still runs before Docker is touched, and a
+# refusal blocks only the commands that start workloads: teardown and diagnostics
+# stay available.
+postgres_overlay=''
+postgres_resolved=0
+resolve_postgres_overlay() {
+  [ "$postgres_resolved" = 0 ] || return 0
+  postgres_resolved=1
+  # Shipped beside this wrapper in every installer payload; a partial copy without it
+  # keeps the behaviour from before the support catalog.
+  [ -x "$script_dir/verity-postgres-image" ] || return 0
+  postgres_status=0
+  postgres_image="$("$script_dir/verity-postgres-image")" || postgres_status=$?
+  if [ "$postgres_status" != 0 ]; then
+    [ "$requires_gvisor_smoke" = 0 ] || exit "$postgres_status"
+  elif [ -n "$postgres_image" ]; then
+    postgres_overlay="$(mktemp "${TMPDIR:-/tmp}/verity-postgres-image.XXXXXX")"
+    printf 'services:\n  postgres:\n    image: %s\n' "$postgres_image" >"$postgres_overlay"
+    printf 'verity-compose: keeping the installed PostgreSQL major: %s\n' "$postgres_image" >&2
+  fi
+}
 
 if [ -z "${VERITY_DOCKER_SOCKET_GID:-}" ] && [ -S "$socket" ]; then
   gid="$(stat -c '%g' "$socket" 2>/dev/null || stat -f '%g' "$socket" 2>/dev/null || true)"
@@ -514,4 +543,6 @@ for compose_arg in "$@"; do
     *) break ;;
   esac
 done
-exec docker compose -f "$base_compose" -f "$supervisor_compose" "$@"
+resolve_postgres_overlay
+exec docker compose -f "$base_compose" -f "$supervisor_compose" \
+  ${postgres_overlay:+-f "$postgres_overlay"} "$@"

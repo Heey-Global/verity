@@ -20,6 +20,7 @@ it does not resolve itself, or when the host was set up by hand.
 - [Network protection preparation](#network-protection-preparation)
 - [When an update fails](#when-an-update-fails)
 - [When the Updater is crash-looping](#when-the-updater-is-crash-looping)
+- [PostgreSQL versions and maintenance](#postgresql-versions-and-maintenance)
 - [When the database stopped after a crash](#when-the-database-stopped-after-a-crash)
 - [The control-plane generation](#the-control-plane-generation)
 
@@ -318,6 +319,68 @@ If the Updater still exits after the container is gone, the refusal is not about
 the container: read its log again. An authority that cannot be read, a deployment
 ID that does not match the seal, or two containers on one name are separate
 faults, and each says so by name.
+
+## PostgreSQL versions and maintenance
+
+Verity installs PostgreSQL and keeps it patched. Each release maintains every
+PostgreSQL major it supports, not only the one new installations start on. The
+list lives in [`deploy/postgres/support.json`](../../deploy/postgres/support.json):
+
+- `majors` names one digest-pinned image per supported major and its support
+  state, `supported` or `ending`;
+- `newInstallMajor` is the major a new installation starts on, and the image
+  `deploy/docker-compose.yml` installs;
+- `upgrades` lists the major upgrades the release offers, one major at a time.
+
+### What an installed host receives
+
+A Server update applies the maintained image for the major the host already
+runs, inside the update's existing maintenance window. The Updater reads that
+major from the running database (`server_version_num`), pulls the matching image
+during preparation, swaps it while no Server holds a connection, and proves that
+the database answers a query. A host on PostgreSQL 18 therefore keeps receiving
+18.x fixes after new installations have moved to 19. If the swap cannot be
+proven, the previous image goes back; the data directory is never touched by a
+minor update.
+
+The Updater never changes the major as part of a Server update, in either
+direction. A host whose major the installed release no longer supports is
+reported as blocked and keeps its current image.
+
+The first release that carries the support list delivers a new Updater, and the
+Updater that performs an update is always the one installed before it. A host
+coming from an older release therefore receives its major's maintained image
+with the update after that one.
+
+Re-running the installer, or repairing with `verity-compose`, keeps the major an
+existing installation runs: `deploy/bin/verity-postgres-image` reads it from the
+PostgreSQL container, or from the data volume when no container is left, and
+pins that major's image for Compose. It refuses to start an installed major the
+release does not support, and it never blocks `down`, `stop`, `ps`, `logs` and
+other diagnostic commands.
+
+### Changing the support list
+
+Every change below is a reviewed pull request against `deploy/postgres/support.json`,
+and `node scripts/postgres-support.mjs check` must pass. Release builds also run
+`node scripts/postgres-support.mjs registry`, which checks that each pin exists,
+carries `linux/amd64` and `linux/arm64`, and ships the major it is filed under.
+
+- **Ongoing maintenance.** Renovate updates the digest of each entry within its
+  major. It never moves an entry to another major.
+- **Adding a major.** Add its entry and the upgrade path from the previous
+  major. CI starts the Server against every listed image, so the new major has to
+  pass the same checks as the existing ones.
+- **Changing the new-install default.** Change `newInstallMajor` and the image in
+  `deploy/docker-compose.yml` together; `check` refuses a tree where they differ.
+  A Renovate pull request that moves the compose file to a new major fails this
+  check until the catalog has that major.
+- **Announcing the end of support.** Set the major's `support` to `ending`. It is
+  still maintained, and the status tells operators to upgrade. An `ending` major
+  must offer an upgrade path, and it cannot be the new-install default.
+- **Removing a major.** Remove its entry only in a release after it was marked
+  `ending`. Hosts still on that major keep their image, are reported as blocked,
+  and need the upgrade before they receive database fixes again.
 
 ## When the database stopped after a crash
 

@@ -181,6 +181,13 @@
       "matchPackageNames": ["google/gvisor"],
       "semanticCommitType": "fix",
       "commitMessageTopic": "gVisor runtime"
+    },
+    {
+      "description": "Never move a PostgreSQL support line to another major. In deploy/postgres/support.json every entry IS one major, and turning `18-alpine` into `19-alpine` would silently drop maintenance for every host still on 18. Adding a major, changing the new-install default and ending support are reviewed catalog changes (docs/operations/server-updates-and-recovery.md). A major bump of the compose pin still opens a PR and then fails `postgres-support.mjs check` until the catalog has the new line.",
+      "matchFileNames": ["deploy/postgres/support.json"],
+      "matchPackageNames": ["postgres"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
     }
   ],
   "customManagers": [
@@ -342,6 +349,16 @@
       "datasourceTemplate": "github-releases",
       "depNameTemplate": "google/gvisor",
       "versioningTemplate": "regex:^release-(?<major>\\d{8})\\.(?<minor>\\d+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "Track every digest pin in deploy/postgres/support.json, the PostgreSQL majors a release maintains (ADR 0008 D14). Each supported major keeps its own line: a host on 18 must keep receiving 18.x fixes after new installs move to 19, so the entry's tag (`18-alpine`) stays and only its digest moves. Shares the `postgres` depName with deploy/docker-compose.yml, so the new-install pin and its catalog entry bump in the same branch, which `node scripts/postgres-support.mjs check` requires.",
+      "managerFilePatterns": ["/^deploy/postgres/support\\.json$/"],
+      "matchStrings": [
+        "\"image\":\\s*\"postgres:(?<currentValue>[^@\"\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "postgres"
     }
   ]
 }

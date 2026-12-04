@@ -9,9 +9,11 @@ import {
   readBundledPostgresImage,
   readControlPlanePostgresState,
   reconcileControlPlanePostgres,
+  selectPostgresPrefetch,
   POSTGRES_IMAGE_LABEL,
   type PostgresReconcileDocker,
 } from './postgres-image.js';
+import { POSTGRES_SUPPORT_LABEL } from './postgres-support.js';
 
 const pgSummary = (id: string) => ({
   id,
@@ -335,8 +337,9 @@ describe('reconciling the control-plane PostgreSQL image', () => {
     expect(outcome.kind).toBe('refused');
     expect(outcome.kind === 'refused' && outcome.reason).toMatch(/was not pulled/);
     expect(h.replaced).toEqual([]);
-    // Refused before anything is asked of the database.
-    expect(h.created).toEqual([]);
+    // The version is asked first, because the target depends on the running major;
+    // nothing beyond that question reaches the database.
+    expect(h.created.map((spec) => spec.command?.at(-1))).toEqual(['show server_version_num']);
   });
 
   it('fails closed when the no-network updater cannot inspect local image presence', async () => {
@@ -347,7 +350,7 @@ describe('reconciling the control-plane PostgreSQL image', () => {
       kind: 'refused',
       reason: 'the no-network updater cannot verify that the target PostgreSQL image is present',
     });
-    expect(h.created).toEqual([]);
+    expect(h.created.map((spec) => spec.command?.at(-1))).toEqual(['show server_version_num']);
     expect(h.replaced).toEqual([]);
   });
 
@@ -536,19 +539,24 @@ describe('the reported PostgreSQL delta', () => {
         }),
         inspectImageLabels: async () =>
           bundled === undefined ? undefined : { [POSTGRES_IMAGE_LABEL]: bundled },
+        inspectImageEnv: async (image: string) =>
+          image === running ? ['PG_MAJOR=18', 'PG_VERSION=18.6'] : undefined,
       } as never,
       serverImage: SERVER,
       network: NETWORK,
     });
 
   it('shows the two digests and whether they match', async () => {
-    await expect(state(RUNNING, TARGET)).resolves.toEqual({
+    await expect(state(RUNNING, TARGET)).resolves.toMatchObject({
       running: RUNNING,
       bundled: TARGET,
       upToDate: false,
       blocked: null,
+      runningMajor: 18,
+      runningVersion: '18.6',
+      support: 'supported',
     });
-    await expect(state(TARGET, TARGET)).resolves.toEqual({
+    await expect(state(TARGET, TARGET)).resolves.toMatchObject({
       running: TARGET,
       bundled: TARGET,
       upToDate: true,
@@ -557,7 +565,7 @@ describe('the reported PostgreSQL delta', () => {
   });
 
   it('never claims equality when one side is unknown', async () => {
-    await expect(state(RUNNING, undefined)).resolves.toEqual({
+    await expect(state(RUNNING, undefined)).resolves.toMatchObject({
       running: RUNNING,
       bundled: null,
       upToDate: null,
@@ -568,8 +576,149 @@ describe('the reported PostgreSQL delta', () => {
   it('flags a major-version difference as needing the operator', async () => {
     const nineteen = `postgres:19-alpine@sha256:${'b'.repeat(64)}`;
     await expect(state(RUNNING, nineteen)).resolves.toMatchObject({
+      bundled: nineteen,
       upToDate: false,
       blocked: 'major-version-change',
+      support: 'unsupported',
+      newInstallMajor: 19,
     });
+  });
+});
+
+/**
+ * The support catalog (ADR 0008 D14, amended): one pin per supported major, so the
+ * release that moves new installs to 19 still maintains every host on 18.
+ */
+describe('maintaining every supported major', () => {
+  const EIGHTEEN = `postgres:18-alpine@sha256:${'d'.repeat(64)}`;
+  const NINETEEN = `postgres:19-alpine@sha256:${'e'.repeat(64)}`;
+  const catalog = (overrides: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      schemaVersion: 1,
+      newInstallMajor: 19,
+      majors: [
+        { major: 18, support: 'supported', image: EIGHTEEN },
+        { major: 19, support: 'supported', image: NINETEEN },
+      ],
+      upgrades: [{ from: 18, to: 19 }],
+      ...overrides,
+    });
+  const labelled = (h: Harness, labels: Record<string, string>) => {
+    h.docker.inspectImageLabels = vi.fn(async (ref: string) =>
+      ref === SERVER ? labels : undefined,
+    );
+    return h;
+  };
+  const withCatalog = (h: Harness, value = catalog()) =>
+    labelled(h, { [POSTGRES_IMAGE_LABEL]: NINETEEN, [POSTGRES_SUPPORT_LABEL]: value });
+
+  it('updates an 18 host to the 18 pin after new installs moved to 19', async () => {
+    // The failure this exists to end: the single label names 19, the host runs 18,
+    // and before the catalog every Server update refused and left 18 unpatched.
+    const h = withCatalog(harness());
+    await expect(reconcile(h)).resolves.toEqual({
+      kind: 'updated',
+      from: RUNNING,
+      to: EIGHTEEN,
+    });
+    expect(h.replaced).toEqual([{ id: 'pg-1', image: EIGHTEEN }]);
+  });
+
+  it('keeps a host that already runs its pin without asking the version', async () => {
+    const h = withCatalog(harness({ image: EIGHTEEN }));
+    await expect(reconcile(h)).resolves.toEqual({ kind: 'up-to-date', image: EIGHTEEN });
+    expect(h.created.map((spec) => spec.command?.at(-1))).toEqual(['select 1']);
+  });
+
+  it('refuses a running major the release does not maintain', async () => {
+    const h = withCatalog(harness());
+    h.docker.createContainer = vi.fn(async (spec: ContainerSpec) => {
+      h.created.push(spec);
+      return { id: `probe-${String(h.created.length)}` };
+    });
+    h.docker.containerLogs = vi.fn(async () => '170004\n');
+    const outcome = await reconcile(h);
+    expect(outcome.kind).toBe('refused');
+    expect(outcome.kind === 'refused' && outcome.reason).toMatch(
+      /PostgreSQL 17 is running and this release maintains no image for that major/,
+    );
+    expect(h.replaced).toEqual([]);
+  });
+
+  it('touches nothing when the catalog is malformed, even beside a valid single pin', async () => {
+    // Falling back to the single pin would offer the new-install major to every
+    // host, which is the behaviour the catalog replaces.
+    const h = withCatalog(harness(), catalog({ upgrades: [{ from: 18, to: 20 }] }));
+    const outcome = await reconcile(h);
+    expect(outcome.kind).toBe('refused');
+    expect(outcome.kind === 'refused' && outcome.reason).toMatch(/unusable PostgreSQL pin/);
+    expect(h.created).toEqual([]);
+    expect(h.replaced).toEqual([]);
+  });
+
+  it('refuses a pin whose binaries are another major than its catalog entry', async () => {
+    const h = withCatalog(harness());
+    h.docker.inspectImageEnv = vi.fn(async (image: string) =>
+      image === EIGHTEEN ? ['PG_MAJOR=19'] : ['PG_MAJOR=18'],
+    );
+    const outcome = await reconcile(h);
+    expect(outcome.kind === 'refused' && outcome.reason).toMatch(
+      /PostgreSQL 18 is running and .* is major 19/,
+    );
+    expect(h.replaced).toEqual([]);
+  });
+
+  it('reports the 18 pin, its version and the offered upgrade on an 18 host', async () => {
+    const h = withCatalog(harness());
+    h.docker.inspectImageEnv = vi.fn(async (image: string) =>
+      image === RUNNING
+        ? ['PG_MAJOR=18', 'PG_VERSION=18.6']
+        : image === EIGHTEEN
+          ? ['PG_MAJOR=18', 'PG_VERSION=18.7']
+          : undefined,
+    );
+    await expect(
+      readControlPlanePostgresState({ docker: h.docker, serverImage: SERVER, network: NETWORK }),
+    ).resolves.toEqual({
+      running: RUNNING,
+      bundled: EIGHTEEN,
+      upToDate: false,
+      blocked: null,
+      runningMajor: 18,
+      runningVersion: '18.6',
+      bundledVersion: '18.7',
+      support: 'supported',
+      newInstallMajor: 19,
+      upgradeTo: 19,
+    });
+  });
+
+  it('announces an ending major without blocking its maintenance', async () => {
+    const h = withCatalog(
+      harness(),
+      catalog({
+        majors: [
+          { major: 18, support: 'ending', image: EIGHTEEN },
+          { major: 19, support: 'supported', image: NINETEEN },
+        ],
+      }),
+    );
+    await expect(
+      readControlPlanePostgresState({ docker: h.docker, serverImage: SERVER, network: NETWORK }),
+    ).resolves.toMatchObject({
+      bundled: EIGHTEEN,
+      blocked: null,
+      support: 'ending',
+      upgradeTo: 19,
+    });
+  });
+
+  it('prefetches the pin for the running major, and the new-install pin when unknown', async () => {
+    const h = withCatalog(harness());
+    const prefetch = () =>
+      selectPostgresPrefetch({ docker: h.docker, serverImage: SERVER, network: NETWORK });
+    await expect(prefetch()).resolves.toBe(EIGHTEEN);
+    h.docker.listContainers = vi.fn(async () => []);
+    await expect(prefetch()).resolves.toBe(NINETEEN);
   });
 });

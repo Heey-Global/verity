@@ -20,10 +20,14 @@ const rawExecFileAsync = promisify(execFile);
 const wrapperPath = join('deploy/bin', `.verity-compose-test-${process.pid}`);
 writeFileSync(
   wrapperPath,
-  readFileSync('deploy/bin/verity-compose', 'utf8').replace(
-    '"$script_dir/verity-gvisor-smoke"',
-    ': # gVisor itself has dedicated tests; other wrapper tests isolate their subject.',
-  ),
+  readFileSync('deploy/bin/verity-compose', 'utf8')
+    .replace(
+      '"$script_dir/verity-gvisor-smoke"',
+      ': # gVisor itself has dedicated tests; other wrapper tests isolate their subject.',
+    )
+    // The installed-major check has its own suite (verity-postgres-image.test.ts),
+    // which also runs this wrapper with it in place.
+    .replace('[ -x "$script_dir/verity-postgres-image" ] || return 0', 'return 0'),
   { mode: 0o755 },
 );
 const execFileAsync: typeof rawExecFileAsync = (file, args, options) =>

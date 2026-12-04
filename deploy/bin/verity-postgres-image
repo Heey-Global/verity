@@ -1,0 +1,78 @@
+#!/usr/bin/env sh
+# Prints the PostgreSQL image an EXISTING installation has to keep running, when it
+# is not the image deploy/docker-compose.yml installs; prints nothing otherwise.
+#
+# The compose file pins the major new installs start on. A host installed on an
+# older major still supported by this release (deploy/postgres/support.json) must
+# keep that major: PostgreSQL refuses to start on another major's data directory,
+# so letting Compose recreate the container from the new-install pin would take
+# Verity down on the next installer run or repair. Moving a host to a new major is
+# a guided upgrade with a verified backup, never a side effect of Compose.
+#
+# Exit codes: 0 with or without output; 65 when the installed major is one this
+# release does not support (the caller must not start PostgreSQL from the
+# new-install pin then); 69 when the installed major cannot be determined because
+# installations disagree. Docker failures print nothing and exit 0, so teardown and
+# diagnostics stay available on a broken host — the next start of PostgreSQL would
+# then fail on its own, with its data untouched.
+
+set -eu
+
+script_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+deploy_dir="$(CDPATH= cd -- "$script_dir/.." && pwd)"
+catalog="$deploy_dir/postgres/support.json"
+compose="$deploy_dir/docker-compose.yml"
+# Compose's own default project name is the directory of the first file: deploy.
+project="${COMPOSE_PROJECT_NAME:-$(basename -- "$deploy_dir")}"
+
+new_install="$(sed -nE 's/^[[:space:]]*image:[[:space:]]*(postgres:[^[:space:]]+@sha256:[0-9a-f]{64})[[:space:]]*$/\1/p' "$compose")"
+case "$new_install" in
+  postgres:*@sha256:*) ;;
+  *) exit 0 ;;
+esac
+new_major="$(printf '%s\n' "$new_install" | sed -nE 's/^postgres:([1-9][0-9]*)[@.-].*$/\1/p')"
+
+# The binaries' own stamp, not the tag: a tag is a claim.
+image_major() {
+  docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null \
+    | sed -n 's/^PG_MAJOR=\([1-9][0-9]*\)$/\1/p' | head -n 1
+}
+
+installed_majors() {
+  ids="$(docker ps -aq --filter "label=com.docker.compose.project=$project" \
+    --filter 'label=com.docker.compose.service=postgres' 2>/dev/null)" || return 0
+  if [ -n "$ids" ]; then
+    for id in $ids; do
+      image="$(docker inspect --format '{{.Config.Image}}' "$id" 2>/dev/null)" || continue
+      image_major "$image"
+    done
+    return 0
+  fi
+  # No container (removed, or a reinstall that kept its data): the volume itself
+  # names its major. PostgreSQL 18 and later keep PGDATA under /var/lib/postgresql/<major>.
+  volume="${project}_verity-db"
+  docker volume inspect "$volume" >/dev/null 2>&1 || return 0
+  docker run --rm --network none --user 0:0 --entrypoint sh \
+    --mount "type=volume,src=$volume,dst=/var/lib/postgresql,readonly" "$new_install" \
+    -c 'for f in /var/lib/postgresql/*/docker/PG_VERSION; do [ -f "$f" ] && cat "$f"; done' \
+    2>/dev/null | sed -n 's/^\([1-9][0-9]*\)$/\1/p' || true
+}
+
+majors="$(installed_majors | sort -u)"
+[ -n "$majors" ] || exit 0
+if [ "$(printf '%s\n' "$majors" | wc -l | tr -d ' ')" != 1 ]; then
+  printf 'verity-postgres-image: installed PostgreSQL majors disagree (%s); refusing to choose one\n' \
+    "$(printf '%s' "$majors" | tr '\n' ' ')" >&2
+  exit 69
+fi
+[ "$majors" = "$new_major" ] && exit 0
+
+image="$(grep -oE "\"image\":[[:space:]]*\"postgres:${majors}[.-][^\"]*@sha256:[0-9a-f]{64}\"" "$catalog" 2>/dev/null \
+  | sed -E 's/^"image":[[:space:]]*"(.*)"$/\1/' | head -n 1)"
+if [ -z "$image" ]; then
+  printf 'verity-postgres-image: PostgreSQL %s is installed and this release does not support it; ' "$majors" >&2
+  printf 'starting PostgreSQL %s on its data would fail. Install a release that supports %s, or upgrade the database first.\n' \
+    "$new_major" "$majors" >&2
+  exit 65
+fi
+printf '%s\n' "$image"

@@ -25,11 +25,8 @@ import { readUpdateJournal } from './update-journal.js';
 import { archiveRetiredServerLogs } from './retired-server-logs.js';
 import { openActivationGate } from './activation-gate.js';
 import { generationOperationId } from './docker-update-preparation.js';
-import {
-  readBundledPostgresImage,
-  reconcileControlPlanePostgres,
-  type PostgresReconcileOutcome,
-} from './postgres-image.js';
+import { reconcileControlPlanePostgres, type PostgresReconcileOutcome } from './postgres-image.js';
+import { readPostgresTargets } from './postgres-support.js';
 import type { StandbyDirective, StandbyExchange } from './standby-directive.js';
 
 /**
@@ -478,10 +475,10 @@ export async function dockerStandbyPromotion(
    * cannot fail for the reasons resolving a sealed source can.
    */
   const reconcilePostgres = async (state: CutoverState): Promise<PostgresReconcileOutcome> => {
-    const bundled = await readBundledPostgresImage(docker, journal.targetDigest);
+    const targets = await readPostgresTargets(docker, journal.targetDigest);
     // Checked before anything else is inspected: a release that names no pin —
     // every release before this decision — must touch nothing at all.
-    if (bundled.kind === 'absent') return { kind: 'not-bundled' };
+    if (targets.kind === 'absent') return { kind: 'not-bundled' };
     const candidate = await docker.inspectContainer(state.candidateContainerId);
     const entry = candidate.env?.find((item) => item.startsWith('DATABASE_URL='));
     if (entry === undefined)
