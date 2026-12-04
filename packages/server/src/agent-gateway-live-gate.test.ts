@@ -25,7 +25,7 @@ import {
   type AgentGatewaySynchronizer,
 } from './agent-gateway-sync.js';
 import { claudeEgressAgentEnv, claudeEgressRouteEnabled } from './claude-egress-agent-env.js';
-import { createBrokeredHttpTool } from './brokered-http-tool.js';
+import { createBrokeredHttpTool, type BrokeredToolCall } from './brokered-http-tool.js';
 import { createSecretAccess } from './secret-access.js';
 import { createInMemorySecretAuditLog } from './secret-audit-log.js';
 import type { ClaudeEgressForward } from '@verity/vault';
@@ -428,7 +428,7 @@ describe('hermetic standalone gateway Secret Safe', () => {
         return true;
       },
     });
-    const webRequest = {
+    const webRequest: BrokeredToolCall = {
       id: 'call-1',
       name: 'verity_http_request',
       input: {
