@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.99.4](https://github.com/Heey-Global/verity/compare/mobile-v1.99.3...mobile-v1.99.4) (2026-12-04)
+
+
+### Features
+
+* **accounts:** several AI accounts per person, chosen per session ([#3248](https://github.com/Heey-Global/verity/issues/3248)) ([ecc76ce](https://github.com/Heey-Global/verity/commit/ecc76ceff1f149d461ea005c2dc6ce1cb04bda9c))
+
+
+### Bug Fixes
+
+* **auth:** show the Claude sign-in link again and reap stalled login processes ([#3247](https://github.com/Heey-Global/verity/issues/3247)) ([0de1730](https://github.com/Heey-Global/verity/commit/0de1730e85caed0c649296148baad4c72e19ea39))
+
 ## [1.99.3](https://github.com/Heey-Global/verity/compare/mobile-v1.99.2...mobile-v1.99.3) (2026-12-04)
 
 
