@@ -115,7 +115,7 @@ check_head() {
     fail 'The project checkout changed before the fast-forward'
 }
 check_head "$1" "$2"
-tracked=$(git status --porcelain --untracked-files=no --ignore-submodules=all)
+tracked=$(git status --porcelain --untracked-files=no --ignore-submodules=none)
 [ -z "$tracked" ] ||
   fail 'The project checkout has uncommitted changes'
 entries=$(git ls-files -v)
@@ -132,6 +132,7 @@ if [ "$2" != "$3" ]; then
   check_head "$1" "$2"
   git merge --ff-only --no-autostash --no-overwrite-ignore --quiet "$3"
 fi
+check_head "$1" "$3"
 echo "${RESULT} $(git rev-parse --verify HEAD)"`;
 
 const OBJECT_ID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
