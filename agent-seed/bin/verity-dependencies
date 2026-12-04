@@ -31,8 +31,15 @@ import {
   unchangedSince,
   recordActivation,
   statusTime,
-  fileIdentity,
-  filesKey,
+  dependencyFingerprint,
+  dependencyReceipt,
+  protectedDependencyIdentities,
+  recordPreservedActivation,
+  forgetPreservedActivation,
+  showDependencyRecovery,
+  discardDependencyRecovery,
+  assertNoDependencyMounts,
+  PRESERVED_DEPENDENCIES,
   measureTrees,
   admitCopy,
   admitCopyDestinations,
@@ -774,12 +781,26 @@ async function lock(path, operation, wait = true) {
   }
 }
 
-async function snapshotSlot(cacheRoot, currentIdentity) {
+class DependencySnapshotSlotError extends Error {}
+
+async function snapshotSlot(cacheRoot, currentIdentity, pendingRecovery) {
   const names = readdirSync(cacheRoot).filter(
     (name) => /^[a-f0-9]{64}$/.test(name) && name !== currentIdentity,
   );
-  if (names.length < 2) return true;
-  const generated = names
+  if (names.length < 2) return;
+  let protectedIdentities;
+  try {
+    protectedIdentities = protectedDependencyIdentities(dirname(cacheRoot));
+  } catch (error) {
+    throw new DependencySnapshotSlotError(error.message, { cause: error });
+  }
+  // A recovery reference can outlive any number of healthy activations. It
+  // occupies disk capacity, but must not consume one of the rolling slots.
+  const rolling = names.filter((name) => !protectedIdentities.has(name));
+  if (rolling.length < 2) return;
+  const outgoing = new Set(pendingRecovery());
+  const generated = rolling
+    .filter((name) => !outgoing.has(name))
     .filter((name) => {
       try {
         const directory = join(cacheRoot, name);
@@ -798,7 +819,7 @@ async function snapshotSlot(cacheRoot, currentIdentity) {
         statSync(join(cacheRoot, left, 'receipt.json')).mtimeMs -
         statSync(join(cacheRoot, right, 'receipt.json')).mtimeMs,
     );
-  let remaining = names.length;
+  let remaining = rolling.length;
   for (const name of generated) {
     if (name === currentIdentity) continue;
     // Publication is serialized, but another preparation may own its identity
@@ -813,12 +834,16 @@ async function snapshotSlot(cacheRoot, currentIdentity) {
       const retired = join(cacheRoot, '.retired-' + randomUUID());
       renameSync(directory, retired);
       rmSync(retired, { recursive: true });
-      if (--remaining < 2) return true;
+      if (--remaining < 2) return;
     } finally {
       guard.release();
     }
   }
-  return false;
+  const copies = [...new Set(names.map((name) => protectedIdentities.get(name)).filter(Boolean))];
+  const heldBy = copies.length ? ` Referenced by recovery copies at ${copies.join(', ')}.` : '';
+  throw new DependencySnapshotSlotError(
+    `Central dependency inventory is full while other identities are active or needed for recovery.${heldBy} Run verity dependencies recovery in the checkout that owns a copy to inspect it. No private installation was attempted.`,
+  );
 }
 const directory = '/usr/local/lib/verity';
 async function packagePolicy(root, rootLockFd, prepare = false) {
@@ -887,7 +912,8 @@ function moduleCheckoutProject(root) {
   return match[1];
 }
 const usage =
-  'Usage: verity dependencies [status|install] [--package <repo-relative-path>] [--private (install only)]';
+  'Usage: verity dependencies [status|install] [--package <repo-relative-path>] [--private (install only)]\n' +
+  '       verity dependencies recovery [discard <id>]';
 
 function ignoredProjectConfig(root, path = '.npmrc') {
   const result = spawnSync('git', ['-C', root, 'check-ignore', '--quiet', '--', path]);
@@ -1207,41 +1233,109 @@ async function main(action, repository, root) {
       join(cacheRoot, 'preparation.lock'),
       'the active project-wide dependency operation',
     );
+    const treesToPreserve = () =>
+      ownTrees(root).flatMap((tree) => {
+        const record = activationRecord(gitDir, root, tree, activationScope);
+        return record?.version === 3 && unchangedSince(tree, record, true)
+          ? []
+          : [{ tree, record }];
+      });
     const checkRecovery = (replacements, footprint) =>
       recoveryBudget(
         gitDir,
         replacements,
-        ownTrees(root).filter((tree) => {
-          const record = activationRecord(gitDir, root, tree, activationScope);
-          return record === undefined || !unchangedSince(tree, record, true);
-        }),
+        treesToPreserve().map(({ tree }) => tree),
         footprint,
       );
     const preserve = (directory = modules) => {
       if (!readlinkExists(directory)) return;
+      assertNoDependencyMounts(directory);
       const record = activationRecord(gitDir, root, directory, activationScope);
-      const unmodified = record !== undefined && unchangedSince(directory, record, true);
-      const recovery = join(gitDir, 'verity-dependencies-preserved', randomUUID());
-      mkdirSync(dirname(recovery), { recursive: true });
-      renameSync(directory, recovery);
+      const unmodified = record?.version === 3 && unchangedSince(directory, record, true);
+      const recovery = join(gitDir, PRESERVED_DEPENDENCIES, randomUUID());
+      const recoveryDirectory = dirname(recovery);
+      mkdirSync(recoveryDirectory, { recursive: true });
+      if (
+        !lstatSync(recoveryDirectory).isDirectory() ||
+        realpathSync(recoveryDirectory) !== recoveryDirectory
+      )
+        throw new Error(`Unsafe dependency recovery directory: ${recoveryDirectory}`);
+      // Save the inventory identity before withdrawing a workspace tree,
+      // which has no receipt of its own. Only an existing copy pins a reference.
+      try {
+        if (record?.version === 3 || record?.identity) recordPreservedActivation(recovery, record);
+      } catch (error) {
+        if (record?.version === 3 || record?.identity)
+          throw new Error(
+            `Could not record the central reference for ${directory}. Its files were left in place.`,
+            {
+              cause: error,
+            },
+          );
+        // Legacy copies without activation evidence remain available for recovery.
+      }
+      try {
+        renameSync(directory, recovery);
+      } catch (error) {
+        forgetPreservedActivation(recovery);
+        throw error;
+      }
       // Checked again once withdrawn, so content written between the walk and the
-      // rename is kept. The rename changes the top directory's status, so a bare
-      // removal of a direct entry in that window is not seen; it loses no content.
-      if (unmodified && unchangedSince(recovery, record, false)) unchanged.push(recovery);
-      else console.log(`Preserved previous dependency files at ${recovery}.`);
+      // rename is kept. Version 2 only recorded regular files and relied on
+      // the root ctime before the rename to notice other root changes.
+      const unchangedCopy = unmodified && unchangedSince(recovery, record, false);
+      if (unchangedCopy) unchanged.push({ recovery, record });
+      if (!unchangedCopy) console.log(`Preserved previous dependency files at ${recovery}.`);
+      return recovery;
+    };
+    const preserveAll = () => {
+      const trees = [...workspaceModuleTrees(root), modules].filter(readlinkExists);
+      // A mounted root must block activation before any workspace tree moves.
+      for (const tree of trees) assertNoDependencyMounts(tree);
+      const moved = [];
+      try {
+        for (const tree of trees) {
+          const recovery = preserve(tree);
+          if (recovery) moved.push({ tree, recovery });
+        }
+      } catch (error) {
+        for (const { tree, recovery } of moved.reverse()) {
+          try {
+            if (readlinkExists(tree)) throw new Error('The original path was recreated.');
+            renameSync(recovery, tree);
+            forgetPreservedActivation(recovery);
+            const index = unchanged.findIndex((entry) => entry.recovery === recovery);
+            if (index >= 0) unchanged.splice(index, 1);
+          } catch (restoreError) {
+            console.warn(
+              `Could not restore ${tree}. Its files are at ${recovery}. ${restoreError.message}`,
+            );
+          }
+        }
+        throw error;
+      }
     };
     // Unchanged copies are discarded only once their replacement is in place; a
     // failed activation keeps them as ordinary preserved copies. A removal that
     // fails part-way likewise leaves a preserved copy for the storage sweep.
     const unchanged = [];
     const discardUnchanged = () => {
-      for (const recovery of unchanged.splice(0)) {
+      for (const { recovery, record } of unchanged.splice(0)) {
         try {
+          // A process holding an open file or directory can still write after
+          // this tree was moved out of the way.
+          if (!unchangedSince(recovery, record, false)) {
+            console.log(`Preserved previous dependency files at ${recovery}.`);
+            continue;
+          }
+          assertNoDependencyMounts(recovery);
           rmSync(recovery, { recursive: true });
-          console.log(`Discarded ${recovery}: unchanged since its activation.`);
         } catch {
           console.log(`Preserved previous dependency files at ${recovery}.`);
+          continue;
         }
+        forgetPreservedActivation(recovery);
+        console.log(`Discarded ${recovery}: unchanged since its activation.`);
       }
     };
     // A skeleton can use an already verified ancestor without mutating packages.
@@ -1254,8 +1348,7 @@ async function main(action, repository, root) {
       await verify();
       checkInputs();
       checkRecovery(ownTrees(base));
-      for (const tree of workspaceModuleTrees(root)) preserve(tree);
-      preserve();
+      preserveAll();
       restoreWorkspaceLinks(root);
       discardUnchanged();
       return;
@@ -1297,24 +1390,22 @@ async function main(action, repository, root) {
             throw new Error('Workspace dependency parent must stay inside the project.');
           const copy = candidate + '-workspace-' + workspaceCopies.length;
           workspaceCopies.push({ copy, destination });
-          recorded.set(destination, shareTree(tree, copy, copied, drifted, share));
+          shareTree(tree, copy, copied, drifted, share);
           rewire(root, copy, path + '/');
+          recorded.set(destination, dependencyFingerprint(copy));
         }
-        recorded.set(
-          modules,
-          shareTree(join(cache, 'node_modules'), candidate, copied, drifted, share),
-        );
+        shareTree(join(cache, 'node_modules'), candidate, copied, drifted, share);
         if (copied.files > 0)
           console.log(
             `Copied ${copied.files} private dependency files (${copied.bytes} allocated bytes); full-copy admission bound ${footprint.bytes} bytes.`,
           );
         rewire(root, candidate);
+        recorded.set(modules, dependencyFingerprint(candidate));
         checkInputs();
         // Workspace-local packages take precedence over hoisted dependencies.
         // Preserve those trees too, even when the root receipt is already valid.
-        for (const tree of workspaceModuleTrees(root)) preserve(tree);
         // Validate at the final path; keep recovery files if activation ever fails.
-        preserve();
+        preserveAll();
         recovery = true;
         // Entries below the activated roots must predate this; only the renames
         // into place and the checks below may follow it.
@@ -1343,6 +1434,7 @@ async function main(action, repository, root) {
             sharingEnabled: share,
           },
           activationScope,
+          currentIdentity,
         ).catch((error) => {
           // The record only lets a later change discard this copy; without it the
           // copy is preserved as before, so its failure never fails activation.
@@ -1354,7 +1446,7 @@ async function main(action, repository, root) {
         );
       } catch (error) {
         if (recovery && readlinkExists(modules)) preserve();
-        for (const kept of unchanged.splice(0))
+        for (const { recovery: kept } of unchanged.splice(0))
           console.log(`Preserved previous dependency files at ${kept}.`);
         throw error;
       } finally {
@@ -1477,10 +1569,23 @@ async function main(action, repository, root) {
         'central dependency publication',
       );
       try {
-        if (!(await snapshotSlot(cacheRoot, currentIdentity)))
-          throw new Error(
-            'Central dependency inventory is full while other identities are active; retry after they finish. No private installation was attempted.',
-          );
+        // The outgoing tree may receive an edit while publication is in progress.
+        // Keep its reference until activation has decided what goes into recovery.
+        const outgoingIdentities = () =>
+          ownTrees(root).map((tree) => {
+            const recorded = activationRecord(gitDir, root, tree, activationScope)?.identity;
+            if (recorded) return recorded;
+            try {
+              return dependencyReceipt(tree);
+            } catch (error) {
+              if (!['ELOOP', 'EACCES', 'EPERM'].includes(error.code)) throw error;
+              throw new DependencySnapshotSlotError(
+                `Cannot read the active dependency receipt at ${join(tree, '.verity-install.json')}. Restore its read access as a regular file before retrying. The active installation was kept.`,
+                { cause: error },
+              );
+            }
+          });
+        await snapshotSlot(cacheRoot, currentIdentity, outgoingIdentities);
         // Under the publication lock, so no other inventory is retired meanwhile.
         const reused = dedupeInventory(stage, cacheRoot, currentIdentity);
         if (reused.files > 0)
@@ -1510,7 +1615,7 @@ async function main(action, repository, root) {
     storageLease = undefined;
     await activate();
   } catch (error) {
-    if (unlockIdentity && centralAttempt) {
+    if (unlockIdentity && centralAttempt && !(error instanceof DependencySnapshotSlotError)) {
       const failure = join(cacheRoot, currentIdentity + '.failed.json');
       const temporary = failure + '.' + randomUUID();
       try {
@@ -1665,7 +1770,6 @@ function sameContent(left, right) {
 }
 /** Rebuilds `source` at `destination`: own directories and receipts, shared files. */
 function shareTree(source, destination, copied, drifted, share) {
-  const files = [];
   const regular = [];
   const pending = [[source, destination]];
   while (pending.length > 0) {
@@ -1689,7 +1793,6 @@ function shareTree(source, destination, copied, drifted, share) {
     if (share && dirname(from) !== source && !name.startsWith('.') && !(stat.mode & 0o111)) {
       try {
         linkSync(from, to);
-        files.push(fileIdentity(name, lstatSync(from, { bigint: true })));
         continue;
       } catch (error) {
         if (!['EXDEV', 'EPERM', 'EMLINK', 'ENOTSUP', 'EACCES'].includes(error.code)) throw error;
@@ -1699,9 +1802,7 @@ function shareTree(source, destination, copied, drifted, share) {
     copied.files++;
     copied.bytes += lstatSync(to).blocks * 512;
     chmodSync(to, (stat.mode & 0o7777) | 0o200);
-    files.push(fileIdentity(name, lstatSync(to, { bigint: true })));
   }
-  return filesKey(files);
 }
 /** Retires an inventory whose shared files became writable; the next install prepares it afresh. */
 function withdraw(cache) {
@@ -1782,6 +1883,20 @@ async function run(args) {
     return;
   }
   const action = args.shift() ?? 'status';
+  if (action === 'recovery') {
+    if (args.length && (args.length !== 2 || args[0] !== 'discard')) throw new Error(usage);
+    clearGitLocation();
+    const gitDir = git('rev-parse', '--absolute-git-dir');
+    if (realpathSync(gitDir) !== gitDir) throw new Error('Unsafe worktree Git directory.');
+    if (!args.length) return showDependencyRecovery(gitDir);
+    const guard = await lock(join(gitDir, 'verity-npm.lock'), 'dependency work in this session');
+    try {
+      discardDependencyRecovery(gitDir, args[1]);
+    } finally {
+      guard.release();
+    }
+    return;
+  }
   if (!['status', 'install'].includes(action)) throw new Error(usage);
   let requested;
   let makePrivate = false;

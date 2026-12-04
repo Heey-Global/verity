@@ -8,7 +8,9 @@ import {
   closeSync,
   fstatSync,
   lstatSync,
+  mkdirSync,
   readFileSync,
+  readSync,
   readdirSync,
   writeFileSync,
   rmSync,
@@ -16,7 +18,7 @@ import {
   realpathSync,
   statfsSync,
 } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { capacityPreloadPath } from './verity-dependency-storage-preload.mjs';
@@ -28,6 +30,10 @@ const INVENTORY_MILLISECONDS = 60_000;
 // record a later identity change could not tell such a copy from one carrying
 // local edits once its central identity was retired, so each change kept another
 // full copy of the dependencies in the worktree's Git directory.
+const DEPENDENCY_CACHE_DIRECTORIES = ['.cache', '.vite', '.vite-temp', '.vitest-cache'];
+export const PRESERVED_COPY_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+export const PRESERVED_DEPENDENCIES = 'verity-dependencies-preserved';
+
 const ACTIVATION_RECORD = 'verity-dependencies-activation.json';
 function activationPath(gitDir, scope) {
   const suffix = scope ? '.' + createHash('sha256').update(scope).digest('hex') : '';
@@ -46,7 +52,15 @@ export function statusTime(gitDir) {
     rmSync(probe, { force: true });
   }
 }
-export async function recordActivation(gitDir, root, placed, trees, copyAdmission, scope) {
+export async function recordActivation(
+  gitDir,
+  root,
+  placed,
+  trees,
+  copyAdmission,
+  scope,
+  identity,
+) {
   if (placed === undefined) throw new Error('activation time is unknown');
   // Activation's own writes must have status change times strictly before the
   // record's; a timestamp granularity coarser than this only keeps copies.
@@ -61,7 +75,8 @@ export async function recordActivation(gitDir, root, placed, trees, copyAdmissio
     writeFileSync(
       temporary,
       JSON.stringify({
-        version: 2,
+        version: 3,
+        identity,
         copyAdmission,
         at: String(at),
         placed: String(placed),
@@ -87,7 +102,8 @@ export function activationRecord(gitDir, root, directory, scope) {
     const path = activationPath(gitDir, scope);
     const marker = lstatSync(path, { bigint: true });
     const content = JSON.parse(readFileSync(path, 'utf8'));
-    const entry = content?.version === 2 ? content.trees?.[relative(root, directory)] : undefined;
+    const treePath = relative(root, directory);
+    const entry = [2, 3].includes(content?.version) ? content.trees?.[treePath] : undefined;
     const recorded = entry?.key;
     if (typeof entry?.files !== 'string') return undefined;
     const time = (value) =>
@@ -105,7 +121,26 @@ export function activationRecord(gitDir, root, directory, scope) {
     if (statusTime(gitDir) <= cutoff) return undefined;
     // Below the roots, a change while activation finished must count as an edit.
     const below = placed < cutoff ? placed : cutoff;
-    return { key: recorded, files: entry.files, dev: top.dev, ctimeNs: cutoff, below };
+    const rootModules = join(root, 'node_modules');
+    const rootStat =
+      content.version === 2
+        ? lstatSync(rootModules, { bigint: true, throwIfNoEntry: false })
+        : undefined;
+    // Older records lack an inventory identity, but the root receipt still
+    // identifies it if the root is the very tree from this activation.
+    const identity =
+      rootStat?.isDirectory() && content.trees.node_modules?.key === treeKey(rootStat)
+        ? dependencyReceipt(rootModules)
+        : validDependencyIdentity(content.identity);
+    return {
+      version: content.version,
+      treePath,
+      identity,
+      key: recorded,
+      files: entry.files,
+      ctimeNs: cutoff,
+      below,
+    };
   } catch {
     return undefined;
   }
@@ -116,34 +151,239 @@ export function activationRecord(gitDir, root, directory, scope) {
  *  past the record could hide a change. */
 export function unchangedSince(directory, record, includeTop) {
   try {
-    const files = [];
-    const pending = [directory];
-    while (pending.length > 0) {
-      const current = pending.pop();
-      const stat = lstatSync(current, { bigint: true });
-      if (stat.dev !== record.dev) return false;
-      if (current === directory) {
-        if (!stat.isDirectory() || treeKey(stat) !== record.key) return false;
-        if (includeTop && stat.ctimeNs >= record.ctimeNs) return false;
-      } else if (stat.ctimeNs >= record.below && !stat.isDirectory()) {
-        // Directories change status with their entries, which are checked below.
-        // Sharing a file or retiring its inventory changes its status time, but a
-        // read-only file cannot be written, and a write sets its modification time.
-        if (!stat.isFile() || stat.mode & 0o222n || stat.mtimeNs >= record.below) return false;
-      }
-      if (stat.isFile()) files.push(fileIdentity(relative(directory, current), stat));
-      if (stat.isDirectory())
-        for (const entry of readdirSync(current)) pending.push(join(current, entry));
-    }
-    return filesKey(files) === record.files;
+    const top = lstatSync(directory, { bigint: true });
+    if (!top.isDirectory() || treeKey(top) !== record.key) return false;
+    if (record.version === 2 && includeTop && top.ctimeNs >= record.ctimeNs) return false;
+    return dependencyFingerprint(directory, record.version, record) === record.files;
   } catch {
     return false;
   }
 }
-// Which inode backs each file: replacing or removing one changes it whatever its times.
-export const fileIdentity = (name, stat) => `${name}\0${stat.ino}`;
-export const filesKey = (files) =>
-  createHash('sha256').update(files.sort().join('\n')).digest('hex');
+
+// Include directory and link identities so a cache-only root change can be
+// ignored without overlooking a removed package directory or command link.
+export function dependencyFingerprint(directory, version = 3, record) {
+  const top = lstatSync(directory, { bigint: true });
+  const files = version === 3 ? [JSON.stringify(['', String(top.ino), String(top.mode)])] : [];
+  const pending = readdirSync(directory).map((entry) => join(directory, entry));
+  while (pending.length) {
+    const current = pending.pop();
+    const stat = lstatSync(current, { bigint: true });
+    const name = relative(directory, current);
+    if (stat.dev !== top.dev) throw new Error('Dependency entry is on another filesystem');
+    if (version === 3 && stat.isDirectory() && DEPENDENCY_CACHE_DIRECTORIES.includes(name))
+      continue;
+    if (record && stat.ctimeNs >= record.below && !stat.isDirectory()) {
+      // Linking a read-only file can move ctime without changing its bytes.
+      if (!stat.isFile() || stat.mode & 0o222n || stat.mtimeNs >= record.below) return;
+    }
+    if (version === 3) files.push(JSON.stringify([name, String(stat.ino), String(stat.mode)]));
+    else if (stat.isFile()) files.push(name + '\0' + stat.ino);
+    if (stat.isDirectory())
+      for (const entry of readdirSync(current)) pending.push(join(current, entry));
+  }
+  return createHash('sha256').update(files.sort().join('\n')).digest('hex');
+}
+
+function directoryEntries(path) {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (!stat) return [];
+  if (!stat.isDirectory() || realpathSync(path) !== path)
+    throw new Error('Unsafe dependency recovery directory: ' + path);
+  return readdirSync(path, { withFileTypes: true });
+}
+
+function readSmallJson(path) {
+  let fd;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > 4096) return;
+    const buffer = Buffer.alloc(4097);
+    const size = readSync(fd, buffer, 0, buffer.length, 0);
+    if (size <= 4096) return JSON.parse(buffer.subarray(0, size).toString('utf8'));
+  } catch (error) {
+    if (!(error instanceof SyntaxError) && error.code !== 'ENOENT') throw error;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function validDependencyIdentity(identity) {
+  if (typeof identity === 'string' && /^[a-f0-9]{64}$/u.test(identity)) return identity;
+}
+
+export function dependencyReceipt(tree) {
+  return validDependencyIdentity(readSmallJson(join(tree, '.verity-install.json'))?.identity);
+}
+
+function recoveryInspectionError(path, cause) {
+  return new Error(
+    `Cannot inspect recovery copies in ${path}. In that worktree, restore read access to the recovery directory and its receipts, keeping the original contents in a real directory. Then retry. No recovery data was deleted.`,
+    { cause },
+  );
+}
+
+function preservedCopies(gitDir, includeLinks = false) {
+  const path = join(gitDir, PRESERVED_DEPENDENCIES);
+  try {
+    return directoryEntries(path)
+      .filter(
+        (entry) =>
+          (entry.isDirectory() || (includeLinks && entry.isSymbolicLink())) &&
+          PRESERVED_COPY_ID.test(entry.name),
+      )
+      .map((entry) => entry.name);
+  } catch (error) {
+    throw recoveryInspectionError(path, error);
+  }
+}
+
+export function protectedDependencyIdentities(common) {
+  const worktrees = join(common, 'worktrees');
+  const gitDirs = directoryEntries(worktrees)
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => join(worktrees, entry.name));
+  const modules = join(dirname(common), '.verity-repositories');
+  for (const session of directoryEntries(modules)) {
+    if (!session.isDirectory() || !/^[0-9a-f]{20}$/u.test(session.name)) continue;
+    const directory = join(modules, session.name);
+    for (const module of directoryEntries(directory)) {
+      if (module.isDirectory() && /^[0-9a-f]{20}$/u.test(module.name))
+        gitDirs.push(join(directory, module.name, '.git'));
+    }
+  }
+  const identities = new Map();
+  for (const gitDir of gitDirs) {
+    for (const id of preservedCopies(gitDir)) {
+      const copy = join(gitDir, PRESERVED_DEPENDENCIES, id);
+      try {
+        const activation = validDependencyIdentity(readPreservedActivation(copy)?.identity);
+        let receipt;
+        try {
+          receipt = dependencyReceipt(copy);
+        } catch (error) {
+          if (!activation || !['ELOOP', 'EACCES', 'EPERM'].includes(error.code)) throw error;
+        }
+        if (receipt && !identities.has(receipt)) identities.set(receipt, copy);
+        if (activation && !identities.has(activation)) identities.set(activation, copy);
+      } catch (error) {
+        // An unreadable legacy receipt may be the only reference to an inventory.
+        throw recoveryInspectionError(copy, error);
+      }
+    }
+  }
+  return identities;
+}
+
+function preservedActivationPath(copy) {
+  return join(dirname(copy) + '-activation', basename(copy) + '.json');
+}
+
+function readPreservedActivation(copy) {
+  const marker = preservedActivationPath(copy);
+  const directory = dirname(marker);
+  const stat = lstatSync(directory, { throwIfNoEntry: false });
+  if (!stat) return;
+  if (!stat.isDirectory() || realpathSync(directory) !== directory)
+    throw new Error('Unsafe recovery activation evidence directory: ' + directory);
+  return readSmallJson(marker);
+}
+
+export function forgetPreservedActivation(copy) {
+  const marker = preservedActivationPath(copy);
+  try {
+    if (lstatSync(dirname(marker), { throwIfNoEntry: false })?.isDirectory())
+      rmSync(marker, { force: true });
+  } catch (error) {
+    console.warn('Could not remove recovery activation evidence: ' + error.message);
+  }
+}
+
+export function recordPreservedActivation(copy, record) {
+  if (!record) return;
+  const marker = preservedActivationPath(copy);
+  mkdirSync(dirname(marker), { recursive: true, mode: 0o700 });
+  if (realpathSync(dirname(marker)) !== dirname(marker))
+    throw new Error('Unsafe recovery evidence directory');
+  writeFileSync(
+    marker,
+    JSON.stringify({
+      ...record,
+      ctimeNs: String(record.ctimeNs),
+      below: String(record.below),
+    }),
+    { flag: 'wx', mode: 0o600 },
+  );
+}
+
+function preservedChangeStatus(copy) {
+  try {
+    const record = readPreservedActivation(copy);
+    if (record?.version !== 3 || !/^[a-f0-9]{64}$/u.test(record.files))
+      return 'unknown (no activation evidence)';
+    if (statusTime(dirname(dirname(copy))) <= BigInt(record.ctimeNs))
+      return 'unknown (filesystem clock behind activation)';
+    record.below = BigInt(record.below);
+    if (treeKey(lstatSync(copy, { bigint: true })) !== record.key)
+      return 'unknown (copy identity changed)';
+    return dependencyFingerprint(copy, record.version, record) === record.files
+      ? 'no package changes detected'
+      : 'package changes detected';
+  } catch {
+    return 'unknown (could not verify activation evidence)';
+  }
+}
+
+export function showDependencyRecovery(gitDir) {
+  const ids = preservedCopies(gitDir, true).sort();
+  for (const id of ids) {
+    const copy = join(gitDir, PRESERVED_DEPENDENCIES, id);
+    if (lstatSync(copy).isSymbolicLink()) {
+      console.log(id + ': symbolic link; target is outside recovery accounting');
+      continue;
+    }
+    let size;
+    try {
+      size = measureTrees([copy], { phase: 'recovery copy' }).allocatedBytes + ' allocated bytes';
+    } catch (error) {
+      size = 'size unavailable (' + error.message + ')';
+      process.exitCode = 1;
+    }
+    console.log(id + ': ' + size + '; ' + preservedChangeStatus(copy));
+  }
+  if (!ids.length) console.log('No dependency recovery copies.');
+}
+
+// Mountinfo detects bind mounts as well as mounts on another device.
+export function dependencyTreeMount(tree, mountinfo) {
+  for (const row of mountinfo.split('\n')) {
+    const target = row
+      .split(' ')[4]
+      ?.replace(/\\([0-7]{3})/gu, (_, octal) => String.fromCharCode(Number.parseInt(octal, 8)));
+    if (target === tree || target?.startsWith(tree + '/')) return target;
+  }
+}
+
+export function assertNoDependencyMounts(tree) {
+  if (process.platform !== 'linux') return;
+  const canonical = join(realpathSync(dirname(tree)), basename(tree));
+  const mount = dependencyTreeMount(canonical, readFileSync('/proc/self/mountinfo', 'utf8'));
+  if (mount) throw new Error('Dependency tree contains a mount: ' + mount);
+}
+
+export function discardDependencyRecovery(gitDir, id) {
+  if (!PRESERVED_COPY_ID.test(id) || !preservedCopies(gitDir, true).includes(id))
+    throw new Error('Dependency recovery copy not found: ' + id);
+  const copy = join(gitDir, PRESERVED_DEPENDENCIES, id);
+  if (lstatSync(copy).isSymbolicLink()) rmSync(copy);
+  else {
+    assertNoDependencyMounts(copy);
+    rmSync(copy, { recursive: true });
+  }
+  forgetPreservedActivation(copy);
+  console.log('Discarded dependency recovery copy ' + id + '.');
+}
 
 let inventoryTimeout;
 function inventoryTimeoutCommand() {
@@ -365,7 +605,7 @@ export function admitCopyDestinations(
 
 function recoveryBudgetError(held, { added, budget }, lowerBound = false) {
   return new Error(
-    `Dependency recovery budget exceeded: ${lowerBound ? 'at least ' : ''}${held} retained bytes plus ${added} newly preserved bytes exceed the ${budget}-byte measured installation allowance. Resolve the existing recovery copies before replacing dependencies; no recovery data was deleted.`,
+    `Dependency recovery budget exceeded: ${lowerBound ? 'at least ' : ''}${held} retained bytes plus ${added} newly preserved bytes exceed the ${budget}-byte measured installation allowance. Run verity dependencies recovery to inspect the copies and verity dependencies recovery discard <id> to explicitly discard a selected copy. No recovery data was deleted.`,
   );
 }
 

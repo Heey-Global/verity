@@ -71,3 +71,11 @@ for (const target of [
       throw new Error(`CLI drift: ${target}`);
   } else copyFileSync('agent/cli/verity', target);
 }
+
+for (const name of ['verity-dependencies', 'verity-dependency-storage.mjs']) {
+  const source = `agent-seed/bin/${name}`;
+  const target = `features/verity-sandbox-toolkit/${source}`;
+  if (check) {
+    if (!readFileSync(target).equals(readFileSync(source))) throw new Error(`CLI drift: ${target}`);
+  } else copyFileSync(source, target);
+}

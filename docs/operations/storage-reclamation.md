@@ -78,17 +78,43 @@ collection then removes like any other.
 
 Activating a new dependency version moves the session's previous installation
 to `verity-dependencies-preserved/<id>` in the worktree's Git directory, as
-recovery for local package edits. Collection removes such a copy only when its
-installation receipt names a central installation that is still present and
-every file is byte-identical to it. Links in the copy count as matching wherever
-the central installation has a link, because activation rewrites workspace
-links and a removed link deletes nothing it points to. Copies without a
-receipt, with any differing file, or whose central installation is gone are
-reported as recovery holds and retained until verification becomes possible or
-you explicitly choose how to recover or discard their contents. Age, a missing
-receipt or a retired central inventory never proves that package edits can be
-regenerated. The observation journal is diagnostic information only; corrupt,
-symlinked or future-dated records never authorize deletion.
+recovery for local package edits. Once the replacement is ready, activation
+discards the old copy if its activation record proves its package tree is
+unchanged. Both this check and the collector's comparison ignore four tool
+cache directories at the root of the dependency tree: `.cache`, `.vite`,
+`.vite-temp`, and `.vitest-cache`. Regular files and links with those names
+still count, as do files inside packages. The comparison before removing an idle session's active installation still checks these directories.
+
+Collection can remove a preserved copy when its receipt or saved workspace
+reference identifies a central installation and the package trees match byte
+for byte.
+Workspace links in the copy can differ from their central counterparts
+because activation rewrites them. Existing command links keep their original
+targets, so a retargeted command link is held. Normal rotation protects central installations referenced
+by preserved copies from any worktree of the project. Once the last copy
+referencing an installation is removed, normal rotation can reclaim it.
+Held inventories remain subject to the filesystem capacity reserve and sit
+outside the rolling snapshot count so an unchanged outgoing installation can
+still be replaced.
+Rotation also protects the outgoing installation while activation decides
+whether to keep a recovery copy.
+If rotation reports an inaccessible recovery path, restore access to the
+original directory and receipts in the named worktree before retrying. An
+inventory-full message identifies available recovery copy paths. Recovery
+copies in standalone repository checkouts opened into a session can be
+inspected and discarded from that checkout with the same commands.
+
+Copies with differences, missing receipts or missing references are reported
+as recovery holds. The observation journal is diagnostic only. Age and missing
+evidence never authorize automatic deletion.
+
+Run `verity dependencies recovery` in the relevant session checkout to list
+copy IDs, allocated sizes, and the available evidence of package changes since
+activation. Older orphaned copies may report an unknown status because they
+have no usable activation evidence. Inspect or recover any package edits you
+need before running `verity dependencies recovery discard <id>`. That
+command permanently removes the selected copy from this checkout's recovery
+directory.
 
 After three days without a turn, a session's private top-level `node_modules`
 becomes eligible for comparison against the exact central installation named by

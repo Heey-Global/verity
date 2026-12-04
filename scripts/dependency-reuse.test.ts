@@ -1048,7 +1048,7 @@ exec "${flock}" "$@"
     expect(result.status, result.stderr).toBe(0);
     expect(readFileSync(f.called, 'utf8').match(/\nci\n/g)).toHaveLength(3);
   });
-  it('retains active snapshots and evicts only an unlocked generated identity', () => {
+  it('retains locked and outgoing snapshots until a safe slot is available', () => {
     const f = fixture();
     const cache = join(f.root, '.git', 'verity-dependencies');
     const lock = (version: string) =>
@@ -1068,12 +1068,19 @@ exec "${flock}" "$@"
         spawnSync('flock', ['-n', '3'], { stdio: ['ignore', 'ignore', 'ignore', fd] }).status,
       ).toBe(0);
       writeFileSync(join(f.worktree, 'package-lock.json'), lock('3.0.0'));
-      expect(f.run('install').status).toBe(0);
+      const blocked = f.run('install');
+      expect(blocked.status).not.toBe(0);
+      expect(blocked.stderr).toContain('Central dependency inventory is full');
+      expect(readdirSync(cache).some((name) => name.endsWith('.failed.json'))).toBe(false);
       expect(existsSync(join(cache, first))).toBe(true);
-      expect(existsSync(join(cache, second))).toBe(false);
+      expect(existsSync(join(cache, second))).toBe(true);
     } finally {
       closeSync(fd);
     }
+    const retried = f.run('install');
+    expect(retried.status, retried.stderr).toBe(0);
+    expect(existsSync(join(cache, first))).toBe(false);
+    expect(existsSync(join(cache, second))).toBe(true);
     expect(readdirSync(cache).filter((name) => /^[a-f0-9]{64}$/.test(name))).toHaveLength(2);
   });
   it('repairs its corrupt packed-source snapshot while another identity is active', () => {

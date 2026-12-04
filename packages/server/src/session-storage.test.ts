@@ -1,3 +1,4 @@
+import { compareDependencyTrees } from './preserved-dependencies.js';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import {
@@ -19,12 +20,7 @@ import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectRecord, SessionRecord } from '@verity/store';
 import { WORKTREE_SIDECAR } from './worktree.js';
-import {
-  SessionStorage,
-  compareDependencyTrees,
-  regenerableOutput,
-  storageHold,
-} from './session-storage.js';
+import { SessionStorage, regenerableOutput, storageHold } from './session-storage.js';
 import type { GitOutput } from './branches.js';
 
 const dirs: string[] = [];
