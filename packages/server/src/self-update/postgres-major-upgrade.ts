@@ -189,16 +189,11 @@ export async function postgresUpgradeFor(
   root: string,
   updateId: string,
 ): Promise<PostgresUpgradeRecord | undefined> {
-  try {
-    const record = await readPostgresUpgrade(root);
-    return record?.updateId === updateId ? record : undefined;
-  } catch (error) {
-    // A damaged record stops only the operation it names: a repair or a rollback of
-    // another operation must not be blocked by a leftover it has nothing to do with.
-    const text = await readFile(join(root, POSTGRES_UPGRADE_FILE), 'utf8').catch(() => '');
-    if (text.includes(updateId)) throw error;
-    return undefined;
-  }
+  // Called only for operations that keep the Server digest, which an upgrade does. A
+  // damaged record stops them, because which operation it named cannot be known; the
+  // rollback alone tolerates it, and the operations guide says how to settle it.
+  const record = await readPostgresUpgrade(root);
+  return record?.updateId === updateId ? record : undefined;
 }
 
 /**
@@ -311,7 +306,9 @@ cd "${DATA_ROOT}"
   || { echo "no PostgreSQL $FROM cluster at $FROM/docker"; exit 3; }
 [ ! -e "$TO" ] || { echo "the data volume already holds a PostgreSQL $TO directory"; exit 3; }
 rm -rf ".verity-upgrade-$TO"
-used=$(du -skx "$FROM" | awk '{print $1}')
+# Assigned straight from du, not through a pipe: a du that fails stops the script.
+used=$(du -skx "$FROM")
+used=\${used%%[!0-9]*}
 free=$(df -Pk . | awk 'NR == 2 {print $4}')
 for number in "$used" "$free"; do
   case "$number" in ''|*[!0-9]*) echo "cannot measure the data volume"; exit 4 ;; esac
@@ -336,8 +333,12 @@ done
 others=$(psql -X -w -h "$OLD" -d "$OLDDB" -tAc \
   "select count(*) from pg_database where not datistemplate and datname not in ('postgres', current_database())")
 [ "$others" = 0 ] || { echo "the PostgreSQL $FROM cluster holds databases other than $OLDDB"; exit 6; }
+# The bootstrap role exists in the staging cluster already. Its CREATE line is removed
+# exactly as pg_dumpall quotes it (%I is the same quoting), never by pattern.
+bootstrap=$(psql -X -w -h "$OLD" -d "$OLDDB" -tAc "select format('CREATE ROLE %I;', current_user)")
+[ -n "$bootstrap" ] || { echo "the bootstrap role could not be named"; exit 6; }
 pg_dumpall -h "$OLD" -d "$OLDDB" --globals-only --no-tablespaces \\
-  | sed "/^CREATE ROLE $PGUSER;\\$/d" \\
+  | grep -vxF "$bootstrap" \\
   | psql -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=terse -h "$NEW" -d postgres
 pg_dump -h "$OLD" -d "$OLDDB" --create --no-tablespaces \\
   | psql -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=terse -h "$NEW" -d postgres

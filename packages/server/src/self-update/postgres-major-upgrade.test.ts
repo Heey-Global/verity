@@ -536,15 +536,16 @@ describe('a guided PostgreSQL major upgrade', () => {
     ).rejects.toThrow('registry unreachable');
   });
 
-  it('treats a damaged record as a stop for its own operation, never as "no upgrade"', async () => {
+  it('treats a damaged record as a stop, never as "no upgrade"', async () => {
     const h = host();
     writeFileSync(join(h.state, POSTGRES_UPGRADE_FILE), `{"format":1,"updateId":"${UPDATE_ID}"`);
     await expect(readPostgresUpgrade(h.state)).rejects.toThrow(/damaged/);
     await expect(postgresUpgradeFor(h.state, UPDATE_ID)).rejects.toThrow(/damaged/);
-    // Another operation, such as a repair, is not held hostage by a leftover.
-    expect(
-      await postgresUpgradeFor(h.state, '11111111-1111-4111-8111-111111111111'),
-    ).toBeUndefined();
+    // Which operation a damaged record named cannot be known, so it stops them all
+    // (only for operations that keep the Server digest; the hooks check that first).
+    await expect(
+      postgresUpgradeFor(h.state, '11111111-1111-4111-8111-111111111111'),
+    ).rejects.toThrow(/damaged/);
     expect(existsSync(join(h.state, POSTGRES_UPGRADE_FILE))).toBe(true);
   });
 });
