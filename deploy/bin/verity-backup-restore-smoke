@@ -255,6 +255,27 @@ accept_new_identity() {
   run_driver verify-api
 }
 
+# The server records a scheduled capture as successful before it runs generation
+# maintenance under the same repository lock, so verify-api can return while
+# that lock is still held. The ownership driver opens the repository itself and
+# fails on a busy lock. Stopping the installation ends the server process, and
+# the kernel releases its lock with it. Stopped containers also bound CI memory.
+park_installation() {
+  # A failed listing must not read as "nothing running".
+  local listed
+  local -a running
+  listed=$(inner ps -q) || return
+  if [[ -n $listed ]]; then
+    mapfile -t running <<<"$listed"
+    inner stop "${running[@]}" >/dev/null || return
+  fi
+  listed=$(inner ps -q) || return
+  if [[ -n $listed ]]; then
+    printf 'restore installation still running after stop: %s\n' "${listed//$'\n'/ }" >&2
+    return 1
+  fi
+}
+
 begin_host "$original"
 # Prepared alongside the original, whose capture would otherwise leave the
 # fresh host's candidate load on the critical path. It is adopted only after
@@ -420,13 +441,12 @@ ownership)
 echo '--- recovery: two independently accepted hosts retain and collect only owned repositories'
 begin_host "$second"
 accept_new_identity
+# The first installation stays parked while the second host runs.
+park_installation
 run_driver owned-maintenance
 host_docker cp "$first_fresh:$root/ownership-result" "$work/first-ownership.json"
 host_docker cp "$first_fresh:$root/new-backups/repositories" "$work/peer-repositories"
 first_daemon_id=$daemon_id
-# Park the first disposable installation while the second runs to bound CI memory use.
-mapfile -t parked_containers < <(inner ps -q)
-if (( ${#parked_containers[@]} )); then inner stop "${parked_containers[@]}" >/dev/null; fi
 fresh=$second
 new_identity=0
 finish_host "$fresh"
@@ -448,6 +468,7 @@ install_test_image "$enabled_digest"
 run_driver verify-enabled-restart
 install_test_image "$digest"
 run_driver assert-prerequisites
+park_installation
 run_driver owned-maintenance
 host_docker cp "$second:$root/ownership-result" "$work/second-ownership.json"
 node --input-type=module -e 'import assert from "node:assert/strict"; import {readFileSync} from "node:fs"; const [a,b]=process.argv.slice(1).map(p=>JSON.parse(readFileSync(p))); assert.notEqual(a.installationId,b.installationId); assert.notEqual(a.repository,b.repository);' "$work/first-ownership.json" "$work/second-ownership.json"
