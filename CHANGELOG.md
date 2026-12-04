@@ -6,6 +6,32 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.123.0](https://github.com/Heey-Global/verity/compare/v4.122.0...v4.123.0) (2026-12-04)
+
+
+### Features
+
+* **vault:** deliver brokered HTTP requests from the Secret Safe service ([#3264](https://github.com/Heey-Global/verity/issues/3264)) ([e172884](https://github.com/Heey-Global/verity/commit/e1728842cd99c06ebb626b2d87e701e95c4aa81c))
+* **vault:** release CLI and dev-server secrets through the Secret Safe service ([#3272](https://github.com/Heey-Global/verity/issues/3272)) ([4ddd45c](https://github.com/Heey-Global/verity/commit/4ddd45c5654daa3cd66d64996b074583fba586bb))
+
+
+### Bug Fixes
+
+* **accounts:** keep a person's chosen AI account across switches ([#3268](https://github.com/Heey-Global/verity/issues/3268)) ([05a861d](https://github.com/Heey-Global/verity/commit/05a861dd5593dcc4ee5e75427e96b3042dde390d))
+* **ci:** retry recovery registry pushes that time out ([#3281](https://github.com/Heey-Global/verity/issues/3281)) ([1a3ef12](https://github.com/Heey-Global/verity/commit/1a3ef1252adf3ddbf7a9d8e06bafe70f6261cf38))
+* **images:** keep the mobile app's dependencies out of the Server image ([#3266](https://github.com/Heey-Global/verity/issues/3266)) ([80c977b](https://github.com/Heey-Global/verity/commit/80c977b6443629efb4087fa32c71e69f84d7d3f3))
+* **network:** allow OSV as a system destination ([#3275](https://github.com/Heey-Global/verity/issues/3275)) ([38a4adf](https://github.com/Heey-Global/verity/commit/38a4adf2331dede0e7d51daae9dc53d621d452d7))
+* **vault:** bound and cancel the Safe's Doppler downloads ([#3278](https://github.com/Heey-Global/verity/issues/3278)) ([fad15f5](https://github.com/Heey-Global/verity/commit/fad15f5c37643cccda27048e5a31258b12d2c07b))
+
+
+### Performance Improvements
+
+* **ci:** balance recovery smoke scenarios ([#3279](https://github.com/Heey-Global/verity/issues/3279)) ([93aac25](https://github.com/Heey-Global/verity/commit/93aac25ea5008bc2c6f19a15ee27e68d16ecdd22))
+* **server:** keep a repository's default branch an hour for pull request resolution ([#3274](https://github.com/Heey-Global/verity/issues/3274)) ([8c1d30c](https://github.com/Heey-Global/verity/commit/8c1d30ca264e8be51e6fa911efeb76ab49d743cf))
+* **server:** read a repository's default branch once an hour in discovery ([#3265](https://github.com/Heey-Global/verity/issues/3265)) ([db1c7d8](https://github.com/Heey-Global/verity/commit/db1c7d8b03d2b3236ae5ad9721d761480b626b10))
+* **server:** read legacy commit statuses once every check run has finished ([#3280](https://github.com/Heey-Global/verity/issues/3280)) ([e40d9d3](https://github.com/Heey-Global/verity/commit/e40d9d342c3e42419838de1c65c974b3ff238994))
+* **server:** read settled merged pull requests every half hour in the repository sweep ([#3277](https://github.com/Heey-Global/verity/issues/3277)) ([8bd26f4](https://github.com/Heey-Global/verity/commit/8bd26f4b1efe8187a5d3ce85a9e5b21277ed6acd))
+
 ## [4.122.0](https://github.com/Heey-Global/verity/compare/v4.121.0...v4.122.0) (2026-12-04)
 
 
