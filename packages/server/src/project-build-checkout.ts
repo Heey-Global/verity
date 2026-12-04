@@ -1,6 +1,7 @@
 import {
   constants,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
   openSync,
   closeSync,
@@ -74,13 +75,13 @@ export async function fastForwardBuildCheckout(options: {
       join(common, 'config'),
       '[core]\nrepositoryformatversion = 0\nlogallrefupdates = true\n',
     );
-    const run = async (args: string[]) => {
+    const run = async (args: string[], gitDir = metadata) => {
       try {
         return await git(
           [
             '-C',
             clonePath,
-            `--git-dir=${metadata}`,
+            `--git-dir=${gitDir}`,
             `--work-tree=${clonePath}`,
             '-c',
             'core.hooksPath=/dev/null',
@@ -91,6 +92,7 @@ export async function fastForwardBuildCheckout(options: {
             ...args,
           ],
           {
+            maxBuffer: 64 * 1024 * 1024,
             env: {
               GIT_COMMON_DIR: common,
               GIT_CONFIG_GLOBAL: '/dev/null',
@@ -108,32 +110,39 @@ export async function fastForwardBuildCheckout(options: {
       }
     };
     const auth = ['-c', `http.${url}.extraheader=${authHeader}`];
-    // Use a dedicated ref because session creation also fetches into FETCH_HEAD.
-    const source = 'refs/verity/rebuild-source';
+    // Keep FETCH_HEAD private. A shared fetch destination could be a sandbox-owned symref.
+    const fetchDir = join(common, 'fetch');
+    mkdirSync(fetchDir);
+    writeFileSync(join(fetchDir, 'HEAD'), 'ref: refs/heads/verity-rebuild-fetch\n');
     let branchRef = configuredDefaultBranch ? `refs/heads/${configuredDefaultBranch}` : undefined;
     if (!branchRef) {
       const remote = await run([...auth, 'ls-remote', '--symref', '--', url, 'HEAD']);
       branchRef = /^ref: (refs\/heads\/[^\t\n]+)\tHEAD$/m.exec(remote.stdout)?.[1];
       if (!branchRef) throw new Error('Remote has no default branch');
     }
-    await run([
-      ...auth,
-      'fetch',
-      '--no-tags',
-      '--no-recurse-submodules',
-      '--no-write-fetch-head',
-      '--no-auto-maintenance',
-      '--',
-      url,
-      `+${branchRef}:${source}`,
-    ]);
-    const current = await run(['symbolic-ref', '--quiet', 'HEAD']);
-    if (current.stdout.trim() !== branchRef) {
+    await run(
+      [
+        ...auth,
+        'fetch',
+        '--no-tags',
+        '--no-recurse-submodules',
+        '--no-auto-maintenance',
+        '--refmap=',
+        '--',
+        url,
+        branchRef,
+      ],
+      fetchDir,
+    );
+    const tip = (await run(['rev-parse', '--verify', 'FETCH_HEAD'], fetchDir)).stdout.trim();
+    const readBranch = async () => (await run(['symbolic-ref', '--quiet', 'HEAD'])).stdout.trim();
+    const readHead = async () => (await run(['rev-parse', '--verify', 'HEAD'])).stdout.trim();
+    if ((await readBranch()) !== branchRef) {
       throw new Error(`The project checkout must be on ${branchRef.slice('refs/heads/'.length)}`);
     }
-    const tip = (await run(['rev-parse', '--verify', source])).stdout.trim();
+    const original = await readHead();
     try {
-      await run(['merge-base', '--is-ancestor', 'HEAD', tip]);
+      await run(['merge-base', '--is-ancestor', original, tip]);
     } catch {
       throw new Error('The project checkout has commits outside the remote default branch');
     }
@@ -162,7 +171,7 @@ export async function fastForwardBuildCheckout(options: {
         '--no-ext-diff',
         '--ignore-submodules=none',
         '-z',
-        'HEAD',
+        original,
         tip,
       ])
     ).stdout.split('\0');
@@ -193,8 +202,11 @@ export async function fastForwardBuildCheckout(options: {
         (await run(['cat-file', 'blob', `${tip}:${config}`])).stdout,
       );
     await beforeUpdate(common);
+    if ((await readHead()) !== original || (await readBranch()) !== branchRef) {
+      throw new Error('The project checkout changed before the fast-forward');
+    }
     await run(['merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', tip]);
-    if ((await run(['rev-parse', '--verify', 'HEAD'])).stdout.trim() !== tip) {
+    if ((await readHead()) !== tip || (await readBranch()) !== branchRef) {
       throw new Error('The project checkout changed during the fast-forward');
     }
   } finally {

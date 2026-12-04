@@ -483,15 +483,15 @@ export type GitRunner = (
  *  a commit has to preserve its ORIGINAL author while giving it a new committer.
  *  Optional, so every existing runner (and every test fake) stays valid. */
 export interface GitRunnerOptions {
+  maxBuffer?: number;
   env?: Readonly<Record<string, string>>;
 }
 
 const defaultGitRunner: GitRunner = async (args, opts) => {
-  return execFileAsync(
-    'git',
-    [...args],
-    opts?.env === undefined ? {} : { env: { ...process.env, ...opts.env } },
-  );
+  return execFileAsync('git', [...args], {
+    ...(opts?.maxBuffer !== undefined && { maxBuffer: opts.maxBuffer }),
+    ...(opts?.env && { env: { ...process.env, ...opts.env } }),
+  });
 };
 
 /** Injectable seam for the official `@devcontainers/cli` build (ADR 0003 R3.1).
@@ -1318,7 +1318,6 @@ export function activityIsBusy(answer: ProjectActivityAnswer): boolean {
   return activityObservations(answer).length > 0;
 }
 
-/** Default {@link ProvisionerOptions.supervisorReachable}: the Server's own `status` request. */
 async function serverCanReachSupervisor(runtimePath: string): Promise<void> {
   const socketPath = join(runtimePath, 'supervisor.sock');
   const deadline = Date.now() + SUPERVISOR_REACHABLE_TIMEOUT_MS;

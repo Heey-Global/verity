@@ -213,11 +213,14 @@ describe('manual rebuild from the remote default branch', () => {
         );
         return { stdout: '', stderr: '' };
       });
+      git(f.source, 'branch', 'other-local');
+      git(f.source, 'symbolic-ref', 'refs/verity/rebuild-source', 'refs/heads/other-local');
       writeFileSync(join(f.source, 'untracked'), 'keep');
       await f.provisioner.recreateContainer(f.id, { forceRebuild: true });
       expect(f.build).toHaveBeenCalledOnce();
       expect(git(f.source, 'rev-parse', 'HEAD')).toBe(f.after);
       expect(git(f.session, 'rev-parse', 'HEAD')).toBe(f.before);
+      expect(git(f.source, 'rev-parse', 'other-local')).toBe(f.before);
       expect(readFileSync(join(f.source, 'untracked'), 'utf8')).toBe('keep');
     },
   );
