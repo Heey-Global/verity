@@ -34,7 +34,10 @@ export interface ProjectPullRequestBackend {
     number?: number,
     options?: ForgeStatusReadOptions,
   ): Promise<PullRequestStatus | null>;
-  defaultBranch?(project: ProjectRecord): Promise<string>;
+  /** The repository's default branch. An answer serves for up to an hour, so a
+   *  renamed default branch is seen that much later; `fresh` reads it again,
+   *  for a decision that must not rest on a stale name. */
+  defaultBranch?(project: ProjectRecord, options?: { fresh?: boolean }): Promise<string>;
   /** Head branches of the repository's open pull requests, excluding pull
    *  requests from forks, or `null` when the list is unavailable or incomplete.
    *  One listing serves every session of the repository for up to a minute,
