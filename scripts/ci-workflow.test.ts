@@ -4292,19 +4292,58 @@ describe('managed installer CI acceptance', () => {
     expect(step?.run).not.toContain('verity-backup-restore-smoke');
     expect(runner?.run).toContain('--file deploy/gvisor-ci.Dockerfile');
     expect(runner?.run).toContain('--file deploy/managed-install-ci.Dockerfile');
-    expect(runner?.run).toContain(
-      `deploy/bin/verity-backup-restore-smoke "\${RECOVERY_LEG#recovery-}" "$VERITY_CI_IMAGE" "$recovery_dind_image" "${archive}"`,
-    );
+    for (const leg of legs) {
+      const fixtureTag = `verity-recovery:123-1-${leg}`;
+      const result = spawnSync(
+        'bash',
+        [
+          '-c',
+          [
+            'docker() { :; }',
+            'function deploy/bin/verity-backup-restore-smoke() { printf "%s\\n" "$@"; }',
+            runner?.run,
+          ].join('\n'),
+        ],
+        {
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            GITHUB_RUN_ID: '123',
+            GITHUB_RUN_ATTEMPT: '1',
+            RECOVERY_LEG: leg,
+            RUNNER_TEMP: '/runner-temp',
+            ...job.env,
+          },
+        },
+      );
+      expect(result.stderr).toBe('');
+      expect(result.status).toBe(0);
+      expect(result.stdout.trim().split('\n')).toEqual([
+        leg.slice('recovery-'.length),
+        job.env.VERITY_CI_IMAGE,
+        fixtureTag,
+        archive
+          .replace('$RUNNER_TEMP', '/runner-temp')
+          .replace('$VERITY_CI_IMAGE_ARCHIVE', job.env.VERITY_CI_IMAGE_ARCHIVE),
+      ]);
+    }
   });
 
   it('requires the complete server-image matrix in the aggregate verdict', () => {
     const aggregate = workflow.jobs['ci-checks'];
     expect(aggregate.needs).toContain('server-image');
-    expect(
-      aggregate.steps.find((entry) => entry.name === 'Verify all required jobs succeeded')?.run,
-    ).toContain(
-      'require_when_changed server-image "${{ needs.server-image.result }}" "${{ needs.resolve-check-plan.outputs.server_image }}"',
-    );
+    const verdict =
+      aggregate.steps.find((entry) => entry.name === 'Verify all required jobs succeeded')?.run ??
+      '';
+    for (const result of ['success', 'failure', 'skipped']) {
+      const shell = verdict
+        .replaceAll('${{ needs.server-image.result }}', result)
+        .replace(/\$\{\{ needs\.[\w-]+\.result \}\}/g, 'success')
+        .replace(/\$\{\{ needs\.resolve-check-plan\.outputs\.[\w_]+ \}\}/g, 'true');
+      const check = spawnSync('bash', ['-c', shell], { encoding: 'utf8' });
+      expect(check.status).toBe(result === 'success' ? 0 : 1);
+      expect(check.stdout).toContain(`server-image result: ${result} (changed=true)`);
+    }
   });
 
   it('assigns every recovery scenario to exactly one part', () => {
