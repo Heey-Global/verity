@@ -22,7 +22,7 @@ const PROVIDER_BY_ENGINE: Record<string, Connection['provider']> = {
 };
 
 /** An account's name with whose it is, as the picker and the banner show it. */
-export function accountName(connection: Connection, engine: string): string {
+function accountName(connection: Connection, engine: string): string {
   const name = connection.label ?? (connection.id === undefined ? 'Server sign-in' : engine);
   return `${name} · ${connection.managed ? 'Managed' : 'Personal'}`;
 }
