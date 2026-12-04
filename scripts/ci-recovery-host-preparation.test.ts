@@ -249,6 +249,17 @@ describe('recovery matrix legs', () => {
     expect(new Set(assigned).size).toBe(assigned.length);
   });
 
+  it('checks recovery after aborts on both rejection and acceptance hosts', () => {
+    const body = (name: string) => parts.find(([, part]) => part === name)?.[2] ?? '';
+    expect(body('rejection')).toMatch(
+      /successful restore after all aborts'\n[\s\S]*?^run_driver assert-restored$/m,
+    );
+    // Keep publication abort and the installer acceptance on the same host.
+    expect(body('acceptance')).toMatch(
+      /interrupted publication and abort restore only owned resources'\n[\s\S]*?^run_driver assert-aborted\n\necho '--- recovery: preserved identity/m,
+    );
+  });
+
   it('runs distinct parts against the same candidate archive', async () => {
     expect(runners).toHaveLength(1);
     expect(legs.toSorted()).toEqual(parts.map(([, part]) => `recovery-${part}`).toSorted());

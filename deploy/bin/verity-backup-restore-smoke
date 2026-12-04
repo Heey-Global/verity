@@ -78,7 +78,6 @@ prepare_host() {
   phase_started=$SECONDS
   inner load --input "$archive" >/dev/null
   printf 'Recovery timing (%s): candidate loaded in %ss\n' "${daemon_name##*-}" "$((SECONDS - phase_started))"
-  phase_started=$SECONDS
   inner run -d --name restore-registry --publish 80:5000 --publish 443:5000 "$registry" >/dev/null
   for attempt in $(seq 1 120); do
     if inside curl --fail --silent http://127.0.0.1/v2/ >/dev/null; then break; fi
@@ -86,11 +85,14 @@ prepare_host() {
     sleep 0.25
   done
   inner tag "$image" "$repo:restore-acceptance"
+  phase_started=$SECONDS
   inner push --quiet "$repo:restore-acceptance" >/dev/null
+  printf 'Recovery timing (%s): candidate pushed in %ss\n' "${daemon_name##*-}" "$((SECONDS - phase_started))"
   digest=$(inner image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$repo:restore-acceptance" | awk -v prefix="$repo@sha256:" 'index($0,prefix)==1 {print;exit}')
   [[ $digest =~ ^ghcr.io/heey-global/verity/verity-server@sha256:[a-f0-9]{64}$ ]]
+  phase_started=$SECONDS
   inner pull --quiet "$digest" >/dev/null
-  printf 'Recovery timing (%s): candidate available by digest in %ss\n' "${daemon_name##*-}" "$((SECONDS - phase_started))"
+  printf 'Recovery timing (%s): candidate pulled by digest in %ss\n' "${daemon_name##*-}" "$((SECONDS - phase_started))"
   inside mkdir -p "$root"
   host_docker cp "$repo_root/.github/scripts/backup-restore-docker.mjs" "$daemon_name:$root/driver.mjs"
   host_docker cp "$repo_root/.github/scripts/backup-restore-diagnostics.mjs" "$daemon_name:$root/backup-restore-diagnostics.mjs"
@@ -354,12 +356,6 @@ for effect in verify stage trial review; do
   run_driver advance
   run_driver abort
 done
-echo '--- recovery: interrupted publication and abort restore only owned resources'
-prepare_reviewed
-expect_interruption promote
-run_driver abort
-run_driver assert-aborted
-
 echo '--- recovery: successful restore after all aborts'
 prepare_reviewed
 run_driver late-revoke
@@ -367,9 +363,15 @@ run_driver advance
 run_driver assert-restored
 run_driver advance
 inside jq -e '.phase == "accepted"' "$root/host/restore/job" >/dev/null
-echo 'Recovery rejection passed: capture and ENOSPC, wrong key, unauthenticated release, damaged snapshot, insufficient storage, unsupported release, missing revocation history, interrupted preparation, interrupted publication and successful restore after aborts.'
+echo 'Recovery rejection passed: capture and ENOSPC, wrong key, unauthenticated release, damaged snapshot, insufficient storage, unsupported release, missing revocation history, interrupted preparation and successful restore after aborts.'
 ;;
 acceptance)
+echo '--- recovery: interrupted publication and abort restore only owned resources'
+prepare_reviewed
+expect_interruption promote
+run_driver abort
+run_driver assert-aborted
+
 echo '--- recovery: preserved identity, master authentication and restart-safe acceptance'
 prepare_reviewed
 run_driver late-revoke
@@ -435,7 +437,7 @@ run_driver assert-aborted
 
 echo '--- recovery: new identity retains no old device credentials'
 accept_new_identity
-echo 'Recovery acceptance passed: capture and ENOSPC, preserved identity, root helper, identity rotation, interrupted rollback and new identity.'
+echo 'Recovery acceptance passed: capture and ENOSPC, interrupted publication, preserved identity, root helper, identity rotation, interrupted rollback and new identity.'
 ;;
 ownership)
 echo '--- recovery: two independently accepted hosts retain and collect only owned repositories'
