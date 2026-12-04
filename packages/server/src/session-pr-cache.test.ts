@@ -640,7 +640,7 @@ it('retries a failed read of a dormant session on the failure backoff', async ()
 // Merged sessions were most of the overview's GitHub quota: each was re-read
 // every five minutes for a head lookup and its merge commit's workflow runs,
 // though a green merged pull request no longer changes on its own.
-describe('a merged pull request with green CI', () => {
+describe('a merged pull request whose CI has finished', () => {
   const green: PullRequestStatus = {
     ...pr,
     pipeline: 'success',
@@ -666,9 +666,53 @@ describe('a merged pull request with green CI', () => {
     expect(await reads({ ...green, phase: 'closed' }, true)).toBe(24);
   });
 
-  it('keeps the five-minute cadence while CI is unfinished or failed', async () => {
-    // A failure is reported fail-fast, and a re-run on the merge commit is common.
-    expect(await reads({ ...green, phase: 'merged', pipeline: 'failure' }, true)).toBe(24);
+  // Release and deployment workflows on a default branch fail regularly; a
+  // merged session cannot act on them. Kept at five minutes, about half of
+  // all merged sessions stayed the overview's largest GitHub consumer.
+  it('is read by the sweep every half hour when a run on the merge commit failed', async () => {
+    const failed: PullRequestStatus = {
+      ...pr,
+      phase: 'merged',
+      pipeline: 'failure',
+      checks: { completed: 3, total: 3, successful: 2, failed: 1, pending: 0 },
+    };
+    expect(await reads(failed, true)).toBe(WINDOW_MS / SETTLED_MERGED_READ_MS);
+    expect(await reads(failed, false)).toBe(24);
+    // A provider that does not count a queued run as pending.
+    expect(
+      await reads(
+        {
+          ...failed,
+          checks: { completed: 2, total: 3, successful: 1, failed: 1, pending: 0 },
+        },
+        true,
+      ),
+    ).toBe(24);
+    // Without any registered run a failure is not the merge commit's result.
+    expect(
+      await reads(
+        {
+          ...failed,
+          checks: { completed: 0, total: 0, successful: 0, failed: 0, pending: 0 },
+        },
+        true,
+      ),
+    ).toBe(24);
+  });
+
+  it('keeps the five-minute cadence while CI is unfinished', async () => {
+    // A failure is reported fail-fast, while the other runs may still change it.
+    expect(
+      await reads(
+        {
+          ...pr,
+          phase: 'merged',
+          pipeline: 'failure',
+          checks: { completed: 1, total: 3, successful: 0, failed: 1, pending: 2 },
+        },
+        true,
+      ),
+    ).toBe(24);
     expect(await reads({ ...pr, phase: 'merged', pipeline: 'running' }, true)).toBe(24);
     expect(await reads({ ...pr, phase: 'merged', pipeline: 'pending' }, true)).toBe(24);
     // Just merged: both providers read the merge commit, which has no runs yet.

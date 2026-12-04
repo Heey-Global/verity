@@ -44,6 +44,12 @@ type GitHubReader =
   | 'viewer'
   /** The pull request a session's overview and branch strip show. */
   | 'session-overview'
+  /** The same reads when no one asked for them: the session sweep, the session
+   * list's refresh and agent activity. Without it a report counted them as the
+   * overview's, and nothing told a viewer's read from the server's own. A read
+   * that a viewer and the background share counts for whichever started it, so
+   * the split is close, not exact. */
+  | 'session-background'
   /** Session storage asking whether a session's branch still has a pull request. */
   | 'session-storage';
 

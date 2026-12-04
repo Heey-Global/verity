@@ -83,19 +83,36 @@ function foregroundInterval(entry: Entry): number {
  * unless CI is running there. */
 export const DORMANT_READ_MS = 30 * 60_000;
 
-/** How seldom the sweep reads a merged pull request whose merge commit's CI
- * has finished green. It no longer changes on its own: new commits or a new pull
- * request on the branch come from the session's activity, which forgets the
- * observation and reads it again at once. Re-reading every such session every
- * five minutes cost two GitHub requests each (the head lookup and the merge
- * commit's workflow runs) and made merged sessions most of the overview's
- * quota. A closed pull request can be reopened on the forge without any session
- * activity, so it keeps the shorter cadence. A failure is not settled either: it
- * is reported while other jobs may still run, and a re-run is the usual next
- * step. Workflows that start only later on the merge commit, and a new pull
- * request someone opens on the forge for the branch without any session
- * activity, are seen up to this long late in the overview. */
+/** How seldom the sweep reads a merged pull request once every run on its
+ * merge commit has finished, green or not. It no longer changes on its own: new
+ * commits or a new pull request on the branch come from the session's activity,
+ * which forgets the observation and reads it again at once. A failed run counts
+ * as finished too: on a default branch release and deployment workflows fail
+ * regularly, and the merged session cannot act on them, so about half of all
+ * merged sessions were re-read every five minutes for as long as they existed.
+ * Re-reading cost two GitHub requests each (the head lookup and the merge
+ * commit's workflow runs). A closed pull request can be reopened on the forge
+ * without any session activity, so it keeps the shorter cadence, as does a merge
+ * with runs still pending or with no run registered yet: a failure is reported
+ * as soon as one run fails, while others may still run. Workflows that register
+ * only after every listed run has finished, a re-run on the merge commit, and a
+ * new pull request someone opens on the forge for the branch without any
+ * session activity, are seen up to this long late in the overview. */
 export const SETTLED_MERGED_READ_MS = 30 * 60_000;
+
+function settledMerge(status: PullRequestStatus): boolean {
+  const { checks, pipeline } = status;
+  if (status.phase !== 'merged') return false;
+  if (pipeline === 'success') return true;
+  // A failure is reported as soon as one run fails; only once none is pending
+  // is it the merge commit's final result.
+  return (
+    pipeline === 'failure' &&
+    checks.total > 0 &&
+    checks.pending === 0 &&
+    checks.completed === checks.total
+  );
+}
 
 function interval(entry: Entry, background: boolean, dormant = false): number {
   const base = activeInterval(entry, background);
@@ -109,9 +126,7 @@ function interval(entry: Entry, background: boolean, dormant = false): number {
 function activeInterval(entry: Entry, background: boolean): number {
   if (entry.failures > 0) return Math.min(300_000, 30_000 * 2 ** (entry.failures - 1));
   if (entry.status !== null && entry.status.phase !== 'open')
-    return background && entry.status.phase === 'merged' && entry.status.pipeline === 'success'
-      ? SETTLED_MERGED_READ_MS
-      : 300_000;
+    return background && settledMerge(entry.status) ? SETTLED_MERGED_READ_MS : 300_000;
   if (!background) return foregroundInterval(entry);
   if (entry.status === null) return Math.min(300_000, 30_000 * 2 ** (entry.quietReads - 1));
   if (entry.status.pipeline === 'running' || entry.status.pipeline === 'pending') return 30_000;
