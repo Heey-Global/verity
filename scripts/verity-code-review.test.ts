@@ -535,6 +535,19 @@ describe('verity-code-review session backend', () => {
       ).toBe('<unset>');
     });
 
+    // A turn on another of its person's accounts must review on that account.
+    it("names the turn's account in the re-supplied placeholder", async () => {
+      const base = await connector();
+      const account = '0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e';
+      expect(
+        reviewerToken({
+          VERITY_CLAUDE_EGRESS: '1',
+          ANTHROPIC_BASE_URL: base,
+          VERITY_SESSION_ACCOUNT: account,
+        }),
+      ).toBe(`${CLAUDE_EGRESS_PLACEHOLDER}.${account}`);
+    });
+
     it('re-supplies it on a Sandbox image that predates the marker', async () => {
       const base = await connector();
       expect(reviewerToken({ ANTHROPIC_BASE_URL: base })).toBe(CLAUDE_EGRESS_PLACEHOLDER);
@@ -597,7 +610,7 @@ describe('verity-code-review session backend', () => {
     // The wrapper is plain shell in the container image and cannot import the
     // TypeScript source of truth, so the copy is asserted here instead.
     expect(readFileSync(review, 'utf8')).toContain(
-      `CLAUDE_CODE_OAUTH_TOKEN=${CLAUDE_EGRESS_PLACEHOLDER}`,
+      `egress_placeholder=${CLAUDE_EGRESS_PLACEHOLDER}`,
     );
   });
 

@@ -120,9 +120,15 @@ export interface CodexEgressGatewayHandlerOptions {
   listenerAuthority: string;
   authenticatePeer: (socket: Socket) => string | undefined;
   /** Each resolves the login for the authenticated peer behind `socket`. */
-  credential: (socket: Socket) => Promise<CodexGatewayCredential>;
+  /** `connectionId` is the account the sandbox's bearer names; absent for its
+   *  person's default. */
+  credential: (socket: Socket, connectionId?: string) => Promise<CodexGatewayCredential>;
   opencodeCredential?: (socket: Socket) => { baseUrl: string; apiKey: string } | undefined;
-  refreshAfterUnauthorized?: (previousAccessToken: string, socket: Socket) => Promise<unknown>;
+  refreshAfterUnauthorized?: (
+    previousAccessToken: string,
+    socket: Socket,
+    connectionId?: string,
+  ) => Promise<unknown>;
   forward?: CodexEgressForward;
   /** Called exactly once for each request. Observer failures never affect egress. */
   onRequestEnd?: CodexEgressRequestObserver;
@@ -247,6 +253,7 @@ async function handleRequest(
     const method = request.method ?? 'GET';
     const isOpenCode = (request.url ?? '').startsWith('/opencode/');
     let previousAccessToken: string | undefined;
+    let previousConnectionId: string | undefined;
     const authorized = isOpenCode
       ? (() => {
           const credential = options.opencodeCredential?.(request.socket);
@@ -269,8 +276,9 @@ async function handleRequest(
             url: new URL(request.url ?? '/', CODEX_EGRESS_ORIGIN),
             headers: requestHeaders(request),
           });
-          const credential = await options.credential(request.socket);
+          const credential = await options.credential(request.socket, validated.connectionId);
           previousAccessToken = credential.accessToken;
+          previousConnectionId = validated.connectionId;
           return injectCodexEgressCredential(validated, credential);
         })();
     const upstream = await forward({
@@ -289,7 +297,7 @@ async function handleRequest(
     // request, but preserve this upstream response exactly as Codex received it.
     if (upstream.status === 401 && previousAccessToken && options.refreshAfterUnauthorized) {
       void options
-        .refreshAfterUnauthorized(previousAccessToken, request.socket)
+        .refreshAfterUnauthorized(previousAccessToken, request.socket, previousConnectionId)
         .catch(() => undefined);
     }
     sentStatus = upstream.status;

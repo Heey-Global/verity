@@ -15,6 +15,7 @@ import { qaCaseSessionsMigration } from './qa-case-sessions-migration.js';
 import { qaRepairNowMigration } from './qa-repair-now-migration.js';
 import { personalOverviewMigration } from './personal-overview-migration.js';
 import { sessionIssueLinksMigration } from './session-issue-links-migration.js';
+import { providerConnectionsMigration } from './provider-connections-migration.js';
 import { qaMetricsMigration } from './qa-metrics-migration.js';
 import { sessionProcessReportsMigration } from './session-process-reports-migration.js';
 import { sessionEventStatsDeleteMigration } from './session-event-stats-delete-migration.js';
@@ -805,3 +806,5 @@ migrations['0256_secret_usage_audit'] = {
     await installSecretAuditEventConstraints(db, false);
   },
 };
+
+migrations['0257_provider_connections'] = providerConnectionsMigration;

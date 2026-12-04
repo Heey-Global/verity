@@ -6,38 +6,57 @@ import { createPersonalProviderCredentials } from './personal-provider-credentia
 
 type Kind = 'claude' | 'codex' | 'opencode';
 
+/** A stable account id per row key, shaped like the store's. */
+const idOf = (key: string): string => {
+  const hex = createHash('sha256').update(key).digest('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+};
+
+/** Rows keyed `user/provider` (the default account) or `user/provider/extra`. */
 function memoryStore(active = new Set(['lena', 'mia'])) {
   const rows = new Map<string, { credential: string; baseUrl?: string | null }>();
   const reads: Array<() => void> = [];
+  const connection = (key: string) => {
+    const row = rows.get(key);
+    if (row === undefined) return undefined;
+    const [userId, provider, extra] = key.split('/') as [string, Kind, string | undefined];
+    return {
+      id: idOf(key),
+      userId,
+      provider,
+      kind: 'personal' as const,
+      label: null,
+      credential: row.credential,
+      baseUrl: row.baseUrl ?? null,
+      models: null,
+      managedBy: null,
+      isDefault: extra === undefined,
+      updatedAt: new Date(0),
+    };
+  };
+  const keyOf = (id: string) => [...rows.keys()].find((key) => idOf(key) === id);
   const store = {
     isActiveLocalUser: async (userId: string) => active.has(userId),
     userProviderConnections: {
-      get: async (userId: string, provider: Kind) => {
+      get: async (userId: string, provider: Kind) => connection(`${userId}/${provider}`),
+      getById: async (id: string) => {
         reads.shift()?.();
-        const row = rows.get(`${userId}/${provider}`);
-        return row === undefined ? undefined : { userId, provider, ...row };
+        const key = keyOf(id);
+        return key === undefined ? undefined : connection(key);
       },
-      set: async (
-        userId: string,
-        provider: Kind,
-        value: { credential: string; baseUrl?: string },
-      ) => {
-        rows.set(`${userId}/${provider}`, value);
-      },
-      delete: async (userId: string, provider: Kind) => {
-        rows.delete(`${userId}/${provider}`);
+      updateCredential: async (id: string, input: { credential: string }, expected?: string) => {
+        reads.shift()?.();
+        const key = keyOf(id);
+        const row = key === undefined ? undefined : rows.get(key);
+        if (key === undefined || row === undefined) return false;
+        if (expected !== undefined && row.credential !== expected) return false;
+        rows.set(key, { ...row, credential: input.credential });
+        return true;
       },
       listByProvider: async (provider: Kind) =>
-        [...rows.entries()]
-          .filter(([key]) => key.endsWith(`/${provider}`))
-          .map(([key, row]) => ({
-            userId: key.split('/')[0]!,
-            provider,
-            credential: row.credential,
-            baseUrl: row.baseUrl ?? null,
-            models: null,
-            updatedAt: new Date(0),
-          })),
+        [...rows.keys()]
+          .filter((key) => key.split('/')[1] === provider)
+          .map((key) => connection(key)!),
     },
   };
   return { store: store as never, rows, reads };
@@ -111,7 +130,7 @@ describe('personal provider credentials', () => {
         new ClaudeOAuthResolutionError('relogin_required', 'invalid_grant' as never),
       ),
     });
-    const projected = await relogin.people(new Map([['lena', 'stale-token']]));
+    const projected = await relogin.people(new Map([[idOf('lena/claude'), 'stale-token']]));
     expect(projected.people).toEqual([
       { userId: 'lena', opencode: { baseUrl: 'https://llm.example/v1', apiKey: 'oc-key' } },
     ]);
@@ -120,7 +139,60 @@ describe('personal provider credentials', () => {
       store,
       createClaudeTokenProvider: refreshing(new Error('network down')),
     });
-    const kept = await transient.people(new Map([['lena', 'last-token']]));
-    expect(kept.people[0]?.claude).toEqual({ accessToken: 'last-token' });
+    const kept = await transient.people(new Map([[idOf('lena/claude'), 'last-token']]));
+    expect(kept.people[0]?.claude).toEqual({
+      accessToken: 'last-token',
+      connectionId: idOf('lena/claude'),
+    });
+  });
+
+  // A second account is served only to a turn that names it, and replacing one
+  // account's login must not discard another account's pending refresh.
+  it('projects each account on its own and drops only the refresher a write touches', async () => {
+    const { store, rows } = memoryStore(new Set(['lena']));
+    let built = 0;
+    const credentials = createPersonalProviderCredentials({
+      store,
+      createClaudeTokenProvider: (opts = {}) => {
+        built += 1;
+        return refreshing()(opts);
+      },
+    });
+    rows.set('lena/claude', { credential: 'pro' });
+    rows.set('lena/claude/max', { credential: 'max' });
+    rows.set('lena/codex/work', { credential: 'codex-work' });
+    const { people } = await credentials.people();
+    expect(people).toEqual([
+      {
+        userId: 'lena',
+        claude: { accessToken: 'token:pro', connectionId: idOf('lena/claude') },
+        accounts: [
+          { connectionId: idOf('lena/claude/max'), claude: { accessToken: 'token:max' } },
+          {
+            connectionId: idOf('lena/codex/work'),
+            codex: { sourceRevision: digest('codex-work'), authJson: 'codex-work' },
+          },
+        ],
+      },
+    ]);
+    expect(built).toBe(2);
+    await credentials.persist('lena', 'claude', async () => undefined, idOf('lena/claude/max'));
+    await credentials.claudeAccessToken('lena');
+    await credentials.claudeAccessToken('lena', idOf('lena/claude/max'));
+    // Only the touched account's refresher was rebuilt.
+    expect(built).toBe(3);
+  });
+
+  // Choosing another default writes no login, yet changes which account the
+  // bare placeholder serves: the gateway must hear of it all the same.
+  it('announces a write that touches no login, such as a new default', async () => {
+    const { store } = memoryStore();
+    const credentials = createPersonalProviderCredentials({ store });
+    let announced = 0;
+    credentials.onChanged(() => {
+      announced += 1;
+    });
+    await credentials.persist('lena', 'claude', async () => undefined, null);
+    expect(announced).toBe(1);
   });
 });
