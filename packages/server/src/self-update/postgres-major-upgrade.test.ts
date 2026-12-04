@@ -1,0 +1,398 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { ContainerSpec } from '../docker.js';
+import {
+  POSTGRES_UPGRADE_FILE,
+  POSTGRES_UPGRADE_SCRIPTS,
+  pullRequestedPostgresUpgrade,
+  readPostgresUpgrade,
+  releasePostgresMajorUpgrade,
+  revertPostgresMajorUpgrade,
+  runPostgresMajorUpgrade,
+  writePostgresUpgrade,
+  type PostgresMajorUpgradeOptions,
+  type PostgresUpgradeDocker,
+  type PostgresUpgradeRecord,
+} from './postgres-major-upgrade.js';
+
+const OLD = `postgres:18-alpine@sha256:${'1'.repeat(64)}`;
+const NEW = `postgres:19-alpine@sha256:${'2'.repeat(64)}`;
+const UPDATE_ID = '0b5e7d2c-8f43-4a8e-9c1d-2f6a7b8c9d0e';
+const NETWORK = 'verity-net';
+const VOLUME = 'verity_verity-db';
+const majorOf = (image: string): number => (image === NEW ? 19 : 18);
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+/** Under the worktree, not /tmp: the prepare script demands real free space. */
+function temporary(): string {
+  mkdirSync('.cache', { recursive: true });
+  const root = mkdtempSync(join(process.cwd(), '.cache', 'pg-upgrade-'));
+  roots.push(root);
+  return root;
+}
+
+interface Container {
+  id: string;
+  spec: Partial<ContainerSpec> & { name: string };
+  image: string;
+  running: boolean;
+  env: string[];
+  exitCode?: number;
+  output?: string;
+}
+
+/**
+ * Docker with one serving PostgreSQL. Volume scripts run for real against `volume`;
+ * a staging server "initialises" its `PGDATA` there; clients answer from `answers`.
+ */
+function host(
+  options: {
+    fingerprints?: { old: string; new: string };
+    servedMajorAfterSwitch?: number;
+    failTransfer?: boolean;
+  } = {},
+) {
+  const volume = temporary();
+  const state = temporary();
+  mkdirSync(join(volume, '18', 'docker'), { recursive: true });
+  writeFileSync(join(volume, '18', 'docker', 'PG_VERSION'), '18\n');
+  const containers = new Map<string, Container>();
+  const replaced: Array<{ image: string; env: Record<string, string> }> = [];
+  const steps: string[] = [];
+  let next = 0;
+  const postgres: Container = {
+    id: 'pg',
+    spec: { name: 'verity-postgres-1', labels: { 'com.docker.compose.service': 'postgres' } },
+    image: OLD,
+    running: true,
+    env: ['PGDATA=/var/lib/postgresql/18/docker', 'PG_MAJOR=18'],
+  };
+  containers.set(postgres.id, postgres);
+  const fingerprints = options.fingerprints ?? {
+    old: `fingerprint:3:${'a'.repeat(32)}`,
+    new: `fingerprint:3:${'a'.repeat(32)}`,
+  };
+
+  const run = (container: Container): void => {
+    const name = container.spec.name;
+    const env = Object.fromEntries(
+      (container.spec.env ?? []).map((entry) => [
+        entry.split('=')[0],
+        entry.slice(entry.indexOf('=') + 1),
+      ]),
+    );
+    const role = /verity-managed-postgres-(.+)-g\d+$/.exec(name)?.[1] ?? name;
+    steps.push(role);
+    container.exitCode = 0;
+    container.output = '';
+    if (container.spec.entrypoint?.[0] === 'sh' && container.spec.volumeMounts?.length === 1) {
+      const script = String(container.spec.command?.[0]).replaceAll(
+        POSTGRES_UPGRADE_SCRIPTS.root,
+        volume,
+      );
+      try {
+        container.output = execFileSync('sh', ['-c', script], {
+          env: { PATH: process.env.PATH, ...env },
+          encoding: 'utf8',
+        });
+      } catch (error) {
+        container.exitCode = (error as { status: number }).status;
+        container.output = String((error as { stdout: string }).stdout);
+      }
+    } else if (role === 'upgrade') {
+      // The staging server initialises its cluster where PGDATA says.
+      const pgdata = String(env.PGDATA).replace(POSTGRES_UPGRADE_SCRIPTS.root, volume);
+      mkdirSync(pgdata, { recursive: true });
+      writeFileSync(join(pgdata, 'PG_VERSION'), '19\n');
+    } else if (role === 'upgrade-transfer') {
+      if (options.failTransfer === true) {
+        container.exitCode = 3;
+        container.output = 'psql: ERROR: relation already exists';
+      } else container.output = 'transferred';
+    } else if (role === 'upgrade-check-old') container.output = fingerprints.old;
+    else if (role === 'upgrade-check-new') container.output = fingerprints.new;
+    else if (role === 'version') {
+      const major =
+        postgres.image === NEW ? (options.servedMajorAfterSwitch ?? 19) : majorOf(postgres.image);
+      container.output = `${String(major)}0001`;
+    } else if (role === 'proof') container.output = '1';
+  };
+
+  const docker: PostgresUpgradeDocker = {
+    listContainers: async () =>
+      [...containers.values()].map((item) => ({
+        id: item.id,
+        names: [item.spec.name],
+        labels: item.spec.labels ?? {},
+      })) as never,
+    inspectContainer: async (id) => {
+      const item = containers.get(id);
+      if (item === undefined)
+        throw Object.assign(new Error('gone'), { kind: 'container_not_found' });
+      return {
+        id,
+        running: item.running,
+        image: item.image,
+        labels: item.spec.labels ?? {},
+        env: item.env,
+        networks: { [NETWORK]: { ipAddress: '10.0.0.2' } },
+        mounts:
+          item === postgres
+            ? [{ type: 'volume', name: VOLUME, destination: '/var/lib/postgresql' }]
+            : [],
+      };
+    },
+    createContainer: async (spec) => {
+      const id = `c${String(++next)}`;
+      containers.set(id, { id, spec, image: spec.image, running: false, env: spec.env ?? [] });
+      return { id } as never;
+    },
+    startContainer: async (id) => {
+      const item = containers.get(id)!;
+      item.running = true;
+      run(item);
+    },
+    waitContainer: async (id) => containers.get(id)!.exitCode ?? 0,
+    containerLogs: async (id) => containers.get(id)?.output ?? '',
+    stopContainer: async (id) => {
+      const item = containers.get(id);
+      if (item !== undefined) item.running = false;
+    },
+    removeContainer: async (id) => {
+      containers.delete(id);
+    },
+    imageExists: async () => true,
+    inspectImageEnv: async (image) => [
+      `PGDATA=/var/lib/postgresql/${String(majorOf(image))}/docker`,
+      `PG_MAJOR=${String(majorOf(image))}`,
+    ],
+    inspectImageLabels: async () => ({}),
+    replaceContainerImage: async (id, image, _labels, config) => {
+      replaced.push({ image, env: config?.env ?? {} });
+      const item = containers.get(id)!;
+      item.image = image;
+      item.env = Object.entries(config?.env ?? {}).map(([key, value]) => `${key}=${value}`);
+      return id;
+    },
+  };
+
+  const record: PostgresUpgradeRecord = {
+    format: 1,
+    updateId: UPDATE_ID,
+    fromMajor: 18,
+    toMajor: 19,
+    fromImage: null,
+    toImage: NEW,
+    phase: 'requested',
+    updatedAt: new Date(0).toISOString(),
+    failure: null,
+  };
+  const options_ = async (): Promise<PostgresMajorUpgradeOptions> => ({
+    docker,
+    root: state,
+    record: (await readPostgresUpgrade(state))!,
+    serverImage: `ghcr.io/heey-global/verity/verity-server@sha256:${'3'.repeat(64)}`,
+    deploymentId: 'managed-1',
+    network: NETWORK,
+    platform: 'linux/amd64',
+    user: '1000:1000',
+    databaseUrl: 'postgres://verity:secret@postgres:5432/verity',
+    generation: 7,
+    proofTimeoutMs: 0,
+    sleep: async () => undefined,
+  });
+  return {
+    volume,
+    state,
+    record,
+    docker,
+    postgres,
+    replaced,
+    steps,
+    containers,
+    options: options_,
+  };
+}
+
+const listing = (volume: string): string[] =>
+  execFileSync('ls', ['-A', volume], { encoding: 'utf8' }).split('\n').filter(Boolean).sort();
+
+describe('a guided PostgreSQL major upgrade', () => {
+  it('builds the new cluster beside the old one and switches the container onto it', async () => {
+    const h = host();
+    await writePostgresUpgrade(h.state, h.record);
+    await runPostgresMajorUpgrade(await h.options());
+
+    const record = await readPostgresUpgrade(h.state);
+    expect(record).toMatchObject({ phase: 'switched', fromImage: OLD, failure: null });
+    // The old cluster is untouched and still in place until the Server is activated.
+    expect(listing(h.volume)).toEqual(['18', '19']);
+    expect(readFileSync(join(h.volume, '19', 'docker', 'PG_VERSION'), 'utf8')).toBe('19\n');
+    // PGDATA and PG_MAJOR come from the TARGET image, never inherited from the old
+    // container: an inherited 18 path would have 19 initialise an empty cluster there.
+    expect(h.replaced).toEqual([
+      { image: NEW, env: { PGDATA: '/var/lib/postgresql/19/docker', PG_MAJOR: '19' } },
+    ]);
+    expect(h.steps.filter((step) => step.startsWith('upgrade'))).toEqual([
+      'upgrade-prepare',
+      'upgrade',
+      'upgrade-transfer',
+      'upgrade-check-old',
+      'upgrade-check-new',
+      'upgrade-switch',
+    ]);
+    // Nothing of the operation is left running beside the database.
+    expect([...h.containers.keys()]).toEqual(['pg']);
+  });
+
+  it('stages under PGDATA in a dot-directory the major detection does not see', async () => {
+    const h = host();
+    await writePostgresUpgrade(h.state, h.record);
+    await runPostgresMajorUpgrade(await h.options());
+    // Read back from what the staging server was told, not restated.
+    const detection = readFileSync('deploy/bin/verity-postgres-image', 'utf8');
+    expect(detection).toContain('/var/lib/postgresql/*/docker/PG_VERSION');
+    expect(
+      execFileSync('sh', ['-c', `cd ${h.volume} && echo */docker`], { encoding: 'utf8' }).trim(),
+    ).toBe('18/docker 19/docker');
+  });
+
+  it('refuses a copy whose fingerprint differs and leaves the old major serving', async () => {
+    const h = host({
+      fingerprints: {
+        old: `fingerprint:3:${'a'.repeat(32)}`,
+        new: `fingerprint:2:${'b'.repeat(32)}`,
+      },
+    });
+    await writePostgresUpgrade(h.state, h.record);
+    await expect(runPostgresMajorUpgrade(await h.options())).rejects.toThrow(/does not match/);
+    expect(await readPostgresUpgrade(h.state)).toMatchObject({
+      phase: 'reverted',
+      failure: expect.stringMatching(/does not match/) as unknown,
+    });
+    expect(h.replaced).toEqual([]);
+    expect(h.postgres.image).toBe(OLD);
+    expect(listing(h.volume)).toEqual(['18']);
+  });
+
+  it('discards a failed import without touching the old cluster', async () => {
+    const h = host({ failTransfer: true });
+    await writePostgresUpgrade(h.state, h.record);
+    await expect(runPostgresMajorUpgrade(await h.options())).rejects.toThrow(/exited 3/);
+    expect(listing(h.volume)).toEqual(['18']);
+    expect(readFileSync(join(h.volume, '18', 'docker', 'PG_VERSION'), 'utf8')).toBe('18\n');
+  });
+
+  it('puts the old major back when the switched server is not the new one', async () => {
+    const h = host({ servedMajorAfterSwitch: 18 });
+    await writePostgresUpgrade(h.state, h.record);
+    await expect(runPostgresMajorUpgrade(await h.options())).rejects.toThrow(/after the switch/);
+    expect(h.replaced.map((entry) => entry.image)).toEqual([NEW, OLD]);
+    expect(h.replaced[1]!.env).toEqual({ PGDATA: '/var/lib/postgresql/18/docker', PG_MAJOR: '18' });
+    expect(listing(h.volume)).toEqual(['.verity-failed-19-0b5e7d2c', '18']);
+    expect((await readPostgresUpgrade(h.state))?.phase).toBe('reverted');
+  });
+
+  it('resumes an interrupted switch by proving it, not by switching twice', async () => {
+    const h = host();
+    await writePostgresUpgrade(h.state, h.record);
+    await runPostgresMajorUpgrade(await h.options());
+    await writePostgresUpgrade(h.state, {
+      ...(await readPostgresUpgrade(h.state))!,
+      phase: 'switching',
+    });
+    await runPostgresMajorUpgrade(await h.options());
+    expect(h.replaced).toHaveLength(1);
+    expect((await readPostgresUpgrade(h.state))?.phase).toBe('switched');
+  });
+
+  it('keeps the new major once released and retains the old cluster beside it', async () => {
+    const h = host();
+    await writePostgresUpgrade(h.state, h.record);
+    await runPostgresMajorUpgrade(await h.options());
+    await releasePostgresMajorUpgrade(await h.options());
+    expect(listing(h.volume)).toEqual(['.verity-previous-18-0b5e7d2c', '19']);
+    expect((await readPostgresUpgrade(h.state))?.phase).toBe('released');
+    // A rollback after release has nothing to undo: the Server may have written to 19.
+    await revertPostgresMajorUpgrade(await h.options());
+    expect(h.replaced).toHaveLength(1);
+    expect(listing(h.volume)).toEqual(['.verity-previous-18-0b5e7d2c', '19']);
+  });
+
+  it('puts a switched but unreleased upgrade back when the cutover rolls back', async () => {
+    const h = host();
+    await writePostgresUpgrade(h.state, h.record);
+    await runPostgresMajorUpgrade(await h.options());
+    await revertPostgresMajorUpgrade(await h.options());
+    expect(h.postgres.image).toBe(OLD);
+    expect(listing(h.volume)).toEqual(['.verity-failed-19-0b5e7d2c', '18']);
+    expect(await readPostgresUpgrade(h.state)).toMatchObject({
+      phase: 'reverted',
+      failure: 'the Server update was rolled back',
+    });
+  });
+
+  it('never moves a directory it did not create when reverting before the switch', async () => {
+    const h = host();
+    mkdirSync(join(h.volume, '19'));
+    await writePostgresUpgrade(h.state, h.record);
+    await expect(runPostgresMajorUpgrade(await h.options())).rejects.toThrow(
+      /already holds a PostgreSQL 19 directory/,
+    );
+    expect(listing(h.volume)).toEqual(['18', '19']);
+  });
+
+  it('refuses to start without room for a second cluster', () => {
+    const volume = temporary();
+    mkdirSync(join(volume, '18', 'docker'), { recursive: true });
+    writeFileSync(join(volume, '18', 'docker', 'PG_VERSION'), '18\n');
+    const script = POSTGRES_UPGRADE_SCRIPTS.prepare
+      .replaceAll(POSTGRES_UPGRADE_SCRIPTS.root, volume)
+      .replace("df -Pk . | awk 'NR == 2 {print $4}'", 'echo 1000');
+    let failure: { status: number; stdout: string } | undefined;
+    try {
+      execFileSync('sh', ['-c', script], {
+        env: { PATH: process.env.PATH, FROM: '18', TO: '19' },
+        encoding: 'utf8',
+        stdio: 'pipe',
+      });
+    } catch (error) {
+      failure = error as { status: number; stdout: string };
+    }
+    expect(failure?.status).toBe(4);
+    expect(failure?.stdout).toMatch(/needs \d+ KiB free in the data volume, 1000 KiB available/);
+  });
+
+  it('pulls the target of a requested upgrade before the window, and nothing else', async () => {
+    const h = host();
+    const pulled: string[] = [];
+    const pull = async (image: string) => {
+      pulled.push(image);
+    };
+    expect(await pullRequestedPostgresUpgrade(h.state, pull)).toBeUndefined();
+    await writePostgresUpgrade(h.state, h.record);
+    expect(await pullRequestedPostgresUpgrade(h.state, pull)).toBe(NEW);
+    await writePostgresUpgrade(h.state, { ...h.record, phase: 'released' });
+    await pullRequestedPostgresUpgrade(h.state, pull);
+    expect(pulled).toEqual([NEW]);
+    await writePostgresUpgrade(h.state, h.record);
+    await expect(
+      pullRequestedPostgresUpgrade(h.state, async () => {
+        throw new Error('registry unreachable');
+      }),
+    ).rejects.toThrow('registry unreachable');
+  });
+
+  it('treats a damaged record as a stop, never as "no upgrade"', async () => {
+    const h = host();
+    writeFileSync(join(h.state, POSTGRES_UPGRADE_FILE), '{"format":1}');
+    await expect(readPostgresUpgrade(h.state)).rejects.toThrow(/damaged/);
+    expect(existsSync(join(h.state, POSTGRES_UPGRADE_FILE))).toBe(true);
+  });
+});

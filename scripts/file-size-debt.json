@@ -28,7 +28,7 @@
   "packages/server/src/self-update/docker-update-preparation.test.ts": 1873,
   "packages/server/src/self-update/managed-server-owner.test.ts": 1726,
   "packages/server/src/self-update/updater-status.test.ts": 1852,
-  "packages/server/src/self-update/updater-status.ts": 1647,
+  "packages/server/src/self-update/updater-status.ts": 1646,
   "packages/server/src/server-activity.test.ts": 1559,
   "packages/server/src/server-infrastructure.test.ts": 2148,
   "packages/server/src/server-mcp-routes.ts": 2124,

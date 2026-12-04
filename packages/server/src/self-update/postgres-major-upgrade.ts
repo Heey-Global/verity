@@ -1,0 +1,833 @@
+import { randomUUID } from 'node:crypto';
+import { open, readFile, rename, unlink } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { ContainerSpec, DockerClient } from '../docker.js';
+import { MANAGED_DEPLOYMENT_LABEL, MANAGED_ROLE_LABEL } from './managed-server-owner.js';
+import {
+  createPostgresProbe,
+  findControlPlanePostgres,
+  majorOfServerVersionNum,
+  parseControlPlaneDatabaseUrl,
+  type ControlPlaneDatabaseAddress,
+  type PostgresProbe,
+} from './postgres-image.js';
+import { maintainedImage, readPostgresTargets, upgradeFrom } from './postgres-support.js';
+
+/**
+ * A guided PostgreSQL major upgrade of the control-plane database (ADR 0008 D14).
+ *
+ * It runs inside the quiesce window of an ordinary Server cutover to the SAME Server
+ * digest, where no process holds a database connection, so it inherits that window's
+ * maintenance mode, journal, resume and rollback instead of building its own. Only the
+ * database moves; the Server image on both sides of the cutover is the same one, which
+ * is what makes keeping the new major after the Server has written to it always safe.
+ *
+ * The new cluster is built beside the old one in the SAME data volume. PostgreSQL 18 and
+ * later keep `PGDATA` at `/var/lib/postgresql/<major>/docker`, so:
+ *
+ * 1. `stage`   — a staging server of the target major initialises
+ *                `.verity-upgrade-<to>/docker`, receives `pg_dumpall --globals-only`
+ *                and `pg_dump --create` of the old cluster, and must then match the old
+ *                cluster's fingerprint (tables and row counts, columns, constraints,
+ *                indexes, sequences, roles, settings, extensions, functions).
+ * 2. `switch`  — the staging directory becomes `<to>/` and the database container is
+ *                recreated on the target image with that image's `PGDATA`.
+ * 3. `release` — once the Server is activated against the new major, the old directory
+ *                moves to `.verity-previous-<from>-<id>`, where it stays until an
+ *                operator disposes of it.
+ *
+ * The old cluster is never written. Until `release`, `revert` puts the old image back
+ * onto its untouched directory and moves the new one aside, which loses nothing because
+ * no Server has written to the new cluster yet. After `release` the upgrade is kept: the
+ * Server serving on it is the same release that served on the old major.
+ *
+ * Dot-directories are invisible to the major detection of `deploy/bin/verity-postgres-image`
+ * (`/var/lib/postgresql/*\/docker`), so between `release` and disposal a host whose
+ * container was removed still reads as exactly one major.
+ */
+
+export const POSTGRES_UPGRADE_FILE = 'postgres-upgrade.json';
+const UPGRADE_ROLE = 'postgres-upgrade';
+const DATA_ROOT = '/var/lib/postgresql';
+const MAX_RECORD_BYTES = 16 * 1024;
+
+export type PostgresUpgradePhase =
+  | 'requested'
+  | 'staging'
+  | 'staged'
+  | 'switching'
+  | 'switched'
+  | 'released'
+  | 'reverting'
+  | 'reverted';
+
+const PHASES: ReadonlySet<string> = new Set<PostgresUpgradePhase>([
+  'requested',
+  'staging',
+  'staged',
+  'switching',
+  'switched',
+  'released',
+  'reverting',
+  'reverted',
+]);
+
+export interface PostgresUpgradeRecord {
+  readonly format: 1;
+  /** The update operation (journal `updateId`) this upgrade belongs to. */
+  readonly updateId: string;
+  readonly fromMajor: number;
+  readonly toMajor: number;
+  /** The image the old cluster ran on, recorded before anything was changed. */
+  readonly fromImage: string | null;
+  /** The maintained image of `toMajor`, from the installed release's catalog. */
+  readonly toImage: string;
+  readonly phase: PostgresUpgradePhase;
+  readonly updatedAt: string;
+  /** Why a staged or switched upgrade was put back. */
+  readonly failure: string | null;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const IMAGE = /^postgres:[A-Za-z0-9_][A-Za-z0-9._-]{0,127}@sha256:[a-f0-9]{64}$/;
+const isMajor = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 10 && value <= 999;
+
+export function parsePostgresUpgradeRecord(value: unknown): PostgresUpgradeRecord | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).sort().join(',');
+  if (keys !== 'failure,format,fromImage,fromMajor,phase,toImage,toMajor,updateId,updatedAt')
+    return undefined;
+  if (
+    record.format !== 1 ||
+    typeof record.updateId !== 'string' ||
+    !UUID.test(record.updateId) ||
+    !isMajor(record.fromMajor) ||
+    !isMajor(record.toMajor) ||
+    record.toMajor !== record.fromMajor + 1 ||
+    !(
+      record.fromImage === null ||
+      (typeof record.fromImage === 'string' && IMAGE.test(record.fromImage))
+    ) ||
+    typeof record.toImage !== 'string' ||
+    !IMAGE.test(record.toImage) ||
+    typeof record.phase !== 'string' ||
+    !PHASES.has(record.phase) ||
+    typeof record.updatedAt !== 'string' ||
+    !(
+      record.failure === null ||
+      (typeof record.failure === 'string' && record.failure.length <= 2048)
+    )
+  )
+    return undefined;
+  return record as unknown as PostgresUpgradeRecord;
+}
+
+/** The upgrade record, or `undefined` when there is none. A damaged file throws. */
+export async function readPostgresUpgrade(
+  root: string,
+): Promise<PostgresUpgradeRecord | undefined> {
+  let text: string;
+  try {
+    text = await readFile(join(root, POSTGRES_UPGRADE_FILE), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+  let parsed: unknown;
+  try {
+    parsed = text.length > MAX_RECORD_BYTES ? undefined : JSON.parse(text);
+  } catch {
+    parsed = undefined;
+  }
+  const record = parsePostgresUpgradeRecord(parsed);
+  // An unreadable record must stop the operation that owns it, never read as "no
+  // upgrade": the cutover would then activate a Server on whatever the volume holds.
+  if (record === undefined) throw new Error(`${POSTGRES_UPGRADE_FILE} is damaged`);
+  return record;
+}
+
+/** Atomic and durable: a crash leaves either the previous record or the new one. */
+export async function writePostgresUpgrade(
+  root: string,
+  record: PostgresUpgradeRecord,
+): Promise<void> {
+  if (parsePostgresUpgradeRecord(record) === undefined)
+    throw new Error('refusing to write an invalid PostgreSQL upgrade record');
+  const temporary = join(root, `.${POSTGRES_UPGRADE_FILE}-${randomUUID()}.tmp`);
+  const file = await open(temporary, 'wx', 0o600);
+  try {
+    await file.writeFile(`${JSON.stringify(record, null, 2)}\n`, 'utf8');
+    await file.sync();
+  } finally {
+    await file.close();
+  }
+  try {
+    await rename(temporary, join(root, POSTGRES_UPGRADE_FILE));
+    const directory = await open(root, 'r');
+    try {
+      await directory.sync();
+    } finally {
+      await directory.close();
+    }
+  } catch (error) {
+    await unlink(temporary).catch(() => undefined);
+    throw error;
+  }
+}
+
+/** The record for this operation, or `undefined` when the update is an ordinary one. */
+export async function postgresUpgradeFor(
+  root: string,
+  updateId: string,
+): Promise<PostgresUpgradeRecord | undefined> {
+  const record = await readPostgresUpgrade(root);
+  return record?.updateId === updateId ? record : undefined;
+}
+
+/**
+ * Pull the target of a requested upgrade during preparation, while the old Server still
+ * serves. Unlike the digest prefetch this is not best effort: a failure here fails the
+ * operation before its maintenance window, which costs no downtime.
+ */
+export async function pullRequestedPostgresUpgrade(
+  root: string,
+  pull: (image: string) => Promise<unknown>,
+): Promise<string | undefined> {
+  const record = await readPostgresUpgrade(root);
+  if (record?.phase !== 'requested') return undefined;
+  await pull(record.toImage);
+  return record.toImage;
+}
+
+export type PostgresUpgradeDocker = Pick<
+  DockerClient,
+  | 'containerLogs'
+  | 'createContainer'
+  | 'imageExists'
+  | 'inspectContainer'
+  | 'inspectImageEnv'
+  | 'inspectImageLabels'
+  | 'listContainers'
+  | 'removeContainer'
+  | 'replaceContainerImage'
+  | 'startContainer'
+  | 'stopContainer'
+  | 'waitContainer'
+>;
+
+/**
+ * Decide whether the installed release offers `toMajor` to a host running `fromMajor`.
+ * Returns the image to move to, or why not. Shared by the request and the cutover so the
+ * two can never disagree about what is offered.
+ */
+export async function offeredPostgresUpgrade(
+  docker: Pick<DockerClient, 'inspectImageLabels'>,
+  serverImage: string,
+  fromMajor: number,
+  toMajor: number,
+): Promise<{ readonly image: string } | { readonly refused: string }> {
+  const targets = await readPostgresTargets(docker, serverImage);
+  if (upgradeFrom(targets, fromMajor) !== toMajor)
+    return {
+      refused: `this release offers no upgrade from PostgreSQL ${String(fromMajor)} to ${String(toMajor)}`,
+    };
+  const image = maintainedImage(targets, toMajor);
+  if (image === undefined)
+    return { refused: `this release maintains no PostgreSQL ${String(toMajor)} image` };
+  return { image };
+}
+
+export interface PostgresMajorUpgradeOptions {
+  readonly docker: PostgresUpgradeDocker;
+  /** The update journal's directory; the upgrade record lives beside the journal. */
+  readonly root: string;
+  readonly record: PostgresUpgradeRecord;
+  readonly serverImage: string;
+  readonly deploymentId: string;
+  readonly network: string;
+  readonly platform: 'linux/amd64' | 'linux/arm64';
+  /** `<uid>:<gid>` the client workers run as; the sealed Server principal. */
+  readonly user: string;
+  readonly databaseUrl: string;
+  readonly generation: number;
+  /** Export and import together; a large database takes as long as it takes. */
+  readonly transferTimeoutMs?: number;
+  readonly proofTimeoutMs?: number;
+  readonly sleep?: (ms: number) => Promise<void>;
+  readonly log?: (message: string) => void;
+  readonly now?: () => Date;
+}
+
+const DEFAULT_TRANSFER_TIMEOUT_MS = 6 * 60 * 60 * 1000;
+const DATA_TIMEOUT_MS = 30 * 60 * 1000;
+const QUERY_TIMEOUT_MS = 30 * 60 * 1000;
+
+/**
+ * Check the old cluster, discard any earlier staging attempt and make sure the volume
+ * can hold a second copy. `du` measures the old cluster; the import is smaller (no
+ * bloat, no WAL backlog), so a quarter on top plus 256 MiB is generous, not tight.
+ */
+const PREPARE = `set -eu
+cd "${DATA_ROOT}"
+[ -s "$FROM/docker/PG_VERSION" ] && [ "$(cat "$FROM/docker/PG_VERSION")" = "$FROM" ] \\
+  || { echo "no PostgreSQL $FROM cluster at $FROM/docker"; exit 3; }
+[ ! -e "$TO" ] || { echo "the data volume already holds a PostgreSQL $TO directory"; exit 3; }
+rm -rf ".verity-upgrade-$TO"
+used=$(du -skx "$FROM" | awk '{print $1}')
+free=$(df -Pk . | awk 'NR == 2 {print $4}')
+for number in "$used" "$free"; do
+  case "$number" in ''|*[!0-9]*) echo "cannot measure the data volume"; exit 4 ;; esac
+done
+need=$((used + used / 4 + 262144))
+[ "$free" -ge "$need" ] || { echo "needs $need KiB free in the data volume, $free KiB available"; exit 4; }
+echo prepared`;
+
+/**
+ * Copy the old cluster into the staging server with the TARGET major's client tools,
+ * which is the supported direction. The bootstrap role already exists in the staging
+ * cluster, so only its CREATE is dropped; its attributes and password still follow.
+ * `--create` carries database-level settings and grants with the database.
+ */
+const TRANSFER = `set -eu
+set -o pipefail
+i=0
+until pg_isready -q -h "$NEW" -U "$PGUSER" -d postgres; do
+  i=$((i + 1)); [ "$i" -lt 180 ] || { echo "the PostgreSQL $TO staging server did not start"; exit 5; }
+  sleep 1
+done
+pg_dumpall -h "$OLD" -d "$OLDDB" --globals-only --no-tablespaces \\
+  | sed "/^CREATE ROLE $PGUSER;\\$/d" \\
+  | psql -X -q -v ON_ERROR_STOP=1 -h "$NEW" -d postgres
+pg_dump -h "$OLD" -d "$OLDDB" --create --no-tablespaces \\
+  | psql -X -q -v ON_ERROR_STOP=1 -h "$NEW" -d postgres
+echo transferred`;
+
+const SWITCH = `set -eu
+cd "${DATA_ROOT}"
+if [ -d ".verity-upgrade-$TO" ]; then
+  [ ! -e "$TO" ] || { echo "the data volume already holds a PostgreSQL $TO directory"; exit 3; }
+  mv ".verity-upgrade-$TO" "$TO"
+fi
+[ -s "$TO/docker/PG_VERSION" ] && [ "$(cat "$TO/docker/PG_VERSION")" = "$TO" ] \\
+  || { echo "no staged PostgreSQL $TO cluster"; exit 3; }
+[ -s "$FROM/docker/PG_VERSION" ] || { echo "the PostgreSQL $FROM cluster is missing"; exit 3; }
+echo switched`;
+
+const RELEASE = `set -eu
+cd "${DATA_ROOT}"
+[ -s "$TO/docker/PG_VERSION" ] || { echo "no PostgreSQL $TO cluster to keep"; exit 3; }
+if [ -d "$FROM" ]; then mv "$FROM" ".verity-previous-$FROM-$ID"; fi
+[ -d ".verity-previous-$FROM-$ID" ] || { echo "the PostgreSQL $FROM cluster was not retained"; exit 3; }
+echo released`;
+
+const REVERT = `set -eu
+cd "${DATA_ROOT}"
+[ -s "$FROM/docker/PG_VERSION" ] || { echo "the PostgreSQL $FROM cluster is missing"; exit 3; }
+# Only a switch put a cluster at $TO; before it, a directory there is not ours to move.
+if [ "$SWITCHED" = 1 ] && [ -d "$TO" ]; then
+  rm -rf ".verity-failed-$TO-$ID"; mv "$TO" ".verity-failed-$TO-$ID"
+fi
+rm -rf ".verity-upgrade-$TO"
+echo reverted`;
+
+/** The data-volume scripts, for tests that run them against a directory. */
+export const POSTGRES_UPGRADE_SCRIPTS = {
+  prepare: PREPARE,
+  switchOver: SWITCH,
+  release: RELEASE,
+  revert: REVERT,
+  root: DATA_ROOT,
+} as const;
+
+/** One fingerprint line for a cluster; equal lines mean the same logical content. */
+export const FINGERPRINT_QUERY = `with items(x) as (
+  select 'table:' || n.nspname || '.' || c.relname || '=' ||
+    (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', n.nspname, c.relname), false, true, '')))[1]::text
+  from pg_class c join pg_namespace n on n.oid = c.relnamespace
+  where c.relkind in ('r', 'p') and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_(toast|temp)'
+  union all
+  select 'column:' || n.nspname || '.' || c.relname || '.' || a.attname || ':' || format_type(a.atttypid, a.atttypmod) || ':' || a.attnotnull
+  from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace
+  where c.relkind in ('r', 'p', 'v', 'm') and a.attnum > 0 and not a.attisdropped
+    and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_(toast|temp)'
+  union all
+  select 'constraint:' || n.nspname || '.' || co.conname || ':' || co.contype
+  from pg_constraint co join pg_namespace n on n.oid = co.connamespace
+  where n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_(toast|temp)'
+  union all
+  select 'index:' || schemaname || '.' || indexname from pg_indexes where schemaname not in ('pg_catalog', 'information_schema')
+  union all
+  select 'sequence:' || schemaname || '.' || sequencename || '=' || coalesce(last_value::text, '') from pg_sequences
+  union all
+  select 'role:' || rolname || ':' || rolsuper || rolinherit || rolcreaterole || rolcreatedb || rolcanlogin || rolreplication || rolbypassrls
+  from pg_roles where rolname !~ '^pg_'
+  union all
+  select 'setting:' || coalesce(r.rolname, '*') || ':' || coalesce(d.datname, '*') || ':' || array_to_string(s.setconfig, ',')
+  from pg_db_role_setting s left join pg_roles r on r.oid = s.setrole left join pg_database d on d.oid = s.setdatabase
+  union all
+  select 'extension:' || extname from pg_extension
+  union all
+  select 'function:' || n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')'
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname not in ('pg_catalog', 'information_schema')
+)
+select 'fingerprint:' || count(*) filter (where x like 'table:%') || ':' || md5(string_agg(x, E'\\n' order by x)) from items`;
+
+const describe = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+async function ignoreMissing(work: () => Promise<unknown>): Promise<void> {
+  try {
+    await work();
+  } catch (error) {
+    if ((error as { kind?: unknown }).kind !== 'container_not_found') throw error;
+  }
+}
+
+interface Context {
+  readonly options: PostgresMajorUpgradeOptions;
+  readonly address: ControlPlaneDatabaseAddress;
+  readonly probe: PostgresProbe;
+  readonly labels: Record<string, string>;
+  readonly stagingName: string;
+  readonly log: (message: string) => void;
+}
+
+function contextOf(options: PostgresMajorUpgradeOptions): Context {
+  const address = parseControlPlaneDatabaseUrl(options.databaseUrl);
+  if (address === undefined) throw new Error('the control-plane database URL cannot be read');
+  return {
+    options,
+    address,
+    probe: createPostgresProbe(
+      {
+        docker: options.docker,
+        targetServerImage: options.serverImage,
+        deploymentId: options.deploymentId,
+        network: options.network,
+        platform: options.platform,
+        user: options.user,
+        databaseUrl: options.databaseUrl,
+        generation: options.generation,
+        updateId: options.record.updateId,
+        ...(options.proofTimeoutMs === undefined ? {} : { proofTimeoutMs: options.proofTimeoutMs }),
+        ...(options.sleep === undefined ? {} : { sleep: options.sleep }),
+      },
+      address,
+    ),
+    labels: {
+      [MANAGED_DEPLOYMENT_LABEL]: options.deploymentId,
+      [MANAGED_ROLE_LABEL]: UPGRADE_ROLE,
+      'verity.update-id': options.record.updateId,
+      'verity.generation': String(options.generation),
+    },
+    stagingName: `verity-managed-postgres-upgrade-g${String(options.generation)}`,
+    log: options.log ?? (() => undefined),
+  };
+}
+
+/** Remove a container of ours by name; a foreign one on the name is a conflict. */
+async function reclaim(context: Context, name: string): Promise<void> {
+  const docker = context.options.docker;
+  for (const item of await docker.listContainers!()) {
+    if (!item.names?.includes(name)) continue;
+    const existing = await docker.inspectContainer(item.id);
+    if (
+      existing.labels?.[MANAGED_DEPLOYMENT_LABEL] !== context.options.deploymentId ||
+      existing.labels[MANAGED_ROLE_LABEL] !== UPGRADE_ROLE
+    )
+      throw new Error(`reserved PostgreSQL upgrade name is occupied: ${name}`);
+    await ignoreMissing(() => docker.removeContainer(existing.id));
+  }
+}
+
+/** Run one worker to completion; its output is returned, or thrown with the exit code. */
+async function runWorker(
+  context: Context,
+  spec: Omit<ContainerSpec, 'name' | 'labels' | 'platform' | 'restartPolicy'> & { role: string },
+  timeoutMs: number,
+): Promise<string> {
+  const docker = context.options.docker;
+  const { role, ...rest } = spec;
+  const name = `verity-managed-postgres-${role}-g${String(context.options.generation)}`;
+  await reclaim(context, name);
+  const created = await docker.createContainer({
+    ...rest,
+    name,
+    labels: context.labels,
+    platform: context.options.platform,
+    restartPolicy: 'no',
+    securityOpt: ['no-new-privileges=true'],
+  });
+  try {
+    await docker.startContainer(created.id);
+    const exitCode = await docker.waitContainer!(created.id, { timeoutMs });
+    const output = await docker.containerLogs!(created.id, 40).catch(() => '');
+    if (exitCode !== 0)
+      throw new Error(
+        `PostgreSQL upgrade step ${role} exited ${String(exitCode)}: ${output.trim().slice(-600)}`,
+      );
+    return output;
+  } finally {
+    await ignoreMissing(() => docker.removeContainer(created.id));
+  }
+}
+
+/** A script against the data volume, as the image's own `postgres` user, offline. */
+function onVolume(
+  context: Context,
+  role: string,
+  image: string,
+  volume: string,
+  script: string,
+  extra: string[] = [],
+): Promise<string> {
+  const { record } = context.options;
+  return runWorker(
+    context,
+    {
+      role,
+      image,
+      entrypoint: ['sh', '-c'],
+      command: [script],
+      env: [
+        `FROM=${String(record.fromMajor)}`,
+        `TO=${String(record.toMajor)}`,
+        `ID=${record.updateId.slice(0, 8)}`,
+        ...extra,
+      ],
+      user: 'postgres',
+      groupAdd: [],
+      binds: [],
+      volumeMounts: [{ volume, target: DATA_ROOT }],
+      network: 'none',
+      readOnlyRootfs: true,
+      capDrop: ['ALL'],
+      capAdd: [],
+    },
+    DATA_TIMEOUT_MS,
+  );
+}
+
+/** A client against a server on the deployment network, with the database's own login. */
+function client(
+  context: Context,
+  role: string,
+  image: string,
+  command: string[],
+  env: string[],
+  timeoutMs: number,
+): Promise<string> {
+  const { address } = context;
+  return runWorker(
+    context,
+    {
+      role,
+      image,
+      entrypoint: command.slice(0, 1),
+      command: command.slice(1),
+      env: [
+        'PGCONNECT_TIMEOUT=10',
+        `PGUSER=${address.user}`,
+        `PGPORT=${address.port}`,
+        ...(address.password === undefined ? [] : [`PGPASSWORD=${address.password}`]),
+        ...env,
+      ],
+      user: context.options.user,
+      groupAdd: [],
+      binds: [],
+      volumeMounts: [],
+      network: context.options.network,
+      readOnlyRootfs: true,
+      capDrop: ['ALL'],
+      capAdd: [],
+    },
+    timeoutMs,
+  );
+}
+
+async function fingerprint(
+  context: Context,
+  role: string,
+  image: string,
+  host: string,
+): Promise<string> {
+  const output = await client(
+    context,
+    role,
+    image,
+    ['psql', '-X', '-w', '-h', host, '-d', context.address.database, '-tAc', FINGERPRINT_QUERY],
+    [],
+    QUERY_TIMEOUT_MS,
+  );
+  const match = /fingerprint:[0-9]+:[0-9a-f]{32}/.exec(output);
+  if (match === null) throw new Error(`the ${role} returned no fingerprint`);
+  return match[0];
+}
+
+async function serving(context: Context): Promise<{ id: string; image: string; volume: string }> {
+  const docker = context.options.docker;
+  const found = await findControlPlanePostgres(
+    docker,
+    context.address.host,
+    context.options.network,
+  );
+  if (found?.image === undefined)
+    throw new Error(
+      `no single managed PostgreSQL container serves ${context.address.host} on ${context.options.network}`,
+    );
+  const inspect = await docker.inspectContainer(found.id);
+  const mount = inspect.mounts?.find(
+    (item) => item.type === 'volume' && item.destination === DATA_ROOT && item.name !== undefined,
+  );
+  if (mount?.name === undefined)
+    throw new Error(`the PostgreSQL container does not keep its data in a volume at ${DATA_ROOT}`);
+  return { id: found.id, image: found.image, volume: mount.name };
+}
+
+/** The image's own environment overrides the old one's `PGDATA`, `PG_MAJOR`, … */
+async function imageEnvironment(context: Context, image: string): Promise<Record<string, string>> {
+  const env = await context.options.docker.inspectImageEnv?.(image);
+  if (env === undefined) throw new Error(`the environment of ${image} cannot be read`);
+  const entries = env.flatMap((entry) => {
+    const index = entry.indexOf('=');
+    return index > 0 ? [[entry.slice(0, index), entry.slice(index + 1)] as const] : [];
+  });
+  const values = Object.fromEntries(entries);
+  if (!values.PGDATA?.startsWith(`${DATA_ROOT}/`))
+    throw new Error(`${image} does not keep PGDATA under ${DATA_ROOT}`);
+  return values;
+}
+
+async function provenMajor(context: Context, containerId: string, image: string): Promise<number> {
+  await context.probe.proveServing(containerId, image);
+  const num = await context.probe.serverVersionNum(image);
+  const major = num === undefined ? undefined : majorOfServerVersionNum(num);
+  if (major === undefined) throw new Error('the PostgreSQL server did not report its version');
+  return major;
+}
+
+async function save(
+  context: Context,
+  record: PostgresUpgradeRecord,
+  phase: PostgresUpgradePhase,
+  changes: Partial<Pick<PostgresUpgradeRecord, 'fromImage' | 'failure'>> = {},
+): Promise<PostgresUpgradeRecord> {
+  const next: PostgresUpgradeRecord = {
+    ...record,
+    ...changes,
+    phase,
+    updatedAt: (context.options.now ?? (() => new Date()))().toISOString(),
+  };
+  await writePostgresUpgrade(context.options.root, next);
+  return next;
+}
+
+async function stage(context: Context, record: PostgresUpgradeRecord): Promise<void> {
+  const { docker } = context.options;
+  const current = await serving(context);
+  const target = record.toImage;
+  if (docker.imageExists === undefined || !(await docker.imageExists(target)))
+    throw new Error(`${target} was not pulled before the maintenance window opened`);
+  const running = await provenMajor(context, current.id, current.image);
+  if (running !== record.fromMajor)
+    throw new Error(
+      `PostgreSQL ${String(running)} is running, not ${String(record.fromMajor)} as requested`,
+    );
+  const env = await imageEnvironment(context, target);
+  if (env.PG_MAJOR !== String(record.toMajor))
+    throw new Error(`${target} is not PostgreSQL ${String(record.toMajor)}`);
+
+  context.log(`preparing a PostgreSQL ${String(record.toMajor)} cluster beside ${String(running)}`);
+  await onVolume(context, 'upgrade-prepare', target, current.volume, PREPARE);
+
+  await reclaim(context, context.stagingName);
+  const staging = await docker.createContainer({
+    image: target,
+    name: context.stagingName,
+    labels: context.labels,
+    platform: context.options.platform,
+    env: [
+      `POSTGRES_USER=${context.address.user}`,
+      ...(context.address.password === undefined
+        ? ['POSTGRES_HOST_AUTH_METHOD=trust']
+        : [`POSTGRES_PASSWORD=${context.address.password}`]),
+      'POSTGRES_DB=postgres',
+      'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256',
+      `PGDATA=${DATA_ROOT}/.verity-upgrade-${String(record.toMajor)}/docker`,
+    ],
+    user: 'postgres',
+    groupAdd: [],
+    binds: [],
+    volumeMounts: [{ volume: current.volume, target: DATA_ROOT }],
+    command: ['postgres', '-c', 'max_connections=20'],
+    network: context.options.network,
+    restartPolicy: 'no',
+    securityOpt: ['no-new-privileges=true'],
+    capDrop: ['ALL'],
+    capAdd: [],
+  });
+  try {
+    await docker.startContainer(staging.id);
+    context.log(`copying the database into PostgreSQL ${String(record.toMajor)}`);
+    await client(
+      context,
+      'upgrade-transfer',
+      target,
+      ['sh', '-c', TRANSFER],
+      [
+        `OLD=${context.address.host}`,
+        `OLDDB=${context.address.database}`,
+        `NEW=${context.stagingName}`,
+        `TO=${String(record.toMajor)}`,
+      ],
+      context.options.transferTimeoutMs ?? DEFAULT_TRANSFER_TIMEOUT_MS,
+    );
+    const before = await fingerprint(context, 'upgrade-check-old', target, context.address.host);
+    const after = await fingerprint(context, 'upgrade-check-new', target, context.stagingName);
+    if (before !== after)
+      throw new Error(
+        `the PostgreSQL ${String(record.toMajor)} copy does not match the original (${before} vs ${after})`,
+      );
+    context.log(`PostgreSQL ${String(record.toMajor)} copy verified (${after})`);
+  } finally {
+    // Stopped, not killed: the staged cluster is moved into place next, and a clean
+    // shutdown means it starts without crash recovery.
+    await ignoreMissing(() => docker.stopContainer(staging.id));
+    await ignoreMissing(() => docker.removeContainer(staging.id));
+  }
+}
+
+async function switchOver(context: Context, record: PostgresUpgradeRecord): Promise<void> {
+  const { docker } = context.options;
+  const current = await serving(context);
+  const target = record.toImage;
+  // A resumed switch may find the target already serving; it is proven, not redone.
+  if (current.image !== target) {
+    await onVolume(context, 'upgrade-switch', target, current.volume, SWITCH);
+    context.log(`starting PostgreSQL ${String(record.toMajor)} on the upgraded cluster`);
+    await docker.replaceContainerImage!(current.id, target, undefined, {
+      env: await imageEnvironment(context, target),
+      portBindings: {},
+    });
+  }
+  const now = await serving(context);
+  const major = await provenMajor(context, now.id, now.image);
+  if (now.image !== target || major !== record.toMajor)
+    throw new Error(
+      `PostgreSQL ${String(major)} on ${now.image} is serving after the switch, not ${String(record.toMajor)}`,
+    );
+}
+
+/** Put the old major back on its untouched cluster and move the new one aside. */
+async function putBack(
+  context: Context,
+  record: PostgresUpgradeRecord,
+  switched: boolean,
+): Promise<void> {
+  const { docker } = context.options;
+  await reclaim(context, context.stagingName);
+  const current = await serving(context);
+  const from = record.fromImage;
+  if (from !== null && current.image !== from) {
+    context.log(`putting PostgreSQL ${String(record.fromMajor)} back on its own cluster`);
+    await docker.replaceContainerImage!(current.id, from, undefined, {
+      env: await imageEnvironment(context, from),
+      portBindings: {},
+    });
+  }
+  const now = await serving(context);
+  await onVolume(context, 'upgrade-revert', from ?? record.toImage, now.volume, REVERT, [
+    `SWITCHED=${switched ? '1' : '0'}`,
+  ]);
+  const major = await provenMajor(context, now.id, now.image);
+  if (major !== record.fromMajor)
+    throw new Error(
+      `PostgreSQL ${String(major)} is serving after putting ${String(record.fromMajor)} back`,
+    );
+}
+
+/**
+ * Stage, verify and switch. Runs in the cutover's key handoff, idempotently: a resumed
+ * call continues from the recorded phase. A failure puts the old major back before it
+ * propagates, so the cutover's rollback finds the database exactly as it was.
+ */
+export async function runPostgresMajorUpgrade(options: PostgresMajorUpgradeOptions): Promise<void> {
+  const context = contextOf(options);
+  let record = options.record;
+  if (record.phase === 'released' || record.phase === 'reverted') return;
+  if (record.phase === 'reverting')
+    throw new Error('the PostgreSQL upgrade is being put back; it is not resumed');
+  try {
+    if (record.phase === 'requested' || record.phase === 'staging') {
+      const current = await serving(context);
+      record = await save(context, record, 'staging', { fromImage: current.image });
+      await stage(context, record);
+      record = await save(context, record, 'staged');
+    }
+    if (record.phase === 'staged' || record.phase === 'switching') {
+      record = await save(context, record, 'switching');
+      await switchOver(context, record);
+      record = await save(context, record, 'switched');
+    }
+    if (record.phase === 'switched') {
+      const now = await serving(context);
+      await provenMajor(context, now.id, now.image);
+    }
+  } catch (error) {
+    context.log(`PostgreSQL ${String(record.toMajor)} upgrade failed: ${describe(error)}`);
+    try {
+      await revertPostgresMajorUpgrade({ ...options, record }, describe(error));
+    } catch (revertError) {
+      throw new AggregateError(
+        [error, revertError],
+        `the PostgreSQL ${String(record.toMajor)} upgrade failed and PostgreSQL ${String(record.fromMajor)} could not be put back`,
+        { cause: revertError },
+      );
+    }
+    throw error;
+  }
+}
+
+/**
+ * Keep the new major. Called when the Server is activated against it: from then on the
+ * Server may write, and the old cluster is retained, not restored.
+ */
+export async function releasePostgresMajorUpgrade(
+  options: PostgresMajorUpgradeOptions,
+): Promise<void> {
+  const record = options.record;
+  if (record.phase === 'released') return;
+  if (record.phase !== 'switched')
+    throw new Error(`the PostgreSQL upgrade cannot be kept from phase ${record.phase}`);
+  const context = contextOf(options);
+  const current = await serving(context);
+  await onVolume(context, 'upgrade-release', record.toImage, current.volume, RELEASE);
+  await save(context, record, 'released');
+  context.log(
+    `PostgreSQL ${String(record.toMajor)} is in service; the ${String(record.fromMajor)} cluster is kept as ` +
+      `.verity-previous-${String(record.fromMajor)}-${record.updateId.slice(0, 8)}`,
+  );
+}
+
+/**
+ * Put the old major back, unless the upgrade was already released. Safe to call from
+ * any phase and to repeat; called by the cutover's rollback as well as on failure.
+ */
+export async function revertPostgresMajorUpgrade(
+  options: PostgresMajorUpgradeOptions,
+  failure: string | null = null,
+): Promise<void> {
+  let record = options.record;
+  if (record.phase === 'released' || record.phase === 'reverted') return;
+  const context = contextOf(options);
+  // `reverting` is resumed with the phase it came from unknown, so it assumes the switch.
+  const switched = !['requested', 'staging', 'staged'].includes(record.phase);
+  record = await save(context, record, 'reverting', {
+    failure: (failure ?? record.failure ?? 'the Server update was rolled back').slice(0, 2048),
+  });
+  await putBack(context, record, switched);
+  await save(context, record, 'reverted');
+}

@@ -48,6 +48,7 @@ import {
 import { generationOperationId } from './docker-update-preparation.js';
 import { UNKNOWN_POSTGRES_STATE, type ControlPlanePostgresState } from './postgres-image.js';
 import { parseControlPlanePostgresState } from './postgres-state.js';
+import { servePostgresRequest, type UpdaterPostgresOptions } from './updater-postgres.js';
 import { FORWARD_UPDATE_RECOVERY_VERSION } from './compat.js';
 import {
   createSecretKeyHandoffMailbox,
@@ -101,6 +102,7 @@ const UPDATER_ERROR_CODES = [
   'channel-changed',
   'not-retryable',
   'unavailable',
+  'not-offered',
 ] as const;
 
 export type UpdaterErrorCode = (typeof UPDATER_ERROR_CODES)[number];
@@ -229,6 +231,7 @@ export async function publishControlToken(
 }
 
 export interface UpdaterStatusServerOptions {
+  readonly postgresUpgradeImage?: NonNullable<UpdaterPostgresOptions['postgresUpgradeImage']>;
   readonly socketPath: string;
   readonly token: string;
   readonly managedRoot: string;
@@ -866,6 +869,7 @@ export const UPDATER_CONTROL_ROUTES = [
   'POST /v1/standby',
   'GET /v1/agent-seed',
   'GET /v1/postgres',
+  'POST /v1/postgres/upgrade',
 ] as const;
 
 const updaterControlRoutes: ReadonlySet<string> = new Set(UPDATER_CONTROL_ROUTES);
@@ -977,13 +981,8 @@ async function serveUpdaterRequest(
     res.writeHead(200).end(JSON.stringify(options.reconcile ?? { status: 'unknown' }));
     return;
   }
-  if (path === '/v1/postgres') {
-    // A separate route, like `/v1/agent-seed`: `/v1/deployment` is parsed with exact
-    // key counts, and widening it would make an outgoing generation reject it. This one
-    // is advisory, and its reader takes both field sets (postgres-state.ts).
-    const unknown = UNKNOWN_POSTGRES_STATE;
-    const state = await (options.postgres?.() ?? Promise.resolve(unknown)).catch(() => unknown);
-    res.writeHead(200).end(JSON.stringify(state));
+  if (path.startsWith('/v1/postgres')) {
+    await servePostgresRequest(req.method, path, await readBody(req), res, options);
     return;
   }
   if (path === '/v1/agent-seed') {

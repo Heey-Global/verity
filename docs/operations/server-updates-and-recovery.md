@@ -347,6 +347,25 @@ The Updater never changes the major as part of a Server update, in either
 direction. A host whose major the installed release no longer supports is
 reported as blocked and keeps its current image.
 
+A major upgrade is a separate operation, offered only for a path listed in
+`upgrades`. It runs as an update to the Server version already installed, so
+the usual maintenance window applies, and it takes longer the larger the
+database is. During the window it does the following:
+
+1. Copies the database into a new cluster of the next major, in the same data
+   volume.
+2. Checks that the copy matches the original.
+3. Switches the database container to the new major.
+
+If any step fails before the Server is running on the new major, the old
+major comes back on its untouched data. The new cluster is kept as
+`.verity-failed-<major>-<id>` in the data volume for inspection.
+
+After a successful upgrade, the old cluster stays in the data volume as
+`.verity-previous-<major>-<id>`. Remove it once you no longer need it. The data
+volume needs free space for a second copy of the database, plus a quarter
+again, while the upgrade runs. ADR 0008 D14 describes the procedure in detail.
+
 The first release that carries the support list delivers a new Updater, and the
 Updater that performs an update is always the one installed before it. A host
 coming from an older release therefore receives its major's maintained image

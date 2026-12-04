@@ -583,7 +583,49 @@ major.
   pin.
 
 Major upgrades remain outside the Server update. They are an explicit, guided
-operation with a verified backup.
+operation of their own.
+
+### D14 amendment — guided major upgrades (2026-12-04)
+
+A release offers a major upgrade only for a path listed in the catalog's
+`upgrades`, from the major the host runs to the next one.
+
+- **Request.** `POST /v1/postgres/upgrade` on the Updater control socket takes an
+  idempotency key and the target major. It is refused (`not-offered`) unless the
+  installed release offers that path to the running major. An accepted request
+  becomes an update operation to the Server digest already installed, with a
+  `postgres-upgrade.json` record beside the journal bound to its `updateId`. It
+  shares the journal's single slot and lease, so Server updates, repair and
+  restore cannot run alongside it. Updaters without this support ignore the
+  record and perform a plain redeploy.
+- **Preparation** pulls the target image while the old Server still serves. A
+  failed pull fails the operation before any downtime.
+- **Copy.** In the cutover's key handoff, where no Server holds a connection, a
+  staging server of the target major initialises
+  `.verity-upgrade-<to>/docker` in the same data volume. The target major's
+  `pg_dumpall --globals-only` and `pg_dump --create` copy the old cluster into
+  it. Before anything switches, the copy must match the original's fingerprint:
+  tables and row counts, columns, constraints, indexes, sequences, roles,
+  settings, extensions and functions. The volume must have room for a second
+  cluster.
+- **Switch.** The staged directory becomes `<to>/`, and the database container
+  is recreated on the target image. The target image supplies `PGDATA` and
+  `PG_MAJOR`, which would otherwise be inherited and point at the old cluster.
+  The new server must answer with the target major.
+- **Keep or put back.**
+  - Until the Server is activated against the new major, any failure (and any
+    rollback of the cutover) puts the old image back onto its untouched cluster
+    and moves the new one aside as `.verity-failed-<to>-<id>`. No data is lost,
+    because nothing has written to the new cluster yet.
+  - When the Server is activated, the upgrade is kept, and the old cluster moves
+    to `.verity-previous-<from>-<id>`, where it stays until an operator removes
+    it. A later rollback of that cutover keeps the new major, because the
+    Server image is the same release on both sides.
+  - Dot-directories are invisible to `deploy/bin/verity-postgres-image`, so the
+    volume always reads as one major.
+- **Resume.** Each step is recorded before it runs and is repeatable. A resumed
+  switch is proven rather than redone. An unreadable record stops the operation
+  instead of reading as "no upgrade".
 
 ## Addendum — promoted-container update path (2026-08-10)
 

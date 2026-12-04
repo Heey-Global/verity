@@ -39,6 +39,7 @@ import {
 } from './managed-server-owner.js';
 import { reconcileHostRuntimes, readTargetHostRuntimes } from './host-runtimes.js';
 import { selectPostgresPrefetch } from './postgres-image.js';
+import { pullRequestedPostgresUpgrade } from './postgres-major-upgrade.js';
 import { pullWithRetry } from './pull-retry.js';
 import type { StandbyCandidate, UpdatePreparationDeps } from './update-preparation.js';
 import type { UpdateJournal } from './update-journal.js';
@@ -404,8 +405,19 @@ export async function dockerUpdatePreparation(
         serverImage: digest,
         network: state.spec.network,
       }).catch(() => undefined);
-      if (postgres === undefined) return;
-      await docker.pullImage!(postgres, pullOptions).catch(() => undefined);
+      if (postgres !== undefined)
+        await docker.pullImage!(postgres, pullOptions).catch(() => undefined);
+      // A requested major upgrade needs its target before the maintenance window opens,
+      // and unlike the digest prefetch it is not optional: failing here costs no downtime.
+      await pullRequestedPostgresUpgrade(options.managedRoot, (image) =>
+        pullWithRetry(image, () => docker.pullImage!(image, pullOptions), {
+          ...(options.pullRetryDelaysMs === undefined
+            ? {}
+            : { delaysMs: options.pullRetryDelaysMs }),
+          ...(options.pullRetrySleep === undefined ? {} : { sleep: options.pullRetrySleep }),
+          log: progressLog,
+        }),
+      );
     },
     verifyImage: async (journal) => {
       if (journal.deploymentId !== state.spec.deploymentId)
