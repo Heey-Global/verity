@@ -449,6 +449,27 @@ function contextOf(options: PostgresMajorUpgradeOptions): Context {
 }
 
 /** Remove a container of ours by name; a foreign one on the name is a conflict. */
+/**
+ * Remove this operation's staging server, whatever generation named it: a rollback runs
+ * under the OLD generation and must still find one an interrupted handoff left running.
+ */
+async function reclaimStaging(context: Context): Promise<void> {
+  const docker = context.options.docker;
+  for (const item of await docker.listContainers!()) {
+    const labels = item.labels ?? {};
+    if (
+      labels[MANAGED_DEPLOYMENT_LABEL] !== context.options.deploymentId ||
+      labels[MANAGED_ROLE_LABEL] !== UPGRADE_ROLE ||
+      labels['verity.update-id'] !== context.options.record.updateId ||
+      !item.names?.some((name) => /^verity-managed-postgres-upgrade-g[0-9]+$/.test(name))
+    )
+      continue;
+    await ignoreMissing(() => docker.stopContainer(item.id));
+    await ignoreMissing(() => docker.removeContainer(item.id));
+  }
+  await reclaim(context, context.stagingName);
+}
+
 async function reclaim(context: Context, name: string): Promise<void> {
   const docker = context.options.docker;
   for (const item of await docker.listContainers!()) {
@@ -663,7 +684,7 @@ async function stage(context: Context, record: PostgresUpgradeRecord): Promise<v
   context.log(`preparing a PostgreSQL ${String(record.toMajor)} cluster beside ${String(running)}`);
   // A staging server left running by an interrupted attempt goes first: PREPARE
   // deletes the directory it would still be writing.
-  await reclaim(context, context.stagingName);
+  await reclaimStaging(context);
   await onVolume(context, 'upgrade-prepare', target, current.volume, PREPARE);
   const staging = await docker.createContainer({
     image: target,
@@ -699,6 +720,7 @@ async function stage(context: Context, record: PostgresUpgradeRecord): Promise<v
       target,
       ['sh', '-c', TRANSFER],
       [
+        `FROM=${String(record.fromMajor)}`,
         `OLD=${context.address.host}`,
         `OLDDB=${context.address.database}`,
         `NEW=${context.stagingName}`,
@@ -749,12 +771,13 @@ async function putBack(
   switched: boolean,
 ): Promise<void> {
   const { docker } = context.options;
-  await reclaim(context, context.stagingName);
+  await reclaimStaging(context);
   const current = await serving(context);
   const from = record.fromImage;
   // Checked BEFORE the old image is started: on a missing directory its entrypoint
   // would initialise an empty cluster there and the revert would "succeed" onto it.
-  await onVolume(context, 'upgrade-revert-check', record.toImage, current.volume, HAS_FROM);
+  // Run on the image that is serving: the target may never have been pulled.
+  await onVolume(context, 'upgrade-revert-check', current.image, current.volume, HAS_FROM);
   if (from !== null && current.image !== from) {
     context.log(`putting PostgreSQL ${String(record.fromMajor)} back on its own cluster`);
     await docker.replaceContainerImage!(current.id, from, undefined, {
@@ -763,7 +786,7 @@ async function putBack(
     });
   }
   const now = await serving(context);
-  await onVolume(context, 'upgrade-revert', from ?? record.toImage, now.volume, REVERT, [
+  await onVolume(context, 'upgrade-revert', now.image, now.volume, REVERT, [
     `SWITCHED=${switched ? '1' : '0'}`,
   ]);
   const major = await provenMajor(context, now.id, now.image);
@@ -849,8 +872,13 @@ export async function revertPostgresMajorUpgrade(
   failure: string | null = null,
 ): Promise<void> {
   let record = options.record;
-  if (record.phase === 'releasing' || record.phase === 'released' || record.phase === 'reverted')
+  if (record.phase === 'released' || record.phase === 'reverted') return;
+  // The old cluster may already have moved: a started release is finished, not undone,
+  // so the volume reads as one major again.
+  if (record.phase === 'releasing') {
+    await releasePostgresMajorUpgrade(options);
     return;
+  }
   const context = contextOf(options);
   // `reverting` is resumed with the phase it came from unknown, so it assumes the switch.
   const switched = !['requested', 'staging', 'staged'].includes(record.phase);

@@ -59,6 +59,7 @@ function host(
     fingerprints?: { old: string; new: string };
     servedMajorAfterSwitch?: number;
     failTransfer?: boolean;
+    targetPulled?: boolean;
   } = {},
 ) {
   const volume = temporary();
@@ -153,6 +154,8 @@ function host(
       };
     },
     createContainer: async (spec) => {
+      if (spec.image === NEW && options.targetPulled === false)
+        throw new Error(`No such image: ${NEW}`);
       const id = `c${String(++next)}`;
       containers.set(id, { id, spec, image: spec.image, running: false, env: spec.env ?? [] });
       return { id } as never;
@@ -171,7 +174,7 @@ function host(
     removeContainer: async (id) => {
       containers.delete(id);
     },
-    imageExists: async () => true,
+    imageExists: async (image) => image !== NEW || options.targetPulled !== false,
     inspectImageEnv: async (image) => [
       `PGDATA=/var/lib/postgresql/${String(majorOf(image))}/docker`,
       `PG_MAJOR=${String(majorOf(image))}`,
@@ -343,11 +346,37 @@ describe('a guided PostgreSQL major upgrade', () => {
       ...(await readPostgresUpgrade(h.state))!,
       phase: 'releasing',
     });
+    // The cutover's rollback finishes the release instead of looking for 18/.
     await revertPostgresMajorUpgrade(await h.options());
     expect(h.postgres.image).toBe(NEW);
-    await releasePostgresMajorUpgrade(await h.options());
     expect((await readPostgresUpgrade(h.state))?.phase).toBe('released');
     expect(listing(h.volume)).toEqual(['.verity-previous-18-0b5e7d2c', '19']);
+  });
+
+  it('rolls back without the target image when it was never pulled', async () => {
+    const h = host({ targetPulled: false });
+    await writePostgresUpgrade(h.state, h.record);
+    await expect(runPostgresMajorUpgrade(await h.options())).rejects.toThrow(/was not pulled/);
+    expect((await readPostgresUpgrade(h.state))?.phase).toBe('reverted');
+    expect(h.postgres.image).toBe(OLD);
+  });
+
+  it('removes a staging server an interrupted handoff left under another generation', async () => {
+    const h = host();
+    await writePostgresUpgrade(h.state, { ...h.record, phase: 'staging', fromImage: OLD });
+    await h.docker.createContainer({
+      image: NEW,
+      name: 'verity-managed-postgres-upgrade-g9',
+      labels: {
+        'verity.managed-deployment-id': 'managed-1',
+        'verity.managed-role': 'postgres-upgrade',
+        'verity.update-id': UPDATE_ID,
+      },
+    });
+    // The rollback runs under the old generation, not the one that named the server.
+    await revertPostgresMajorUpgrade({ ...(await h.options()), generation: 6 });
+    expect([...h.containers.keys()]).toEqual(['pg']);
+    expect((await readPostgresUpgrade(h.state))?.phase).toBe('reverted');
   });
 
   it('refuses to put the old image back onto a cluster that is not there', async () => {

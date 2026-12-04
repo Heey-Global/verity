@@ -79,8 +79,14 @@ export async function acceptPostgresUpgrade(
   options: UpdaterPostgresOptions,
   body: { readonly idempotencyKey: string; readonly toMajor: number },
 ): Promise<{ operation: UpdateOperation; accepted: UpdateJournal | null }> {
-  const root = options.journalRoot ?? options.managedRoot;
-  if (options.onOperationAccepted === undefined || options.postgresUpgradeImage === undefined)
+  const root = options.managedRoot;
+  // The cutover and preparation read the record and the journal from the managed root;
+  // a journal kept elsewhere would turn the upgrade into a plain redeploy.
+  if (
+    options.onOperationAccepted === undefined ||
+    options.postgresUpgradeImage === undefined ||
+    (options.journalRoot !== undefined && options.journalRoot !== options.managedRoot)
+  )
     throw new RequestError(503, 'unavailable');
   const state = await readManagedDeployment(options.managedRoot);
   if (!state.managed) throw new RequestError(503, 'unmanaged');

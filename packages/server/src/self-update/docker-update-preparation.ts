@@ -410,7 +410,7 @@ export async function dockerUpdatePreparation(
       // A requested major upgrade needs its target before the maintenance window opens,
       // and unlike the digest prefetch it is not optional: failing here costs no downtime.
       const operation = await readUpdateJournal(options.managedRoot);
-      if (operation !== null)
+      if (operation !== null && operation.previousDigest === operation.targetDigest)
         await pullRequestedPostgresUpgrade(options.managedRoot, operation.updateId, (image) =>
           pullWithRetry(image, () => docker.pullImage!(image, pullOptions), {
             ...(options.pullRetryDelaysMs === undefined

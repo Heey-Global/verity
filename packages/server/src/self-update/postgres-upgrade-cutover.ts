@@ -48,19 +48,16 @@ export function createPostgresUpgradeHooks(
   options: PostgresUpgradeHooksOptions,
 ): PostgresUpgradeHooks {
   const { journal, managedRoot, run, release, revert, ...rest } = options;
-  const log = options.log ?? (() => undefined);
   const upgradeOptions = async (
     databaseUrl: string,
     generation: number,
   ): Promise<PostgresMajorUpgradeOptions | undefined> => {
+    // An upgrade only ever rides on a cutover to the Server it already runs: that is
+    // what lets the rollback keep a released upgrade. An update that changes the Server
+    // never reads the record, so a damaged leftover cannot block it.
+    if (journal.previousDigest !== journal.targetDigest) return undefined;
     const record = await postgresUpgradeFor(managedRoot, journal.updateId);
     if (record === undefined) return undefined;
-    // An upgrade only ever rides on a cutover to the Server it already runs: that is
-    // what lets the rollback keep a released upgrade. Anything else is not acted on.
-    if (journal.previousDigest !== journal.targetDigest) {
-      log('a PostgreSQL upgrade record is bound to an update that changes the Server; ignored');
-      return undefined;
-    }
     return {
       ...rest,
       root: managedRoot,
