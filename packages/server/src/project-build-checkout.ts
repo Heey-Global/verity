@@ -1,3 +1,16 @@
+import {
+  constants,
+  lstatSync,
+  mkdtempSync,
+  openSync,
+  closeSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import type { GitRunner } from './provisioner.js';
 
 export class ProjectCheckoutOperations {
@@ -34,32 +47,70 @@ export async function fastForwardBuildCheckout(options: {
   url: string;
   authHeader: string;
   failureDetail: (cause: unknown) => string;
+  beforeUpdate: (configDir: string) => Promise<void>;
 }): Promise<void> {
-  const { git, clonePath, configuredDefaultBranch, url, authHeader, failureDetail } = options;
-  const run = (args: string[]) =>
-    git([
-      '-C',
-      clonePath,
-      `--work-tree=${clonePath}`,
-      '-c',
-      'core.hooksPath=/dev/null',
-      '-c',
-      'core.fsmonitor=false',
-      '-c',
-      'submodule.recurse=false',
-      '-c',
-      'merge.autostash=false',
-      '-c',
-      'protocol.ext.allow=never',
-      '-c',
-      'http.followRedirects=false',
-      ...args,
-    ]);
-  const auth = ['-c', `http.${url}.extraheader=${authHeader}`];
-  // Use a dedicated ref because session creation also fetches into FETCH_HEAD.
-  const source = 'refs/verity/rebuild-source';
-  let branchRef = configuredDefaultBranch ? `refs/heads/${configuredDefaultBranch}` : undefined;
+  const { git, clonePath, configuredDefaultBranch, url, authHeader, failureDetail, beforeUpdate } =
+    options;
+  // Git must never load the sandbox-writable repository config. Keep the ordinary
+  // index and HEAD while using a private common dir with the shared refs and objects.
+  const common = mkdtempSync(join(tmpdir(), 'verity-rebuild-git-'));
+  const handles: number[] = [];
+  const pin = (path: string, flags: number) => {
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | flags);
+    handles.push(fd);
+    return `/proc/${process.pid}/fd/${fd}`;
+  };
   try {
+    const metadata = pin(join(clonePath, '.git'), constants.O_DIRECTORY);
+    for (const name of ['objects', 'refs', 'logs']) {
+      symlinkSync(pin(join(metadata, name), constants.O_DIRECTORY), join(common, name));
+    }
+    const packed = join(metadata, 'packed-refs');
+    if (lstatSync(packed, { throwIfNoEntry: false }) !== undefined) {
+      if (!lstatSync(packed).isFile()) throw new Error('Invalid project Git metadata');
+      symlinkSync(pin(packed, constants.O_NONBLOCK), join(common, 'packed-refs'));
+    }
+    writeFileSync(
+      join(common, 'config'),
+      '[core]\nrepositoryformatversion = 0\nlogallrefupdates = true\n',
+    );
+    const run = async (args: string[]) => {
+      try {
+        return await git(
+          [
+            '-C',
+            clonePath,
+            `--git-dir=${metadata}`,
+            `--work-tree=${clonePath}`,
+            '-c',
+            'core.hooksPath=/dev/null',
+            '-c',
+            'gc.auto=0',
+            '-c',
+            'http.followRedirects=false',
+            ...args,
+          ],
+          {
+            env: {
+              GIT_COMMON_DIR: common,
+              GIT_CONFIG_GLOBAL: '/dev/null',
+              GIT_CONFIG_NOSYSTEM: '1',
+              GIT_NO_REPLACE_OBJECTS: '1',
+              GIT_TERMINAL_PROMPT: '0',
+            },
+          },
+        );
+      } catch (cause) {
+        // eslint-disable-next-line preserve-caught-error -- the original Git error can contain credentials.
+        throw new Error(
+          `Could not update the project checkout for rebuild: ${failureDetail(cause)}`,
+        );
+      }
+    };
+    const auth = ['-c', `http.${url}.extraheader=${authHeader}`];
+    // Use a dedicated ref because session creation also fetches into FETCH_HEAD.
+    const source = 'refs/verity/rebuild-source';
+    let branchRef = configuredDefaultBranch ? `refs/heads/${configuredDefaultBranch}` : undefined;
     if (!branchRef) {
       const remote = await run([...auth, 'ls-remote', '--symref', '--', url, 'HEAD']);
       branchRef = /^ref: (refs\/heads\/[^\t\n]+)\tHEAD$/m.exec(remote.stdout)?.[1];
@@ -71,6 +122,7 @@ export async function fastForwardBuildCheckout(options: {
       '--no-tags',
       '--no-recurse-submodules',
       '--no-write-fetch-head',
+      '--no-auto-maintenance',
       '--',
       url,
       `+${branchRef}:${source}`,
@@ -87,12 +139,23 @@ export async function fastForwardBuildCheckout(options: {
     } catch {
       throw new Error('The project checkout has commits outside the remote default branch');
     }
+    const config = '.devcontainer/devcontainer.json';
+    const tree = (await run(['ls-tree', tip, '--', config])).stdout;
+    if (tree && !/^100(?:644|755) blob /.test(tree)) {
+      throw new Error('Expected a regular devcontainer configuration in the remote commit');
+    }
+    if (tree)
+      writeFileSync(
+        join(common, 'devcontainer.json'),
+        (await run(['cat-file', 'blob', `${tip}:${config}`])).stdout,
+      );
+    await beforeUpdate(common);
     await run(['merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', tip]);
     if ((await run(['rev-parse', '--verify', 'HEAD'])).stdout.trim() !== tip) {
       throw new Error('The project checkout changed during the fast-forward');
     }
-  } catch (cause) {
-    // eslint-disable-next-line preserve-caught-error -- the original Git error can contain credentials.
-    throw new Error(`Could not update the project checkout for rebuild: ${failureDetail(cause)}`);
+  } finally {
+    for (const fd of handles) closeSync(fd);
+    rmSync(common, { recursive: true, force: true });
   }
 }

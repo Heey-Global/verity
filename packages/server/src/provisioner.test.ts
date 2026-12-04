@@ -380,12 +380,12 @@ describe('ProvisionerImpl (#174)', () => {
     containerName: 'dev-example-org-example-repo',
     state: 'absent' as const,
   };
-
   async function seedProject(
     stateOverride: 'absent' | 'active' | 'cloning' | 'container_starting' | 'failed' = 'absent',
+    kind: 'local' | 'github' = 'github',
   ) {
     const id = randomUUID();
-    await ctx.store.upsertProject({ id, ...baseInput, state: stateOverride });
+    await ctx.store.upsertProject({ id, ...baseInput, state: stateOverride, kind });
     return id;
   }
 
@@ -6647,7 +6647,7 @@ describe('ProvisionerImpl (#174)', () => {
       const devcontainerDir = join(root, 'example-org-example-repo', '.devcontainer');
       mkdirSync(devcontainerDir, { recursive: true });
       writeFileSync(join(devcontainerDir, 'devcontainer.json'), '{ "image": "node:24" }');
-      const id = await seedProject('active');
+      const id = await seedProject('active', 'local');
       const build = vi.fn<DevcontainerBuildSpawner>(async () => ({ stdout: '', stderr: '' }));
       const { client } = fakeDocker({
         imageExists: vi.fn(async () => false),
@@ -6795,7 +6795,7 @@ describe('ProvisionerImpl (#174)', () => {
       const devcontainerDir = join(clonePath, '.devcontainer');
       mkdirSync(devcontainerDir, { recursive: true });
       writeFileSync(join(devcontainerDir, 'devcontainer.json'), '{ "image": "node:24" }');
-      const id = await seedProject('active');
+      const id = await seedProject('active', 'local');
       // The cache HITS — which is exactly the situation the button exists for:
       // the devcontainer content hash is unchanged, so nothing else in the
       // system will ever decide this image needs building again.
@@ -6881,7 +6881,7 @@ describe('ProvisionerImpl (#174)', () => {
         JSON.stringify({ build: { dockerfile: 'Dockerfile', context: '..' } }),
       );
       writeFileSync(join(devcontainerDir, 'Dockerfile'), 'FROM node:24\n');
-      const id = await seedProject('active');
+      const id = await seedProject('active', 'local');
       const imageExists = vi.fn(async () => true);
       const { client: docker, calls: dockerCalls } = fakeDocker({ imageExists });
       const build = vi.fn<DevcontainerBuildSpawner>(async () => {
@@ -6922,7 +6922,7 @@ describe('ProvisionerImpl (#174)', () => {
   // depends on the clone carrying a `.devcontainer/`). So the server has to treat
   // a rebuild with nothing to build as an ordinary recreate, not an error.
   it('forceRebuild is inert for a project on the base image', async () => {
-    const id = await seedProject('active');
+    const id = await seedProject('active', 'local');
     const build = vi.fn<DevcontainerBuildSpawner>(async () => ({ stdout: '', stderr: '' }));
     const { client: docker } = fakeDocker({ createdContainerId: 'cid-base' });
     const provisioner = createProvisioner({
@@ -6971,7 +6971,7 @@ describe('ProvisionerImpl (#174)', () => {
   });
 
   it('keeps the running sandbox when replacement image preparation fails', async () => {
-    const id = await seedProject('active');
+    const id = await seedProject('active', 'local');
     await ctx.store.recordProjectImageRef(id, 'ghcr.io/heey-global/dev-base:previous', null);
     const git = vi.fn(async () => ({ stdout: '', stderr: '' }));
     const pullImage = vi.fn(async () => {

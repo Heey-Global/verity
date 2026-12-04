@@ -23,7 +23,7 @@ afterEach(async () => {
 });
 afterAll(async () => ctx.close());
 
-async function fixture(protectedBuild = false, sourceMode?: 'remote' | 'local') {
+async function fixture(protectedBuild = false, sourceMode: 'remote' | 'local' = 'local') {
   const root = mkdtempSync(join(tmpdir(), 'verity-provision-evidence-'));
   roots.push(root);
   const source = join(root, 'example-org-example-repo');
@@ -68,13 +68,13 @@ async function fixture(protectedBuild = false, sourceMode?: 'remote' | 'local') 
     hostCloneRoot: root,
     ...(sourceMode === 'remote'
       ? {
-          git: async (args) => ({
+          git: async (args, options) => ({
             stdout: execFileSync(
               'git',
               args.map((arg) =>
                 arg === 'https://github.com/example-org/example-repo' ? remotePath : arg,
               ),
-              { encoding: 'utf8' },
+              { encoding: 'utf8', env: { ...process.env, ...options?.env } },
             ),
             stderr: '',
           }),
@@ -221,6 +221,40 @@ describe('manual rebuild from the remote default branch', () => {
       expect(readFileSync(join(f.source, 'untracked'), 'utf8')).toBe('keep');
     },
   );
+
+  it('rejects a connected checkout with missing Git metadata', async () => {
+    const f = await fixture(false, 'remote');
+    await expect(f.provisioner.recreateContainer(f.id, { forceRebuild: true })).rejects.toThrow(
+      'missing Git metadata',
+    );
+    expect(f.build).not.toHaveBeenCalled();
+  });
+
+  it('ignores executable filter configuration in the shared checkout', async () => {
+    const f = await remoteFixture();
+    git(f.source, 'config', 'filter.fixture.clean', 'false');
+    git(f.source, 'config', 'filter.fixture.smudge', 'false');
+    git(f.source, 'config', 'filter.fixture.required', 'true');
+    writeFileSync(join(f.remotePath, '.gitattributes'), 'input filter=fixture\n');
+    git(f.remotePath, 'add', '.gitattributes');
+    git(f.remotePath, 'commit', '-m', 'Set file attributes');
+    await f.provisioner.recreateContainer(f.id, { forceRebuild: true });
+    expect(f.build).toHaveBeenCalledOnce();
+    expect(git(f.source, 'config', 'filter.fixture.smudge')).toBe('false');
+  });
+
+  it('checks warnings from the fetched commit before changing the checkout', async () => {
+    const f = await remoteFixture();
+    writeFileSync(join(f.remotePath, '.devcontainer/devcontainer.json'), '{"remoteUser":"root"}');
+    git(f.remotePath, 'commit', '-am', 'Requires root warning');
+    await expect(
+      f.provisioner.recreateContainer(f.id, { forceRebuild: true }),
+    ).rejects.toMatchObject({
+      name: 'ProvisioningWarning',
+    });
+    expect(git(f.source, 'rev-parse', 'HEAD')).toBe(f.before);
+    expect(f.build).not.toHaveBeenCalled();
+  });
 
   it('builds the existing checkout for a project without a remote', async () => {
     const f = await fixture(false, 'local');

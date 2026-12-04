@@ -61,7 +61,8 @@ import {
 import { fastForwardBuildCheckout, ProjectCheckoutOperations } from './project-build-checkout.js';
 import { stripTrailingSlashes } from './path-text.js';
 import { ObservedSet } from './observed-set.js';
-import { currentGitHubUrl, followGitHubOrigin } from './clone-origin.js';
+import { currentGitHubUrl, followGitHubOrigin, gitAuthHeader } from './clone-origin.js';
+export { gitAuthHeader } from './clone-origin.js';
 import {
   type CloneConfigGit,
   type CloneWorktreeRepair,
@@ -1244,15 +1245,6 @@ export { projectNodeModulesVolumeName } from './sandbox-identity.js';
  *  H2). Docker network names allow `[a-zA-Z0-9][a-zA-Z0-9_.-]*`; sanitize the
  *  project id and prefix so it is always valid and Verity-owned. */
 export { projectNetworkName } from './sandbox-identity.js';
-
-/** Translate any thrown value into a brief failure message — never leaks the
- *  GitHub token, container id, or full volume args. Mental contract: the
- *  returned string goes into `projects.provision_error` and is visible to the
- *  mobile app, so dogfood decisions about what to surface live here. */
-export function gitAuthHeader(token: string | undefined): string {
-  const credential = Buffer.from(`x-access-token:${token ?? ''}`, 'utf8').toString('base64');
-  return `Authorization: Basic ${credential}`;
-}
 
 function redactSensitive(message: string, values: Array<string | undefined>): string {
   let redacted = message;
@@ -4723,8 +4715,8 @@ export class ProvisionerImpl implements Provisioner {
       throw new ProvisioningError(`project ${projectId} is absent; provision it instead`);
     // Reject missing protection infrastructure before retiring a usable Sandbox.
     await this.egressFor();
-    const checkWarning = async () => {
-      const warning = await this.devcontainerWarningForProject(project);
+    const checkWarning = async (configDir?: string) => {
+      const warning = await this.devcontainerWarningForProject(project, configDir);
       if (warning !== null && opts.confirmWarnings !== true)
         throw new ProvisioningWarning([warning]);
     };
@@ -4734,7 +4726,7 @@ export class ProvisionerImpl implements Provisioner {
       const dirs = projectDirs(this.opts.hostCloneRoot, project);
       try {
         rebuiltImage = await this.projectCheckoutOperations.run(project.id, async () => {
-          await this.doClone(project, 'rebuild');
+          await this.doClone(project, checkWarning);
           await checkWarning();
           await this.opts.store.updateProjectState(
             project.id,
@@ -4992,12 +4984,12 @@ export class ProvisionerImpl implements Provisioner {
    * or fetch their Code repository; document storage never enters that clone. */
   private async doClone(
     project: ProjectRecord,
-    mode: 'provision' | 'rebuild' = 'provision',
+    beforeRebuildUpdate?: (configDir: string) => Promise<void>,
   ): Promise<void> {
     const dirs = projectDirs(this.opts.hostCloneRoot, project);
     const settings = await this.opts.store.getProjectSettingsRaw(project.id);
     const configuredDefaultBranch = settings?.defaultBranch?.trim() || undefined;
-    if (mode === 'rebuild' && (isLocalProject(project) || !this.isRepoDir(dirs.clonePath))) return;
+    if (beforeRebuildUpdate && isLocalProject(project)) return;
     if (isLocalProject(project)) {
       if (this.opts.prepareLocalWorkspace) await this.opts.prepareLocalWorkspace(dirs.clonePath);
       else {
@@ -5029,13 +5021,16 @@ export class ProvisionerImpl implements Provisioner {
     const authHeader = access?.authorization ?? gitAuthHeader(token);
     const url = access?.url ?? (await currentGitHubUrl(this.opts.store, project));
     const git = this.forgeGitRunner(access, project.forgeConnectionId ?? project.id);
-    if (mode === 'rebuild') {
+    if (beforeRebuildUpdate) {
+      if (!this.isRepoDir(dirs.clonePath))
+        throw new Error('Project checkout is missing Git metadata');
       await fastForwardBuildCheckout({
         git,
         clonePath: dirs.clonePath,
         configuredDefaultBranch,
         url,
         authHeader,
+        beforeUpdate: beforeRebuildUpdate,
         failureDetail: (cause) =>
           redactSensitive(commandFailureMessage(cause), [token, authHeader]),
       });
@@ -7482,7 +7477,10 @@ export class ProvisionerImpl implements Provisioner {
     }
   }
 
-  private async devcontainerWarningForProject(project: ProjectRecord): Promise<string | null> {
+  private async devcontainerWarningForProject(
+    project: ProjectRecord,
+    configDir?: string,
+  ): Promise<string | null> {
     const policy = await this.opts.db
       .selectFrom('project_settings')
       .select('devcontainer_enabled')
@@ -7490,7 +7488,7 @@ export class ProvisionerImpl implements Provisioner {
       .executeTakeFirst();
     if (policy?.devcontainer_enabled === false) return null;
     const dirs = projectDirs(this.opts.hostCloneRoot, project);
-    const devcontainerDir = join(dirs.clonePath, '.devcontainer');
+    const devcontainerDir = configDir ?? join(dirs.clonePath, '.devcontainer');
     if (!this.isDir(devcontainerDir)) return null;
     return devcontainerProvisionWarning(devcontainerRuntimeSettings(devcontainerDir));
   }

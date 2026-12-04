@@ -37,3 +37,8 @@ export async function currentGitHubUrl(
   const current = (await store.getProject(project.id)) ?? project;
   return `https://github.com/${current.owner}/${current.repo}`;
 }
+
+export function gitAuthHeader(token: string | undefined): string {
+  const credential = Buffer.from(`x-access-token:${token ?? ''}`, 'utf8').toString('base64');
+  return `Authorization: Basic ${credential}`;
+}
