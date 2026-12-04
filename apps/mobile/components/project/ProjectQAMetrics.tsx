@@ -164,14 +164,17 @@ function TimeLostCard({
   const [pending, setPending] = useState(false);
   // The session just started, until the reloaded numbers name it: the card must
   // not offer the start again while they load, or a second tap looks unanswered.
-  const [started, setStarted] = useState<string | null>(null);
-  const fix = found.fix ?? (started ? { sessionId: started, done: false } : null);
+  // Once a reload answers (a new `found`), the server's word wins, even when it
+  // says the fix is gone: the task may have been dropped elsewhere meanwhile.
+  const [started, setStarted] = useState<{ sessionId: string; for: QATimeLost } | null>(null);
+  const bridging = started?.for === found ? started.sessionId : null;
+  const fix = found.fix ?? (bridging ? { sessionId: bridging, done: false } : null);
   const session = fix?.sessionId;
   const start = () => {
     setPending(true);
     onStart(found)
       .then((sessionId) => {
-        setStarted(sessionId);
+        setStarted({ sessionId, for: found });
         onOpenSession(sessionId);
       })
       .catch((caught: unknown) =>

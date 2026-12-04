@@ -255,11 +255,12 @@ describe('a suggestion’s task', () => {
     });
   });
 
-  it('follows no session for a dropped task, so the card offers the start again', () => {
+  it('counts a dropped task as neither created nor fixed, in either week', () => {
     const dropped = task({ id: 'this-week', sessionId: 's', status: 'dropped' });
+    // Its id stays, so "Start fix" reopens this task instead of creating another.
     expect(qaTimeLostTaskState({ id: 'this-week', task: dropped }, undefined, NOW)).toEqual({
       taskId: 'this-week',
-      taskCreated: true,
+      taskCreated: false,
       fix: null,
     });
     expect(qaTimeLostTaskState(none, { ...dropped, id: 'last-week' }, NOW).taskCreated).toBe(false);
