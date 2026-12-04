@@ -312,6 +312,8 @@ export function createProcessAgentLoginService(options: {
   };
 
   const fail = (session: LoginSession, message: string): void => {
+    // The first failure is the one the person needs to see; later timers must not replace it.
+    if (session.status === 'failed') return;
     session.status = 'failed';
     session.message = message;
     void cleanup(session);
