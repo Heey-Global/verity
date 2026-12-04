@@ -1,18 +1,15 @@
 {
   "schema": 1,
-  "version": "1.99.3",
+  "version": "1.99.4",
   "runtime": "1.99.0",
   "channel": "production",
-  "commit": "31b1335f04e04de849e280997d8d0b70e101403a",
-  "tag": "mobile-v1.99.3",
-  "branch": "staging-mobile-v1.99.3-31b1335f04e04de849e280997d8d0b70e101403a",
-  "baseline": "mobile-v1.99.1",
-  "group": "cf4b92f8-f96b-47fc-b258-c3278b988ad2",
+  "commit": "84c97885c147b7a08e78a1feabe3c06640932014",
+  "tag": "mobile-v1.99.4",
+  "branch": "staging-mobile-v1.99.4-84c97885c147b7a08e78a1feabe3c06640932014",
+  "baseline": "mobile-v1.99.3",
+  "group": "a9a5f81e-05a5-4be1-ba1b-2f88cea22036",
   "notes": [
-    "reduce overview renders during live catch-up (#3244)",
-    "draw every section heading in the grey label style (#3243)",
-    "let a session's issue link end, change or be removed (#3241)",
-    "let the server's answer replace a just-started fix, and drop dropped tasks (#3237)",
-    "start a fix session from \"Where time is lost\" (#3231)"
+    "several AI accounts per person, chosen per session (#3248)",
+    "show the Claude sign-in link again and reap stalled login processes (#3247)"
   ]
 }
