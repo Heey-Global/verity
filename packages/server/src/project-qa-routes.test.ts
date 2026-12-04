@@ -406,11 +406,16 @@ it('names where time is lost and whether its task was already created', async ()
   try {
     const read = async () =>
       (await reader.server.inject({ method: 'GET', url: '/projects/a/qa/metrics' })).json<{
-        timeLost: { key: string; taskId: string; taskCreated: boolean }[];
+        timeLost: {
+          key: string;
+          taskId: string;
+          taskCreated: boolean;
+          fix: { sessionId: string; done: boolean } | null;
+        }[];
       }>().timeLost;
     const [found] = await read();
-    expect(found).toMatchObject({ key: 'reruns', taskCreated: false });
-    // "Create task" saves under the suggestion's own id, so the page can tell.
+    expect(found).toMatchObject({ key: 'reruns', taskCreated: false, fix: null });
+    // "Start fix" saves under the suggestion's own id, so the page can tell.
     await ctx.db
       .insertInto('users')
       .values({ id: 'user', role: 'member', status: 'active' })
@@ -422,9 +427,10 @@ it('names where time is lost and whether its task was already created', async ()
       origin: 'user',
       title: 'Make CI runs pass on their first attempt',
     });
-    expect((await read())[0]).toMatchObject({ key: 'reruns', taskCreated: true });
+    expect((await read())[0]).toMatchObject({ key: 'reruns', taskCreated: true, fix: null });
     await ctx.store.tasks.delete(found!.taskId, 'user');
-    // Last week's task still covers this week's evidence while it is open, not once done.
+    // Last week's task still covers this week's evidence while it is open: the
+    // card follows it, so "Start fix" does not send a second session after it.
     const lastWeek = qaTimeLostTaskId('user', 'a', 'reruns', Date.now() - 7 * 86_400_000);
     await ctx.store.tasks.upsert({
       id: lastWeek,
@@ -433,9 +439,9 @@ it('names where time is lost and whether its task was already created', async ()
       origin: 'user',
       title: 'Make CI runs pass on their first attempt',
     });
-    expect((await read())[0]).toMatchObject({ taskId: found!.taskId, taskCreated: true });
-    await ctx.store.tasks.patch(lastWeek, 'user', { status: 'done' });
-    expect((await read())[0]).toMatchObject({ taskCreated: false });
+    expect((await read())[0]).toMatchObject({ taskId: lastWeek, taskCreated: true });
+    await ctx.store.tasks.patch(lastWeek, 'user', { status: 'dropped' });
+    expect((await read())[0]).toMatchObject({ taskId: found!.taskId, taskCreated: false });
   } finally {
     await reader.server.close();
   }

@@ -1,6 +1,6 @@
-import type { QAMetricsRun, SessionProcessReport } from '@verity/store';
+import type { QAMetricsRun, SessionProcessReport, TaskRecord } from '@verity/store';
 import { describe, expect, it } from 'vitest';
-import { computeQATimeLost, qaTimeLostTaskId } from './qa-time-lost.js';
+import { computeQATimeLost, qaTimeLostTaskId, qaTimeLostTaskState } from './qa-time-lost.js';
 
 const NOW = Date.parse('2026-12-02T12:00:00Z');
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
@@ -193,5 +193,75 @@ describe('suggestion task ids', () => {
     expect(qaTimeLostTaskId('bob', 'p', 'rework', NOW)).not.toBe(id);
     expect(qaTimeLostTaskId('alice', 'q', 'rework', NOW)).not.toBe(id);
     expect(qaTimeLostTaskId('alice', 'p', 'reruns', NOW)).not.toBe(id);
+  });
+});
+
+describe('a suggestion’s task', () => {
+  const DAY = 86_400_000;
+  const task = (over: Partial<TaskRecord> = {}): TaskRecord => ({
+    id: 'last-week',
+    ownerUserId: 'u',
+    projectId: 'p',
+    sessionId: null,
+    sourceSessionId: null,
+    origin: 'user',
+    title: 'Make CI runs pass on their first attempt',
+    detail: null,
+    attachments: [],
+    status: 'open',
+    result: null,
+    sort: 0,
+    revision: 1,
+    createdAt: new Date(NOW - 8 * DAY),
+    updatedAt: new Date(NOW - 8 * DAY),
+    completedAt: null,
+    ...over,
+  });
+  const none = { id: 'this-week', task: undefined };
+
+  it('offers a fresh start without a task, and follows the session a task went to', () => {
+    expect(qaTimeLostTaskState(none, undefined, NOW)).toEqual({
+      taskId: 'this-week',
+      taskCreated: false,
+      fix: null,
+    });
+    expect(qaTimeLostTaskState(none, task({ sessionId: 's', status: 'in_progress' }), NOW)).toEqual(
+      { taskId: 'last-week', taskCreated: true, fix: { sessionId: 's', done: false } },
+    );
+    // This week's task wins over last week's.
+    expect(
+      qaTimeLostTaskState(
+        { id: 'this-week', task: task({ id: 'this-week' }) },
+        task({ sessionId: 's' }),
+        NOW,
+      ),
+    ).toEqual({ taskId: 'this-week', taskCreated: true, fix: null });
+  });
+
+  it('keeps a finished fix for one window, since the evidence still holds the runs before it', () => {
+    const done = (daysAgo: number) =>
+      task({ sessionId: 's', status: 'done', completedAt: new Date(NOW - daysAgo * DAY) });
+    expect(qaTimeLostTaskState(none, done(2), NOW).fix).toEqual({ sessionId: 's', done: true });
+    // Ticked off by hand counts the same: the start is not offered again at once.
+    expect(qaTimeLostTaskState(none, { ...done(2), sessionId: null }, NOW).fix).toEqual({
+      sessionId: null,
+      done: true,
+    });
+    // A week later the runs are its own: the rule still firing means it did not hold.
+    expect(qaTimeLostTaskState(none, done(8), NOW)).toEqual({
+      taskId: 'this-week',
+      taskCreated: false,
+      fix: null,
+    });
+  });
+
+  it('follows no session for a dropped task, so the card offers the start again', () => {
+    const dropped = task({ id: 'this-week', sessionId: 's', status: 'dropped' });
+    expect(qaTimeLostTaskState({ id: 'this-week', task: dropped }, undefined, NOW)).toEqual({
+      taskId: 'this-week',
+      taskCreated: true,
+      fix: null,
+    });
+    expect(qaTimeLostTaskState(none, { ...dropped, id: 'last-week' }, NOW).taskCreated).toBe(false);
   });
 });

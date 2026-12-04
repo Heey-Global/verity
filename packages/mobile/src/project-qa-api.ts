@@ -200,8 +200,14 @@ const qaTimeLostSchema = z.object({
   /** Fixed per rule and week: saving the task under it twice is one task. */
   taskId: z.string(),
   task: z.object({ title: z.string(), detail: z.string() }),
-  /** The viewer already created this week's task for it. */
+  /** The viewer already created a task for it (this week's, or last week's still open). */
   taskCreated: z.boolean(),
+  /** The session the task went to (none when ticked off by hand), and whether it is
+   *  done; older servers send none. */
+  fix: z
+    .object({ sessionId: z.string().nullable(), done: z.boolean() })
+    .nullish()
+    .transform((value) => value ?? null),
 });
 export type QATimeLost = z.infer<typeof qaTimeLostSchema>;
 

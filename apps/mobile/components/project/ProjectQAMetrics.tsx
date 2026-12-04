@@ -107,15 +107,22 @@ export function QAThisWeek({
 /**
  * "Where time is lost" (decision 9af64707): up to three places QA's rules found
  * CI time going over the last seven days, largest first. Each names its
- * evidence, when it counts as solved, and offers the task that would solve it;
- * QA changes nothing itself. It appears only once the server judged the week.
+ * evidence and when it counts as solved, and "Start fix" hands it to a new
+ * session in the project; QA changes nothing itself. It appears only once the
+ * server judged the week.
  */
 export function QATimeLostSection({
   data,
-  onCreateTask,
+  canStart,
+  onStartFix,
+  onOpenSession,
 }: {
   data: ProjectQAMetrics | undefined;
-  onCreateTask: (found: QATimeLost) => Promise<void>;
+  /** The viewer may run sessions in the project; the server checks again. */
+  canStart: boolean;
+  /** Starts the session working on the suggestion and answers its id. */
+  onStartFix: (found: QATimeLost) => Promise<string>;
+  onOpenSession: (sessionId: string) => void;
 }) {
   if (!data?.metrics) return null;
   const found = data.timeLost;
@@ -125,7 +132,15 @@ export function QATimeLostSection({
     <>
       <SectionHeader title="Where time is lost · last 7 days" />
       {found.length ? (
-        found.map((row) => <TimeLostCard key={row.key} found={row} onCreate={onCreateTask} />)
+        found.map((row) => (
+          <TimeLostCard
+            key={row.key}
+            found={row}
+            canStart={canStart}
+            onStart={onStartFix}
+            onOpenSession={onOpenSession}
+          />
+        ))
       ) : (
         <Text variant="bodySmall" tone="muted">
           Nothing stands out in the last 7 days.
@@ -137,18 +152,31 @@ export function QATimeLostSection({
 
 function TimeLostCard({
   found,
-  onCreate,
+  canStart,
+  onStart,
+  onOpenSession,
 }: {
   found: QATimeLost;
-  onCreate: (found: QATimeLost) => Promise<void>;
+  canStart: boolean;
+  onStart: (found: QATimeLost) => Promise<string>;
+  onOpenSession: (sessionId: string) => void;
 }) {
   const [pending, setPending] = useState(false);
-  const create = () => {
+  // The session just started, until the reloaded numbers name it: the card must
+  // not offer the start again while they load, or a second tap looks unanswered.
+  const [started, setStarted] = useState<string | null>(null);
+  const fix = found.fix ?? (started ? { sessionId: started, done: false } : null);
+  const session = fix?.sessionId;
+  const start = () => {
     setPending(true);
-    onCreate(found)
+    onStart(found)
+      .then((sessionId) => {
+        setStarted(sessionId);
+        onOpenSession(sessionId);
+      })
       .catch((caught: unknown) =>
         Alert.alert(
-          'Task not created',
+          'Fix not started',
           caught instanceof Error ? caught.message : 'Please try again.',
         ),
       )
@@ -165,19 +193,34 @@ function TimeLostCard({
       <Text variant="bodySmall" tone="muted">
         {found.goal} Worth about {qaMetricSeconds(found.savedSeconds)} a week.
       </Text>
-      {found.taskCreated ? (
-        <StatusDot intent="ready" label="Task created" />
-      ) : (
+      {fix ? (
+        <View style={styles.fix}>
+          <StatusDot
+            intent={fix.done ? 'ready' : 'transient'}
+            label={fix.done ? 'Fixed · QA checks it over the next 7 days' : 'Fix in progress'}
+          />
+          {session ? (
+            <Button
+              label="Open session"
+              variant="secondary"
+              size="compact"
+              onPress={() => onOpenSession(session)}
+            />
+          ) : null}
+        </View>
+      ) : canStart ? (
         <View style={styles.retry}>
           <Button
-            label="Create task"
+            label="Start fix"
             variant="secondary"
             size="compact"
             loading={pending}
-            onPress={create}
+            onPress={start}
           />
         </View>
-      )}
+      ) : found.taskCreated ? (
+        <StatusDot intent="ready" label="Task created" />
+      ) : null}
     </Card>
   );
 }
@@ -250,4 +293,11 @@ export function QAMetricDetail({ data, metric }: { data: ProjectQAMetrics; metri
 const styles = StyleSheet.create((theme) => ({
   stack: { gap: theme.spacing.sm },
   retry: { flexDirection: 'row' },
+  fix: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing.sm,
+  },
 }));
