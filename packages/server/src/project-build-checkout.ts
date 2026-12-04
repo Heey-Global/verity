@@ -47,7 +47,7 @@ export class ProjectCheckoutOperations {
 type SandboxCheckout = (script: string, args: string[], inputFile?: string) => Promise<string>;
 
 export const SANDBOX_STOPPED_WARNING =
-  'The Sandbox is not running, so the project checkout cannot be updated from the remote default branch. Confirm to rebuild from the current checkout.';
+  'The project checkout cannot be updated from the remote default branch because the Server cannot run commands in the Sandbox (it is stopped or unreachable). Confirm to rebuild from the current checkout.';
 
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
@@ -283,6 +283,8 @@ function writePack(repo: string, file: string, revisions: string): Promise<void>
       },
     );
     closeSync(output);
+    // pack-objects may exit before reading its input; report that through its exit code.
+    child.stdin.on('error', () => undefined);
     let stderr = '';
     child.stderr.on('data', (chunk: Buffer) => (stderr = (stderr + chunk.toString()).slice(-4096)));
     child.on('error', reject);

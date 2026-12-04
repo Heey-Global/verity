@@ -65,14 +65,26 @@ export const defaultContainerCommandRunner: ContainerCommandRunner = async ({
       },
     );
     const stdin = run.child.stdin;
-    if (inputFile !== undefined && stdin) {
-      // A command that exits before reading its input must not fail on the closed pipe.
-      stdin.on('error', () => undefined);
-      createReadStream(inputFile)
-        .on('error', (error) => stdin.destroy(error))
-        .pipe(stdin);
-    }
-    return run;
+    if (inputFile === undefined || !stdin) return run;
+    // A command that exits before reading its input must not fail on the closed pipe,
+    // but a failure to read the input is the cause worth reporting.
+    let readError: Error | undefined;
+    stdin.on('error', () => undefined);
+    createReadStream(inputFile)
+      .on('error', (error) => {
+        readError = error;
+        stdin.destroy();
+      })
+      .pipe(stdin);
+    return run.then(
+      (result) => {
+        if (readError !== undefined) throw readError;
+        return result;
+      },
+      (error: unknown) => {
+        throw readError ?? error;
+      },
+    );
   });
 
 /** How long a postCreateCommand waits for the dependency install it shares

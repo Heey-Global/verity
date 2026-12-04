@@ -326,6 +326,16 @@ describe('manual rebuild from the remote default branch', () => {
     expect(git(f.source, 'rev-parse', 'HEAD')).toBe(f.before);
   });
 
+  it('leaves the shared checkout alone for a system-initiated rebuild', async () => {
+    const f = await remoteFixture();
+    await f.provisioner.recreateContainer(f.id, {
+      forceRebuild: true,
+      initiator: { kind: 'system', trigger: 'sandbox_wake' },
+    });
+    expect(f.build).toHaveBeenCalledOnce();
+    expect(git(f.source, 'rev-parse', 'HEAD')).toBe(f.before);
+  });
+
   it('runs Server-side Git only in its private repository', async () => {
     const calls: (readonly string[])[] = [];
     const f = await remoteFixture(false, (args) => calls.push(args));
