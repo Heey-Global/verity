@@ -1114,7 +1114,7 @@ function providerRows(providerLabel: string, buckets: ProviderBuckets): Provider
             account: {
               ...(account.id !== undefined ? { id: account.id } : {}),
               label:
-                account.id === undefined && account.label === null
+                account.id === undefined && account.label == null
                   ? 'Server sign-in'
                   : accountDisplayName(account, providerLabel, true),
               managed: account.managed,

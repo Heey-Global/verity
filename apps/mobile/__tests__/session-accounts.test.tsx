@@ -149,6 +149,10 @@ describe('the session’s AI accounts', () => {
     expect(result.current.changes('max20')).toBe(true);
     result.current.switchTo('claude-opus-5-5', 'max20');
     expect(switchModel).toHaveBeenLastCalledWith('claude-opus-5-5', null, 'max20');
+    // Leaving it for another account files its limit as the default's, where the
+    // way back (null) looks for it.
+    result.current.switchTo('claude-opus-5-5', 'pro');
+    expect(switchModel).toHaveBeenLastCalledWith('claude-opus-5-5', 'pro', null);
   });
 
   // Two unnamed accounts of one provider would both read "Claude · Personal",
@@ -197,7 +201,7 @@ describe('the session’s AI accounts', () => {
     await waitFor(() => expect(result.current.limitAction).toBeDefined());
     expect(result.current.limitAction?.label).toBe('Use Pro');
     result.current.limitAction?.onPress();
-    expect(switchTo).toHaveBeenCalledWith('claude-opus-5-5', 'pro', 'max20');
+    expect(switchTo).toHaveBeenCalledWith('claude-opus-5-5', 'pro', null);
   });
 
   // The banner switches the account the running turn uses; like the picker it
@@ -221,7 +225,7 @@ describe('the session’s AI accounts', () => {
     expect(switchTo).not.toHaveBeenCalled();
     const buttons = alert.mock.calls[0]![2]!;
     buttons.find((button) => button.text === 'Switch anyway')?.onPress?.();
-    expect(switchTo).toHaveBeenCalledWith('claude-opus-5-5', 'pro', 'max20');
+    expect(switchTo).toHaveBeenCalledWith('claude-opus-5-5', 'pro', null);
     alert.mockRestore();
   });
 

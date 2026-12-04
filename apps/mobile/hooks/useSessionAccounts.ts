@@ -117,7 +117,11 @@ export function useSessionAccounts({
     (next: string, account?: string) =>
       account === undefined
         ? switchModel(next)
-        : switchModel(next, account === defaultId ? null : account, pinned ?? null),
+        : account === defaultId
+          ? switchModel(next, null, pinned ?? null)
+          : // Leaving a default pinned by id files its limit as the default's, where
+            // the way back (null) looks for it.
+            switchModel(next, account, pinned === defaultId ? null : (pinned ?? null)),
     [switchModel, defaultId, pinned],
   );
 

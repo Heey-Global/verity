@@ -78,6 +78,14 @@ describe('provider limit rows per account', () => {
       NOW_MS,
     );
     expect(rows[0]?.account).toEqual({ label: 'Server sign-in', managed: false, isDefault: true });
+    // An older server may send no label at all; it is still the instance sign-in.
+    const unlabelled = { managed: false, isDefault: true } as unknown as typeof pro;
+    const older = overviewProviderLimitRows(
+      [],
+      [reading(10, { account: unlabelled }), reading(20, { account: pro })],
+      NOW_MS,
+    );
+    expect(older[0]?.account?.label).toBe('Server sign-in');
   });
 
   // Two unnamed accounts would both read "Claude" in the usage details, and the
