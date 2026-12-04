@@ -6,7 +6,7 @@ import { Alert } from 'react-native';
 import { EngineSwitcherSheet } from '../components/session/SessionSwitchers';
 import { useSessionAccounts } from '../hooks/useSessionAccounts';
 
-const account = (id: string, label: string, patch: Record<string, unknown> = {}) => ({
+const account = (id: string, label: string | null, patch: Record<string, unknown> = {}) => ({
   id,
   provider: 'claude',
   baseUrl: null,
@@ -57,21 +57,18 @@ describe('the session’s AI accounts', () => {
         chosen: undefined,
         refresh: true,
         notice: null,
-        switchTo: jest.fn(),
+        switchModel: jest.fn(),
       }),
     );
     await waitFor(() => expect(result.current.picker).toBeDefined());
     expect(result.current.picker).toEqual({
       engine: 'Claude',
       items: [
-        { id: 'max20', label: 'Max 20x · Managed', selected: true, limitReached: false },
+        { id: 'max20', label: 'Max 20x · Managed · Default', selected: true, limitReached: false },
         { id: 'max5', label: 'Max 5x · Managed', selected: false, limitReached: true },
         { id: 'pro', label: 'Pro · Personal', selected: false, limitReached: false },
       ],
     });
-    // Named by id even while the session names no account: the session files a left
-    // limit under it, and picking the default back by id must find it there.
-    expect(result.current.inUse).toBe('max20');
     expect(result.current.changes('max20')).toBe(false);
     expect(result.current.changes('pro')).toBe(true);
     expect(result.current.changes(undefined)).toBe(false);
@@ -97,7 +94,7 @@ describe('the session’s AI accounts', () => {
         chosen: 'pro',
         refresh: true,
         notice: null,
-        switchTo: jest.fn(),
+        switchModel: jest.fn(),
       }),
     );
     await waitFor(() => expect(result.current.picker).toBeDefined());
@@ -105,8 +102,87 @@ describe('the session’s AI accounts', () => {
       ['plus', true],
       ['team', false],
     ]);
-    expect(result.current.inUse).toBe('plus');
     expect(result.current.changes('plus')).toBe(false);
+  });
+
+  // Picking the default must clear the session's choice, not pin that account by
+  // id: pinned, the session would stay on it after the person changes their
+  // default, and the app would offer no way back to following it.
+  it('follows the default again when the default is picked', async () => {
+    const switchModel = jest.fn();
+    const { result } = renderHook(() =>
+      useSessionAccounts({
+        client: client(),
+        model: 'claude-opus-5-5',
+        chosen: 'pro',
+        refresh: true,
+        notice: null,
+        switchModel,
+      }),
+    );
+    await waitFor(() => expect(result.current.picker).toBeDefined());
+    expect(result.current.changes('max20')).toBe(true);
+    result.current.switchTo('claude-opus-5-5', 'max20');
+    // `from` names the account left, so the session files its limit under it.
+    expect(switchModel).toHaveBeenLastCalledWith('claude-opus-5-5', null, 'pro');
+    result.current.switchTo('claude-opus-5-5', 'max5');
+    expect(switchModel).toHaveBeenLastCalledWith('claude-opus-5-5', 'max5', 'pro');
+    result.current.switchTo('codex/gpt-5.5');
+    expect(switchModel).toHaveBeenLastCalledWith('codex/gpt-5.5');
+  });
+
+  // Older versions pinned the default by id on every pick; such a session must
+  // still find its way back to following the default.
+  it('lets a session pinned to the default by id follow the default again', async () => {
+    const switchModel = jest.fn();
+    const { result } = renderHook(() =>
+      useSessionAccounts({
+        client: client(),
+        model: 'claude-opus-5-5',
+        chosen: 'max20',
+        refresh: true,
+        notice: null,
+        switchModel,
+      }),
+    );
+    await waitFor(() => expect(result.current.picker).toBeDefined());
+    expect(result.current.changes('max20')).toBe(true);
+    result.current.switchTo('claude-opus-5-5', 'max20');
+    // Sent to clear the pin; the limit stays filed as the default's.
+    expect(switchModel).toHaveBeenLastCalledWith('claude-opus-5-5', null, null);
+    // Leaving it for another account files its limit as the default's, where the
+    // way back (null) looks for it.
+    result.current.switchTo('claude-opus-5-5', 'pro');
+    expect(switchModel).toHaveBeenLastCalledWith('claude-opus-5-5', 'pro', null);
+  });
+
+  // Two unnamed accounts of one provider would both read "Claude · Personal",
+  // leaving the person to guess which one a pick or the banner means.
+  it('tells unnamed accounts apart in the picker and the banner', async () => {
+    const accounts = {
+      ...client(),
+      listProviderConnections: jest.fn().mockResolvedValue({
+        connections: [account('a1b2c3d4', null, { isDefault: true }), account('e5f6a7b8', null)],
+        usesInstanceLogins: false,
+      }),
+      listProviderLimits: jest.fn().mockResolvedValue([]),
+    } as unknown as VerityClient;
+    const { result } = renderHook(() =>
+      useSessionAccounts({
+        client: accounts,
+        model: 'claude-opus-5-5',
+        chosen: undefined,
+        refresh: true,
+        notice: blocked,
+        switchModel: jest.fn(),
+      }),
+    );
+    await waitFor(() => expect(result.current.picker).toBeDefined());
+    expect(result.current.picker?.items.map((item) => item.label)).toEqual([
+      'Claude (a1b2) · Personal · Default',
+      'Claude (e5f6) · Personal',
+    ]);
+    expect(result.current.limitAction?.label).toBe('Use Claude (e5f6)');
   });
 
   // The offer must skip the account at its limit as well as the one in use;
@@ -120,13 +196,13 @@ describe('the session’s AI accounts', () => {
         chosen: 'max20',
         refresh: false,
         notice: blocked,
-        switchTo,
+        switchModel: switchTo,
       }),
     );
     await waitFor(() => expect(result.current.limitAction).toBeDefined());
     expect(result.current.limitAction?.label).toBe('Use Pro');
     result.current.limitAction?.onPress();
-    expect(switchTo).toHaveBeenCalledWith('claude-opus-5-5', 'pro', 'max20');
+    expect(switchTo).toHaveBeenCalledWith('claude-opus-5-5', 'pro', null);
   });
 
   // The banner switches the account the running turn uses; like the picker it
@@ -142,7 +218,7 @@ describe('the session’s AI accounts', () => {
         refresh: false,
         notice: blocked,
         running: true,
-        switchTo,
+        switchModel: switchTo,
       }),
     );
     await waitFor(() => expect(result.current.limitAction).toBeDefined());
@@ -150,7 +226,7 @@ describe('the session’s AI accounts', () => {
     expect(switchTo).not.toHaveBeenCalled();
     const buttons = alert.mock.calls[0]![2]!;
     buttons.find((button) => button.text === 'Switch anyway')?.onPress?.();
-    expect(switchTo).toHaveBeenCalledWith('claude-opus-5-5', 'pro', 'max20');
+    expect(switchTo).toHaveBeenCalledWith('claude-opus-5-5', 'pro', null);
     alert.mockRestore();
   });
 
@@ -163,7 +239,7 @@ describe('the session’s AI accounts', () => {
         chosen: undefined,
         refresh: false,
         notice: { ...blocked, providerLabel: 'Codex' },
-        switchTo: jest.fn(),
+        switchModel: jest.fn(),
       }),
     );
     // Only once both reads answered: before that the picker is empty anyway.

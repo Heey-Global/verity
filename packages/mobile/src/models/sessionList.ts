@@ -15,6 +15,7 @@ import {
   type SessionPr,
   type SessionSummary,
 } from '../api.js';
+import { accountDisplayName } from '../ui/accountName.js';
 import { attentionCount, attentionQueue } from '../ui/attention.js';
 import { attentionNotice, type AttentionNotice } from '../ui/attentionNotice.js';
 import {
@@ -1112,7 +1113,10 @@ function providerRows(providerLabel: string, buckets: ProviderBuckets): Provider
         ? {
             account: {
               ...(account.id !== undefined ? { id: account.id } : {}),
-              label: account.label ?? (account.id === undefined ? 'Server sign-in' : providerLabel),
+              label:
+                account.id === undefined && account.label == null
+                  ? 'Server sign-in'
+                  : accountDisplayName(account, providerLabel, true),
               managed: account.managed,
               isDefault: account.isDefault,
             },

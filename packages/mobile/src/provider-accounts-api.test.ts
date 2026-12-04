@@ -184,4 +184,19 @@ describe('provider accounts', () => {
     });
     expect(calls[0]?.body).toMatchObject({ managedConnectionId: ACCOUNT });
   });
+
+  // `null` is the way back to the person's default; serialised away, the server
+  // would read "keep the account" and the session would stay pinned.
+  it('sends a session account choice, null for the default, and none to keep it', async () => {
+    const switched = { sessionId: 's1', model: 'claude-opus-5-5', deferred: false };
+    const { client, calls } = clientAnswering(switched, switched, switched);
+    await client.setSessionModel('s1', 'claude-opus-5-5', ACCOUNT);
+    await client.setSessionModel('s1', 'claude-opus-5-5', null);
+    await client.setSessionModel('s1', 'claude-opus-5-5');
+    expect(calls.map((call) => call.body)).toEqual([
+      { model: 'claude-opus-5-5', account: ACCOUNT },
+      { model: 'claude-opus-5-5', account: null },
+      { model: 'claude-opus-5-5' },
+    ]);
+  });
 });

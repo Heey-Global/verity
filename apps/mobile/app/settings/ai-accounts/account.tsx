@@ -2,7 +2,12 @@
 // was signed in by the administrator and handed to them: they can use it and
 // make it their default, but signing it in again and removing it are the
 // administrator's. Their own accounts they rename, sign in again or remove.
-import type { ProviderConnectionKind, ProviderConnections, VerityClient } from '@verity/mobile';
+import {
+  accountDisplayName,
+  type ProviderConnectionKind,
+  type ProviderConnections,
+  type VerityClient,
+} from '@verity/mobile';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { useUnistyles } from 'react-native-unistyles';
@@ -87,8 +92,11 @@ export function AiAccountView({ client, id }: { client: VerityClient; id: string
   }
   const provider = account?.provider ?? 'claude';
   const providerTitle = TITLES[provider];
-  const name = account?.label ?? providerTitle;
   const others = accounts?.connections.filter((c) => c.provider === provider && c.id !== id) ?? [];
+  const name =
+    account === undefined
+      ? providerTitle
+      : accountDisplayName(account, providerTitle, others.length > 0);
   // The administrator's default falls back to the instance sign-in; anyone
   // else always has one of their accounts as the default.
   const canUnsetDefault = accounts?.usesInstanceLogins === true;

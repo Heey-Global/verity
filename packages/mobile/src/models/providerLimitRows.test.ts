@@ -78,5 +78,33 @@ describe('provider limit rows per account', () => {
       NOW_MS,
     );
     expect(rows[0]?.account).toEqual({ label: 'Server sign-in', managed: false, isDefault: true });
+    // An older server may send no label at all; it is still the instance sign-in.
+    const unlabelled = { managed: false, isDefault: true } as unknown as typeof pro;
+    const older = overviewProviderLimitRows(
+      [],
+      [reading(10, { account: unlabelled }), reading(20, { account: pro })],
+      NOW_MS,
+    );
+    expect(older[0]?.account?.label).toBe('Server sign-in');
+  });
+
+  // Two unnamed accounts would both read "Claude" in the usage details, and the
+  // person could not tell which one is near its limit.
+  it('tells unnamed accounts of one provider apart by their id', () => {
+    const unnamed = (id: string, isDefault: boolean) => ({
+      id,
+      label: null,
+      managed: false,
+      isDefault,
+    });
+    const rows = overviewProviderLimitRows(
+      [],
+      [
+        reading(10, { account: unnamed('a1b2c3d4', true) }),
+        reading(90, { account: unnamed('e5f6a7b8', false) }),
+      ],
+      NOW_MS,
+    );
+    expect(rows.map((row) => row.account?.label)).toEqual(['Claude (a1b2)', 'Claude (e5f6)']);
   });
 });
