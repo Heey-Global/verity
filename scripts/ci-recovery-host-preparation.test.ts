@@ -128,9 +128,7 @@ describe('recovery matrix legs', () => {
     .replace(/\$\{\{ env\.(\w+) \}\}/g, (_, name: string) => job.env[name] ?? '');
   const recovery = readFileSync('deploy/bin/verity-backup-restore-smoke', 'utf8');
   const dispatch = recovery.match(/^case "\$part" in\n([\s\S]*?)^esac$/m)?.[1] ?? '';
-  const parts = [...dispatch.matchAll(/^(rejection|acceptance)\)\n([\s\S]*?)^;;$/gm)].map(
-    (part) => part[1],
-  );
+  const parts = [...dispatch.matchAll(/^([a-z][a-z-]*)\)\n([\s\S]*?)^;;$/gm)];
   const runners = job.steps.filter((entry) =>
     entry.run?.includes('deploy/bin/verity-backup-restore-smoke '),
   );
@@ -187,11 +185,31 @@ describe('recovery matrix legs', () => {
     }
   };
 
-  it('runs two distinct parts against the same candidate archive', async () => {
+  it('assigns every recovery scenario to exactly one part', () => {
+    const scenarios = (source: string) => source.split(/^echo '--- recovery: /m).slice(1);
+    const name = (scenario: string) => scenario.split("'\n", 1)[0];
+    const assigned = parts.flatMap(([, part, body]) => {
+      const covered = scenarios(body);
+      expect(covered.length).toBeGreaterThan(0);
+      expect(body).toContain(`echo 'Recovery ${part} passed:`);
+      // A surviving banner alone cannot demonstrate that its scenario still runs.
+      for (const scenario of covered) {
+        expect(scenario, name(scenario)).toMatch(
+          /^ *(?:run_driver (?!begin\b|abort\b)\S+|expect_interruption |run_identity_helper$|accept_new_identity$)/m,
+        );
+      }
+      return covered.map(name);
+    });
+    // An unassigned scenario would run outside the dispatch or be skipped altogether.
+    expect(assigned).toEqual(scenarios(recovery).map(name));
+    expect(assigned).toHaveLength(15);
+    expect(new Set(assigned).size).toBe(assigned.length);
+  });
+
+  it('runs distinct parts against the same candidate archive', async () => {
     expect(runners).toHaveLength(1);
-    expect(legs).toHaveLength(2);
-    expect(new Set(legs).size).toBe(2);
-    expect(legs.toSorted()).toEqual(parts.map((part) => `recovery-${part}`).toSorted());
+    expect(legs.toSorted()).toEqual(parts.map(([, part]) => `recovery-${part}`).toSorted());
+    expect(new Set(legs).size).toBe(legs.length);
     expect(runner?.if).toBe("startsWith(matrix.installer, 'recovery-')");
     expect(runner?.env?.RECOVERY_LEG).toBe('${{ matrix.installer }}');
     const managed = job.steps.find((entry) =>

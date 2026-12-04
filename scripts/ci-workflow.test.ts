@@ -4248,10 +4248,6 @@ describe('managed installer CI acceptance', () => {
     expect(command).toMatch(/(?:^|\s)--init(?:\s|$)/);
   });
 
-  const recovery = readFileSync('deploy/bin/verity-backup-restore-smoke', 'utf8');
-  const dispatch = recovery.match(/^case "\$part" in\n([\s\S]*?)^esac$/m)?.[1] ?? '';
-  const parts = [...dispatch.matchAll(/^(rejection|acceptance)\)\n([\s\S]*?)^;;$/gm)];
-
   it('requires the complete server-image matrix in the aggregate verdict', () => {
     const aggregate = workflow.jobs['ci-checks'];
     expect(aggregate.needs).toContain('server-image');
@@ -4267,27 +4263,6 @@ describe('managed installer CI acceptance', () => {
       expect(check.status).toBe(result === 'success' ? 0 : 1);
       expect(check.stdout).toContain(`server-image result: ${result} (changed=true)`);
     }
-  });
-
-  it('assigns every recovery scenario to exactly one part', () => {
-    const scenarios = (source: string) => source.split(/^echo '--- recovery: /m).slice(1);
-    const name = (scenario: string) => scenario.split("'\n", 1)[0];
-    expect(parts.map((part) => part[1])).toEqual(['rejection', 'acceptance']);
-    const assigned = parts.flatMap(([, part, body]) => {
-      const covered = scenarios(body);
-      expect(covered.length).toBeGreaterThan(0);
-      expect(body).toContain(`echo 'Recovery ${part} passed:`);
-      // A surviving banner alone cannot demonstrate that its scenario still runs.
-      for (const scenario of covered) {
-        expect(scenario, name(scenario)).toMatch(
-          /^ *(?:run_driver (?!begin\b|abort\b)\S+|expect_interruption |run_identity_helper$)/m,
-        );
-      }
-      return covered.map(name);
-    });
-    // An unassigned scenario would run outside the dispatch or be skipped altogether.
-    expect(assigned).toEqual(scenarios(recovery).map(name));
-    expect(new Set(assigned).size).toBe(assigned.length);
   });
 
   it('runs the candidate through the installer in a separate disposable daemon', () => {

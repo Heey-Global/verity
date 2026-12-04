@@ -28,14 +28,21 @@ reconnection or a new pairing handshake. An interrupted restore returning to its
 previous installation is not the pre-update same-host snapshot rollback.
 
 The current CI workflow runs the Docker recovery smoke in parallel as
-`server-image (recovery-rejection)` and `server-image (recovery-acceptance)`.
-Both jobs load the same server image archive from the workflow run. Each job
-captures its own backup, checks ENOSPC, deletes the original Docker host and
-restores from the copied backup on a disposable host. The rejection job covers
-invalid inputs and interrupted preparation. The acceptance job checks abort
-after interrupted publication before accepting a restore, then checks identity
-and repository ownership across isolated hosts. The aggregate `ci-checks`
-requires the server-image matrix to pass.
+`server-image (recovery-rejection)`, `server-image (recovery-acceptance)` and
+`server-image (recovery-ownership)`. All three jobs load the same server image
+archive from the workflow run. Each job captures its own backup, checks ENOSPC,
+deletes the original Docker host and restores from the copied backup on a
+disposable host.
+
+- Rejection covers invalid inputs, interrupted preparation and interrupted
+  publication, then accepts a restore on the same host after all aborts.
+- Acceptance covers preserved identity with the bundled installer and test
+  images, the root helper, live identity rotation, interrupted rollback and
+  restoring with a new identity on the same host.
+- Ownership accepts separate restores with new and preserved identities on two
+  hosts and verifies that repository maintenance respects ownership on both.
+
+The aggregate `ci-checks` requires the entire server-image matrix to pass.
 
 ## Evidence index
 
@@ -45,7 +52,7 @@ are the anchors, so a later line-number shift does not silently change scope.
 | ID  | Source and scope                                                                                                                                                                                                                                                                                                                                                                        |
 | --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | E01 | [Docker fixture](../.github/scripts/backup-restore-docker.mjs): `capture`, `restore`, `assert-restored`, `assert-aborted`, `verify-api`; one active project, one linked worktree, one knowledge insight and one encrypted credential.                                                                                                                                                   |
-| E02 | [Docker smoke](../deploy/bin/verity-backup-restore-smoke): original-host-free restore, wrong key, damaged snapshot/release, constrained space, unsupported recovery image, process interruption, acceptance, abort and new identity.                                                                                                                                                    |
+| E02 | [Docker smoke](../deploy/bin/verity-backup-restore-smoke): original-host-free restore and ENOSPC in three parallel jobs. Rejection covers invalid input and interrupted restore followed by acceptance. Acceptance covers installer, identity and rollback on one host. Ownership covers separate restores and repository maintenance on two hosts. |
 | E03 | [Capture](../packages/server/src/backup/capture.test.ts), [inventory](../packages/server/src/backup/inventory.test.ts), [filesystem](../packages/server/src/backup/filesystem.test.ts), [lifecycle](../packages/server/src/backup/lifecycle.test.ts): content inventory, ownership, schema check, live copy and lifecycle leases.                                                       |
 | E04 | [Database](../packages/server/src/backup/database.test.ts), [capture implementation](../packages/server/src/backup/capture.ts), [database implementation](../packages/server/src/backup/database.ts): consistent export/import, sequences and trigger behavior.                                                                                                                         |
 | E05 | [Crypto](../packages/server/src/backup/crypto.test.ts), [format](../packages/server/src/backup/format.ts), [fixture](../packages/server/src/backup/fixture.test.ts): recovery keys, authenticated metadata, streaming frames, chunking and committed v1 compatibility fixture.                                                                                                          |

@@ -1782,9 +1782,9 @@ jobs:
     # bound only ever catches a hang. scripts/ci-workflow.test.ts enforces it for
     # every step in the repo that reads or writes a gha cache.
     timeout-minutes: 45
-    # Both installer paths and both recovery parts exercise the same archive.
-    # Run rejection and acceptance on separate runners so each keeps its own
-    # disposable Docker hosts and both verdicts remain visible after a failure.
+    # Both installer paths and all recovery parts exercise the same archive.
+    # Each recovery leg keeps its own disposable Docker hosts and reports its
+    # verdict even if another leg fails.
     strategy:
       fail-fast: false
       matrix:
@@ -1793,6 +1793,7 @@ jobs:
           - installer: managed
           - installer: recovery-rejection
           - installer: recovery-acceptance
+          - installer: recovery-ownership
     # Namespace every mutable smoke-test resource. This remains useful for local
     # reproduction and protects against future runner-layout changes.
     env:
