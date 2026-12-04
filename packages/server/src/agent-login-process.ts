@@ -12,7 +12,6 @@ export async function stopLoginProcess(child: ChildProcessWithoutNullStreams): P
       resolve();
     });
   });
-  signalProcessTree(descendants, 'SIGTERM');
   child.kill('SIGTERM');
   // Keep the captured identities even if the launcher exits and its child is reparented.
   await new Promise<void>((resolve) => setTimeout(resolve, PROCESS_TREE_KILL_GRACE_MS));
