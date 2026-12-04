@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.99.3](https://github.com/Heey-Global/verity/compare/mobile-v1.99.2...mobile-v1.99.3) (2026-12-04)
+
+
+### Features
+
+* **sessions:** let a session's issue link end, change or be removed ([#3241](https://github.com/Heey-Global/verity/issues/3241)) ([cc083cc](https://github.com/Heey-Global/verity/commit/cc083cc88a4801242a8b84037c5d20119e9021b9))
+
+
+### Bug Fixes
+
+* **mobile:** draw every section heading in the grey label style ([#3243](https://github.com/Heey-Global/verity/issues/3243)) ([c1a18ff](https://github.com/Heey-Global/verity/commit/c1a18ff9b4d0cd30f9a695fb9b06d21944ce3baf))
+* **mobile:** reduce overview renders during live catch-up ([#3244](https://github.com/Heey-Global/verity/issues/3244)) ([ec297d7](https://github.com/Heey-Global/verity/commit/ec297d76f904d5d3e9c55aa8dd1afe255aa59e18))
+* **qa:** let the server's answer replace a just-started fix, and drop dropped tasks ([#3237](https://github.com/Heey-Global/verity/issues/3237)) ([c7cd07a](https://github.com/Heey-Global/verity/commit/c7cd07a858e65cb359f848e1a8688dd5376d1db6))
+
 ## [1.99.2](https://github.com/Heey-Global/verity/compare/mobile-v1.99.1...mobile-v1.99.2) (2026-12-04)
 
 
