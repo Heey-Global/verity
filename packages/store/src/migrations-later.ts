@@ -766,3 +766,42 @@ migrations['0252_session_process_reports'] = sessionProcessReportsMigration;
 migrations['0253_qa_repair_now'] = qaRepairNowMigration;
 migrations['0254_personal_overview'] = personalOverviewMigration;
 migrations['0255_session_issue_links'] = sessionIssueLinksMigration;
+
+async function installSecretAuditEventConstraints(
+  db: Kysely<unknown>,
+  supportsUsage: boolean,
+): Promise<void> {
+  const gatewayKinds = sql`'gateway_call_received', 'gateway_call_served', 'gateway_call_rejected'`;
+  const withoutRequestHash = supportsUsage ? sql`${gatewayKinds}, 'secret_used'` : gatewayKinds;
+  await sql`alter table secret_audit_events
+    drop constraint secret_audit_events_kind_check,
+    drop constraint secret_audit_events_identifier_check,
+    add constraint secret_audit_events_kind_check check (kind in (
+      'approval_approved', 'approval_denied', 'grant_issued', 'grant_redeemed',
+      'grant_redemption_refused', 'job_succeeded', 'job_failed', 'job_cancelled',
+      'cleanup_complete', 'cleanup_attention', ${withoutRequestHash}
+    )),
+    add constraint secret_audit_events_identifier_check check (
+      (kind in (${withoutRequestHash})) = (request_hash is null)
+      and not (request_hash is not null and request_mac is not null)
+      and (kind not in ('gateway_call_received', 'gateway_call_served') or request_mac is not null)
+    )`.execute(db);
+}
+
+migrations['0256_secret_usage_audit'] = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await installSecretAuditEventConstraints(db, true);
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    // A usage event sits inside a project's hash chain; deleting it would break every
+    // link after it, which is indistinguishable from tampering. Refuse instead.
+    const recorded = await sql<{ count: string | number | bigint }>`select count(*) as count
+      from secret_audit_events where kind = 'secret_used'`.execute(db);
+    if (Number(recorded.rows[0]?.count ?? 0) > 0) {
+      throw new Error(
+        '0256_secret_usage_audit cannot be reverted: secret usage events are recorded, and removing them would break the audit chain they are part of',
+      );
+    }
+    await installSecretAuditEventConstraints(db, false);
+  },
+};

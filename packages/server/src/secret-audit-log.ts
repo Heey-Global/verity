@@ -94,6 +94,7 @@ function buildEvent(
     providerBindings: input.providerBindings,
     ...(input.actorHash !== undefined ? { actorHash: input.actorHash } : {}),
     ...(input.gateway !== undefined ? { gateway: withoutUndefined(input.gateway) } : {}),
+    ...(input.usage !== undefined ? { usage: withoutUndefined(input.usage) } : {}),
     recordedAt: input.recordedAt,
     prevHash,
   };

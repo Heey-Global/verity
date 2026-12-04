@@ -66,6 +66,29 @@ describe.each<[string, () => SecretAuditLog]>([
   ['in-memory', () => createInMemorySecretAuditLog()],
   ['postgres', () => createPostgresSecretAuditLog(ctx.db)],
 ])('secret audit log (%s)', (_name, makeLog) => {
+  it('records usage metadata in the same verifiable chain', async () => {
+    const log = makeLog();
+    await log.append(event());
+    const usage = {
+      delivery: 'http',
+      references: ['EXPO_TOKEN', 'release/prod/ASC_KEY_P8'],
+      targetHost: 'api.example.com',
+    } as const;
+    const receipt = await log.append({
+      projectId: 'project-1',
+      kind: 'secret_used',
+      aliases: [],
+      providerBindings: [],
+      actorHash: POLICY_HASH,
+      usage: { ...usage, references: [...usage.references] },
+      recordedAt: '2026-07-20T00:00:01Z',
+    });
+    expect(receipt.usage).toEqual(usage);
+    const events = await log.query({ projectId: 'project-1' });
+    expect(events).toHaveLength(2);
+    expect(verifySecretAuditChain(events, secretAuditSha256Hex).ok).toBe(true);
+  });
+
   it('appends a contiguous, genesis-anchored, verifiable chain', async () => {
     const log = makeLog();
     const e0 = await log.append(event({ kind: 'grant_issued', grantId: 'grant-1' }));
