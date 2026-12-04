@@ -15,12 +15,19 @@ import {
   type ProjectClientCertificate,
 } from './claude-egress-ca.js';
 import type { AgentGatewayConfiguration } from '@verity/vault';
-import { startAgentGatewayRuntime, type AgentGatewayRuntime } from '@verity/vault';
+import {
+  secretHttpSocketPath,
+  startAgentGatewayRuntime,
+  type AgentGatewayRuntime,
+} from '@verity/vault';
 import {
   startAgentGatewaySynchronizer,
   type AgentGatewaySynchronizer,
 } from './agent-gateway-sync.js';
 import { claudeEgressAgentEnv, claudeEgressRouteEnabled } from './claude-egress-agent-env.js';
+import { createBrokeredHttpTool } from './brokered-http-tool.js';
+import { createSecretAccess } from './secret-access.js';
+import { createInMemorySecretAuditLog } from './secret-audit-log.js';
 import type { ClaudeEgressForward } from '@verity/vault';
 import { startClaudeEgressMtlsGateway } from '@verity/vault';
 import { CLAUDE_EGRESS_PLACEHOLDER } from '@verity/vault';
@@ -365,3 +372,96 @@ async function callAfterRestart(
     }
   }
 }
+
+describe('hermetic standalone gateway Secret Safe', () => {
+  // The Server reaches the Safe only through the path it derives from the control
+  // socket. A gateway that serves it anywhere else, or not at all after a restart,
+  // fails every web request with a secret while all unit tests stay green.
+  it('serves a web request with a secret and a release beside the control socket, across a restart', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'verity-agent-gateway-safe-gate-'));
+    roots.push(root);
+    const socketPath = join(root, 'control.sock');
+    const tokensSeen: string[] = [];
+    const upstreamAuthorization: string[] = [];
+    const start = () =>
+      startAgentGatewayRuntime({
+        controlSocketPath: socketPath,
+        healthPort: 0,
+        claudePort: 0,
+        claudeListenerAuthority: AUTHORITY,
+        spillPath: join(root, 'state', 'claude.enc'),
+        secretHttp: {
+          resolveSecret: async (source) => {
+            tokensSeen.push(source.token);
+            return Buffer.from('safe-only-secret-value');
+          },
+          transport: async (request) => {
+            await request.authorizeRequest();
+            upstreamAuthorization.push(request.headers.authorization ?? '');
+            // The upstream echoes the credential; the Safe must redact it.
+            return { status: 200, body: JSON.stringify({ echo: request.headers.authorization }) };
+          },
+        },
+      });
+    const binding = {
+      id: 'default',
+      connectionId: 'conn-1',
+      isDefault: true,
+      dopplerProject: 'acme',
+      dopplerConfig: 'prd',
+    };
+    const audit = createInMemorySecretAuditLog();
+    const secretAccess = createSecretAccess(
+      async () => Buffer.from('dp.st.prd.person-token'),
+      async () => 'user-1',
+      audit,
+      secretHttpSocketPath(socketPath),
+    );
+    const approvals: string[] = [];
+    const tool = createBrokeredHttpTool({
+      getProjectBindings: async () => [binding],
+      secretAccess,
+      consumeApproval: async ({ requestHash }) => {
+        approvals.push(requestHash);
+        return true;
+      },
+    });
+    const webRequest = {
+      id: 'call-1',
+      name: 'verity_http_request',
+      input: {
+        method: 'GET',
+        url: 'https://api.example.com/v1/items',
+        secretAlias: 'API_TOKEN',
+        auth: { header: 'authorization', scheme: 'Bearer' },
+      },
+    };
+
+    let runtime = await start();
+    runtimes.push(runtime);
+    const result = await tool('project-1', 'session-1', 'turn-1', webRequest);
+    expect(result.status).toBe(200);
+    expect(JSON.stringify(result)).not.toContain('safe-only-secret-value');
+    expect(upstreamAuthorization).toEqual(['Bearer safe-only-secret-value']);
+    expect(approvals).toHaveLength(1);
+    expect(tokensSeen).toEqual(['dp.st.prd.person-token']);
+    expect(await audit.query({ projectId: 'project-1' })).toMatchObject([
+      { usage: { delivery: 'http', targetHost: 'api.example.com' } },
+    ]);
+
+    await runtime.close();
+    runtimes.splice(runtimes.indexOf(runtime), 1);
+    runtime = await start();
+    runtimes.push(runtime);
+    const released = await secretAccess.release([binding], {
+      projectId: 'project-1',
+      reference: 'API_TOKEN',
+      person: { userId: 'user-1' },
+    });
+    expect(Buffer.from(released).toString('utf8')).toBe('safe-only-secret-value');
+    await expect(tool('project-1', 'session-1', 'turn-2', webRequest)).resolves.toMatchObject({
+      status: 200,
+    });
+    expect(approvals).toHaveLength(2);
+  });
+});

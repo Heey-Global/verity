@@ -1,4 +1,7 @@
-import { createLocalSecretAccess, type BrokeredSecretResolver } from './secret-access.js';
+import { secretHttpSocketPath, startSecretHttpServer } from '@verity/vault';
+
+import { createSecretAccess } from './secret-access.js';
+import { createInMemorySecretAuditLog } from './secret-audit-log.js';
 import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,7 +11,6 @@ import type { BrokeredToolCall } from './brokered-http-tool.js';
 
 import { runAgentSpawnBroker } from '../../../features/verity-sandbox-toolkit/bin/verity-agent-spawn-broker.mjs';
 import { runTrustedCliViaBroker } from '../../../features/verity-sandbox-toolkit/bin/verity-runner-supervisor.mjs';
-import { resolveDopplerProjectSecret } from './doppler-secret-resolver.js';
 import { createBrokeredHttpTool } from './brokered-http-tool.js';
 import { createTrustedCliTool } from './trusted-cli-tool.js';
 
@@ -36,19 +38,15 @@ const runtimeDir = await mkdtemp(join(tmpdir(), 'verity-secret-canary-'));
 const secretDir = join(runtimeDir, 'trusted-cli-secrets');
 const envHashEntryPath = resolve('packages/server/dist/doppler-secret-canary-env-hash.js');
 const envHashEntrySha256 = sha256(await readFile(envHashEntryPath));
-const resolveSecret = (input: Parameters<BrokeredSecretResolver>[0]) =>
-  resolveDopplerProjectSecret({
-    projectId: input.projectId,
-    dopplerProject: input.dopplerProject,
-    dopplerConfig: input.dopplerConfig,
-    secretName: input.secretName,
-    token: Buffer.from(token, 'utf8'),
-  });
-
-const httpTool = createBrokeredHttpTool({
-  getProjectBindings: () => Promise.resolve([binding]),
-  secretAccess: createLocalSecretAccess(resolveSecret),
-  consumeApproval: () => Promise.resolve(true),
+// The production path since ADR 0034: the Secret Safe service fetches every value from
+// Doppler, and the Server only hands it the person's token. Only the upstream is a fake,
+// so the HTTP canary can check the injected credential by hash.
+// A directory of its own: the Safe restricts its socket directory to its owner, while
+// the runtime directory is shared with the agent user.
+const safeDir = await mkdtemp(join(tmpdir(), 'verity-secret-canary-safe-'));
+const safeSocketPath = secretHttpSocketPath(join(safeDir, 'control.sock'));
+const safe = await startSecretHttpServer({
+  socketPath: safeSocketPath,
   transport: async (request) => {
     await request.authorizeRequest();
     const authorization = request.headers.authorization;
@@ -61,10 +59,22 @@ const httpTool = createBrokeredHttpTool({
     return { status: 204, body: null };
   },
 });
+const secretAccess = createSecretAccess(
+  () => Promise.resolve(Buffer.from(token, 'utf8')),
+  () => Promise.resolve('canary-user'),
+  createInMemorySecretAuditLog(),
+  safeSocketPath,
+);
+
+const httpTool = createBrokeredHttpTool({
+  getProjectBindings: () => Promise.resolve([binding]),
+  secretAccess,
+  consumeApproval: () => Promise.resolve(true),
+});
 
 const cliTool = createTrustedCliTool({
   getProjectBindings: () => Promise.resolve([binding]),
-  secretAccess: createLocalSecretAccess(resolveSecret),
+  secretAccess,
   consumeApproval: () => Promise.resolve(true),
 });
 const httpCall: BrokeredToolCall = {
@@ -171,5 +181,7 @@ try {
   process.stdout.write('brokered secret canary passed (hash verified)\n');
 } finally {
   await broker.close();
+  await safe.close();
+  await rm(safeDir, { recursive: true, force: true });
   await rm(runtimeDir, { recursive: true, force: true });
 }
