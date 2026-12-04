@@ -15,6 +15,11 @@ import type { SecretAuditLog } from './secret-audit-log.js';
 
 export const listSecretNames = listDopplerProjectSecretNames;
 
+/**
+ * Appends a `secret_used` audit event. Callers record once the use is authorized and the
+ * value is about to be released, so the event means "released for this use", not that the
+ * upstream call succeeded. A call that references no secret records nothing.
+ */
 export type RecordSecretUse = (input: {
   projectId: string;
   person: DopplerPerson;
@@ -116,6 +121,7 @@ export function createSecretAccess(
     delivery,
     targetHost,
   }) => {
+    if (references.length === 0) return;
     const userId = await dopplerPersonId(person);
     await audit.append({
       projectId,

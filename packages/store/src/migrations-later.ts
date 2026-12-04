@@ -783,7 +783,6 @@ async function installSecretAuditEventConstraints(
       (kind in (${withoutRequestHash})) = (request_hash is null)
       and not (request_hash is not null and request_mac is not null)
       and (kind not in ('gateway_call_received', 'gateway_call_served') or request_mac is not null)
-      and (kind in (${gatewayKinds}) or request_mac is null)
     )`.execute(db);
 }
 
@@ -792,7 +791,15 @@ migrations['0255_secret_usage_audit'] = {
     await installSecretAuditEventConstraints(db, true);
   },
   async down(db: Kysely<unknown>): Promise<void> {
-    // Refuse to roll back if usage events exist. Removing them would break the chain.
+    // A usage event sits inside a project's hash chain; deleting it would break every
+    // link after it, which is indistinguishable from tampering. Refuse instead.
+    const recorded = await sql<{ count: string | number | bigint }>`select count(*) as count
+      from secret_audit_events where kind = 'secret_used'`.execute(db);
+    if (Number(recorded.rows[0]?.count ?? 0) > 0) {
+      throw new Error(
+        '0255_secret_usage_audit cannot be reverted: secret usage events are recorded, and removing them would break the audit chain they are part of',
+      );
+    }
     await installSecretAuditEventConstraints(db, false);
   },
 };

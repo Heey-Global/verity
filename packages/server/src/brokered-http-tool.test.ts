@@ -58,4 +58,52 @@ describe('brokered HTTP tool integration', () => {
     expect(result.note).toBe('body withheld (truncated)');
     expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(32 * 1024);
   });
+  it('audits a use only after its approval is consumed, naming the secret and host', async () => {
+    const uses: unknown[] = [];
+    const run = (consumed: boolean) =>
+      createBrokeredHttpTool({
+        getProjectBindings: async () => [
+          {
+            id: 'default',
+            connectionId: 'conn',
+            isDefault: true,
+            dopplerProject: 'acme-api',
+            dopplerConfig: 'prod',
+          },
+        ],
+        secretAccess: createLocalSecretAccess(
+          async () => Buffer.from('doppler-secret-marker'),
+          async (use) => {
+            uses.push(use);
+          },
+        ),
+        consumeApproval: async () => consumed,
+        transport: async (input) => {
+          await input.authorizeRequest();
+          return { status: 200, body: '{}' };
+        },
+      })('project-1', 'session-1', 'turn-1', {
+        id: `call-${String(consumed)}`,
+        name: 'verity_http_request',
+        input: {
+          method: 'GET',
+          url: 'https://api.example.com/v1/items',
+          secretAlias: 'API_TOKEN',
+          auth: { header: 'authorization', scheme: 'Bearer' },
+        },
+      });
+    // A refused approval must not leave a record claiming the secret was released.
+    await run(false).catch(() => undefined);
+    expect(uses).toEqual([]);
+    await run(true);
+    expect(uses).toEqual([
+      {
+        projectId: 'project-1',
+        person: { sessionId: 'session-1', turnId: 'turn-1' },
+        references: ['API_TOKEN'],
+        delivery: 'http',
+        targetHost: 'api.example.com',
+      },
+    ]);
+  });
 });

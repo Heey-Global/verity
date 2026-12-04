@@ -206,7 +206,7 @@ const secretAuditUsageSchema = z
     delivery: z.enum(['http', 'cli', 'dev-server']),
     targetHost: z
       .string()
-      .regex(/^[a-z0-9.:-]+$/)
+      .regex(/^[a-z0-9._:[\]-]+$/)
       .optional(),
   })
   .strict()
