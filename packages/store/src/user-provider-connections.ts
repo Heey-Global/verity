@@ -141,23 +141,6 @@ export class UserProviderConnectionStore {
     return row === undefined ? undefined : this.decode(row);
   }
 
-  /**
-   * The account a person's turn runs on: `connectionId` when it is theirs and of
-   * this provider, otherwise their default. A named account that is not theirs
-   * (any more) is never replaced by someone else's.
-   */
-  async select(
-    userId: string,
-    provider: ProviderConnectionKind,
-    connectionId: string | null | undefined,
-  ): Promise<UserProviderConnection | undefined> {
-    if (connectionId === null || connectionId === undefined) return this.get(userId, provider);
-    const connection = await this.getById(connectionId);
-    return connection?.userId === userId && connection.provider === provider
-      ? (connection as UserProviderConnection)
-      : this.get(userId, provider);
-  }
-
   /** Every account that serves a person, decrypted, default first. */
   async connectionsOf(
     userId: string,

@@ -71,11 +71,9 @@ it('keeps several accounts per person and provider with one default', async () =
   const admins = await connections.add(ADMIN, 'claude', { credential: 'admin' }, 'never');
 
   expect((await connections.get('lena', 'claude'))?.id).toBe(first);
-  expect((await connections.select('lena', 'claude', second))?.credential).toBe('second');
-  // Another person's account, or one of a different provider, falls back to
-  // the person's own default.
-  expect((await connections.select('lena', 'claude', admins))?.id).toBe(first);
-  expect(await connections.select('lena', 'codex', second)).toBeUndefined();
+  // Only one's own account, of the right provider, is ever theirs.
+  expect((await connections.getById(second))?.userId).toBe('lena');
+  expect((await connections.getById(admins))?.userId).toBe(ADMIN);
   // An administrator's extra account is not their default: their turns keep
   // the instance login until they choose otherwise.
   expect(await connections.get(ADMIN, 'claude')).toBeUndefined();
