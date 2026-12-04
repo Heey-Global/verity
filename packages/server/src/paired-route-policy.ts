@@ -865,6 +865,9 @@ const activeUserRoutes = new Set([
   routeScopeKey('POST', '/me/provider-connections/logins/:sessionId/code'),
   routeScopeKey('PUT', '/me/provider-connections/opencode'),
   routeScopeKey('DELETE', '/me/provider-connections/:provider'),
+  routeScopeKey('PUT', '/me/provider-connections/:provider/default'),
+  routeScopeKey('PATCH', '/me/provider-connections/accounts/:connectionId'),
+  routeScopeKey('DELETE', '/me/provider-connections/accounts/:connectionId'),
   // A person's own commit identity and signing key, bound to the authenticated identity inside the handlers.
   routeScopeKey('GET', '/me/git-identity'),
   routeScopeKey('PUT', '/me/git-identity'),

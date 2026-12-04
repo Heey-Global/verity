@@ -54,7 +54,8 @@ export interface UseSession extends SessionModelState {
   completeMockups: (revision: number) => Promise<boolean>;
   /** Switch the session's engine/model from its next turn onward; the choice is
    * persisted, so the header chip + subsequent turns reflect it. */
-  switchModel: (model: string) => void;
+  /** `account`: which of the person's AI accounts runs the model; absent keeps theirs. */
+  switchModel: (model: string, account?: string, from?: string) => void;
 }
 
 /**
@@ -225,7 +226,10 @@ export function useSession(client: VerityClient, sessionId: string, baseUrl: str
     [model],
   );
 
-  const switchModel = useCallback((next: string) => void model.switchModel(next), [model]);
+  const switchModel = useCallback(
+    (next: string, account?: string, from?: string) => void model.switchModel(next, account, from),
+    [model],
+  );
 
   const decidePlanning = useCallback(
     (action: 'implement' | 'discard', planningRevision?: number) =>

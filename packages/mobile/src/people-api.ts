@@ -104,17 +104,41 @@ type InvitationResponse = z.infer<typeof invitationResponseSchema>;
 const providerConnectionKindSchema = z.enum(['claude', 'codex', 'opencode']);
 export type ProviderConnectionKind = z.infer<typeof providerConnectionKindSchema>;
 const providerConnectionSchema = z.object({
+  /** Absent for the administrator's instance sign-in, and from older servers. */
+  id: z.string().optional(),
   provider: providerConnectionKindSchema,
   baseUrl: z.string().nullable(),
   models: z.array(z.string()),
   updatedAt: z.string(),
+  /** The account's name, such as its plan; null when it has none. */
+  label: z.string().nullable().default(null),
+  /** Signed in by the administrator and given to this person (ADR 0023 §3a). */
+  managed: z.boolean().default(false),
+  /** The account new sessions start on; older servers had one per provider. */
+  isDefault: z.boolean().default(true),
 });
 export type ProviderConnection = z.infer<typeof providerConnectionSchema>;
-export const providerConnectionsSchema = z.object({
-  connections: z.array(providerConnectionSchema),
-  /** The administrator's turns fall back to the instance logins. */
-  usesInstanceLogins: z.boolean(),
-});
+export const providerConnectionsSchema = z.preprocess(
+  (raw) => {
+    if (typeof raw !== 'object' || raw === null || !('connections' in raw)) return raw;
+    const { connections } = raw;
+    if (!Array.isArray(connections)) return raw;
+    // A server that names accounts sends `managed` with every one, the instance
+    // sign-in included; an older server never does, and refuses a second account.
+    const namesAccounts = connections.some(
+      (connection: unknown) =>
+        typeof connection === 'object' && connection !== null && 'managed' in connection,
+    );
+    return { ...raw, namesAccounts };
+  },
+  z.object({
+    connections: z.array(providerConnectionSchema),
+    /** The administrator's turns fall back to the instance logins. */
+    usesInstanceLogins: z.boolean(),
+    /** The server takes several accounts per provider; false from older servers. */
+    namesAccounts: z.boolean().optional(),
+  }),
+);
 export type ProviderConnections = z.infer<typeof providerConnectionsSchema>;
 const openCodeConnectionSchema = z.object({
   provider: z.literal('opencode'),
@@ -185,6 +209,8 @@ export function peopleClient(request: Request) {
           accessMode: 'none' | 'read-only' | 'read-write';
         }[];
         inviterName?: string;
+        /** A free managed AI account the person gets on joining; administrators only. */
+        managedConnectionId?: string;
       },
     ): Promise<InvitationResponse> => {
       const res = await request(`/projects/${encodeURIComponent(projectId)}/invitations`, {

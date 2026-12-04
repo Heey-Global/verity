@@ -27,6 +27,10 @@ import { openActivationGate } from './activation-gate.js';
 import { generationOperationId } from './docker-update-preparation.js';
 import { reconcileControlPlanePostgres, type PostgresReconcileOutcome } from './postgres-image.js';
 import { readPostgresTargets } from './postgres-support.js';
+import {
+  createPostgresUpgradeHooks,
+  type PostgresUpgradeHooks,
+} from './postgres-upgrade-cutover.js';
 import type { StandbyDirective, StandbyExchange } from './standby-directive.js';
 
 /**
@@ -150,6 +154,8 @@ export interface DockerStandbyPromotionOptions {
   /** How long the swapped PostgreSQL may take to answer a query before the swap
    *  is given up on and the previous digest is put back. */
   readonly postgresProofTimeoutMs?: number;
+  /** Test seam for a guided PostgreSQL major upgrade riding on this cutover. */
+  readonly postgresUpgrade?: PostgresUpgradeHooks;
   readonly log?: (message: string) => void;
 }
 
@@ -290,6 +296,27 @@ export async function dockerStandbyPromotion(
       console.log(`[self-update] ${message}`);
     });
   const activate = options.activate ?? openActivationGate;
+  const postgresUpgrade =
+    options.postgresUpgrade ??
+    createPostgresUpgradeHooks({
+      docker,
+      managedRoot: options.managedRoot,
+      journal,
+      deploymentId: journal.deploymentId,
+      network: deployment.spec.network,
+      platform: `linux/${deployment.spec.platform.architecture}`,
+      user: `${String(deployment.spec.user.uid)}:${String(deployment.spec.user.gid)}`,
+      ...(options.postgresProofTimeoutMs === undefined
+        ? {}
+        : { proofTimeoutMs: options.postgresProofTimeoutMs }),
+      ...(options.sleep === undefined ? {} : { sleep: options.sleep }),
+      log,
+    });
+  // A missing URL reaches the upgrade as an unreadable one, which it refuses.
+  const databaseUrlOf = async (containerId: string): Promise<string> =>
+    (await docker.inspectContainer(containerId)).env
+      ?.find((entry) => entry.startsWith('DATABASE_URL='))
+      ?.slice('DATABASE_URL='.length) ?? '';
   const gateway = options.gateway ?? {
     status: () => readManagedGatewayStatus(gatewaySocket),
     enterMaintenance: async () => {
@@ -592,12 +619,25 @@ export async function dockerStandbyPromotion(
      * component it did not change.
      */
     handoffKey: async (state) => {
+      // A guided major upgrade takes the place of the digest reconcile, and unlike it
+      // fails the cutover when it cannot finish: the operation exists only for it.
+      if (
+        await postgresUpgrade.handoff(
+          () => databaseUrlOf(state.candidateContainerId),
+          state.candidateGeneration,
+        )
+      )
+        return;
       const outcome = await (options.reconcilePostgres ?? reconcilePostgres)(state);
       logPostgresOutcome(outcome, log);
     },
 
     /** Advance durable authority and ensure the prepared candidate is running. */
     activateCandidate: async (state) => {
+      await postgresUpgrade.activate(
+        () => databaseUrlOf(state.candidateContainerId),
+        state.candidateGeneration,
+      );
       await advanceManagedDeploymentImage({
         root: options.managedRoot,
         deploymentId: journal.deploymentId,
@@ -777,6 +817,11 @@ export async function dockerStandbyPromotion(
       const database = retained.env?.find((entry) => entry.startsWith('DATABASE_URL='));
       if (!database || database === 'DATABASE_URL=')
         throw new Error('rollback schema proof requires the retained Server database');
+      // Before the proof: an upgrade the Server never activated against is put back.
+      await postgresUpgrade.rollback(
+        () => Promise.resolve(database.slice('DATABASE_URL='.length)),
+        state.oldGeneration,
+      );
       await probe(
         state,
         'rollback-schema',

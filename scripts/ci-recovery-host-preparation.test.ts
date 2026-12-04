@@ -278,7 +278,9 @@ describe('recovery matrix legs', () => {
     expect(builders).toHaveLength(1);
     expect(builder?.run).toContain('--file deploy/managed-install-ci.Dockerfile');
     const at = (step?: Step) => job.steps.indexOf(step as Step);
-    const download = job.steps.find((entry) => entry.run?.includes('gh run download '));
+    const download = job.steps.find((entry) =>
+      entry.uses?.startsWith('actions/download-artifact@'),
+    );
     // After the download the build would sit on the critical path again.
     expect(at(builder)).toBeLessThan(at(download));
     expect(at(download)).toBeLessThan(at(runner));

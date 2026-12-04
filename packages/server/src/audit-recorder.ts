@@ -58,6 +58,23 @@ export interface AuditRecorder {
     projectLabel: string;
     initiator: AuditInitiator;
   }): Promise<void>;
+  /** A managed AI account was signed in, assigned, freed or removed (ADR 0023 §3a). */
+  managedAccount(event: {
+    action: 'signed_in' | 'assigned' | 'unassigned' | 'removed';
+    connectionId: string;
+    provider: 'claude' | 'codex';
+    assigneeId: string | null;
+    previousAssigneeId: string | null;
+    initiator: AuditInitiator;
+  }): Promise<void>;
+  /** A managed AI account was given with an invitation (ADR 0023 §3a). */
+  managedAccountOffered(event: {
+    connectionId: string;
+    provider: 'claude' | 'codex';
+    invitationId: string;
+    projectId: string;
+    initiator: AuditInitiator;
+  }): Promise<void>;
   /** True while this process is running the operation; an unfinished operation that
    *  is not active here ended without a recorded result. */
   isActive(operationId: string): boolean;
@@ -287,6 +304,42 @@ export function createAuditRecorder(
           projectId: project.projectId,
           projectLabel: project.projectLabel,
           initiator: project.initiator,
+        },
+        'best-effort',
+      );
+    },
+
+    async managedAccount(event) {
+      await write(
+        {
+          kind: `account.managed.${event.action}`,
+          payload: {
+            connectionId: event.connectionId,
+            provider: event.provider,
+            assigneeId: event.assigneeId,
+            previousAssigneeId: event.previousAssigneeId,
+          },
+          operationId: randomUUID(),
+          streamId: AUDIT_INSTALLATION_STREAM,
+          initiator: event.initiator,
+        },
+        'best-effort',
+      );
+    },
+
+    async managedAccountOffered(event) {
+      await write(
+        {
+          kind: 'account.managed.offered',
+          payload: {
+            connectionId: event.connectionId,
+            provider: event.provider,
+            invitationId: event.invitationId,
+          },
+          operationId: randomUUID(),
+          streamId: AUDIT_INSTALLATION_STREAM,
+          projectId: event.projectId,
+          initiator: event.initiator,
         },
         'best-effort',
       );

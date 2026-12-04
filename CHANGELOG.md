@@ -6,6 +6,27 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.122.0](https://github.com/Heey-Global/verity/compare/v4.121.0...v4.122.0) (2026-12-04)
+
+
+### Features
+
+* **accounts:** manage several and managed AI accounts in the app ([#3263](https://github.com/Heey-Global/verity/issues/3263)) ([64e3fe4](https://github.com/Heey-Global/verity/commit/64e3fe46ae25c73900a21542c73d215b2d8ce7e2))
+* **accounts:** managed AI accounts assigned by an administrator, and given with invitations ([#3253](https://github.com/Heey-Global/verity/issues/3253)) ([aad6b00](https://github.com/Heey-Global/verity/commit/aad6b00347cfd59694a829ac4ba5fca79e98ffb7))
+* **self-update:** guided PostgreSQL major upgrade in the Updater ([#3254](https://github.com/Heey-Global/verity/issues/3254)) ([e5a668d](https://github.com/Heey-Global/verity/commit/e5a668db711c8181aff58d9b40c9c4adfc93c4d0))
+
+
+### Bug Fixes
+
+* **ci:** park the recovery installation before ownership maintenance ([#3256](https://github.com/Heey-Global/verity/issues/3256)) ([bff2251](https://github.com/Heey-Global/verity/commit/bff225112aa43491c3865da2da4e7a7c51aa1825))
+* **images:** keep the npm cache out of agent CLI install layers ([#3262](https://github.com/Heey-Global/verity/issues/3262)) ([c0619f5](https://github.com/Heey-Global/verity/commit/c0619f5e9ec7142ce625e65a311b013f680186d4))
+* **sandbox:** repair protected devcontainer builds ([#3250](https://github.com/Heey-Global/verity/issues/3250)) ([9f2bf8c](https://github.com/Heey-Global/verity/commit/9f2bf8ca1f78ac99f9b4f40926bfa04f9e9363b6))
+
+
+### Performance Improvements
+
+* **server:** settle merged pull requests whose merge-commit CI finished red ([#3261](https://github.com/Heey-Global/verity/issues/3261)) ([c5e5d6b](https://github.com/Heey-Global/verity/commit/c5e5d6b3f64cc5dda144d6961d8230332b9273e5))
+
 ## [4.121.0](https://github.com/Heey-Global/verity/compare/v4.120.0...v4.121.0) (2026-12-04)
 
 

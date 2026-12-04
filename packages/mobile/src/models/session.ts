@@ -6,6 +6,7 @@ import {
 import {
   DETAIL_RETRY_MS,
   detailReadRefused,
+  LeftAccountLimits,
   normalizeDetailRateLimit,
   toDisplayAttachment,
 } from './sessionDetailNormalize.js';
@@ -73,6 +74,7 @@ interface PendingEntry extends PendingMessage {
   sinceSeq: number;
 }
 
+type SharedField = 'people' | 'viewerUserId' | 'sendRefusal' | 'viewer' | 'account';
 /** The render state the chat screen consumes, with what the person may do (`viewer`). */
 export interface SessionModelState extends Pick<SessionDetail, 'viewer'> {
   googleStatus?: SessionDetail['googleStatus'];
@@ -81,6 +83,7 @@ export interface SessionModelState extends Pick<SessionDetail, 'viewer'> {
   viewerUserId?: SessionDetail['viewerUserId'];
   /** Why sending would be refused to this person; absent when it would not. */
   sendRefusal?: SessionDetail['sendRefusal'];
+  account?: SessionDetail['account']; // their chosen AI account; absent: their default
   /** The detail read has answered, with the session or with a refusal. */
   detailLoaded?: boolean;
   /** Live transcript + status + usage (from the stream's reducer). */
@@ -277,16 +280,16 @@ export class SessionModel {
   private _streamError: string | undefined;
   private _connectionState: SessionStreamConnectionState = 'connecting';
   private _detailRateLimit: SessionState['rateLimit'];
+  private readonly _leftLimits = new LeftAccountLimits();
   private _sending = false;
   private _sendError: string | undefined;
   private _resumable: boolean | undefined;
   private _name: string | null | undefined;
-  // The session's current (persisted) engine/model + its project, both from the
-  // session detail; `switchModel` updates `_model` on a successful switch.
+  // The persisted engine/model + project from the detail; `switchModel` updates `_model`.
   private _model: string | undefined;
   private _modelSwitched = false;
   private _googleStatus: SessionDetail['googleStatus'];
-  private _shared: Pick<SessionDetail, 'people' | 'viewerUserId' | 'sendRefusal' | 'viewer'> = {};
+  private _shared: Pick<SessionDetail, SharedField> = {};
   private _detailLoaded = false;
   private detailRead: AbortController | undefined;
   private detailRetry: { timer?: ReturnType<typeof setTimeout>; ms: number } = {
@@ -1131,10 +1134,8 @@ export class SessionModel {
     return changed;
   }
 
-  /** Fetch the session detail for its REST-only metadata. A failure here is
-   * non-fatal (transient REST hiccup): leave `resumable` undefined so the screen
-   * doesn't block sending on a flaky probe — a real dead session still surfaces via
-   * a 410 on send, which flips the flag false. */
+  /** Fetch the session detail for its REST-only metadata. A failure is non-fatal: `resumable`
+   * stays undefined, not blocking sends; a dead session still surfaces as a 410 on send. */
   private async loadDetail(): Promise<void> {
     const seqAtRequest = this.stream.newestSeq;
     this.detailRead?.abort();
@@ -1147,8 +1148,8 @@ export class SessionModel {
       });
       if (controller.signal.aborted) return;
       this._googleStatus = detail.googleStatus;
-      const { people, viewerUserId, sendRefusal, viewer } = detail;
-      this._shared = { people, viewerUserId, sendRefusal, viewer };
+      const { people, viewerUserId, sendRefusal, viewer, account } = detail;
+      this._shared = { people, viewerUserId, sendRefusal, viewer, account };
       this._detailLoaded = true;
       reconcileSessionPermissions(this.stream, detail, seqAtRequest);
       this._name = detail.name;
@@ -1166,13 +1167,13 @@ export class SessionModel {
       if (!this._activityLoaded) {
         this._busy = detail.busy === true || detail.status === 'running';
       }
-      // Don't clobber a model the operator just switched to (a slow detail probe that
-      // started before the switch would otherwise revert the chip): only seed it while
-      // still unset OR when no switch is in flight, so the switch's value wins.
+      // A slow probe that started before a switch must not revert the chip: seed only
+      // while unset or with no switch made or in flight, so the switch's value wins.
       if (this._model === undefined || (!this._modelSwitched && !this._switchingModel)) {
         this._model = detail.model;
       }
-      this._detailRateLimit = normalizeDetailRateLimit(detail, this._model ?? detail.model);
+      const rateLimit = normalizeDetailRateLimit(detail, this._model ?? detail.model);
+      this._detailRateLimit = this._leftLimits.current(rateLimit);
       // Only seed the initial value: don't let a slow probe that started while the
       // worktree still existed overwrite a `false` already latched by a 410 mid-probe
       // (that would briefly re-enable a session the send proved dead).
@@ -1208,37 +1209,33 @@ export class SessionModel {
   }
 
   /**
-   * Switch the engine/model this session uses. The choice is persisted server-side
-   * (`PATCH /sessions/:id`), so it sticks instead of being a one-turn override that
-   * reverts to the spawn model; the model string is the backend-routing contract
-   * (ADR 0001 — `codex/…` → Codex, `claude-*` → Claude).
+   * Switch the engine/model this session uses, persisted server-side (`PATCH
+   * /sessions/:id`) rather than for one turn; the model string routes to a backend
+   * (ADR 0001). `account` also picks which of the person's AI accounts runs it;
+   * without one their chosen account stays. `from` names the account in use. A turn in flight IS interrupted: the
+   * server writes the new model once the old agent is confirmed gone, so the PATCH
+   * can take a few seconds on a busy session.
    *
-   * A turn already in flight IS interrupted: two backends may never own the worktree
-   * at once, so the server cancels the running agent and only writes the new model
-   * once that process is confirmed gone. The PATCH therefore resolves after the
-   * handover, not before it — which is also why it can take a few seconds on a busy
-   * session. `deferred` no longer comes back true from a current server.
-   *
-   * The header chip reflects the new engine on success; a 400 (a project session
-   * given a non-Claude/Codex model) / 404 / 503 (the old agent's exit could not be
-   * confirmed — nothing was changed, retry) sets {@link
-   * SessionModelState.switchModelError}. No-op when already on `model` or a switch is
-   * in flight (the picker guards too, but mirror sendTurn's re-entrancy guard).
-   */
-  async switchModel(model: string): Promise<void> {
-    if (this._switchingModel || model === this._model) return;
+   * The header chip reflects the new engine on success; a 400 / 404 / 503 (the old
+   * agent's exit could not be confirmed — nothing changed, retry) sets {@link
+   * SessionModelState.switchModelError}. No-op when nothing would change or a switch
+   * is in flight. */
+  async switchModel(model: string, account?: string, from?: string): Promise<void> {
+    const previous = from ?? this._shared.account;
+    const sameAccount = account === undefined || account === previous;
+    if (this._switchingModel || (model === this._model && sameAccount)) return;
     this._switchingModel = true;
     this._switchModelError = undefined;
     this.emit();
     try {
-      // The header chip is live from the first frame, so the engine can be switched
-      // while the session is still being created — hold the PATCH until it exists.
-      await this._ready;
-      const result = await this.opts.client.setSessionModel(this.opts.sessionId, model);
+      await this._ready; // the chip is live before the session exists; hold the PATCH
+      const result = await this.opts.client.setSessionModel(this.opts.sessionId, model, account);
       this._model = result.model;
+      if (account !== undefined) this._shared = { ...this._shared, account };
       this._modelSwitched = true;
       this._modelSwitchPending = result.deferred === true;
       this._modelSwitchPendingAfterActivityRequest = this._activityRequest;
+      if (!sameAccount) this._leftLimits.leave(previous, account, this.state.session.rateLimit);
       this._detailRateLimit = undefined;
       this.stream.clearRateLimit();
       void this.loadDetail();

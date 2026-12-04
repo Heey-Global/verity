@@ -66,3 +66,36 @@ export function detailReadRefused(error: unknown): boolean {
     error.status !== 429
   );
 }
+
+/**
+ * The limit readings of the accounts a person switched away from in a session.
+ * Session readings carry no account, so the detail keeps answering with the one
+ * the old account hit; shown against the new account, the banner would stay up
+ * and offer the account that was just refused. A reading counts again once the
+ * person is back on the account it came from.
+ */
+export class LeftAccountLimits {
+  // Per account left (undefined: the default), the window and reset of its reading.
+  private readonly left = new Map<string | undefined, string>();
+
+  /** Record a switch from `previous` to `next`, `shown` being the reading on screen. */
+  leave(
+    previous: string | undefined,
+    next: string | undefined,
+    shown: SessionState['rateLimit'],
+  ): void {
+    if (shown !== undefined) this.left.set(previous, readingKey(shown));
+    this.left.delete(next);
+  }
+
+  /** The detail's reading, unless it is one an account left behind. */
+  current(rateLimit: SessionState['rateLimit']): SessionState['rateLimit'] {
+    return rateLimit !== undefined && [...this.left.values()].includes(readingKey(rateLimit))
+      ? undefined
+      : rateLimit;
+  }
+}
+
+function readingKey({ window, resetsAt }: NonNullable<SessionState['rateLimit']>): string {
+  return `${window}@${resetsAt}`;
+}

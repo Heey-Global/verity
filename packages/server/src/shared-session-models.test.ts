@@ -122,4 +122,45 @@ describe("a person's own model in a shared session", () => {
       expect(detail.json()).not.toHaveProperty('sendRefusal');
     });
   });
+
+  // The picker marks the account the person's turns run on from this field; were
+  // it missing, a pick would look undone and the next one would switch back.
+  it("tells the session detail which of the person's accounts they chose", async () => {
+    const accounts = ctx.store.userProviderConnections;
+    await accounts.add('lena', 'claude', { credential: '{}', label: 'Max 20x' });
+    const pro = await accounts.add('lena', 'claude', { credential: '{}', label: 'Pro' });
+    await asLena(async (server) => {
+      const before = await server.inject({ method: 'GET', url: '/sessions/s-shared' });
+      expect(before.json()).not.toHaveProperty('account');
+      const chosen = await server.inject({
+        method: 'PATCH',
+        url: '/sessions/s-shared',
+        payload: { model: 'claude-opus-5-5', account: pro },
+      });
+      expect(chosen.statusCode).toBe(200);
+      const after = await server.inject({ method: 'GET', url: '/sessions/s-shared' });
+      expect(after.json<{ account?: string }>().account).toBe(pro);
+
+      // Switching only the model keeps the account; dropping it would silently
+      // move the person's turns back to their default account.
+      const modelOnly = await server.inject({
+        method: 'PATCH',
+        url: '/sessions/s-shared',
+        payload: { model: 'claude-sonnet-5-5' },
+      });
+      expect(modelOnly.statusCode).toBe(200);
+      const kept = await server.inject({ method: 'GET', url: '/sessions/s-shared' });
+      expect(kept.json<{ account?: string }>().account).toBe(pro);
+
+      // Only an explicit null goes back to the default.
+      const reset = await server.inject({
+        method: 'PATCH',
+        url: '/sessions/s-shared',
+        payload: { account: null },
+      });
+      expect(reset.statusCode).toBe(200);
+      const cleared = await server.inject({ method: 'GET', url: '/sessions/s-shared' });
+      expect(cleared.json()).not.toHaveProperty('account');
+    });
+  });
 });

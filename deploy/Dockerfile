@@ -111,8 +111,9 @@ RUN CI=1 EXPO_NO_TELEMETRY=1 npm run build:web --workspace @verity/mobile-app --
 # A whole-monorepo `--omit=dev` would still hoist apps/mobile's runtime deps
 # (Expo / React Native, hundreds of MB) into the root node_modules. Scoping the
 # install to @verity/server resolves only the server's transitive tree, so the
-# runtime image stays lean. --include-workspace-root keeps root-level runtime
-# deps (there are none today, but it is correct if any are added).
+# runtime image stays lean. Do not add --include-workspace-root: npm treats every
+# workspace as a dependency of the root, so the flag reinstates the whole mobile
+# tree (about 230 MB). The root package declares no runtime dependencies.
 # renovate: datasource=docker depName=node
 FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS deps
 
@@ -134,7 +135,7 @@ COPY apps/mobile/package.json apps/mobile/
 
 # --ignore-scripts (audit M1): the pruned runtime deps carry no build step either;
 # never execute a dependency postinstall as root while assembling the image.
-RUN npm ci --omit=dev --ignore-scripts --workspace=@verity/server --include-workspace-root
+RUN npm ci --omit=dev --ignore-scripts --workspace=@verity/server
 
 # ---------------------------------------------------------------------------
 # Stage 3: docker-cli — fetch the pinned static docker client + CLI plugins.

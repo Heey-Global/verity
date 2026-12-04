@@ -182,6 +182,7 @@ describe("the signed-in person's own provider accounts", () => {
     await expect(client.listProviderConnections()).resolves.toEqual({
       connections: [],
       usesInstanceLogins: true,
+      namesAccounts: false,
     });
     await expect(client.startProviderConnectionLogin('claude')).resolves.toEqual(login);
     await client.getProviderConnectionLogin('login/1');

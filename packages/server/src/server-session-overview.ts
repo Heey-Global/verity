@@ -56,6 +56,7 @@ import {
 import type { Conductor } from '@verity/session';
 import { withoutQuerySandbox } from './query-sandbox-policy.js';
 import { writeSessionProcessReport } from './session-process-report.js';
+import { withGitHubReader } from './github-rate-budget.js';
 
 type BranchMetadata = { current: string; switchable: string[]; previewableRaw: string[] };
 
@@ -687,7 +688,10 @@ export function createServerSessionOverview({
     sessionPrCache.get(session, {
       background: true,
       dormant: dormancy.isDormant(session),
-      load: async () => ((await backgroundPr.allows(session)) ? sessionPrStatus(session) : null),
+      load: async () =>
+        (await backgroundPr.allows(session))
+          ? withGitHubReader('session-background', () => sessionPrStatus(session))
+          : null,
     });
   // App-driven status refreshes cannot discover failures while every client is
   // closed. Keep repair discovery independent of push registration and presence.

@@ -35,6 +35,7 @@ export const APP_LINK_SETTINGS_ROUTES = [
   '/settings/services',
   '/settings/services/claude',
   '/settings/services/codex',
+  '/settings/services/managed-ai-accounts',
   '/settings/services/opencode',
   '/settings/services/doppler',
   '/settings/services/network-shares',

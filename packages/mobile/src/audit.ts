@@ -67,7 +67,7 @@ export const auditHealthSchema = z.object({
 });
 export type AuditHealth = z.infer<typeof auditHealthSchema>;
 
-export type AuditDomain = 'builds' | 'images' | 'resources' | 'integrity';
+export type AuditDomain = 'builds' | 'images' | 'resources' | 'accounts' | 'integrity';
 
 export interface AuditOperationQuery {
   since?: string;

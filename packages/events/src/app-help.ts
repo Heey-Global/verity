@@ -181,6 +181,15 @@ export const APP_HELP_TOPICS: readonly AppHelpTopic[] = [
     keywords: ['ai', 'provider', 'openai', 'model', 'login', 'subscription'],
   },
   {
+    id: 'managed-ai-accounts',
+    title: 'Managed AI accounts',
+    summary: 'Assign Claude and Codex accounts to people on your server.',
+    details:
+      'A server administrator can sign in to a Claude or Codex account from Settings, Connectors, Managed AI accounts, then assign it to one person. That person can choose the assigned account for a session or make it their default for that provider in AI Account settings.',
+    appLink: 'verity://settings/services/managed-ai-accounts',
+    keywords: ['managed account', 'assign account', 'subscription', 'administrator'],
+  },
+  {
     id: 'opencode',
     title: 'OpenCode',
     summary: 'Use custom providers and models through OpenCode.',

@@ -27,6 +27,7 @@ import { useFocusedSessionRead } from '../../hooks/useFocusedSessionRead';
 import { useSessionCollaboration } from '../../hooks/useSessionCollaboration';
 import { useConnectionRecovered, useHidesConnectionError } from '../../hooks/useServerConnection';
 import { useSessionGoogleStatus } from '../../hooks/useSessionGoogleStatus';
+import { useSessionAccounts } from '../../hooks/useSessionAccounts';
 import { reportRecordedScrollDiagnostic } from '../../lib/scrollDiagnostics';
 import { ChangeSubmissionBar } from '../../components/session/ChangeSubmissionBar';
 import { AiAccountRequired } from '../../components/session/AiAccountRequired';
@@ -620,6 +621,7 @@ export const SessionChat = memo(function SessionChat({
     viewerUserId,
     sendRefusal,
     viewer,
+    account: sessionAccount,
     detailLoaded,
     switchingModel,
     modelSwitchPending,
@@ -2637,6 +2639,15 @@ export const SessionChat = memo(function SessionChat({
   // Show a one-time rate-limit banner only when the 5h window is exhausted
   // (status !== 'allowed'); the common 'allowed' case shows nothing.
   const rateNotice = rateLimitNotice(session.rateLimit);
+  const accountChoice = useSessionAccounts({
+    client,
+    model: effectiveModel,
+    chosen: sessionAccount,
+    refresh: enginePickerOpen,
+    notice: rateNotice,
+    running: busy && !terminationUnconfirmed,
+    switchTo: switchModel,
+  });
 
   // Bumped on every send so the input's TextInput remounts fresh (one line). A
   // native multiline field doesn't shrink back when its value is cleared
@@ -4103,24 +4114,16 @@ export const SessionChat = memo(function SessionChat({
           busy={switchingModel}
           rateLimitNotice={rateNotice}
           excludedNote={excludedAgentsNote(allowedAgents)}
-          onPick={(m) => {
-            // No-op if it's already the current engine/model; otherwise switch and
-            // close (the chip + subsequent turns reflect it via the persisted choice).
-            if (m === effectiveModel) {
+          accounts={accountChoice.picker}
+          onPick={(m, account) => {
+            // No-op for the current model and account; otherwise switch, then close.
+            if (m === effectiveModel && !accountChoice.changes(account)) {
               setEnginePickerOpen(false);
               return;
             }
-            // Switching hands the worktree from one agent to the next, which means the
-            // running turn is interrupted — the handover cannot be safe and deferred at
-            // the same time. That is fine on an idle session and destructive on a busy
-            // one, so ask exactly when it costs something.
-            //
-            // `busy` alone is too coarse: a session fenced by an unconfirmed
-            // termination is busy with nothing running, and telling the operator we
-            // are about to stop "the agent that is working right now" would be wrong
-            // twice over — nothing is working, and the switch will fail with a 503
-            // rather than interrupt anything. The banner is where that state gets
-            // acted on, so let the pick fall through to the ordinary error path.
+            // A switch interrupts a running turn, so ask exactly when that costs something;
+            // not when fenced by an unconfirmed termination: nothing runs, the switch gets
+            // a 503, and that state is acted on in its own banner.
             if (busy && !terminationUnconfirmed) {
               Alert.alert(
                 'Interrupt the running turn?',
@@ -4137,7 +4140,7 @@ export const SessionChat = memo(function SessionChat({
                     text: 'Switch anyway',
                     style: 'destructive',
                     onPress: () => {
-                      switchModel(m);
+                      switchModel(m, account, accountChoice.inUse);
                       setEnginePickerOpen(false);
                     },
                   },
@@ -4145,7 +4148,7 @@ export const SessionChat = memo(function SessionChat({
               );
               return;
             }
-            switchModel(m);
+            switchModel(m, account, accountChoice.inUse);
             setEnginePickerOpen(false);
           }}
           onClose={() => setEnginePickerOpen(false)}
@@ -4174,6 +4177,7 @@ export const SessionChat = memo(function SessionChat({
             rateNotice,
             formatResetDisplay(rateNotice.resetsAt, rateNotice.window),
           )}
+          action={accountChoice.limitAction}
         />
       ) : null}
       {historyError && !hidesHistoryError ? (
@@ -4201,13 +4205,9 @@ export const SessionChat = memo(function SessionChat({
           text="Switching model — handing over from the running agent…"
         />
       ) : null}
-      {/* Busy for a reason nothing else on this screen explains: the worktree stays
-          reserved until the previous agent process is confirmed gone. Nothing is
-          running for the operator, and the server keeps trying by itself — first the
-          bounded reaper, then the periodic liveness sweep. But both need evidence the
-          old worker is gone, and a worker that is alive with an unreachable control
-          plane never produces any, so this state can outlast every automatic path.
-          Hence the escape hatch: waiting is the advice, not the only option. */}
+      {/* The worktree stays reserved until the previous agent is confirmed gone. The
+          server keeps trying, but a live worker behind an unreachable control plane can
+          outlast every automatic path — hence an escape hatch beside the advice to wait. */}
       {terminationUnconfirmed ? (
         <SessionBanner
           tone="attention"

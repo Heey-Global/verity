@@ -985,6 +985,82 @@ describe('the control-plane PostgreSQL reconcile', () => {
     expect(order).toEqual(['quiesce-old', 'reconcile-postgres', 'activate-candidate']);
   });
 
+  it('lets a guided major upgrade replace the reconcile and keep or put back the database', async () => {
+    const { root, daemon } = await prepared();
+    const order: string[] = [];
+    const createContainer = daemon.docker.createContainer.bind(daemon.docker);
+    daemon.docker.createContainer = async (spec) => {
+      if (spec.name.includes('rollback-schema')) order.push('rollback-schema-proof');
+      return createContainer(spec);
+    };
+    const deps = await dockerStandbyPromotion({
+      managedRoot: root,
+      docker: daemon.docker,
+      environment: ENVIRONMENT,
+      readinessTimeoutMs: 5_000,
+      observeMs: 100,
+      observeTimeoutMs: 5_000,
+      sleep: async () => Promise.resolve(),
+      activate: async () => Promise.resolve(),
+      gateway: gatewayControl(daemon),
+      reconcilePostgres: async () => {
+        order.push('reconcile-postgres');
+        return { kind: 'not-bundled' };
+      },
+      postgresUpgrade: {
+        handoff: async () => (order.push('upgrade'), true),
+        activate: async () => (order.push('keep-upgrade'), true),
+        rollback: async () => (order.push('put-back-upgrade'), true),
+      },
+    });
+    await resumeUpdateCutover({
+      ...deps,
+      activateCandidate: async (state) => {
+        await deps.activateCandidate(state);
+        order.push('activate-candidate');
+      },
+    });
+    // The upgrade fails the cutover when it cannot finish, so it must not also run
+    // the reconcile; and the new major is kept no later than the Server may write.
+    expect(order.slice(0, 3)).toEqual(['upgrade', 'keep-upgrade', 'activate-candidate']);
+    expect(order).not.toContain('reconcile-postgres');
+
+    // The rollback side, on a fresh deployment whose old Server is quiesced.
+    const fresh = await prepared();
+    const freshCreate = fresh.daemon.docker.createContainer.bind(fresh.daemon.docker);
+    fresh.daemon.docker.createContainer = async (spec) => {
+      if (spec.name.includes('rollback-schema')) order.push('rollback-schema-proof');
+      return freshCreate(spec);
+    };
+    const rollback = await dockerStandbyPromotion({
+      managedRoot: fresh.root,
+      docker: fresh.daemon.docker,
+      environment: ENVIRONMENT,
+      readinessTimeoutMs: 5_000,
+      sleep: async () => Promise.resolve(),
+      activate: async () => Promise.resolve(),
+      gateway: gatewayControl(fresh.daemon),
+      postgresUpgrade: {
+        handoff: async () => true,
+        activate: async () => true,
+        rollback: async () => (order.push('put-back-upgrade'), true),
+      },
+    });
+    const state = (phase: 'quiescing-old' | 'rollback-activating-old') =>
+      ({
+        operationId: 'update-1',
+        phase,
+        oldGeneration: 0,
+        candidateGeneration: 1,
+        oldContainerId: fresh.oldContainerId,
+        candidateContainerId: 'f'.repeat(64),
+      }) as const;
+    await rollback.quiesceOld(state('quiescing-old'));
+    order.length = 0;
+    await rollback.activateOld(state('rollback-activating-old'));
+    expect(order.slice(0, 2)).toEqual(['put-back-upgrade', 'rollback-schema-proof']);
+  });
+
   it('does not touch the database for a release that names no pin', async () => {
     // The stock path: the fake daemon reports no image labels, so the reconcile
     // must fall out at its first read and leave every container alone. Without

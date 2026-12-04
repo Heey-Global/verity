@@ -472,3 +472,31 @@ it('keeps project rules and the repository list with managers', async () => {
 it('lets every active user list models; the handler checks a named project', () => {
   expect(pairedRoutePolicy('GET', '/models')).toEqual({ kind: 'active_user' });
 });
+
+it("opens every one of a person's own AI account routes to members, and managed accounts only to administrators", () => {
+  // Read from the sources: an account route added without a policy entry falls
+  // to administrator-only, and members on a paired device get 403 with every
+  // test that calls the handler directly still green.
+  const routes = (file: string) =>
+    [
+      ...readFileSync(new URL(file, import.meta.url), 'utf8').matchAll(
+        /app\.(get|post|put|patch|delete)\('([^']+)'/gu,
+      ),
+    ].map(([, method, url]) => [method!.toUpperCase(), url!] as const);
+  const own = routes('./provider-connection-routes.ts');
+  const managed = routes('./managed-provider-accounts.ts');
+  expect(own.length).toBeGreaterThan(5);
+  expect(managed.length).toBeGreaterThan(3);
+  for (const [method, url] of own)
+    expect([method, url, pairedRoutePolicy(method, url)]).toEqual([
+      method,
+      url,
+      { kind: 'active_user' },
+    ]);
+  for (const [method, url] of managed)
+    expect([method, url, pairedRoutePolicy(method, url)]).toEqual([
+      method,
+      url,
+      { kind: 'administrator' },
+    ]);
+});

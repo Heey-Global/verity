@@ -33,20 +33,108 @@ const login = (patch: Record<string, unknown> = {}) => ({
 it('lists the person’s own accounts and connects the missing ones', async () => {
   const client = {
     listProviderConnections: jest.fn().mockResolvedValue({
-      connections: [{ provider: 'claude', baseUrl: null, models: [], updatedAt: '2026-11-13' }],
+      connections: [
+        { id: 'c1', provider: 'claude', baseUrl: null, models: [], updatedAt: '2026-11-13' },
+      ],
       usesInstanceLogins: false,
     }),
   } as unknown as VerityClient;
   render(<AiAccountsView client={client} />);
-  expect(await screen.findByLabelText('Claude, Connected')).toBeOnTheScreen();
-  expect(screen.getByText('Not connected')).toBeOnTheScreen();
-  fireEvent.press(screen.getByLabelText(/^Connect(,|$)/));
+  expect(await screen.findByLabelText('Claude, Personal, Connected')).toBeOnTheScreen();
+  const [anotherClaude, codex, opencode] = screen.getAllByLabelText(/^Connect(,|$)/);
+  fireEvent.press(codex!);
   expect(mockPush).toHaveBeenCalledWith({
     pathname: '/settings/ai-accounts/connect',
     params: { provider: 'codex' },
   });
-  fireEvent.press(screen.getByLabelText(/^Set up(,|$)/));
+  // Claude is connected already: its button adds another account, not a replacement.
+  fireEvent.press(anotherClaude!);
+  expect(mockPush).toHaveBeenCalledWith({
+    pathname: '/settings/ai-accounts/connect',
+    params: { provider: 'claude', account: 'add' },
+  });
+  fireEvent.press(opencode!);
   expect(mockPush).toHaveBeenCalledWith('/settings/ai-accounts/opencode');
+});
+
+// An older server keeps one account per provider and refuses a second; offering
+// "Another account" there would only end in an error.
+// The administrator's instance sign-in has no id on any server, so it says
+// nothing about whether the server takes a second account.
+it.each([false, true])(
+  'offers no second account on a server that names no accounts (administrator: %s)',
+  async (usesInstanceLogins) => {
+    const client = {
+      listProviderConnections: jest.fn().mockResolvedValue({
+        connections: [{ provider: 'claude', baseUrl: null, models: [], updatedAt: '2026-11-13' }],
+        usesInstanceLogins,
+        namesAccounts: false,
+      }),
+    } as unknown as VerityClient;
+    render(<AiAccountsView client={client} />);
+    expect(await screen.findByLabelText('Claude, Connected')).toBeOnTheScreen();
+    expect(screen.queryByText('Another Claude account')).toBeNull();
+  },
+);
+
+it('offers the administrator a second account beside the instance sign-in', async () => {
+  const client = {
+    listProviderConnections: jest.fn().mockResolvedValue({
+      connections: [
+        {
+          provider: 'claude',
+          baseUrl: null,
+          models: [],
+          updatedAt: '2026-11-13',
+          label: null,
+          managed: false,
+          isDefault: true,
+        },
+      ],
+      usesInstanceLogins: true,
+      namesAccounts: true,
+    }),
+  } as unknown as VerityClient;
+  render(<AiAccountsView client={client} />);
+  expect(await screen.findByText('Another Claude account')).toBeOnTheScreen();
+  fireEvent.press(screen.getAllByLabelText(/^Connect(,|$)/)[0]!);
+  expect(mockPush).toHaveBeenCalledWith({
+    pathname: '/settings/ai-accounts/connect',
+    params: { provider: 'claude', account: 'add' },
+  });
+});
+
+const account = (patch: Record<string, unknown>) => ({
+  provider: 'claude',
+  baseUrl: null,
+  models: [],
+  updatedAt: '2026-11-13',
+  label: null,
+  managed: false,
+  isDefault: false,
+  ...patch,
+});
+
+// Several accounts of one provider must stay apart: the default marked, the
+// managed ones named as such, and each opening its own page.
+it('lists every account of a provider, marks the default and opens each', async () => {
+  const client = {
+    listProviderConnections: jest.fn().mockResolvedValue({
+      connections: [
+        account({ id: 'max', label: 'Max 20x', managed: true, isDefault: true }),
+        account({ id: 'pro', label: 'Pro' }),
+      ],
+      usesInstanceLogins: false,
+    }),
+  } as unknown as VerityClient;
+  render(<AiAccountsView client={client} />);
+  expect(await screen.findByLabelText('Max 20x, Managed, Default')).toBeOnTheScreen();
+  fireEvent.press(screen.getByLabelText('Pro, Personal, Connected'));
+  expect(mockPush).toHaveBeenCalledWith({
+    pathname: '/settings/ai-accounts/account',
+    params: { id: 'pro' },
+  });
+  expect(screen.getByText('Another Claude account')).toBeOnTheScreen();
 });
 
 it('shows the device code and finishes once the sign-in completes', async () => {
@@ -120,7 +208,6 @@ it('opens the existing administrator controls without starting another login', a
   fireEvent.press(await screen.findByLabelText('Claude, Connected'));
   expect(mockPush).toHaveBeenCalledWith('/settings/ai-accounts/claude');
   expect(client.startProviderConnectionLogin).not.toHaveBeenCalled();
-  expect(screen.queryByText('Not connected')).toBeNull();
 });
 
 it('keeps members on personal accounts when opening a provider detail link', async () => {
@@ -135,7 +222,7 @@ it('keeps members on personal accounts when opening a provider detail link', asy
       <Text>Administrator controls</Text>
     </PersonalAiProviderBoundary>,
   );
-  expect(await screen.findByText('Not connected')).toBeOnTheScreen();
+  expect(await screen.findAllByLabelText(/^Connect(,|$)/)).toHaveLength(3);
   expect(screen.queryByText('Administrator controls')).toBeNull();
   expect(client.getVeritySettings).not.toHaveBeenCalled();
 });
@@ -168,4 +255,36 @@ it('shows a personal Claude login timeout and starts a fresh attempt on retry', 
   fireEvent.press(screen.getByLabelText(/^Try again(,|$)/));
   await waitFor(() => expect(client.startProviderConnectionLogin).toHaveBeenCalledTimes(2));
   expect(client.startProviderConnectionLogin).toHaveBeenLastCalledWith('claude');
+});
+
+// Signing in again must renew that account; an ordinary start would add a
+// second account or replace the default one instead.
+it('signs in again the account it was opened for, and managed ones as the administrator', async () => {
+  const providerAccounts = {
+    startOwnLogin: jest.fn().mockResolvedValue(login()),
+    startManagedLogin: jest.fn().mockResolvedValue(login()),
+  };
+  const client = {
+    providerAccounts,
+    startProviderConnectionLogin: jest.fn(),
+    getProviderConnectionLogin: jest.fn().mockResolvedValue(login()),
+  } as unknown as VerityClient;
+  const { unmount } = render(
+    <ConnectProviderView
+      client={client}
+      provider="codex"
+      target={{ connectionId: 'pro' }}
+      onDone={jest.fn()}
+    />,
+  );
+  await waitFor(() =>
+    expect(providerAccounts.startOwnLogin).toHaveBeenCalledWith('codex', { connectionId: 'pro' }),
+  );
+  unmount();
+  render(<ConnectProviderView client={client} provider="claude" managed onDone={jest.fn()} />);
+  await waitFor(() =>
+    expect(providerAccounts.startManagedLogin).toHaveBeenCalledWith('claude', 'add'),
+  );
+  expect(client.startProviderConnectionLogin).not.toHaveBeenCalled();
+  expect(providerAccounts.startOwnLogin).toHaveBeenCalledTimes(1);
 });

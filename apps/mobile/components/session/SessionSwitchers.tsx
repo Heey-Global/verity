@@ -273,6 +273,21 @@ export function BranchSwitcherSheet({
   );
 }
 
+/** One of a person's accounts of a provider, as the model picker groups by it. */
+export interface EngineAccount {
+  id: string;
+  /** Name and kind, such as "Max 20x · Managed"; the group heading shows it. */
+  label: string;
+  selected: boolean;
+  limitReached: boolean;
+}
+
+export interface EngineAccounts {
+  /** The engine whose models are grouped by account ("Claude"). */
+  engine: string;
+  items: EngineAccount[];
+}
+
 // The engine/model picker for a RUNNING session (#switch-engine): a bottom sheet of
 // the routable models, the current one marked. Picking one switches the session's
 // backend from its next turn onward (the choice is persisted server-side). Mirrors
@@ -288,6 +303,7 @@ export function EngineSwitcherSheet({
   busy,
   rateLimitNotice,
   excludedNote,
+  accounts,
   onPick,
   onClose,
 }: {
@@ -301,7 +317,12 @@ export function EngineSwitcherSheet({
   rateLimitNotice: RateLimitNotice | null;
   /** Why some agents are missing: the project turned them off. */
   excludedNote?: string | undefined;
-  onPick: (model: string) => void;
+  /** The person's accounts of one provider. With more than one, each becomes a
+   *  group with that provider's models under it; a pick sets model and account
+   *  for their next turn in this session. */
+  accounts?: EngineAccounts | undefined;
+  /** `account` is set when the pick was made under one of `accounts`. */
+  onPick: (model: string, account?: string) => void;
   onClose: () => void;
 }) {
   const { theme } = useUnistyles();
@@ -316,26 +337,27 @@ export function EngineSwitcherSheet({
   useEffect(() => {
     if (selectedIsMore) setMoreOpen(true);
   }, [selectedIsMore]);
-  const renderModelRow = (m: string) => {
-    const isSelected = m === selected;
+  const renderModelRow = (m: string, account?: EngineAccount) => {
+    const isSelected = m === selected && (account === undefined || account.selected);
     const modelEngine = engineLabel(m);
-    const rateLimited = modelRateLimited(rateLimitNotice, modelEngine);
+    const rateLimited =
+      account !== undefined ? account.limitReached : modelRateLimited(rateLimitNotice, modelEngine);
     const disabled = busy || rateLimited;
     return (
       <Pressable
-        key={m}
+        key={account === undefined ? m : `${account.id}:${m}`}
         style={({ pressed }) => [
           styles.sheetRow,
           disabled ? styles.sheetRowDisabled : null,
           pressed && !disabled ? styles.sheetRowPressed : null,
         ]}
-        onPress={() => onPick(m)}
+        onPress={() => onPick(m, account?.id)}
         disabled={disabled}
         accessibilityRole="button"
         accessibilityState={{ selected: isSelected, disabled }}
         accessibilityLabel={`Use model ${modelDisplayName(m)}, ${m}${
-          isSelected ? ', current' : ''
-        }${rateLimited ? ', limit reached' : ''}`}
+          account !== undefined ? ` on ${account.label}` : ''
+        }${isSelected ? ', current' : ''}${rateLimited ? ', limit reached' : ''}`}
       >
         <View
           style={[
@@ -354,16 +376,28 @@ export function EngineSwitcherSheet({
       </Pressable>
     );
   };
+  // Several accounts of one provider: one group per account, its models under it.
   const renderGroups = (items: string[]) =>
-    groupModelsByEngine(items).map((group, index) => (
-      <View key={group.engine}>
-        {index > 0 ? (
-          <View style={styles.sheetModelSeparator} testID="model-group-separator" />
-        ) : null}
-        <Text style={styles.sheetSectionLabel}>{group.engine}</Text>
-        {group.models.map(renderModelRow)}
-      </View>
-    ));
+    groupModelsByEngine(items)
+      .flatMap((group) =>
+        accounts !== undefined && accounts.engine === group.engine && accounts.items.length > 1
+          ? accounts.items.map((account) => ({
+              key: `${group.engine}:${account.id}`,
+              label: `${group.engine} · ${account.label}`,
+              account: account as EngineAccount | undefined,
+              models: group.models,
+            }))
+          : [{ key: group.engine, label: group.engine, account: undefined, models: group.models }],
+      )
+      .map((entry, index) => (
+        <View key={entry.key}>
+          {index > 0 ? (
+            <View style={styles.sheetModelSeparator} testID="model-group-separator" />
+          ) : null}
+          <Text style={styles.sheetSectionLabel}>{entry.label}</Text>
+          {entry.models.map((m) => renderModelRow(m, entry.account))}
+        </View>
+      ));
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onClose}>
       <Pressable

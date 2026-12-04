@@ -144,3 +144,132 @@ it('settles on what the server did before once it refused the detail', async () 
     vi.useRealTimers();
   }
 });
+
+// Picking another account for the model already running must still reach the
+// server: were `switchModel` to treat the same model as a no-op, the picker
+// would close and the person's turns would stay on the account at its limit.
+it('switches only the account when the model stays, and shows the chosen one', async () => {
+  const setSessionModel = vi
+    .fn()
+    .mockResolvedValue({ sessionId: 's1', model: 'claude-opus-5-5', deferred: false });
+  const getSession = vi
+    .fn()
+    .mockResolvedValueOnce({ resumable: true, status: 'idle', model: 'claude-opus-5-5' })
+    .mockResolvedValue({
+      resumable: true,
+      status: 'idle',
+      model: 'claude-opus-5-5',
+      account: 'pro',
+    });
+  const model = new SessionModel({
+    client: {
+      getSession,
+      setSessionModel,
+      getActivity: vi.fn().mockResolvedValue({ busy: false, queued: [] }),
+      getBoundedHistory: vi.fn().mockReturnValue(new Promise(() => undefined)),
+    } as unknown as VerityClient,
+    sessionId: 's1',
+    transport: new FakeTransport(),
+    activityPollMs: 0,
+  });
+  try {
+    model.start();
+    await flush();
+    expect(model.state.account).toBeUndefined();
+    await model.switchModel('claude-opus-5-5');
+    expect(setSessionModel).not.toHaveBeenCalled();
+    await model.switchModel('claude-opus-5-5', 'pro');
+    expect(setSessionModel).toHaveBeenCalledWith('s1', 'claude-opus-5-5', 'pro');
+    // At once, not only after the detail is read again: the picker marks it from here.
+    expect(model.state.account).toBe('pro');
+  } finally {
+    model.stop();
+  }
+});
+
+// Session readings carry no account. Were the detail read after an account switch
+// to bring back the old account's "limit reached", the banner would stay up for
+// an account with room and offer the very account that was just refused.
+it('leaves the abandoned account’s limit behind when switching accounts', async () => {
+  const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+  const blocked = { status: 'rejected', resetsAt, window: 'five_hour', providerLabel: 'Claude' };
+  let chosen = 'max';
+  const getSession = vi.fn().mockImplementation(async () => ({
+    resumable: true,
+    status: 'idle',
+    model: 'claude-opus-5-5',
+    account: chosen,
+    rateLimits: [blocked],
+  }));
+  const model = new SessionModel({
+    client: {
+      getSession,
+      setSessionModel: vi.fn().mockImplementation(async (_id, _model, account: string) => {
+        chosen = account;
+        return { sessionId: 's1', model: 'claude-opus-5-5', deferred: false };
+      }),
+      getActivity: vi.fn().mockResolvedValue({ busy: false, queued: [] }),
+      getBoundedHistory: vi.fn().mockReturnValue(new Promise(() => undefined)),
+    } as unknown as VerityClient,
+    sessionId: 's1',
+    transport: new FakeTransport(),
+    activityPollMs: 0,
+  });
+  const reread = async (times: number) => {
+    await vi.waitFor(() => expect(getSession).toHaveBeenCalledTimes(times));
+    await flush();
+  };
+  try {
+    model.start();
+    await vi.waitFor(() => expect(model.state.session.rateLimit?.status).toBe('rejected'));
+    await model.switchModel('claude-opus-5-5', 'pro');
+    await reread(2);
+    expect(model.state.account).toBe('pro');
+    expect(model.state.session.rateLimit).toBeUndefined();
+    // A second switch shows nothing to leave behind, and must not forget the first.
+    await model.switchModel('claude-opus-5-5', 'team');
+    await reread(3);
+    expect(model.state.session.rateLimit).toBeUndefined();
+    // Back on the account at its limit, its reading counts again.
+    await model.switchModel('claude-opus-5-5', 'max');
+    await vi.waitFor(() => expect(model.state.session.rateLimit?.status).toBe('rejected'));
+  } finally {
+    model.stop();
+  }
+});
+
+// The default account reads as no account until it is picked by id; were the
+// session to file its reading under "no account", picking it back by id would
+// leave its real limit hidden until a send is refused.
+it('counts the default account’s limit again when it is picked back by id', async () => {
+  const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+  const blocked = { status: 'rejected', resetsAt, window: 'five_hour', providerLabel: 'Claude' };
+  const model = new SessionModel({
+    client: {
+      getSession: vi.fn().mockResolvedValue({
+        resumable: true,
+        status: 'idle',
+        model: 'claude-opus-5-5',
+        rateLimits: [blocked],
+      }),
+      setSessionModel: vi
+        .fn()
+        .mockResolvedValue({ sessionId: 's1', model: 'claude-opus-5-5', deferred: false }),
+      getActivity: vi.fn().mockResolvedValue({ busy: false, queued: [] }),
+      getBoundedHistory: vi.fn().mockReturnValue(new Promise(() => undefined)),
+    } as unknown as VerityClient,
+    sessionId: 's1',
+    transport: new FakeTransport(),
+    activityPollMs: 0,
+  });
+  try {
+    model.start();
+    await vi.waitFor(() => expect(model.state.session.rateLimit?.status).toBe('rejected'));
+    await model.switchModel('claude-opus-5-5', 'pro', 'max');
+    await vi.waitFor(() => expect(model.state.session.rateLimit).toBeUndefined());
+    await model.switchModel('claude-opus-5-5', 'max', 'pro');
+    await vi.waitFor(() => expect(model.state.session.rateLimit?.status).toBe('rejected'));
+  } finally {
+    model.stop();
+  }
+});

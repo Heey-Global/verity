@@ -583,7 +583,68 @@ major.
   pin.
 
 Major upgrades remain outside the Server update. They are an explicit, guided
-operation with a verified backup.
+operation of their own.
+
+### D14 amendment — guided major upgrades (2026-12-04)
+
+A release offers a major upgrade only for a path listed in the catalog's
+`upgrades`, from the major the host runs to the next one.
+
+- **Request.** `POST /v1/postgres/upgrade` on the Updater control socket takes an
+  idempotency key and the target major. It is refused (`not-offered`) unless the
+  installed release offers that path to the running major. An accepted request
+  becomes an update operation to the Server digest already installed, with a
+  `postgres-upgrade.json` record beside the journal bound to its `updateId`. It
+  shares the journal's single slot and lease, so Server updates, repair and
+  restore cannot run alongside it. Updaters without this support ignore the
+  record and perform a plain redeploy.
+- **Preparation** pulls the target image while the old Server still serves. A
+  failed pull fails the operation before any downtime.
+- **Copy.** In the cutover's key handoff, where no Server holds a connection, a
+  staging server of the target major initialises
+  `.verity-upgrade-<to>/docker` in the same data volume. The target major's
+  `pg_dumpall --globals-only` and `pg_dump --create` copy the old cluster into
+  it. Before anything switches, the copy must match the original's fingerprint:
+  tables and row counts, columns, constraints, indexes, sequences, roles,
+  settings, extensions and functions. The volume must have room for a second
+  cluster. A cluster holding databases other than the Server's and `postgres`
+  is refused; the default `postgres` database is not carried over. The switch
+  copies `pg_hba.conf`, `pg_ident.conf` and `postgresql.auto.conf`, because
+  host access and `ALTER SYSTEM` settings are files, not dump content.
+- **Switch.** The staged directory becomes `<to>/`, and the database container
+  is recreated on the target image. The target image supplies `PGDATA` and
+  `PG_MAJOR`, which would otherwise be inherited and point at the old cluster.
+  The new server must answer with the target major.
+- **Keep or put back.**
+  - A failed or mismatching copy is discarded, and the old major keeps
+    serving. Cleanup is best effort, so a rollback never depends on it.
+  - After the switch and until the Server is activated against the new major,
+    any failure (and any rollback of the cutover) puts the old image back onto
+    its untouched cluster and moves the new one aside as
+    `.verity-failed-<to>-<id>`. No data is lost, because nothing has written to
+    the new cluster yet. If the old cluster cannot be put back, the proven new
+    major is kept, so the rollback can still bring the Server back.
+  - When the Server is activated, the upgrade is kept, and the old cluster moves
+    to `.verity-previous-<from>-<id>`, where it stays until an operator removes
+    it. A later rollback of that cutover keeps the new major, because the
+    Server image is the same release on both sides.
+  - Dot-directories are invisible to `deploy/bin/verity-postgres-image`, so
+    outside the upgrade the volume reads as one major. Between the switch and
+    the release both majors are visible. A running container still names its
+    major there. A host left without one in that window is refused (exit 69)
+    rather than guessed at, until the Updater resumes the operation.
+- **Images.** The target and the running image must both be Alpine images. The
+  copy runs under `set -o pipefail`, which Debian's `dash` lacks, and as the
+  Alpine `postgres` user, which owns only a cluster an Alpine image created.
+  Anything else is refused when requested.
+- **Unsettled upgrades** (staging through reverting), and a record that cannot
+  be read, make the preparation of every other operation fail before its
+  maintenance window. Such a volume may hold two majors.
+- **Resume.** Each step is recorded before it runs and is repeatable. A resumed
+  switch is proven rather than redone. An unreadable record stops the operation
+  instead of reading as "no upgrade". A rollback that cannot read it leaves
+  the volume alone and logs it for the operator; the Server comes back either
+  way, because its image is the same on both sides.
 
 ## Addendum — promoted-container update path (2026-08-10)
 

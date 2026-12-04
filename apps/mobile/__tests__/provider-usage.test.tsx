@@ -46,6 +46,30 @@ const codex: ProviderLimitRow = {
 beforeEach(() => mockPush.mockReset());
 
 describe('ProviderUsageGroup', () => {
+  // One ring set per provider: the default account's, or the first account's
+  // while the default has no reading. Filtering on the default flag alone would
+  // drop Claude from the strip, as if it were not connected.
+  it('shows one account per provider, the first one while the default has no reading', () => {
+    const account = (id: string, label: string) => ({
+      id,
+      label,
+      managed: false,
+      isDefault: false,
+    });
+    render(
+      <ProviderUsageGroup
+        rows={[
+          { ...claude(limit('five_hour', 72)), account: account('a', 'Max 5x') },
+          { ...claude(limit('five_hour', 10)), account: account('b', 'Max 5x') },
+          codex,
+        ]}
+        presentation="popover"
+      />,
+    );
+    expect(row().getAllByText('5h', hidden)).toHaveLength(1);
+    expect(row().getAllByText('W', hidden)).toHaveLength(2);
+  });
+
   it('leaves out a window without data, for every provider', () => {
     // An empty ring would read as "nothing used" for a window that is not
     // measured at all — for Codex today, and for Claude between windows.

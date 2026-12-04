@@ -684,7 +684,7 @@ export async function findControlPlanePostgres(
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-interface PostgresProbe {
+export interface PostgresProbe {
   /** `show server_version_num` against the live database, or undefined. */
   serverVersionNum(image: string): Promise<number | undefined>;
   /**
@@ -697,7 +697,7 @@ interface PostgresProbe {
   proveServing(containerId: string, image: string): Promise<void>;
 }
 
-function createPostgresProbe(
+export function createPostgresProbe(
   options: ReconcileControlPlanePostgresOptions,
   address: ControlPlaneDatabaseAddress,
 ): PostgresProbe {
