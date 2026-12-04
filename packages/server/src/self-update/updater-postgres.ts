@@ -76,7 +76,6 @@ export function parsePostgresUpgradeRequest(
   return { idempotencyKey, toMajor };
 }
 
-/** Phases in which an earlier upgrade has left the volume in a state a new one must not touch. */
 export async function acceptPostgresUpgrade(
   options: UpdaterPostgresOptions,
   body: { readonly idempotencyKey: string; readonly toMajor: number },
@@ -129,7 +128,14 @@ export async function acceptPostgresUpgrade(
     if (current !== null && current.idempotencyKey === body.idempotencyKey) {
       const bound = await readPostgresUpgrade(root);
       if (bound?.updateId === current.updateId && bound.toMajor === body.toMajor) return current;
+      // The key names a different request; a key maps to one request only.
+      throw new RequestError(409, 'operation-in-progress');
     }
+    // Asked again under the lease: an upgrade that finished while this request waited
+    // has changed the running major the offer was judged against.
+    const again = await (options.postgres?.() ?? Promise.resolve(UNKNOWN_POSTGRES_STATE));
+    if (again.runningMajor !== from || again.upgradeTo !== body.toMajor)
+      throw new RequestError(409, 'not-offered');
     if (current !== null && !isTerminalOperationState(projectUpdateOperation(current).state))
       throw new RequestError(409, 'operation-in-progress');
     const previous = await readPostgresUpgrade(root);

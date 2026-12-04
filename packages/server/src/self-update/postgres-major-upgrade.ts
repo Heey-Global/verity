@@ -360,11 +360,12 @@ done
 others=$(psql -X -w -h "$OLD" -d "$OLDDB" -tAc \
   "select count(*) from pg_database where not datistemplate and datname not in ('postgres', current_database())")
 [ "$others" = 0 ] || { echo "the PostgreSQL $FROM cluster holds databases other than $OLDDB"; exit 6; }
+# pg_dumpall takes a connection string with -d; -l names the database to connect to.
 # The bootstrap role exists in the staging cluster already. Its CREATE line is removed
 # exactly as pg_dumpall quotes it (%I is the same quoting), never by pattern.
 bootstrap=$(psql -X -w -h "$OLD" -d "$OLDDB" -tAc "select format('CREATE ROLE %I;', current_user)")
 [ -n "$bootstrap" ] || { echo "the bootstrap role could not be named"; exit 6; }
-pg_dumpall -h "$OLD" -d "$OLDDB" --globals-only --no-tablespaces \\
+pg_dumpall -h "$OLD" -l "$OLDDB" --globals-only --no-tablespaces \\
   | grep -vxF "$bootstrap" \\
   | psql -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=terse -h "$NEW" -d postgres
 pg_dump -h "$OLD" -d "$OLDDB" --create --no-tablespaces \\
@@ -422,6 +423,7 @@ export const POSTGRES_UPGRADE_SCRIPTS = {
   switchOver: SWITCH,
   release: RELEASE,
   revert: REVERT,
+  transfer: TRANSFER,
   root: DATA_ROOT,
 } as const;
 

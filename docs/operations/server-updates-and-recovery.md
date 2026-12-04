@@ -376,9 +376,9 @@ to settle the volume by hand:
 - **The record no longer settles.** A new upgrade request is refused with
   `operation-in-progress` although no operation is running, and other updates
   fail in preparation with "a PostgreSQL … upgrade is unsettled".
-- **The record cannot be read.** Every operation that keeps the installed
-  Server version stops, including a redeploy, and the Updater logs that the
-  database was left as it is.
+- **The record cannot be read.** Every update, repair and redeploy fails in
+  preparation, and a rollback in progress leaves the database as it is and
+  logs it.
 
 In either case:
 

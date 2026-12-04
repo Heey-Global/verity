@@ -186,6 +186,23 @@ describe('the PostgreSQL upgrade request', () => {
     });
   });
 
+  it('judges the offer again under the lease', async () => {
+    let calls = 0;
+    const { options } = await fixture({
+      // The first answer is read before the lease; by the time it is held, the host
+      // has moved on, as after an upgrade that finished in between.
+      postgres: async () => ({
+        ...UNKNOWN_POSTGRES_STATE,
+        running: `postgres:18-alpine@sha256:${'1'.repeat(64)}`,
+        runningMajor: (calls += 1) === 1 ? 18 : 19,
+        upgradeTo: 19,
+      }),
+    });
+    await expect(
+      acceptPostgresUpgrade(options, { idempotencyKey: 'k1', toMajor: 19 }),
+    ).rejects.toMatchObject({ code: 'not-offered' });
+  });
+
   it('shares the single operation slot with Server updates', async () => {
     const { options } = await fixture();
     await acceptPostgresUpgrade(options, { idempotencyKey: 'k1', toMajor: 19 });

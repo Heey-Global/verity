@@ -575,6 +575,50 @@ describe('a guided PostgreSQL major upgrade', () => {
     expect(listing(h.volume)).toEqual(['18', '19']);
   });
 
+  it('copies globals without the bootstrap role and the database with --create', () => {
+    // The real script against stand-ins that behave like the client tools in the
+    // respects it depends on; pg_dumpall in particular takes a connection string with -d.
+    const bin = temporary();
+    const log = join(bin, 'log');
+    const tool = (name: string, body: string) =>
+      writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> ${log}\n${body}\n`, {
+        mode: 0o755,
+      });
+    tool('pg_isready', 'exit 0');
+    tool(
+      'pg_dumpall',
+      `prev=; for a in "$@"; do if [ "$prev" = -d ] && ! echo "$a" | grep -q =; then echo 'missing "=" after' >&2; exit 1; fi; prev=$a; done
+printf 'SET x = 1;\nCREATE ROLE "Verity-App";\nALTER ROLE "Verity-App" WITH SUPERUSER;\nCREATE ROLE verity_backup;\n'`,
+    );
+    tool('pg_dump', `printf 'CREATE DATABASE verity;\n'`);
+    tool(
+      'psql',
+      `case "$*" in
+  *pg_database*) echo 0 ;;
+  *"CREATE ROLE %I"*) echo 'CREATE ROLE "Verity-App";' ;;
+  *) cat >> ${join(bin, 'restored')} ;;
+esac`,
+    );
+    execFileSync('bash', ['-c', POSTGRES_UPGRADE_SCRIPTS.transfer], {
+      env: {
+        PATH: `${bin}:${String(process.env.PATH)}`,
+        PGUSER: 'Verity-App',
+        OLD: 'postgres',
+        OLDDB: 'verity',
+        NEW: 'staging',
+        FROM: '18',
+        TO: '19',
+      },
+      stdio: 'pipe',
+    });
+    const restored = readFileSync(join(bin, 'restored'), 'utf8');
+    expect(restored).not.toContain('CREATE ROLE "Verity-App";');
+    expect(restored).toContain('ALTER ROLE "Verity-App" WITH SUPERUSER;');
+    expect(restored).toContain('CREATE ROLE verity_backup;');
+    expect(restored).toContain('CREATE DATABASE verity;');
+    expect(readFileSync(log, 'utf8')).toMatch(/^pg_dump .*--create/m);
+  });
+
   it('refuses to start without room for a second cluster', () => {
     const volume = temporary();
     mkdirSync(join(volume, '18', 'docker'), { recursive: true });
@@ -638,8 +682,7 @@ describe('a guided PostgreSQL major upgrade', () => {
     writeFileSync(join(h.state, POSTGRES_UPGRADE_FILE), `{"format":1,"updateId":"${UPDATE_ID}"`);
     await expect(readPostgresUpgrade(h.state)).rejects.toThrow(/damaged/);
     await expect(postgresUpgradeFor(h.state, UPDATE_ID)).rejects.toThrow(/damaged/);
-    // Which operation a damaged record named cannot be known, so it stops them all
-    // (only for operations that keep the Server digest; the hooks check that first).
+    // Which operation a damaged record named cannot be known, so it stops them all.
     await expect(
       postgresUpgradeFor(h.state, '11111111-1111-4111-8111-111111111111'),
     ).rejects.toThrow(/damaged/);

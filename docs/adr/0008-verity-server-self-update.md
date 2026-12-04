@@ -637,9 +637,9 @@ A release offers a major upgrade only for a path listed in the catalog's
   copy runs under `set -o pipefail`, which Debian's `dash` lacks, and as the
   Alpine `postgres` user, which owns only a cluster an Alpine image created.
   Anything else is refused when requested.
-- **Unsettled upgrades** (staging through reverting) make the preparation of
-  every other operation fail before its maintenance window. Such a volume may
-  hold two majors.
+- **Unsettled upgrades** (staging through reverting), and a record that cannot
+  be read, make the preparation of every other operation fail before its
+  maintenance window. Such a volume may hold two majors.
 - **Resume.** Each step is recorded before it runs and is repeatable. A resumed
   switch is proven rather than redone. An unreadable record stops the operation
   instead of reading as "no upgrade". A rollback that cannot read it leaves
