@@ -29,22 +29,32 @@ describe('provider limit rows per account', () => {
       ['Max 20x', 38],
       ['Pro', 4],
     ]);
-    expect(rows[0]?.account).toEqual({ id: 'max', ...max });
+    expect(rows[0]?.account).toEqual(max);
   });
 
-  // A session's reading names no account; counting it as a separate row would
-  // show a third, nameless Claude.
-  it("counts a reading without an account toward the default account's row", () => {
+  // A session's reading names no account, and the session may run on a spare
+  // one: counted toward the default, a spare at its limit would read as the
+  // default's limit and Home would warn about the wrong account.
+  it('leaves a reading without an account out once several accounts are named', () => {
     const rows = overviewProviderLimitRows(
       [],
       [reading(4, { account: pro }), reading(38, { account: max }), reading(100)],
       NOW_MS,
     );
-    expect(rows).toHaveLength(2);
-    expect(rows[0]).toMatchObject({
-      account: { label: 'Max 20x' },
-      fiveHour: { usedPercent: 100 },
-    });
+    expect(rows.map((row) => [row.account?.label, row.fiveHour?.usedPercent])).toEqual([
+      ['Max 20x', 38],
+      ['Pro', 4],
+    ]);
+  });
+
+  it("counts a reading without an account toward the person's only account", () => {
+    const rows = overviewProviderLimitRows(
+      [],
+      [reading(38, { account: max }), reading(100)],
+      NOW_MS,
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.fiveHour?.usedPercent).toBe(100);
   });
 
   it('names no account when the person has only one of a provider', () => {

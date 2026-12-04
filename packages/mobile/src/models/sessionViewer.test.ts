@@ -180,7 +180,8 @@ it('switches only the account when the model stays, and shows the chosen one', a
     expect(setSessionModel).not.toHaveBeenCalled();
     await model.switchModel('claude-opus-5-5', 'pro');
     expect(setSessionModel).toHaveBeenCalledWith('s1', 'claude-opus-5-5', 'pro');
-    await vi.waitFor(() => expect(model.state.account).toBe('pro'));
+    // At once, not only after the detail is read again: the picker marks it from here.
+    expect(model.state.account).toBe('pro');
   } finally {
     model.stop();
   }

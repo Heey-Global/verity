@@ -1091,14 +1091,15 @@ function mergeLimits(
 
 /**
  * A provider's rows: one per account. A reading that names no account — from a
- * session, or an older server — is the default account's, since that is what
- * the person's turns run on unless they chose another.
+ * session, or an older server — belongs to the account only when there is just
+ * one. With several it could be any of them: a session may run on a spare one,
+ * and counting its limit toward the default would warn about the wrong account.
  */
 function providerRows(providerLabel: string, buckets: ProviderBuckets): ProviderLimitRow[] {
   const unlabelled = buckets.get('');
   const accounts = [...buckets.values()].filter((bucket) => bucket.account !== undefined);
-  const home = accounts.find((bucket) => bucket.account!.isDefault) ?? accounts[0];
-  if (unlabelled !== undefined && home !== undefined) mergeLimits(home.limits, unlabelled.limits);
+  const only = accounts.length === 1 ? accounts[0] : undefined;
+  if (unlabelled !== undefined && only !== undefined) mergeLimits(only.limits, unlabelled.limits);
   const rows = accounts.length > 0 ? accounts : unlabelled === undefined ? [] : [unlabelled];
   return rows
     .sort((a, b) => Number(b.account?.isDefault ?? false) - Number(a.account?.isDefault ?? false))

@@ -94,7 +94,7 @@ export function AiAccountView({ client, id }: { client: VerityClient; id: string
   const canUnsetDefault = accounts?.usesInstanceLogins === true;
 
   const toggleDefault = () => {
-    if (account === undefined) return;
+    if (account === undefined || busy) return;
     if (!account.isDefault) {
       run(() => client.providerAccounts.setDefault(provider, id), 'Could not change the default');
     } else if (canUnsetDefault) {

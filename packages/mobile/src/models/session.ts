@@ -1230,11 +1230,10 @@ export class SessionModel {
     this._switchModelError = undefined;
     this.emit();
     try {
-      // The header chip is live from the first frame, so the engine can be switched
-      // while the session is still being created — hold the PATCH until it exists.
-      await this._ready;
+      await this._ready; // the chip is live before the session exists; hold the PATCH
       const result = await this.opts.client.setSessionModel(this.opts.sessionId, model, account);
       this._model = result.model;
+      if (account !== undefined) this._shared = { ...this._shared, account };
       this._modelSwitched = true;
       this._modelSwitchPending = result.deferred === true;
       this._modelSwitchPendingAfterActivityRequest = this._activityRequest;

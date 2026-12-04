@@ -116,9 +116,24 @@ function paceStatus(window: UsageWindow): string | null {
 }
 
 function usageKey(usage: ProviderUsage): string {
+  // Two accounts can share a plan name; the id tells them apart.
   return usage.account === undefined
     ? usage.providerLabel
-    : `${usage.providerLabel}:${usage.account.label}`;
+    : `${usage.providerLabel}:${usage.account.id ?? usage.account.label}`;
+}
+
+/**
+ * Each provider's leading account: its default, which the rows list first, or
+ * its first account while the default has no reading yet. Picking by the
+ * default flag alone would drop the provider from the strip in that case.
+ */
+function leadingUsage(usage: readonly ProviderUsage[]): ProviderUsage[] {
+  const seen = new Set<string>();
+  return usage.filter((entry) => {
+    if (seen.has(entry.providerLabel)) return false;
+    seen.add(entry.providerLabel);
+    return true;
+  });
 }
 
 /** The figure next to a ring: only once it matters, from 90 % or when spent. */
@@ -231,7 +246,7 @@ function UsageDetails({
       {usage.map((provider, index) => {
         // One settings link per provider, under its default account.
         const settings =
-          provider.account === undefined || provider.account.isDefault
+          usage[index - 1]?.providerLabel !== provider.providerLabel
             ? PROVIDER_SETTINGS[provider.providerLabel]
             : undefined;
         return (
@@ -326,7 +341,7 @@ export function ProviderUsageGroup({
   }, []);
   // The rings show each provider's default account; the details list every account.
   const accounts = providerUsage(rows, now);
-  const usage = accounts.filter((entry) => entry.account?.isDefault ?? true);
+  const usage = leadingUsage(accounts);
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const anchorRef = useRef<View>(null);
   const [open, setOpen] = useState(false);

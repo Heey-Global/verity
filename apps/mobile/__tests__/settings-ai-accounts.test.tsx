@@ -33,12 +33,14 @@ const login = (patch: Record<string, unknown> = {}) => ({
 it('lists the person’s own accounts and connects the missing ones', async () => {
   const client = {
     listProviderConnections: jest.fn().mockResolvedValue({
-      connections: [{ provider: 'claude', baseUrl: null, models: [], updatedAt: '2026-11-13' }],
+      connections: [
+        { id: 'c1', provider: 'claude', baseUrl: null, models: [], updatedAt: '2026-11-13' },
+      ],
       usesInstanceLogins: false,
     }),
   } as unknown as VerityClient;
   render(<AiAccountsView client={client} />);
-  expect(await screen.findByLabelText('Claude, Connected')).toBeOnTheScreen();
+  expect(await screen.findByLabelText('Claude, Personal, Connected')).toBeOnTheScreen();
   const [anotherClaude, codex, opencode] = screen.getAllByLabelText(/^Connect(,|$)/);
   fireEvent.press(codex!);
   expect(mockPush).toHaveBeenCalledWith({
@@ -53,6 +55,21 @@ it('lists the person’s own accounts and connects the missing ones', async () =
   });
   fireEvent.press(opencode!);
   expect(mockPush).toHaveBeenCalledWith('/settings/ai-accounts/opencode');
+});
+
+// An older server keeps one account per provider and refuses a second; offering
+// "Another account" there would only end in an error.
+it('offers no second account on a server that names no accounts', async () => {
+  const client = {
+    listProviderConnections: jest.fn().mockResolvedValue({
+      connections: [{ provider: 'claude', baseUrl: null, models: [], updatedAt: '2026-11-13' }],
+      usesInstanceLogins: false,
+    }),
+  } as unknown as VerityClient;
+  render(<AiAccountsView client={client} />);
+  expect(await screen.findByLabelText('Claude, Connected')).toBeOnTheScreen();
+  expect(screen.queryByText('Another Claude account')).toBeNull();
+  expect(screen.getAllByLabelText(/^Connect(,|$)/)).toHaveLength(2);
 });
 
 const account = (patch: Record<string, unknown>) => ({
