@@ -1649,6 +1649,24 @@ jobs:
           #
           # One producer writes this scope; every server-image leg only loads its archive.
           cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=verity-server-amd64,ignore-error=true' || '' }}
+      - name: Measure server image contents
+        id: image-measurement
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/$VERITY_CI_IMAGE_ARCHIVE"
+          report="$RUNNER_TEMP/server-image-duplicate-files.tsv"
+          summary="$RUNNER_TEMP/server-image-measurement.txt"
+          python3 .github/scripts/measure-server-image.py "$archive" amd64 "$report" | tee "$summary"
+          echo "report=true" >>"$GITHUB_OUTPUT"
+          sed -n '1,31p' "$report"
+          time docker load --input "$archive"
+          trap 'docker image rm "$VERITY_CI_IMAGE" >/dev/null' EXIT
+          docker history --no-trunc "$VERITY_CI_IMAGE" | tee -a "$summary"
+          docker run --rm --network none --user 0 --entrypoint du "$VERITY_CI_IMAGE" \
+            -x -B1 --max-depth=4 / | sort -nr | sed -n '1,30p' | tee -a "$summary"
       # One 3 GB artifact downloads as one stream, and that stream's speed varies
       # several-fold between runners: 26 s to almost 9 minutes for the same
       # archive. Eight artifacts fetched concurrently cut the median transfer
@@ -1765,6 +1783,19 @@ jobs:
           overwrite: true
           # Failed-job reruns can reuse the successful build for 30 days.
           retention-days: 30
+          if-no-files-found: error
+      - name: Upload image layer file report
+        if: steps.image-measurement.outputs.report == 'true'
+        continue-on-error: true
+        # renovate: datasource=github-actions depName=actions/upload-artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-image-measurement
+          path: |
+            ${{ runner.temp }}/server-image-duplicate-files.tsv
+            ${{ runner.temp }}/server-image-measurement.txt
+          overwrite: true
+          retention-days: 7
           if-no-files-found: error
       - name: Bound persistent build cache
         if: always()
@@ -1883,7 +1914,7 @@ jobs:
           fi
       - name: Load Verity server image into the runner's Docker
         if: matrix.installer == 'compose'
-        run: docker load --input "$RUNNER_TEMP/$VERITY_CI_IMAGE_ARCHIVE"
+        run: time docker load --input "$RUNNER_TEMP/$VERITY_CI_IMAGE_ARCHIVE"
       - name: Verify backup Docker capacity and cleanup
         if: matrix.installer == 'compose'
         shell: bash
@@ -2102,7 +2133,7 @@ jobs:
           fi
 
           isolated="unix://$socket_path"
-          docker --host "$isolated" load --input "$RUNNER_TEMP/$VERITY_CI_IMAGE_ARCHIVE"
+          time docker --host "$isolated" load --input "$RUNNER_TEMP/$VERITY_CI_IMAGE_ARCHIVE"
           isolated_id="$(docker --host "$isolated" info --format '{{.ID}}')"
           VERITY_CLEAN_INSTALL_DAEMON_ID="$isolated_id" DOCKER_HOST="$isolated" deploy/bin/verity-clean-install-smoke "$VERITY_CI_IMAGE"
 
@@ -2151,7 +2182,7 @@ jobs:
           done
 
           isolated="unix://$socket_path"
-          docker --host "$isolated" load --input "$RUNNER_TEMP/$VERITY_CI_IMAGE_ARCHIVE"
+          time docker --host "$isolated" load --input "$RUNNER_TEMP/$VERITY_CI_IMAGE_ARCHIVE"
           isolated_id="$(docker --host "$isolated" info --format '{{.ID}}')"
           VERITY_MANAGED_INSTALL_DAEMON_ID="$isolated_id" DOCKER_HOST="$isolated" \
             deploy/bin/verity-managed-install-smoke "$VERITY_CI_IMAGE" "$VERITY_CI_MANAGED_DIND"
