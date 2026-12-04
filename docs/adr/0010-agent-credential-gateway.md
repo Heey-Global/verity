@@ -90,7 +90,8 @@ for Claude and Codex. `verity-agent-gateway` has a private control socket,
 encrypted Claude and Codex spill files, live TLS reload, and versioned peer
 bindings. Project and control-plane agent runtimes receive placeholders rather
 than provider credentials; their local connector reaches the project-bound
-relay and mTLS gateway listeners. Claude and Codex both fail closed when that
+relay and mTLS gateway listeners. The Server forwards the project relay byte
+stream while the gateway terminates TLS. Claude and Codex both fail closed when that
 path is unavailable.
 
 Phase 0's token-authority target is only fully realized for Codex: the gateway
@@ -103,8 +104,9 @@ certificate rotation also remains recreate-based, as the certificate-lifecycle
 section specifies.
 
 The Claude policy admits only the two Messages API endpoints described below.
-The Codex policy admits only `GET /codex/models`, `POST /codex/responses`, and
-the two `POST /codex/images/{generations,edits}` operations, which the gateway
+The Codex policy admits `GET /codex/models`, `POST /codex/responses`,
+`POST /codex/alpha/search`, and the two `POST /codex/images/{generations,edits}`
+operations, which the gateway
 maps to the fixed ChatGPT subscription upstream. Hermetic
 end-to-end and deployment smokes cover placeholder replacement, cross-project
 peer refusal, restart/unseal recovery, policy-before-credential ordering, and
@@ -130,8 +132,8 @@ Already true today (Claude and Codex paths, egress routing enabled):
   (allowlisted by exact name and value); every other query parameter, alternate
   method, fragment, and account/admin/usage/batch path is rejected before
   credential resolution.
-- Exact Codex allowlist: only `GET /codex/models`, `POST /codex/responses`, and
-  `POST /codex/images/{generations,edits}`, with no query or fragment, mapped to
+- Exact Codex allowlist: `GET /codex/models`, `POST /codex/responses`,
+  `POST /codex/alpha/search`, and `POST /codex/images/{generations,edits}`, with no query or fragment, mapped to
   fixed `chatgpt.com/backend-api/codex/*` upstreams.
 - Error responses toward the Sandbox are credential-free.
 - Every proxied Claude and Codex request is observable without retaining request
