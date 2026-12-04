@@ -32789,6 +32789,9 @@ var SESSION_RUNTIME_ENV_KEYS = [
   "VERITY_SESSION_BACKEND",
   "VERITY_SESSION_MODEL",
   "VERITY_SESSION_ID",
+  // Which of the person's AI accounts the turn runs on (ADR 0023 §3a). A Sandbox
+  // toolkit that predates it rejects the key, so such a turn fails rather than
+  // running on the default account.
   "VERITY_SESSION_ACCOUNT"
 ];
 function sessionRuntimeEnv(env) {
