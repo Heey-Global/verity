@@ -228,8 +228,19 @@ describe('where time is lost', () => {
     setSearchParams({ id: 'p' });
     dispatch.mockResolvedValue('fix-session');
     const saveTask = jest.fn().mockResolvedValue(task());
-    // The reload has not named the session yet: the card must not offer the start again.
-    reader({ ...metrics, timeLost: [found] }, { ...metrics, timeLost: [found] }, { saveTask });
+    let answer: (data: ProjectQAMetrics) => void = () => undefined;
+    const reload = new Promise<ProjectQAMetrics>((resolve) => (answer = resolve));
+    mockCreateVerityClient.mockReturnValue({
+      getProject: jest.fn().mockRejectedValue(new Error('offline')),
+      projectQA: {
+        state: jest.fn().mockResolvedValue(state()),
+        metrics: jest
+          .fn()
+          .mockResolvedValueOnce({ ...metrics, timeLost: [found] })
+          .mockReturnValue(reload),
+      },
+      saveTask,
+    } as unknown as VerityClient);
     render(<ProjectQAScreen />);
     expect(await screen.findByText('Where time is lost · last 7 days')).toBeTruthy();
     expect(screen.getByText('9 of 50 PR runs · 1h 10m of CI')).toBeTruthy();
@@ -253,6 +264,11 @@ describe('where time is lost', () => {
     expect(screen.queryByRole('button', { name: 'Start fix' })).toBeNull();
     fireEvent.press(screen.getByRole('button', { name: 'Open session' }));
     expect(mockPush).toHaveBeenCalledTimes(2);
+    // Once the reload answers, the server's word wins, also when it names no fix:
+    // the task may have been dropped elsewhere meanwhile.
+    answer({ ...metrics, timeLost: [{ ...found }] });
+    expect(await screen.findByRole('button', { name: 'Start fix' })).toBeTruthy();
+    expect(screen.queryByText('Fix in progress')).toBeNull();
   });
 
   it('opens the session a task already went to, and reopens a closed task before starting', async () => {

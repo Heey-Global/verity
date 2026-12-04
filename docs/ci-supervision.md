@@ -456,7 +456,8 @@ evidence spans seven days, last week's task still counts while it is open, and
 once done for seven more days, until the runs before the fix have left the
 window. When the rule still fires after that, or the task was dropped, the card
 offers the start again and reopens the task. Starting needs permission to run
-sessions in the project; a viewer without it sees only whether a task exists. QA changes
+sessions in the project; a viewer without it sees only whether a task exists, and a
+dropped task counts as none. QA changes
 neither instructions nor CI itself; that happens through the task and a pull
 request the user reviews.
 

@@ -103,7 +103,8 @@ export function qaTimeLostTaskState(
   const chosen = current.task ?? (previous && stillCounts(previous) ? previous : undefined);
   return {
     taskId: chosen?.id ?? current.id,
-    taskCreated: chosen !== undefined,
+    // A dropped task keeps its id, so a new start reopens it, but it no longer counts as created.
+    taskCreated: chosen !== undefined && chosen.status !== 'dropped',
     // A dropped task, or one never started, has no fix to follow; "Start fix" starts it.
     fix:
       chosen && chosen.status !== 'dropped' && (chosen.sessionId || chosen.status === 'done')
