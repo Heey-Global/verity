@@ -140,7 +140,6 @@ describe('createGitHubPrService', () => {
           { status: 'in_progress', conclusion: null },
         ],
       }),
-      ok({ statuses: [] }),
     );
     const svc = createGitHubPrService({ repoDir: '/r', token: 'tok', git: githubRemote, fetch });
 
@@ -159,11 +158,8 @@ describe('createGitHubPrService', () => {
     expect(calls[1]?.url).toBe(
       'https://api.github.com/repos/Example-Org/Example-Repo/commits/abc123/check-runs?per_page=100',
     );
-    // Legacy commit statuses are read alongside check-runs so a status-only failure
-    // can't hide behind green check-runs.
-    expect(calls[2]?.url).toBe(
-      'https://api.github.com/repos/Example-Org/Example-Repo/commits/abc123/status?per_page=100',
-    );
+    // Legacy commit statuses decide nothing while a check run failed or runs.
+    expect(calls.some((call) => call.url.includes('/status?'))).toBe(false);
   });
 
   it('reports a failed commit status even when every check-run is green', async () => {
@@ -198,8 +194,8 @@ describe('createGitHubPrService', () => {
     const { fetch } = fakeFetch(
       ok([{ number: 126, state: 'open', title: 'Many checks', head: { sha: 'many' } }]),
       ok({ total_count: 101, check_runs: hundredChecks }),
-      ok({ statuses: hundredStatuses }),
       ok({ total_count: 101, check_runs: [{ status: 'completed', conclusion: 'failure' }] }),
+      ok({ statuses: hundredStatuses }),
       ok({ statuses: [{ state: 'failure' }] }),
     );
     const svc = createGitHubPrService({ repoDir: '/r', token: 'tok', git: githubRemote, fetch });
@@ -392,7 +388,6 @@ describe('createGitHubPrService', () => {
       const { fetch, calls } = fakeFetch(
         ok([{ number: 126, state: 'open', head: { sha: 'abc123' }, base: { ref: 'main' } }]),
         ok({ check_runs: [{ status: checkStatus, conclusion: null }] }),
-        ok({ statuses: [] }),
         ok({ mergeable: false, mergeable_state: 'dirty' }),
       );
       const svc = createGitHubPrService({ repoDir: '/r', token: 'tok', git: githubRemote, fetch });
@@ -403,7 +398,7 @@ describe('createGitHubPrService', () => {
         mergeState: 'dirty',
         baseRef: 'main',
       });
-      expect(calls[3]?.url).toBe('https://api.github.com/repos/Example-Org/Example-Repo/pulls/126');
+      expect(calls[2]?.url).toBe('https://api.github.com/repos/Example-Org/Example-Repo/pulls/126');
     },
   );
 
@@ -606,7 +601,6 @@ describe('createGitHubPrService', () => {
         },
       ]),
       ok({ check_runs: [{ status: 'in_progress', conclusion: null }] }),
-      ok({ statuses: [] }),
       ok({ mergeable: null }),
       ok([
         {
@@ -1057,7 +1051,7 @@ describe('createGitHubPrService', () => {
     ];
     const { fetch, calls } = fakeFetch(
       okWithEtag(pr, '"pr-v1"'),
-      okWithEtag({ check_runs: [{ status: 'in_progress', conclusion: null }] }, '"checks-v1"'),
+      okWithEtag({ check_runs: [{ status: 'completed', conclusion: 'success' }] }, '"checks-v1"'),
       okWithEtag({ statuses: [] }, '"statuses-v1"'),
       okWithEtag({ mergeable: null }, '"merge-v1"'),
       notModified(),
@@ -1074,9 +1068,10 @@ describe('createGitHubPrService', () => {
       now,
     });
 
-    expect(await svc.prStatusForBranch('b')).toMatchObject({ pipeline: 'running' });
+    // Green, so the legacy statuses are read and revalidated too.
+    expect(await svc.prStatusForBranch('b')).toMatchObject({ pipeline: 'success' });
     now.mockReturnValue(1101);
-    expect(await svc.prStatusForBranch('b')).toMatchObject({ pipeline: 'running' });
+    expect(await svc.prStatusForBranch('b')).toMatchObject({ pipeline: 'success' });
     expect(calls[4]?.headers?.['If-None-Match']).toBe('"pr-v1"');
     expect(calls[5]?.headers?.['If-None-Match']).toBe('"checks-v1"');
     expect(calls[6]?.headers?.['If-None-Match']).toBe('"statuses-v1"');
@@ -1097,7 +1092,6 @@ describe('createGitHubPrService', () => {
     const { fetch, calls } = fakeFetch(
       okWithEtag(pr, '"pr-v1"'),
       okWithEtag({ check_runs: [{ status: 'in_progress', conclusion: null }] }, '"checks-v1"'),
-      okWithEtag({ statuses: [] }, '"statuses-v1"'),
       okWithEtag({ mergeable: null }, '"merge-v1"'),
       notModified(),
       fail(403),
@@ -1120,11 +1114,11 @@ describe('createGitHubPrService', () => {
       pipeline: 'unknown',
       checks: { total: 0, pending: 0 },
     });
-    expect(calls).toHaveLength(7);
+    expect(calls).toHaveLength(6);
 
     now.mockReturnValue(1500);
     await svc.prStatusForBranch('b');
-    expect(calls).toHaveLength(7); // total check-signal failure activated shared backoff
+    expect(calls).toHaveLength(6); // total check-signal failure activated shared backoff
   });
 
   it('shares a failure cooldown across session services', async () => {
@@ -1297,7 +1291,6 @@ describe('createGitHubPrService', () => {
         },
       ]),
       ok({ check_runs: [{ status: 'in_progress', conclusion: null }] }),
-      ok({ statuses: [] }),
       ok({ mergeable: null }),
     );
     const svc = createGitHubPrService({
@@ -1317,7 +1310,7 @@ describe('createGitHubPrService', () => {
       checks: { total: 0, pending: 0 },
     });
     expect(asyncToken).toHaveBeenCalledTimes(2);
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(3);
 
     now.mockReturnValue(1500);
     await svc.prStatusForBranch('b');
@@ -1337,7 +1330,6 @@ describe('createGitHubPrService', () => {
         },
       ]),
       ok({ check_runs: [{ status: 'in_progress', conclusion: null }] }),
-      ok({ statuses: [] }),
       ok({ mergeable: null }),
       fail(403),
       ok([]),
@@ -1363,15 +1355,15 @@ describe('createGitHubPrService', () => {
       checks: { total: 0, pending: 0 },
       mergeable: null,
     });
-    expect(calls).toHaveLength(5);
+    expect(calls).toHaveLength(4);
 
     now.mockReturnValue(1500);
     await svc.prStatusForBranch('b');
-    expect(calls).toHaveLength(5); // still in failure backoff
+    expect(calls).toHaveLength(4); // still in failure backoff
 
     now.mockReturnValue(2102);
     expect(await svc.prStatusForBranch('b')).toBeNull();
-    expect(calls).toHaveLength(6); // backoff elapsed, lookup retried
+    expect(calls).toHaveLength(5); // backoff elapsed, lookup retried
   });
 
   it('re-resolves a token PROVIDER per lookup — inert until a token appears (#131)', async () => {
