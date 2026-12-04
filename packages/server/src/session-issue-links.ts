@@ -317,11 +317,12 @@ export function createSessionIssueLinks(deps: SessionIssueLinkDeps) {
         ? { repositoryId: home.id, number: branchNumber }
         : null;
     if (request.action === 'remove') {
-      // Unknown, the branch's issue could not be removed, and the next read
-      // of the branch would link it again after an answer saying it is gone.
-      if (branch === undefined)
-        return { ok: false, status: 503, error: "the session's branch could not be read" };
       const { chosen } = await linksOf(session.sessionId);
+      // With the branch unknown, only a hand-picked issue can go: its branch's
+      // issue would be linked again by the next read, after an answer saying
+      // the link is gone. A session whose worktree is gone keeps no branch.
+      if (branch === undefined && !chosen)
+        return { ok: false, status: 503, error: "the session's branch could not be read" };
       const removed = chosen ? [chosen] : [];
       if (branchIssue && !(chosen && sameKey(chosen, branchIssue))) removed.push(branchIssue);
       await deps.store.sessionIssueLinks.remove(session.sessionId, removed);

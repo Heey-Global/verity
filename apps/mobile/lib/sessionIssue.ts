@@ -29,6 +29,14 @@ export function shownSessionIssue(
   home: RepoIdentity | undefined,
 ): ShownSessionIssue | null {
   if (issue === null) return null;
+  // The list named the issue of a branch the session has since left; until it
+  // is read again, the issue of the new branch is not known to be linked.
+  if (
+    issue?.source === 'branch' &&
+    branch !== undefined &&
+    parseBranchIssue(branch) !== issue.number
+  )
+    return null;
   const number = issue?.number ?? parseBranchIssue(branch);
   if (number === null) return null;
   // A hand-picked issue may live in another of the project's repositories;

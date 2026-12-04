@@ -326,6 +326,21 @@ describe('changing the link', () => {
     });
     expect(changed).toEqual([]);
     expect(await service.issueFor(session, 'fix/123-login')).toMatchObject({ number: 123 });
+
+    // A hand-picked issue can still go: it does not depend on the branch.
+    await service.change(session, 'fix/123-login', {
+      action: 'choose',
+      repositoryId: 'r-api',
+      number: 5,
+    });
+    expect(await service.change(session, undefined, { action: 'remove' })).toEqual({
+      ok: true,
+      issue: null,
+    });
+    expect(await db.store.sessionIssueLinks.get('s')).toEqual({
+      chosen: null,
+      removed: [{ repositoryId: 'r-api', number: 5 }],
+    });
   });
 
   it('removing a picked issue does not fall back to the branch issue', async () => {

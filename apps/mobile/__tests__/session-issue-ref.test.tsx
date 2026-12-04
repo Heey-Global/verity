@@ -89,4 +89,14 @@ describe('SessionIssueRef', () => {
     });
     expect(open).toHaveBeenCalledWith('https://github.com/acme/api/issues/128');
   });
+
+  it('shows no issue of a branch the session has since left', () => {
+    render(
+      <SessionIssueRef
+        session={{ branch: 'fix/131-help', issue: { number: 123, source: 'branch' } }}
+        repo={{ owner: 'acme', repo: 'verity' }}
+      />,
+    );
+    expect(screen.toJSON()).toBeNull();
+  });
 });
