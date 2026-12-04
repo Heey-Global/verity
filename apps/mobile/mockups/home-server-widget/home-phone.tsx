@@ -29,7 +29,7 @@ export function HomeEnd({ expanded }: { expanded: boolean }) {
   return (
     <View style={styles.root}>
       <ScrollView contentContainerStyle={styles.content}>
-        <SectionHeader title="Results · 3" variant="eyebrow" flush />
+        <SectionHeader title="Results · 3" flush />
         <Group>
           <Row
             title="Release notes check"

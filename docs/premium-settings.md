@@ -35,7 +35,7 @@ A feature works when the subscription includes it (`granted`) **and** it is swit
 The screens follow the meeting-start mockup, tuned to the app's tokens: cards and fields with
 `radius.md` (10), buttons and tags with `radius.sm` (6), on the plain black ground. The
 settings root keeps today's grouped-list style unchanged. **Blue (`primary`) carries every action** — the bottom CTA, links, selected
-borders, the toggle knob. **Magenta (`accent`) is the signature only** — section eyebrows,
+borders, the toggle knob. **Magenta (`accent`) is the signature only** — the brand eyebrow,
 the Premium icon, the activation hero. Status is a small tag or dot, never a pill zoo. Text
 stays minimal: a headline, one lead line, one-line subtitles.
 

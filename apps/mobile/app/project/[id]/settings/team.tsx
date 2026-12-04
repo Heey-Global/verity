@@ -128,7 +128,7 @@ export function ProjectTeamView({
     <SettingsScaffold title="Team" detail state={{ error, saving: busy }} onRetry={load}>
       {team === null ? null : (
         <>
-          <SectionHeader title={`Members · ${String(team.members.length)}`} variant="eyebrow" />
+          <SectionHeader title={`Members · ${String(team.members.length)}`} />
           <Group>
             {team.members.map((member) => (
               <Row
@@ -150,10 +150,7 @@ export function ProjectTeamView({
           </Group>
           {team.invitations.length > 0 ? (
             <>
-              <SectionHeader
-                title={`Open invitations · ${String(team.invitations.length)}`}
-                variant="eyebrow"
-              />
+              <SectionHeader title={`Open invitations · ${String(team.invitations.length)}`} />
               <Group>
                 {team.invitations.map((invitation) => (
                   <Row

@@ -39,10 +39,23 @@ describe('GET /sessions/:id/branches', () => {
       current: 'agent/foo-s1',
       switchable: ['main', 'agent/bar-s2'],
       previewable: ['feat/streaming'],
+      // The branch names no issue (docs/session-issue-links.md).
+      issue: null,
     });
     expect(branchSvc.current).toHaveBeenCalledWith(worktree);
     // No branchPr dep on the shared app → currentPr is OMITTED (GitHub not
     // configured), not null — the toEqual above already enforces its absence.
+  });
+
+  it("names the session's issue, so the app can offer to change the link", async () => {
+    // Without it the app keeps the chip read off the branch and offers no
+    // menu: the field is what tells it this server can change the link.
+    await createExistingSession('s1');
+    branchSvc.current.mockResolvedValue('feat/122-preview');
+    branchSvc.switchable.mockResolvedValue([]);
+    branchSvc.previewable.mockResolvedValue([]);
+    const res = await app.inject({ method: 'GET', url: '/sessions/s1/branches' });
+    expect(res.json()).toMatchObject({ issue: { number: 122, source: 'branch' } });
   });
 
   it('includes currentPr from the PR lookup, called with the current branch (#125)', async () => {

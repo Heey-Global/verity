@@ -92,6 +92,7 @@ export const SESSION_SUMMARY_FIELDS = [
   'rateLimits',
   'resumable',
   'branch',
+  'issue',
   'eventCount',
   'eventCountVersion',
   'agentTextCounterVersion',

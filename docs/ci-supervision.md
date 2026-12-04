@@ -443,9 +443,21 @@ judgment, or from an older server, the section stays away. The rules:
 
 Suggestions under a minute are dropped; the rest are ranked by their cost. Each
 states its evidence, when it counts as solved and its estimated cost, and
-offers "Create task". The task's text carries the evidence, what to look at and
-the goal. Its id is derived from the user, the project, the rule and the week, so
-creating it twice keeps one task and the page shows "Task created". Because the evidence spans seven days, an open task from the week before also counts as created. QA changes
+offers "Start fix". It saves the suggestion's task, assigns it to a new session
+in the project and opens that session, which starts working on it at once; the
+task's text carries the evidence, what to look at and the goal. The task's id is
+derived from the user, the project, the rule and the week, so pressing twice
+keeps one task, and a task that already went to a session opens that session
+instead of starting a second one. The answer carries `fix`, the session the task
+went to and whether it is done, and the card then shows "Fix in progress" or
+"Fixed · QA checks it over the next 7 days" with "Open session"; a task
+ticked off by hand counts as fixed, without a session to open. Because the
+evidence spans seven days, last week's task still counts while it is open, and
+once done for seven more days, until the runs before the fix have left the
+window. When the rule still fires after that, or the task was dropped, the card
+offers the start again and reopens the task. Starting needs permission to run
+sessions in the project; a viewer without it sees only whether a task exists, and a
+dropped task counts as none. QA changes
 neither instructions nor CI itself; that happens through the task and a pull
 request the user reviews.
 

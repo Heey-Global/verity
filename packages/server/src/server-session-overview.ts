@@ -26,6 +26,7 @@ import type { ActivityProjection, SessionPrSummary, SessionSummary } from './ser
 import { createPrBackgroundPolicy } from './pr-background-policy.js';
 import { createPrDormancy } from './pr-dormancy.js';
 import { createSessionPrCache, DORMANT_READ_MS } from './session-pr-cache.js';
+import type { SessionIssueLinks } from './session-issue-links.js';
 import { createPrActivityRefresh } from './pr-activity-refresh.js';
 import {
   deriveSessionStatusFromProjection,
@@ -79,6 +80,8 @@ export interface ServerSessionOverviewOptions {
    * reads such a session's pull requests at a viewer's cadence and every other
    * session's at the slower background one. */
   isSessionOpen?: (sessionId: string) => boolean;
+  /** The issue a session row names (docs/session-issue-links.md). */
+  issueFor?: SessionIssueLinks['issueFor'];
 }
 
 export interface ServerSessionOverview {
@@ -159,6 +162,7 @@ export function createServerSessionOverview({
   onPrStatus,
   onBranchChange,
   isSessionOpen,
+  issueFor,
 }: ServerSessionOverviewOptions): ServerSessionOverview {
   // A session's live status badge. The event log lags the conductor: between a
   // turn being dispatched and claude emitting its first `status: running` event,
@@ -1329,6 +1333,11 @@ export function createServerSessionOverview({
           : projectedStatus;
     const busy = conductor.isBusy(session.sessionId);
     const branch = listBranchFor(session, resumable, busy || status === 'running' || log.openTasks);
+    // A row without it lets the app read the branch itself, as before.
+    const issue = await issueFor?.(session, branch).catch((err: unknown) => {
+      app.log.warn({ err, sessionId: session.sessionId }, 'verity: session issue unavailable');
+      return undefined;
+    });
     const openChoices = liveOpenChoices(log.choices, status, busy);
     // A `Set` the relay reconciler already maintains; this adds one `Set.has` per
     // session and no I/O, so it is safe on a route polled every 2 s per device.
@@ -1360,6 +1369,7 @@ export function createServerSessionOverview({
       ...(rateLimits.length > 0 ? { rateLimits } : {}),
       resumable,
       ...(branch !== undefined ? { branch } : {}),
+      ...(issue !== undefined ? { issue } : {}),
       eventCount: facts.eventCount,
       agentTextCounterVersion: 'agent-text-v2',
       // Omit entirely when unresolved/unconfigured (exactOptionalPropertyTypes): a

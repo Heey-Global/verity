@@ -31,3 +31,24 @@ it('keeps same-number PRs from separate repositories and accepts legacy branch r
   expect(branchListSchema.parse(legacy).pullRequests).toBeUndefined();
   expect(branchListSchema.parse({ ...legacy, pullRequests: rows }).pullRequests).toEqual(rows);
 });
+
+it("tells an older server's missing issue apart from none, and drops a malformed one", () => {
+  const base = { current: 'fix/123-login', switchable: [] };
+  // Absent: the app reads the branch itself; null: the session is linked to no issue.
+  expect(branchListSchema.parse(base).issue).toBeUndefined();
+  expect(branchListSchema.parse({ ...base, issue: null }).issue).toBeNull();
+  expect(
+    branchListSchema.parse({
+      ...base,
+      issue: { number: 128, source: 'chosen', owner: 'a', repo: 'b' },
+    }).issue,
+  ).toMatchObject({ number: 128, source: 'chosen' });
+  // A field this client cannot read must not fail the whole branch list.
+  expect(branchListSchema.parse({ ...base, issue: { number: 'x' } }).issue).toBeUndefined();
+  // An unknown source from a newer server still shows the number, also when the
+  // branch names another one: only a `branch` source follows the branch.
+  expect(branchListSchema.parse({ ...base, issue: { number: 7, source: 'later' } }).issue).toEqual({
+    number: 7,
+    source: 'chosen',
+  });
+});

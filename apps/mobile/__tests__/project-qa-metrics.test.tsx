@@ -7,6 +7,7 @@ jest.mock('../lib/liveConnection', () => ({
   subscribeLiveRefresh: () => () => undefined,
   liveConnectionFor: () => ({ subscribeTopic: () => () => undefined }),
 }));
+jest.mock('../lib/taskDispatch', () => ({ dispatchTasks: jest.fn() }));
 jest.mock('../lib/pulse', () => {
   const { Animated } = require('react-native');
   const value = new Animated.Value(1);
@@ -17,6 +18,7 @@ import type { ProjectQAMetrics, ProjectQAState, QAMetric, VerityClient } from '@
 import { fireEvent, render, screen } from '@testing-library/react-native';
 
 import ProjectQAMetricScreen from '../app/project/[id]/qa/metric/[metric]';
+import { dispatchTasks } from '../lib/taskDispatch';
 import ProjectQAScreen from '../app/project/[id]/qa/index';
 import { ProjectQAPane } from '../components/project/ProjectQAView';
 import {
@@ -200,19 +202,44 @@ describe('where time is lost', () => {
     taskId: '0b3c1d2e-aaaa-5bbb-8ccc-0123456789ab',
     task: { title: 'Fewer first-run lint failures in pull request CI', detail: 'Details' },
     taskCreated: false,
+    fix: null,
   };
-
-  it('offers each suggestion’s task once, under the suggestion’s own id', async () => {
-    setSearchParams({ id: 'p' });
-    const read = jest
-      .fn()
-      .mockResolvedValueOnce({ ...metrics, timeLost: [found] })
-      .mockResolvedValue({ ...metrics, timeLost: [{ ...found, taskCreated: true }] });
-    const saveTask = jest.fn().mockResolvedValue({});
+  const task = (over: Record<string, unknown> = {}) => ({
+    id: found.taskId,
+    revision: 1,
+    status: 'open',
+    sessionId: null,
+    ...over,
+  });
+  const dispatch = dispatchTasks as jest.MockedFunction<typeof dispatchTasks>;
+  beforeEach(() => dispatch.mockReset());
+  function reader(first: ProjectQAMetrics, then: ProjectQAMetrics, more: Record<string, unknown>) {
     mockCreateVerityClient.mockReturnValue({
       getProject: jest.fn().mockRejectedValue(new Error('offline')),
+      projectQA: {
+        state: jest.fn().mockResolvedValue(state()),
+        metrics: jest.fn().mockResolvedValueOnce(first).mockResolvedValue(then),
+      },
+      ...more,
+    } as unknown as VerityClient);
+  }
+
+  it('starts a session on the suggestion’s task and opens it', async () => {
+    setSearchParams({ id: 'p' });
+    dispatch.mockResolvedValue('fix-session');
+    const saveTask = jest.fn().mockResolvedValue(task());
+    let answer: (data: ProjectQAMetrics) => void = () => undefined;
+    const reload = new Promise<ProjectQAMetrics>((resolve) => (answer = resolve));
+    mockCreateVerityClient.mockReturnValue({
+      getProject: jest.fn().mockRejectedValue(new Error('offline')),
+      projectQA: {
+        state: jest.fn().mockResolvedValue(state()),
+        metrics: jest
+          .fn()
+          .mockResolvedValueOnce({ ...metrics, timeLost: [found] })
+          .mockReturnValue(reload),
+      },
       saveTask,
-      projectQA: { state: jest.fn().mockResolvedValue(state()), metrics: read },
     } as unknown as VerityClient);
     render(<ProjectQAScreen />);
     expect(await screen.findByText('Where time is lost · last 7 days')).toBeTruthy();
@@ -222,14 +249,89 @@ describe('where time is lost', () => {
         'Solved when fewer than 1 in 10 PR runs fail on lint. Worth about 1h 10m a week.',
       ),
     ).toBeTruthy();
-    fireEvent.press(screen.getByRole('button', { name: 'Create task' }));
-    expect(await screen.findByLabelText('Task created, ready')).toBeTruthy();
+    fireEvent.press(screen.getByRole('button', { name: 'Start fix' }));
+    expect(await screen.findByText('Fix in progress')).toBeTruthy();
     expect(saveTask).toHaveBeenCalledWith(found.taskId, {
       projectId: 'p',
       title: found.task.title,
       detail: 'Details',
     });
-    expect(screen.queryByRole('button', { name: 'Create task' })).toBeNull();
+    expect(dispatch).toHaveBeenCalledWith([task()]);
+    expect(mockPush).toHaveBeenCalledWith({
+      pathname: '/session/[id]',
+      params: { id: 'fix-session' },
+    });
+    expect(screen.queryByRole('button', { name: 'Start fix' })).toBeNull();
+    fireEvent.press(screen.getByRole('button', { name: 'Open session' }));
+    expect(mockPush).toHaveBeenCalledTimes(2);
+    // Once the reload answers, the server's word wins, also when it names no fix:
+    // the task may have been dropped elsewhere meanwhile.
+    answer({ ...metrics, timeLost: [{ ...found }] });
+    expect(await screen.findByRole('button', { name: 'Start fix' })).toBeTruthy();
+    expect(screen.queryByText('Fix in progress')).toBeNull();
+  });
+
+  it('opens the session a task already went to, and reopens a closed task before starting', async () => {
+    setSearchParams({ id: 'p' });
+    // Started on another device after this page loaded: open that session, start none.
+    const saveTask = jest
+      .fn()
+      .mockResolvedValue(task({ sessionId: 'earlier', status: 'in_progress' }));
+    reader({ ...metrics, timeLost: [found] }, { ...metrics, timeLost: [found] }, { saveTask });
+    const { unmount } = render(<ProjectQAScreen />);
+    fireEvent.press(await screen.findByRole('button', { name: 'Start fix' }));
+    expect(await screen.findByText('Fix in progress')).toBeTruthy();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(mockPush).toHaveBeenCalledWith({ pathname: '/session/[id]', params: { id: 'earlier' } });
+    unmount();
+    dispatch.mockResolvedValue('again');
+    const updateTask = jest.fn().mockResolvedValue(task({ revision: 3 }));
+    reader(
+      { ...metrics, timeLost: [found] },
+      { ...metrics, timeLost: [found] },
+      { saveTask: jest.fn().mockResolvedValue(task({ status: 'done', revision: 2 })), updateTask },
+    );
+    render(<ProjectQAScreen />);
+    fireEvent.press(await screen.findByRole('button', { name: 'Start fix' }));
+    expect(await screen.findByText('Fix in progress')).toBeTruthy();
+    expect(updateTask).toHaveBeenCalledWith(found.taskId, { expectedRevision: 2, status: 'open' });
+    expect(dispatch).toHaveBeenCalledWith([task({ revision: 3 })]);
+  });
+
+  it('shows a fix the server knows, running or done, with its session', async () => {
+    setSearchParams({ id: 'p' });
+    const running = { ...found, taskCreated: true, fix: { sessionId: 's1', done: false } };
+    const done = {
+      ...found,
+      key: 'reruns',
+      taskCreated: true,
+      fix: { sessionId: 's2', done: true },
+    };
+    reader({ ...metrics, timeLost: [running, done] }, metrics, {});
+    render(<ProjectQAScreen />);
+    expect(await screen.findByText('Fix in progress')).toBeTruthy();
+    expect(screen.getByLabelText('Fixed · QA checks it over the next 7 days, ready')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Start fix' })).toBeNull();
+    fireEvent.press(screen.getAllByRole('button', { name: 'Open session' })[1]!);
+    expect(mockPush).toHaveBeenCalledWith({ pathname: '/session/[id]', params: { id: 's2' } });
+  });
+
+  it('shows a task ticked off by hand as fixed, with no session to open', async () => {
+    setSearchParams({ id: 'p' });
+    reader(
+      {
+        ...metrics,
+        timeLost: [{ ...found, taskCreated: true, fix: { sessionId: null, done: true } }],
+      },
+      metrics,
+      {},
+    );
+    render(<ProjectQAScreen />);
+    expect(
+      await screen.findByLabelText('Fixed · QA checks it over the next 7 days, ready'),
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Open session' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Start fix' })).toBeNull();
   });
 
   it('says when nothing stands out, and stays away before the server judged the week', async () => {

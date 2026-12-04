@@ -8,7 +8,8 @@ import { tint } from './tint';
  * A single choice among a few written-out answers (docs/design-system.md § 5):
  * one quiet row per option with a radio mark. Long answers wrap inside their
  * row; the recommended option carries a small tag instead of a text suffix, so
- * the answer itself reads unchanged.
+ * the answer itself reads unchanged. `describe` shows an option under another
+ * name with a quiet detail line, for options whose values are keys.
  */
 export function OptionList({
   options,
@@ -17,6 +18,7 @@ export function OptionList({
   disabled = false,
   onSelect,
   accessibilityLabel,
+  describe,
 }: {
   options: readonly string[];
   selected: string | undefined;
@@ -25,6 +27,8 @@ export function OptionList({
   onSelect(option: string): void;
   /** The question the options answer. */
   accessibilityLabel?: string;
+  /** What a row shows for `option`; the option itself by default. */
+  describe?: (option: string) => { label: string; detail?: string };
 }) {
   return (
     <View
@@ -35,11 +39,13 @@ export function OptionList({
       {options.map((option, index) => {
         const checked = option === selected;
         const isRecommended = option === recommended;
+        const { label, detail } = describe?.(option) ?? { label: option };
+        const spoken = detail === undefined ? label : `${label}, ${detail}`;
         return (
           <Pressable
             key={`${String(index)}:${option}`}
             accessibilityRole="radio"
-            accessibilityLabel={isRecommended ? `${option}, recommended` : option}
+            accessibilityLabel={isRecommended ? `${spoken}, recommended` : spoken}
             accessibilityState={{ checked, disabled }}
             disabled={disabled}
             onPress={() => onSelect(option)}
@@ -54,7 +60,12 @@ export function OptionList({
               {checked ? <View style={styles.radioDot} /> : null}
             </View>
             <View style={styles.body}>
-              <Text variant="bodySmall">{option}</Text>
+              <Text variant="bodySmall">{label}</Text>
+              {detail !== undefined ? (
+                <Text variant="footnote" tone="muted">
+                  {detail}
+                </Text>
+              ) : null}
               {isRecommended ? (
                 <View style={styles.tag}>
                   <Text variant="label" style={styles.tagLabel}>

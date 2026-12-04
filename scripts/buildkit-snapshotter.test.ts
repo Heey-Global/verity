@@ -57,6 +57,9 @@ elif [[ \${!#} == stuck ]]; then
 else printf '%s' '{"admission":"${options.legacy ? '0' : '1'}","mounts":[{"Source":"${run}","Destination":"/run/verity-buildkit","RW":true}]}'; fi\n`,
   );
   tool('df', 'printf "Avail\\n32212254720\\n"\n');
+  // sync -f flushes the runner's entire filesystem. These fixtures check
+  // recovery from a killed process, with writes still visible in the page cache.
+  tool('sync', 'exit 0\n');
   tool('unshare', options.failMount ? 'exit 1\n' : 'exit 0\n');
   tool('systemctl', options.crash ? 'kill -KILL "$PPID"\n' : 'exit 0\n');
   tool(
@@ -78,8 +81,15 @@ esac\n`,
     VERITY_BUILDKIT_LIBEXEC: bin,
     VERITY_BUILDKIT_STATE_ROOT: worker,
   };
-  const invoke = (action = 'reconcile') =>
-    spawnSync('bash', [script, action], { env, encoding: 'utf8', timeout: 10000 });
+  const invoke = (action = 'reconcile') => {
+    const result = spawnSync('bash', [script, action], { env, encoding: 'utf8', timeout: 10000 });
+    if (result.error) {
+      throw new Error(`Snapshotter ${action}: ${result.error.message}\n${result.stderr}`, {
+        cause: result.error,
+      });
+    }
+    return result;
+  };
   const status = () =>
     JSON.parse(readFileSync(join(run, 'migration-status.json'), 'utf8')) as { state: string };
   return { invoke, status, config, state, root, run, previous, bin, worker };

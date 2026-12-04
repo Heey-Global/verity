@@ -51,7 +51,7 @@ const requests: InboxItem[] = [
 function Sections({ project = false }: { project?: boolean }) {
   return (
     <>
-      <SectionHeader title="Needs you · 2" variant="eyebrow" flush />
+      <SectionHeader title="Needs you · 2" flush />
       <Group>
         {requests.map((item) => (
           <InboxCard
@@ -67,7 +67,7 @@ function Sections({ project = false }: { project?: boolean }) {
           />
         ))}
       </Group>
-      <SectionHeader title="In progress · 2" variant="eyebrow" flush />
+      <SectionHeader title="In progress · 2" flush />
       <Group>
         <Row
           title="Release Checker"
@@ -120,7 +120,7 @@ export function ProjectOverview() {
           accessibilityLabel="Filter sessions"
         />
         <Sections project />
-        <SectionHeader title="Content" variant="eyebrow" flush />
+        <SectionHeader title="Content" flush />
         <Group>
           <Row title="Wiki" leading={{ icon: 'book-open' }} navigates onPress={ignore} />
           <Row title="Sources" leading={{ icon: 'folder' }} navigates onPress={ignore} />

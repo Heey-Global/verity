@@ -14,6 +14,7 @@ import { qaActivityMigration } from './qa-activity-migration.js';
 import { qaCaseSessionsMigration } from './qa-case-sessions-migration.js';
 import { qaRepairNowMigration } from './qa-repair-now-migration.js';
 import { personalOverviewMigration } from './personal-overview-migration.js';
+import { sessionIssueLinksMigration } from './session-issue-links-migration.js';
 import { qaMetricsMigration } from './qa-metrics-migration.js';
 import { sessionProcessReportsMigration } from './session-process-reports-migration.js';
 import { sessionEventStatsDeleteMigration } from './session-event-stats-delete-migration.js';
@@ -764,6 +765,7 @@ migrations['0251_qa_metrics'] = qaMetricsMigration;
 migrations['0252_session_process_reports'] = sessionProcessReportsMigration;
 migrations['0253_qa_repair_now'] = qaRepairNowMigration;
 migrations['0254_personal_overview'] = personalOverviewMigration;
+migrations['0255_session_issue_links'] = sessionIssueLinksMigration;
 
 async function installSecretAuditEventConstraints(
   db: Kysely<unknown>,
@@ -786,7 +788,7 @@ async function installSecretAuditEventConstraints(
     )`.execute(db);
 }
 
-migrations['0255_secret_usage_audit'] = {
+migrations['0256_secret_usage_audit'] = {
   async up(db: Kysely<unknown>): Promise<void> {
     await installSecretAuditEventConstraints(db, true);
   },
@@ -797,7 +799,7 @@ migrations['0255_secret_usage_audit'] = {
       from secret_audit_events where kind = 'secret_used'`.execute(db);
     if (Number(recorded.rows[0]?.count ?? 0) > 0) {
       throw new Error(
-        '0255_secret_usage_audit cannot be reverted: secret usage events are recorded, and removing them would break the audit chain they are part of',
+        '0256_secret_usage_audit cannot be reverted: secret usage events are recorded, and removing them would break the audit chain they are part of',
       );
     }
     await installSecretAuditEventConstraints(db, false);

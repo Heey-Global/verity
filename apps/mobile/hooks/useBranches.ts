@@ -53,6 +53,9 @@ export interface UseBranches {
   repo: string | undefined;
   /** The web host for those chips when it is not GitHub (a Forgejo project). */
   codeHost: BranchList['codeHost'];
+  /** The issue the session is linked to; null for none. Undefined until the
+   * list loaded, and from an older server, which leaves the chip to the branch. */
+  issue: BranchList['issue'];
   /** True while the initial (or a forced) load is in flight. */
   loading: boolean;
   /** True when the transcript exists but the session workspace was cleaned up. */
@@ -168,6 +171,7 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
   const [owner, setOwner] = useState<string | undefined>(cached?.owner);
   const [repo, setRepo] = useState<string | undefined>(cached?.repo);
   const [codeHost, setCodeHost] = useState<BranchList['codeHost']>(cached?.codeHost);
+  const [issue, setIssue] = useState<BranchList['issue']>(cached?.issue);
   const [localMergeBase, setLocalMergeBase] = useState<string | undefined>(
     cached?.localMerge?.base,
   );
@@ -224,6 +228,7 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
     setOwner(cached?.owner);
     setRepo(cached?.repo);
     setCodeHost(cached?.codeHost);
+    setIssue(cached?.issue);
     setLocalMergeBase(cached?.localMerge?.base);
     setLocalMergeHasChanges(hasLocalSaveChanges(cached?.localMerge));
     setLoading(cached === undefined);
@@ -326,6 +331,7 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
               setOwner(res.owner);
               setRepo(res.repo);
               setCodeHost(res.codeHost);
+              setIssue(res.issue);
               setLocalMergeBase(res.localMerge?.base);
               setLocalMergeHasChanges(hasLocalSaveChanges(res.localMerge));
               setWorkspaceMissing(res.workspaceMissing === true);
@@ -640,6 +646,7 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
     owner,
     repo,
     codeHost,
+    issue,
     loading,
     workspaceMissing,
     error,

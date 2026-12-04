@@ -187,6 +187,7 @@ import { LiveMeetingStore } from './live-meetings.js';
 import { StarterProjectStore } from './starter-projects.js';
 import { SessionAutomationStore } from './session-automations.js';
 import { SessionPullRequestStore } from './session-pull-requests.js';
+import { SessionIssueLinkStore } from './session-issue-links.js';
 import type { Database } from './schema.js';
 import { ManagedDevServerStore } from './managed-dev-servers.js';
 import { ProjectSettingsStore } from './project-settings.js';
@@ -394,6 +395,8 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
   );
   private readonly sessionPlanning = new SessionPlanningStore(() => this.db);
   readonly sessionPullRequests = new SessionPullRequestStore(() => this.db);
+  /** Hand-made corrections of the issue each session works on. */
+  readonly sessionIssueLinks = new SessionIssueLinkStore(() => this.db);
   protected readonly sessionAutomations: SessionAutomationStore;
   protected readonly veritySettings: VeritySettingsStore;
   protected readonly projectSettings: ProjectSettingsStore;

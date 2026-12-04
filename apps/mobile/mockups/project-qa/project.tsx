@@ -11,7 +11,7 @@ export default function ProjectMockup() {
   return (
     <Screen>
       <ProjectHeroSample line="Company website and blog" />
-      <SectionHeader title="Roles" variant="eyebrow" />
+      <SectionHeader title="Roles" />
       <Group>
         <QARoleRow state="needsYou" />
       </Group>
@@ -24,7 +24,7 @@ export default function ProjectMockup() {
         value="all"
         onChange={ignore}
       />
-      <SectionHeader title="Needs you · 1" variant="eyebrow" />
+      <SectionHeader title="Needs you · 1" />
       <Group>
         <Row
           title="Contact form"
@@ -35,7 +35,7 @@ export default function ProjectMockup() {
           onPress={ignore}
         />
       </Group>
-      <SectionHeader title="In progress · 3" variant="eyebrow" />
+      <SectionHeader title="In progress · 3" />
       <Group>
         <Row
           title="Fix Renovate typecheck"
@@ -71,7 +71,7 @@ export default function ProjectMockup() {
           onPress={ignore}
         />
       </Group>
-      <SectionHeader title="Content" variant="eyebrow" />
+      <SectionHeader title="Content" />
       <Group>
         <Row
           leading={{ icon: 'book-open' }}

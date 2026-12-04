@@ -255,7 +255,7 @@ function SetupIntro() {
         lead="Settings, projects, sessions and knowledge, saved automatically."
       />
       <View style={styles.stack}>
-        <SectionHeader title="How it works" variant="eyebrow" />
+        <SectionHeader title="How it works" />
         <Card flush>
           <Row
             leading={{ icon: 'clock' }}

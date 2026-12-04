@@ -1,9 +1,4 @@
-import type {
-  ProjectRepositoriesTable,
-  SessionRepositoryWorkspacesTable,
-  SessionPrOpenObservationsTable,
-  SessionPrVisibilityTable,
-} from './schema-project-repositories.js';
+import type { ProjectRepositoryDatabase } from './schema-project-repositories.js';
 import type { BrokeredApprovalDatabase, SecretKeyMetaTable } from './schema-brokered-approvals.js';
 export type { SecretKeyMetaTable } from './schema-brokered-approvals.js';
 import type { AssistantDatabase } from './schema-assistant.js';
@@ -1666,7 +1661,8 @@ export interface Database
     ProjectInquiryDatabase,
     WikiDatabase,
     ServerMonitoringDatabase,
-    PersonalOverviewDatabase {
+    PersonalOverviewDatabase,
+    ProjectRepositoryDatabase {
   sandbox_repair_intents: SandboxRepairIntentsTable;
   vulnerability_fixes: VulnerabilityFixesTable;
   session_deletions: SessionDeletionsTable;
@@ -1741,8 +1737,6 @@ export interface Database
   queued_turns: QueuedTurnsTable;
   running_turns: RunningTurnsTable;
   projects: ProjectsTable;
-  project_repositories: ProjectRepositoriesTable;
-  session_repository_workspaces: SessionRepositoryWorkspacesTable;
   project_identity_claims: ProjectIdentityClaimsTable;
   project_settings: ProjectSettingsTable;
   project_package_protection: ProjectPackageProtectionTable;
@@ -1759,8 +1753,6 @@ export interface Database
   session_backend_state: SessionBackendStateTable;
   session_pending_note: SessionPendingNoteTable;
   session_automation_marker: SessionAutomationMarkerTable;
-  session_pr_open_observations: SessionPrOpenObservationsTable;
-  session_pr_visibility: SessionPrVisibilityTable;
   pr_ready_delivery: PrReadyDeliveryTable;
   forge_connections: ForgeConnectionsTable;
   gh_token_capabilities: GhTokenCapabilitiesTable;

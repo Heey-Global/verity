@@ -95,16 +95,13 @@ export function ServersView({
     <SettingsScaffold title="Servers" detail state={{ error, saving: false }}>
       {own.length > 0 ? (
         <>
-          <SectionHeader
-            title={own.length === 1 ? 'Your server' : 'Your servers'}
-            variant="eyebrow"
-          />
+          <SectionHeader title={own.length === 1 ? 'Your server' : 'Your servers'} />
           <Group>{own.map(row)}</Group>
         </>
       ) : null}
       {shared.length > 0 ? (
         <>
-          <SectionHeader title="Shared with you" variant="eyebrow" />
+          <SectionHeader title="Shared with you" />
           <Group>{shared.map(row)}</Group>
         </>
       ) : null}
