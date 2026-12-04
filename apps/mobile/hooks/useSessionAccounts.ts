@@ -121,9 +121,13 @@ export function useSessionAccounts({
     [switchModel, defaultId, pinned],
   );
 
+  // A session pinned to the default by id (as older versions did on every pick)
+  // changes when the default is picked: it then follows the default again.
   const changes = useCallback(
-    (account: string | undefined) => account !== undefined && account !== current,
-    [current],
+    (account: string | undefined) =>
+      account !== undefined &&
+      (account !== current || (account === defaultId && pinned !== undefined)),
+    [current, defaultId, pinned],
   );
   if (own.length < 2 || model === undefined)
     return { picker: undefined, changes, limitAction: undefined, switchTo };

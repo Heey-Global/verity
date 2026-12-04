@@ -121,6 +121,7 @@ describe('the session’s AI accounts', () => {
       }),
     );
     await waitFor(() => expect(result.current.picker).toBeDefined());
+    expect(result.current.changes('max20')).toBe(true);
     result.current.switchTo('claude-opus-5-5', 'max20');
     // `from` names the account left, so the session files its limit under it.
     expect(switchModel).toHaveBeenLastCalledWith('claude-opus-5-5', null, 'pro');
@@ -128,6 +129,26 @@ describe('the session’s AI accounts', () => {
     expect(switchModel).toHaveBeenLastCalledWith('claude-opus-5-5', 'max5', 'pro');
     result.current.switchTo('codex/gpt-5.5');
     expect(switchModel).toHaveBeenLastCalledWith('codex/gpt-5.5');
+  });
+
+  // Older versions pinned the default by id on every pick; such a session must
+  // still find its way back to following the default.
+  it('lets a session pinned to the default by id follow the default again', async () => {
+    const switchModel = jest.fn();
+    const { result } = renderHook(() =>
+      useSessionAccounts({
+        client: client(),
+        model: 'claude-opus-5-5',
+        chosen: 'max20',
+        refresh: true,
+        notice: null,
+        switchModel,
+      }),
+    );
+    await waitFor(() => expect(result.current.picker).toBeDefined());
+    expect(result.current.changes('max20')).toBe(true);
+    result.current.switchTo('claude-opus-5-5', 'max20');
+    expect(switchModel).toHaveBeenLastCalledWith('claude-opus-5-5', null, 'max20');
   });
 
   // Two unnamed accounts of one provider would both read "Claude · Personal",
