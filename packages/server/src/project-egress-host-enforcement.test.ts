@@ -3,6 +3,7 @@ import {
   projectEgressSystemInventoryHash,
 } from './project-egress-system-inventory.js';
 import { expect, it, vi } from 'vitest';
+import { SYSTEM_DIRECT_TARGETS } from './project-egress-classification.js';
 import { createProjectEgressHostEnforcement } from './project-egress-host-enforcement.js';
 import {
   projectEgressBootstrapRules,
@@ -306,7 +307,7 @@ it('records one Sandbox HTTPS request per ungranted name and caps a project', as
       store: { readForAdmission: f.readForAdmission },
       requests: { requestFromSandbox: request },
       reportRequestFailure,
-      systemTargets: [{ host: 'mcp.exa.ai', protocol: 'tcp', port: 443 }],
+      systemTargets: SYSTEM_DIRECT_TARGETS,
       directAuthority: () => authority,
       inspect: f.inspect,
       dependencies: {
@@ -326,6 +327,7 @@ it('records one Sandbox HTTPS request per ungranted name and caps a project', as
       // Broker names never become cards that could not take effect.
       enforcement.requestDirect!(network, 'random.example.com'),
       enforcement.requestDirect!(network, 'mcp.exa.ai'),
+      enforcement.requestDirect!(network, 'api.osv.dev'),
     ]);
     expect(request).toHaveBeenCalledTimes(1);
     expect(request).toHaveBeenCalledWith('a', {
