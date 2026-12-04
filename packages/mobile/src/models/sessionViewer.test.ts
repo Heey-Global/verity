@@ -219,6 +219,9 @@ it('leaves the abandoned account’s limit behind when switching accounts', asyn
     await flush();
     expect(model.state.account).toBe('pro');
     expect(model.state.session.rateLimit).toBeUndefined();
+    // Back on the account at its limit, its reading counts again.
+    await model.switchModel('claude-opus-5-5', 'max');
+    await vi.waitFor(() => expect(model.state.session.rateLimit?.status).toBe('rejected'));
   } finally {
     model.stop();
   }
