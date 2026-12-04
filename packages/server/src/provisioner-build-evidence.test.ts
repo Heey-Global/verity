@@ -231,7 +231,9 @@ describe('manual rebuild from the remote default branch', () => {
     git(f.remotePath, 'commit', '-am', 'Externally merged change');
     const after = git(f.remotePath, 'rev-parse', 'HEAD');
     if (configureBranch) {
-      await ctx.store.updateProjectSettings(f.id, { defaultBranch: 'release' });
+      git(f.source, 'branch', '-m', 'release+hotfix');
+      git(f.remotePath, 'branch', '-m', 'release+hotfix');
+      await ctx.store.updateProjectSettings(f.id, { defaultBranch: 'release+hotfix' });
       git(f.remotePath, 'branch', 'other', before);
       git(f.remotePath, 'symbolic-ref', 'HEAD', 'refs/heads/other');
     }
@@ -287,6 +289,19 @@ describe('manual rebuild from the remote default branch', () => {
       'untracked devcontainer files',
     );
     expect(readFileSync(extra, 'utf8')).toBe('local');
+    expect(f.build).not.toHaveBeenCalled();
+  });
+
+  it('rejects tracked edits even when the checkout is current', async () => {
+    const f = await remoteFixture();
+    git(f.source, 'fetch', f.remotePath, 'release');
+    git(f.source, 'merge', '--ff-only', 'FETCH_HEAD');
+    writeFileSync(join(f.source, 'input'), 'local edit');
+
+    await expect(f.provisioner.recreateContainer(f.id, manual)).rejects.toThrow(
+      'uncommitted changes',
+    );
+    expect(readFileSync(join(f.source, 'input'), 'utf8')).toBe('local edit');
     expect(f.build).not.toHaveBeenCalled();
   });
 

@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { isSafeRefName } from './branches.js';
 import type { ContainerCommandRunner } from './devcontainer-lifecycle.js';
 import type { DockerClient } from './docker.js';
 import type { GitRunner } from './provisioner.js';
@@ -114,18 +115,23 @@ check_head() {
     fail 'The project checkout changed before the fast-forward'
 }
 check_head "$1" "$2"
-[ -z "$(git status --porcelain --untracked-files=no --ignore-submodules=all)" ] ||
+tracked=$(git status --porcelain --untracked-files=no --ignore-submodules=all)
+[ -z "$tracked" ] ||
   fail 'The project checkout has uncommitted changes'
-if git ls-files -v | grep -q '^[a-zS] '; then
+entries=$(git ls-files -v)
+if printf '%s\n' "$entries" | grep -q '^[a-zS] '; then
   fail 'Disable skip-worktree and assume-unchanged flags (including sparse checkout) before rebuilding'
 fi
-[ -z "$(git ls-files --others -- .devcontainer)" ] ||
+untracked=$(git ls-files --others -- .devcontainer)
+[ -z "$untracked" ] ||
   fail 'The project checkout has untracked devcontainer files'
-git index-pack --stdin --fix-thin >/dev/null
-git rev-list --objects --quiet "$3" --not "$2" >/dev/null 2>&1 ||
-  fail 'The transferred history is incomplete'
-check_head "$1" "$2"
-git merge --ff-only --no-autostash --no-overwrite-ignore --quiet "$3"
+if [ "$2" != "$3" ]; then
+  git index-pack --stdin --fix-thin >/dev/null
+  git rev-list --objects --quiet "$3" --not "$2" >/dev/null 2>&1 ||
+    fail 'The transferred history is incomplete'
+  check_head "$1" "$2"
+  git merge --ff-only --no-autostash --no-overwrite-ignore --quiet "$3"
+fi
 echo "${RESULT} $(git rev-parse --verify HEAD)"`;
 
 const OBJECT_ID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
@@ -204,11 +210,7 @@ export async function updateCheckout(options: {
     );
   try {
     await run(['init', '--bare', '--quiet', repo]);
-    if (
-      configuredDefaultBranch !== undefined &&
-      (!/^[A-Za-z0-9._/-]+$/.test(configuredDefaultBranch) ||
-        configuredDefaultBranch.includes('..'))
-    ) {
+    if (configuredDefaultBranch !== undefined && !isSafeRefName(configuredDefaultBranch)) {
       fail('The configured default branch is not a valid branch name');
     }
     let branchRef = configuredDefaultBranch ? `refs/heads/${configuredDefaultBranch}` : undefined;
@@ -296,9 +298,8 @@ export async function updateCheckout(options: {
       );
     }
     await options.beforeUpdate(configDir);
-    if (tip === original) return;
-    const pack = join(repo, 'update.pack');
-    await guarded(() => writePack(repo, pack, `${tip}\n^${original}\n`));
+    const pack = tip === original ? undefined : join(repo, 'update.pack');
+    if (pack !== undefined) await guarded(() => writePack(repo, pack, `${tip}\n^${original}\n`));
     const head = result(
       await guarded(() => sandbox(SANDBOX_APPLY_SCRIPT, [branch, original, tip], pack)),
     );
