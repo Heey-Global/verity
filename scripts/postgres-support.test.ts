@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
@@ -50,14 +50,21 @@ describe('the PostgreSQL support catalog', () => {
       );
   });
 
+  // Derived from the catalog, so each case keeps failing for its own reason after the
+  // supported majors move on.
+  const first = catalog.majors[0]!;
+  const second = catalog.majors[1]!;
   it.each([
     [
-      'a skipped major',
-      (value: Record<string, unknown>) => (value.upgrades = [{ from: 18, to: 20 }]),
+      'a step that is not to the next major',
+      (value: Record<string, unknown>) =>
+        (value.upgrades = [{ from: second.major, to: first.major }]),
+      /must go to the next major/,
     ],
     [
       'an unsupported new-install major',
-      (value: Record<string, unknown>) => (value.newInstallMajor = 17),
+      (value: Record<string, unknown>) => (value.newInstallMajor = first.major - 1),
+      /newInstallMajor .* is not supported/,
     ],
     [
       'an ending major without a way off it',
@@ -65,24 +72,44 @@ describe('the PostgreSQL support catalog', () => {
         (value.majors as Array<Record<string, unknown>>)[0]!.support = 'ending';
         value.upgrades = [];
       },
+      /is ending but has no upgrade path/,
     ],
     [
       'a tag that contradicts its major',
       (value: Record<string, unknown>) => {
-        const majors = value.majors as Array<Record<string, unknown>>;
-        majors[0]!.image = majors[1]!.image;
+        (value.majors as Array<Record<string, unknown>>)[0]!.image = second.image;
       },
+      /image tag names major/,
     ],
-  ])('refuses %s', (_name, change) => {
-    expect(() => parseCatalog(edit(change))).toThrow(CATALOG_FILE);
+    [
+      'a major the Updater would refuse',
+      (value: Record<string, unknown>) => {
+        (value.majors as Array<Record<string, unknown>>)[0]!.major = 1000;
+      },
+      /is not a PostgreSQL major/,
+    ],
+  ])('refuses %s', (_name, change, message) => {
+    expect(() => parseCatalog(edit(change))).toThrow(message);
   });
 
-  it('bakes a label the release workflow passes through unchanged', () => {
+  it('bakes a base64 label the release workflow passes through unchanged', () => {
     const printed = execFileSync('node', ['scripts/postgres-support.mjs', 'label'], {
       encoding: 'utf8',
     }).trim();
     expect(printed).toBe(labelValue(catalog));
-    expect(JSON.parse(printed)).toEqual(JSON.parse(catalogText));
+    // Nothing a build argument or LABEL substitution would rewrite.
+    expect(printed).toMatch(/^[A-Za-z0-9+/]+={0,2}$/);
+    expect(JSON.parse(Buffer.from(printed, 'base64').toString('utf8'))).toEqual(
+      JSON.parse(catalogText),
+    );
+  });
+
+  it('verifies a built image label against the catalog', () => {
+    const verify = (value: string) =>
+      spawnSync('node', ['scripts/postgres-support.mjs', 'verify-label', value]).status;
+    expect(verify(labelValue(catalog))).toBe(0);
+    expect(verify(JSON.stringify(JSON.parse(catalogText)))).not.toBe(0);
+    expect(verify('')).not.toBe(0);
   });
 
   it('lists every supported image for the CI smoke matrix', () => {

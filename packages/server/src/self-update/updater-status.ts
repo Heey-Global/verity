@@ -981,7 +981,9 @@ async function serveUpdaterRequest(
     // A separate route for the same reason `/v1/agent-seed` is one: `/v1/deployment`
     // is parsed with exact key counts on the Server side, and a cutover runs two
     // Server generations at once, so widening it would make the outgoing
-    // generation reject the authority it is handing over to.
+    // generation reject the authority it is handing over to. This route is advisory
+    // and gates nothing; its reader accepts both the pre-catalog and the current
+    // field set, so it may grow (postgres-state.ts).
     const unknown = UNKNOWN_POSTGRES_STATE;
     const state = await (options.postgres?.() ?? Promise.resolve(unknown)).catch(() => unknown);
     res.writeHead(200).end(JSON.stringify(state));

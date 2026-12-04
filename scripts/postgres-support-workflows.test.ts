@@ -47,7 +47,9 @@ describe('the CI Server image and its PostgreSQL pins', () => {
       // The candidate carries every maintained major, as a release does, so the
       // managed and recovery legs exercise the label the Updater actually reads.
       const support = lines.find((line) => line.startsWith('support='));
-      expect(JSON.parse(support!.slice('support='.length))).toEqual(catalog);
+      expect(
+        JSON.parse(Buffer.from(support!.slice('support='.length), 'base64').toString('utf8')),
+      ).toEqual(catalog);
       expect(build?.with?.['build-args']).toContain(
         'VERITY_BUNDLED_POSTGRES_IMAGE=${{ steps.postgres.outputs.image }}',
       );
@@ -64,6 +66,27 @@ describe('the CI Server image and its PostgreSQL pins', () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  it('carries the pins as labels, never as image environment', () => {
+    // `managed-server-owner.ts` keeps exactly one image-provided environment
+    // exemption; a second re-opens the spec/image disagreement that once stopped
+    // the Updater starting its Server.
+    const dockerfile = readFileSync('deploy/Dockerfile', 'utf8');
+    for (const name of ['VERITY_BUNDLED_POSTGRES_IMAGE', 'VERITY_BUNDLED_POSTGRES_SUPPORT']) {
+      expect(dockerfile).toContain(`ARG ${name}=`);
+      expect(dockerfile).not.toContain(`ENV ${name}`);
+    }
+  });
+
+  it('checks the built image still carries the catalog label intact', () => {
+    const verify = steps(workflow, 'server-image').find(
+      (step) => step.name === 'Verify the PostgreSQL support label survived the build',
+    );
+    expect(verify?.run).toContain('org.verity.postgres-support');
+    expect(verify?.run).toContain('node scripts/postgres-support.mjs verify-label');
+    // The image is on the host daemon only in the leg the image smoke runs in.
+    expect(verify?.if).toBe(smoke?.if);
   });
 
   it('starts the Server against every PostgreSQL major the release maintains', () => {

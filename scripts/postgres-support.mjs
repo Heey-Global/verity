@@ -3,6 +3,7 @@
 //
 //   node scripts/postgres-support.mjs check      validate the catalog against deploy/docker-compose.yml
 //   node scripts/postgres-support.mjs label      print the catalog as the Server image label value
+//   node scripts/postgres-support.mjs verify-label <value>   compare a built image's label
 //   node scripts/postgres-support.mjs images     print every supported image, one per line
 //   node scripts/postgres-support.mjs registry   check every pin against Docker Hub
 //
@@ -139,11 +140,17 @@ export function checkCompose(catalog, compose) {
 }
 
 /**
- * The label value the Server image carries: the catalog itself, compact. The Updater
- * validates it again on the host, so this is only a transport.
+ * The label value the Server image carries: the catalog itself, compact and base64
+ * encoded, because build arguments and Dockerfile substitution both treat quotes and
+ * commas specially. The Updater validates it again on the host.
  * @param {Catalog} catalog
  */
 export function labelValue(catalog) {
+  return Buffer.from(labelJson(catalog)).toString('base64');
+}
+
+/** @param {Catalog} catalog */
+function labelJson(catalog) {
   return JSON.stringify({
     schemaVersion: catalog.schemaVersion,
     newInstallMajor: catalog.newInstallMajor,
@@ -231,6 +238,12 @@ async function main(argv) {
       checkCompose(catalog, readFileSync(COMPOSE_FILE, 'utf8'));
       process.stdout.write(`${labelValue(catalog)}\n`);
       return;
+    case 'verify-label':
+      // The label as the built image carries it, compared with what this tree bakes.
+      if (argv[1] !== labelValue(catalog))
+        throw new Error('the image label org.verity.postgres-support does not match the catalog');
+      console.log('org.verity.postgres-support matches deploy/postgres/support.json');
+      return;
     case 'images':
       process.stdout.write(catalog.majors.map((entry) => `${entry.image}\n`).join(''));
       return;
@@ -239,7 +252,9 @@ async function main(argv) {
         console.log(`${entry.image}: PostgreSQL ${await checkRegistry(entry)}`);
       return;
     default:
-      throw new Error('usage: postgres-support.mjs check|label|images|registry');
+      throw new Error(
+        'usage: postgres-support.mjs check|label|verify-label <value>|images|registry',
+      );
   }
 }
 

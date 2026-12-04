@@ -1744,6 +1744,17 @@ jobs:
             test -f /opt/verity-install/deploy/docker-compose.managed.yml
             test -f /opt/verity-install/deploy/docker-compose.runner-supervisor.yml
           '
+      - name: Verify the PostgreSQL support label survived the build
+        if: matrix.installer == 'compose'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Build arguments and LABEL substitution both rewrite some characters; a
+          # mangled catalog would read as invalid on every host and stop all
+          # PostgreSQL maintenance (ADR 0008 D14).
+          label="$(docker image inspect --format '{{index .Config.Labels "org.verity.postgres-support"}}' "$VERITY_CI_IMAGE")"
+          node scripts/postgres-support.mjs verify-label "$label"
+
       - name: Verify immutable Server version stamp
         if: matrix.installer == 'compose'
         shell: bash

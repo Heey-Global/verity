@@ -42,7 +42,9 @@ export type PostgresTargets =
   | { readonly kind: 'catalog'; readonly catalog: PostgresSupportCatalog };
 
 const IMAGE = /^postgres:[A-Za-z0-9_][A-Za-z0-9._-]{0,127}@sha256:[a-f0-9]{64}$/;
-const MAX_LABEL_BYTES = 8 * 1024;
+/** The catalog JSON may be 8 KiB; its base64 form is a third longer. */
+const MAX_LABEL_CHARS = Math.ceil((8 * 1024) / 3) * 4;
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -59,10 +61,13 @@ const isMajor = (value: unknown): value is number =>
  * than a best-effort guess.
  */
 export function parsePostgresSupport(value: string): PostgresSupportCatalog | undefined {
-  if (Buffer.byteLength(value) > MAX_LABEL_BYTES) return undefined;
+  // Base64 of the catalog JSON: build arguments and Dockerfile substitution both have
+  // opinions about quotes and commas, and a label mangled on the way would stop all
+  // maintenance on every host.
+  if (value.length > MAX_LABEL_CHARS || !BASE64.test(value)) return undefined;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(value);
+    parsed = JSON.parse(Buffer.from(value, 'base64').toString('utf8'));
   } catch {
     return undefined;
   }

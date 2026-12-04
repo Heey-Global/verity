@@ -43,6 +43,8 @@ function host(options: {
     '#!/bin/sh',
     `printf '%s\\n' "$*" >> '${log}'`,
     options.broken ? 'exit 1' : ':',
+    // The wrapper removes its overlay after Compose returns; keep what Compose saw.
+    'if [ "$1" = compose ]; then for a; do case "$a" in */postgres-image.yml) cp "$a" "$(dirname "$0")/overlay.yml" ;; esac; done; fi',
     'case "$*" in',
     // Only this project's postgres service; anything else is another installation.
     `  "ps -aq --filter label=com.docker.compose.project=${PROJECT} --filter label=com.docker.compose.service=postgres")`,
@@ -61,7 +63,7 @@ function host(options: {
         `      '${c.image}') ${c.major === undefined ? 'echo PATH=/usr/bin' : `echo 'PG_MAJOR=${String(c.major)}'`} ;;`,
     ),
     '    esac ;;',
-    `  'volume inspect') ${volume === undefined ? 'exit 1' : 'exit 0'} ;;`,
+    `  'volume ls') ${volume === undefined ? ':' : `echo ${PROJECT}_verity-db`} ;;`,
     `  'run --rm') ${volume === 'unreadable' ? 'exit 125' : `printf '%s\\n' ${(volume ?? []).join(' ')}`} ;;`,
     'esac',
   ];
@@ -171,7 +173,7 @@ describe('verity-compose on a host that runs an older major', () => {
 
   it('adds an overlay after the base files that pins the installed major', async () => {
     const h = host({ containers: [{ image: 'postgres:running', major: older.major }] });
-    await compose(h, ['config']);
+    await expect(compose(h, ['config'])).resolves.toBe(0);
     const call = readFileSync(h.log, 'utf8').trim().split('\n').at(-1)!.split(' ');
     const files = call.flatMap((arg, index) => (call[index - 1] === '-f' ? [arg] : []));
     // Compose merges in order, so only a LAST file's `image:` wins over the base.
@@ -179,10 +181,12 @@ describe('verity-compose on a host that runs an older major', () => {
       join(process.cwd(), 'deploy/docker-compose.yml'),
       join(process.cwd(), 'deploy/docker-compose.runner-supervisor.yml'),
     ]);
-    expect(files.at(-1)).toMatch(/verity-postgres-image-\d+\.yml$/);
-    expect(readFileSync(files.at(-1)!, 'utf8')).toBe(
+    expect(files.at(-1)).toMatch(/verity-postgres-image\.\w+\/postgres-image\.yml$/);
+    expect(readFileSync(join(root!, 'bin', 'overlay.yml'), 'utf8')).toBe(
       `services:\n  postgres:\n    image: ${older.image}\n`,
     );
+    // Removed once Compose has read it, so nothing is left for another run to trust.
+    expect(() => readFileSync(files.at(-1)!)).toThrow();
   });
 
   it('keeps teardown available when the installed major is unsupported', async () => {

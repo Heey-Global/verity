@@ -63,13 +63,18 @@ if [ -n "$ids" ]; then
 else
   # No container (removed, or a reinstall that kept its data): the volume itself
   # names its major. PostgreSQL 18 and later keep PGDATA under
-  # /var/lib/postgresql/<major>/docker; older majors used /var/lib/postgresql/data.
+  # /var/lib/postgresql/<major>/docker; older majors used /var/lib/postgresql/data, and
+  # a volume once mounted AT that path holds PG_VERSION at its root.
   volume="${project}_verity-db"
-  docker volume inspect "$volume" >/dev/null 2>&1 || exit 0
+  # Listed rather than inspected: a failing inspect cannot tell "absent" from "Docker
+  # did not answer", and only the first may be read as a fresh host.
+  volumes="$(docker volume ls -q --filter "name=^${volume}\$" 2>/dev/null)" \
+    || undetermined "the volumes of $project could not be listed"
+  printf '%s\n' "$volumes" | grep -Fxq "$volume" || exit 0
   probe="$(docker run --rm --network none --user 0:0 --entrypoint sh \
     --mount "type=volume,src=$volume,dst=/var/lib/postgresql,readonly" "$new_install" \
     -c 'found=0
-        for f in /var/lib/postgresql/*/docker/PG_VERSION /var/lib/postgresql/data/PG_VERSION; do
+        for f in /var/lib/postgresql/*/docker/PG_VERSION /var/lib/postgresql/data/PG_VERSION /var/lib/postgresql/PG_VERSION; do
           if [ -f "$f" ]; then cat "$f"; found=1; fi
         done
         if [ "$found" = 0 ]; then

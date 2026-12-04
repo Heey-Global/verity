@@ -593,16 +593,18 @@ describe('maintaining every supported major', () => {
   const EIGHTEEN = `postgres:18-alpine@sha256:${'d'.repeat(64)}`;
   const NINETEEN = `postgres:19-alpine@sha256:${'e'.repeat(64)}`;
   const catalog = (overrides: Record<string, unknown> = {}) =>
-    JSON.stringify({
-      schemaVersion: 1,
-      newInstallMajor: 19,
-      majors: [
-        { major: 18, support: 'supported', image: EIGHTEEN },
-        { major: 19, support: 'supported', image: NINETEEN },
-      ],
-      upgrades: [{ from: 18, to: 19 }],
-      ...overrides,
-    });
+    Buffer.from(
+      JSON.stringify({
+        schemaVersion: 1,
+        newInstallMajor: 19,
+        majors: [
+          { major: 18, support: 'supported', image: EIGHTEEN },
+          { major: 19, support: 'supported', image: NINETEEN },
+        ],
+        upgrades: [{ from: 18, to: 19 }],
+        ...overrides,
+      }),
+    ).toString('base64');
   const labelled = (h: Harness, labels: Record<string, string>) => {
     h.docker.inspectImageLabels = vi.fn(async (ref: string) =>
       ref === SERVER ? labels : undefined,

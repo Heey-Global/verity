@@ -13,24 +13,27 @@ import {
 
 const EIGHTEEN = `postgres:18-alpine@sha256:${'a'.repeat(64)}`;
 const NINETEEN = `postgres:19-alpine@sha256:${'b'.repeat(64)}`;
+const encode = (json: string) => Buffer.from(json).toString('base64');
 const catalog = (overrides: Record<string, unknown> = {}) =>
-  JSON.stringify({
-    schemaVersion: 1,
-    newInstallMajor: 19,
-    majors: [
-      { major: 18, support: 'supported', image: EIGHTEEN },
-      { major: 19, support: 'supported', image: NINETEEN },
-    ],
-    upgrades: [{ from: 18, to: 19 }],
-    ...overrides,
-  });
+  encode(
+    JSON.stringify({
+      schemaVersion: 1,
+      newInstallMajor: 19,
+      majors: [
+        { major: 18, support: 'supported', image: EIGHTEEN },
+        { major: 19, support: 'supported', image: NINETEEN },
+      ],
+      upgrades: [{ from: 18, to: 19 }],
+      ...overrides,
+    }),
+  );
 
 describe('the PostgreSQL support catalog label', () => {
   it('accepts the catalog the release workflow bakes from deploy/postgres/support.json', () => {
     // Read from the file itself, so a catalog edit the Updater would reject fails
     // here rather than on a host, where it would silently stop all maintenance.
     const file = readFileSync(new URL('../../../../deploy/postgres/support.json', import.meta.url));
-    const parsed = parsePostgresSupport(JSON.stringify(JSON.parse(file.toString('utf8'))));
+    const parsed = parsePostgresSupport(encode(JSON.stringify(JSON.parse(file.toString('utf8')))));
     expect(parsed).toBeDefined();
     expect(parsed!.majors.map((entry) => entry.major)).toContain(parsed!.newInstallMajor);
   });
@@ -48,7 +51,11 @@ describe('the PostgreSQL support catalog label', () => {
   });
 
   it.each([
-    ['not JSON', '{'],
+    ['not JSON', encode('{')],
+    [
+      'unencoded JSON, as a mangled build argument would leave it',
+      JSON.stringify({ schemaVersion: 1 }),
+    ],
     ['another schema', catalog({ schemaVersion: 2 })],
     ['a new-install major it does not list', catalog({ newInstallMajor: 20 })],
     ['a skipped major', catalog({ upgrades: [{ from: 18, to: 20 }] })],
@@ -110,8 +117,11 @@ describe('reading a release’s PostgreSQL targets', () => {
 
   it('marks an invalid catalog invalid instead of falling back to the single pin', async () => {
     await expect(
-      read({ [POSTGRES_IMAGE_LABEL]: NINETEEN, [POSTGRES_SUPPORT_LABEL]: '{"schemaVersion":1}' }),
-    ).resolves.toEqual({ kind: 'invalid', value: '{"schemaVersion":1}' });
+      read({
+        [POSTGRES_IMAGE_LABEL]: NINETEEN,
+        [POSTGRES_SUPPORT_LABEL]: encode('{"schemaVersion":1}'),
+      }),
+    ).resolves.toEqual({ kind: 'invalid', value: encode('{"schemaVersion":1}') });
   });
 
   it('keeps a pre-catalog release to the one major its single pin names', async () => {
