@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.99.6](https://github.com/Heey-Global/verity/compare/mobile-v1.99.5...mobile-v1.99.6) (2026-12-04)
+
+
+### Features
+
+* **accounts:** tell unnamed AI accounts apart and return a session to the default ([#3276](https://github.com/Heey-Global/verity/issues/3276)) ([d2266f3](https://github.com/Heey-Global/verity/commit/d2266f310dc3a121d90c78e4f769869748020b63))
+* **vault:** deliver brokered HTTP requests from the Secret Safe service ([#3264](https://github.com/Heey-Global/verity/issues/3264)) ([e172884](https://github.com/Heey-Global/verity/commit/e1728842cd99c06ebb626b2d87e701e95c4aa81c))
+
+
+### Bug Fixes
+
+* **accounts:** keep a person's chosen AI account across switches ([#3268](https://github.com/Heey-Global/verity/issues/3268)) ([05a861d](https://github.com/Heey-Global/verity/commit/05a861dd5593dcc4ee5e75427e96b3042dde390d))
+
 ## [1.99.5](https://github.com/Heey-Global/verity/compare/mobile-v1.99.4...mobile-v1.99.5) (2026-12-04)
 
 
