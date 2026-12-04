@@ -106,11 +106,12 @@ export function AiAccountsView({ client }: { client: VerityClient }) {
         : PROVIDERS.map(({ provider, title, connect: connectText }) => {
             const own = accounts.connections.filter((c) => c.provider === provider);
             // OpenCode is one provider address per person; the others take several
-            // accounts — on a server that names them. An older one has one each.
+            // accounts — on a server that names them. An older one has one each, and
+            // refuses a second even for the administrator, whose sign-in has no id.
             const canAdd =
               own.length === 0 ||
               (provider !== 'opencode' &&
-                (own.some((c) => c.id !== undefined) || accounts.usesInstanceLogins));
+                (own.some((c) => c.id !== undefined) || accounts.namesAccounts === true));
             return (
               <View key={provider}>
                 <SectionHeader title={title} />

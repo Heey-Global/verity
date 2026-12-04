@@ -59,17 +59,49 @@ it('lists the person’s own accounts and connects the missing ones', async () =
 
 // An older server keeps one account per provider and refuses a second; offering
 // "Another account" there would only end in an error.
-it('offers no second account on a server that names no accounts', async () => {
+// The administrator's instance sign-in has no id on any server, so it says
+// nothing about whether the server takes a second account.
+it.each([false, true])(
+  'offers no second account on a server that names no accounts (administrator: %s)',
+  async (usesInstanceLogins) => {
+    const client = {
+      listProviderConnections: jest.fn().mockResolvedValue({
+        connections: [{ provider: 'claude', baseUrl: null, models: [], updatedAt: '2026-11-13' }],
+        usesInstanceLogins,
+        namesAccounts: false,
+      }),
+    } as unknown as VerityClient;
+    render(<AiAccountsView client={client} />);
+    expect(await screen.findByLabelText('Claude, Connected')).toBeOnTheScreen();
+    expect(screen.queryByText('Another Claude account')).toBeNull();
+  },
+);
+
+it('offers the administrator a second account beside the instance sign-in', async () => {
   const client = {
     listProviderConnections: jest.fn().mockResolvedValue({
-      connections: [{ provider: 'claude', baseUrl: null, models: [], updatedAt: '2026-11-13' }],
-      usesInstanceLogins: false,
+      connections: [
+        {
+          provider: 'claude',
+          baseUrl: null,
+          models: [],
+          updatedAt: '2026-11-13',
+          label: null,
+          managed: false,
+          isDefault: true,
+        },
+      ],
+      usesInstanceLogins: true,
+      namesAccounts: true,
     }),
   } as unknown as VerityClient;
   render(<AiAccountsView client={client} />);
-  expect(await screen.findByLabelText('Claude, Connected')).toBeOnTheScreen();
-  expect(screen.queryByText('Another Claude account')).toBeNull();
-  expect(screen.getAllByLabelText(/^Connect(,|$)/)).toHaveLength(2);
+  expect(await screen.findByText('Another Claude account')).toBeOnTheScreen();
+  fireEvent.press(screen.getAllByLabelText(/^Connect(,|$)/)[0]!);
+  expect(mockPush).toHaveBeenCalledWith({
+    pathname: '/settings/ai-accounts/connect',
+    params: { provider: 'claude', account: 'add' },
+  });
 });
 
 const account = (patch: Record<string, unknown>) => ({

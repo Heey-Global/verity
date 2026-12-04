@@ -140,6 +140,27 @@ describe("a person's own model in a shared session", () => {
       expect(chosen.statusCode).toBe(200);
       const after = await server.inject({ method: 'GET', url: '/sessions/s-shared' });
       expect(after.json<{ account?: string }>().account).toBe(pro);
+
+      // Switching only the model keeps the account; dropping it would silently
+      // move the person's turns back to their default account.
+      const modelOnly = await server.inject({
+        method: 'PATCH',
+        url: '/sessions/s-shared',
+        payload: { model: 'claude-sonnet-5-5' },
+      });
+      expect(modelOnly.statusCode).toBe(200);
+      const kept = await server.inject({ method: 'GET', url: '/sessions/s-shared' });
+      expect(kept.json<{ account?: string }>().account).toBe(pro);
+
+      // Only an explicit null goes back to the default.
+      const reset = await server.inject({
+        method: 'PATCH',
+        url: '/sessions/s-shared',
+        payload: { account: null },
+      });
+      expect(reset.statusCode).toBe(200);
+      const cleared = await server.inject({ method: 'GET', url: '/sessions/s-shared' });
+      expect(cleared.json()).not.toHaveProperty('account');
     });
   });
 });

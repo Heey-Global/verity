@@ -118,11 +118,27 @@ const providerConnectionSchema = z.object({
   isDefault: z.boolean().default(true),
 });
 export type ProviderConnection = z.infer<typeof providerConnectionSchema>;
-export const providerConnectionsSchema = z.object({
-  connections: z.array(providerConnectionSchema),
-  /** The administrator's turns fall back to the instance logins. */
-  usesInstanceLogins: z.boolean(),
-});
+export const providerConnectionsSchema = z.preprocess(
+  (raw) => {
+    if (typeof raw !== 'object' || raw === null || !('connections' in raw)) return raw;
+    const { connections } = raw;
+    if (!Array.isArray(connections)) return raw;
+    // A server that names accounts sends `managed` with every one, the instance
+    // sign-in included; an older server never does, and refuses a second account.
+    const namesAccounts = connections.some(
+      (connection: unknown) =>
+        typeof connection === 'object' && connection !== null && 'managed' in connection,
+    );
+    return { ...raw, namesAccounts };
+  },
+  z.object({
+    connections: z.array(providerConnectionSchema),
+    /** The administrator's turns fall back to the instance logins. */
+    usesInstanceLogins: z.boolean(),
+    /** The server takes several accounts per provider; false from older servers. */
+    namesAccounts: z.boolean().optional(),
+  }),
+);
 export type ProviderConnections = z.infer<typeof providerConnectionsSchema>;
 const openCodeConnectionSchema = z.object({
   provider: z.literal('opencode'),
