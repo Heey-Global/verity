@@ -36,6 +36,11 @@ export function createEmbeddedRepositoryAccess(eventStore: EventStore) {
   return forgeRepositoryAccess;
 }
 
+/** How long a repository's default branch serves. The sweep resolves every
+ * session's pull requests with it; kept for a minute, it cost a charged GitHub
+ * request per project each minute, since GitHub never answers the repository
+ * resource with 304. A failed read is retried after five seconds. */
+const DEFAULT_BRANCH_FRESH_MS = 60 * 60_000;
 /** How long one listing of a repository's open pull requests serves the sweep. */
 const OPEN_BRANCHES_FRESH_MS = 60_000;
 /** The shortest a listing serves once activity in its project was reported. */
@@ -132,7 +137,7 @@ export function createEmbeddedRepositoryPullRequests(
           options,
         ),
       ),
-    defaultBranch: async (project) => {
+    defaultBranch: async (project, options) => {
       const key = JSON.stringify([
         project.id,
         project.kind,
@@ -142,16 +147,28 @@ export function createEmbeddedRepositoryPullRequests(
       ]);
       const cached = defaultBranches.get(key);
       const now = Date.now();
-      if (cached && cached.expires > now) return cached.read;
+      if (options?.fresh !== true && cached && cached.expires > now) return cached.read;
       const read = (async () => {
         const provider = await projectForgeProvider(eventStore, githubForge, project);
         if (!provider) throw new Error('Repository base branch unavailable');
         return provider.repositoryOperations(project).defaultBranch();
       })();
-      const entry = { read, expires: now + 60_000 };
-      defaultBranches.set(key, entry);
-      while (defaultBranches.size > 512)
-        defaultBranches.delete(defaultBranches.keys().next().value!);
+      const remember = (entry: { read: Promise<string>; expires: number }) => {
+        defaultBranches.set(key, entry);
+        while (defaultBranches.size > 512)
+          defaultBranches.delete(defaultBranches.keys().next().value!);
+      };
+      // A fresh read replaces the kept answer only once it succeeds: one failed
+      // merge attempt must not take a good answer away from the sweep.
+      if (options?.fresh === true) {
+        void read.then(
+          () => remember({ read, expires: Date.now() + DEFAULT_BRANCH_FRESH_MS }),
+          () => {},
+        );
+        return read;
+      }
+      const entry = { read, expires: now + DEFAULT_BRANCH_FRESH_MS };
+      remember(entry);
       void read.catch(() => {
         entry.expires = Math.min(entry.expires, Date.now() + 5_000);
       });

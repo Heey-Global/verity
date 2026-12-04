@@ -174,7 +174,8 @@ it('resolves historical and module PRs, and merges an equal-number PR only in th
       session,
       expect.objectContaining({ number: 7, phase: 'merged' }),
     );
-    backend.defaultBranch = async () => 'main';
+    const guardBase = vi.fn(async () => 'main');
+    backend.defaultBranch = guardBase;
     const numberOnly = await merge();
     expect(numberOnly.statusCode).toBe(503);
     expect(numberOnly.json()).toMatchObject({ code: 'merge_status_unavailable' });
@@ -184,6 +185,10 @@ it('resolves historical and module PRs, and merges an equal-number PR only in th
     expect(unverifiable.statusCode).toBe(503);
     expect(unverifiable.json()).toMatchObject({ code: 'merge_status_unavailable' });
     expect(mergePR).not.toHaveBeenCalled();
+    // The base-branch guard reads past the hour the sweep keeps the answer.
+    expect(guardBase).toHaveBeenCalledWith(expect.objectContaining({ repo: 'site' }), {
+      fresh: true,
+    });
     merged = false;
     backend.defaultBranch = async () => {
       throw new Error('Metadata unavailable');

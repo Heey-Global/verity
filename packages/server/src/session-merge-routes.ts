@@ -158,7 +158,11 @@ export function registerSessionMergeRoutes(
       const readStatus = async () =>
         target === undefined ? sessionPrStatus(session) : ((await findTarget())?.status ?? null);
       if (target && deps.projectPullRequests?.defaultBranch && !target.recorded) {
-        const base = await deps.projectPullRequests.defaultBranch(target.project).catch(() => null);
+        // Fresh: this guard must not pass on a default branch renamed since the
+        // sweep last read it.
+        const base = await deps.projectPullRequests
+          .defaultBranch(target.project, { fresh: true })
+          .catch(() => null);
         if (!base) {
           reply.code(503);
           return { error: 'repository base branch is temporarily unavailable' };

@@ -155,3 +155,41 @@ it('reads a monitored pull request again only when its head moves, and says who 
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+// The sweep resolves every session's pull requests with the default branch.
+// GitHub never answers the repository resource with 304, so kept for a minute
+// it cost a charged request per project each minute.
+it('keeps the default branch an hour, retries a failure and reads fresh on request', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(0);
+  const defaultBranch = vi.fn<() => Promise<string>>().mockRejectedValueOnce(new Error('offline'));
+  defaultBranch.mockResolvedValue('main');
+  const githubForge = {
+    mintProjectToken: async () => 'token',
+    repositoryOperations: () => ({ defaultBranch }),
+  };
+  const { projectPullRequests } = createEmbeddedRepositoryPullRequests(
+    { forgeConnections: { get: vi.fn() } } as unknown as EventStore,
+    githubForge as unknown as Parameters<typeof createEmbeddedRepositoryPullRequests>[1],
+  );
+  const read = (options?: { fresh?: boolean }) =>
+    projectPullRequests.defaultBranch!(project, options);
+  await expect(read()).rejects.toThrow('offline');
+  vi.setSystemTime(5_000);
+  expect(await read()).toBe('main');
+  vi.setSystemTime(5_000 + 59 * 60_000);
+  expect(await read()).toBe('main');
+  expect(defaultBranch).toHaveBeenCalledTimes(2);
+  // A failed fresh read leaves the kept answer.
+  defaultBranch.mockRejectedValueOnce(new Error('offline'));
+  await expect(read({ fresh: true })).rejects.toThrow('offline');
+  expect(await read()).toBe('main');
+  defaultBranch.mockResolvedValue('trunk');
+  expect(await read({ fresh: true })).toBe('trunk');
+  // A fresh answer serves the next ordinary read.
+  expect(await read()).toBe('trunk');
+  expect(defaultBranch).toHaveBeenCalledTimes(4);
+  vi.setSystemTime(5_000 + 59 * 60_000 + 60 * 60_000);
+  await read();
+  expect(defaultBranch).toHaveBeenCalledTimes(5);
+});
