@@ -419,16 +419,20 @@ describe('a guided PostgreSQL major upgrade', () => {
     );
   });
 
-  it('refuses to put the old image back onto a cluster that is not there', async () => {
+  it('keeps the proven new major when the old cluster cannot be put back', async () => {
     const h = host();
     await writePostgresUpgrade(h.state, h.record);
     await runPostgresMajorUpgrade(await h.options());
     execFileSync('mv', [join(h.volume, '18'), join(h.volume, '.elsewhere')]);
-    await expect(revertPostgresMajorUpgrade(await h.options())).rejects.toThrow(
-      /cannot be put back/,
-    );
-    // The new major stays serving rather than the old image initialising an empty cluster.
+    // The rollback must still be able to bring the Server back, so it does not throw.
+    await revertPostgresMajorUpgrade(await h.options());
+    // Never the old image on a missing cluster, which would initialise an empty one.
     expect(h.replaced.map((entry) => entry.image)).toEqual([NEW]);
+    expect(h.postgres.image).toBe(NEW);
+    expect(await readPostgresUpgrade(h.state)).toMatchObject({
+      phase: 'released',
+      failure: expect.stringMatching(/could not be put back/) as unknown,
+    });
     expect(listing(h.volume)).toEqual(['.elsewhere', '19']);
   });
 

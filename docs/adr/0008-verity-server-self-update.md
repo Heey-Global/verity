@@ -607,16 +607,23 @@ A release offers a major upgrade only for a path listed in the catalog's
   it. Before anything switches, the copy must match the original's fingerprint:
   tables and row counts, columns, constraints, indexes, sequences, roles,
   settings, extensions and functions. The volume must have room for a second
-  cluster.
+  cluster. A cluster holding databases other than the Server's and `postgres`
+  is refused; the default `postgres` database is not carried over. The switch
+  copies `pg_hba.conf`, `pg_ident.conf` and `postgresql.auto.conf`, because
+  host access and `ALTER SYSTEM` settings are files, not dump content.
 - **Switch.** The staged directory becomes `<to>/`, and the database container
   is recreated on the target image. The target image supplies `PGDATA` and
   `PG_MAJOR`, which would otherwise be inherited and point at the old cluster.
   The new server must answer with the target major.
 - **Keep or put back.**
-  - Until the Server is activated against the new major, any failure (and any
-    rollback of the cutover) puts the old image back onto its untouched cluster
-    and moves the new one aside as `.verity-failed-<to>-<id>`. No data is lost,
-    because nothing has written to the new cluster yet.
+  - A failed or mismatching copy is discarded, and the old major keeps
+    serving. Cleanup is best effort, so a rollback never depends on it.
+  - After the switch and until the Server is activated against the new major,
+    any failure (and any rollback of the cutover) puts the old image back onto
+    its untouched cluster and moves the new one aside as
+    `.verity-failed-<to>-<id>`. No data is lost, because nothing has written to
+    the new cluster yet. If the old cluster cannot be put back, the proven new
+    major is kept, so the rollback can still bring the Server back.
   - When the Server is activated, the upgrade is kept, and the old cluster moves
     to `.verity-previous-<from>-<id>`, where it stays until an operator removes
     it. A later rollback of that cutover keeps the new major, because the

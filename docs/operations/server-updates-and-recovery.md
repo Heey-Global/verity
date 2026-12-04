@@ -358,8 +358,15 @@ database is. During the window it does the following:
 3. Switches the database container to the new major.
 
 If any step fails before the Server is running on the new major, the old
-major comes back on its untouched data. The new cluster is kept as
-`.verity-failed-<major>-<id>` in the data volume for inspection.
+major comes back on its untouched data. A copy that failed or did not match is
+discarded. A cluster that was already switched in is kept as
+`.verity-failed-<major>-<id>` in the data volume for inspection. If the old
+major cannot be put back, the proven new major stays in service instead.
+
+Only the Server's database, roles and host access settings (`pg_hba.conf`,
+`pg_ident.conf`, `postgresql.auto.conf`) are carried over. The default
+`postgres` database starts empty, and a cluster with other databases is not
+upgraded.
 
 After a successful upgrade, the old cluster stays in the data volume as
 `.verity-previous-<major>-<id>`. Remove it once you no longer need it. The data

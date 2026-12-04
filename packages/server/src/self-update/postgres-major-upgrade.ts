@@ -353,8 +353,8 @@ echo present`;
 const RELEASE = `set -eu
 cd "${DATA_ROOT}"
 [ -s "$TO/docker/PG_VERSION" ] || { echo "no PostgreSQL $TO cluster to keep"; exit 3; }
+# Absent only when a put-back found it gone and the new major was kept instead.
 if [ -d "$FROM" ]; then mv "$FROM" ".verity-previous-$FROM-$ID"; fi
-[ -d ".verity-previous-$FROM-$ID" ] || { echo "the PostgreSQL $FROM cluster was not retained"; exit 3; }
 echo released`;
 
 const REVERT = `set -eu
@@ -534,6 +534,8 @@ async function runWorker(
       );
     return output;
   } finally {
+    // Stopped first: after a timeout the worker may still be copying.
+    await ignoreMissing(() => docker.stopContainer(created.id));
     await ignoreMissing(() => docker.removeContainer(created.id));
   }
 }
@@ -922,6 +924,37 @@ export async function revertPostgresMajorUpgrade(
   }
   const context = contextOf(options);
   record = await save(context, record, 'reverting', { failure: reason });
-  await putBack(context, record);
+  try {
+    await putBack(context, record);
+  } catch (error) {
+    // The old major cannot come back (its cluster is gone, or it will not serve). If the
+    // new one is serving and proven, keep it: the Server image is the same on both sides,
+    // so the rollback can still bring the Server back instead of holding it down.
+    let kept = false;
+    try {
+      const now = await serving(context);
+      if (
+        now.image === record.toImage &&
+        (await provenMajor(context, now.id, now.image)) === record.toMajor
+      ) {
+        record = await save(context, record, 'switched', {
+          failure:
+            `${reason}; kept because the old major could not be put back: ${describe(error)}`.slice(
+              0,
+              2048,
+            ),
+        });
+        await releasePostgresMajorUpgrade({ ...options, record });
+        kept = true;
+      }
+    } catch {
+      kept = false;
+    }
+    if (!kept) throw error;
+    context.log(
+      `PostgreSQL ${String(record.fromMajor)} could not be put back; keeping ${String(record.toMajor)}: ${describe(error)}`,
+    );
+    return;
+  }
   await save(context, record, 'reverted');
 }
