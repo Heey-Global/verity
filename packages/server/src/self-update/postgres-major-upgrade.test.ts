@@ -286,6 +286,25 @@ describe('a guided PostgreSQL major upgrade', () => {
     expect([...h.containers.keys()]).toEqual(['pg']);
   });
 
+  it('initialises a passwordless staging server without asking for SCRAM', async () => {
+    const h = host();
+    const created: Array<{ name: string; env: string[] }> = [];
+    const create = h.docker.createContainer.bind(h.docker);
+    h.docker.createContainer = async (spec) => {
+      created.push({ name: spec.name, env: spec.env ?? [] });
+      return create(spec);
+    };
+    await writePostgresUpgrade(h.state, h.record);
+    await runPostgresMajorUpgrade({
+      ...(await h.options()),
+      databaseUrl: 'postgres://verity@postgres:5432/verity',
+    });
+    const staging = created.find((item) => item.name === 'verity-managed-postgres-upgrade-g7')!;
+    expect(staging.env).toContain('POSTGRES_HOST_AUTH_METHOD=trust');
+    // initdb refuses SCRAM without a superuser password, so the server would never start.
+    expect(staging.env.some((entry) => entry.includes('scram'))).toBe(false);
+  });
+
   it('stages under PGDATA in a dot-directory the major detection does not see', async () => {
     const h = host();
     await writePostgresUpgrade(h.state, h.record);

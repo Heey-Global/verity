@@ -740,11 +740,15 @@ async function stage(context: Context, record: PostgresUpgradeRecord): Promise<v
     platform: context.options.platform,
     env: [
       `POSTGRES_USER=${context.address.user}`,
+      // SCRAM needs a superuser password at initdb; without one the cluster is `trust`
+      // like the one it replaces, whose pg_hba.conf the switch carries over anyway.
       ...(context.address.password === undefined
         ? ['POSTGRES_HOST_AUTH_METHOD=trust']
-        : [`POSTGRES_PASSWORD=${context.address.password}`]),
+        : [
+            `POSTGRES_PASSWORD=${context.address.password}`,
+            'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256',
+          ]),
       'POSTGRES_DB=postgres',
-      'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256',
       `PGDATA=${DATA_ROOT}/.verity-upgrade-${String(record.toMajor)}/docker`,
     ],
     user: 'postgres',
