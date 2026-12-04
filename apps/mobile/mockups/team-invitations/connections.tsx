@@ -10,7 +10,7 @@ export default function ConnectionsMockup() {
   return (
     <Page footer={<Button label="Open “verity”" onPress={ignore} fullWidth />}>
       <OnboardingProgress current={3} total={3} />
-      <SectionHeader title="Required" variant="eyebrow" />
+      <SectionHeader title="Required" />
       <Group>
         <Row
           leading={{ element: <ProviderMark provider="claude" /> }}
@@ -21,7 +21,7 @@ export default function ConnectionsMockup() {
           onPress={ignore}
         />
       </Group>
-      <SectionHeader title="Optional" variant="eyebrow" />
+      <SectionHeader title="Optional" />
       <Group>
         <Row
           leading={{ icon: 'github', intent: 'needsSetup' }}

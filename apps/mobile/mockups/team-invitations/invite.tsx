@@ -14,7 +14,7 @@ export default function InviteMockup() {
         onChangeText={ignore}
       />
       <TextField label="Who are you inviting?" value="Lena" onChangeText={ignore} />
-      <SectionHeader title="Right in “verity”" variant="eyebrow" />
+      <SectionHeader title="Right in “verity”" />
       <Group>
         <Row selected={false} title="Can read" onPress={ignore} />
         <Row
@@ -24,7 +24,7 @@ export default function InviteMockup() {
           onPress={ignore}
         />
       </Group>
-      <SectionHeader title="Lena sees" variant="eyebrow" />
+      <SectionHeader title="Lena sees" />
       <Group>
         <Row
           leading={{ icon: 'eye', quiet: true }}

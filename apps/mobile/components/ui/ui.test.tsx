@@ -9,6 +9,7 @@ import {
   IconButton,
   ConfirmSheet,
   Row,
+  SectionHeader,
   useConfirm,
   StatusDot,
   StatusTag,
@@ -18,6 +19,20 @@ import {
 } from './index';
 import { darkTheme, lightTheme, toneColor } from '../../theme/tokens';
 import { tint } from './tint';
+
+describe('SectionHeader', () => {
+  // Section headings are structure, not brand: a pink heading here would spend the
+  // signature color the design system reserves for brand moments (§ 3).
+  it('is a grey label heading, never the signature color', () => {
+    render(<SectionHeader title="Claude" />);
+    const heading = screen.getByRole('header', { name: 'Claude' });
+    expect(heading).toHaveStyle({
+      color: lightTheme.colors.textMuted,
+      fontFamily: lightTheme.typography.label.fontFamily,
+      letterSpacing: lightTheme.typography.label.letterSpacing,
+    });
+  });
+});
 
 describe('Button', () => {
   // A second tap on a loading button would run the action twice.

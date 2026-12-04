@@ -8,7 +8,7 @@ import { Avatar, ignore, Page } from './parts';
 export default function InstancesMockup() {
   return (
     <Page>
-      <SectionHeader title="Your server" variant="eyebrow" />
+      <SectionHeader title="Your server" />
       <Group>
         <Row
           leading={{ icon: 'server' }}
@@ -17,7 +17,7 @@ export default function InstancesMockup() {
           trailing={<StatusTag intent="ready" label="Connected" />}
         />
       </Group>
-      <SectionHeader title="Shared with you" variant="eyebrow" />
+      <SectionHeader title="Shared with you" />
       <Group>
         <Row
           leading={{ element: <Avatar initials="HT" /> }}
