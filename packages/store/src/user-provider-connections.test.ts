@@ -127,11 +127,11 @@ it('remembers the account chosen with a session model', async () => {
   expect(await connections.sessionConnection(session.id, 'lena')).toBeNull();
 });
 
-it("copies every existing account as its person's default on upgrade", async () => {
+it('preserves existing defaults on upgrade and refuses a lossy rollback', async () => {
   const raw = createRawDb();
   try {
     const migrator = new Migrator({ db: raw.db, provider: migrationProvider });
-    const before = await migrator.migrateTo('0255_session_issue_links');
+    const before = await migrator.migrateTo('0256_secret_usage_audit');
     if (before.error) throw new Error('Migration failed', { cause: before.error });
     const cipher = createSecretCipher('cd'.repeat(32));
     await sql`insert into users (id, role, status) values ('lena', 'member', 'active'),
@@ -153,6 +153,17 @@ it("copies every existing account as its person's default on upgrade", async () 
       kind: 'personal',
       isDefault: true,
     });
+    const secondary = await store.add('max', 'claude', { credential: 'secondary' });
+    const blocked = await migrator.migrateDown();
+    expect(blocked.error).toMatchObject({ message: expect.stringContaining('would be lost') });
+    expect(await store.getById(secondary)).toMatchObject({ credential: 'secondary' });
+
+    await store.remove('max', secondary);
+    const rollback = await migrator.migrateDown();
+    if (rollback.error) throw new Error('Rollback failed', { cause: rollback.error });
+    const rows = await sql<{ credential: string }>`select credential from user_provider_connections
+      where user_id = 'max' and provider = 'claude'`.execute(raw.db);
+    expect(rows.rows.map((row) => cipher.decrypt(row.credential))).toEqual(['max-claude']);
   } finally {
     await raw.close();
   }

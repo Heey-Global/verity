@@ -65,6 +65,18 @@ export const providerConnectionsMigration: Migration = {
     await sql`drop table user_provider_connections`.execute(db);
   },
   async down(db: Kysely<unknown>): Promise<void> {
+    const unrepresentable = await sql`select 1 from provider_connections c
+      where c.kind <> 'personal' or not exists (
+        select 1 from user_provider_defaults d
+        where d.connection_id = c.id and d.user_id = c.owner_id and d.provider = c.provider
+      )
+      limit 1`.execute(db);
+    if (unrepresentable.rows.length > 0) {
+      throw new Error(
+        'Cannot revert provider connections while accounts without a personal default would be lost',
+      );
+    }
+
     await sql`create table user_provider_connections (
       user_id text not null references users(id) on delete cascade,
       provider text not null check (provider in ('claude', 'codex', 'opencode')),
@@ -79,9 +91,8 @@ export const providerConnectionsMigration: Migration = {
         (user_id, provider, credential, base_url, models, updated_at)
       select c.owner_id, c.provider, c.credential, c.base_url, c.models, c.updated_at
       from provider_connections c
-      join user_provider_defaults d on d.connection_id = c.id and d.user_id = c.owner_id`.execute(
-      db,
-    );
+      join user_provider_defaults d on d.connection_id = c.id and d.user_id = c.owner_id
+        and d.provider = c.provider`.execute(db);
     await sql`alter table session_user_models drop column connection_id`.execute(db);
     await sql`drop table user_provider_defaults`.execute(db);
     await sql`drop table provider_connections`.execute(db);

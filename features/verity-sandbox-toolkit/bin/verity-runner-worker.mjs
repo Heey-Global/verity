@@ -34024,7 +34024,8 @@ var startTurnRequestSchema = import_zod22.z.strictObject({
   sessionEnv: import_zod22.z.strictObject({
     VERITY_SESSION_BACKEND: boundedString(256).optional(),
     VERITY_SESSION_MODEL: boundedString(256).optional(),
-    VERITY_SESSION_ID: boundedString(256).optional()
+    VERITY_SESSION_ID: boundedString(256).optional(),
+    VERITY_SESSION_ACCOUNT: boundedString(256).optional()
   }).optional()
 }).superRefine((request2, context) => {
   const worktree = resolve3(request2.worktree);
