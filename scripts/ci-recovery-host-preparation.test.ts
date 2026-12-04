@@ -228,8 +228,9 @@ describe('recovery matrix legs', () => {
     }
   };
 
+  const scenarios = (source: string) => source.split(/^echo '--- recovery: /m).slice(1);
+
   it('assigns every recovery scenario to exactly one part', () => {
-    const scenarios = (source: string) => source.split(/^echo '--- recovery: /m).slice(1);
     const name = (scenario: string) => scenario.split("'\n", 1)[0];
     const assigned = parts.flatMap(([, part, body]) => {
       const covered = scenarios(body);
@@ -251,13 +252,17 @@ describe('recovery matrix legs', () => {
 
   it('checks recovery after aborts on both rejection and acceptance hosts', () => {
     const body = (name: string) => parts.find(([, part]) => part === name)?.[2] ?? '';
-    expect(body('rejection')).toMatch(
-      /successful restore after all aborts'\n[\s\S]*?^run_driver assert-restored$/m,
-    );
+    const rejection = scenarios(body('rejection'));
+    expect(rejection.at(-1)).toMatch(/^successful restore after all aborts'\n/);
+    expect(rejection.at(-1)).toMatch(/^run_driver assert-restored$/m);
     // Keep publication abort and the installer acceptance on the same host.
-    expect(body('acceptance')).toMatch(
-      /interrupted publication and abort restore only owned resources'\n[\s\S]*?^run_driver assert-aborted\n\necho '--- recovery: preserved identity/m,
+    const [publication, preserved] = scenarios(body('acceptance'));
+    expect(publication).toMatch(
+      /^interrupted publication and abort restore only owned resources'\n/,
     );
+    expect(publication).toMatch(/^run_driver assert-aborted$/m);
+    expect(preserved).toMatch(/^preserved identity,/);
+    expect(preserved).toMatch(/^activate_installer$/m);
   });
 
   it('runs distinct parts against the same candidate archive', async () => {
