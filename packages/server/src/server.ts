@@ -298,7 +298,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     describePushSession,
     vulnerabilitySessions,
     onPrStatus: (session, status) => {
-      sessionIssueLinks.observePullRequest(session.sessionId, status);
+      sessionIssueLinks.observePullRequestStatus(session.sessionId, status);
       prEvents(session, status);
     },
     // Bound below, once the session rows it announces are installed.

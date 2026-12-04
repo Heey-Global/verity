@@ -313,6 +313,10 @@ export function createSessionIssueLinks(deps: SessionIssueLinkDeps) {
         ? { repositoryId: home.id, number: branchNumber }
         : null;
     if (request.action === 'remove') {
+      // Unknown, the branch's issue could not be removed, and the next read
+      // of the branch would link it again after an answer saying it is gone.
+      if (branch === undefined)
+        return { ok: false, status: 503, error: "the session's branch could not be read" };
       const { chosen } = await linksOf(session.sessionId);
       const removed = chosen ? [chosen] : [];
       if (branchIssue && !(chosen && sameKey(chosen, branchIssue))) removed.push(branchIssue);
@@ -356,15 +360,25 @@ export function createSessionIssueLinks(deps: SessionIssueLinkDeps) {
     return { ok: true, issue: (await issueFor(session, branch)) ?? null };
   };
 
-  /** Reads the session's issues again on the next row: a pull request of the
-   * session merged, which may have closed them. */
-  const expire = (sessionId: string): void => {
+  /** Whether each session's pull request was last reported merged. */
+  const merged = new Map<string, boolean>();
+  /**
+   * Told every pull request status of a session. When it turns merged, which
+   * may have closed its issues, they are read again on the next row instead
+   * of after their age. Only the change counts: a merged pull request is
+   * reported again with every later poll.
+   */
+  const observePullRequest = (sessionId: string, phase: string | undefined): void => {
+    const isMerged = phase === 'merged';
+    const was = merged.get(sessionId) ?? false;
+    remember(merged, sessionId, isMerged, MAX_LINK_STATES);
+    if (!isMerged || was) return;
     for (const entry of states.values()) {
       if (entry.sessions.has(sessionId) && !entry.reading) entry.at = 0;
     }
   };
 
-  return { issueFor, change, expire };
+  return { issueFor, change, observePullRequest };
 }
 
 export type SessionIssueLinks = ReturnType<typeof createSessionIssueLinks>;
@@ -415,7 +429,7 @@ export function createServerSessionIssueLinks(
   announce: (sessionId: string) => void,
 ): SessionIssueLinks & {
   /** Told every pull request status of a session (ADR 0033). */
-  observePullRequest: (sessionId: string, status: PullRequestStatus | null) => void;
+  observePullRequestStatus: (sessionId: string, status: PullRequestStatus | null) => void;
 } {
   const { deps } = ctx;
   const repositoryFor = deps.projectRepository;
@@ -438,11 +452,8 @@ export function createServerSessionIssueLinks(
   });
   return {
     ...links,
-    // A merge may close the issues it names; reading them again on the next
-    // row shows that within moments instead of after the state's age.
-    observePullRequest: (sessionId, status) => {
-      if (status?.phase === 'merged') links.expire(sessionId);
-    },
+    observePullRequestStatus: (sessionId, status) =>
+      links.observePullRequest(sessionId, status?.phase),
   };
 }
 

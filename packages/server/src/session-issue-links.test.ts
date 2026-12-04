@@ -215,10 +215,16 @@ describe('automatic links', () => {
     await service.issueFor(session, 'fix/123-login');
     await settle();
     issues.set('app#123', { state: 'closed', title: 'Login' });
-    service.expire('s');
+    service.observePullRequest('s', 'open');
+    service.observePullRequest('s', 'merged');
     await service.issueFor(session, 'fix/123-login');
     await settle();
     expect(await service.issueFor(session, 'fix/123-login')).toBeNull();
+    // Every later poll reports the pull request merged again: no new reads.
+    service.observePullRequest('s', 'merged');
+    await service.issueFor(session, 'fix/123-login');
+    await settle();
+    expect(viewIssue).toHaveBeenCalledTimes(2);
   });
 
   it('keeps the plain number for a session without a project', async () => {
@@ -310,6 +316,16 @@ describe('changing the link', () => {
       source: 'branch',
       number: 131,
     });
+  });
+
+  it('refuses to remove while the branch is unknown, instead of answering a removal that a read undoes', async () => {
+    const service = links();
+    expect(await service.change(session, undefined, { action: 'remove' })).toMatchObject({
+      ok: false,
+      status: 503,
+    });
+    expect(changed).toEqual([]);
+    expect(await service.issueFor(session, 'fix/123-login')).toMatchObject({ number: 123 });
   });
 
   it('removing a picked issue does not fall back to the branch issue', async () => {
