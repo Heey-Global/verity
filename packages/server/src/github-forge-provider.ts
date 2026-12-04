@@ -72,6 +72,9 @@ const GITHUB_RUNS_PAGE_SIZE = 30;
 const GITHUB_OPEN_HEAD_PAGES = 3;
 const DAY_MS = 86_400_000;
 
+/** How long discovery keeps a repository's default branch. */
+const DEFAULT_BRANCH_MS = 60 * 60_000;
+
 /** The lower bound of the workflow runs discovery reads: seven days back,
  * rounded down to the day, so the window spans seven to eight days. A bound
  * that moved with every read made each URL new, so GitHub could never answer
@@ -206,6 +209,15 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
     (value) => value.inFlight !== undefined || value.tokenRead !== undefined,
   );
   const discoveryFailureCooldowns = new GitHubPollCache<string, number>();
+  /**
+   * The default branch discovery last read per repository. Discovery needs only
+   * that field, and GitHub never confirms the repository resource with 304: its
+   * answer carries fields such as `pushed_at` that move with every push, so each
+   * QA monitoring pass spent a charged request on it. A renamed default branch is
+   * seen up to {@link DEFAULT_BRANCH_MS} late; until then runs on the new name
+   * are left out of discovery. A failed read is not kept.
+   */
+  const defaultBranches = new GitHubPollCache<string, { branch: string; until: number }>(512);
   const prFailureCooldownFor = (
     owner: string,
     repo: string,
@@ -325,10 +337,22 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
         return body;
       };
       const errors: NonNullable<import('./forge-provider.js').ForgeDiscoveryPage['errors']> = [];
-      const repository = (await read('').catch((error) => {
-        errors.push(observationFailure(error, 'repository'));
-        return { default_branch: null };
-      })) as { default_branch: string | null };
+      const known = defaultBranches.get(key);
+      const repository =
+        known !== undefined && Date.now() < known.until
+          ? { default_branch: known.branch }
+          : ((await read('').then(
+              (body) => {
+                const branch = (body as { default_branch?: unknown }).default_branch;
+                if (typeof branch === 'string' && branch !== '')
+                  defaultBranches.set(key, { branch, until: Date.now() + DEFAULT_BRANCH_MS });
+                return body;
+              },
+              (error: unknown) => {
+                errors.push(observationFailure(error, 'repository'));
+                return { default_branch: null };
+              },
+            )) as { default_branch: string | null });
       const pulls = (await read(
         `pulls?state=open&per_page=${GITHUB_DISCOVERY_PAGE_SIZE}&page=${page}`,
       ).catch((error) => {
