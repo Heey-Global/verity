@@ -982,7 +982,7 @@ async function serveUpdaterRequest(
     return;
   }
   if (path.startsWith('/v1/postgres')) {
-    await servePostgresRequest(req.method, path, await readBody(req), res, options);
+    await servePostgresRequest(req.method, path, () => readBody(req), res, options);
     return;
   }
   if (path === '/v1/agent-seed') {

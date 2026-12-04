@@ -816,7 +816,22 @@ async function switchOver(context: Context, record: PostgresUpgradeRecord): Prom
 }
 
 /** Put the old major back on its untouched cluster and move the new one aside. */
-async function putBack(context: Context, record: PostgresUpgradeRecord): Promise<void> {
+/** The target image is serving and reports the target major, or this throws. */
+async function provenTarget(
+  context: Context,
+  record: PostgresUpgradeRecord,
+): Promise<{ id: string; image: string; volume: string }> {
+  const now = await serving(context);
+  const major = await provenMajor(context, now.id, now.image);
+  if (now.image !== record.toImage || major !== record.toMajor)
+    throw new Error(
+      `PostgreSQL ${String(major)} on ${now.image} is serving, not ${String(record.toMajor)}`,
+    );
+  return now;
+}
+
+/** `false` when the old major is back but the new cluster still sits at `<to>/`. */
+async function putBack(context: Context, record: PostgresUpgradeRecord): Promise<boolean> {
   const { docker } = context.options;
   await reclaimStaging(context);
   const current = await serving(context);
@@ -847,7 +862,9 @@ async function putBack(context: Context, record: PostgresUpgradeRecord): Promise
     context.log(
       `the PostgreSQL ${String(record.toMajor)} cluster was not moved aside: ${describe(error)}`,
     );
+    return false;
   }
+  return true;
 }
 
 /**
@@ -879,10 +896,7 @@ export async function runPostgresMajorUpgrade(options: PostgresMajorUpgradeOptio
       await switchOver(context, record);
       record = await save(context, record, 'switched');
     }
-    if (record.phase === 'switched') {
-      const now = await serving(context);
-      await provenMajor(context, now.id, now.image);
-    }
+    if (record.phase === 'switched') await provenTarget(context, record);
   } catch (error) {
     context.log(`PostgreSQL ${String(record.toMajor)} upgrade failed: ${describe(error)}`);
     try {
@@ -913,7 +927,8 @@ export async function releasePostgresMajorUpgrade(
   // Recorded before the old cluster moves: from here on the upgrade is kept, and a
   // rollback must not look for the old cluster where it no longer is.
   record = await save(context, record, 'releasing');
-  const current = await serving(context);
+  // The old cluster moves only from under a server that is not using it.
+  const current = await provenTarget(context, record);
   await onVolume(context, 'upgrade-release', record.toImage, current.volume, RELEASE);
   await save(context, record, 'released');
   context.log(
@@ -960,8 +975,9 @@ export async function revertPostgresMajorUpgrade(
   }
   const context = contextOf(options);
   record = await save(context, record, 'reverting', { failure: reason });
+  let settled: boolean;
   try {
-    await putBack(context, record);
+    settled = await putBack(context, record);
   } catch (error) {
     // The old major cannot come back (its cluster is gone, or it will not serve). If the
     // new one is serving and proven, keep it: the Server image is the same on both sides,
@@ -1004,5 +1020,7 @@ export async function revertPostgresMajorUpgrade(
     );
     return;
   }
-  await save(context, record, 'reverted');
+  // Left `reverting` while <to>/ is still in place: a later rollback pass retries the
+  // move, and a new request is refused before any window opens rather than inside it.
+  if (settled) await save(context, record, 'reverted');
 }

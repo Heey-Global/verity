@@ -485,7 +485,10 @@ describe('a guided PostgreSQL major upgrade', () => {
     await revertPostgresMajorUpgrade(await h.options());
     expect(h.replaced.map((entry) => entry.image)).toEqual([NEW, OLD]);
     expect(h.postgres.image).toBe(OLD);
-    expect((await readPostgresUpgrade(h.state))?.phase).toBe('reverted');
+    // Not settled while 19/ is still in place: a new request is refused before any
+    // window, and the next rollback pass retries the move.
+    expect((await readPostgresUpgrade(h.state))?.phase).toBe('reverting');
+    expect(listing(h.volume)).toEqual(['18', '19']);
   });
 
   it('keeps the proven new major when the old cluster cannot be put back', async () => {

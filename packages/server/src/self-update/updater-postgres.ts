@@ -177,7 +177,8 @@ export async function acceptPostgresUpgrade(
 export async function servePostgresRequest(
   method: string | undefined,
   path: string,
-  body: string | null,
+  /** Read only for the POST route, so the advisory status read cannot fail on it. */
+  body: () => Promise<string | null>,
   res: ServerResponse,
   options: UpdaterPostgresOptions,
 ): Promise<void> {
@@ -194,7 +195,7 @@ export async function servePostgresRequest(
     res.writeHead(404).end(JSON.stringify({ error: 'not found' }));
     return;
   }
-  const request = parsePostgresUpgradeRequest(body);
+  const request = parsePostgresUpgradeRequest(await body());
   if (request === null) {
     res.writeHead(400).end(JSON.stringify({ error: 'invalid-request' }));
     return;
