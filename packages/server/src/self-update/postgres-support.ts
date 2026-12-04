@@ -19,7 +19,7 @@ export const POSTGRES_SUPPORT_LABEL = 'org.verity.postgres-support';
 
 export type PostgresSupportState = 'supported' | 'ending';
 
-export interface PostgresSupportedMajor {
+interface PostgresSupportedMajor {
   readonly major: number;
   readonly support: PostgresSupportState;
   readonly image: string;
