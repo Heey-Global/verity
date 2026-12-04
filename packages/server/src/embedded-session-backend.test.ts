@@ -13,6 +13,7 @@ import { CONTROL_PLANE_PROJECT_ID } from './control-plane-project.js';
 vi.mock('./turn-sandbox.js', () => ({
   resolveTurnSandbox: vi.fn(),
   resolveTurnAccount: vi.fn(),
+  SESSION_ACCOUNT_UNAVAILABLE: 'account unavailable',
 }));
 vi.mock('./sandbox-turn-readiness.js', () => ({ waitForSandboxTurnReadiness: vi.fn() }));
 

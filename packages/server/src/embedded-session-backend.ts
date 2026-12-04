@@ -13,7 +13,11 @@ import type { DockerClient } from './docker.js';
 import { projectClonePath, type ProvisionerImpl } from './provisioner.js';
 import type { createEmbeddedSandboxTurnPreparation } from './embedded-sandbox-turn-preparation.js';
 import type { createEmbeddedAgentGatewayReadiness } from './embedded-agent-gateway-routing.js';
-import { resolveTurnAccount, resolveTurnSandbox } from './turn-sandbox.js';
+import {
+  resolveTurnAccount,
+  resolveTurnSandbox,
+  SESSION_ACCOUNT_UNAVAILABLE,
+} from './turn-sandbox.js';
 import { sessionAccountEnv } from './session-account-env.js';
 import { sandboxIdentity, sandboxRunnerDir } from './sandbox-identity.js';
 import {
@@ -333,6 +337,10 @@ export function createEmbeddedSessionBackend(
           isClaudeSession,
           egressActive: claudeEgressActive,
         });
+        // A named account travels only in the routed placeholder; without the
+        // route the turn would run on whatever login the agent finds instead.
+        if (turnAccount.connectionId !== undefined && isClaudeSession && !egressRouted)
+          throw new Error(SESSION_ACCOUNT_UNAVAILABLE);
         return new DockerExecBackend({
           containerName: sandbox.containerName,
           hostProjectRoot: projectClonePath(hostCloneRoot, project),
