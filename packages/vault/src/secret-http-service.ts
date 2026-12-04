@@ -51,6 +51,13 @@ const REQUEST_FRAME_TIMEOUT_MS = 5_000;
 /** Covers three Doppler attempts, the DNS answer, the approval and the 15 s upstream call. */
 const CLIENT_TIMEOUT_MS = 120_000;
 const MAX_CONNECTIONS = 32;
+/**
+ * Every Doppler download of one connection shares this budget: a JWT can read four values,
+ * each allowed three 15 s attempts, which alone would outlast the Server's wait. Ending
+ * here leaves the address check, the approval and the 15 s upstream call inside it, and
+ * reports a Doppler timeout instead of a Server-side give-up.
+ */
+const RESOLUTION_BUDGET_MS = 75_000;
 /** How long the Safe holds a built credential while the Server commits the approval. */
 const DECISION_TIMEOUT_MS = 30_000;
 const JWT_MESSAGE = /^[A-Za-z0-9 _.,:;()'`/-]{1,300}$/u;
@@ -142,8 +149,10 @@ const errorFrameSchema = z
 export type SecretHttpSource = z.infer<typeof secretSourceSchema>;
 /** One value to release: a {@link SecretHttpSource} without the request's reference. */
 export type SecretReleaseSource = Omit<SecretHttpSource, 'reference'>;
+/** `signal` fires when the connection's resolution budget runs out or the Server leaves. */
 type SafeSecretResolver = (
   source: SecretReleaseSource & { projectId: string },
+  signal: AbortSignal,
 ) => Promise<Uint8Array>;
 
 /**
@@ -250,16 +259,20 @@ export async function startSecretHttpServer(options: {
   resolveSecret?: SafeSecretResolver;
   /** Test seam; production uses the guarded HTTPS transport. */
   transport?: RestrictedHttpJsonTransport;
+  /** Test seam for the shared Doppler budget of one connection. */
+  resolutionBudgetMs?: number;
 }): Promise<SecretHttpServer> {
+  const resolutionBudgetMs = options.resolutionBudgetMs ?? RESOLUTION_BUDGET_MS;
   const resolveSecret: SafeSecretResolver =
     options.resolveSecret ??
-    ((source) =>
+    ((source, signal) =>
       resolveDopplerProjectSecret({
         projectId: source.projectId,
         dopplerProject: source.dopplerProject,
         dopplerConfig: source.dopplerConfig,
         secretName: source.secretName,
         token: Buffer.from(source.token, 'utf8'),
+        signal,
       }));
   const transport = options.transport ?? createNodeRestrictedHttpJsonTransport();
   await prepareControlSocketPath({
@@ -271,7 +284,7 @@ export async function startSecretHttpServer(options: {
   const server = createServer((socket) => {
     sockets.add(socket);
     socket.once('close', () => sockets.delete(socket));
-    void serveConnection(socket, resolveSecret, transport);
+    void serveConnection(socket, resolveSecret, transport, resolutionBudgetMs);
   });
   server.maxConnections = MAX_CONNECTIONS;
   await listenUnix(server, options.socketPath);
@@ -306,10 +319,11 @@ async function serveRelease(
   socket: Socket,
   frame: z.infer<typeof releaseFrameSchema>,
   resolveSecret: SafeSecretResolver,
+  resolution: AbortSignal,
 ): Promise<void> {
   let value: Uint8Array | undefined;
   try {
-    value = await resolveSecret({ ...frame.source, projectId: frame.projectId });
+    value = await resolveSecret({ ...frame.source, projectId: frame.projectId }, resolution);
     if (value.length === 0 || value.length > RELEASE_VALUE_BYTES) {
       throw new RestrictedHttpJsonRejectedError();
     }
@@ -326,10 +340,13 @@ async function serveConnection(
   socket: Socket,
   resolveSecret: SafeSecretResolver,
   transport: RestrictedHttpJsonTransport,
+  resolutionBudgetMs: number,
 ): Promise<void> {
   const frames = frameReader(socket);
   const aborted = new AbortController();
   socket.once('close', () => aborted.abort());
+  // Created per connection, so the budget starts when the Server connects.
+  const resolution = AbortSignal.any([aborted.signal, AbortSignal.timeout(resolutionBudgetMs)]);
   try {
     const first = await withTimeout(frames.next(), REQUEST_FRAME_TIMEOUT_MS);
     if (statusRequestSchema.safeParse(first).success) {
@@ -338,7 +355,7 @@ async function serveConnection(
     }
     const release = releaseFrameSchema.safeParse(first);
     if (release.success) {
-      await serveRelease(socket, release.data, resolveSecret);
+      await serveRelease(socket, release.data, resolveSecret, resolution);
       return;
     }
     const parsed = useHttpFrameSchema.safeParse(first);
@@ -355,7 +372,7 @@ async function serveConnection(
       resolveSecret: async (reference) => {
         const source = sources.get(reference);
         if (source === undefined) throw new RestrictedHttpJsonRejectedError();
-        return resolveSecret({ ...source, projectId: frame.projectId });
+        return resolveSecret({ ...source, projectId: frame.projectId }, resolution);
       },
       // Called by the transport after the address check, right before connecting.
       consumeApproval: async (requestHash) => {
