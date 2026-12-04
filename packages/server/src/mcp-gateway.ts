@@ -96,6 +96,7 @@ const DOPPLER_RESOLUTION_PHASES = new Set([
   'Doppler request timeout',
   'Doppler response status',
   'Doppler response format',
+  'Secret Safe connection',
 ]);
 const SAFE_BINDING_MESSAGE = /^[A-Za-z0-9 _./`:,()-]{1,2000}$/u;
 const SAFE_PROJECT_CONFIGURATION = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}@v[1-9]\d{0,15}$/u;

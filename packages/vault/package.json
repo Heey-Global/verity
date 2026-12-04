@@ -18,5 +18,9 @@
   },
   "scripts": {
     "build": "tsc -b"
+  },
+  "dependencies": {
+    "@verity/secret-contracts": "*",
+    "zod": "4.6.7"
   }
 }

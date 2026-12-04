@@ -8,6 +8,11 @@ import {
   type CodexCredentialUpdate,
 } from './agent-gateway-control.js';
 import type { Socket } from 'node:net';
+import {
+  secretHttpSocketPath,
+  startSecretHttpServer,
+  type SecretHttpServer,
+} from './secret-http-service.js';
 import { AgentGatewayPersonalCredentials } from './agent-gateway-personal.js';
 import {
   buildClaudeEgressPeerBindings,
@@ -65,6 +70,8 @@ export async function startAgentGatewayRuntime(options: {
   /** Override where finished Codex egress requests are recorded. */
   onCodexRequestEnd?: CodexEgressRequestObserver;
   startCodexGateway?: (options: CodexEgressGatewayOptions) => Promise<CodexEgressGateway>;
+  /** Brokered HTTP delivery socket; defaults to `secret-http.sock` beside the control socket. */
+  secretHttpSocketPath?: string;
 }): Promise<AgentGatewayRuntime> {
   let configuration: AgentGatewayConfiguration | undefined;
   let accessToken: string | undefined;
@@ -432,7 +439,11 @@ export async function startAgentGatewayRuntime(options: {
     },
   });
   let health: Server | undefined;
+  let secretHttp: SecretHttpServer | undefined;
   try {
+    secretHttp = await startSecretHttpServer({
+      socketPath: options.secretHttpSocketPath ?? secretHttpSocketPath(options.controlSocketPath),
+    });
     health = createServer((request, response) => {
       if (request.method !== 'GET' || request.url !== '/healthz') {
         response.writeHead(404).end();
@@ -462,13 +473,19 @@ export async function startAgentGatewayRuntime(options: {
         await Promise.all([
           closeHealth(health!),
           control.close(),
+          secretHttp?.close(),
           listener?.close(),
           codexListener?.close(),
         ]);
       },
     };
   } catch (error) {
-    await Promise.all([control.close(), listener?.close(), codexListener?.close()]);
+    await Promise.all([
+      control.close(),
+      secretHttp?.close(),
+      listener?.close(),
+      codexListener?.close(),
+    ]);
     throw error;
   }
 }

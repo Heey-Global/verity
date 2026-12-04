@@ -439,6 +439,14 @@ and the Agent Gateway name, so one certificate serves both listeners. The Compos
 service key, the container name and the DNS identity are all
 `verity-agent-gateway`.
 
+The gateway also performs brokered HTTP requests (`verity_http_request`): it
+fetches the referenced Doppler values, builds the credential header or signs the
+JWT, refuses internal destinations and redacts the response. The Server talks to
+it over `secret-http.sock`, next to the control socket on the same volume, and
+keeps the approval itself. Run the gateway from the same image as the Server. A
+gateway from an older release does not offer this socket, and brokered HTTP then
+fails with a Secret Safe connection error instead of falling back to the Server.
+
 After unlocking Verity, verify connector forwarding, stable-name TLS, exact
 provisioning, and non-member denial from the Docker host. Supplying a second,
 not-yet-recreated container exercises the full isolation gate; the one-container

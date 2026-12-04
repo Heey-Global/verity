@@ -17,3 +17,7 @@ export * from './egress-stream.js';
 export * from './opencode-egress-policy.js';
 export * from './provider-connection-placeholder.js';
 export * from './spill-cipher.js';
+export * from './doppler-secret-download.js';
+export * from './brokered-jwt.js';
+export * from './restricted-http-json-connector.js';
+export * from './secret-http-service.js';
