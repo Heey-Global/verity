@@ -299,8 +299,8 @@ describe('createProcessAgentLoginService', () => {
     });
   });
 
-  afterEach(() => {
-    service?.close();
+  afterEach(async () => {
+    await service?.close();
     process.env.PATH = originalPath;
     delete process.env.VERITY_FAKE_AGENT_LOGIN_MODE;
     rmSync(tempRoot, { recursive: true, force: true });
@@ -340,7 +340,7 @@ describe('createProcessAgentLoginService', () => {
   // never the instance login.
   it("stores a person's own login for them and hides it from everyone else", async () => {
     const personal: Array<[string, string, string]> = [];
-    service.close();
+    await service.close();
     service = createProcessAgentLoginService({
       updateSettings: async (patch) => {
         updates.push(patch);
@@ -375,7 +375,7 @@ describe('createProcessAgentLoginService', () => {
         message: 'Login timed out. Start a new login and try again.',
       });
     } finally {
-      shortLived.close();
+      await shortLived.close();
     }
   });
 
@@ -511,7 +511,7 @@ describe('createProcessAgentLoginService', () => {
     const marker = join(tempRoot, 'login-writing');
     await vi.waitFor(() => expect(existsSync(marker)).toBe(true), { timeout: 5000 });
     const loginDir = readFileSync(marker, 'utf8');
-    service.close();
+    await service.close();
     await vi.waitFor(() => expect(existsSync(loginDir)).toBe(false), { timeout: 5000 });
     expect(updates).toEqual([]);
   });

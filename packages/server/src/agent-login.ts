@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { stopLoginProcess } from './agent-login-process.js';
 import type { VeritySettingsPatch } from '@verity/store';
 
 type AgentLoginProvider = 'claude' | 'codex';
@@ -34,7 +35,7 @@ export interface AgentLoginService {
   start(provider: AgentLoginProvider, owner?: string): Promise<AgentLoginPublic>;
   get(sessionId: string, requester?: string): Promise<AgentLoginPublic>;
   submitCode(sessionId: string, code: string, requester?: string): Promise<AgentLoginPublic>;
-  close(): void;
+  close(): void | Promise<void>;
 }
 
 export type AgentLoginSettingsUpdater = (patch: VeritySettingsPatch) => Promise<void>;
@@ -57,6 +58,7 @@ interface LoginSession {
   output: string;
   cleanupTimer: NodeJS.Timeout;
   submitTimer: NodeJS.Timeout | null;
+  cleanupDone: Promise<void> | null;
 }
 
 const MAX_OUTPUT_CHARS = 48_000;
@@ -275,25 +277,29 @@ export function createProcessAgentLoginService(options: {
     | ((userId: string, provider: AgentLoginProvider, credential: string) => Promise<void>)
     | undefined;
   sessionTtlMs?: number;
+  codeSubmitTimeoutMs?: number;
 }): AgentLoginService {
   const sessions = new Map<string, LoginSession>();
   const sessionTtlMs = options.sessionTtlMs ?? SESSION_TTL_MS;
 
-  const cleanup = (session: LoginSession): void => {
+  const cleanup = (session: LoginSession): Promise<void> => {
+    if (session.cleanupDone) return session.cleanupDone;
     clearTimeout(session.cleanupTimer);
     if (session.submitTimer) clearTimeout(session.submitTimer);
     const removeDirectory = () => rmSync(session.dir, { recursive: true, force: true });
-    if (session.child) {
-      session.child.once('close', removeDirectory);
-      session.child.kill('SIGTERM');
-    } else {
-      removeDirectory();
-    }
+    const child = session.child;
+    session.cleanupDone = child
+      ? stopLoginProcess(child).then(removeDirectory)
+      : Promise.resolve().then(removeDirectory);
+    return session.cleanupDone;
   };
 
   const fail = (session: LoginSession, message: string): void => {
     session.status = 'failed';
     session.message = message;
+    void cleanup(session).catch((error: unknown) => {
+      console.warn('verity: could not clean up provider login', error);
+    });
     if (session.submitTimer) {
       clearTimeout(session.submitTimer);
       session.submitTimer = null;
@@ -388,11 +394,11 @@ export function createProcessAgentLoginService(options: {
       child: null,
       output: '',
       submitTimer: null,
+      cleanupDone: null,
       cleanupTimer: setTimeout(() => {
         const current = sessions.get(id);
         if (!current || current.status === 'complete') return;
         fail(current, 'Login timed out. Start a new login and try again.');
-        cleanup(current);
       }, sessionTtlMs),
     };
     sessions.set(id, session);
@@ -427,6 +433,7 @@ export function createProcessAgentLoginService(options: {
     session.child = child;
 
     const collect = (chunk: Buffer): void => {
+      if (session.status === 'failed') return;
       session.output = `${session.output}${chunk.toString('utf8')}`.slice(-MAX_OUTPUT_CHARS);
       markFromOutput(session);
       if (session.provider === 'codex') {
@@ -443,7 +450,7 @@ export function createProcessAgentLoginService(options: {
     child.on('error', (error) => fail(session, error.message));
     child.on('close', () => {
       session.child = null;
-      if (!sessions.has(session.id)) return;
+      if (!sessions.has(session.id) || session.status === 'failed') return;
       const transcript = existsSync(transcriptPath) ? readFileSync(transcriptPath, 'utf8') : '';
       session.output = `${session.output}\n${transcript}`.slice(-MAX_OUTPUT_CHARS);
       markFromOutput(session);
@@ -500,16 +507,17 @@ export function createProcessAgentLoginService(options: {
           current,
           'Claude did not finish the login after the code was submitted. Start a new login and try again.',
         );
-      }, CLAUDE_CODE_SUBMIT_TIMEOUT_MS);
+      }, options.codeSubmitTimeoutMs ?? CLAUDE_CODE_SUBMIT_TIMEOUT_MS);
       if (typeof session.submitTimer === 'object' && 'unref' in session.submitTimer) {
         session.submitTimer.unref();
       }
       await maybeComplete(session);
       return toPublic(session);
     },
-    close(): void {
-      for (const session of sessions.values()) cleanup(session);
+    async close(): Promise<void> {
+      const pending = [...sessions.values()].map(cleanup);
       sessions.clear();
+      await Promise.all(pending);
     },
   };
 }

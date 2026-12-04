@@ -139,3 +139,35 @@ it('keeps members on personal accounts when opening a provider detail link', asy
   expect(screen.queryByText('Administrator controls')).toBeNull();
   expect(client.getVeritySettings).not.toHaveBeenCalled();
 });
+
+it('shows a personal Claude login timeout and starts a fresh attempt on retry', async () => {
+  jest.useFakeTimers();
+  const starting = login({
+    provider: 'claude',
+    status: 'starting',
+    verificationUri: null,
+    userCode: null,
+    needsCode: true,
+  });
+  const client = {
+    startProviderConnectionLogin: jest.fn().mockResolvedValue(starting),
+    getProviderConnectionLogin: jest
+      .fn()
+      .mockResolvedValue({
+        ...starting,
+        status: 'failed',
+        message: 'Login timed out. Start a new login and try again.',
+      }),
+  } as unknown as VerityClient;
+  render(<ConnectProviderView client={client} provider="claude" onDone={jest.fn()} />);
+  await waitFor(() => expect(client.startProviderConnectionLogin).toHaveBeenCalledTimes(1));
+  await act(async () => {
+    jest.advanceTimersByTime(2100);
+  });
+  expect(
+    await screen.findByText('Login timed out. Start a new login and try again.'),
+  ).toBeOnTheScreen();
+  fireEvent.press(screen.getByLabelText(/^Try again(,|$)/));
+  await waitFor(() => expect(client.startProviderConnectionLogin).toHaveBeenCalledTimes(2));
+  expect(client.startProviderConnectionLogin).toHaveBeenLastCalledWith('claude');
+});

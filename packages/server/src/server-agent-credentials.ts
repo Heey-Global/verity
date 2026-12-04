@@ -50,9 +50,7 @@ export function createServerAgentCredentials(ctx: ServerContext) {
         );
       },
     });
-  lifecycle.onClose(() => {
-    agentLogin.close();
-  });
+  lifecycle.onClose(() => agentLogin.close());
   return { storeAgentCredentials, persistPersonal, agentLogin, administratorAccounts };
 }
 
