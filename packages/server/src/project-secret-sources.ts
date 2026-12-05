@@ -1,7 +1,8 @@
 import type { EventStore, SafeSecretRow } from '@verity/store';
 
+import type { BrokeredDopplerBinding } from './brokered-doppler-binding.js';
 import type { DopplerPerson } from './doppler-credential.js';
-import { personForCredential } from './personless-credential.js';
+import { personForCredential, PersonlessTurnRefusedError } from './personless-credential.js';
 import { builtinSecretUnavailable, type BuiltinSecretReader } from './secret-access.js';
 import {
   BUILTIN_SOURCE_PREFIX,
@@ -9,16 +10,12 @@ import {
   type ProjectDopplerBinding,
 } from './doppler-secret-reference.js';
 
-/** Rules an agent can meet on the project's behalf. Any other rule, including one added
- *  later, keeps its secret from agents until it is handled here. */
-const AGENT_USAGE_RULES: ReadonlySet<string> = new Set(['everyone', 'code']);
+type BuiltinSecretUsageStore = Pick<
+  EventStore,
+  'safeSecrets' | 'hasProjectPermission' | 'projectSandboxes' | 'projectTeam'
+>;
 
-/**
- * Built-in secrets as sources an agent's reference resolves to (ADR 0035). Agents use a
- * secret on the project's behalf, so only project-owned secrets whose rule a member with
- * Code meets are usable; an "Only me" secret still claims its name, so `NAME` never
- * falls through to a Doppler secret of the same name.
- */
+/** Only recognized rule and owner combinations can resolve to Safe values. */
 export function builtinSecretSources(
   rows: readonly Pick<SafeSecretRow, 'id' | 'name' | 'version' | 'owner' | 'usage'>[],
 ): ProjectBuiltinSecret[] {
@@ -28,7 +25,10 @@ export function builtinSecretSources(
     secretId: row.id,
     name: row.name,
     version: row.version,
-    usable: row.owner.kind === 'project' && AGENT_USAGE_RULES.has(row.usage),
+    usable:
+      (row.owner.kind === 'project' && (row.usage === 'code' || row.usage === 'everyone')) ||
+      (row.owner.kind === 'person' && row.usage === 'owner'),
+    ...(row.owner.kind === 'person' ? { ownerId: row.owner.personId } : {}),
   }));
 }
 
@@ -47,35 +47,63 @@ export async function listProjectSecretSources<Binding extends ProjectDopplerBin
   return [...builtinSecretSources(secrets), ...bindings];
 }
 
-/**
- * Reads a built-in secret for one use. The approval named a version; a new value, a
- * deletion or a rule agents cannot meet ends it here, at the moment of use, and so does
- * a person who no longer has Code in the project. Work without a person acts for the
- * person `personForCredential` allows, exactly as a Doppler secret would (ADR 0023 §3).
- */
+async function authorizedBuiltinSecret(
+  store: BuiltinSecretUsageStore,
+  projectId: string,
+  binding: { secretId: string; name: string; version: number },
+  actorId: string | null,
+) {
+  const row = await store.safeSecrets.get(projectId, binding.secretId);
+  if (!row) throw builtinSecretUnavailable(binding.name, 'was deleted after approval');
+  if (row.usage === 'owner' && (row.owner.kind !== 'person' || row.owner.personId !== actorId))
+    throw builtinSecretUnavailable(binding.name, 'is unavailable to this person');
+  if (row.version !== binding.version)
+    throw builtinSecretUnavailable(binding.name, 'changed after approval; submit it again');
+  let userId: string;
+  try {
+    userId = await personForCredential(store, projectId, actorId);
+  } catch (error) {
+    if (error instanceof PersonlessTurnRefusedError)
+      throw builtinSecretUnavailable(binding.name, 'needs a person in this shared project');
+    throw error;
+  }
+  const permission =
+    row.usage === 'owner' && row.owner.kind === 'person'
+      ? 'execute'
+      : row.owner.kind === 'project' && row.usage === 'everyone'
+        ? 'execute'
+        : row.owner.kind === 'project' && row.usage === 'code'
+          ? 'code'
+          : undefined;
+  if (!permission || !(await store.hasProjectPermission(userId, projectId, permission)))
+    throw builtinSecretUnavailable(binding.name, 'is unavailable to this person');
+  return row;
+}
+
+/** Check each built-in entry of the exact snapshot before offering or accepting consent. */
+export async function assertBuiltinSnapshotUsage(
+  store: BuiltinSecretUsageStore,
+  projectId: string,
+  snapshot: BrokeredDopplerBinding,
+  userId: string | null,
+): Promise<void> {
+  for (const binding of snapshot.bindings) {
+    if ('storage' in binding) await authorizedBuiltinSecret(store, projectId, binding, userId);
+  }
+}
+
+/** Recheck the approved version, rule and current project rights before a value is opened. */
 export function createBuiltinSecretReader(
-  store: Pick<
-    EventStore,
-    'safeSecrets' | 'hasProjectPermission' | 'projectSandboxes' | 'projectTeam'
-  >,
+  store: BuiltinSecretUsageStore,
   personId: (person: DopplerPerson) => Promise<string | null>,
 ): BuiltinSecretReader {
   return async ({ projectId, secretId, name, version, person }) => {
-    const row = await store.safeSecrets.get(projectId, secretId);
-    if (row === undefined) throw builtinSecretUnavailable(name, 'was deleted after approval');
-    if (row.version !== version)
-      throw builtinSecretUnavailable(row.name, 'changed after approval; submit it again');
-    if (row.owner.kind !== 'project' || !AGENT_USAGE_RULES.has(row.usage))
-      throw builtinSecretUnavailable(row.name, 'is kept for a single person');
-    // Every rule needs a person; work without one only where the project allows it.
-    let userId: string;
-    try {
-      userId = await personForCredential(store, projectId, await personId(person));
-    } catch {
-      throw builtinSecretUnavailable(row.name, 'needs the person this work is done for');
-    }
-    if (row.usage === 'code' && !(await store.hasProjectPermission(userId, projectId, 'code')))
-      throw builtinSecretUnavailable(row.name, 'needs a person who can work with code');
+    const row = await authorizedBuiltinSecret(
+      store,
+      projectId,
+      { secretId, name, version },
+      await personId(person),
+    );
     const ownerKey = await store.safeSecrets.ownerKeyById(row.keyId);
     if (ownerKey === undefined) throw builtinSecretUnavailable(row.name, 'has no readable key');
     return {

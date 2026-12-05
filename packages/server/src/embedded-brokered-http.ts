@@ -2,7 +2,11 @@ import type { Database, EventStore } from '@verity/store';
 import type { Kysely } from 'kysely';
 import type { createStoreDopplerCredentials, DopplerPerson } from './doppler-credential.js';
 import { createSafeStorageClient, createSecretAccess, listSecretNames } from './secret-access.js';
-import { createBuiltinSecretReader, listProjectSecretSources } from './project-secret-sources.js';
+import {
+  assertBuiltinSnapshotUsage,
+  createBuiltinSecretReader,
+  listProjectSecretSources,
+} from './project-secret-sources.js';
 import { isBuiltinSource } from './doppler-secret-reference.js';
 import { createDefaultDopplerNames, type SafeSecretRouteDeps } from './safe-secret-routes.js';
 import { createPostgresSecretAuditLog } from './secret-audit-log.js';
@@ -55,6 +59,37 @@ export function createEmbeddedBrokeredHttp(
             isDefault: source.isDefault,
           },
     );
+  const authorizeBuiltinSnapshot = async (
+    projectId: string,
+    snapshot: ReturnType<typeof referencedSnapshot>,
+    person: DopplerPerson,
+  ) => {
+    if (snapshot.bindings.some((binding) => 'storage' in binding))
+      await assertBuiltinSnapshotUsage(
+        eventStore,
+        projectId,
+        snapshot,
+        await dopplerPersonId(person),
+      );
+  };
+  const authorizeBuiltinSecrets = async (
+    projectId: string,
+    bindings: readonly { secretAlias: string }[],
+    userId: string | null,
+  ) => {
+    if (bindings.length === 0) return;
+    const sources = await getBrokeredProjectBindings(projectId);
+    const builtinNames = new Set(sources.filter(isBuiltinSource).map(({ name }) => name));
+    const references = bindings
+      .map(({ secretAlias }) => secretAlias)
+      .filter((name) => builtinNames.has(name));
+    if (references.length > 0) {
+      // Only built-in references acquire a new rule check. Doppler retains its existing path.
+      await authorizeBuiltinSnapshot(projectId, referencedSnapshot(sources, references), {
+        userId,
+      });
+    }
+  };
   const readBuiltin = createBuiltinSecretReader(eventStore, dopplerPersonId);
   // Grants are kept per Doppler binding (ADR 0031): the ids of the project's
   // current bindings, against which a grant's binding id is checked.
@@ -103,6 +138,8 @@ export function createEmbeddedBrokeredHttp(
   });
 
   return {
+    authorizeBuiltinSecrets,
+    authorizeBuiltinSnapshot,
     brokeredHttpConsumptions,
     brokeredHttpGrants,
     getBrokeredProjectBindings,

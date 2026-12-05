@@ -966,14 +966,24 @@ export class ProjectTeamStore {
     projectId: string,
     userId: string,
     now = new Date(),
+    recordRemoval?: (tx: Transaction<Database>) => Promise<void>,
   ): Promise<{ lastProject: boolean }> {
     const removed = await this.db.transaction().execute(async (tx) => {
+      // Safe writes lock the project before looking at memberships. Take locks in
+      // the same order so a personal secret cannot be stored after its owner's removal.
+      await tx
+        .selectFrom('projects')
+        .select('id')
+        .where('id', '=', projectId)
+        .forNoKeyUpdate()
+        .execute();
       await this.requireChangeable(tx, projectId, userId);
       await tx
         .deleteFrom('project_memberships')
         .where('project_id', '=', projectId)
         .where('user_id', '=', userId)
         .execute();
+      await recordRemoval?.(tx);
       const remaining = await tx
         .selectFrom('project_memberships')
         .select('project_id')

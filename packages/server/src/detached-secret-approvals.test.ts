@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import type { Conductor } from '@verity/session';
+import type { EventStore, SafeSecretRow } from '@verity/store';
 
 import { configureDetachedSecretApprovals } from './detached-secret-approvals.js';
 import { referencedSnapshot } from './brokered-http-tool.js';
@@ -68,6 +69,8 @@ function harness({
   const decide = vi.fn(async () => ({ ...record, status: 'approved' as const }));
   const canExecute = vi.fn(async () => true);
   const snapshot = vi.fn(async () => record.authorizationSnapshot);
+  const getSecret = vi.fn<EventStore['safeSecrets']['get']>(async () => undefined);
+  const hasProjectPermission = vi.fn(async () => true);
   const validated: (boolean | undefined)[] = [];
   const resume = vi.fn<Conductor['resumeDetachedPermission']>(
     async (_id, _request, _actor, validate) => {
@@ -86,7 +89,8 @@ function harness({
     store: {
       getSession,
       projectDopplerBindings: { list: bindings },
-      safeSecrets: { list: async () => [] },
+      safeSecrets: { list: async () => [], get: getSecret },
+      hasProjectPermission,
     } as unknown as Parameters<typeof configureDetachedSecretApprovals>[0]['store'],
     approvals: {
       listApproved: async () => approved,
@@ -99,7 +103,17 @@ function harness({
     gateway: { authorizationSnapshot: snapshot },
     canExecute,
   });
-  return { provider, decide, canExecute, snapshot, getSession, resume, validated, retirePending };
+  return {
+    provider,
+    decide,
+    canExecute,
+    snapshot,
+    getSession,
+    resume,
+    validated,
+    retirePending,
+    getSecret,
+  };
 }
 
 it('restores the exact secret card without restoring a caller or executing a tool', async () => {
@@ -121,6 +135,50 @@ it('binds a restored decision to the answering user and retains the selected sco
   ).toBe(true);
   expect(canExecute).toHaveBeenCalledWith('user', 'project');
   expect(decide).toHaveBeenCalledWith('receipt', 'session', true, 'user', 'project');
+});
+
+it('allows a personal secret receipt only for the owner, including after a restart', async () => {
+  const builtin = {
+    storage: 'builtin',
+    bindingId: 'safe-secret:safe1',
+    secretId: 'safe1',
+    name: 'SERVICE_REGION',
+    version: 1,
+  };
+  const receipt = {
+    ...record,
+    authorizationSnapshot: JSON.stringify({ bindings: [builtin] }),
+  };
+  const { provider, decide, snapshot, getSecret, validated } = harness({
+    pending: [receipt],
+    approved: [{ ...receipt, status: 'approved', decidedBy: 'owner', scope: 'once' }],
+  });
+  snapshot.mockResolvedValue(receipt.authorizationSnapshot);
+  const allow = { behavior: 'allow' } as const;
+  const row: SafeSecretRow = {
+    id: builtin.secretId,
+    projectId: receipt.projectId,
+    name: builtin.name,
+    version: builtin.version,
+    owner: { kind: 'person', personId: 'owner' },
+    usage: 'owner',
+    createdBy: 'owner',
+    updatedBy: 'owner',
+    createdAt: new Date(0),
+    updatedAt: new Date(0),
+    keyId: 'key',
+    nonce: 'nonce',
+    ciphertext: 'sealed',
+  };
+  getSecret.mockResolvedValue(row);
+  expect(await provider.decide('session', 'receipt', allow, 'other', 'project')).toBe(false);
+  expect(decide).not.toHaveBeenCalled();
+  expect(await provider.decide('session', 'receipt', allow, 'owner', 'project')).toBe(true);
+  await provider.resumeApproved?.('session');
+  expect(validated).toEqual([true]);
+  getSecret.mockResolvedValue({ ...row, version: 2 });
+  await provider.resumeApproved?.('session');
+  expect(validated).toEqual([true]);
 });
 
 it.each(['provider', 'rights', 'project'] as const)(

@@ -14,6 +14,12 @@ import {
   priorManagedSandbox,
   managedRunProviderCurrent,
 } from './managed-dev-server-secrets.js';
+import type { ManagedDevServerManagerOptions } from './managed-dev-server-options.js';
+export type {
+  ManagedDevServerManagerOptions,
+  ManagedDevServerRuntime,
+  ManagedLocalShares,
+} from './managed-dev-server-options.js';
 import { ManagedDevServerLiveness } from './managed-dev-server-liveness.js';
 import { ManagedDevServerError } from './managed-dev-server-error.js';
 export { ManagedDevServerError };
@@ -27,7 +33,6 @@ import {
   type ManagedDevServerSecretBinding,
   ManagedDevServerInputError,
   ManagedDevServerPortsFullError,
-  type EventStore,
   type ManagedDevServerInstanceRecord,
   type ManagedDevServerRecord,
   type ProjectRecord,
@@ -57,94 +62,6 @@ export interface ManagedSessionCleanupSnapshot {
   sessionId: string;
   projectId: string | null;
   instanceIds: string[];
-}
-
-export interface ManagedDevServerRuntime {
-  startManagedServer(
-    project: ProjectRecord,
-    input: {
-      instanceId: string;
-      command: string;
-      worktree: string;
-      workdir: string;
-      env: Record<string, string>;
-      secrets?: { env: string; value: string }[];
-    },
-  ): Promise<{ ok: true } | { ok: false; reason: string }>;
-  stopManagedServer(project: ProjectRecord, instanceId: string): Promise<void>;
-  managedServerStatus(
-    project: ProjectRecord,
-    instanceId: string,
-  ): Promise<{ alive: boolean; exitCode: number | null }>;
-  managedServerLogs(project: ProjectRecord, instanceId: string, lines?: number): Promise<string>;
-  listListeningProcesses(
-    project: ProjectRecord,
-    options?: { fresh?: boolean },
-  ): Promise<ListeningProcess[]>;
-}
-
-/** The subset of the local preview manager a managed instance publishes through. */
-export interface ManagedLocalShares {
-  create(
-    sessionId: string,
-    input: {
-      targetPort: number;
-      ttlSeconds: number;
-      networkPort: number;
-      managedInstanceId?: string;
-    },
-  ): Promise<LocalPreviewShare>;
-  stop(id: string): Promise<boolean>;
-  list(sessionId: string): LocalPreviewShare[];
-  heldPorts(): Map<number, LocalPreviewShare>;
-  portOf(shareId: string): number | undefined;
-}
-
-export interface ManagedDevServerManagerOptions {
-  store: EventStore;
-  runtime: ManagedDevServerRuntime;
-  providerSnapshot?: (
-    projectId: string,
-    bindings: readonly ManagedDevServerSecretBinding[],
-  ) => Promise<ManagedServerProviderSnapshot | undefined>;
-  resolveSecrets?: (
-    projectId: string,
-    bindings: readonly ManagedDevServerSecretBinding[],
-    providerAuthority: string,
-    startedBy: string | null,
-  ) => Promise<{ env: string; value: string }[]>;
-  /**
-   * The person an agent's request acts for: the initiator of the session's running
-   * turn, null for a turn without one, undefined when no turn runs. Its Doppler
-   * connection resolves the server's secrets (ADR 0023 §3).
-   */
-  agentPerson?: ((sessionId: string) => Promise<string | null | undefined>) | undefined;
-  /**
-   * The container of the sandbox a server runs in (ADR 0023 §4): the original
-   * sandbox for its owner and for no person, the person's own sandbox otherwise.
-   * With `start`, a person's sandbox is started when it is not running. Absent,
-   * every server runs in the project's container.
-   */
-  sandboxContainer?:
-    | ((project: ProjectRecord, userId: string | null, start: boolean) => Promise<string>)
-    | undefined;
-  /** Defer supervision until durable preview ownership is loaded and the store is unlocked. */
-  canSupervise?: () => boolean;
-  sandboxRunning?: (containerName: string) => Promise<boolean>;
-  /** Absent when local previews are unavailable; entries then run without an address. */
-  localShares?: ManagedLocalShares | undefined;
-  /** The local preview range, the only ports anyone sees. */
-  networkPorts: readonly number[];
-  /** The session worktree as the sandbox sees it. */
-  sandboxWorktree(project: ProjectRecord, worktree: string): string;
-  /** Instances whose public link is live and must keep their network port. */
-  protectedInstances?: () => ReadonlySet<string>;
-  /** Pushes a refreshed listener snapshot to the app. */
-  refreshListeners?: (project: ProjectRecord) => Promise<void> | void;
-  /** Wakes a sleeping sandbox (ADR 0020) so a start does not fail on it. */
-  wakeSandbox?: (projectId: string, sessionId: string) => Promise<unknown>;
-  now?: () => number;
-  log?: (message: string, detail?: Record<string, unknown>) => void;
 }
 
 interface SessionContext {
@@ -442,6 +359,7 @@ export class ManagedDevServerManager {
     },
   ): Promise<ManagedDevServerRecord> {
     const { project } = await this.context(sessionId);
+    await this.authorizeAgentBindings(sessionId, project.id, input.secretBindings);
     return this.translate(() => this.servers.create({ projectId: project.id, ...input }));
   }
 
@@ -457,6 +375,11 @@ export class ManagedDevServerManager {
   ): Promise<ManagedDevServerRecord> {
     const { project } = await this.context(sessionId);
     const entry = await this.entry(project.id, idOrName);
+    await this.authorizeAgentBindings(
+      sessionId,
+      project.id,
+      patch.secretBindings ?? entry.secretBindings,
+    );
     const updated = await this.translate(() => this.servers.update(entry.id, patch));
     if (!updated) throw new ManagedDevServerError('server not found', 404);
     return updated;
@@ -472,6 +395,33 @@ export class ManagedDevServerManager {
       await this.servers.delete(entry.id);
     });
     await this.refreshReserved();
+  }
+
+  private async authorizeAgentBindings(
+    sessionId: string,
+    projectId: string,
+    bindings: readonly ManagedDevServerSecretBinding[] | undefined,
+  ): Promise<void> {
+    if (!bindings?.length || !this.options.authorizeBuiltinSecrets) return;
+    await this.authorizeRequestedSecrets(
+      projectId,
+      bindings,
+      (await this.options.agentPerson?.(sessionId)) ?? null,
+    );
+  }
+
+  private async authorizeRequestedSecrets(
+    projectId: string,
+    bindings: readonly ManagedDevServerSecretBinding[],
+    person: string | null,
+  ): Promise<void> {
+    try {
+      await this.options.authorizeBuiltinSecrets?.(projectId, bindings, person);
+    } catch (error) {
+      if (error instanceof DopplerSecretResolutionError)
+        throw new ManagedDevServerError(error.message, 403);
+      throw error;
+    }
   }
 
   /** The operator approves exactly what they were shown. */
@@ -509,6 +459,11 @@ export class ManagedDevServerManager {
             'The secret provider changed or is unavailable. Refresh and review it again before approving.',
             409,
           );
+        await this.authorizeRequestedSecrets(
+          project.id,
+          seen.secretBindings,
+          options.approvedBy ?? null,
+        );
         providerAuthority = current.authority;
       }
       const approved = await this.servers.approve(entry.id, {
@@ -573,6 +528,8 @@ export class ManagedDevServerManager {
     const context = await this.context(sessionId);
     const person = await this.personFor(sessionId, by, options.person);
     const entry = await this.entry(context.project.id, idOrName);
+    if (by !== 'recovery' && entry.secretBindings.length)
+      await this.authorizeRequestedSecrets(context.project.id, entry.secretBindings, person);
     if (by === 'operator' || entry.secretBindings.length > 0) {
       // Switching an entry on is the operator's own act and approves what runs,
       // after the app showed the command (first approval goes through approve()).
@@ -695,6 +652,8 @@ export class ManagedDevServerManager {
     const context = await this.context(sessionId);
     const person = await this.personFor(sessionId, by, operator);
     const entry = await this.entry(context.project.id, idOrName);
+    if (by !== 'recovery' && entry.secretBindings.length)
+      await this.authorizeRequestedSecrets(context.project.id, entry.secretBindings, person);
     // Refuse before stopping: a restart that cannot start must not kill what runs.
     if (
       (by === 'operator' || entry.secretBindings.length > 0) &&

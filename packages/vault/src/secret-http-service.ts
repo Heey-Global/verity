@@ -12,6 +12,7 @@ import {
   type SafeImportBinding,
   type SafeImportEnvelope,
   type SafeImportKey,
+  type SafeKeyOwner,
 } from '@verity/secret-contracts';
 import { z } from 'zod';
 
@@ -60,7 +61,8 @@ import {
  *
  * Built-in storage (ADR 0035) adds `public-key`, which returns the import key the app
  * encrypts new values for, and `import`, which opens such a value and returns it sealed
- * under its owner's data key. Both `use-http` and `release` then accept built-in sources
+ * under its owner's data key. `reseal` re-encrypts a stored value for the next version
+ * and owner. Both `use-http` and `release` accept built-in sources
  * beside Doppler ones: the stored ciphertext and its wrapped owner key, which only this
  * process can open. A Safe without a usable master key offers none of these.
  *
@@ -94,7 +96,7 @@ const PROJECT_CONFIGURATION = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}@v[1-9]\d{0,15}
 /** What every Safe offers; a Server checks the operation it needs before decrypting anything. */
 const SECRET_SAFE_OPERATIONS = ['use-http', 'release'] as const;
 /** What a Safe with a usable master key offers in addition (ADR 0035). */
-const BUILTIN_SAFE_OPERATIONS = ['builtin', 'public-key', 'import'] as const;
+const BUILTIN_SAFE_OPERATIONS = ['builtin', 'public-key', 'import', 'reseal'] as const;
 export type SecretSafeOperation =
   (typeof SECRET_SAFE_OPERATIONS)[number] | (typeof BUILTIN_SAFE_OPERATIONS)[number];
 
@@ -195,6 +197,22 @@ const importedFrameSchema = z
     ciphertext: base64Schema.min(1).max(90_000),
   })
   .strict();
+const resealFrameSchema = z
+  .object({
+    type: z.literal('reseal'),
+    version: z.literal(1),
+    secret: builtinSecretSchema,
+    ownerKey: wrappedOwnerKeySchema,
+    nextOwner: safeKeyOwnerSchema,
+    nextOwnerKey: wrappedOwnerKeySchema.optional(),
+  })
+  .strict()
+  .refine(
+    ({ secret, nextOwner }) =>
+      secret.version < Number.MAX_SAFE_INTEGER &&
+      (nextOwner.kind !== 'project' || nextOwner.projectId === secret.projectId),
+  );
+const resealedFrameSchema = importedFrameSchema.extend({ type: z.literal('resealed') });
 const valueFrameSchema = z
   .object({
     type: z.literal('value'),
@@ -487,6 +505,35 @@ function serveImport(
   }
 }
 
+/** Rebind a stored value to the next version, keeping plaintext inside the Safe. */
+function serveReseal(
+  socket: Socket,
+  frame: z.infer<typeof resealFrameSchema>,
+  keyring: SafeKeyring,
+): void {
+  const { secret, ownerKey, nextOwner, nextOwnerKey } = frame;
+  const sameOwner =
+    secret.owner.kind === 'project'
+      ? nextOwner.kind === 'project' && secret.owner.projectId === nextOwner.projectId
+      : nextOwner.kind === 'person' && secret.owner.personId === nextOwner.personId;
+  if (sameOwner && nextOwnerKey !== undefined && nextOwnerKey.keyId !== ownerKey.keyId) {
+    throw new SafeKeyringError();
+  }
+  const value = keyring.openValue(secret, ownerKey);
+  try {
+    const destinationKey =
+      nextOwnerKey ?? (sameOwner ? ownerKey : keyring.createOwnerKey(nextOwner));
+    const sealed = keyring.sealValue(
+      value,
+      { ...secret, owner: nextOwner, version: secret.version + 1 },
+      destinationKey,
+    );
+    writeFrame(socket, { type: 'resealed', ownerKey: destinationKey, ...sealed }, true);
+  } finally {
+    value.fill(0);
+  }
+}
+
 async function serveConnection(socket: Socket, context: ConnectionContext): Promise<void> {
   const { keyring } = context;
   const frames = frameReader(socket);
@@ -520,6 +567,12 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
     if (imported.success) {
       if (keyring === undefined) throw new RestrictedHttpJsonRejectedError();
       serveImport(socket, imported.data, keyring);
+      return;
+    }
+    const reseal = resealFrameSchema.safeParse(first);
+    if (reseal.success) {
+      if (keyring === undefined) throw new RestrictedHttpJsonRejectedError();
+      serveReseal(socket, reseal.data, keyring);
       return;
     }
     const parsed = useHttpFrameSchema.safeParse(first);
@@ -794,6 +847,46 @@ export async function importSafeSecret(options: {
   // Keep the caller's stored key rather than a copy the Safe sent back.
   return {
     ownerKey: options.ownerKey ?? frame.data.ownerKey,
+    sealed: { keyId, nonce, ciphertext },
+  };
+}
+
+/** Returns the stored value sealed under the next owner and version. */
+export async function resealSafeSecret(options: {
+  socketPath: string;
+  secret: BuiltinSecretSource['secret'];
+  ownerKey: WrappedOwnerKey;
+  nextOwner: SafeKeyOwner;
+  nextOwnerKey?: WrappedOwnerKey | undefined;
+  timeoutMs?: number;
+}): Promise<{ ownerKey: WrappedOwnerKey; sealed: SealedValue }> {
+  const answer = await exchange(
+    options.socketPath,
+    {
+      type: 'reseal',
+      version: 1,
+      secret: options.secret,
+      ownerKey: options.ownerKey,
+      nextOwner: options.nextOwner,
+      ...(options.nextOwnerKey === undefined ? {} : { nextOwnerKey: options.nextOwnerKey }),
+    },
+    {
+      timeoutMs: options.timeoutMs ?? REQUEST_FRAME_TIMEOUT_MS,
+      failure: () => new SecretSafeUnavailableError(),
+    },
+  );
+  const frame = resealedFrameSchema.safeParse(answer);
+  if (
+    !frame.success ||
+    (options.nextOwnerKey !== undefined &&
+      frame.data.ownerKey.keyId !== options.nextOwnerKey.keyId) ||
+    frame.data.keyId !== frame.data.ownerKey.keyId
+  ) {
+    throw new SafeKeyringError();
+  }
+  const { keyId, nonce, ciphertext } = frame.data;
+  return {
+    ownerKey: options.nextOwnerKey ?? frame.data.ownerKey,
     sealed: { keyId, nonce, ciphertext },
   };
 }

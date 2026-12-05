@@ -300,6 +300,8 @@ export async function buildEmbeddedServer(
   const {
     brokeredHttpConsumptions,
     brokeredHttpGrants,
+    authorizeBuiltinSnapshot,
+    authorizeBuiltinSecrets,
     getBrokeredProjectBindings,
     brokeredGrantBindingIds,
     brokeredGrantBindingIdFor,
@@ -326,11 +328,11 @@ export async function buildEmbeddedServer(
       ? undefined
       : { persistPath: config.turnCredentialStatePath },
   );
-  // Each person's own GitHub App authorization; one instance so a token renews once.
   const githubUserAuthorization = createGitHubUserAuthorization({ store: eventStore });
   const { mcpGatewayTokens, mcpProxyTokens, mcpGateway } = createEmbeddedMcpGateway(config, db, {
     secretAuditLog,
     gatewayRequestMacKeys,
+    authorizeBuiltinSnapshot,
     getBrokeredProjectBindings,
     brokeredHttpTool,
     trustedCliTool,
@@ -345,7 +347,6 @@ export async function buildEmbeddedServer(
     invokeGoogleDrive,
   });
 
-  // ADR 0011 D3: secret NAMES (never values) for the turn context, per person.
   const brokeredSecretAliases = createBrokeredSecretAliases({
     getProjectBindings: getBrokeredProjectBindings,
     credentialFor: dopplerCredentialFor,
@@ -353,13 +354,7 @@ export async function buildEmbeddedServer(
   });
   const secretKeyMeta = await eventStore.getSecretKeyMeta();
   const hasMasterPassword = secretKeyMeta !== undefined;
-  // The one non-interactive way in (ADR 0008 D8): a Server promoted by a
-  // self-update carries the key its predecessor already held in memory, so an
-  // update the operator asked for once does not end at a password prompt. It is
-  // only checked here — a key that does not match the stored verifier would
-  // encrypt new secrets under a divergent one, so it is dropped rather than
-  // used. Applying it is deliberately left until the build is finished: see the
-  // adoption below.
+  // Check a key handed off by a Server self-update against the stored verifier (ADR 0008 D8).
   let handedOffKeyMaterial: string | undefined;
   if (config.adoptedSecretKeyMaterial !== undefined) {
     if (
@@ -884,7 +879,6 @@ export async function buildEmbeddedServer(
             managedDevServerManager?.reservedNetworkPorts() ?? new Set<number>(),
         })
       : undefined;
-  // Dev servers the agent sets up and Verity runs (concept 2.6).
   let previewRecoveryReady = false;
   if (projectDocker && config.hostCloneRoot) {
     const hostCloneRoot = config.hostCloneRoot;
@@ -892,6 +886,7 @@ export async function buildEmbeddedServer(
       store: eventStore,
       canSupervise: () => previewRecoveryReady && !secretCipher.isSealed(),
       sandboxRunning: (name) => isManagedSandboxRunning(projectDocker, name),
+      authorizeBuiltinSecrets,
       providerSnapshot: async (projectId, bindings) =>
         devServerSecrets.managedDevServerProviderSnapshot(
           await listProjectSecretSources(eventStore, projectId),

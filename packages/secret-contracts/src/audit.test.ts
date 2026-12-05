@@ -46,6 +46,48 @@ describe('secret audit event contract', () => {
     ).toThrow(/jobId/);
   });
 
+  it('records both rules on a rule change while preserving older change pre-images', () => {
+    const changed = {
+      ...input({ kind: 'secret_changed', requestHash: undefined, grantId: undefined }),
+      protocolVersion: 1 as const,
+      sequence: 0,
+      prevHash: '0'.repeat(64),
+      change: { secretId: 'sec_1', name: 'API_KEY', version: 1, action: 'created' as const },
+    };
+    const { protocolVersion, sequence, prevHash, ...legacyInput } = changed;
+    expect(
+      secretAuditEventPreimage({
+        protocolVersion,
+        sequence,
+        prevHash,
+        ...secretAuditEventInputSchema.parse(legacyInput),
+      }),
+    ).toBe(secretAuditEventPreimage(changed));
+
+    const ruleChange = {
+      ...legacyInput.change,
+      action: 'rule_changed',
+      version: 2,
+      previousUsage: 'code',
+      usage: 'owner',
+    };
+    expect(
+      secretAuditEventInputSchema.parse({ ...legacyInput, change: ruleChange }).change,
+    ).toEqual(ruleChange);
+    expect(() =>
+      secretAuditEventInputSchema.parse({
+        ...legacyInput,
+        change: { ...ruleChange, usage: 'code' },
+      }),
+    ).toThrow(/new usage/);
+    expect(() =>
+      secretAuditEventInputSchema.parse({
+        ...legacyInput,
+        change: { ...ruleChange, previousUsage: undefined },
+      }),
+    ).toThrow(/previousUsage/);
+  });
+
   it('computes a pre-image that excludes the event hash itself', () => {
     const base = {
       protocolVersion: 1 as const,

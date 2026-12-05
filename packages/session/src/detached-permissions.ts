@@ -53,6 +53,10 @@ export class DetachedPermissions {
     return [...(this.requests.get(sessionId)?.keys() ?? [])];
   }
 
+  snapshot(sessionId: string, toolUseId: string): string | undefined {
+    return this.requests.get(sessionId)?.get(toolUseId)?.brokeredGrantBindingId;
+  }
+
   descriptors(sessionId: string) {
     return [...(this.requests.get(sessionId)?.values() ?? [])].map((request) => ({
       toolUseId: request.toolUseId,

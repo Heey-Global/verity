@@ -64,3 +64,25 @@ export const safeSecretsMigration: Migration = {
     await sql`drop table safe_owner_keys`.execute(db);
   },
 };
+
+/** A person or a data key cannot disappear while personal values still depend on it. */
+export const restrictSafeSecretDeletionMigration: Migration = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table safe_owner_keys drop constraint safe_owner_keys_person_id_fkey,
+      add constraint safe_owner_keys_person_id_fkey
+      foreign key (person_id) references users(id) on delete restrict`.execute(db);
+    // Both the project key and its secrets are removed with a whole project.
+    // Check at the end of the statement after the project's cascades have run.
+    await sql`alter table safe_secrets drop constraint safe_secrets_key_id_fkey,
+      add constraint safe_secrets_key_id_fkey
+      foreign key (key_id) references safe_owner_keys(key_id) on delete no action`.execute(db);
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table safe_secrets drop constraint safe_secrets_key_id_fkey,
+      add constraint safe_secrets_key_id_fkey
+      foreign key (key_id) references safe_owner_keys(key_id) on delete cascade`.execute(db);
+    await sql`alter table safe_owner_keys drop constraint safe_owner_keys_person_id_fkey,
+      add constraint safe_owner_keys_person_id_fkey
+      foreign key (person_id) references users(id) on delete cascade`.execute(db);
+  },
+};

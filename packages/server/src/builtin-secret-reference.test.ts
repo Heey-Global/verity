@@ -59,10 +59,8 @@ describe('resolving a reference against built-in secrets (ADR 0035)', () => {
     );
   });
 
-  // Falling through would hand the agent a Doppler secret of the same name: a value
-  // nobody approved under that name, chosen only because the right one was refused.
-  it('refuses a built-in secret agents cannot use instead of falling back to Doppler', () => {
-    const [personal] = builtinSecretSources([
+  it('reserves the bare name and only advertises a personal secret to its owner', () => {
+    const personal = builtinSecretSources([
       {
         id: 'sec_2',
         name: 'API_KEY',
@@ -71,14 +69,11 @@ describe('resolving a reference against built-in secrets (ADR 0035)', () => {
         usage: 'owner',
       },
     ]);
-    expect(personal?.usable).toBe(false);
-    expect(() => resolveSecretReference([doppler, personal!], 'API_KEY')).toThrow(
-      'Secret `API_KEY` is stored in Verity for a single person; agents cannot use it.',
-    );
-    // Listing the Doppler name would offer the agent a reference that always fails.
-    expect(
-      secretReferenceNames([{ binding: doppler, names: ['API_KEY', 'DB_URL'] }], [personal!]),
-    ).toEqual(['DB_URL']);
+    const names = [{ binding: doppler, names: ['API_KEY', 'DB_URL'] }];
+    expect(resolveSecretReference([doppler, ...personal], 'API_KEY').builtin).toBe(personal[0]);
+    expect(secretReferenceNames(names, personal, 'u1')).toEqual(['API_KEY', 'DB_URL']);
+    expect(secretReferenceNames(names, personal, 'u2')).toEqual(['DB_URL']);
+    expect(secretReferenceNames(names, personal)).toEqual(['DB_URL']);
     // A rule this code does not know keeps the secret from agents.
     const [unknown] = builtinSecretSources([
       {

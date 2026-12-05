@@ -17,7 +17,7 @@ import { CONTROL_PLANE_RUNNER_PROJECT_ID } from './embedded-support.js';
 
 type EmbeddedMcpGatewayContext = Pick<
   ReturnType<typeof createEmbeddedBrokeredHttp>,
-  'getBrokeredProjectBindings' | 'brokeredHttpTool'
+  'getBrokeredProjectBindings' | 'brokeredHttpTool' | 'authorizeBuiltinSnapshot'
 > &
   ReturnType<typeof createEmbeddedTrustedCli> &
   Pick<
@@ -42,6 +42,7 @@ export function createEmbeddedMcpGateway(
     secretAuditLog,
     gatewayRequestMacKeys,
     getBrokeredProjectBindings,
+    authorizeBuiltinSnapshot,
     brokeredHttpTool,
     trustedCliTool,
     trustedCliOutput,
@@ -148,14 +149,15 @@ export function createEmbeddedMcpGateway(
           ]
         : [],
     // An approval is bound to the Doppler bindings the call reads from (ADR 0031).
-    authorizationSnapshot: async ({ projectId, toolName, request }) => {
+    authorizationSnapshot: async ({ projectId, sessionId, turnId, toolName, request }) => {
       if (toolName !== 'verity_http_request' && toolName !== 'verity_secret_run') return undefined;
-      return JSON.stringify(
-        referencedSnapshot(
-          await getBrokeredProjectBindings(projectId),
-          brokeredSecretReferences(toolName, request),
-        ),
+      const snapshot = referencedSnapshot(
+        await getBrokeredProjectBindings(projectId),
+        brokeredSecretReferences(toolName, request),
       );
+      // Detached history also compares the snapshot, without impersonating a live turn.
+      if (turnId) await authorizeBuiltinSnapshot(projectId, snapshot, { sessionId, turnId });
+      return JSON.stringify(snapshot);
     },
     resolveCaller: (input) => Promise.resolve(mcpGatewayTokens.resolve(input)),
     ...(config.runnerSupervisor === true && config.dataVolumeRoot !== undefined

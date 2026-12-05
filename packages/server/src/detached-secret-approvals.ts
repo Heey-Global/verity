@@ -12,6 +12,7 @@ import type {
 import type { McpGatewayDeps } from './mcp-gateway.js';
 import { brokeredSecretReferences, referencedSnapshot } from './brokered-http-tool.js';
 import { listProjectSecretSources } from './project-secret-sources.js';
+import { mayApproveBuiltinSnapshot } from './permission-decision-authority.js';
 import {
   brokeredSecretSource,
   tryParseBrokeredDopplerBinding,
@@ -76,7 +77,9 @@ function historySnapshotMatcher(store: BindingStore) {
  * for an exact future invocation, checked again by the gateway at consumption. */
 export function configureDetachedSecretApprovals(input: {
   conductor: Pick<Conductor, 'configureDetachedPermissions' | 'resumeDetachedPermission'>;
-  store: Pick<EventStore, 'getSession'> & BindingStore;
+  store: Pick<EventStore, 'getSession'> &
+    BindingStore &
+    Parameters<typeof mayApproveBuiltinSnapshot>[0];
   approvals: BrokeredToolApprovalStore;
   gateway: Pick<McpGatewayDeps, 'authorizationSnapshot'>;
   localActor?: boolean;
@@ -105,6 +108,13 @@ export function configureDetachedSecretApprovals(input: {
   const matchesCurrentSnapshot = currentSnapshotMatcher(gateway);
   const actorFor = (actorId: string) =>
     input.localActor && actorId === '__local__' ? legacyAdministratorId : actorId;
+  const mayApprove = async (record: BrokeredToolApprovalRecord, actorId: string) => {
+    const snapshot = tryParseBrokeredDopplerBinding(record.authorizationSnapshot);
+    return (
+      snapshot !== undefined &&
+      (await mayApproveBuiltinSnapshot(store, record.projectId, snapshot, actorFor(actorId)))
+    );
+  };
   conductor.configureDetachedPermissions({
     listUnrecordedDecisions: async (sessionId) =>
       (await approvals.listUnrecordedDecisions(sessionId)).flatMap((record) => {
@@ -135,7 +145,8 @@ export function configureDetachedSecretApprovals(input: {
         if (
           !request ||
           !record.decidedBy ||
-          !(await input.canExecute(actorFor(record.decidedBy), record.projectId))
+          !(await input.canExecute(actorFor(record.decidedBy), record.projectId)) ||
+          !(await mayApprove(record, record.decidedBy))
         )
           continue;
         await conductor.resumeDetachedPermission(
@@ -154,7 +165,7 @@ export function configureDetachedSecretApprovals(input: {
               !(await input.canExecute(actorFor(record.decidedBy!), record.projectId))
             )
               return false;
-            return matchesCurrentSnapshot(record);
+            return (await mayApprove(record, record.decidedBy!)) && matchesCurrentSnapshot(record);
           },
         );
       }
@@ -190,7 +201,11 @@ export function configureDetachedSecretApprovals(input: {
       )
         return false;
       const request = requestFor(record);
-      if (!request || (decision.behavior === 'allow' && !(await matchesCurrentSnapshot(record))))
+      if (
+        !request ||
+        (decision.behavior === 'allow' &&
+          (!(await matchesCurrentSnapshot(record)) || !(await mayApprove(record, actorId))))
+      )
         return false;
       return (
         (await approvals.decide(id, sessionId, decision.behavior === 'allow', actorId, scope)) !==
@@ -226,6 +241,13 @@ export function installDetachedSecretApprovals(
       approvals: gateway.detachedApprovals,
       store: deps.eventStore,
       permitted: canExecuteAs,
+      mayRequestSources: (userId, projectId, snapshot) =>
+        mayApproveBuiltinSnapshot(
+          deps.eventStore,
+          projectId,
+          snapshot,
+          userId ?? legacyAdministratorId,
+        ),
       refresh: (id) => conductor.refreshDetachedPermissions(id),
       isCurrent: currentSnapshotMatcher(gateway),
       historyMatcher: () => historySnapshotMatcher(deps.eventStore),

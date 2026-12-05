@@ -1,7 +1,13 @@
 import type { EventStore } from '@verity/store';
 import type { FastifyRequest } from 'fastify';
 
+import {
+  tryParseBrokeredDopplerBinding,
+  type BrokeredDopplerBinding,
+} from './brokered-doppler-binding.js';
+import { DopplerSecretResolutionError } from './doppler-secret-resolver.js';
 import { networkShareLevelAllows, networkShareLevels } from './network-share-access.js';
+import { assertBuiltinSnapshotUsage } from './project-secret-sources.js';
 import { viewerId } from './view-state-routes.js';
 
 /** What answering a permission prompt hands out (ADR 0023 §1). */
@@ -31,6 +37,7 @@ export interface PendingPermissionSource {
   conductor: {
     pendingPermissions(sessionId: string): string[];
     detachedPermissionRequests?(sessionId: string): readonly { toolUseId: string; tool: string }[];
+    secretApprovalSnapshot?(sessionId: string, toolUseId: string): string | undefined;
   };
 }
 
@@ -128,25 +135,61 @@ async function mayApproveNetworkShareChange(
   return true;
 }
 
-/**
- * Allowing a secret or network prompt is Code; allowing a network share change
- * is Read & write in its folders; every other answer stays with execute.
- */
+type SafeUsageStore = Parameters<typeof assertBuiltinSnapshotUsage>[0];
+
+export async function mayApproveBuiltinSnapshot(
+  store: SafeUsageStore,
+  projectId: string,
+  snapshot: BrokeredDopplerBinding,
+  userId: string,
+): Promise<boolean> {
+  try {
+    await assertBuiltinSnapshotUsage(store, projectId, snapshot, userId);
+    return true;
+  } catch (error) {
+    if (error instanceof DopplerSecretResolutionError) return false;
+    throw error;
+  }
+}
+
+/** Built-in sources use their individual rules. Doppler and unknown secret
+ * prompts need Code, and changing a network share needs access to its folders. */
 export async function mayAllowPermission(
   deps: PendingPermissionSource & {
-    store: Pick<
-      EventStore,
-      | 'getEventsBeforeSeq'
-      | 'isActiveAdministrator'
-      | 'getSession'
-      | 'hasProjectPermission'
-      | 'networkShares'
-    >;
+    store: SafeUsageStore &
+      Pick<
+        EventStore,
+        | 'getEventsBeforeSeq'
+        | 'isActiveAdministrator'
+        | 'getSession'
+        | 'hasProjectPermission'
+        | 'networkShares'
+      >;
   },
   request: FastifyRequest,
   sessionId: string,
   toolUseId: string,
 ): Promise<boolean> {
+  const bound = deps.conductor.secretApprovalSnapshot?.(sessionId, toolUseId);
+  if (bound !== undefined) {
+    const snapshot = tryParseBrokeredDopplerBinding(bound);
+    if (!snapshot) return false;
+    if (snapshot.bindings.some((binding) => 'storage' in binding)) {
+      const session = await deps.store.getSession(sessionId);
+      if (
+        session?.projectId == null ||
+        !(await mayApproveBuiltinSnapshot(
+          deps.store,
+          session.projectId,
+          snapshot,
+          viewerId(request),
+        ))
+      )
+        return false;
+      if (snapshot.bindings.every((binding) => 'storage' in binding)) return true;
+    }
+    return requesterMayCode(deps.store, request, sessionId);
+  }
   if (request.localUserId == null) return true;
   const tool = await pendingPermissionTool(deps, sessionId, toolUseId);
   if (tool === undefined) return true;

@@ -36,22 +36,28 @@ Each secret records a **usage rule**, not a list of people:
 
 "Use" means an agent may use the secret in that person's turn after the
 person approves it on the approval card. Nobody sees the value after saving.
-The rule is evaluated at the moment of use against the person's current
-rights in the project where the agent runs. Members who join later are covered
+Verity evaluates the rule against the turn initiator's current project rights
+before showing an approval card and again when resolving the value for use.
+A personal secret is advertised only in its owner's turns. It still reserves
+its bare name in the project. Personless work may use project-owned secrets
+only where ADR 0023 permits it. Members who join later are covered
 without changes to the secret. A member who loses the right or leaves loses
 access, and their standing approvals end. An `owner` secret is deleted when its
 owner leaves the project it was created in.
 
-This amends ADR 0023: a person permitted by the rule may approve both web
-requests and commands, even without Code. The command card keeps its warning
-that the command can read and share the full value. Members who can only read
-never use secrets.
+This amends ADR 0023. A person with Execute may approve a web request, command
+or managed dev server using a built-in secret if they meet its rule. A
+request using multiple built-in secrets requires the person to meet every
+rule. The command card warns that the command can read and share the full
+value.
 
 Members with Manage add, replace and delete secrets and change their rule.
-A replacement or deletion names the version the person saw, so a change made
+A replacement, deletion or rule change names the version the person saw, so a change made
 meanwhile is not overwritten unseen. Each change is recorded as
 `secret_changed` (secret ID, name, version and action, never the value) in the
-project's secret audit chain, in the same transaction as the change.
+project's secret audit chain, in the same transaction as the change. A rule
+change increments the version, invalidates approvals bound to the old version
+and records both rules on a `rule_changed` event.
 An `owner` secret belongs to the member who chose "Only me", whether they
 created it or switched it later. Only that member changes its rule again or
 replaces its value; another member with Manage may still delete it. The rule choice is offered

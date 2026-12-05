@@ -2479,16 +2479,16 @@ export class Conductor {
     }
   }
 
-  /** The tool_use_ids of permission prompts currently awaiting the operator's
-   * answer for `sessionId` (#27) — lets the server reflect what's pending (e.g.
-   * re-arm the approve/deny UI on reconnect). Empty when none are parked. */
+  /** The tool-use IDs currently awaiting a decision, including durable receipts. */
   pendingPermissions(sessionId: string): string[] {
-    return [
-      ...new Set([
-        ...(this.pendingPermissionRequests.get(sessionId)?.keys() ?? []),
-        ...this.detachedPermissions.ids(sessionId),
-      ]),
-    ];
+    const liveIds = this.pendingPermissionRequests.get(sessionId)?.keys() ?? [];
+    return [...new Set([...liveIds, ...this.detachedPermissions.ids(sessionId)])];
+  }
+
+  secretApprovalSnapshot(sessionId: string, toolUseId: string): string | undefined {
+    const live = this.externalPermissions.get(`${sessionId}\0${toolUseId}`);
+    if (live) return live.brokeredGrantBindingId;
+    return this.detachedPermissions.snapshot(sessionId, toolUseId);
   }
 
   configureDetachedPermissions(provider: DetachedPermissionProvider): void {

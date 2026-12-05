@@ -1,4 +1,5 @@
 import type { AgentEvent } from '@verity/events';
+import type { EventStore, SafeSecretRow } from '@verity/store';
 import type { FastifyRequest } from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -33,6 +34,7 @@ function source(options: {
   detached?: { toolUseId: string; tool: string }[];
   count?: number;
   prompt?: { at: number; id: string; tool: string; input?: Record<string, unknown> };
+  snapshot?: string;
   /** The requester's standing and levels in the project's network share folders. */
   shares?: {
     role: 'owner' | 'member' | 'none';
@@ -59,12 +61,17 @@ function source(options: {
     const older = events.filter((e) => before === undefined || e.seq < before);
     return { events: older.slice(-limit), hasMore: older.length > limit };
   });
+  const getSecret = vi.fn<EventStore['safeSecrets']['get']>(async () => undefined);
   return {
+    getSecret,
     store: {
       getEventsBeforeSeq,
       isActiveAdministrator: vi.fn(async () => false),
       getSession: vi.fn(async () => ({ sessionId: 's', projectId: 'p' }) as never),
-      hasProjectPermission: vi.fn(async () => false),
+      hasProjectPermission: vi.fn<EventStore['hasProjectPermission']>(async () => false),
+      safeSecrets: { get: getSecret } as unknown as EventStore['safeSecrets'],
+      projectSandboxes: {} as EventStore['projectSandboxes'],
+      projectTeam: {} as EventStore['projectTeam'],
       networkShares: {
         projectFolder: vi.fn(async (_project: string, id: string) => {
           const accessMode = options.shares?.folders[id];
@@ -82,6 +89,8 @@ function source(options: {
         ...(options.detached ?? []).map((d) => d.toolUseId),
       ],
       detachedPermissionRequests: () => options.detached ?? [],
+      secretApprovalSnapshot: (_sessionId: string, id: string) =>
+        options.pending.includes(id) ? options.snapshot : undefined,
     },
   };
 }
@@ -129,6 +138,56 @@ describe('mayAllowPermission', () => {
   it('needs Code when an open prompt cannot be identified', async () => {
     expect(await mayAllowPermission(source({ pending: ['t1'] }), editor, 's', 't1')).toBe(false);
   });
+
+  it.each([
+    ['everyone', false, true],
+    ['code', false, false],
+    ['code', true, true],
+    ['owner', false, true],
+  ] as const)(
+    'checks the bound %s rule against the answering person',
+    async (usage, code, allowed) => {
+      const binding = {
+        storage: 'builtin',
+        bindingId: 'safe-secret:safe1',
+        secretId: 'safe1',
+        name: 'API_KEY',
+        version: 1,
+      };
+      const deps = source({ pending: ['t1'], snapshot: JSON.stringify({ bindings: [binding] }) });
+      const owner: SafeSecretRow['owner'] =
+        usage === 'owner'
+          ? { kind: 'person', personId: 'mara' }
+          : { kind: 'project', projectId: 'p' };
+      const row: SafeSecretRow = {
+        id: binding.secretId,
+        projectId: 'p',
+        name: binding.name,
+        version: binding.version,
+        owner,
+        usage,
+        createdBy: 'mara',
+        updatedBy: 'mara',
+        createdAt: new Date(0),
+        updatedAt: new Date(0),
+        keyId: 'key',
+        nonce: 'nonce',
+        ciphertext: 'sealed',
+      };
+      deps.getSecret.mockResolvedValue(row);
+      deps.store.hasProjectPermission.mockImplementation(
+        async (_user, _project, permission) =>
+          permission === 'execute' || (code && permission === 'code'),
+      );
+      expect(await mayAllowPermission(deps, editor, 's', 't1')).toBe(allowed);
+      if (usage === 'owner') {
+        const anotherMember = { ...editor, localUserId: 'bob' } as FastifyRequest;
+        expect(await mayAllowPermission(deps, anotherMember, 's', 't1')).toBe(false);
+      }
+      deps.getSecret.mockResolvedValue({ ...row, version: 2 });
+      expect(await mayAllowPermission(deps, editor, 's', 't1')).toBe(false);
+    },
+  );
 
   it('leaves general prompts and linked-message approvals with execute', async () => {
     const general = source({ pending: ['t1'], prompt: { at: 2, id: 't1', tool: 'Bash' } });

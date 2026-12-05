@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { listProjectSecretSources } from './project-secret-sources.js';
+import { assertBuiltinSnapshotUsage, listProjectSecretSources } from './project-secret-sources.js';
 import type { EventStore } from '@verity/store';
 import { AGENT_SKILL_MANIFEST_HASH } from '@verity/events';
 import {
@@ -162,6 +162,7 @@ export function createEmbeddedConductorBindings(ctx: {
         input.bindingId === undefined ? undefined : tryParseBrokeredDopplerBinding(input.bindingId);
       if (approvedBinding === undefined)
         throw new Error('Doppler access changed before saving approval');
+      await assertBuiltinSnapshotUsage(eventStore, input.projectId, approvedBinding, input.userId);
       await brokeredHttpGrants.grant({
         ...input,
         bindingId: brokeredDopplerBindingId(approvedBinding),

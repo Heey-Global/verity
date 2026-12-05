@@ -263,6 +263,9 @@ it('reverts 0261 only while no secret change is recorded', async () => {
   const raw = createRawDb();
   try {
     const migrator = new Migrator({ db: raw.db, provider: migrationProvider });
+    const previous = await migrator.migrateTo('0262_shared_opencode_turn_identity');
+    if (previous.error)
+      throw new Error('Migration to the previous release failed', { cause: previous.error });
     const latest = await migrator.migrateToLatest();
     if (latest.error) throw new Error('Migration failed', { cause: latest.error });
     const recordChange = () =>

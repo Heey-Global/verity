@@ -51,7 +51,7 @@ export function createBrokeredSecretAliases(options: {
     const bindings = dopplerBindingsOf(sources);
     const builtins = sources.filter(isBuiltinSource);
     const topology = JSON.stringify([
-      builtins.map((builtin) => [builtin.id, builtin.name, builtin.usable]),
+      builtins.map((builtin) => [builtin.id, builtin.name, builtin.usable, builtin.ownerId]),
       ...bindings.map((binding) => [
         binding.id,
         binding.connectionId,
@@ -64,7 +64,7 @@ export function createBrokeredSecretAliases(options: {
     const cached = cache.get(cacheKey);
     if (cached?.topology === topology && cached.expiresAt > now()) return cached.names;
     cache.delete(cacheKey);
-    if (bindings.length === 0) return secretReferenceNames([], builtins);
+    if (bindings.length === 0) return secretReferenceNames([], builtins, userId);
     let ttlMs = 60_000;
     const loadNames = async (binding: (typeof bindings)[number]) => {
       let token: Uint8Array | undefined;
@@ -100,7 +100,7 @@ export function createBrokeredSecretAliases(options: {
     };
     const workers = Promise.all(Array.from({ length: Math.min(4, bindings.length) }, lookup));
     if (!(await Promise.race([workers.then(() => true), timedOut]))) ttlMs = 10_000;
-    const names = secretReferenceNames(entries.flat(), builtins);
+    const names = secretReferenceNames(entries.flat(), builtins, userId);
     if (cache.size >= 256) {
       const oldestKey = cache.keys().next().value;
       if (oldestKey !== undefined) cache.delete(oldestKey);

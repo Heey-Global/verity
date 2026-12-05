@@ -1,4 +1,4 @@
-import { createLocalSecretAccess } from './secret-access.js';
+import { builtinSecretUnavailable, createLocalSecretAccess } from './secret-access.js';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import type { ProjectRecord } from '@verity/store';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -193,6 +193,65 @@ describe('managed servers with secret bindings', () => {
       now: () => now,
     });
   };
+
+  it('checks a managed server’s requested secrets for both the turn and the approver', async () => {
+    await manager.close();
+    let turnPerson = 'member';
+    const authorizeBuiltinSecrets = vi.fn<
+      NonNullable<
+        ConstructorParameters<typeof ManagedDevServerManager>[0]['authorizeBuiltinSecrets']
+      >
+    >(async (_projectId, _bindings, person) => {
+      if (person !== 'owner')
+        throw builtinSecretUnavailable(
+          secretBindings[0]!.secretAlias,
+          'is unavailable to this person',
+        );
+    });
+    manager = new ManagedDevServerManager({
+      store: ctx.store,
+      runtime: sandbox.runtime,
+      agentPerson: async () => turnPerson,
+      authorizeBuiltinSecrets,
+      providerSnapshot: async (_projectId, bindings) =>
+        managedDevServerProviderSnapshot(
+          [
+            {
+              storage: 'builtin',
+              id: 'safe-secret:safe1',
+              secretId: 'safe1',
+              name: secretBindings[0]!.secretAlias,
+              version: 1,
+              usable: true,
+            },
+          ],
+          bindings,
+        ),
+      networkPorts: [8100, 8101],
+      sandboxWorktree: (_project, worktree) => worktree,
+    });
+    const config = { name: 'api', command: 'node server.mjs', secretBindings };
+    await expect(manager.add('s1', config)).rejects.toMatchObject({ statusCode: 403 });
+    expect(await manager.view('s1')).toEqual([]);
+    turnPerson = 'owner';
+    const entry = await manager.add('s1', config);
+    const seen = {
+      ...config,
+      workdir: '.',
+      providerSnapshot: (await manager.view('s1'))[0]!.providerSnapshot,
+    };
+    await expect(
+      manager.approve('s1', entry.id, seen, { approvedBy: 'member' }),
+    ).rejects.toMatchObject({
+      statusCode: 403,
+    });
+    expect((await ctx.store.managedDevServers.get(entry.id))?.approved).toBe(false);
+    await manager.approve('s1', entry.id, seen, { approvedBy: 'owner' });
+    expect((await ctx.store.managedDevServers.get(entry.id))?.approvedBy).toBe('owner');
+    turnPerson = 'member';
+    await expect(manager.start('s1', entry.id, 'agent')).rejects.toMatchObject({ statusCode: 403 });
+    expect(sandbox.runtime.startManagedServer).not.toHaveBeenCalled();
+  });
 
   it('does not launch when the queued approval changes while the sandbox wakes', async () => {
     const resolve = vi.fn(async () => [{ env: 'API_KEY', value: 'synthetic' }]);

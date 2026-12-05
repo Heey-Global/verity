@@ -5,6 +5,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { authorizePairedRoute } from './paired-route-policy.js';
 import { registerProjectTeamRoutes } from './project-team-routes.js';
+import { recordSafeSecretChange } from './safe-secret-routes.js';
+import { createPostgresSecretAuditLog } from './secret-audit-log.js';
 import type { TeamAvailability } from './uplink-feature-state.js';
 
 const ADMIN = '00000000-0000-4000-8000-000000000001';
@@ -48,6 +50,7 @@ function server(
   onMemberRemoved = vi.fn(async () => undefined),
   teamSharing?: () => TeamAvailability,
   auditOffer = vi.fn(async () => undefined),
+  deleteMemberSecrets?: Parameters<typeof registerProjectTeamRoutes>[1]['deleteMemberSecrets'],
 ) {
   const app = Fastify();
   app.decorateRequest('localUserId', null);
@@ -70,6 +73,7 @@ function server(
     projectName: async () => 'app',
     onMemberRemoved,
     auditOffer,
+    ...(deleteMemberSecrets === undefined ? {} : { deleteMemberSecrets }),
     ...(teamSharing === undefined ? {} : { teamSharing }),
     linkIdentity: () => ({
       serverId: 'srv_EREREREREREREREREREREQ',
@@ -91,6 +95,67 @@ const as = (
 ) => app.inject({ method, url, headers: { 'x-test-user': user }, ...(payload ? { payload } : {}) });
 
 describe('project team routes', () => {
+  it('co-commits membership removal, personal secret deletion and its audit event', async () => {
+    const owner = { kind: 'person' as const, personId: 'reader' };
+    const ownerKey = { keyId: 'person-key', wrapped: 'wrapped-person-key' };
+    const secret = {
+      id: 'secret-1',
+      projectId: 'p1',
+      name: 'TOKEN',
+      usage: 'owner' as const,
+      owner,
+      createdBy: 'reader',
+      ownerKey,
+      sealed: { keyId: ownerKey.keyId, nonce: 'D'.repeat(16), ciphertext: 'E'.repeat(24) },
+    };
+    await ctx.store.safeSecrets.create(secret);
+    await expect(
+      ctx.db.deleteFrom('safe_owner_keys').where('key_id', '=', ownerKey.keyId).execute(),
+    ).rejects.toThrow();
+
+    const audit = createPostgresSecretAuditLog(ctx.db);
+    let auditUnavailable = true;
+    const { app, onMemberRemoved } = server(
+      undefined,
+      undefined,
+      undefined,
+      (tx, projectId, userId, actorId) =>
+        ctx.store.safeSecrets.deleteOwnedByPerson(
+          tx,
+          projectId,
+          userId,
+          recordSafeSecretChange(
+            {
+              append: (record, transaction) =>
+                auditUnavailable
+                  ? Promise.reject(new Error('audit unavailable'))
+                  : audit.append(record, transaction),
+            },
+            actorId,
+            { action: 'deleted' },
+          ),
+        ),
+    );
+    const remove = () => as(app, ADMIN, 'DELETE', '/projects/p1/members/reader');
+    expect((await remove()).statusCode).toBe(500);
+    expect(await ctx.store.hasProjectPermission('reader', 'p1', 'read')).toBe(true);
+    expect(await ctx.store.safeSecrets.get('p1', secret.id)).toMatchObject({ owner });
+    expect(onMemberRemoved).not.toHaveBeenCalled();
+
+    auditUnavailable = false;
+    expect((await remove()).statusCode).toBe(204);
+    expect(await ctx.store.hasProjectPermission('reader', 'p1', 'read')).toBe(false);
+    expect(await ctx.store.safeSecrets.get('p1', secret.id)).toBeUndefined();
+    expect(await audit.query({ projectId: 'p1' })).toMatchObject([
+      { change: { secretId: secret.id, name: secret.name, version: 1, action: 'deleted' } },
+    ]);
+    expect(await audit.verifyChain('p1')).toMatchObject({ ok: true });
+    await expect(ctx.store.safeSecrets.create(secret)).rejects.toThrow('Only a project member');
+    await expect(
+      ctx.db.deleteFrom('users').where('id', '=', owner.personId).execute(),
+    ).rejects.toThrow();
+  });
+
   // Only someone who manages the project may see or change its team; a person
   // who may only read it must not invite anyone or change rights.
   it('lets only a manager invite, list and change the team', async () => {
