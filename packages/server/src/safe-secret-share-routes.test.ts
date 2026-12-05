@@ -311,6 +311,22 @@ describe('use in other projects', () => {
     });
     expect((await store.managedDevServers.get(managed.id))?.approved).toBe(true);
 
+    // A share ended without reaching these approvals, as a concurrent grant could do,
+    // still does not revive them when the secret is shared again.
+    await ctx.db.deleteFrom('safe_secret_shares').execute();
+    expect((await share(app, 'manager', 's-api_token-p1')).statusCode).toBe(200);
+    expect(await grants.check(grant)).toBe(false);
+    expect((await store.managedDevServers.get(managed.id))?.approved).toBe(false);
+    await grants.grant(grant);
+    await store.managedDevServers.approve(managed.id, {
+      providerAuthority: managedDevServerProviderSnapshot(sources, secretBindings).authority,
+      command: managed.command,
+      workdir: managed.workdir,
+      secretBindings,
+      approvedBy: 'target',
+    });
+    expect(await grants.check(grant)).toBe(true);
+
     // The target's managers end the share from their side.
     const ended = await call(
       app,
@@ -328,6 +344,7 @@ describe('use in other projects', () => {
     expect((await store.managedDevServers.get(managed.id))?.approved).toBe(false);
 
     expect((await auditChanges('p2')).map((change) => change?.action)).toEqual([
+      'shared',
       'shared',
       'unshared',
       'shared',

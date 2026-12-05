@@ -99,6 +99,7 @@ export function installSafeSecretShares(app: FastifyInstance, ctx: SafeSecretRou
         targetProjectId: targetId,
         sharedBy: userId,
         record: recordShare(ctx, userId, 'shared', targetId),
+        revoke: (tx, shared) => revokeSharedSecretGrants(tx, targetId, shared),
       });
       return { sharedWith };
     } catch (error) {

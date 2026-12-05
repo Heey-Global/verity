@@ -410,7 +410,7 @@ export class ManagedDevServerStore {
           updated_at: sql`now()` as unknown as string,
         })
         .where('id', 'in', ids)
-        .where((eb) => (userId === null ? eb.val(true) : eb('approved_by_user_id', '=', userId)))
+        .where((eb) => (userId === null ? eb.lit(true) : eb('approved_by_user_id', '=', userId)))
         .execute();
   }
 

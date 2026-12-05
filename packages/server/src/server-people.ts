@@ -9,6 +9,7 @@ import type { administratorProviderConnections } from './administrator-provider-
 import { fetchOpenCodeModels } from './opencode-model-catalog.js';
 import { registerProviderConnectionRoutes } from './provider-connection-routes.js';
 import { registerProjectTeamRoutes } from './project-team-routes.js';
+import { revokeSharedSecretGrants } from './brokered-http-grants.js';
 import { recordShare } from './safe-secret-share-routes.js';
 import { recordSafeSecretChange } from './safe-secret-routes.js';
 import { registerTeamJoinRoutes } from './team-join-routes.js';
@@ -382,7 +383,10 @@ export function installPeople(
         tx,
         projectId,
         userId,
-        recordShare(deps.safeSecrets, actorId, 'unshared', projectId),
+        async (tx, secret) => {
+          await recordShare(deps.safeSecrets, actorId, 'unshared', projectId)(tx, secret);
+          await revokeSharedSecretGrants(tx, projectId, secret);
+        },
       );
     },
     onMemberRemoved: async (projectId, userId) => {

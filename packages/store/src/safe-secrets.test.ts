@@ -371,6 +371,7 @@ describe('shares into further projects', () => {
         targetProjectId,
         sharedBy: 'admin',
         record: recordNothing,
+        revoke: recordNothing,
       });
     await expect(share('p1')).rejects.toBeInstanceOf(SafeSecretShareRefusedError);
     expect(await share('p2')).toEqual(['p2']);
@@ -440,6 +441,7 @@ describe('shares into further projects', () => {
         targetProjectId: 'p2',
         sharedBy: 'lena',
         record: recordNothing,
+        revoke: recordNothing,
       });
     const recorded: string[] = [];
     await ctx.db.transaction().execute((tx) =>

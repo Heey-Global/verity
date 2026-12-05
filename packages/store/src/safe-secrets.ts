@@ -293,6 +293,8 @@ export class SafeSecretStore {
     targetProjectId: string;
     sharedBy: string;
     record: SafeSecretChangeRecorder;
+    /** Retires approvals a concurrent earlier unshare could have missed. */
+    revoke: (tx: Tx, secret: SafeSecretRow) => Promise<void>;
   }): Promise<string[]> {
     if (input.projectId === input.targetProjectId)
       throw new SafeSecretShareRefusedError('same_project');
@@ -331,6 +333,9 @@ export class SafeSecretStore {
         })
         .execute();
       await input.record(tx, secret);
+      // Nothing approved for this secret in the target can be valid before it is shared,
+      // so a new share starts without approvals that outlived an earlier one.
+      await input.revoke(tx, secret);
       return [...current, input.targetProjectId].sort();
     });
   }
