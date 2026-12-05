@@ -305,6 +305,12 @@ describe('managed servers with secret bindings', () => {
     await expect(manager.add('s1', dopplerConfig, 'member')).resolves.toMatchObject({
       name: 'doppler',
     });
+
+    // A store outage is retryable; recovery stops only on a 403 or a changed approval.
+    authorizeBuiltinSecrets.mockRejectedValueOnce(new Error('connection reset'));
+    await expect(
+      manager.update('s1', entry.id, { command: 'node again.mjs' }),
+    ).rejects.toMatchObject({ statusCode: 503 });
   });
 
   it('does not launch when the queued approval changes while the sandbox wakes', async () => {

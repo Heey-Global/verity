@@ -189,6 +189,14 @@ describe('mayAllowPermission', () => {
     },
   );
 
+  it('lets the unpaired local operator answer a bound secret prompt', async () => {
+    const binding = { storage: 'builtin', bindingId: 'b', secretId: 'x', name: 'K', version: 1 };
+    const deps = source({ pending: ['t1'], snapshot: JSON.stringify({ bindings: [binding] }) });
+    const operator = { localUserId: null, headers: {} } as unknown as FastifyRequest;
+    // Without accounts there is nobody else to ask; release still checks the turn's person.
+    expect(await mayAllowPermission(deps, operator, 's', 't1')).toBe(true);
+  });
+
   it('leaves general prompts and linked-message approvals with execute', async () => {
     const general = source({ pending: ['t1'], prompt: { at: 2, id: 't1', tool: 'Bash' } });
     expect(await mayAllowPermission(general, editor, 's', 't1')).toBe(true);

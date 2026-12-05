@@ -170,6 +170,8 @@ export async function mayAllowPermission(
   sessionId: string,
   toolUseId: string,
 ): Promise<boolean> {
+  // Unpaired local use answers everything; secret release still checks the turn's person.
+  if (request.localUserId == null) return true;
   const bound = deps.conductor.secretApprovalSnapshot?.(sessionId, toolUseId);
   if (bound !== undefined) {
     const snapshot = tryParseBrokeredDopplerBinding(bound);
@@ -190,7 +192,6 @@ export async function mayAllowPermission(
     }
     return requesterMayCode(deps.store, request, sessionId);
   }
-  if (request.localUserId == null) return true;
   const tool = await pendingPermissionTool(deps, sessionId, toolUseId);
   if (tool === undefined) return true;
   if (tool !== null && NETWORK_SHARE_TOOL.test(tool)) {
