@@ -244,8 +244,8 @@ help in the project's issue tracker. The Updater is stopped already; also take
 away the Server's own restart policy, then check that no Server runs:
 
 ```sh
-# The Server is verity-managed-server or verity-managed-server-g<N>
-docker ps --filter name=verity-managed-server --format '{{.Names}}'
+# The Server is verity-managed-server or verity-managed-server-g<N>, running or not
+docker ps -a --filter name=verity-managed-server --format '{{.Names}}  {{.Status}}'
 SERVER=<the Server's name from the list>
 docker update --restart=no "$SERVER" && docker stop "$SERVER"
 docker ps --filter name=verity-managed-server --format '{{.Names}}'   # no Server may be left
