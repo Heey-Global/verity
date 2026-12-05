@@ -232,6 +232,28 @@ export class SafeSecretStore {
     return row === undefined ? undefined : toRow(row);
   }
 
+  /** Private aliases can linger in managed-server mappings after deletion. */
+  async retiredPrivateNames(projectId: string): Promise<string[]> {
+    const rows = await this.db
+      .selectFrom('safe_secret_id_reservations as reservation')
+      .select('private_name')
+      .where('project_id', '=', projectId)
+      .where('private_name', 'is not', null)
+      .where((eb) =>
+        eb.not(
+          eb.exists(
+            eb
+              .selectFrom('safe_secrets')
+              .select('id')
+              .whereRef('safe_secrets.project_id', '=', 'reservation.project_id')
+              .whereRef('safe_secrets.name', '=', 'reservation.private_name'),
+          ),
+        ),
+      )
+      .execute();
+    return rows.flatMap(({ private_name }) => (private_name === null ? [] : [private_name]));
+  }
+
   /** The owner's data key, or undefined before its first secret. */
   async ownerKey(owner: SafeKeyOwnerRef): Promise<SafeOwnerKeyRecord | undefined> {
     return ownerKeyIn(this.db, owner);
@@ -272,7 +294,11 @@ export class SafeSecretStore {
       // A deleted identity must never match its old approvals or in-flight writes.
       const reserved = await tx
         .insertInto('safe_secret_id_reservations')
-        .values({ id: input.id, project_id: input.projectId })
+        .values({
+          id: input.id,
+          project_id: input.projectId,
+          private_name: input.owner.kind === 'person' ? input.name : null,
+        })
         .onConflict((conflict) => conflict.column('id').doNothing())
         .returning('id')
         .executeTakeFirst();
@@ -375,6 +401,11 @@ export class SafeSecretStore {
       if (rule !== undefined) {
         await requireOwnerMembership(tx, input.projectId, rule.owner);
         await keepOwnerKey(tx, rule.owner, rule.ownerKey);
+        await tx
+          .updateTable('safe_secret_id_reservations')
+          .set({ private_name: rule.owner.kind === 'person' ? current.name : null })
+          .where('id', '=', input.id)
+          .execute();
       }
       const key = rule?.ownerKey ?? (await ownerKeyIn(tx, owner));
       if (key === undefined || key.keyId !== input.sealed.keyId)

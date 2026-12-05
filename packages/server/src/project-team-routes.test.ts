@@ -157,6 +157,7 @@ describe('project team routes', () => {
     expect((await remove()).statusCode).toBe(204);
     expect(await ctx.store.hasProjectPermission('reader', 'p1', 'read')).toBe(false);
     expect(await ctx.store.safeSecrets.get('p1', secret.id)).toBeUndefined();
+    expect(await ctx.store.safeSecrets.retiredPrivateNames('p1')).toEqual([secret.name]);
     expect(await audit.query({ projectId: 'p1' })).toMatchObject([
       { change: { secretId: secret.id, name: secret.name, version: 1, action: 'deleted' } },
     ]);

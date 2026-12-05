@@ -70,6 +70,7 @@ function agentApp(
   internal = true,
   hiddenAliases: string[] = [],
   owner = 'other',
+  retired: string[] = [],
 ) {
   const app = Fastify();
   apps.push(app);
@@ -88,6 +89,7 @@ function agentApp(
     eventStore: {
       listRunningTurns: async () => [],
       safeSecrets: {
+        retiredPrivateNames: async () => retired,
         list: async () =>
           hiddenAliases.map((name) => ({ name, owner: { kind: 'person', personId: owner } })),
       },
@@ -161,6 +163,28 @@ describe('verity-dev-server broker route', () => {
       expect(result.body).toContain('TEAM_TOKEN');
     },
   );
+
+  it('omits a deleted personal alias from agent listings', async () => {
+    const result = await post(
+      agentApp(
+        {
+          view: async () => [
+            {
+              ...view({ state: 'running' }),
+              secretBindings: [{ env: 'TOKEN', secretAlias: 'DELETED' }],
+            },
+          ],
+        },
+        true,
+        [],
+        'other',
+        ['DELETED'],
+      ),
+      { action: 'list', sessionId: 's1' },
+    );
+    expect(result.statusCode).toBe(200);
+    expect(result.body).not.toContain('DELETED');
+  });
 
   it('starts as the agent, never as the operator', async () => {
     const start = vi.fn(async () => view({ state: 'starting' }));

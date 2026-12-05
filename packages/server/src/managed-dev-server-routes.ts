@@ -258,6 +258,10 @@ export function registerManagedDevServerAgentRoute(
               )
               .map(({ name }) => name),
           );
+          for (const name of await deps.eventStore.safeSecrets.retiredPrivateNames(
+            binding.projectId,
+          ))
+            privateAliases.add(name);
           return {
             servers: servers.map((server) => ({
               name: server.name,

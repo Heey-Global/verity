@@ -73,7 +73,8 @@ export const restrictSafeSecretDeletionMigration: Migration = {
   async up(db: Kysely<unknown>): Promise<void> {
     await sql`create table safe_secret_id_reservations (
       id text primary key,
-      project_id text not null references projects(id) on delete cascade
+      project_id text not null references projects(id) on delete cascade,
+      private_name text
     )`.execute(db);
     await sql`create index safe_secret_id_reservations_project
       on safe_secret_id_reservations(project_id)`.execute(db);
