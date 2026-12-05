@@ -101,8 +101,9 @@ source either way.
   (HKDF-SHA256, a fixed label and a generation number). It survives a restore
   with the master key, so the app's pinned fingerprint stays valid. The
   generation stays 1 in this step; the import key changes only with a new
-  master key. A later rotation must be signed with the previous import key so
-  the app can tell it from tampering.
+  master key. X25519 cannot sign, so a later rotation needs a separate
+  signing key derived from the same master key, which the app pins as well,
+  to tell it from tampering.
 
 ### Value transfer from the app
 

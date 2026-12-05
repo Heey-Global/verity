@@ -108,9 +108,17 @@ export type SafeSecretRecord = z.infer<typeof safeSecretRecordSchema>;
 
 /** Only the owner's own fields, so a caller's extra properties never change the bytes. */
 function ownerFields(owner: SafeKeyOwner): SafeKeyOwner {
-  return owner.kind === 'project'
-    ? { kind: 'project', projectId: owner.projectId }
-    : { kind: 'person', personId: owner.personId };
+  switch (owner.kind) {
+    case 'project':
+      return { kind: 'project', projectId: owner.projectId };
+    case 'person':
+      return { kind: 'person', personId: owner.personId };
+    default: {
+      // A new owner kind must choose its bound fields here, not fall into another's.
+      const unknown: never = owner;
+      throw new TypeError(`unknown key owner ${JSON.stringify(unknown)}`);
+    }
+  }
 }
 
 /** The fields a value's ciphertext is bound to. */
