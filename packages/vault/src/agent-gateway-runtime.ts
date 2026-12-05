@@ -13,6 +13,7 @@ import {
   startSecretHttpServer,
   type SecretHttpServer,
 } from './secret-http-service.js';
+import { loadSafeKeyring, type SafeKeyring } from './safe-keyring.js';
 import { AgentGatewayPersonalCredentials } from './agent-gateway-personal.js';
 import {
   buildClaudeEgressPeerBindings,
@@ -72,6 +73,8 @@ export async function startAgentGatewayRuntime(options: {
   startCodexGateway?: (options: CodexEgressGatewayOptions) => Promise<CodexEgressGateway>;
   /** Test seams of the Secret Safe service: a fake Doppler and a fake upstream. */
   secretHttp?: Pick<Parameters<typeof startSecretHttpServer>[0], 'resolveSecret' | 'transport'>;
+  /** The Safe's master key on the state volume (ADR 0035); omitted, built-in storage is off. */
+  safeMasterKeyPath?: string;
 }): Promise<AgentGatewayRuntime> {
   let configuration: AgentGatewayConfiguration | undefined;
   let accessToken: string | undefined;
@@ -441,9 +444,22 @@ export async function startAgentGatewayRuntime(options: {
   let health: Server | undefined;
   let secretHttp: SecretHttpServer | undefined;
   try {
+    // Built-in storage stays off when its key cannot be used; Doppler delivery and the
+    // provider gateways keep working, and `status` tells the Server what is missing.
+    let keyring: SafeKeyring | undefined;
+    if (options.safeMasterKeyPath !== undefined) {
+      try {
+        keyring = await loadSafeKeyring(options.safeMasterKeyPath);
+      } catch {
+        console.error(
+          `verity-agent-gateway: built-in secrets are unavailable; the Safe master key at ${options.safeMasterKeyPath} could not be read or created`,
+        );
+      }
+    }
     // Brokered HTTP delivery, beside the control socket: the Server derives the same path.
     secretHttp = await startSecretHttpServer({
       ...options.secretHttp,
+      keyring,
       socketPath: secretHttpSocketPath(options.controlSocketPath),
     });
     health = createServer((request, response) => {

@@ -24,6 +24,9 @@ const codexSpillPath =
   process.env.VERITY_AGENT_GATEWAY_CODEX_SPILL_PATH ??
   '/var/lib/verity-agent-gateway/codex-auth.enc';
 
+const safeMasterKeyPath =
+  process.env.VERITY_SAFE_MASTER_KEY_PATH ?? '/var/lib/verity-agent-gateway/safe-master.key';
+
 const runtime = await startAgentGatewayRuntime({
   controlSocketPath,
   healthPort,
@@ -36,6 +39,7 @@ const runtime = await startAgentGatewayRuntime({
   codexHost,
   codexListenerAuthority,
   codexSpillPath,
+  safeMasterKeyPath,
 });
 console.log(`verity-agent-gateway: ready (health port ${String(runtime.healthPort)})`);
 

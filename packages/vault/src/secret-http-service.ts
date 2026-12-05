@@ -1,6 +1,18 @@
 import { createConnection, createServer, type Socket } from 'node:net';
 import { dirname, join } from 'node:path';
 
+import {
+  base64Schema,
+  positiveVersionSchema,
+  safeImportBindingSchema,
+  safeImportEnvelopeSchema,
+  safeKeyOwnerSchema,
+  safeSecretNameSchema,
+  secretContractIdSchema,
+  type SafeImportBinding,
+  type SafeImportEnvelope,
+  type SafeImportKey,
+} from '@verity/secret-contracts';
 import { z } from 'zod';
 
 import { BrokeredJwtError } from './brokered-jwt.js';
@@ -18,6 +30,12 @@ import {
   type RestrictedHttpJsonResult,
   type RestrictedHttpJsonTransport,
 } from './restricted-http-json-connector.js';
+import {
+  SafeKeyringError,
+  type SafeKeyring,
+  type SealedValue,
+  type WrappedOwnerKey,
+} from './safe-keyring.js';
 
 /**
  * Brokered HTTP delivery in the Safe service (ADR 0034, rollout step 2).
@@ -39,6 +57,12 @@ import {
  * sandbox; Doppler failures come back with their phase, so the agent still learns why.
  * `status` lists the operations this Safe offers, so a Server can refuse clearly instead
  * of sending work to a gateway from an older release.
+ *
+ * Built-in storage (ADR 0035) adds `public-key`, which returns the import key the app
+ * encrypts new values for, and `import`, which opens such a value and returns it sealed
+ * under its owner's data key. Both `use-http` and `release` then accept built-in sources
+ * beside Doppler ones: the stored ciphertext and its wrapped owner key, which only this
+ * process can open. A Safe without a usable master key offers none of these.
  *
  * The socket lives next to the gateway control socket, on the volume only the two
  * containers mount. Each connection is independent, so a slow upstream cannot hold up
@@ -67,9 +91,12 @@ const JWT_MESSAGE = /^[A-Za-z0-9 _.,:;()'`/-]{1,300}$/u;
 const RELEASE_VALUE_BYTES = 512 * 1024;
 const PROJECT_CONFIGURATION = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}@v[1-9]\d{0,15}$/u;
 
-/** What this Safe offers; a Server checks the operation it needs before decrypting anything. */
+/** What every Safe offers; a Server checks the operation it needs before decrypting anything. */
 const SECRET_SAFE_OPERATIONS = ['use-http', 'release'] as const;
-export type SecretSafeOperation = (typeof SECRET_SAFE_OPERATIONS)[number];
+/** What a Safe with a usable master key offers in addition (ADR 0035). */
+const BUILTIN_SAFE_OPERATIONS = ['builtin', 'public-key', 'import'] as const;
+export type SecretSafeOperation =
+  (typeof SECRET_SAFE_OPERATIONS)[number] | (typeof BUILTIN_SAFE_OPERATIONS)[number];
 
 /** The Safe's fixed limits; the Server cannot widen them. */
 const PROFILE = {
@@ -84,7 +111,7 @@ export function secretHttpSocketPath(controlSocketPath: string): string {
 }
 
 const nameSchema = z.string().min(1).max(256);
-const secretSourceSchema = z
+const dopplerSourceSchema = z
   .object({
     reference: nameSchema,
     dopplerProject: nameSchema,
@@ -93,6 +120,31 @@ const secretSourceSchema = z
     token: z.string().min(1).max(4096),
   })
   .strict();
+const wrappedOwnerKeySchema = z
+  .object({ keyId: secretContractIdSchema, wrapped: base64Schema.min(1).max(128) })
+  .strict();
+/** A stored value as the Safe needs it; the record schema checks the rest when it is saved. */
+const builtinSecretSchema = z
+  .object({
+    id: secretContractIdSchema,
+    projectId: secretContractIdSchema,
+    name: safeSecretNameSchema,
+    owner: safeKeyOwnerSchema,
+    version: positiveVersionSchema,
+    keyId: secretContractIdSchema,
+    nonce: base64Schema.length(16),
+    ciphertext: base64Schema.min(1).max(90_000),
+  })
+  .strict();
+const builtinSourceSchema = z
+  .object({
+    reference: nameSchema,
+    storage: z.literal('builtin'),
+    secret: builtinSecretSchema,
+    ownerKey: wrappedOwnerKeySchema,
+  })
+  .strict();
+const secretSourceSchema = z.union([dopplerSourceSchema, builtinSourceSchema]);
 const useHttpFrameSchema = z
   .object({
     type: z.literal('use-http'),
@@ -111,7 +163,36 @@ const releaseFrameSchema = z
     type: z.literal('release'),
     version: z.literal(1),
     projectId: nameSchema,
-    source: secretSourceSchema.omit({ reference: true }),
+    source: z.union([
+      dopplerSourceSchema.omit({ reference: true }),
+      builtinSourceSchema.omit({ reference: true }),
+    ]),
+  })
+  .strict();
+const publicKeyRequestSchema = z.object({ type: z.literal('public-key') }).strict();
+const publicKeyFrameSchema = z
+  .object({
+    type: z.literal('public-key'),
+    key: z.object({ keyId: secretContractIdSchema, publicKey: base64Schema.length(44) }).strict(),
+  })
+  .strict();
+const importFrameSchema = z
+  .object({
+    type: z.literal('import'),
+    version: z.literal(1),
+    binding: safeImportBindingSchema,
+    envelope: safeImportEnvelopeSchema,
+    /** Omitted for an owner without a data key yet: the Safe creates one. */
+    ownerKey: wrappedOwnerKeySchema.optional(),
+  })
+  .strict();
+const importedFrameSchema = z
+  .object({
+    type: z.literal('imported'),
+    ownerKey: wrappedOwnerKeySchema,
+    keyId: secretContractIdSchema,
+    nonce: base64Schema.length(16),
+    ciphertext: base64Schema.min(1).max(90_000),
   })
   .strict();
 const valueFrameSchema = z
@@ -147,13 +228,18 @@ const errorFrameSchema = z
   })
   .strict();
 
-/** Where one referenced secret is read from, with the person's Doppler token. */
-export type SecretHttpSource = z.infer<typeof secretSourceSchema>;
+/** A Doppler config and the person's Doppler token to read one secret with. */
+export type DopplerSecretSource = z.infer<typeof dopplerSourceSchema>;
+/** A built-in secret: its stored ciphertext and wrapped owner key (ADR 0035). */
+export type BuiltinSecretSource = z.infer<typeof builtinSourceSchema>;
+/** Where one referenced secret is read from. */
+export type SecretHttpSource = DopplerSecretSource | BuiltinSecretSource;
 /** One value to release: a {@link SecretHttpSource} without the request's reference. */
-export type SecretReleaseSource = Omit<SecretHttpSource, 'reference'>;
+export type SecretReleaseSource =
+  Omit<DopplerSecretSource, 'reference'> | Omit<BuiltinSecretSource, 'reference'>;
 /** `signal` fires when the connection's resolution budget runs out or the Server leaves. */
 type SafeSecretResolver = (
-  source: SecretReleaseSource & { projectId: string },
+  source: Omit<DopplerSecretSource, 'reference'> & { projectId: string },
   signal: AbortSignal,
 ) => Promise<Uint8Array>;
 
@@ -263,6 +349,8 @@ export async function startSecretHttpServer(options: {
   transport?: RestrictedHttpJsonTransport;
   /** Test seam for the shared Doppler budget of one connection. */
   resolutionBudgetMs?: number;
+  /** Built-in storage; without it the Safe offers only Doppler sources. */
+  keyring?: SafeKeyring | undefined;
 }): Promise<SecretHttpServer> {
   const resolutionBudgetMs = options.resolutionBudgetMs ?? RESOLUTION_BUDGET_MS;
   const resolveSecret: SafeSecretResolver =
@@ -286,7 +374,12 @@ export async function startSecretHttpServer(options: {
   const server = createServer((socket) => {
     sockets.add(socket);
     socket.once('close', () => sockets.delete(socket));
-    void serveConnection(socket, resolveSecret, transport, resolutionBudgetMs);
+    void serveConnection(socket, {
+      resolveSecret,
+      transport,
+      resolutionBudgetMs,
+      keyring: options.keyring,
+    });
   });
   server.maxConnections = MAX_CONNECTIONS;
   await listenUnix(server, options.socketPath);
@@ -317,15 +410,39 @@ function errorFrame(error: unknown): z.infer<typeof errorFrameSchema> {
   return { type: 'error', kind: 'rejected' };
 }
 
+interface ConnectionContext {
+  resolveSecret: SafeSecretResolver;
+  transport: RestrictedHttpJsonTransport;
+  resolutionBudgetMs: number;
+  keyring: SafeKeyring | undefined;
+}
+
+/** One value from its source: opened here for a built-in secret, fetched from Doppler otherwise. */
+function resolveSource(
+  context: ConnectionContext,
+  source: SecretReleaseSource,
+  projectId: string,
+  signal: AbortSignal,
+): Promise<Uint8Array> {
+  if (!('storage' in source)) return context.resolveSecret({ ...source, projectId }, signal);
+  const { keyring } = context;
+  if (keyring === undefined) return Promise.reject(new RestrictedHttpJsonRejectedError());
+  try {
+    return Promise.resolve(keyring.openValue(source.secret, source.ownerKey));
+  } catch {
+    return Promise.reject(new RestrictedHttpJsonRejectedError());
+  }
+}
+
 async function serveRelease(
   socket: Socket,
   frame: z.infer<typeof releaseFrameSchema>,
-  resolveSecret: SafeSecretResolver,
+  context: ConnectionContext,
   resolution: AbortSignal,
 ): Promise<void> {
   let value: Uint8Array | undefined;
   try {
-    value = await resolveSecret({ ...frame.source, projectId: frame.projectId }, resolution);
+    value = await resolveSource(context, frame.source, frame.projectId, resolution);
     if (value.length === 0 || value.length > RELEASE_VALUE_BYTES) {
       throw new RestrictedHttpJsonRejectedError();
     }
@@ -338,26 +455,65 @@ async function serveRelease(
   }
 }
 
-async function serveConnection(
+/** Opens an imported value and seals it under its owner's data key, creating that key if needed. */
+function serveImport(
   socket: Socket,
-  resolveSecret: SafeSecretResolver,
-  transport: RestrictedHttpJsonTransport,
-  resolutionBudgetMs: number,
-): Promise<void> {
+  frame: z.infer<typeof importFrameSchema>,
+  keyring: SafeKeyring,
+): void {
+  const ownerKey = frame.ownerKey ?? keyring.createOwnerKey(frame.binding.owner);
+  const value = keyring.openImport(frame.binding, frame.envelope);
+  try {
+    const sealed = keyring.sealValue(
+      value,
+      {
+        id: frame.binding.secretId,
+        projectId: frame.binding.projectId,
+        name: frame.binding.name,
+        owner: frame.binding.owner,
+        version: frame.binding.version,
+      },
+      ownerKey,
+    );
+    writeFrame(socket, { type: 'imported', ownerKey, ...sealed }, true);
+  } finally {
+    value.fill(0);
+  }
+}
+
+async function serveConnection(socket: Socket, context: ConnectionContext): Promise<void> {
+  const { keyring } = context;
   const frames = frameReader(socket);
   const aborted = new AbortController();
   socket.once('close', () => aborted.abort());
   // Created per connection, so the budget starts when the Server connects.
-  const resolution = AbortSignal.any([aborted.signal, AbortSignal.timeout(resolutionBudgetMs)]);
+  const resolution = AbortSignal.any([
+    aborted.signal,
+    AbortSignal.timeout(context.resolutionBudgetMs),
+  ]);
   try {
     const first = await withTimeout(frames.next(), REQUEST_FRAME_TIMEOUT_MS);
     if (statusRequestSchema.safeParse(first).success) {
-      writeFrame(socket, { type: 'status', operations: [...SECRET_SAFE_OPERATIONS] }, true);
+      const operations = [
+        ...SECRET_SAFE_OPERATIONS,
+        ...(keyring === undefined ? [] : BUILTIN_SAFE_OPERATIONS),
+      ];
+      writeFrame(socket, { type: 'status', operations }, true);
       return;
     }
     const release = releaseFrameSchema.safeParse(first);
     if (release.success) {
-      await serveRelease(socket, release.data, resolveSecret, resolution);
+      await serveRelease(socket, release.data, context, resolution);
+      return;
+    }
+    if (keyring !== undefined && publicKeyRequestSchema.safeParse(first).success) {
+      writeFrame(socket, { type: 'public-key', key: keyring.importKey }, true);
+      return;
+    }
+    const imported = importFrameSchema.safeParse(first);
+    if (imported.success) {
+      if (keyring === undefined) throw new RestrictedHttpJsonRejectedError();
+      serveImport(socket, imported.data, keyring);
       return;
     }
     const parsed = useHttpFrameSchema.safeParse(first);
@@ -374,7 +530,7 @@ async function serveConnection(
       resolveSecret: async (reference) => {
         const source = sources.get(reference);
         if (source === undefined) throw new RestrictedHttpJsonRejectedError();
-        return resolveSecret({ ...source, projectId: frame.projectId }, resolution);
+        return resolveSource(context, source, frame.projectId, resolution);
       },
       // Called by the transport after the address check, right before connecting.
       consumeApproval: async (requestHash) => {
@@ -385,7 +541,7 @@ async function serveConnection(
         return decision.success && decision.data.type === 'proceed';
       },
       transport: (request) =>
-        transport({
+        context.transport({
           ...request,
           signal:
             request.signal === undefined
@@ -570,6 +726,64 @@ export async function useSecretHttp(options: {
     options.signal?.removeEventListener('abort', abort);
     socket.destroy();
   }
+}
+
+/** The Safe's import key, which the app encrypts new values for (ADR 0035). */
+export async function readSafeImportKey(options: {
+  socketPath: string;
+  timeoutMs?: number;
+}): Promise<SafeImportKey> {
+  const answer = await exchange(
+    options.socketPath,
+    { type: 'public-key' },
+    {
+      timeoutMs: options.timeoutMs ?? REQUEST_FRAME_TIMEOUT_MS,
+      failure: () => new SecretSafeUnavailableError(),
+    },
+  );
+  const frame = publicKeyFrameSchema.safeParse(answer);
+  if (!frame.success) throw new SafeKeyringError();
+  return frame.data.key;
+}
+
+/**
+ * Hands a value the app encrypted to the Safe and returns it sealed under its owner's
+ * data key, with that key wrapped: `ownerKey` is the one passed in, or a new one the
+ * caller stores. Throws {@link SafeKeyringError} when the Safe refuses the import, for
+ * example because the binding differs from the one the app encrypted for.
+ */
+export async function importSafeSecret(options: {
+  socketPath: string;
+  binding: SafeImportBinding;
+  envelope: SafeImportEnvelope;
+  ownerKey?: WrappedOwnerKey | undefined;
+  timeoutMs?: number;
+}): Promise<{ ownerKey: WrappedOwnerKey; sealed: SealedValue }> {
+  const answer = await exchange(
+    options.socketPath,
+    {
+      type: 'import',
+      version: 1,
+      binding: options.binding,
+      envelope: options.envelope,
+      ...(options.ownerKey === undefined ? {} : { ownerKey: options.ownerKey }),
+    },
+    {
+      timeoutMs: options.timeoutMs ?? REQUEST_FRAME_TIMEOUT_MS,
+      failure: () => new SecretSafeUnavailableError(),
+    },
+  );
+  const frame = importedFrameSchema.safeParse(answer);
+  // A Safe that kept a given owner key must hand back that very key.
+  if (
+    !frame.success ||
+    (options.ownerKey !== undefined && frame.data.ownerKey.keyId !== options.ownerKey.keyId) ||
+    frame.data.keyId !== frame.data.ownerKey.keyId
+  ) {
+    throw new SafeKeyringError();
+  }
+  const { ownerKey, keyId, nonce, ciphertext } = frame.data;
+  return { ownerKey, sealed: { keyId, nonce, ciphertext } };
 }
 
 function connect(socketPath: string): Promise<Socket> {

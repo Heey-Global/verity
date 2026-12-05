@@ -1,0 +1,340 @@
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  diffieHellman,
+  hkdfSync,
+  randomBytes,
+  timingSafeEqual,
+  type KeyObject,
+} from 'node:crypto';
+import { link, mkdir, open, readFile, unlink } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import {
+  SAFE_SECRET_VALUE_MAX_BYTES,
+  canonicalJson,
+  safeImportBindingText,
+  safeImportKdfInfo,
+  safeSecretAad,
+  type SafeImportBinding,
+  type SafeImportEnvelope,
+  type SafeImportKey,
+  type SafeKeyOwner,
+} from '@verity/secret-contracts';
+
+/**
+ * The Safe's keys for built-in storage (ADR 0035). The master key never leaves this
+ * process: owner keys leave it only wrapped, values only encrypted, and the import key
+ * only as its public half.
+ */
+
+const KEY_BYTES = 32;
+const IV_BYTES = 12;
+const TAG_BYTES = 16;
+/** The import key's generation (ADR 0035): it changes only with a new master key. */
+const IMPORT_KEY_GENERATION = 1;
+const PKCS8_X25519 = Buffer.from('302e020100300506032b656e04220420', 'hex');
+const SPKI_X25519 = Buffer.from('302a300506032b656e032100', 'hex');
+
+/** A data key as the Server stores it: wrapped by the master key, bound to its owner. */
+export interface WrappedOwnerKey {
+  keyId: string;
+  wrapped: string;
+}
+
+/** A stored value's identity: the fields `safeSecretAad` binds, without the data key. */
+export interface SafeValueIdentity {
+  id: string;
+  projectId: string;
+  name: string;
+  owner: SafeKeyOwner;
+  version: number;
+}
+
+export interface SealedValue {
+  keyId: string;
+  nonce: string;
+  ciphertext: string;
+}
+
+export interface SafeKeyring {
+  /** Non-secret identity of the master key, bound into every wrapped owner key. */
+  readonly masterKeyId: string;
+  readonly importKey: SafeImportKey;
+  createOwnerKey(owner: SafeKeyOwner): WrappedOwnerKey;
+  sealValue(value: Uint8Array, identity: SafeValueIdentity, ownerKey: WrappedOwnerKey): SealedValue;
+  /** The caller owns and wipes the returned buffer. */
+  openValue(record: SafeValueIdentity & SealedValue, ownerKey: WrappedOwnerKey): Uint8Array;
+  /** Decrypts a value the app sealed for the import key; the caller wipes it. */
+  openImport(binding: SafeImportBinding, envelope: SafeImportEnvelope): Uint8Array;
+}
+
+/** A refused key operation; it never says which check failed or carries key material. */
+export class SafeKeyringError extends Error {
+  constructor() {
+    super('The Safe could not use this key or value.');
+    this.name = 'SafeKeyringError';
+  }
+}
+
+/**
+ * Reads the master key at `path`, creating it on first start. A new key is written to a
+ * temporary file and linked into place, so a crash never leaves a short key behind and
+ * two starts racing for the first key end up sharing one.
+ */
+export async function loadSafeKeyring(path: string): Promise<SafeKeyring> {
+  const master = await loadOrCreateMasterKey(path);
+  try {
+    return createSafeKeyring(master);
+  } finally {
+    master.fill(0);
+  }
+}
+
+async function loadOrCreateMasterKey(path: string): Promise<Buffer> {
+  const existing = await readMasterKey(path);
+  if (existing !== undefined) return existing;
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  const temporary = join(dirname(path), `.safe-master-${randomBytes(8).toString('hex')}`);
+  const key = randomBytes(KEY_BYTES);
+  try {
+    const handle = await open(temporary, 'wx', 0o600);
+    try {
+      await handle.writeFile(key);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    try {
+      await link(temporary, path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      key.fill(0);
+      const winner = await readMasterKey(path);
+      if (winner === undefined) throw new SafeKeyringError();
+      return winner;
+    }
+    return key;
+  } finally {
+    await unlink(temporary).catch(() => undefined);
+  }
+}
+
+async function readMasterKey(path: string): Promise<Buffer | undefined> {
+  let raw: Buffer;
+  try {
+    raw = await readFile(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+  // A key of any other length is damaged; refusing keeps built-in secrets unreadable
+  // instead of silently replacing the key that encrypted them.
+  if (raw.length !== KEY_BYTES) {
+    raw.fill(0);
+    throw new SafeKeyringError();
+  }
+  return raw;
+}
+
+function derive(master: Buffer, info: string, bytes: number): Buffer {
+  return Buffer.from(hkdfSync('sha256', master, Buffer.alloc(0), info, bytes));
+}
+
+/** Exported for tests and restore: a keyring over a given 32-byte master key. */
+export function createSafeKeyring(master: Uint8Array): SafeKeyring {
+  if (master.length !== KEY_BYTES) throw new SafeKeyringError();
+  const masterKey = Buffer.from(master);
+  const masterKeyId = `msk_${derive(masterKey, 'verity-safe-master-id/v1', 8).toString('hex')}`;
+  const importSecret = derive(
+    masterKey,
+    `verity-safe-import-key/v1\ngeneration=${String(IMPORT_KEY_GENERATION)}`,
+    KEY_BYTES,
+  );
+  const importPrivate = createPrivateKey({
+    key: Buffer.concat([PKCS8_X25519, importSecret]),
+    format: 'der',
+    type: 'pkcs8',
+  });
+  importSecret.fill(0);
+  const importPublic = rawPublicKey(createPublicKey(importPrivate));
+  const importKey: SafeImportKey = {
+    keyId: `imp_${createHash('sha256').update(importPublic).digest('hex').slice(0, 16)}`,
+    publicKey: importPublic.toString('base64'),
+  };
+
+  const ownerKeyAad = (keyId: string, owner: SafeKeyOwner): Buffer =>
+    Buffer.from(
+      `verity-safe-owner-key/v1\n${canonicalJson({ keyId, masterKeyId, owner: ownerFields(owner) })}`,
+      'utf8',
+    );
+
+  const unwrap = (ownerKey: WrappedOwnerKey, owner: SafeKeyOwner): Buffer => {
+    const key = openSealed(
+      masterKey,
+      Buffer.from(ownerKey.wrapped, 'base64'),
+      ownerKeyAad(ownerKey.keyId, owner),
+    );
+    if (key.length !== KEY_BYTES) {
+      key.fill(0);
+      throw new SafeKeyringError();
+    }
+    return key;
+  };
+
+  return {
+    masterKeyId,
+    importKey,
+    createOwnerKey(owner) {
+      const keyId = `dek_${randomBytes(12).toString('hex')}`;
+      const key = randomBytes(KEY_BYTES);
+      try {
+        return {
+          keyId,
+          wrapped: seal(masterKey, key, ownerKeyAad(keyId, owner)).toString('base64'),
+        };
+      } finally {
+        key.fill(0);
+      }
+    },
+    sealValue(value, identity, ownerKey) {
+      if (value.length === 0 || value.length > SAFE_SECRET_VALUE_MAX_BYTES) {
+        throw new SafeKeyringError();
+      }
+      const key = unwrap(ownerKey, identity.owner);
+      try {
+        const sealed = seal(key, value, valueAad(identity, ownerKey.keyId));
+        return {
+          keyId: ownerKey.keyId,
+          nonce: sealed.subarray(0, IV_BYTES).toString('base64'),
+          ciphertext: sealed.subarray(IV_BYTES).toString('base64'),
+        };
+      } finally {
+        key.fill(0);
+      }
+    },
+    openValue(record, ownerKey) {
+      if (record.keyId !== ownerKey.keyId) throw new SafeKeyringError();
+      const key = unwrap(ownerKey, record.owner);
+      try {
+        return openSealed(
+          key,
+          Buffer.concat([
+            Buffer.from(record.nonce, 'base64'),
+            Buffer.from(record.ciphertext, 'base64'),
+          ]),
+          valueAad(record, record.keyId),
+        );
+      } finally {
+        key.fill(0);
+      }
+    },
+    openImport(binding, envelope) {
+      if (binding.importKeyId !== importKey.keyId) throw new SafeKeyringError();
+      const enc = Buffer.from(envelope.enc, 'base64');
+      // OpenSSL itself refuses some malformed or low-order keys; every refusal is the
+      // same generic error, so the Server learns nothing about which check failed.
+      let shared: Buffer;
+      try {
+        shared = diffieHellman({
+          privateKey: importPrivate,
+          publicKey: createPublicKey({
+            key: Buffer.concat([SPKI_X25519, enc]),
+            format: 'der',
+            type: 'spki',
+          }),
+        });
+      } catch {
+        throw new SafeKeyringError();
+      }
+      try {
+        // A low-order ephemeral key yields an all-zero secret every party can compute.
+        if (timingSafeEqual(shared, Buffer.alloc(shared.length))) throw new SafeKeyringError();
+        const okm = Buffer.from(
+          hkdfSync(
+            'sha256',
+            shared,
+            Buffer.concat([enc, importPublic]),
+            Buffer.from(safeImportKdfInfo(binding), 'utf8'),
+            KEY_BYTES + IV_BYTES,
+          ),
+        );
+        try {
+          const value = gcmOpen(
+            okm.subarray(0, KEY_BYTES),
+            okm.subarray(KEY_BYTES),
+            Buffer.from(envelope.ciphertext, 'base64'),
+            Buffer.from(safeImportBindingText(binding), 'utf8'),
+          );
+          if (value.length === 0 || value.length > SAFE_SECRET_VALUE_MAX_BYTES) {
+            value.fill(0);
+            throw new SafeKeyringError();
+          }
+          return value;
+        } finally {
+          okm.fill(0);
+        }
+      } finally {
+        shared.fill(0);
+      }
+    },
+  };
+}
+
+function valueAad(identity: SafeValueIdentity, keyId: string): Buffer {
+  return Buffer.from(
+    safeSecretAad({
+      id: identity.id,
+      projectId: identity.projectId,
+      name: identity.name,
+      owner: identity.owner,
+      version: identity.version,
+      keyId,
+    }),
+    'utf8',
+  );
+}
+
+function ownerFields(owner: SafeKeyOwner): SafeKeyOwner {
+  return owner.kind === 'project'
+    ? { kind: 'project', projectId: owner.projectId }
+    : { kind: 'person', personId: owner.personId };
+}
+
+function rawPublicKey(key: KeyObject): Buffer {
+  const spki = key.export({ format: 'der', type: 'spki' });
+  return Buffer.from(spki.subarray(spki.length - KEY_BYTES));
+}
+
+/** `iv(12) || ciphertext || tag(16)`, AES-256-GCM with a random IV. */
+function seal(key: Uint8Array, plaintext: Uint8Array, aad: Uint8Array): Buffer {
+  const iv = randomBytes(IV_BYTES);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(aad);
+  return Buffer.concat([iv, cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]);
+}
+
+function openSealed(key: Uint8Array, sealed: Uint8Array, aad: Uint8Array): Buffer {
+  if (sealed.length < IV_BYTES + TAG_BYTES) throw new SafeKeyringError();
+  return gcmOpen(key, sealed.subarray(0, IV_BYTES), sealed.subarray(IV_BYTES), aad);
+}
+
+/** `ciphertext || tag(16)` under `key` and `iv`; any mismatch is one generic error. */
+function gcmOpen(key: Uint8Array, iv: Uint8Array, sealed: Uint8Array, aad: Uint8Array): Buffer {
+  if (sealed.length < TAG_BYTES) throw new SafeKeyringError();
+  try {
+    const decipher = createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAAD(aad);
+    decipher.setAuthTag(sealed.subarray(sealed.length - TAG_BYTES));
+    const head = decipher.update(sealed.subarray(0, sealed.length - TAG_BYTES));
+    try {
+      return Buffer.concat([head, decipher.final()]);
+    } finally {
+      head.fill(0);
+    }
+  } catch {
+    throw new SafeKeyringError();
+  }
+}

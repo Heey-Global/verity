@@ -21,3 +21,9 @@ export * from './doppler-secret-download.js';
 export * from './brokered-jwt.js';
 export * from './restricted-http-json-connector.js';
 export * from './secret-http-service.js';
+export {
+  SafeKeyringError,
+  type SafeValueIdentity,
+  type SealedValue,
+  type WrappedOwnerKey,
+} from './safe-keyring.js';
