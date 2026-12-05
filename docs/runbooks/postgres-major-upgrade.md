@@ -136,6 +136,7 @@ docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.managed.yml
   --profile managed stop verity-updater
 # FROM, TO and ID (the first eight characters of updateId), read from the record.
 # Stop here if this prints an error instead of the upgrade.
+unset FROM TO ID
 eval "$(docker run --rm -v "$STATE_VOLUME":/state:ro --entrypoint node "$UPDATER_IMAGE" -e '
   const r = JSON.parse(require("node:fs").readFileSync("/state/postgres-upgrade.json", "utf8"));
   const id = String(r.updateId).slice(0, 8);
@@ -177,10 +178,13 @@ set_phase() {
 
 ### The container runs the old major
 
-This covers every phase from `requested` to `reverting`, except `releasing`, in
-which the old major still or again serves: the upgrade did not take. From
-`releasing` on the upgrade is kept and may hold new writes; never put it back
-this way, but restart the Updater, which finishes the release. Move a new cluster aside, remove
+Two rules decide here:
+
+- Phase `requested`, `staging`, `staged`, `switching`, `switched` or
+  `reverting`, and the old major runs: the upgrade did not take. Put it back as
+  below.
+- Phase `releasing`: never put it back. The upgrade is kept from this point on
+  and may hold new writes. Restart the Updater, which finishes the release. Move a new cluster aside, remove
 a leftover staging copy, and mark the record as put back:
 
 ```sh
@@ -219,7 +223,7 @@ cluster would lose those changes. To go back anyway, restore the pre-update
 backup instead (below).
 
 If the new major runs but the Server does **not** work against it, and the
-phase is still before `releasing`, do not move anything. Verity stayed in
+phase is `switching`, `switched` or `reverting`, do not move anything. Verity stayed in
 maintenance, so the old cluster is untouched and nothing was written to the
 new one: restart the Updater, whose rollback puts the old major back. Restore
 the backup only when that is no longer possible.
@@ -237,7 +241,10 @@ docker run --rm -u 0:0 -v "$STATE_VOLUME":/state --entrypoint sh "$IMAGE" -c \
 
 With two cluster directories, find out which major the container runs and move
 the directories as described for that case, leaving out `set_phase`, which needs
-a readable record. Then move the damaged record aside.
+a readable record. Without a record, take `FROM` and `TO` from the two major
+directories in the listing, and set `ID` to the first eight characters of the
+`updateId` if the damaged file still shows it, or else to today's date
+(`ID=$(date +%Y%m%d)`). Then move the damaged record aside.
 
 **Afterwards**, start the Updater again and check that the app shows the
 database version you expect:
