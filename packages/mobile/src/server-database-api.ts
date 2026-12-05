@@ -170,11 +170,14 @@ export type UpgradeProgress =
 export function describeUpgradeProgress(input: {
   updateId: string;
   operation: ServerUpdateOperation | null | undefined;
+  /** `null`: no record; `undefined`: the record could not be read. */
   upgrade: PostgresUpgrade | null | undefined;
   reachable: boolean;
 }): UpgradeProgress {
   const { operation, reachable } = input;
   const upgrade = input.upgrade?.updateId === input.updateId ? input.upgrade : null;
+  // `undefined` is a record that could not be read, which is not the same as none.
+  const recordKnown = input.upgrade !== undefined;
   // The record decides: the operation completes whether the upgrade was kept or put
   // back, because the Server image is the same on both sides.
   if (upgrade?.phase === 'released') return { kind: 'done' };
@@ -194,7 +197,7 @@ export function describeUpgradeProgress(input: {
             : 'untouched',
     };
   // Only without a record (an Updater that cannot report one) is completion the outcome.
-  if (own?.state === 'completed' && upgrade === null) return { kind: 'done' };
+  if (own?.state === 'completed' && upgrade === null && recordKnown) return { kind: 'done' };
   // Completed without the copy ever starting: the Updater ran it as a plain redeploy.
   if (own?.state === 'completed' && upgrade?.phase === 'requested')
     return { kind: 'failed', reason: null, outcome: 'untouched' };

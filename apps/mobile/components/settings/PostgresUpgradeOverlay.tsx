@@ -51,29 +51,22 @@ export function PostgresUpgradeOverlay({
     let timer: ReturnType<typeof setTimeout> | undefined;
     let settling = 0;
     const poll = async () => {
-      let next: UpgradeProgress;
-      let reason: string | null = null;
-      try {
-        const [status, database] = await Promise.all([
-          client.getServerUpdates(),
-          client.getServerDatabase(),
-        ]);
-        next = describeUpgradeProgress({
-          updateId: upgrade.updateId,
-          operation: status.operation,
-          upgrade: database.upgrade,
-          reachable: true,
-        });
-        reason = database.upgrade?.failure ?? null;
-      } catch {
-        // The gateway answers 503 for the whole window; that is the transfer.
-        next = describeUpgradeProgress({
-          updateId: upgrade.updateId,
-          operation: undefined,
-          upgrade: undefined,
-          reachable: false,
-        });
-      }
+      // Settled separately: a Server that is back but cannot read the record still
+      // reports its operation, and that is not the offline transfer.
+      const [status, database] = await Promise.allSettled([
+        client.getServerUpdates(),
+        client.getServerDatabase(),
+      ]);
+      // The gateway answers 503 for the whole window; that is the transfer.
+      const reachable = status.status === 'fulfilled';
+      let next: UpgradeProgress = describeUpgradeProgress({
+        updateId: upgrade.updateId,
+        operation: reachable ? status.value.operation : undefined,
+        upgrade: database.status === 'fulfilled' ? database.value.upgrade : undefined,
+        reachable,
+      });
+      const reason =
+        database.status === 'fulfilled' ? (database.value.upgrade?.failure ?? null) : null;
       if (cancelled) return;
       settling = next.kind === 'running' && next.settling ? settling + 1 : 0;
       if (next.kind === 'running' && next.settling && settling >= SETTLE_POLLS)

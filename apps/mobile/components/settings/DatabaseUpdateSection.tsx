@@ -83,8 +83,9 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
 
   // One key per confirmation: a repeated tap joins the operation it already started.
   const requestKey = useRef('');
+  // Kept until a request is answered: one lost to a timeout may have been accepted.
   const confirm = () => {
-    requestKey.current = `postgres-upgrade-${String(Date.now())}`;
+    if (requestKey.current === '') requestKey.current = `postgres-upgrade-${String(Date.now())}`;
     setConfirming(true);
   };
 
@@ -95,9 +96,12 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
         idempotencyKey: requestKey.current,
         toMajor,
       });
+      requestKey.current = '';
       setConfirming(false);
       setTracking({ updateId: operation.updateId, fromMajor, toMajor });
     } catch (cause) {
+      // A refusal is an answer; anything else may have been accepted after all.
+      if (cause instanceof VerityApiError) requestKey.current = '';
       setConfirming(false);
       setError(
         cause instanceof VerityApiError && cause.status === 409

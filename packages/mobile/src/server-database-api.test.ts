@@ -78,7 +78,7 @@ describe('the Database card', () => {
 describe('the progress of an upgrade the device started', () => {
   const progress = (
     op: ServerUpdateOperation | null,
-    upgrade: PostgresUpgrade | null,
+    upgrade: PostgresUpgrade | null | undefined,
     reachable = true,
   ) => describeUpgradeProgress({ updateId: ID, operation: op, upgrade, reachable });
 
@@ -158,6 +158,15 @@ describe('the progress of an upgrade the device started', () => {
       settling: 'untouched',
     });
     expect(progress(null, record('switched'))).toEqual({
+      kind: 'running',
+      step: 2,
+      settling: 'unsettled',
+    });
+  });
+
+  // A damaged record answers 503 while the operation completes; that is not success.
+  it('does not call a completed operation done while its record cannot be read', () => {
+    expect(progress(operation('completed', 'completed'), undefined)).toEqual({
       kind: 'running',
       step: 2,
       settling: 'unsettled',
