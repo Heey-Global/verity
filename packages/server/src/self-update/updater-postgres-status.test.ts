@@ -3,11 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { UNKNOWN_POSTGRES_STATE, type ControlPlanePostgresState } from './postgres-image.js';
-import {
-  readUpdaterPostgres,
-  startUpdaterStatusServer,
-  type UpdaterStatusServer,
-} from './updater-status.js';
+import { startUpdaterStatusServer, type UpdaterStatusServer } from './updater-status.js';
+import { readUpdaterPostgres } from './updater-postgres-client.js';
 
 const servers: UpdaterStatusServer[] = [];
 afterEach(async () => Promise.all(servers.splice(0).map((server) => server.close())));
