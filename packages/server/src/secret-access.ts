@@ -224,13 +224,26 @@ async function requireSafe(
 const SAFE_OPERATION_PURPOSE: Record<SecretSafeOperation, string> = {
   'use-http': 'perform brokered HTTP requests',
   release: 'release secrets for the trusted CLI and managed dev servers',
+  builtin: 'use secrets stored in Verity',
+  'public-key': 'accept new secrets stored in Verity',
+  import: 'accept new secrets stored in Verity',
 };
+
+/** Built-in storage also needs the Safe's master key, which a current gateway may lack. */
+const BUILTIN_OPERATIONS: ReadonlySet<SecretSafeOperation> = new Set([
+  'builtin',
+  'public-key',
+  'import',
+]);
 
 function reportSafeFailure(error: unknown, socketPath: string, operation: SecretSafeOperation) {
   if (error instanceof SecretSafeOutdatedError) {
     console.error(
       `verity: the Secret Safe service at ${socketPath} does not offer \`${operation}\`; ` +
-        'update the agent gateway container to the same release as the Server',
+        (BUILTIN_OPERATIONS.has(operation)
+          ? 'check that the agent gateway is from the same release as the Server and that ' +
+            'its log does not report an unusable Safe master key'
+          : 'update the agent gateway container to the same release as the Server'),
     );
   } else if (error instanceof SecretSafeUnavailableError) {
     console.error(

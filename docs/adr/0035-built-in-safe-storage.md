@@ -84,8 +84,12 @@ source either way.
 ### Keys
 
 - **Master key.** On first start the Safe creates a 256-bit master key on its
-  own state volume, readable only by the Safe process. The Server never
-  receives it. It is separate from the spill key the Server supplies for the
+  own state volume (`VERITY_SAFE_MASTER_KEY_PATH`, by default
+  `/var/lib/verity-agent-gateway/safe-master.key`), readable only by the Safe
+  process. The Server never receives it. A damaged key is never replaced;
+  the Safe then offers no built-in operations and says so in its log. It does
+  not create a missing state directory, and it logs every key it creates, so
+  a missing or emptied volume does not pass unnoticed. It is separate from the spill key the Server supplies for the
   provider credential spill.
 - **Owner keys.** Each key owner has its own 256-bit data key: a project for
   `everyone` and `code` secrets, the owning person for `owner` secrets. The Safe wraps
@@ -123,7 +127,8 @@ envelope names it `X25519-HKDF-SHA256-AES256GCM`:
    the canonical binding (`safeImportKdfInfo`). The first 32 bytes are the key,
    the next 12 the nonce.
 3. AES-256-GCM encrypts the value with the canonical binding as authenticated
-   data.
+   data. The envelope's `ciphertext` is the encrypted value followed by the
+   16-byte tag.
 
 The binding (`safeImportBinding`) names the project, secret ID, name, owner,
 version and import key ID. The app picks a new secret's ID and uses version 1;
