@@ -193,7 +193,9 @@ export interface PostgresUpgradeView {
 }
 
 function viewOf(record: PostgresUpgradeRecord): PostgresUpgradeView {
-  const { updateId, fromMajor, toMajor, phase, failure, updatedAt } = record;
+  const { updateId, fromMajor, toMajor, phase, updatedAt } = record;
+  // The reason quotes Docker and PostgreSQL errors, which may name the pinned images.
+  const failure = record.failure?.replace(/@sha256:[a-f0-9]{64}/g, '') ?? null;
   return { updateId, fromMajor, toMajor, phase, failure, updatedAt };
 }
 

@@ -573,6 +573,7 @@ export { hostResourcesSchema, usedPercent, type HostResources } from './host-res
 export {
   describeDatabaseCard,
   describeUpgradeProgress,
+  isEndedOperation,
   isUnsettledUpgrade,
   UPGRADE_STEPS,
   type PostgresUpgrade,

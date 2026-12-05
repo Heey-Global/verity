@@ -98,7 +98,7 @@ export function describeDatabaseCard(database: ServerDatabase): {
     return {
       version,
       tag: 'unsupported',
-      note: `This Verity release no longer maintains PostgreSQL ${running.major}.`,
+      note: `This Verity release no longer maintains PostgreSQL ${String(running.major)}.`,
     };
   if (database.upToDate === false && database.maintainedVersion !== null)
     return {
@@ -111,6 +111,11 @@ export function describeDatabaseCard(database: ServerDatabase): {
     tag: database.upToDate === true ? 'up-to-date' : 'unknown',
     note: 'Security fixes are installed with Verity Server updates.',
   };
+}
+
+/** Ended operations, as the Server's `isTerminalOperationState` defines them. */
+export function isEndedOperation(operation: ServerUpdateOperation): boolean {
+  return ['completed', 'failed', 'rolled-back'].includes(operation.state);
 }
 
 /** The record phases in which the data volume is mid-upgrade (the Updater's

@@ -22,7 +22,7 @@ const record: PostgresUpgradeRecord = {
   toImage: `postgres:19-alpine@sha256:${'2'.repeat(64)}`,
   phase: 'reverted',
   updatedAt: '2026-12-05T08:00:00.000Z',
-  failure: 'the copy does not match the original',
+  failure: `postgres:19-alpine@sha256:${'2'.repeat(64)} exited 3: the copy does not match`,
 };
 
 async function serve() {
@@ -48,7 +48,7 @@ describe('the latest PostgreSQL major upgrade, as the Server reads it', () => {
       fromMajor: 18,
       toMajor: 19,
       phase: 'reverted',
-      failure: record.failure,
+      failure: 'postgres:19-alpine exited 3: the copy does not match',
       updatedAt: record.updatedAt,
     });
     // A device needs versions and a decision; digests stay between Server and Updater.

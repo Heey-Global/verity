@@ -6,6 +6,7 @@
 import {
   VerityApiError,
   describeDatabaseCard,
+  isEndedOperation,
   isUnsettledUpgrade,
   type ServerDatabase,
   type VerityClient,
@@ -64,11 +65,7 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
     void client.getServerUpdates().then(
       (status) => {
         const operation = status.operation;
-        if (
-          !cancelled &&
-          operation?.updateId === upgrade.updateId &&
-          !['completed', 'failed', 'rolled-back'].includes(operation.state)
-        )
+        if (!cancelled && operation?.updateId === upgrade.updateId && !isEndedOperation(operation))
           setTracking({
             updateId: upgrade.updateId,
             fromMajor: upgrade.fromMajor,
