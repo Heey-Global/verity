@@ -328,6 +328,14 @@ describe('session keyboard avoidance', () => {
     expect(result.current.enabled).toBe(false);
   });
 
+  it('reconciles an already-detached field on the frame without a stack event', async () => {
+    visible = true;
+    const { result } = await renderHook(useSessionKeyboardAvoidance);
+    jest.mocked(TextInput.State.currentlyFocusedInput).mockReturnValue(noFocusedInput);
+    await act(() => advanceFrame());
+    expect(result.current.enabled).toBe(false);
+  });
+
   it('catches an opening that began before the session subscribed', async () => {
     const { result } = await renderHook(useSessionKeyboardAvoidance);
     await act(() => events.keyboardDidShow());

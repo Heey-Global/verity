@@ -51,6 +51,7 @@ jest.mock('react-native-gesture-handler/ReanimatedSwipeable', () => {
 // components can exercise their render contract without booting either runtime.
 jest.mock('react-native-worklets', () => require('react-native-worklets/lib/module/mock'));
 jest.mock('react-native-reanimated', () => {
+  const React = require('react');
   const mock = require('react-native-reanimated/mock');
   return {
     ...mock,
@@ -58,19 +59,22 @@ jest.mock('react-native-reanimated', () => {
       const value = mock.useSharedValue(initial);
       // Gesture Handler v3 subscribes to mutable gesture configuration even
       // when the native detector itself is mocked.
-      const listeners = new Map();
-      return new Proxy(value, {
-        get(target, key, receiver) {
-          if (key === 'addListener') return listeners.set.bind(listeners);
-          if (key === 'removeListener') return listeners.delete.bind(listeners);
-          return Reflect.get(target, key, receiver);
-        },
-        set(target, key, next, receiver) {
-          const updated = Reflect.set(target, key, next, receiver);
-          if (updated && key === 'value') for (const listener of listeners.values()) listener(next);
-          return updated;
-        },
-      });
+      return React.useState(() => {
+        const listeners = new Map();
+        return new Proxy(value, {
+          get(target, key, receiver) {
+            if (key === 'addListener') return listeners.set.bind(listeners);
+            if (key === 'removeListener') return listeners.delete.bind(listeners);
+            return Reflect.get(target, key, receiver);
+          },
+          set(target, key, next, receiver) {
+            const updated = Reflect.set(target, key, next, receiver);
+            if (updated && key === 'value')
+              for (const listener of listeners.values()) listener(next);
+            return updated;
+          },
+        });
+      })[0];
     },
   };
 });

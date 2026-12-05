@@ -34,7 +34,10 @@ afterEach(() => jest.useRealTimers());
 
 it('retries focus when the opening transition outlasts the fallback', async () => {
   const cancel = jest.fn();
-  const focus = jest.fn(() => cancel);
+  const focus = jest.fn((onFocusAttempt: () => void) => {
+    onFocusAttempt();
+    return cancel;
+  });
   const probing = { current: false };
   const hook = await renderHook(() => useIpadComposerAutofocus(true, false, focus, probing));
   expect(probing.current).toBe(false);
@@ -73,10 +76,14 @@ it('cancels a pending embedded-pane fallback when it unmounts', async () => {
 
 it('cancels focus attempts when another route covers the mounted session', async () => {
   const cancel = jest.fn();
-  const focus = jest.fn(() => cancel);
+  const focus = jest.fn((onFocusAttempt: () => void) => {
+    onFocusAttempt();
+    return cancel;
+  });
   const probing = { current: false };
   const hook = await renderHook(() => useIpadComposerAutofocus(true, false, focus, probing));
   await act(() => mockTransition({ data: { closing: false } }));
+  expect(probing.current).toBe(true);
   mockFocused = false;
   await hook.rerender(undefined);
   expect(cancel).toHaveBeenCalledTimes(1);
@@ -84,4 +91,14 @@ it('cancels focus attempts when another route covers the mounted session', async
   expect(probing.current).toBe(false);
   await act(() => jest.advanceTimersByTime(350));
   expect(focus).toHaveBeenCalledTimes(1);
+});
+
+it('does not arm the keyboard probe when the composer already has focus', async () => {
+  const focus = jest.fn(() => jest.fn());
+  const probing = { current: false };
+  const hook = await renderHook(() => useIpadComposerAutofocus(true, false, focus, probing));
+  await act(() => mockTransition({ data: { closing: false } }));
+  expect(focus).toHaveBeenCalledTimes(1);
+  expect(probing.current).toBe(false);
+  await hook.unmount();
 });

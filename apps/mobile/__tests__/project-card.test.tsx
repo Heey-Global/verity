@@ -224,9 +224,10 @@ describe('project card', () => {
   it('claims a hold for the drag so its release does not open the card', async () => {
     const onOpen = jest.fn();
     await renderCard(group([]), onOpen);
-    await userEvent
-      .setup()
-      .longPress(screen.getByLabelText(/^website,/), { duration: PROJECT_PICKUP_DELAY_MS });
+    const card = screen.getByLabelText(/^website,/);
+    const pressConfig = card.props.onStartShouldSetResponder.testOnly_pressabilityConfig();
+    expect(pressConfig.delayLongPress).toBe(PROJECT_PICKUP_DELAY_MS);
+    await userEvent.setup().longPress(card, { duration: PROJECT_PICKUP_DELAY_MS });
     expect(onOpen).not.toHaveBeenCalled();
   });
 

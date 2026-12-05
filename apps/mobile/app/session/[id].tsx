@@ -3208,18 +3208,16 @@ export const SessionChat = memo(function SessionChat({
   // option dispatches a turn, and the "Custom answer" chip focuses the input.
   const inputRef = useRef<TextInputInstance>(null);
   const focusInput = useCallback(() => inputRef.current?.focus(), []);
-  // Focus the composer resiliently. On iOS a lone focus() is silently dropped when it
-  // lands mid screen-transition, or before the key={sendNonce}-remounted field has
-  // reattached — which is what made the iPad autofocus flaky once the keyboard began
-  // persisting across sessions (#98): the single focus() attempt kept losing the race.
-  // Retry over a short window (re-focusing an already-focused field is a no-op) so the
-  // cursor reliably lands. Returns a canceller for effect cleanup.
-  const focusComposer = useCallback(() => {
+  // Retry until UIKit attaches the TextInput after a transition or remount.
+  const focusComposer = useCallback((onFocusAttempt?: () => void) => {
     let raf: number | undefined;
     let tries = 0;
     const tick = () => {
       const el = inputRef.current;
-      if (el && !el.isFocused()) el.focus();
+      if (el && !el.isFocused()) {
+        onFocusAttempt?.();
+        el.focus();
+      }
       tries += 1;
       // Stop once focused, or after ~8 frames (well past a remount / a settled transition).
       if (tries < 8 && !inputRef.current?.isFocused()) raf = requestAnimationFrame(tick);

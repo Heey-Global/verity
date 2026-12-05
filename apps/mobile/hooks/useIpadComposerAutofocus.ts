@@ -5,7 +5,7 @@ import { hardwareKeyboardDetection, shouldPreserveComposerFocus } from '../hardw
 export function useIpadComposerAutofocus(
   enabled: boolean,
   embedded: boolean | undefined,
-  focusComposer: () => () => void,
+  focusComposer: (onFocusAttempt: () => void) => () => void,
   probing: RefObject<boolean>,
 ) {
   const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
@@ -16,8 +16,9 @@ export function useIpadComposerAutofocus(
       const focus = () => {
         cancelFocus?.();
         if (!shouldPreserveComposerFocus()) return;
-        probing.current = hardwareKeyboardDetection() === 'unknown';
-        cancelFocus = focusComposer();
+        cancelFocus = focusComposer(() => {
+          probing.current = hardwareKeyboardDetection() === 'unknown';
+        });
       };
       // Inline panes have no opening transition. The timeout also covers a stack
       // route mounted without an animation.
