@@ -18,6 +18,10 @@ if (
 
 // The SDK delivers MCP configuration over stdin, keeping bearer headers off argv.
 const verifyGateway = async (mcpServers) => {
+  const token = process.env.EXPECTED_MCP_TOKEN;
+  if (token && process.argv.some((argument) => argument.includes(token))) {
+    throw new Error('MCP bearer token leaked into process arguments');
+  }
   const server = mcpServers?.verity;
   if (
     server?.type !== 'http' ||
