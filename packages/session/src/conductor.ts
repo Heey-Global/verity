@@ -1254,16 +1254,8 @@ export class Conductor {
     handle.cleanupImages = () => cleanupTurnImageAttachments(runOpts.cwd, turnId);
     runOpts.startCommandId = startCommandId;
     const { opts: dispatchOpts, cleanup } = await this.prepareFileAttachments(runOpts);
-    // Last check before a worker exists. Everything above — backend resolution, the
-    // project read, the memory prompt, the identity bind, materializing attachments —
-    // is awaited, and a stop that lands anywhere in that window sees `handle.delegate`
-    // still undefined. The stop path reads that as "no runner worker owns this turn"
-    // and force-settles on it, which is only true for as long as we do not spawn one
-    // afterwards. Spawning here would put a live worker on a session whose fence has
-    // already been released to its successor — the two-agents-one-worktree state this
-    // whole path exists to prevent — so the losing attempt returns as an aborted turn
-    // instead. Its terminal events were already written by whoever force-settled it;
-    // this return only unwinds the caller.
+    // Stop can force-settle before a runner starts. Check both before and after
+    // acquiring the runner so the settled attempt cannot launch a worker.
     if (
       handle.controller.signal.aborted ||
       handle.forceSettled ||
@@ -1287,14 +1279,15 @@ export class Conductor {
         }),
       session.worktree,
     );
-    // Runner acquisition can rebuild a sandbox. A Stop during that await must
-    // not launch a new worker after cancellation has already been acknowledged.
+    const discard = handle.controller.signal.aborted
+      ? undefined
+      : await backend.beforeTurnDispatch?.(turnId);
     if (
       handle.controller.signal.aborted ||
       handle.forceSettled ||
       this.turns.get(sessionId) !== handle
     ) {
-      await cleanup();
+      await Promise.all([cleanup(), discard?.()]);
       return {
         result: { sessionId: undefined, exitCode: 0, stderr: '', aborted: true },
         backendSessionId: undefined,

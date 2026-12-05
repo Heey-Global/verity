@@ -12,10 +12,10 @@ import type { SequencedEvent } from '@verity/store';
  * Postgres LISTEN/NOTIFY behind the same interface.
  */
 export type EventListener = (event: SequencedEvent) => void;
-export type EventObserver = (sessionId: string, event: SequencedEvent) => void;
+export type EventObserver = (sessionId: string, event: SequencedEvent, turnId?: string) => void;
 
 export interface EventBus {
-  publish(sessionId: string, event: SequencedEvent): void;
+  publish(sessionId: string, event: SequencedEvent, turnId?: string): void;
   /** Subscribe to a session's live events. Returns an unsubscribe function. */
   subscribe(sessionId: string, listener: EventListener): () => void;
   /** Observe every published event without masquerading as a foreground viewer. */
@@ -26,7 +26,7 @@ export class InMemoryEventBus implements EventBus {
   private readonly listeners = new Map<string, Set<EventListener>>();
   private readonly observers = new Set<EventObserver>();
 
-  publish(sessionId: string, event: SequencedEvent): void {
+  publish(sessionId: string, event: SequencedEvent, turnId?: string): void {
     const set = this.listeners.get(sessionId);
     // Snapshot so a listener that (un)subscribes during dispatch can't mutate
     // the set mid-iteration. A throwing listener must not break the publish (or
@@ -40,7 +40,7 @@ export class InMemoryEventBus implements EventBus {
     }
     for (const observer of [...this.observers]) {
       try {
-        observer(sessionId, event);
+        observer(sessionId, event, turnId);
       } catch {
         // Observability/automation hooks have the same isolation contract as
         // session listeners: publishing a durable event must never fail.

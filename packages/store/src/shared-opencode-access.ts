@@ -299,50 +299,39 @@ export class SharedOpenCodeStore {
 
   /** Record that the access serves a turn of this person; its tokens follow with the result. */
   async recordTurn(turn: {
+    turnId: string;
     accessId: string;
     userId: string;
     sessionId: string;
     model: string;
   }): Promise<void> {
-    // A turn of this session still open never got its result (a restart, a
-    // cancelled turn); it is closed with what it has so tokens are never added
-    // to it. A unique index keeps one open turn per session; a start that races
-    // another is refused rather than leaving two open.
-    await this.db.transaction().execute(async (tx) => {
-      await tx
-        .updateTable('shared_opencode_turns')
-        .set({ finished_at: sql`now()` })
-        .where('session_id', '=', turn.sessionId)
-        .where('finished_at', 'is', null)
-        .execute();
-      await tx
-        .insertInto('shared_opencode_turns')
-        .values({
-          id: randomUUID(),
-          access_id: turn.accessId,
-          user_id: turn.userId,
-          session_id: turn.sessionId,
-          model: turn.model,
-        })
-        .execute();
-    });
+    await this.db
+      .insertInto('shared_opencode_turns')
+      .values({
+        id: turn.turnId,
+        access_id: turn.accessId,
+        user_id: turn.userId,
+        session_id: turn.sessionId,
+        model: turn.model,
+      })
+      .onConflict((conflict) => conflict.column('id').doNothing())
+      .execute();
   }
 
-  /**
-   * Close the session's open shared turn without tokens: a turn the shared
-   * access does not serve is starting, and its result must not be counted here.
-   */
-  async closeOpenTurns(sessionId: string): Promise<void> {
+  async discardUnlaunchedTurn(turnId: string): Promise<void> {
     await this.db
-      .updateTable('shared_opencode_turns')
-      .set({ finished_at: sql`now()` })
-      .where('session_id', '=', sessionId)
+      .deleteFrom('shared_opencode_turns')
+      .where('id', '=', turnId)
       .where('finished_at', 'is', null)
       .execute();
   }
 
-  /** Add a finished turn's tokens to the session's open shared turn, if it has one. */
-  async finishTurn(sessionId: string, tokens: SharedOpenCodeTokens): Promise<boolean> {
+  /** Complete only the recorded attempt, even if a newer turn has started. */
+  async finishTurn(
+    turnId: string,
+    sessionId: string,
+    tokens: SharedOpenCodeTokens,
+  ): Promise<boolean> {
     const result = await this.db
       .updateTable('shared_opencode_turns')
       .set({
@@ -352,6 +341,7 @@ export class SharedOpenCodeStore {
         cache_read_tokens: tokens.cacheReadTokens,
         cache_creation_tokens: tokens.cacheCreationTokens,
       })
+      .where('id', '=', turnId)
       .where('session_id', '=', sessionId)
       .where('finished_at', 'is', null)
       .executeTakeFirst();

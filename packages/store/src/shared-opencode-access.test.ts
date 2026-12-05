@@ -91,6 +91,7 @@ it('removes grants and recorded use with the access', async () => {
   await shared.save(ADMIN, { ...access, credential: 'sk-1' });
   await shared.setGrant('lena', true);
   await shared.recordTurn({
+    turnId: 'removed-turn',
     accessId: (await shared.status())!.id,
     userId: 'lena',
     sessionId: 's',
@@ -103,7 +104,7 @@ it('removes grants and recorded use with the access', async () => {
   expect(await shared.remove()).toBeUndefined();
 });
 
-// A turn whose result never came must not absorb the next turn's tokens.
+// A delayed result must still credit the original attempt after another starts.
 it('sums tokens per person and model, each result to its own turn', async () => {
   const { id } = await shared.save(ADMIN, { ...access, credential: 'sk-1' });
   const tokens = (n: number) => ({
@@ -112,14 +113,40 @@ it('sums tokens per person and model, each result to its own turn', async () => 
     cacheReadTokens: 0,
     cacheCreationTokens: 1,
   });
-  await shared.recordTurn({ accessId: id, userId: 'lena', sessionId: 's1', model: 'a/b' });
-  expect(await shared.finishTurn('s1', tokens(10))).toBe(true);
-  expect(await shared.finishTurn('s1', tokens(99))).toBe(false);
-  await shared.recordTurn({ accessId: id, userId: 'lena', sessionId: 's1', model: 'a/b' });
-  await shared.recordTurn({ accessId: id, userId: 'lena', sessionId: 's1', model: 'c/d' });
-  await shared.finishTurn('s1', tokens(5));
-  await shared.recordTurn({ accessId: id, userId: 'max', sessionId: 's2', model: 'a/b' });
-  await shared.finishTurn('s2', tokens(7));
+  await shared.recordTurn({
+    turnId: 't1',
+    accessId: id,
+    userId: 'lena',
+    sessionId: 's1',
+    model: 'a/b',
+  });
+  await shared.recordTurn({
+    turnId: 't2',
+    accessId: id,
+    userId: 'lena',
+    sessionId: 's1',
+    model: 'c/d',
+  });
+  expect(await shared.finishTurn('other-provider', 's1', tokens(99))).toBe(false);
+  expect(await shared.finishTurn('t1', 's2', tokens(99))).toBe(false);
+  expect(await shared.finishTurn('t1', 's1', tokens(10))).toBe(true);
+  expect(await shared.finishTurn('t1', 's1', tokens(99))).toBe(false);
+  await shared.finishTurn('t2', 's1', tokens(5));
+  await shared.recordTurn({
+    turnId: 't3',
+    accessId: id,
+    userId: 'max',
+    sessionId: 's2',
+    model: 'a/b',
+  });
+  await shared.finishTurn('t3', 's2', tokens(7));
+  await shared.recordTurn({
+    turnId: 'unfinished',
+    accessId: id,
+    userId: 'max',
+    sessionId: 's2',
+    model: 'a/b',
+  });
   await ctx.db
     .insertInto('shared_opencode_turns')
     .values({
@@ -135,26 +162,8 @@ it('sums tokens per person and model, each result to its own turn', async () => 
 
   const since = new Date(Date.now() - 7 * 24 * 3600_000);
   expect(await shared.usage(since)).toEqual([
-    { userId: 'lena', model: 'a/b', turns: 2, ...tokens(10) },
+    { userId: 'lena', model: 'a/b', turns: 1, ...tokens(10) },
     { userId: 'lena', model: 'c/d', turns: 1, ...tokens(5) },
-    { userId: 'max', model: 'a/b', turns: 1, ...tokens(7) },
+    { userId: 'max', model: 'a/b', turns: 2, ...tokens(7) },
   ]);
-});
-
-// A turn on another provider or the person's own key closes the open shared
-// turn, so its tokens are never charged to the shared access.
-it('closes an open shared turn when another turn starts in the session', async () => {
-  const { id } = await shared.save(ADMIN, { ...access, credential: 'sk-1' });
-  await shared.recordTurn({ accessId: id, userId: 'lena', sessionId: 's1', model: 'a/b' });
-  await shared.closeOpenTurns('s1');
-  expect(
-    await shared.finishTurn('s1', {
-      inputTokens: 500,
-      outputTokens: 0,
-      cacheReadTokens: 0,
-      cacheCreationTokens: 0,
-    }),
-  ).toBe(false);
-  const [row] = await shared.usage(new Date(0));
-  expect(row).toMatchObject({ userId: 'lena', turns: 1, inputTokens: 0 });
 });
