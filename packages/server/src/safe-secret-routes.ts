@@ -238,7 +238,8 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
       available.filter((secret) => secret.projectId === projectId).map(({ id }) => id),
     );
     const viewer = viewerId(request);
-    // Someone else's "Only me" secret is listed only to those who may delete it.
+    // Someone else's "Only me" secret is listed only to those who manage this project:
+    // they may delete it, or, when another project shares it, remove it from this one.
     const manages =
       (await ctx.store.isActiveAdministrator(viewer)) ||
       (await ctx.store.hasProjectPermission(viewer, projectId, 'manage'));
