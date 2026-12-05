@@ -238,7 +238,10 @@ work against it in `switching` or `switched`, do not move anything. The old
 cluster is untouched. While the operation lasts, Verity stays in maintenance and
 nothing writes to the new cluster; restarting the Updater lets its rollback put
 the old major back. Once the operation has ended, leave the volume as it is and
-ask for help in the project's issue tracker. Restore the backup only when the old cluster can no longer be used.
+ask for help in the project's issue tracker; note that Verity then writes to the
+new cluster, so a later switch back to the old one would lose those changes.
+With phase `releasing` the upgrade is kept whether the Server works or not: never
+put it back, and ask for help if the Server does not work. Restore the backup only when the old cluster can no longer be used.
 
 ### The record cannot be read
 
