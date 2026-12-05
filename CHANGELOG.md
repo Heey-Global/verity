@@ -6,6 +6,33 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.124.0](https://github.com/Heey-Global/verity/compare/v4.123.0...v4.124.0) (2026-12-05)
+
+
+### Features
+
+* **accounts:** share one OpenCode provider key with selected members ([#3298](https://github.com/Heey-Global/verity/issues/3298)) ([f5f4945](https://github.com/Heey-Global/verity/commit/f5f49450d45ce5c83514ce62c7f615e6c3e40e2a))
+* **accounts:** show when an AI account's sign-in expired ([#3282](https://github.com/Heey-Global/verity/issues/3282)) ([7c74e77](https://github.com/Heey-Global/verity/commit/7c74e77229653d1043b03d350ea46d67803105ac))
+* **secret-contracts:** describe built-in Safe storage ([#3296](https://github.com/Heey-Global/verity/issues/3296)) ([92635fc](https://github.com/Heey-Global/verity/commit/92635fc0b5aabf9440afd72b457635606141b5c4))
+* **secrets:** enforce per-secret usage rules for secrets stored in Verity ([#3312](https://github.com/Heey-Global/verity/issues/3312)) ([a3c305f](https://github.com/Heey-Global/verity/commit/a3c305f31358454f65ab87a61506e79af1b6b4f9))
+* **self-update:** back up before a PostgreSQL major upgrade and compare row content ([#3304](https://github.com/Heey-Global/verity/issues/3304)) ([c3bad8b](https://github.com/Heey-Global/verity/commit/c3bad8b9a08d371de8d8d85d9cd408f673724fcf))
+* **self-update:** show the database and guide PostgreSQL major upgrades in the app ([#3297](https://github.com/Heey-Global/verity/issues/3297)) ([c83b383](https://github.com/Heey-Global/verity/commit/c83b383413cf3f4874cf94df090403a80bb8fafe))
+* **server:** let agents use secrets stored in Verity ([#3306](https://github.com/Heey-Global/verity/issues/3306)) ([0b1bfd0](https://github.com/Heey-Global/verity/commit/0b1bfd07aa75d2c868075098b247428a90606890))
+* **server:** store and manage secrets in the Secret Safe per project ([#3303](https://github.com/Heey-Global/verity/issues/3303)) ([6fa61b6](https://github.com/Heey-Global/verity/commit/6fa61b68fa7415a0d5b495ff8f3d679f6eb52354))
+* **vault:** store built-in secrets in the Secret Safe ([#3299](https://github.com/Heey-Global/verity/issues/3299)) ([74eb99b](https://github.com/Heey-Global/verity/commit/74eb99b8b5e54ddb2a6604f598ba7014d3f1c789))
+
+
+### Bug Fixes
+
+* **accounts:** attribute shared OpenCode usage to its runner turn ([#3305](https://github.com/Heey-Global/verity/issues/3305)) ([ce83272](https://github.com/Heey-Global/verity/commit/ce832725cc8ccc28bbcf78481a7396ad0dd709ea))
+* **accounts:** bind shared OpenCode permission edits to their access ([#3307](https://github.com/Heey-Global/verity/issues/3307)) ([7a42e35](https://github.com/Heey-Global/verity/commit/7a42e354267beb6f338f0975a5ef1e9b520ff6ee))
+* **accounts:** keep shared OpenCode credentials consistent ([#3302](https://github.com/Heey-Global/verity/issues/3302)) ([899d3ed](https://github.com/Heey-Global/verity/commit/899d3ed6a3ce88c663be6ee2eda0af91f3ff6abf))
+* **deps:** lift the minimatch override to the patched 11.0.10 ([#3311](https://github.com/Heey-Global/verity/issues/3311)) ([e2220df](https://github.com/Heey-Global/verity/commit/e2220df83110b33ec80baab0ea1e09643d5aa1e2))
+* **deps:** update agent clis ([#3293](https://github.com/Heey-Global/verity/issues/3293)) ([5ed83e5](https://github.com/Heey-Global/verity/commit/5ed83e549184596d66bd11ff1b9e455bf5f20f81))
+* **deps:** update dependency @fastify/websocket to v11.3.8 ([#3291](https://github.com/Heey-Global/verity/issues/3291)) ([556a5c8](https://github.com/Heey-Global/verity/commit/556a5c863b717b9d23f20f8dd7db51f2687dd22e))
+* **storage:** preserve dependency backups when timestamps match ([#3300](https://github.com/Heey-Global/verity/issues/3300)) ([3784bba](https://github.com/Heey-Global/verity/commit/3784bba3f1d05d3fb1405fcd9cacd6feb4222ad4))
+* **storage:** reclaim unchanged dependency recovery copies ([#3288](https://github.com/Heey-Global/verity/issues/3288)) ([7ac1e55](https://github.com/Heey-Global/verity/commit/7ac1e55ed46906b6fd1d1b881cfb4f6388f9d0f7))
+
 ## [4.123.0](https://github.com/Heey-Global/verity/compare/v4.122.0...v4.123.0) (2026-12-04)
 
 
