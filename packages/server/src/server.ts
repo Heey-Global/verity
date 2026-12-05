@@ -64,6 +64,7 @@ import { type ServerContext } from './server-context.js';
 import { createSessionDeletion, installSessionDeletion } from './server-session-deletion.js';
 import { installProjects } from './server-projects.js';
 import { installPeople, peopleDirectQueries, sharedProjectPeople } from './server-people.js';
+import { installSafeSecretShares } from './safe-secret-share-routes.js';
 import { installSafeSecrets } from './safe-secret-routes.js';
 import { installProjectPullRequests } from './server-project-pull-requests.js';
 import { createPrRepairTurns } from './server-pr-repair.js';
@@ -340,8 +341,11 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   installRepositoryTools(app, ctx, branchesForSession);
   installUserContext(app, ctx);
   installPeople(ctx, { agentLogin, persistPersonal, administratorAccounts, managedAccounts });
-  if (deps.safeSecrets !== undefined)
-    installSafeSecrets(app, { store: deps.eventStore, ...deps.safeSecrets });
+  if (deps.safeSecrets !== undefined) {
+    const safeSecrets = { store: deps.eventStore, ...deps.safeSecrets };
+    installSafeSecrets(app, safeSecrets);
+    installSafeSecretShares(app, safeSecrets);
+  }
   installProjectContext(app, ctx);
   const { wikiProposals, installWikiFiles } = createServerWikiProposals(app, ctx);
   const decidePendingLinkedMessage = registerServerMcpRoutes({

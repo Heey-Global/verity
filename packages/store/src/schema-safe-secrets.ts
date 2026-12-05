@@ -40,8 +40,18 @@ interface SafeSecretIdReservationsTable {
   private_name: string | null;
 }
 
+/** A further project a secret is available in ("Use in other projects"). */
+interface SafeSecretSharesTable {
+  secret_id: string;
+  /** The project the secret is shared into; its home project is the secret's own. */
+  project_id: string;
+  shared_by: string;
+  created_at: ColumnType<Date, string | undefined, never>;
+}
+
 export interface SafeSecretsDatabase {
   safe_owner_keys: SafeOwnerKeysTable;
   safe_secrets: SafeSecretsTable;
   safe_secret_id_reservations: SafeSecretIdReservationsTable;
+  safe_secret_shares: SafeSecretSharesTable;
 }

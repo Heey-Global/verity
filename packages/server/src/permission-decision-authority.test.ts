@@ -61,7 +61,7 @@ function source(options: {
     const older = events.filter((e) => before === undefined || e.seq < before);
     return { events: older.slice(-limit), hasMore: older.length > limit };
   });
-  const getSecret = vi.fn<EventStore['safeSecrets']['get']>(async () => undefined);
+  const getSecret = vi.fn<EventStore['safeSecrets']['getAvailable']>(async () => undefined);
   return {
     getSecret,
     store: {
@@ -69,7 +69,7 @@ function source(options: {
       isActiveAdministrator: vi.fn(async () => false),
       getSession: vi.fn(async () => ({ sessionId: 's', projectId: 'p' }) as never),
       hasProjectPermission: vi.fn<EventStore['hasProjectPermission']>(async () => false),
-      safeSecrets: { get: getSecret } as unknown as EventStore['safeSecrets'],
+      safeSecrets: { getAvailable: getSecret } as unknown as EventStore['safeSecrets'],
       projectSandboxes: {} as EventStore['projectSandboxes'],
       projectTeam: {} as EventStore['projectTeam'],
       networkShares: {

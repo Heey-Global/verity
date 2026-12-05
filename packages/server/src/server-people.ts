@@ -9,7 +9,7 @@ import type { administratorProviderConnections } from './administrator-provider-
 import { fetchOpenCodeModels } from './opencode-model-catalog.js';
 import { registerProviderConnectionRoutes } from './provider-connection-routes.js';
 import { registerProjectTeamRoutes } from './project-team-routes.js';
-import { recordSafeSecretChange } from './safe-secret-routes.js';
+import { memberSecretCleanup } from './safe-secret-share-routes.js';
 import { registerTeamJoinRoutes } from './team-join-routes.js';
 import { createMemberRevocation } from './member-revocation.js';
 import { listDopplerProjectSecretNames } from './doppler-secret-resolver.js';
@@ -370,13 +370,7 @@ export function installPeople(
       (await deps.eventStore.getProject(projectId))?.name ?? undefined,
     ...(deps.teamLinkIdentity === undefined ? {} : { linkIdentity: deps.teamLinkIdentity }),
     ...(deps.teamSharing === undefined ? {} : { teamSharing: deps.teamSharing }),
-    deleteMemberSecrets: (tx, projectId, userId, actorId) =>
-      deps.eventStore.safeSecrets.deleteOwnedByPerson(
-        tx,
-        projectId,
-        userId,
-        recordSafeSecretChange(deps.safeSecrets?.audit, actorId, { action: 'deleted' }),
-      ),
+    deleteMemberSecrets: memberSecretCleanup(deps.eventStore, deps.safeSecrets?.audit),
     onMemberRemoved: async (projectId, userId) => {
       await revokeMember(projectId, userId);
       await deps.onMemberRemoved?.(projectId, userId);
