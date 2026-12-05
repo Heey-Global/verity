@@ -108,9 +108,11 @@ export function SecretProjectsView({
                 key={project.id}
                 label={projectTitle(project)}
                 value={sharedWith.includes(project.id)}
-                // Ending a share needs Manage on one side; this side is the secret's own.
+                // Ending a share needs Manage here only; starting one needs it there too.
                 disabled={
-                  busy !== null || secret === undefined || project.viewer?.canManage !== true
+                  busy !== null ||
+                  secret === undefined ||
+                  (!sharedWith.includes(project.id) && project.viewer?.canManage !== true)
                 }
                 onValueChange={(on) => void toggle(project.id, on)}
               />

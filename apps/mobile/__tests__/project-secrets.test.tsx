@@ -200,3 +200,14 @@ it('names someone else’s “Only me” secret as theirs, without a rule to cha
   // Managers may still delete it.
   expect(screen.getByText('Delete secret')).toBeTruthy();
 });
+
+it('lets the secret’s managers end a share into a project they do not manage', async () => {
+  const { client, safeSecrets } = fakeClient({ manage: true });
+  safeSecrets.list.mockResolvedValue({
+    viewerId: 'anna',
+    secrets: [secret({ sharedWith: ['news'] })],
+  });
+  render(<SecretProjectsView client={client} projectId="shop" secretId="stripe" />);
+  fireEvent(await screen.findByLabelText('Newsletter'), 'valueChange', false);
+  await waitFor(() => expect(safeSecrets.unshare).toHaveBeenCalledWith('shop', 'stripe', 'news'));
+});
