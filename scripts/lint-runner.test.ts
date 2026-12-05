@@ -186,7 +186,7 @@ it('keeps heap limits below the ceiling and available room', () => {
   expect(() => heapLimitMiB(ceiling, ceiling - 32 * MiB)).toThrow('Insufficient available memory');
   for (const missing of [0, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 60]) {
     expect(heapLimitMiB(missing)).toBeGreaterThan(0);
-    expect(heapLimitMiB(missing)).toBeLessThanOrEqual(512);
+    expect(heapLimitMiB(missing)).toBeLessThanOrEqual(LOCAL_HEAP_CAP_MIB);
   }
 });
 
@@ -208,11 +208,11 @@ it('gives CI runners without a cgroup limit the CI budget instead of the sandbox
     ci: true,
     limits: [],
     current: 0,
-    total: 4 * GiB,
-    free: 4 * GiB,
+    total: 8 * GiB,
+    free: 8 * GiB,
   });
   expect(small).toBeGreaterThan(LOCAL_HEAP_CAP_MIB);
-  expect(small * 1024 ** 2).toBeLessThanOrEqual((4 * GiB) / 4);
+  expect(small * 1024 ** 2).toBeLessThanOrEqual((8 * GiB) / 4);
 });
 
 it('does not treat a CI=1 sandbox as a CI runner', () => {

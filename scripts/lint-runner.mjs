@@ -4,8 +4,10 @@ import { freemem, totalmem } from 'node:os';
 import { resolve } from 'node:path';
 
 const MiB = 1024 * 1024;
-/** Sandboxes share one container limit with other sessions; keep their workers small. */
-export const LOCAL_HEAP_CAP_MIB = 512;
+/** Sandboxes share one container limit with other sessions; keep their workers small.
+ * Workers run one at a time. packages/server/src/embedded.ts alone exceeds 512 MiB even
+ * in lite mode, which left any change to it unlintable before a push; it fits in 1 GiB. */
+export const LOCAL_HEAP_CAP_MIB = 1024;
 /** A CI job owns its runner. The server's type graph alone needs about 330 MiB, and
  * linting server.ts peaks near 510 MiB, so the local cap fails CI by a few MiB. */
 export const CI_HEAP_CAP_MIB = 2048;
