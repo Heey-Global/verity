@@ -43,9 +43,10 @@ export function registerServerPostgresRoutes(
     file: deps.dataRoot === undefined ? undefined : join(deps.dataRoot, PREPARATION_FILE),
     backup: deps.backup?.service,
     handOver: async (input) => {
-      const request = deps.serverUpdateController?.requestPostgresUpgrade;
-      if (request === undefined) throw new Error('deployment is not managed');
-      return request(input);
+      const controller = deps.serverUpdateController;
+      if (controller?.requestPostgresUpgrade === undefined)
+        throw new Error('deployment is not managed');
+      return controller.requestPostgresUpgrade(input);
     },
     refused: (error) => error instanceof UpdaterRequestError && error.status === 409,
     onError: (error) => app.log.warn({ err: error }, 'PostgreSQL upgrade preparation failed'),
@@ -88,7 +89,7 @@ export function registerServerPostgresRoutes(
       upgrade: upgrade ?? null,
       // Whether starting the offer takes a snapshot first; the device warns when not.
       backup: await preparation.takesBackup(),
-      preparation: await preparation.status().catch(() => null),
+      preparation: await preparation.status(upgrade).catch(() => null),
     };
   });
 

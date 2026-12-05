@@ -341,6 +341,40 @@ describe('the pre-update backup', () => {
     await vi.waitFor(() => expect(requestPostgresUpgrade).toHaveBeenCalledWith(body));
   });
 
+  it("settles a hand-over a Server restart cut off by the Updater's own record", async () => {
+    const dataRoot = await mkdtemp(join(tmpdir(), 'pg-preparation-'));
+    try {
+      await writeFile(
+        join(dataRoot, 'postgres-upgrade-preparation.json'),
+        JSON.stringify({
+          format: 1,
+          idempotencyKey: body.idempotencyKey,
+          toMajor: 19,
+          state: 'handing-over',
+          backup: 'captured',
+          failure: null,
+          updateId: null,
+          updatedAt: '2026-12-05T07:59:00.000Z',
+        }),
+      );
+      // The Updater wrote its record after that: it took the request.
+      const taken = routes({ readPostgresUpgrade: async () => reverted }, true, { dataRoot });
+      expect((await preparationOf(taken)).preparation).toMatchObject({
+        state: 'handed-over',
+        backup: 'captured',
+        updateId: reverted.updateId,
+      });
+      // No record since: the request never arrived, and nothing changed.
+      const lost = routes({}, true, { dataRoot });
+      expect((await preparationOf(lost)).preparation).toMatchObject({
+        state: 'failed',
+        failure: 'updater-unavailable',
+      });
+    } finally {
+      await rm(dataRoot, { recursive: true, force: true });
+    }
+  });
+
   it('ends a snapshot that a Server restart cut off', async () => {
     const dataRoot = await mkdtemp(join(tmpdir(), 'pg-preparation-'));
     try {

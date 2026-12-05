@@ -36,7 +36,8 @@ const recordSchema = z
     format: z.literal(1),
     idempotencyKey: z.string().max(128),
     toMajor: z.number().int(),
-    state: z.enum(['backing-up', 'failed', 'handed-over']),
+    // `handing-over` is on file only while the Updater is being asked.
+    state: z.enum(['backing-up', 'handing-over', 'failed', 'handed-over']),
     backup: z.enum(['captured', 'skipped', 'unavailable']).nullable(),
     failure: z
       .enum(['backup-failed', 'backup-interrupted', 'upgrade-refused', 'updater-unavailable'])
@@ -97,9 +98,24 @@ export class PostgresUpgradePreparation {
     return (await this.options.backup?.takesPreUpdateSnapshots().catch(() => false)) ?? false;
   }
 
-  async status(): Promise<PostgresUpgradePreparationView | null> {
+  /**
+   * @param latest The Updater's latest upgrade record. A Server that stopped while it
+   *   handed over cannot know whether the Updater took the request; an upgrade record
+   *   written since says it did.
+   */
+  async status(
+    latest?: { readonly updateId: string; readonly updatedAt: string } | null,
+  ): Promise<PostgresUpgradePreparationView | null> {
     const record = await this.read();
     if (record === null) return null;
+    if (record.state === 'handing-over' && this.preparing !== record.idempotencyKey) {
+      const taken = latest != null && Date.parse(latest.updatedAt) >= Date.parse(record.updatedAt);
+      return this.viewOf(
+        taken
+          ? { ...record, state: 'handed-over', updateId: latest.updateId }
+          : { ...record, state: 'failed', failure: 'updater-unavailable' },
+      );
+    }
     return this.viewOf(record);
   }
 
@@ -107,7 +123,8 @@ export class PostgresUpgradePreparation {
     const view: PostgresUpgradePreparationView = {
       idempotencyKey: record.idempotencyKey,
       toMajor: record.toMajor,
-      state: record.state,
+      // Asking the Updater is the last moment of the backup step for a device.
+      state: record.state === 'handing-over' ? 'backing-up' : record.state,
       backup: record.backup,
       failure: record.failure,
       updateId: record.updateId,
@@ -153,12 +170,36 @@ export class PostgresUpgradePreparation {
       await this.capture(input);
       return { operation: null, preparation: await this.status() };
     } else backup = 'unavailable';
-    const operation = await this.handOver(input);
-    // The Updater has it now; a record that cannot be written must not turn a started
-    // upgrade into a failed request.
+    this.preparing = input.idempotencyKey;
+    let operation: UpdateOperation;
+    try {
+      operation = await this.askUpdater(input, backup);
+    } finally {
+      this.preparing = null;
+    }
     const record = this.record(input, 'handed-over', backup, null, operation.updateId);
-    await this.persist(record);
     return { operation, preparation: this.viewOf(record) };
+  }
+
+  /**
+   * Hand the request over, on file before and after. A record that cannot be written
+   * never turns an upgrade the Updater took into a failed request.
+   */
+  private async askUpdater(
+    input: PreparationRequest,
+    backup: PreparationBackup,
+  ): Promise<UpdateOperation> {
+    await this.persist(this.record(input, 'handing-over', backup, null, null));
+    let operation: UpdateOperation;
+    try {
+      operation = await this.handOver(input);
+    } catch (error) {
+      const failure = this.options.refused(error) ? 'upgrade-refused' : 'updater-unavailable';
+      await this.persist(this.record(input, 'failed', backup, failure, null));
+      throw error;
+    }
+    await this.persist(this.record(input, 'handed-over', backup, null, operation.updateId));
+    return operation;
   }
 
   /** Only the Updater's own fields: it refuses anything else. */
@@ -194,16 +235,9 @@ export class PostgresUpgradePreparation {
         await this.persist(this.record(input, 'failed', null, 'backup-failed', null));
         return;
       }
-      let operation: UpdateOperation;
-      try {
-        operation = await this.handOver(input);
-      } catch (error) {
-        this.options.onError?.(error);
-        const failure = this.options.refused(error) ? 'upgrade-refused' : 'updater-unavailable';
-        await this.persist(this.record(input, 'failed', 'captured', failure, null));
-        return;
-      }
-      await this.persist(this.record(input, 'handed-over', 'captured', null, operation.updateId));
+      await this.askUpdater(input, 'captured').catch((error: unknown) =>
+        this.options.onError?.(error),
+      );
     };
     void settle()
       .catch((error: unknown) => this.options.onError?.(error))

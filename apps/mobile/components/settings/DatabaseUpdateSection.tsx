@@ -30,13 +30,12 @@ const TAGS = {
 /** Why a started upgrade never reached the Updater; nothing was changed in each case. */
 const PREPARATION_FAILURES = {
   'backup-failed':
-    'The backup failed, so nothing was changed. Start the upgrade again to retry the backup or to continue without one.',
+    'The backup failed, so nothing was changed. Start the upgrade again to retry the backup.',
   'backup-interrupted':
     'Verity restarted during the backup, so nothing was changed. Start the upgrade again.',
-  'upgrade-refused':
-    'The backup was created, but the upgrade is no longer offered. Nothing was changed.',
+  'upgrade-refused': 'The upgrade is no longer offered. Nothing was changed.',
   'updater-unavailable':
-    'The backup was created, but the update service could not be reached. Nothing was changed. Start the upgrade again.',
+    'The update service could not be reached. Nothing was changed. Start the upgrade again.',
 } as const;
 
 const OFFLINE =
