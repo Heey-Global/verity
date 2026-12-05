@@ -307,6 +307,13 @@ describe('managed servers with secret bindings', () => {
     });
 
     // A store outage is retryable; recovery stops only on a 403 or a changed approval.
+    turnPerson = undefined;
+    authorizeBuiltinSecrets.mockImplementationOnce(async (_p, _b, resolvePerson) => {
+      await resolvePerson();
+      return undefined;
+    });
+    const noTurn = manager.update('s1', entry.id, { command: 'node again.mjs' });
+    await expect(noTurn).rejects.not.toMatchObject({ statusCode: 503 });
     authorizeBuiltinSecrets.mockRejectedValueOnce(new Error('connection reset'));
     await expect(
       manager.update('s1', entry.id, { command: 'node again.mjs' }),

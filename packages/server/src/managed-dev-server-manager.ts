@@ -433,8 +433,8 @@ export class ManagedDevServerManager {
             : 'You cannot use one or more secrets required by this server.',
           403,
         );
-      // Recovery retries a 503 instead of stopping a server that should keep running.
-      throw new ManagedDevServerError('Secret access could not be verified.', 503);
+      if (error instanceof ManagedDevServerError) throw error;
+      throw new ManagedDevServerError('Secret access could not be verified.', 503); // Retryable.
     }
   }
 
