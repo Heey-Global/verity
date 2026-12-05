@@ -134,8 +134,11 @@ find out which major the database container runs:
 ```sh
 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.managed.yml \
   --profile managed stop verity-updater
-FROM=18 TO=19 ID=<first eight characters of updateId>   # from the record
-: "${FROM:?}" "${TO:?}" "${ID:?}"                        # all three must be set
+# FROM, TO and ID (the first eight characters of updateId), read from the record
+eval "$(docker run --rm -v "$STATE_VOLUME":/state:ro --entrypoint node "$UPDATER_IMAGE" -e '
+  const r = JSON.parse(require("node:fs").readFileSync("/state/postgres-upgrade.json", "utf8"));
+  console.log(`FROM=${r.fromMajor} TO=${r.toMajor} ID=${r.updateId.slice(0, 8)}`);')"
+: "${FROM:?}" "${TO:?}" "${ID:?}"; echo "$FROM -> $TO ($ID)"
 docker inspect -f '{{.Config.Image}}' "$PG"             # postgres:<major>-alpine@…
 docker exec "$PG" psql -U verity -d verity -tAc 'show server_version'   # if it runs
 ```
@@ -177,6 +180,7 @@ a leftover staging copy, and mark the record as put back:
 docker run --rm -u 0:0 -v "$DB_VOLUME":/data --entrypoint sh "$IMAGE" -c "
   set -e
   cd /data
+  [ -s $FROM/docker/PG_VERSION ] || { echo 'no PostgreSQL $FROM cluster at $FROM; stop and look'; exit 1; }
   if [ -d $TO ]; then
     [ ! -e .verity-failed-$TO-$ID ] || { echo '.verity-failed-$TO-$ID exists already; stop and look'; exit 1; }
     mv $TO .verity-failed-$TO-$ID
@@ -194,6 +198,7 @@ remove a leftover staging copy, and mark the record as released:
 docker run --rm -u 0:0 -v "$DB_VOLUME":/data --entrypoint sh "$IMAGE" -c "
   set -e
   cd /data
+  [ -s $TO/docker/PG_VERSION ] || { echo 'no PostgreSQL $TO cluster at $TO; stop and look'; exit 1; }
   if [ -d $FROM ]; then
     [ ! -e .verity-previous-$FROM-$ID ] || { echo '.verity-previous-$FROM-$ID exists already; stop and look'; exit 1; }
     mv $FROM .verity-previous-$FROM-$ID
@@ -205,6 +210,12 @@ docker run --rm -u 0:0 -v "$DB_VOLUME":/data --entrypoint sh "$IMAGE" -c "
 The Server may have written to the new major already, so going back to the old
 cluster would lose those changes. To go back anyway, restore the pre-update
 backup instead (below).
+
+If the new major runs but the Server does **not** work against it, and the
+phase is still before `releasing`, do not move anything. Verity stayed in
+maintenance, so the old cluster is untouched and nothing was written to the
+new one: restart the Updater, whose rollback puts the old major back. Restore
+the backup only when that is no longer possible.
 
 ### The record cannot be read
 
