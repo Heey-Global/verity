@@ -18,6 +18,7 @@ import {
   SafeSecretManageRequiredError,
   SafeSecretOwnerNotMemberError,
   SafeSecretProjectGoneError,
+  SafeSecretSharedError,
   type EventStore,
   type SafeSecretChangeRecorder,
   type SafeSecretRow,
@@ -474,6 +475,8 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
           return changed();
         }
         if (error instanceof SafeSecretChangedError) return changed();
+        if (error instanceof SafeSecretSharedError)
+          return refuse(reply, 409, 'secret_shared', error.message);
         if (error instanceof SafeSecretProjectGoneError)
           return reply.code(404).send({ error: 'project not found' });
         if (error instanceof SafeSecretManageRequiredError)

@@ -75,7 +75,8 @@ The secret keeps its name and rule. The rule is
 evaluated against the person's rights in the project where it is used.
 Sharing fails when the target project already has a built-in secret of that
 name or its default Doppler binding has one, the same check as when adding.
-Only the owner shares an "Only me" secret. The secret stays managed in its own
+Only the owner shares an "Only me" secret, and a shared secret switches to
+"Only me" only after its shares end. The secret stays managed in its own
 project; the target lists it as shared from there. Managers of either project
 can end a share. Ending it ends the standing approvals and saved dev-server
 approvals given for the secret in that project, and sharing again does not

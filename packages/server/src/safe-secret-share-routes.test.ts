@@ -31,6 +31,7 @@ const RIGHTS: Record<string, Record<string, 'execute' | 'code' | 'manage'>> = {
   home: { p1: 'manage' },
   target: { p2: 'manage' },
   user2: { p2: 'execute' },
+  other: { p3: 'manage' },
 };
 const LEVELS = ['read', 'execute', 'code', 'manage'];
 
@@ -80,8 +81,12 @@ const safe: SafeStorageClient = {
       sealed: { keyId: key.keyId, nonce: 'D'.repeat(16), ciphertext: 'E'.repeat(24) },
     };
   },
-  reseal: async () => {
-    throw new Error('not used');
+  reseal: async ({ nextOwnerKey }) => {
+    const key = nextOwnerKey ?? { keyId: 'key-next', wrapped: 'wrapped-next' };
+    return {
+      ownerKey: key,
+      sealed: { keyId: key.keyId, nonce: 'F'.repeat(16), ciphertext: 'G'.repeat(24) },
+    };
   },
 };
 
@@ -224,6 +229,21 @@ describe('use in other projects', () => {
     expect(clash.json()).toMatchObject({ code: 'secret_name_taken' });
   });
 
+  it('refuses to switch a shared secret to "Only me" until its shares end', async () => {
+    const app = await server();
+    expect((await add(app, 'API_TOKEN')).statusCode).toBe(201);
+    expect((await share(app, 'manager', 's-api_token-p1')).statusCode).toBe(200);
+    const usage = () =>
+      call(app, 'manager', 'PUT', '/projects/p1/safe-secrets/s-api_token-p1/usage', {
+        version: 1,
+        usage: 'owner',
+      });
+    const refused = await usage();
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toMatchObject({ code: 'secret_shared' });
+    expect(await store.safeSecrets.get('p1', 's-api_token-p1')).toMatchObject({ usage: 'code' });
+  });
+
   it('lets only the owner share an "Only me" secret', async () => {
     const app = await server();
     expect((await add(app, 'MY_TOKEN', { usage: 'owner', user: 'home' })).statusCode).toBe(201);
@@ -312,7 +332,14 @@ describe('use in other projects', () => {
       'unshared',
       'shared',
     ]);
-    // A manager of an unrelated project cannot end it, and a missing share is a 404.
+    // A manager of an unrelated project cannot end it from either path.
+    for (const url of [
+      '/projects/p3/safe-secrets/s-api_token-p1/shares/p2',
+      '/projects/p3/shared-safe-secrets/s-api_token-p1',
+    ])
+      expect((await call(app, 'other', 'DELETE', url)).statusCode).toBe(404);
+    expect(await listProjectSecretSources(store, 'p2')).toHaveLength(1);
+    // A share that does not exist is a 404 too.
     expect(
       (await call(app, 'home', 'DELETE', '/projects/p1/safe-secrets/s-api_token-p1/shares/p3'))
         .statusCode,

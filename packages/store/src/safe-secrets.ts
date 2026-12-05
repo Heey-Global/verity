@@ -206,6 +206,14 @@ export class SafeSecretShareRefusedError extends Error {
   }
 }
 
+/** "Only me" needs the owner's own consent to sharing, so shares end before the switch. */
+export class SafeSecretSharedError extends Error {
+  constructor() {
+    super('End this secret\'s use in other projects before choosing "Only me".');
+    this.name = 'SafeSecretSharedError';
+  }
+}
+
 /** ADR 0035: a secret reaches at most this many further projects. */
 export const SAFE_SECRET_SHARE_LIMIT = 64;
 
@@ -569,6 +577,14 @@ export class SafeSecretStore {
       if (current === undefined || current.version !== input.expectedVersion)
         throw new SafeSecretChangedError();
       const owner = rule?.owner ?? toRow(current).owner;
+      if (rule?.owner.kind === 'person' && current.owner_kind !== 'person') {
+        const shared = await tx
+          .selectFrom('safe_secret_shares')
+          .select('project_id')
+          .where('secret_id', '=', input.id)
+          .executeTakeFirst();
+        if (shared !== undefined) throw new SafeSecretSharedError();
+      }
       if (rule !== undefined) {
         await requireOwnerMembership(tx, input.projectId, rule.owner);
         await keepOwnerKey(tx, rule.owner, rule.ownerKey);
