@@ -19,6 +19,7 @@ import { UpdaterRequestError } from './self-update/updater-status.js';
 import type { ControlPlanePostgresState } from './self-update/postgres-image.js';
 import type { PostgresUpgradeView } from './self-update/updater-postgres.js';
 import { registerServerPostgresRoutes } from './server-postgres-routes.js';
+import type { PreUpdateBackup } from './postgres-upgrade-preparation.js';
 
 /**
  * Narrow view of the privileged Updater the Server is allowed to drive: read the
@@ -58,6 +59,10 @@ export interface ServerUpdateRouteDeps {
   serverVersion?: string | undefined;
   /** Clock for the stall rule; defaults to `Date.now`. */
   now?: (() => number) | undefined;
+  /** Takes the snapshot that precedes a PostgreSQL major upgrade, when backups are set up. */
+  backup?: { service?: PreUpdateBackup | undefined } | undefined;
+  /** Where the upgrade's preparation record is kept across the upgrade's restart. */
+  dataRoot?: string | undefined;
 }
 
 /** Phases in which the running Server is the operation's target generation. */

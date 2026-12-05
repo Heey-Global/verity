@@ -3,9 +3,11 @@ import { describe, expect, it } from 'vitest';
 import type { ServerUpdateOperation } from './api.js';
 import {
   describeDatabaseCard,
+  describePreparation,
   describeUpgradeProgress,
   serverDatabaseSchema,
   type PostgresUpgrade,
+  type PostgresUpgradePreparation,
   type ServerDatabase,
 } from './server-database-api.js';
 
@@ -18,6 +20,8 @@ const database: ServerDatabase = {
   support: 'supported',
   offer: { toMajor: 19 },
   upgrade: null,
+  backup: true,
+  preparation: null,
 };
 const operation = (
   phase: ServerUpdateOperation['phase'],
@@ -50,6 +54,15 @@ const record = (
 describe('the Database card', () => {
   it('parses what GET /server/postgres answers', () => {
     expect(serverDatabaseSchema.parse(database)).toEqual(database);
+  });
+
+  it('reads a Server from before the pre-update backup as one that takes none', () => {
+    const older: Record<string, unknown> = { ...database };
+    delete older['backup'];
+    delete older['preparation'];
+    const parsed = serverDatabaseSchema.parse(older);
+    expect(parsed.backup).toBeUndefined();
+    expect(parsed.preparation).toBeNull();
   });
 
   it('says fixes arrive with Server updates, since there is no separate install', () => {
@@ -85,7 +98,7 @@ describe('the progress of an upgrade the device started', () => {
   it('downloads while the old Server still serves', () => {
     expect(progress(operation('pulling', 'preparing'), record('requested'))).toEqual({
       kind: 'running',
-      step: 0,
+      step: 1,
     });
   });
 
@@ -93,14 +106,14 @@ describe('the progress of an upgrade the device started', () => {
   it('reads an unreachable Verity as the transfer', () => {
     expect(progress(operation('pulling', 'preparing'), record('requested'), false)).toEqual({
       kind: 'running',
-      step: 1,
+      step: 2,
     });
   });
 
   it('restarts once the new Server is being activated', () => {
     expect(progress(operation('checking-candidate', 'activating'), record('switched'))).toEqual({
       kind: 'running',
-      step: 2,
+      step: 3,
     });
   });
 
@@ -120,7 +133,7 @@ describe('the progress of an upgrade the device started', () => {
   it('keeps waiting while the record settles after the operation completed', () => {
     expect(progress(operation('completed', 'completed'), record('reverting'))).toEqual({
       kind: 'running',
-      step: 2,
+      step: 3,
       settling: 'unsettled',
     });
   });
@@ -154,12 +167,12 @@ describe('the progress of an upgrade the device started', () => {
   it('waits on an upgrade whose operation Verity no longer reports', () => {
     expect(progress(null, record('requested'))).toEqual({
       kind: 'running',
-      step: 0,
+      step: 1,
       settling: 'untouched',
     });
     expect(progress(null, record('switched'))).toEqual({
       kind: 'running',
-      step: 2,
+      step: 3,
       settling: 'unsettled',
     });
   });
@@ -168,7 +181,7 @@ describe('the progress of an upgrade the device started', () => {
   it('does not call a completed operation done while its record cannot be read', () => {
     expect(progress(operation('completed', 'completed'), undefined)).toEqual({
       kind: 'running',
-      step: 2,
+      step: 3,
       settling: 'unsettled',
     });
   });
@@ -177,7 +190,60 @@ describe('the progress of an upgrade the device started', () => {
     const older = { ...record('reverted', 'old'), updateId: 'another' };
     expect(progress(operation('pulling', 'preparing'), older)).toEqual({
       kind: 'running',
-      step: 0,
+      step: 1,
     });
+  });
+});
+
+describe('the pre-update backup of an upgrade the device started', () => {
+  const KEY = 'postgres-upgrade-1';
+  const preparation = (
+    change: Partial<PostgresUpgradePreparation>,
+  ): PostgresUpgradePreparation => ({
+    idempotencyKey: KEY,
+    toMajor: 19,
+    state: 'backing-up',
+    backup: null,
+    failure: null,
+    updateId: null,
+    updatedAt: '2026-12-05T08:00:00.000Z',
+    ...change,
+  });
+
+  it('is backing up until the Server reports otherwise, also while it cannot be read', () => {
+    expect(describePreparation(KEY, preparation({}))).toEqual({ kind: 'backing-up' });
+    expect(describePreparation(KEY, undefined)).toEqual({ kind: 'backing-up' });
+  });
+
+  it('follows the operation once the Updater has the request', () => {
+    expect(
+      describePreparation(
+        KEY,
+        preparation({ state: 'handed-over', backup: 'captured', updateId: ID }),
+      ),
+    ).toEqual({ kind: 'handed-over', updateId: ID });
+  });
+
+  it('offers going on without a backup only when the snapshot failed', () => {
+    for (const failure of ['backup-failed', 'backup-interrupted'] as const)
+      expect(describePreparation(KEY, preparation({ state: 'failed', failure }))).toEqual({
+        kind: 'backup-failed',
+      });
+    expect(
+      describePreparation(
+        KEY,
+        preparation({ state: 'failed', backup: 'captured', failure: 'upgrade-refused' }),
+      ),
+    ).toEqual({ kind: 'not-started' });
+  });
+
+  it("does not take another upgrade's preparation for this one", () => {
+    expect(
+      describePreparation(
+        KEY,
+        preparation({ idempotencyKey: 'other', state: 'failed', failure: 'backup-failed' }),
+      ),
+    ).toEqual({ kind: 'unknown' });
+    expect(describePreparation(KEY, null)).toEqual({ kind: 'unknown' });
   });
 });

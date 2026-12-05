@@ -1,4 +1,11 @@
 import type { FastifyInstance } from 'fastify';
+import { join } from 'node:path';
+import {
+  PostgresUpgradePreparation,
+  BackupUnavailableError,
+  NotOfferedError,
+  PreparationInProgressError,
+} from './postgres-upgrade-preparation.js';
 import { z } from 'zod';
 import type { ServerUpdateRouteDeps } from './server-update-routes.js';
 import { UNSETTLED_PHASES } from './self-update/postgres-major-upgrade.js';
@@ -16,16 +23,59 @@ const upgradeRequestBody = z
   .object({
     idempotencyKey: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/),
     toMajor: z.number().int().min(10).max(999),
+    /** Go on without the pre-update snapshot; recorded as an unbacked upgrade. */
+    withoutBackup: z.boolean().optional(),
   })
   .strict();
+
+/** The record beside the Server's data, so it outlives the upgrade's own restart. */
+const PREPARATION_FILE = 'postgres-upgrade-preparation.json';
 
 /** The copy runs as the Alpine image's `postgres` user; the Updater refuses anything else. */
 const ALPINE_IMAGE = /^[^@]*postgres:[^@]*alpine/;
 
 export function registerServerPostgresRoutes(
   app: FastifyInstance,
-  deps: Pick<ServerUpdateRouteDeps, 'authRegistry' | 'serverUpdateController'>,
+  deps: Pick<
+    ServerUpdateRouteDeps,
+    'authRegistry' | 'serverUpdateController' | 'backup' | 'dataRoot'
+  >,
 ): void {
+  const preparation = new PostgresUpgradePreparation({
+    file: deps.dataRoot === undefined ? undefined : join(deps.dataRoot, PREPARATION_FILE),
+    // Looked up per request, like the controller, never held from registration.
+    backup:
+      deps.backup === undefined
+        ? undefined
+        : {
+            takesPreUpdateSnapshots: async () =>
+              (await deps.backup?.service?.takesPreUpdateSnapshots()) ?? false,
+            capturePreUpdate: async (signal) => {
+              const service = deps.backup?.service;
+              if (service === undefined) throw new Error('backups are not available');
+              await service.capturePreUpdate(signal);
+            },
+          },
+    handOver: async (input) => {
+      const controller = deps.serverUpdateController;
+      if (controller?.requestPostgresUpgrade === undefined)
+        throw new Error('deployment is not managed');
+      return controller.requestPostgresUpgrade(input);
+    },
+    classify: (error) =>
+      !(error instanceof UpdaterRequestError && error.status === 409)
+        ? 'updater-unavailable'
+        : error.code === 'operation-in-progress'
+          ? 'updater-busy'
+          : 'upgrade-refused',
+    onError: (error) => app.log.warn({ err: error }, 'PostgreSQL upgrade preparation failed'),
+    offered: async (toMajor) => {
+      const controller = deps.serverUpdateController;
+      if (controller?.readPostgres === undefined) return false;
+      return (await controller.readPostgres()).upgradeTo === toMajor;
+    },
+  });
+
   app.get('/server/postgres', async (_request, reply) => {
     const controller = deps.serverUpdateController;
     if (controller?.readPostgres === undefined)
@@ -61,6 +111,12 @@ export function registerServerPostgresRoutes(
       support: state.support,
       offer: offered ? { toMajor: state.upgradeTo } : null,
       upgrade: upgrade ?? null,
+      // Whether starting the offer takes a snapshot first; the device warns when not.
+      backup: await preparation.takesBackup(),
+      preparation: await preparation.status(upgrade).catch((error: unknown) => {
+        app.log.warn({ err: error }, 'PostgreSQL upgrade preparation is unreadable');
+        return null;
+      }),
     };
   });
 
@@ -75,9 +131,22 @@ export function registerServerPostgresRoutes(
     const parsed = upgradeRequestBody.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid upgrade request' });
     try {
-      const operation = await controller.requestPostgresUpgrade(parsed.data);
-      return reply.code(202).send({ operation });
+      const accepted = await preparation.request(parsed.data);
+      if (
+        accepted.preparation?.backup === 'skipped' ||
+        accepted.preparation?.backup === 'unavailable'
+      )
+        request.log.warn(
+          { updateId: accepted.operation?.updateId, backup: accepted.preparation.backup },
+          'PostgreSQL major upgrade started without a pre-update backup',
+        );
+      return reply.code(202).send(accepted);
     } catch (error) {
+      if (error instanceof PreparationInProgressError)
+        return reply.code(409).send({ error: 'operation-in-progress' });
+      if (error instanceof BackupUnavailableError)
+        return reply.code(409).send({ error: 'backup-unavailable' });
+      if (error instanceof NotOfferedError) return reply.code(409).send({ error: 'not-offered' });
       // `not-offered` and `operation-in-progress` are closed codes with no internal detail.
       if (error instanceof UpdaterRequestError && error.status === 409)
         return reply.code(409).send({ error: error.code });

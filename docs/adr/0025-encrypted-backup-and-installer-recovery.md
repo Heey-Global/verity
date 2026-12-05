@@ -265,6 +265,14 @@ backups, or while paused, the update runs with a note in the update history.
 Changes made between the snapshot and the switch are not in it; the rollback
 prompt says so.
 
+For a PostgreSQL major upgrade the Server takes the `pre-update` snapshot itself,
+before it asks the Updater for the upgrade ([ADR 0008](0008-verity-server-self-update.md),
+D14 amendment of 2026-12-05). It waits for a scheduled capture that is already
+running instead of failing beside it, and the wait counts against the one-hour
+limit. A failed snapshot stops the upgrade before anything changes; repeating the
+request without a backup records the upgrade as unbacked. The Updater-side gate
+for ordinary Server updates is not built yet.
+
 ### Restore
 
 The installer offers fresh-host restore from a backup directory on local media,

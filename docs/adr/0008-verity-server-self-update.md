@@ -605,8 +605,15 @@ A release offers a major upgrade only for a path listed in the catalog's
   `.verity-upgrade-<to>/docker` in the same data volume. The target major's
   `pg_dumpall --globals-only` and `pg_dump --create` copy the old cluster into
   it. Before anything switches, the copy must match the original's fingerprint:
-  tables and row counts, columns, constraints, indexes, sequences, roles,
-  settings, extensions and functions. The volume must have room for a second
+  tables with their row counts and content, columns, constraints, indexes,
+  sequences, roles, settings, extensions and functions. A table's content is the
+  sum of every row's hash, so row order does not matter and no table is held in
+  memory. The check pins the output settings (time zone, date, interval, float,
+  `bytea` and money formats), so both majors render every value identically.
+  It reads every row of both clusters inside the maintenance window, so it gets
+  the copy's time limit and lengthens the window roughly by two full scans. Paths
+  start at PostgreSQL 18, after the last change to default float output (12); a
+  future change in how a type renders would refuse the upgrade, never pass it. The volume must have room for a second
   cluster. A cluster holding databases other than the Server's and `postgres`
   is refused; the default `postgres` database is not carried over. The switch
   copies `pg_hba.conf`, `pg_ident.conf` and `postgresql.auto.conf`, because
@@ -645,6 +652,34 @@ A release offers a major upgrade only for a path listed in the catalog's
   instead of reading as "no upgrade". A rollback that cannot read it leaves
   the volume alone and logs it for the operator; the Server comes back either
   way, because its image is the same on both sides.
+
+### D14 amendment — a backup precedes the major upgrade (2026-12-05)
+
+For the major upgrade the Server, not the Updater, takes the `pre-update`
+snapshot that Amendment 3 describes, and it does so before it sends
+`POST /v1/postgres/upgrade`. At that point Verity still serves normally and no
+operation exists yet, so a failed snapshot leaves nothing to undo.
+
+- `POST /server/postgres/upgrade` records the attempt in
+  `postgres-upgrade-preparation.json` beside the Server's data, answers at once,
+  and takes the snapshot in the background. Once the snapshot is committed it
+  hands the request to the Updater with the same idempotency key.
+- `GET /server/postgres` reports whether a snapshot would be taken (`backup`)
+  and the latest attempt (`preparation`): backing up, handed over, or failed
+  with a closed code (`backup-failed`, `backup-interrupted`, `upgrade-refused`,
+  `updater-busy`, `updater-unavailable`). A Server restart during the snapshot reads as
+  `backup-interrupted`.
+- A failed snapshot stops the upgrade. The app then offers to repeat the
+  request with `withoutBackup`; the Server accepts that flag from a paired
+  device at any time, and the record keeps the upgrade as unbacked (`skipped`).
+  With backups not set up or paused the upgrade goes ahead after the app has
+  warned, recorded as `unavailable`. The app sends `withoutBackup: false` when it
+  told the user a backup comes first; if backups were paused since, the Server
+  refuses with `backup-unavailable` instead of going ahead. A backup state the
+  Server cannot read fails the request rather than starting an unbacked upgrade.
+
+Ordinary Server updates are unchanged; the Updater-side gate of Amendment 3 is
+still open for them.
 
 ## Addendum — promoted-container update path (2026-08-10)
 

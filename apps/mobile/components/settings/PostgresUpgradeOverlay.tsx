@@ -5,6 +5,7 @@
  * Verity does not answer, the transfer is what is happening.
  */
 import {
+  describePreparation,
   describeUpgradeProgress,
   UPGRADE_STEPS,
   type UpgradeProgress,
@@ -25,28 +26,104 @@ const UPGRADE_POLL_MS = 3_000;
 /** How many reads may show nothing that can still move the upgrade on before the screen
  *  stops waiting and says what the Database card says on the next visit. */
 const SETTLE_POLLS = 20;
+/** Device and server clocks may disagree a little; a record this much older still counts,
+ *  while an earlier attempt's record is older than that. */
+const CLOCK_SKEW_MS = 30_000;
 
 export interface TrackedUpgrade {
-  readonly updateId: string;
+  /** The request's key, which names the Server's pre-update backup. */
+  readonly idempotencyKey: string;
+  /** The Updater's operation; `null` while the Server is still taking the backup. */
+  readonly updateId: string | null;
   readonly fromMajor: number;
   readonly toMajor: number;
 }
+
+type OverlayProgress = UpgradeProgress | { readonly kind: 'backup-failed' };
 
 export function PostgresUpgradeOverlay({
   client,
   upgrade,
   onFinished,
   onTryAgain,
+  onWithoutBackup,
 }: {
   client: VerityClient;
   upgrade: TrackedUpgrade;
   /** Kept or put back, and the user has seen it. */
   onFinished: () => void;
   onTryAgain: () => void;
+  /** After a failed backup: request the same upgrade again without one. */
+  onWithoutBackup: () => Promise<void>;
 }) {
-  const [progress, setProgress] = useState<UpgradeProgress>({ kind: 'running', step: 0 });
+  // An upgrade handed over without a backup starts at the download, not the backup.
+  const [progress, setProgress] = useState<OverlayProgress>({
+    kind: 'running',
+    step: upgrade.updateId === null ? 0 : 1,
+  });
+  // Learned from the Server once it has handed the request to the Updater.
+  const [handedOver, setHandedOver] = useState<string | null>(null);
+  const updateId = upgrade.updateId ?? handedOver;
+
+  // Verity serves normally while the backup runs; only the Server's record moves it on.
+  useEffect(() => {
+    if (updateId !== null) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unknown = 0;
+    const watchedSince = Date.now();
+    const poll = async () => {
+      const database = await client.getServerDatabase().catch(() => undefined);
+      // The backup leaves Verity online. Offline here means the Server handed over
+      // between two reads and the transfer has begun; it reports the operation again
+      // once Verity is back, so this is never counted as a missing record.
+      const offline =
+        database === undefined &&
+        !(await client.getServerUpdates().then(
+          () => true,
+          () => false,
+        ));
+      if (cancelled) return;
+      const next = describePreparation(upgrade.idempotencyKey, database?.preparation);
+      // A Server that could keep its record only in memory forgets it with the upgrade's
+      // restart; the Updater's own record of an upgrade to this major since says it ran.
+      const ran = database?.upgrade;
+      if (
+        next.kind === 'unknown' &&
+        ran != null &&
+        ran.toMajor === upgrade.toMajor &&
+        Date.parse(ran.updatedAt) >= watchedSince - CLOCK_SKEW_MS
+      ) {
+        setProgress({ kind: 'running', step: 1 });
+        setHandedOver(ran.updateId);
+        return;
+      }
+      // Only a record that is gone counts. A status read that keeps failing says nothing
+      // about the backup, which may still hand over; the screen can be left meanwhile.
+      unknown = next.kind === 'unknown' ? unknown + 1 : 0;
+      if (next.kind === 'handed-over') {
+        // The Updater owns it from here: the download, not the backup.
+        setProgress({ kind: 'running', step: 1 });
+        setHandedOver(next.updateId);
+      } else if (next.kind === 'backup-failed') setProgress({ kind: 'backup-failed' });
+      else if (next.kind === 'not-started' || unknown >= SETTLE_POLLS)
+        // A record that never shows up again leaves nothing to wait for; the backup runs
+        // before anything changes, so the database is untouched either way.
+        setProgress({ kind: 'failed', reason: null, outcome: 'untouched' });
+      else {
+        setProgress({ kind: 'running', step: offline ? 2 : 0 });
+        timer = setTimeout(() => void poll(), UPGRADE_POLL_MS);
+      }
+    };
+    void poll();
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [client, upgrade.idempotencyKey, upgrade.toMajor, updateId]);
 
   useEffect(() => {
+    if (updateId === null) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let settling = 0;
@@ -60,7 +137,7 @@ export function PostgresUpgradeOverlay({
       // The gateway answers 503 for the whole window; that is the transfer.
       const reachable = status.status === 'fulfilled';
       let next: UpgradeProgress = describeUpgradeProgress({
-        updateId: upgrade.updateId,
+        updateId,
         operation: reachable ? status.value.operation : undefined,
         upgrade: database.status === 'fulfilled' ? database.value.upgrade : undefined,
         reachable,
@@ -79,7 +156,7 @@ export function PostgresUpgradeOverlay({
       cancelled = true;
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [client, upgrade.updateId]);
+  }, [client, updateId]);
 
   // A kept upgrade needs no screen of its own: the Database card shows the new version.
   useEffect(() => {
@@ -87,12 +164,35 @@ export function PostgresUpgradeOverlay({
   }, [progress.kind, onFinished]);
 
   const failed = progress.kind === 'failed' ? progress : null;
+  // Until the Updater has the request, Verity has not gone into maintenance for it; a
+  // device that merely lost its own network must still be able to leave.
+  const backingUp = progress.kind === 'running' && updateId === null;
+  if (progress.kind === 'backup-failed')
+    return (
+      <Modal visible animationType="fade" onRequestClose={onFinished}>
+        <BackupFailedView
+          upgrade={upgrade}
+          onCancel={onFinished}
+          onWithoutBackup={async () => {
+            // The new operation moves the screen on; until then the button shows it waits.
+            await onWithoutBackup();
+            setProgress({ kind: 'running', step: 1 });
+          }}
+        />
+      </Modal>
+    );
   return (
-    <Modal visible animationType="fade" onRequestClose={failed ? onFinished : () => undefined}>
+    <Modal
+      visible
+      animationType="fade"
+      // Verity serves normally while the backup runs, so the screen may be left then.
+      onRequestClose={failed || backingUp ? onFinished : () => undefined}
+    >
       <MaintenanceView
         upgrade={upgrade}
-        step={progress.kind === 'running' ? progress.step : 2}
+        step={progress.kind === 'running' ? progress.step : UPGRADE_STEPS.length - 1}
         failed={failed}
+        leavable={backingUp}
         onBack={onFinished}
         onTryAgain={onTryAgain}
       />
@@ -104,12 +204,15 @@ function MaintenanceView({
   upgrade,
   step,
   failed,
+  leavable,
   onBack,
   onTryAgain,
 }: {
   upgrade: TrackedUpgrade;
   step: number;
   failed: Extract<UpgradeProgress, { kind: 'failed' }> | null;
+  /** Before the hand-over: the screen may be left, Verity is not in maintenance for it. */
+  leavable: boolean;
   onBack: () => void;
   onTryAgain: () => void;
 }) {
@@ -131,7 +234,11 @@ function MaintenanceView({
           </BrandTile>
         </View>
         <Text style={styles.headline} accessibilityRole="header">
-          {failed ? 'Upgrade did not finish' : 'Upgrading database'}
+          {failed
+            ? 'Upgrade did not finish'
+            : step === 0
+              ? 'Creating backup'
+              : 'Upgrading database'}
         </Text>
         <Text style={styles.lead}>
           {!failed
@@ -182,10 +289,65 @@ function MaintenanceView({
             )}
           </>
         ) : (
-          <Text variant="footnote" tone="muted" style={styles.centered}>
-            Verity is offline until the upgrade is done. You can close the app.
-          </Text>
+          <>
+            <Text variant="footnote" tone="muted" style={styles.centered}>
+              {step === 0
+                ? 'Verity stays online while the encrypted backup runs.'
+                : 'Verity is offline until the upgrade is done. You can close the app.'}
+            </Text>
+            {leavable ? (
+              <Button label="Back to Verity" variant="secondary" onPress={onBack} fullWidth />
+            ) : null}
+          </>
         )}
+      </View>
+    </View>
+  );
+}
+
+/** The backup failed before anything changed; going on without one is a choice. */
+function BackupFailedView({
+  upgrade,
+  onCancel,
+  onWithoutBackup,
+}: {
+  upgrade: TrackedUpgrade;
+  onCancel: () => void;
+  onWithoutBackup: () => Promise<void>;
+}) {
+  const { theme } = useUnistyles();
+  const insets = useSafeAreaInsets();
+  const [starting, setStarting] = useState(false);
+  return (
+    <View style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
+      <View style={styles.center} accessibilityLiveRegion="polite">
+        <View style={styles.tile}>
+          <BrandTile tone="attention">
+            <Icon name="alert-circle" size={40} color={theme.colors.attention} />
+          </BrandTile>
+        </View>
+        <Text style={styles.headline} accessibilityRole="header">
+          Backup failed
+        </Text>
+        <Text style={styles.lead}>
+          {`The upgrade hasn’t started. Verity is still running on PostgreSQL ${String(upgrade.fromMajor)} and your data is unchanged.`}
+        </Text>
+      </View>
+      <View style={styles.footer}>
+        <Text variant="footnote" tone="muted" style={styles.centered}>
+          Continuing skips the backup for this upgrade.
+        </Text>
+        <Button
+          label="Upgrade without backup"
+          loading={starting}
+          disabled={starting}
+          onPress={() => {
+            setStarting(true);
+            void onWithoutBackup().finally(() => setStarting(false));
+          }}
+          fullWidth
+        />
+        <Button label="Cancel" variant="secondary" onPress={onCancel} fullWidth />
       </View>
     </View>
   );
