@@ -22,7 +22,7 @@ import { BrandTile, Button, PhaseBar, Text } from '../ui';
 const VERITY_MARK = require('../../assets/brand/verity-v-mark.png') as number;
 const VERITY_MARK_RATIO = 240 / 168;
 export const UPGRADE_POLL_MS = 3_000;
-/** How many reads an ended operation may leave its record mid-upgrade before the screen
+/** How many reads may show nothing that can still move the upgrade on before the screen
  *  stops waiting and says what the Database card says on the next visit. */
 const SETTLE_POLLS = 20;
 
@@ -76,7 +76,8 @@ export function PostgresUpgradeOverlay({
       }
       if (cancelled) return;
       settling = next.kind === 'running' && next.settling ? settling + 1 : 0;
-      if (settling >= SETTLE_POLLS) next = { kind: 'failed', reason, outcome: 'unsettled' };
+      if (next.kind === 'running' && next.settling && settling >= SETTLE_POLLS)
+        next = { kind: 'failed', reason, outcome: next.settling };
       setProgress(next);
       if (next.kind === 'running') timer = setTimeout(() => void poll(), UPGRADE_POLL_MS);
     };

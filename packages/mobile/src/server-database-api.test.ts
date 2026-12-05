@@ -121,7 +121,7 @@ describe('the progress of an upgrade the device started', () => {
     expect(progress(operation('completed', 'completed'), record('reverting'))).toEqual({
       kind: 'running',
       step: 2,
-      settling: true,
+      settling: 'unsettled',
     });
   });
 
@@ -147,6 +147,20 @@ describe('the progress of an upgrade the device started', () => {
       kind: 'failed',
       reason: 'x',
       outcome: 'unsettled',
+    });
+  });
+
+  // An operation replaced or cleared under the screen cannot move it on any more.
+  it('waits on an upgrade whose operation Verity no longer reports', () => {
+    expect(progress(null, record('requested'))).toEqual({
+      kind: 'running',
+      step: 0,
+      settling: 'untouched',
+    });
+    expect(progress(null, record('switched'))).toEqual({
+      kind: 'running',
+      step: 2,
+      settling: 'unsettled',
     });
   });
 

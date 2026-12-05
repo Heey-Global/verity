@@ -147,9 +147,10 @@ export type UpgradeProgress =
   | {
       readonly kind: 'running';
       readonly step: 0 | 1 | 2;
-      /** The operation ended but the record is still mid-upgrade: either it is about to
-       *  settle, or a revert was interrupted. The caller decides how long to wait. */
-      readonly settling?: true;
+      /** Nothing can move this on by itself any more: the operation ended with the record
+       *  mid-upgrade, or Verity no longer reports the operation at all. Usually a moment
+       *  before it settles; the caller decides how long to wait, then reports this. */
+      readonly settling?: 'unsettled' | 'untouched';
     }
   | { readonly kind: 'done' }
   | {
@@ -198,8 +199,13 @@ export function describeUpgradeProgress(input: {
   if (own?.state === 'completed' && upgrade?.phase === 'requested')
     return { kind: 'failed', reason: null, outcome: 'untouched' };
   if (!reachable) return { kind: 'running', step: 1 };
-  if (own?.state === 'completed') return { kind: 'running', step: 2, settling: true };
-  if (own === null || DOWNLOAD_PHASES.includes(own.phase)) return { kind: 'running', step: 0 };
+  if (own?.state === 'completed') return { kind: 'running', step: 2, settling: 'unsettled' };
+  if (own === null)
+    // Replaced or cleared: the record alone says whether the volume was touched.
+    return upgrade !== null && isUnsettledUpgrade(upgrade.phase)
+      ? { kind: 'running', step: 2, settling: 'unsettled' }
+      : { kind: 'running', step: 0, settling: 'untouched' };
+  if (DOWNLOAD_PHASES.includes(own.phase)) return { kind: 'running', step: 0 };
   if (TRANSFER_PHASES.includes(own.phase)) return { kind: 'running', step: 1 };
   return { kind: 'running', step: 2 };
 }
