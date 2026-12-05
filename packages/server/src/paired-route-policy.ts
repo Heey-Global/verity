@@ -523,6 +523,20 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
     routeScopeKey('DELETE', '/projects/:id/safe-secrets/:secretId'),
     { kind: 'project', parameter: 'id', permission: 'manage' },
   ],
+  // "Use in other projects": Manage here; sharing also needs Manage in the target, which
+  // the store checks. A target's managers end a share from their side.
+  [
+    routeScopeKey('PUT', '/projects/:id/safe-secrets/:secretId/shares/:targetId'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  [
+    routeScopeKey('DELETE', '/projects/:id/safe-secrets/:secretId/shares/:targetId'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  [
+    routeScopeKey('DELETE', '/projects/:id/shared-safe-secrets/:secretId'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
   // Managing the project's repositories; sessions pick theirs through
   // `/sessions/:id/repositories`.
   [

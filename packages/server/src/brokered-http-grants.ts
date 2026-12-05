@@ -16,6 +16,7 @@ import {
   brokeredDopplerBindingId,
   brokeredGrantBindingMembers,
   builtinGrantId,
+  builtinGrantIdPrefix,
   brokeredGrantBindingApplies,
   brokeredDopplerSnapshotApplies,
   defaultDopplerGrantMember,
@@ -48,7 +49,7 @@ export async function revokeBuiltinSecretGrants(
   userId: string,
   permission: 'execute' | 'code',
 ): Promise<void> {
-  const secrets = await new SafeSecretStore(tx).list(projectId);
+  const secrets = await new SafeSecretStore(tx).listAvailable(projectId);
   if (secrets.length === 0) return;
   const affectedSecrets = secrets.filter(
     (secret) => permission === 'execute' || secret.usage === 'code',
@@ -89,6 +90,46 @@ export async function revokeBuiltinSecretGrants(
       .execute();
 }
 
+/**
+ * Ending a share ends what anyone approved for the secret in the target project: standing
+ * grants naming any version of it, and saved dev-server approvals using its name.
+ */
+export async function revokeSharedSecretGrants(
+  tx: Kysely<Database>,
+  targetProjectId: string,
+  secret: { id: string; name: string },
+): Promise<void> {
+  await new ManagedDevServerStore(tx).revokeSecretApprovals(
+    targetProjectId,
+    null,
+    new Set([secret.name]),
+    new Set([secret.name]),
+  );
+  const prefix = builtinGrantIdPrefix(secret.id);
+  const active = await tx
+    .selectFrom('secret_provider_permissions')
+    .select(['id', 'binding_id'])
+    .where('project_id', '=', targetProjectId)
+    .where('state', '=', 'active')
+    .where('issuer', '=', GRANT_ISSUER)
+    .execute();
+  const ids = active
+    .filter(({ binding_id }) =>
+      brokeredGrantBindingMembers(binding_id).some((id) => isVersionOf(id, prefix)),
+    )
+    .map(({ id }) => id);
+  if (ids.length > 0)
+    await tx
+      .updateTable('secret_provider_permissions')
+      .set({ state: 'revoked', updated_at: new Date().toISOString() })
+      .where('id', 'in', ids)
+      .execute();
+}
+
+function isVersionOf(memberId: string, prefix: string): boolean {
+  return memberId.startsWith(prefix) && /^\d+$/u.test(memberId.slice(prefix.length));
+}
+
 /** Serialize grant creation against a concurrent membership downgrade or removal. */
 async function lockBuiltinGrantMembership(
   tx: Transaction<Database>,
@@ -109,7 +150,7 @@ async function lockBuiltinGrantMembership(
     throw new Error('Secret access changed before saving approval');
   const safe = new SafeSecretStore(tx);
   for (const binding of builtin) {
-    const row = await safe.get(projectId, binding.secretId);
+    const row = await safe.getAvailable(projectId, binding.secretId);
     if (
       !row ||
       row.version !== binding.version ||

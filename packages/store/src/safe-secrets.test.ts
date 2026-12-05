@@ -10,7 +10,9 @@ import {
   SafeOwnerKeyChangedError,
   SafeSecretChangedError,
   SafeSecretIdTakenError,
+  SAFE_SECRET_SHARE_LIMIT,
   SafeSecretProjectGoneError,
+  SafeSecretShareRefusedError,
   SafeSecretStore,
 } from './safe-secrets.js';
 import { createRawDb, createTestDb, truncateAll, type TestDb } from './testing.js';
@@ -346,6 +348,140 @@ it('reverts 0261 only while no secret change is recorded', async () => {
     const again = await migrator.migrateToLatest();
     if (again.error) throw new Error('Migration failed', { cause: again.error });
     await recordChange();
+  } finally {
+    await raw.close();
+  }
+});
+
+describe('shares into further projects', () => {
+  const recordNothing = async () => {};
+  beforeEach(async () => {
+    await ctx.db
+      .insertInto('users')
+      .values({ id: 'admin', role: 'administrator', status: 'active' })
+      .execute();
+  });
+
+  it('makes a shared secret available in the target only, at most in 64 projects', async () => {
+    await secrets.create(newSecret());
+    const share = (targetProjectId: string) =>
+      secrets.share({
+        projectId: 'p1',
+        id: 'secret-1',
+        targetProjectId,
+        sharedBy: 'admin',
+        record: recordNothing,
+        revoke: recordNothing,
+      });
+    await expect(share('p1')).rejects.toBeInstanceOf(SafeSecretShareRefusedError);
+    expect(await share('p2')).toEqual(['p2']);
+    expect((await secrets.listAvailable('p2')).map(({ id, projectId }) => [id, projectId])).toEqual(
+      [['secret-1', 'p1']],
+    );
+    expect(await secrets.getAvailable('p2', 'secret-1')).toMatchObject({ projectId: 'p1' });
+    // Management stays with the secret's own project.
+    expect(await secrets.get('p2', 'secret-1')).toBeUndefined();
+    expect(await secrets.list('p2')).toEqual([]);
+
+    for (let index = 3; index <= SAFE_SECRET_SHARE_LIMIT + 1; index += 1)
+      await ctx.store.upsertProject({
+        id: `p${index}`,
+        owner: 'acme',
+        repo: `p${index}`,
+        containerName: `dev-acme-p${index}`,
+        state: 'active',
+      });
+    for (let index = 3; index <= SAFE_SECRET_SHARE_LIMIT + 1; index += 1) await share(`p${index}`);
+    expect((await secrets.sharesOf(['secret-1'])).get('secret-1')).toHaveLength(
+      SAFE_SECRET_SHARE_LIMIT,
+    );
+    await ctx.store.upsertProject({
+      id: 'p-over',
+      owner: 'acme',
+      repo: 'p-over',
+      containerName: 'dev-acme-p-over',
+      state: 'active',
+    });
+    await expect(share('p-over')).rejects.toMatchObject({ reason: 'limit' });
+
+    // Deleting the target or the secret ends the share.
+    await ctx.db.deleteFrom('projects').where('id', '=', 'p2').execute();
+    expect((await secrets.sharesOf(['secret-1'])).get('secret-1')).not.toContain('p2');
+    await secrets.delete({ projectId: 'p1', id: 'secret-1', expectedVersion: 1 });
+    expect(await secrets.sharesOf(['secret-1'])).toEqual(new Map());
+  });
+
+  it('ends shares of a departing member\'s "Only me" secrets in the project they leave', async () => {
+    const personalKey = { keyId: 'lena-key', wrapped: 'wrapped-lena' };
+    for (const projectId of ['p1', 'p2'])
+      await ctx.db
+        .insertInto('project_memberships')
+        .values({
+          project_id: projectId,
+          user_id: 'lena',
+          can_read: true,
+          can_execute: true,
+          can_code: true,
+          can_manage: true,
+        })
+        .execute();
+    await secrets.create(
+      newSecret({
+        usage: 'owner',
+        owner: { kind: 'person', personId: 'lena' },
+        ownerKey: personalKey,
+        sealed: sealed('lena-key'),
+      }),
+    );
+    await secrets.create(newSecret({ id: 'team', name: 'TEAM_TOKEN' }));
+    for (const id of ['secret-1', 'team'])
+      await secrets.share({
+        projectId: 'p1',
+        id,
+        targetProjectId: 'p2',
+        sharedBy: 'lena',
+        record: recordNothing,
+        revoke: recordNothing,
+      });
+    const recorded: string[] = [];
+    await ctx.db.transaction().execute((tx) =>
+      secrets.unshareOwnedByPerson(tx, 'p2', 'lena', async (_tx, secret) => {
+        recorded.push(secret.id);
+      }),
+    );
+    expect(recorded).toEqual(['secret-1']);
+    expect((await secrets.listAvailable('p2')).map(({ id }) => id)).toEqual(['team']);
+    // The secret itself stays in its own project.
+    expect(await secrets.get('p1', 'secret-1')).toBeDefined();
+  });
+});
+
+it('reverts 0264 only while no share is recorded', async () => {
+  const raw = createRawDb();
+  try {
+    const migrator = new Migrator({ db: raw.db, provider: migrationProvider });
+    const latest = await migrator.migrateToLatest();
+    if (latest.error) throw new Error('Migration failed', { cause: latest.error });
+    await new EventStore(raw.db).upsertProject({
+      id: 'p1',
+      owner: 'acme',
+      repo: 'app',
+      containerName: 'verity-app',
+      state: 'active',
+    });
+    await sql`insert into secret_audit_events
+      (project_id, sequence, kind, event_json, prev_hash, event_hash, recorded_at)
+      values ('p1', 0, 'secret_changed',
+        ${JSON.stringify({ change: { secretId: 'secret-1', action: 'shared' } })},
+        ${'0'.repeat(64)}, ${'1'.repeat(64)}, now())`.execute(raw.db);
+    const blocked = await migrator.migrateTo('0263_restrict_safe_secret_deletion');
+    expect(blocked.error).toEqual(
+      expect.objectContaining({ message: expect.stringContaining('while shares are recorded') }),
+    );
+    await sql`delete from secret_audit_events`.execute(raw.db);
+    const reverted = await migrator.migrateTo('0263_restrict_safe_secret_deletion');
+    if (reverted.error) throw new Error('Downgrade failed', { cause: reverted.error });
+    await expect(sql`select 1 from safe_secret_shares`.execute(raw.db)).rejects.toThrow();
   } finally {
     await raw.close();
   }

@@ -20,6 +20,7 @@ import { invitationManagedAccountMigration } from './invitation-managed-account-
 import { providerSignInStateMigration } from './provider-sign-in-state-migration.js';
 import {
   restrictSafeSecretDeletionMigration,
+  safeSecretSharesMigration,
   safeSecretsMigration,
 } from './safe-secrets-migration.js';
 import { installSecretAuditEventConstraints } from './secret-audit-constraints.js';
@@ -805,3 +806,4 @@ migrations['0261_safe_secrets'] = safeSecretsMigration;
 
 migrations['0262_shared_opencode_turn_identity'] = sharedOpenCodeTurnIdentityMigration;
 migrations['0263_restrict_safe_secret_deletion'] = restrictSafeSecretDeletionMigration;
+migrations['0264_safe_secret_shares'] = safeSecretSharesMigration;
