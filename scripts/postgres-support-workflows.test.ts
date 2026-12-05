@@ -31,6 +31,29 @@ describe('the CI Server image and its PostgreSQL pins', () => {
     (step) => step.name === 'Smoke-test Verity server image',
   );
 
+  // A script the image job runs must also start that job when it changes; otherwise an
+  // edit to the upgrade smoke passes CI without the smoke ever running.
+  it('runs the image job whenever a script it runs changes', () => {
+    const scripts = new Set(
+      steps(workflow, 'server-image').flatMap((step) =>
+        [...(step.run ?? '').matchAll(/\.github\/scripts\/[\w.-]+\.mjs/g)].map((match) => match[0]),
+      ),
+    );
+    expect(scripts).toContain('.github/scripts/postgres-upgrade-smoke.mjs');
+    const detect =
+      steps(workflow, 'resolve-check-plan').find((step) => step.id === 'detect')?.run ?? '';
+    for (const script of scripts) {
+      const arm = detect
+        .split(';;')
+        .find((candidate) =>
+          candidate
+            .split('\n')
+            .some((line) => /^\s*[^#\s][^#]*\)\s*$/.test(line) && line.includes(script)),
+        );
+      expect(arm, script).toMatch(/server_image=true/);
+    }
+  });
+
   it('builds the recovery candidate with the real pinned PostgreSQL image label', async () => {
     const resolve = buildJob.steps.find((step) => step.id === 'postgres');
     expect(resolve?.run).toBeDefined();
