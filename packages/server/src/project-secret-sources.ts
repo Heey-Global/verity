@@ -9,6 +9,10 @@ import {
   type ProjectDopplerBinding,
 } from './doppler-secret-reference.js';
 
+/** Rules an agent can meet on the project's behalf. Any other rule, including one added
+ *  later, keeps its secret from agents until it is handled here. */
+const AGENT_USAGE_RULES: ReadonlySet<string> = new Set(['everyone', 'code']);
+
 /**
  * Built-in secrets as sources an agent's reference resolves to (ADR 0035). Agents use a
  * secret on the project's behalf, so only project-owned secrets whose rule a member with
@@ -24,7 +28,7 @@ export function builtinSecretSources(
     secretId: row.id,
     name: row.name,
     version: row.version,
-    usable: row.owner.kind === 'project' && row.usage !== 'owner',
+    usable: row.owner.kind === 'project' && AGENT_USAGE_RULES.has(row.usage),
   }));
 }
 
@@ -61,7 +65,7 @@ export function createBuiltinSecretReader(
     if (row === undefined) throw builtinSecretUnavailable(name, 'was deleted after approval');
     if (row.version !== version)
       throw builtinSecretUnavailable(row.name, 'changed after approval; submit it again');
-    if (row.owner.kind !== 'project' || row.usage === 'owner')
+    if (row.owner.kind !== 'project' || !AGENT_USAGE_RULES.has(row.usage))
       throw builtinSecretUnavailable(row.name, 'is kept for a single person');
     if (row.usage === 'code') {
       let userId: string;

@@ -198,9 +198,10 @@ export function secretReferenceNames(
   const out: string[] = [];
   const seen = new Set<string>();
   for (const builtin of builtins) {
-    if (!builtin.usable || seen.has(builtin.name)) continue;
+    if (seen.has(builtin.name)) continue;
+    // An unusable one still claims its name: the Doppler secret behind it never resolves.
     seen.add(builtin.name);
-    out.push(builtin.name);
+    if (builtin.usable) out.push(builtin.name);
   }
   for (const { binding, names } of [...entries].sort(
     (a, b) => Number(b.binding.isDefault) - Number(a.binding.isDefault),

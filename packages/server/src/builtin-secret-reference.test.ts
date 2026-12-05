@@ -75,6 +75,21 @@ describe('resolving a reference against built-in secrets (ADR 0035)', () => {
     expect(() => resolveSecretReference([doppler, personal!], 'API_KEY')).toThrow(
       'Secret `API_KEY` is stored in Verity for a single person; agents cannot use it.',
     );
+    // Listing the Doppler name would offer the agent a reference that always fails.
+    expect(
+      secretReferenceNames([{ binding: doppler, names: ['API_KEY', 'DB_URL'] }], [personal!]),
+    ).toEqual(['DB_URL']);
+    // A rule this code does not know keeps the secret from agents.
+    const [unknown] = builtinSecretSources([
+      {
+        id: 'sec_3',
+        name: 'NEW_RULE',
+        version: 1,
+        owner: { kind: 'project', projectId: 'p1' },
+        usage: 'admins' as never,
+      },
+    ]);
+    expect(unknown?.usable).toBe(false);
   });
 
   it('lists built-in names first and a shadowed default-binding name once', () => {
