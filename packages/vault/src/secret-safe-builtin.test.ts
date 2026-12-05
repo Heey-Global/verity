@@ -34,6 +34,7 @@ afterEach(async () => {
 const upstream: { headers: Record<string, string>[] } = { headers: [] };
 
 async function start(keyring: SafeKeyring | undefined): Promise<string> {
+  if (root !== undefined) await rm(root, { recursive: true, force: true });
   root = await mkdtemp(join(tmpdir(), 'vsb-'));
   const socketPath = secretHttpSocketPath(join(root, 'control.sock'));
   upstream.headers = [];

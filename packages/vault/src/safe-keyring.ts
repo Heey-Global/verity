@@ -121,19 +121,25 @@ async function loadOrCreateMasterKey(path: string): Promise<{ key: Buffer; creat
       if (winner === undefined) throw new SafeKeyringError();
       return { key: winner, created: false };
     }
-    // Without this a crash could drop the new entry after values were already sealed
-    // under the key, and the next start would create another one.
-    const directory = await open(dirname(path), 'r');
-    try {
-      await directory.sync();
-    } finally {
-      await directory.close();
-    }
     kept = true;
+    // Without this a crash could drop the new entry after values were already sealed
+    // under the key, and the next start would create another one. Some volume drivers
+    // refuse to sync a directory; the key is in place by now, so that is no reason to
+    // turn built-in storage off, and the caller still reports the key as created.
+    await syncDirectory(dirname(path)).catch(() => undefined);
     return { key, created: true };
   } finally {
     if (!kept) key.fill(0);
     await unlink(temporary).catch(() => undefined);
+  }
+}
+
+async function syncDirectory(path: string): Promise<void> {
+  const directory = await open(path, 'r');
+  try {
+    await directory.sync();
+  } finally {
+    await directory.close();
   }
 }
 
