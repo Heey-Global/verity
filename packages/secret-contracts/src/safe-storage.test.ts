@@ -143,6 +143,13 @@ describe('safe import', () => {
     importKeyId: 'imp_1',
   };
 
+  it('accepts the requesting person as owner of an Only me import', () => {
+    expect(
+      safeImportBindingSchema.safeParse({ ...binding, owner: { kind: 'person', personId: 'anna' } })
+        .success,
+    ).toBe(true);
+  });
+
   // Otherwise the Safe would encrypt an import under another project's data key.
   it("rejects another project's key owner", () => {
     expect(
@@ -182,6 +189,16 @@ describe('safe import', () => {
   });
 
   it('accepts only a 32-byte ephemeral key and bounded ciphertext', () => {
+    // Same length as 32 bytes, but the last character leaves padding bits set: not a
+    // canonical encoding, which a plain length check would admit.
+    expect(
+      safeImportEnvelopeSchema.safeParse({
+        version: 1,
+        suite: 'X25519-HKDF-SHA256-AES256GCM',
+        enc: `${'A'.repeat(42)}B=`,
+        ciphertext: base64(40),
+      }).success,
+    ).toBe(false);
     for (const bytes of [31, 33]) {
       expect(
         safeImportEnvelopeSchema.safeParse({

@@ -99,7 +99,10 @@ source either way.
   under the new owner's key.
 - **Import key.** The Safe derives an X25519 key pair from the master key
   (HKDF-SHA256, a fixed label and a generation number). It survives a restore
-  with the master key, so the app's pinned fingerprint stays valid.
+  with the master key, so the app's pinned fingerprint stays valid. The
+  generation stays 1 in this step; the import key changes only with a new
+  master key. A later rotation must be signed with the previous import key so
+  the app can tell it from tampering.
 
 ### Value transfer from the app
 
@@ -160,8 +163,9 @@ nothing in this step uses them. Owner keys keep room for a system owner.
   ciphertext of a secret, but it cannot read a value.
 - The import scheme does not authenticate the sender. The import key is
   public, so a compromised Server can store a value of its own choosing, for
-  example a token for an account it controls. The binding only stops it from
-  redirecting or replaying a value a person sent. Signing imports with a
+  example a token for an account it controls, or replay a person's earlier
+  import to bring back a deleted secret. The binding only stops it from
+  redirecting a value a person sent to another secret or version. Signing imports with a
   device-held key belongs to the per-use device approval of ADR 0034 step 5.
 - The Server holds no key that opens built-in values. Root on the shared host
   can still read the Safe's volume and memory, as ADR 0034 notes.
