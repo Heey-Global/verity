@@ -28,6 +28,9 @@ Pick the section that matches what you want to do.
 - [Server updates and recovery](operations/server-updates-and-recovery.md):
   managed updates, companion handoff, failed updates, and a crash-looping
   Updater.
+- [PostgreSQL major upgrade](runbooks/postgres-major-upgrade.md): upgrade
+  states, settling an upgrade that stopped, retained data, and restoring the
+  pre-update backup.
 - [Docker address pools](runbooks/docker-address-pools.md): avoid LAN/VPN subnet
   conflicts and plan migration of existing networks while preserving data.
 - [Security policy](../SECURITY.md): the security model, verifying a release,
