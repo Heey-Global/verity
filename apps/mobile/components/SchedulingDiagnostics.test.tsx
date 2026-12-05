@@ -24,14 +24,14 @@ it('keeps the child mounted when recording changes and collects nothing while of
       <Child />
     </SchedulingDiagnostics>
   );
-  const screen = render(pane());
+  const screen = await render(pane());
   expect(exportGestureDiagnostics().events).toEqual([]);
   setGestureDiagnosticsEnabled(true);
-  screen.rerender(pane());
+  await screen.rerender(pane());
   await act(async () => {
     await Promise.resolve();
   });
-  act(() => jest.runOnlyPendingTimers());
+  await act(() => jest.runOnlyPendingTimers());
   expect(mount).toHaveBeenCalledTimes(1);
   const events = exportGestureDiagnostics().events;
   expect(events.map((event) => event.event)).toEqual(
@@ -45,21 +45,21 @@ it('keeps the child mounted when recording changes and collects nothing while of
   expect(events.find((event) => event.event === 'session-timer')?.detail?.waitMs).toEqual(
     expect.any(Number),
   );
-  screen.unmount();
+  await screen.unmount();
 });
 
 it('cancels pending probes when the boundary unmounts', async () => {
   setGestureDiagnosticsEnabled(true);
-  const screen = render(
+  const screen = await render(
     <SchedulingDiagnostics stage="sidebar">
       <Text>List</Text>
     </SchedulingDiagnostics>,
   );
-  screen.unmount();
+  await screen.unmount();
   await act(async () => {
     await Promise.resolve();
   });
-  act(() => jest.runOnlyPendingTimers());
+  await act(() => jest.runOnlyPendingTimers());
   expect(exportGestureDiagnostics().events.map((event) => event.event)).not.toContain(
     'sidebar-timer',
   );
@@ -70,7 +70,7 @@ it('cancels pending probes when the boundary unmounts', async () => {
 
 it('does not deliver pending probes into a restarted recording', async () => {
   setGestureDiagnosticsEnabled(true);
-  const screen = render(
+  const screen = await render(
     <SchedulingDiagnostics stage="session">
       <Text>Chat</Text>
     </SchedulingDiagnostics>,
@@ -80,7 +80,7 @@ it('does not deliver pending probes into a restarted recording', async () => {
   await act(async () => {
     await Promise.resolve();
   });
-  act(() => jest.runOnlyPendingTimers());
+  await act(() => jest.runOnlyPendingTimers());
   expect(exportGestureDiagnostics().events).toEqual([]);
-  screen.unmount();
+  await screen.unmount();
 });

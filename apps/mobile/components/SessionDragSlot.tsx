@@ -1,5 +1,5 @@
 import { memo, useMemo, type ReactNode, type RefCallback } from 'react';
-import type { View } from 'react-native';
+import { type ViewInstance, View } from 'react-native';
 import Reanimated, { useAnimatedRef } from 'react-native-reanimated';
 import { StyleSheet } from 'react-native-unistyles';
 
@@ -22,13 +22,13 @@ export const SessionDragSlot = memo(function SessionDragSlot({
   reorder: ProjectReorderController;
   enabled: boolean;
   children: (
-    handle: RefCallback<View>,
-    issue: RefCallback<View>,
-    markers: RefCallback<View>,
+    handle: RefCallback<ViewInstance>,
+    issue: RefCallback<ViewInstance>,
+    markers: RefCallback<ViewInstance>,
   ) => ReactNode;
 }) {
-  const issueRef = useAnimatedRef<View>();
-  const markersRef = useAnimatedRef<View>();
+  const issueRef = useAnimatedRef<ViewInstance>();
+  const markersRef = useAnimatedRef<ViewInstance>();
   const excluded = useMemo(() => [issueRef, markersRef], [issueRef, markersRef]);
   const issueCallback = useMemo(() => projectHandleRef(issueRef), [issueRef]);
   const markersCallback = useMemo(() => projectHandleRef(markersRef), [markersRef]);

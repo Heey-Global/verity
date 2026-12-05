@@ -39,21 +39,21 @@ it('lists the person’s own accounts and connects the missing ones', async () =
       usesInstanceLogins: false,
     }),
   } as unknown as VerityClient;
-  render(<AiAccountsView client={client} />);
+  await render(<AiAccountsView client={client} />);
   expect(await screen.findByLabelText('Claude, Personal, Connected')).toBeOnTheScreen();
   const [anotherClaude, codex, opencode] = screen.getAllByLabelText(/^Connect(,|$)/);
-  fireEvent.press(codex!);
+  await fireEvent.press(codex!);
   expect(mockPush).toHaveBeenCalledWith({
     pathname: '/settings/ai-accounts/connect',
     params: { provider: 'codex' },
   });
   // Claude is connected already: its button adds another account, not a replacement.
-  fireEvent.press(anotherClaude!);
+  await fireEvent.press(anotherClaude!);
   expect(mockPush).toHaveBeenCalledWith({
     pathname: '/settings/ai-accounts/connect',
     params: { provider: 'claude', account: 'add' },
   });
-  fireEvent.press(opencode!);
+  await fireEvent.press(opencode!);
   expect(mockPush).toHaveBeenCalledWith('/settings/ai-accounts/opencode');
 });
 
@@ -71,7 +71,7 @@ it.each([false, true])(
         namesAccounts: false,
       }),
     } as unknown as VerityClient;
-    render(<AiAccountsView client={client} />);
+    await render(<AiAccountsView client={client} />);
     expect(await screen.findByLabelText('Claude, Connected')).toBeOnTheScreen();
     expect(screen.queryByText('Another Claude account')).toBeNull();
   },
@@ -95,9 +95,9 @@ it('offers the administrator a second account beside the instance sign-in', asyn
       namesAccounts: true,
     }),
   } as unknown as VerityClient;
-  render(<AiAccountsView client={client} />);
+  await render(<AiAccountsView client={client} />);
   expect(await screen.findByText('Another Claude account')).toBeOnTheScreen();
-  fireEvent.press(screen.getAllByLabelText(/^Connect(,|$)/)[0]!);
+  await fireEvent.press(screen.getAllByLabelText(/^Connect(,|$)/)[0]!);
   expect(mockPush).toHaveBeenCalledWith({
     pathname: '/settings/ai-accounts/connect',
     params: { provider: 'claude', account: 'add' },
@@ -127,9 +127,9 @@ it('lists every account of a provider, marks the default and opens each', async 
       usesInstanceLogins: false,
     }),
   } as unknown as VerityClient;
-  render(<AiAccountsView client={client} />);
+  await render(<AiAccountsView client={client} />);
   expect(await screen.findByLabelText('Max 20x, Managed, Default')).toBeOnTheScreen();
-  fireEvent.press(screen.getByLabelText('Pro, Personal, Connected'));
+  await fireEvent.press(screen.getByLabelText('Pro, Personal, Connected'));
   expect(mockPush).toHaveBeenCalledWith({
     pathname: '/settings/ai-accounts/account',
     params: { id: 'pro' },
@@ -146,7 +146,7 @@ it('shows the device code and finishes once the sign-in completes', async () => 
       .fn()
       .mockResolvedValue(login({ status: 'complete', configured: true })),
   } as unknown as VerityClient;
-  render(<ConnectProviderView client={client} provider="codex" onDone={done} />);
+  await render(<ConnectProviderView client={client} provider="codex" onDone={done} />);
   expect(await screen.findByText('K7QF-2MXR')).toBeOnTheScreen();
   expect(client.startProviderConnectionLogin).toHaveBeenCalledWith('codex');
   await act(async () => {
@@ -166,7 +166,7 @@ it('labels the sign-in button with the host, not the whole authorization URL', a
       ),
     getProviderConnectionLogin: jest.fn(),
   } as unknown as VerityClient;
-  render(<ConnectProviderView client={client} provider="claude" onDone={jest.fn()} />);
+  await render(<ConnectProviderView client={client} provider="claude" onDone={jest.fn()} />);
   expect(await screen.findByLabelText('Open claude.com')).toBeOnTheScreen();
   expect(screen.queryByText(/code_challenge/)).toBeNull();
 });
@@ -180,10 +180,10 @@ it('saves OpenCode only through the person’s own connection', async () => {
       models: ['m1'],
     }),
   } as unknown as VerityClient;
-  render(<OpenCodeAccountView client={client} onDone={done} />);
-  fireEvent.changeText(screen.getByLabelText(/^Provider address/), 'https://llm.example/v1 ');
-  fireEvent.changeText(screen.getByLabelText(/^API key/), 'sk-own');
-  fireEvent.press(screen.getByLabelText(/^Connect(,|$)/));
+  await render(<OpenCodeAccountView client={client} onDone={done} />);
+  await fireEvent.changeText(screen.getByLabelText(/^Provider address/), 'https://llm.example/v1 ');
+  await fireEvent.changeText(screen.getByLabelText(/^API key/), 'sk-own');
+  await fireEvent.press(screen.getByLabelText(/^Connect(,|$)/));
   await waitFor(() => expect(done).toHaveBeenCalled());
   expect(client.setOpenCodeConnection).toHaveBeenCalledWith({
     baseUrl: 'https://llm.example/v1',
@@ -204,8 +204,8 @@ it('opens the existing administrator controls without starting another login', a
     }),
     startProviderConnectionLogin: jest.fn(),
   } as unknown as VerityClient;
-  render(<AiAccountsView client={client} />);
-  fireEvent.press(await screen.findByLabelText('Claude, Connected'));
+  await render(<AiAccountsView client={client} />);
+  await fireEvent.press(await screen.findByLabelText('Claude, Connected'));
   expect(mockPush).toHaveBeenCalledWith('/settings/ai-accounts/claude');
   expect(client.startProviderConnectionLogin).not.toHaveBeenCalled();
 });
@@ -217,7 +217,7 @@ it('keeps members on personal accounts when opening a provider detail link', asy
       .mockResolvedValue({ connections: [], usesInstanceLogins: false }),
     getVeritySettings: jest.fn(),
   } as unknown as VerityClient;
-  render(
+  await render(
     <PersonalAiProviderBoundary client={client} provider="claude">
       <Text>Administrator controls</Text>
     </PersonalAiProviderBoundary>,
@@ -244,7 +244,7 @@ it('shows a personal Claude login timeout and starts a fresh attempt on retry', 
       message: 'Login timed out. Start a new login and try again.',
     }),
   } as unknown as VerityClient;
-  render(<ConnectProviderView client={client} provider="claude" onDone={jest.fn()} />);
+  await render(<ConnectProviderView client={client} provider="claude" onDone={jest.fn()} />);
   await waitFor(() => expect(client.startProviderConnectionLogin).toHaveBeenCalledTimes(1));
   await act(async () => {
     jest.advanceTimersByTime(2100);
@@ -252,7 +252,7 @@ it('shows a personal Claude login timeout and starts a fresh attempt on retry', 
   expect(
     await screen.findByText('Login timed out. Start a new login and try again.'),
   ).toBeOnTheScreen();
-  fireEvent.press(screen.getByLabelText(/^Try again(,|$)/));
+  await fireEvent.press(screen.getByLabelText(/^Try again(,|$)/));
   await waitFor(() => expect(client.startProviderConnectionLogin).toHaveBeenCalledTimes(2));
   expect(client.startProviderConnectionLogin).toHaveBeenLastCalledWith('claude');
 });
@@ -269,7 +269,7 @@ it('signs in again the account it was opened for, and managed ones as the admini
     startProviderConnectionLogin: jest.fn(),
     getProviderConnectionLogin: jest.fn().mockResolvedValue(login()),
   } as unknown as VerityClient;
-  const { unmount } = render(
+  const { unmount } = await render(
     <ConnectProviderView
       client={client}
       provider="codex"
@@ -280,8 +280,10 @@ it('signs in again the account it was opened for, and managed ones as the admini
   await waitFor(() =>
     expect(providerAccounts.startOwnLogin).toHaveBeenCalledWith('codex', { connectionId: 'pro' }),
   );
-  unmount();
-  render(<ConnectProviderView client={client} provider="claude" managed onDone={jest.fn()} />);
+  await unmount();
+  await render(
+    <ConnectProviderView client={client} provider="claude" managed onDone={jest.fn()} />,
+  );
   await waitFor(() =>
     expect(providerAccounts.startManagedLogin).toHaveBeenCalledWith('claude', 'add'),
   );

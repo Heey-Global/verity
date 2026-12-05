@@ -12,6 +12,7 @@ import { subscribeLiveRefresh } from '../../lib/liveConnection';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  type ScrollViewInstance,
   ActivityIndicator,
   Alert,
   Animated,
@@ -743,8 +744,7 @@ export default function MeetingScreen() {
     setMeetingModel(liveMeetingId, model);
     setModelChoice((current) => (current ? { ...current, model, effective: model } : current));
   };
-  const transcriptEnd = useRef<ScrollView>(null);
-  // New words follow the reader only while they are at the end; reading back stays put.
+  const transcriptEnd = useRef<ScrollViewInstance>(null);
   const wideTranscriptAtEnd = useRef(true);
   const speakerLabel = (speaker: number | null) =>
     speaker === null

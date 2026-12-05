@@ -75,7 +75,7 @@ beforeEach(() => {
 
 describe('app box on the update screen', () => {
   it('says up to date when the store has nothing above the installed binary', async () => {
-    render(<AppUpdateSection />);
+    await render(<AppUpdateSection />);
     expect(await screen.findByText('Up to date')).toBeOnTheScreen();
     expect(screen.getByText('Version 1.75.4')).toBeOnTheScreen();
     expect(screen.getByText('Check for updates')).toBeOnTheScreen();
@@ -87,22 +87,22 @@ describe('app box on the update screen', () => {
   });
 
   it('checks for a smaller update without restarting the app', async () => {
-    render(<AppUpdateSection />);
-    fireEvent.press(await screen.findByText('Check for updates'));
+    await render(<AppUpdateSection />);
+    await fireEvent.press(await screen.findByText('Check for updates'));
     await waitFor(() => expect(Updates.checkForUpdateAsync).toHaveBeenCalled());
     expect(Updates.reloadAsync).not.toHaveBeenCalled();
   });
 
   it('asks the App Store again on an explicit check', async () => {
-    render(<AppUpdateSection />);
+    await render(<AppUpdateSection />);
     expect(await screen.findByText('Up to date')).toBeOnTheScreen();
     fetchMock.mockResolvedValue(lookup('1.76.0'));
-    fireEvent.press(screen.getByText('Check for updates'));
+    await fireEvent.press(screen.getByText('Check for updates'));
     expect(await screen.findByText('Version 1.76.0 is available')).toBeOnTheScreen();
   });
 
   it('tells every mounted reader about a newer listing', async () => {
-    render(
+    await render(
       <>
         <AppUpdateSection />
         <StoreVersion />
@@ -110,15 +110,15 @@ describe('app box on the update screen', () => {
     );
     expect(await screen.findByText('store: none')).toBeOnTheScreen();
     fetchMock.mockResolvedValue(lookup('1.76.0'));
-    fireEvent.press(screen.getByText('Check for updates'));
+    await fireEvent.press(screen.getByText('Check for updates'));
     expect(await screen.findByText('store: 1.76.0')).toBeOnTheScreen();
   });
 
   it('restarts into a downloaded update on request', async () => {
     useUpdates.mockReturnValue({ isUpdatePending: true, isChecking: false, isDownloading: false });
-    render(<AppUpdateSection />);
+    await render(<AppUpdateSection />);
     expect(await screen.findByText('Update ready')).toBeOnTheScreen();
-    fireEvent.press(screen.getByText('Restart now'));
+    await fireEvent.press(screen.getByText('Restart now'));
     await waitFor(() => expect(Updates.reloadAsync).toHaveBeenCalled());
   });
 
@@ -126,29 +126,29 @@ describe('app box on the update screen', () => {
     fetchMock.mockResolvedValue(lookup('1.76.0'));
     // Waiting as well, but the store release supersedes it.
     useUpdates.mockReturnValue({ isUpdatePending: true, isChecking: false, isDownloading: false });
-    render(<AppUpdateSection />);
+    await render(<AppUpdateSection />);
     expect(await screen.findByText('Version 1.76.0 is available')).toBeOnTheScreen();
     expect(screen.getByText('Update')).toBeOnTheScreen();
     expect(screen.getByText('Faster voice input start')).toBeOnTheScreen();
     expect(screen.queryByText('Restart now')).toBeNull();
-    fireEvent.press(screen.getByText('Update in App Store'));
+    await fireEvent.press(screen.getByText('Update in App Store'));
     expect(mockOpenURL).toHaveBeenCalledWith(STORE_PAGE);
   });
 
   it('offers nothing from the store when the lookup fails, and asks again next time', async () => {
     fetchMock.mockRejectedValueOnce(new Error('offline'));
-    const { unmount } = render(<AppUpdateSection />);
+    const { unmount } = await render(<AppUpdateSection />);
     expect(await screen.findByText('Up to date')).toBeOnTheScreen();
-    unmount();
+    await unmount();
     fetchMock.mockResolvedValue(lookup('1.76.0'));
-    render(<AppUpdateSection />);
+    await render(<AppUpdateSection />);
     expect(await screen.findByText('Version 1.76.0 is available')).toBeOnTheScreen();
   });
 });
 
 describe('automatic checks reaching the existing app box', () => {
   it('shows an automatic failure and clears it after recovery', async () => {
-    render(<AppUpdateSection />);
+    await render(<AppUpdateSection />);
     (Updates.checkForUpdateAsync as jest.Mock).mockRejectedValueOnce(new Error('offline'));
     await act(async () => {
       await downloadAppUpdate();
@@ -161,7 +161,7 @@ describe('automatic checks reaching the existing app box', () => {
   });
 
   it('shows a completed automatic download without navigating or checking manually', async () => {
-    render(<AppUpdateSection />);
+    await render(<AppUpdateSection />);
     (Updates.checkForUpdateAsync as jest.Mock).mockResolvedValueOnce({ isAvailable: true });
     (Updates.fetchUpdateAsync as jest.Mock).mockResolvedValueOnce({ isNew: true });
     await act(async () => {
@@ -178,7 +178,7 @@ function UpdateRow() {
 }
 
 it('notifies both the mounted row and app box when an automatic download finishes', async () => {
-  render(
+  await render(
     <>
       <UpdateRow />
       <AppUpdateSection />

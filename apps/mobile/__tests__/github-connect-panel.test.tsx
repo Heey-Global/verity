@@ -85,11 +85,11 @@ describe('GitHub settings authorization panel', () => {
         prepareGithubManifest,
       }),
     );
-    render(<GithubPanel />);
+    await render(<GithubPanel />);
 
     const connect = screen.getByLabelText('Connect to GitHub');
-    fireEvent.press(connect);
-    fireEvent.press(connect);
+    await fireEvent.press(connect);
+    await fireEvent.press(connect);
 
     expect(screen.getByText('Opening GitHub…')).toBeOnTheScreen();
     expect(prepareGithubManifest).toHaveBeenCalledTimes(1);
@@ -114,9 +114,9 @@ describe('GitHub settings authorization panel', () => {
         prepareGithubManifest,
       }),
     );
-    render(<GithubPanel />);
+    await render(<GithubPanel />);
 
-    fireEvent.press(screen.getByLabelText('Connect to GitHub'));
+    await fireEvent.press(screen.getByLabelText('Connect to GitHub'));
     await act(() => jest.advanceTimersByTimeAsync(15000));
 
     expect(
@@ -164,9 +164,9 @@ describe('GitHub settings authorization panel', () => {
           .mockResolvedValue({ state: 'state-1', manifest: { name: 'Verity-a1b2c3d4' } }),
       }),
     );
-    render(<GithubPanel />);
+    await render(<GithubPanel />);
     await act(async () => {
-      fireEvent.press(screen.getByLabelText('Connect to GitHub'));
+      await fireEvent.press(screen.getByLabelText('Connect to GitHub'));
     });
 
     expect(openURL).not.toHaveBeenCalled();
@@ -188,10 +188,10 @@ describe('GitHub settings authorization panel', () => {
           .mockResolvedValue({ state: 'state-1', manifest: { name: 'Verity-a1b2c3d4' } }),
       }),
     );
-    render(<GithubPanel />);
+    await render(<GithubPanel />);
 
     await act(async () => {
-      fireEvent.press(screen.getByLabelText('Connect to GitHub'));
+      await fireEvent.press(screen.getByLabelText('Connect to GitHub'));
     });
 
     expect(screen.getByRole('alert')).toHaveTextContent(
@@ -209,10 +209,10 @@ describe('GitHub settings authorization panel', () => {
           .mockResolvedValue({ state: 'state-1', manifest: { name: 'Verity-a1b2c3d4' } }),
       }),
     );
-    render(<GithubPanel />);
+    await render(<GithubPanel />);
 
     await act(async () => {
-      fireEvent.press(screen.getByLabelText('Connect to GitHub'));
+      await fireEvent.press(screen.getByLabelText('Connect to GitHub'));
     });
 
     expect(openURL).not.toHaveBeenCalled();
@@ -238,9 +238,9 @@ describe('GitHub settings authorization panel', () => {
           .mockResolvedValue({ state: 'state-1', manifest: { name: 'Verity-a1b2c3d4' } }),
       }),
     );
-    render(<GithubPanel />);
+    await render(<GithubPanel />);
     await act(async () => {
-      fireEvent.press(screen.getByLabelText('Connect to GitHub'));
+      await fireEvent.press(screen.getByLabelText('Connect to GitHub'));
     });
 
     const message = screen.getByRole('alert').props.children as string;
@@ -252,7 +252,7 @@ describe('GitHub settings authorization panel', () => {
     );
   });
 
-  it('shows one Connect to GitHub path without existing-App credentials', () => {
+  it('shows one Connect to GitHub path without existing-App credentials', async () => {
     mockCreateVerityClient.mockReturnValue(
       fakeClient({
         fetchOnboardingStatus: jest.fn().mockResolvedValue(status()),
@@ -260,7 +260,7 @@ describe('GitHub settings authorization panel', () => {
       }),
     );
 
-    render(<GithubPanel />);
+    await render(<GithubPanel />);
 
     expect(screen.getByLabelText('Connect to GitHub')).toBeOnTheScreen();
     expect(screen.queryByText('Use existing App')).toBeNull();
@@ -304,9 +304,9 @@ describe('GitHub settings authorization panel', () => {
         getSigningKey: jest.fn().mockResolvedValue({ configured: true, publicKey: PUBLIC_KEY }),
       }),
     );
-    render(<GithubPanel />);
+    await render(<GithubPanel />);
 
-    fireEvent.press(screen.getByLabelText('Connect to GitHub'));
+    await fireEvent.press(screen.getByLabelText('Connect to GitHub'));
     await waitFor(() => expect(mockOpenAuthSessionAsync).toHaveBeenCalledTimes(2));
     const opened = mockOpenAuthSessionAsync.mock.calls[0]?.[0] ?? '';
     expect(opened).toMatch(/^https:\/\/verity\.build\/github\/app\/#/);
@@ -364,9 +364,9 @@ describe('GitHub settings authorization panel', () => {
         completeGithubManifest,
       }),
     );
-    render(<GithubPanel />);
+    await render(<GithubPanel />);
 
-    fireEvent.press(screen.getByLabelText('Connect to GitHub'));
+    await fireEvent.press(screen.getByLabelText('Connect to GitHub'));
 
     await waitFor(() => expect(mockOpenAuthSessionAsync).toHaveBeenCalledTimes(1));
     expect(await screen.findByLabelText('Connect to GitHub')).toBeOnTheScreen();
@@ -384,9 +384,9 @@ describe('GitHub settings authorization panel', () => {
         prepareGithubManifest: jest.fn().mockResolvedValue({ startToken: 'legacy-token' }),
       }),
     );
-    render(<GithubPanel />);
+    await render(<GithubPanel />);
 
-    fireEvent.press(screen.getByLabelText('Connect to GitHub'));
+    await fireEvent.press(screen.getByLabelText('Connect to GitHub'));
 
     expect(
       await screen.findByText(
@@ -409,11 +409,11 @@ describe('GitHub settings authorization panel', () => {
         prepareGithubManifest,
       }),
     );
-    render(<GithubPanel />);
+    await render(<GithubPanel />);
 
-    fireEvent.press(screen.getByLabelText('Connect a GitHub organization'));
-    fireEvent.changeText(screen.getByLabelText('GitHub organization'), 'Heey-Global');
-    fireEvent.press(screen.getByLabelText('Connect to GitHub'));
+    await fireEvent.press(screen.getByLabelText('Connect a GitHub organization'));
+    await fireEvent.changeText(screen.getByLabelText('GitHub organization'), 'Heey-Global');
+    await fireEvent.press(screen.getByLabelText('Connect to GitHub'));
 
     await waitFor(() => expect(mockOpenAuthSessionAsync).toHaveBeenCalledTimes(1));
     const opened = mockOpenAuthSessionAsync.mock.calls[0]?.[0] ?? '';

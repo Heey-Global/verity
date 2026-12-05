@@ -55,15 +55,15 @@ describe('the administrator', () => {
         getSharedOpenCode: jest.fn().mockResolvedValue({ access: access(), people }),
       },
     } as unknown as VerityClient;
-    render(<ManagedAiAccountsView client={client} />);
-    fireEvent.press(await screen.findByLabelText('OpenCode, 2 members'));
+    await render(<ManagedAiAccountsView client={client} />);
+    await fireEvent.press(await screen.findByLabelText('OpenCode, 2 members'));
     expect(mockPush).toHaveBeenCalledWith('/settings/services/managed-ai-accounts/shared-opencode');
     // All members counts everyone it can serve, not the people granted one by one.
     (client.providerAccounts.getSharedOpenCode as jest.Mock).mockResolvedValue({
       access: access({ allMembers: true }),
       people,
     });
-    render(<ManagedAiAccountsView client={client} />);
+    await render(<ManagedAiAccountsView client={client} />);
     expect(await screen.findByLabelText('OpenCode, 3 members')).toBeOnTheScreen();
   });
 
@@ -74,15 +74,15 @@ describe('the administrator', () => {
         getSharedOpenCode: jest.fn().mockResolvedValue({ access: null, people }),
       },
     } as unknown as VerityClient;
-    render(<ManagedAiAccountsView client={client} />);
+    await render(<ManagedAiAccountsView client={client} />);
     await waitFor(() => expect(client.providerAccounts.getSharedOpenCode).toHaveBeenCalled());
     expect(screen.queryByText('Shared')).toBeNull();
-    fireEvent.press(screen.getByText('Add account'));
+    await fireEvent.press(screen.getByText('Add account'));
     const [, , openCode] = await screen.findAllByRole('button', {
       name: /^(Claude|Codex|OpenCode),/,
     });
     expect(openCode).toBeDefined();
-    fireEvent.press(openCode!);
+    await fireEvent.press(openCode!);
     expect(mockPush).toHaveBeenCalledWith('/settings/services/managed-ai-accounts/shared-opencode');
   });
 
@@ -93,14 +93,16 @@ describe('the administrator', () => {
       setSharedOpenCodeGrant: jest.fn().mockResolvedValue(undefined),
       setSharedOpenCodeAllMembers: jest.fn().mockResolvedValue(undefined),
     };
-    render(<SharedOpenCodeView client={{ providerAccounts: api } as unknown as VerityClient} />);
-    fireEvent.changeText(
+    await render(
+      <SharedOpenCodeView client={{ providerAccounts: api } as unknown as VerityClient} />,
+    );
+    await fireEvent.changeText(
       await screen.findByLabelText('Provider address'),
       'https://openrouter.ai/api/v1',
     );
-    fireEvent.changeText(screen.getByLabelText('API key'), 'sk-or');
+    await fireEvent.changeText(screen.getByLabelText('API key'), 'sk-or');
     api.getSharedOpenCode.mockResolvedValue({ access: access(), people });
-    fireEvent.press(screen.getByText('Share'));
+    await fireEvent.press(screen.getByText('Share'));
     await waitFor(() =>
       expect(api.saveSharedOpenCode).toHaveBeenCalledWith({
         baseUrl: 'https://openrouter.ai/api/v1',
@@ -112,12 +114,12 @@ describe('the administrator', () => {
     expect(screen.getByText('deepseek-v3.2, gemini-3-flash')).toBeOnTheScreen();
     expect(screen.getByText('Alex Morgan, Sam Rivera')).toBeOnTheScreen();
 
-    fireEvent.press(screen.getByText('Selected members'));
-    fireEvent.press(await screen.findByLabelText('Sam Rivera'));
+    await fireEvent.press(screen.getByText('Selected members'));
+    await fireEvent.press(await screen.findByLabelText('Sam Rivera'));
     await waitFor(() => expect(api.setSharedOpenCodeGrant).toHaveBeenCalledWith('sam', false));
-    fireEvent.press(screen.getByLabelText('Unnamed member'));
+    await fireEvent.press(screen.getByLabelText('Unnamed member'));
     await waitFor(() => expect(api.setSharedOpenCodeGrant).toHaveBeenCalledWith('kim', true));
-    fireEvent.press(screen.getByLabelText('All members'));
+    await fireEvent.press(screen.getByLabelText('All members'));
     await waitFor(() => expect(api.setSharedOpenCodeAllMembers).toHaveBeenCalledWith(true));
   });
 
@@ -126,10 +128,15 @@ describe('the administrator', () => {
       getSharedOpenCode: jest.fn().mockResolvedValue({ access: access(), people }),
       saveSharedOpenCode: jest.fn().mockResolvedValue({ models: [] }),
     };
-    render(<SharedOpenCodeView client={{ providerAccounts: api } as unknown as VerityClient} />);
-    fireEvent.press(await screen.findByText('openrouter.ai'));
-    fireEvent.changeText(screen.getByLabelText('Provider address'), 'https://openrouter.ai/api/v2');
-    fireEvent.press(screen.getByText('Save'));
+    await render(
+      <SharedOpenCodeView client={{ providerAccounts: api } as unknown as VerityClient} />,
+    );
+    await fireEvent.press(await screen.findByText('openrouter.ai'));
+    await fireEvent.changeText(
+      screen.getByLabelText('Provider address'),
+      'https://openrouter.ai/api/v2',
+    );
+    await fireEvent.press(screen.getByText('Save'));
     await waitFor(() =>
       expect(api.saveSharedOpenCode).toHaveBeenCalledWith({
         baseUrl: 'https://openrouter.ai/api/v2',
@@ -144,14 +151,19 @@ describe('the administrator', () => {
       getSharedOpenCode: jest.fn().mockResolvedValue({ access: access(), people }),
       saveSharedOpenCode: jest.fn().mockResolvedValue({ models: [] }),
     };
-    render(<SharedOpenCodeView client={{ providerAccounts: api } as unknown as VerityClient} />);
-    fireEvent.press(await screen.findByText('openrouter.ai'));
+    await render(
+      <SharedOpenCodeView client={{ providerAccounts: api } as unknown as VerityClient} />,
+    );
+    await fireEvent.press(await screen.findByText('openrouter.ai'));
     expect(screen.getByLabelText('New API key (optional)')).toBeOnTheScreen();
-    fireEvent.changeText(screen.getByLabelText('Provider address'), 'https://other.example/v1');
-    fireEvent.press(screen.getByText('Save'));
+    await fireEvent.changeText(
+      screen.getByLabelText('Provider address'),
+      'https://other.example/v1',
+    );
+    await fireEvent.press(screen.getByText('Save'));
     expect(api.saveSharedOpenCode).not.toHaveBeenCalled();
-    fireEvent.changeText(screen.getByLabelText('API key'), 'sk-other');
-    fireEvent.press(screen.getByText('Save'));
+    await fireEvent.changeText(screen.getByLabelText('API key'), 'sk-other');
+    await fireEvent.press(screen.getByText('Save'));
     await waitFor(() =>
       expect(api.saveSharedOpenCode).toHaveBeenCalledWith({
         baseUrl: 'https://other.example/v1',
@@ -191,14 +203,14 @@ describe('the administrator', () => {
       ],
     });
     const api = { sharedOpenCodeUsage: jest.fn(async (days: number) => usage(days)) };
-    render(
+    await render(
       <SharedOpenCodeUsageView client={{ providerAccounts: api } as unknown as VerityClient} />,
     );
     expect(await screen.findByText('1,240,000')).toBeOnTheScreen();
     expect(screen.getByText('Alex Morgan · 840,000 tokens')).toBeOnTheScreen();
     expect(screen.getByText('600,000')).toBeOnTheScreen();
     expect(api.sharedOpenCodeUsage).toHaveBeenLastCalledWith(7);
-    fireEvent.press(screen.getByText('30 days'));
+    await fireEvent.press(screen.getByText('30 days'));
     await waitFor(() => expect(api.sharedOpenCodeUsage).toHaveBeenLastCalledWith(30));
   });
 });
@@ -214,10 +226,12 @@ describe('a member', () => {
         usesInstanceLogins: false,
       }),
     } as unknown as VerityClient;
-    render(<AiAccountsView client={client} />);
+    await render(<AiAccountsView client={client} />);
     expect(await screen.findByLabelText('Claude, Personal, Connected')).toBeOnTheScreen();
     expect(screen.getByLabelText('openrouter.ai, Managed, Connected')).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText('Use your own provider, Your own key takes precedence'));
+    await fireEvent.press(
+      screen.getByLabelText('Use your own provider, Your own key takes precedence'),
+    );
     expect(mockPush).toHaveBeenCalledWith('/settings/ai-accounts/opencode');
   });
 
@@ -241,7 +255,7 @@ describe('a member', () => {
       }),
       listProviderLimits: jest.fn().mockResolvedValue([]),
     } as unknown as VerityClient;
-    const { result } = renderHook(() =>
+    const { result } = await renderHook(() =>
       useSessionAccounts({
         client,
         model: 'verity/openrouter/deepseek-v3.2',
@@ -253,7 +267,7 @@ describe('a member', () => {
     );
     await waitFor(() => expect(result.current.picker).toBeDefined());
     const models = ['claude-sonnet-5-5', 'codex/gpt-5', 'openrouter/deepseek-v3.2'];
-    render(
+    await render(
       <EngineSwitcherSheet
         loading={false}
         error={undefined}

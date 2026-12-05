@@ -19,8 +19,8 @@ describe('ServerAttentionBanner', () => {
 
   // The whole point of the action: a refused Codex sign-in is fixed on one screen,
   // and the banner is where you are when you learn about it.
-  it('opens the Codex login flow when the server names that remedy', () => {
-    render(
+  it('opens the Codex login flow when the server names that remedy', async () => {
+    await render(
       <ServerAttentionBanner
         notice={{
           code: 'usage_probe_unhealthy',
@@ -32,7 +32,7 @@ describe('ServerAttentionBanner', () => {
     );
 
     expect(screen.getByRole('alert')).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText('Sign in to Codex'));
+    await fireEvent.press(screen.getByLabelText('Sign in to Codex'));
 
     // Exactly the deep link the settings screen auto-starts a Codex login from.
     expect(mockNavigate).toHaveBeenCalledWith('/settings/ai-accounts/codex?agentLogin=codex');
@@ -45,8 +45,8 @@ describe('ServerAttentionBanner', () => {
   // action. Whether they also FIT is a layout question this renderer cannot answer
   // — it performs no layout — so `numberOfLines` and `flexShrink` stay unasserted
   // here; what is pinned is that neither half displaces the other.
-  it('keeps the action alongside a notice that stands for several', () => {
-    render(
+  it('keeps the action alongside a notice that stands for several', async () => {
+    await render(
       <ServerAttentionBanner
         notice={{
           code: 'usage_probe_unhealthy',
@@ -58,14 +58,14 @@ describe('ServerAttentionBanner', () => {
     );
 
     expect(screen.getByRole('alert')).toHaveTextContent(/\(\+2 more\)$/);
-    fireEvent.press(screen.getByLabelText('Sign in to Codex'));
+    await fireEvent.press(screen.getByLabelText('Sign in to Codex'));
     expect(mockNavigate).toHaveBeenCalledWith('/settings/ai-accounts/codex?agentLogin=codex');
   });
 
   // Most attention signals have no one-tap remedy. Offering a button for them
   // would send you to a screen that cannot help.
-  it('shows no action for a notice that names none', () => {
-    render(
+  it('shows no action for a notice that names none', async () => {
+    await render(
       <ServerAttentionBanner
         notice={{
           code: 'secret_sealed',

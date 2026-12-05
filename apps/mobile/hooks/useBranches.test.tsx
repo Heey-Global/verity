@@ -56,7 +56,7 @@ const advance = async (ms: number) => {
 
 describe('useBranches live updates', () => {
   let listeners: Set<(state: AppStateStatus) => void>;
-  let previousState: AppStateStatus;
+  let previousState: typeof AppState.currentState;
   beforeEach(() => {
     mockLive.clear();
     jest.useFakeTimers();
@@ -84,7 +84,7 @@ describe('useBranches live updates', () => {
   it('reads fresh when the session opens, and from the cache for announced changes', async () => {
     const getBranches = jest.fn().mockResolvedValue(branches());
     const client = { getBranches } as unknown as VerityClient;
-    renderHook(() => useBranches(client, 'fresh-open'));
+    await renderHook(() => useBranches(client, 'fresh-open'));
     await act(async () => {});
     expect(getBranches).toHaveBeenCalledTimes(1);
     expect(getBranches.mock.calls[0]![2]).toBe(true);
@@ -110,7 +110,7 @@ describe('useBranches live updates', () => {
       .mockResolvedValueOnce(initial)
       .mockResolvedValueOnce({ ...initial, pullRequests: [row] });
     const client = { getBranches } as unknown as VerityClient;
-    const { result } = renderHook(() => useBranches(client, 's'));
+    const { result } = await renderHook(() => useBranches(client, 's'));
     await act(async () => {});
     expect(result.current.workspaceMissing).toBe(true);
     expect(result.current.pullRequests).toEqual([]);
@@ -124,7 +124,7 @@ describe('useBranches live updates', () => {
       .fn()
       .mockResolvedValue({ ...branches(), pullRequest, pullRequests: null });
     const client = { getBranches } as unknown as VerityClient;
-    const { result } = renderHook(() => useBranches(client, 'pending-terminal'));
+    const { result } = await renderHook(() => useBranches(client, 'pending-terminal'));
     await act(async () => {});
     expect(result.current.pullRequest).toEqual(pullRequest);
     expect(result.current.pullRequests).toEqual([]);
@@ -150,7 +150,7 @@ describe('useBranches live updates', () => {
       .mockResolvedValueOnce({ ...branches(), pullRequest: good, pullRequests: [main, api] })
       .mockResolvedValueOnce({ ...branches(), pullRequest: good, pullRequests: null });
     const client = { getBranches } as unknown as VerityClient;
-    const { result } = renderHook(() => useBranches(client, 'rows-pending'));
+    const { result } = await renderHook(() => useBranches(client, 'rows-pending'));
     await act(async () => {});
     await changed();
     expect(getBranches).toHaveBeenCalledTimes(2);
@@ -175,7 +175,7 @@ describe('useBranches live updates', () => {
       .mockResolvedValueOnce({ ...branches(), pullRequest: good, pullRequests: [row] })
       .mockResolvedValueOnce({ ...branches(), pullRequest: failed, pullRequests: null });
     const client = { getBranches } as unknown as VerityClient;
-    const { result } = renderHook(() => useBranches(client, 'rows-failed'));
+    const { result } = await renderHook(() => useBranches(client, 'rows-failed'));
     await act(async () => {});
     expect(result.current.pullRequests[0]).toMatchObject({ mergeable: true });
     await changed();
@@ -191,12 +191,12 @@ describe('useBranches live updates', () => {
     const next = deferred<BranchList>();
     const getBranches = jest.fn().mockReturnValueOnce(old.promise).mockReturnValue(next.promise);
     const client = { getBranches } as unknown as VerityClient;
-    const hook = renderHook(({ id }: { id: string }) => useBranches(client, id), {
+    const hook = await renderHook(({ id }: { id: string }) => useBranches(client, id), {
       initialProps: { id: 'old' },
     });
     const signal = getBranches.mock.calls[0][1] as AbortSignal;
     expect(signal.aborted).toBe(false);
-    hook.rerender({ id: 'next' });
+    await hook.rerender({ id: 'next' });
     expect(signal.aborted).toBe(true);
     await act(async () => old.resolve({ ...branches(), current: 'stale' }));
     expect(hook.result.current.current).not.toBe('stale');
@@ -208,10 +208,10 @@ describe('useBranches live updates', () => {
     const slow = deferred<BranchList>();
     const getBranches = jest.fn().mockReturnValue(slow.promise);
     const client = { getBranches } as unknown as VerityClient;
-    const hook = renderHook(() => useBranches(client, 's'));
+    const hook = await renderHook(() => useBranches(client, 's'));
     const signal = getBranches.mock.calls[0][1] as AbortSignal;
     mockFocused = false;
-    hook.rerender({});
+    await hook.rerender({});
     expect(signal.aborted).toBe(true);
     await act(async () => slow.resolve(branches()));
     expect(hook.result.current.current).toBeUndefined();
@@ -221,25 +221,25 @@ describe('useBranches live updates', () => {
     const client = {
       getBranches: jest.fn().mockResolvedValue(branches()),
     } as unknown as VerityClient;
-    const hook = renderHook(() => useBranches(client, 's'));
+    const hook = await renderHook(() => useBranches(client, 's'));
     await advance(0);
     mockFocused = false;
-    hook.rerender({});
-    act(() => hook.result.current.refresh());
+    await hook.rerender({});
+    await act(() => hook.result.current.refresh());
     await advance(0);
     expect(client.getBranches).toHaveBeenCalledTimes(1);
     mockFocused = true;
-    hook.rerender({});
+    await hook.rerender({});
     await advance(0);
     expect(client.getBranches).toHaveBeenCalledTimes(2);
-    act(() => listeners.forEach((listener) => listener('background')));
-    act(() => hook.result.current.refresh());
+    await act(() => listeners.forEach((listener) => listener('background')));
+    await act(() => hook.result.current.refresh());
     await advance(0);
     expect(client.getBranches).toHaveBeenCalledTimes(2);
-    act(() => listeners.forEach((listener) => listener('active')));
+    await act(() => listeners.forEach((listener) => listener('active')));
     await advance(0);
     expect(client.getBranches).toHaveBeenCalledTimes(3);
-    hook.unmount();
+    await hook.unmount();
   });
 
   it('paints a known PR synchronously and revalidates without hiding it', async () => {
@@ -247,7 +247,7 @@ describe('useBranches live updates', () => {
     const getBranches = jest.fn().mockReturnValue(slow.promise);
     const client = { getBranches } as unknown as VerityClient;
     rememberBranches(client, 's', branches());
-    const hook = renderHook(() => useBranches(client, 's'));
+    const hook = await renderHook(() => useBranches(client, 's'));
     expect(hook.result.current.pullRequest?.number).toBe(42);
     expect(hook.result.current.loading).toBe(false);
     await act(async () => slow.resolve(branches('closed', 'success')));
@@ -265,14 +265,14 @@ describe('useBranches live updates', () => {
       branch: known.current,
       pullRequest: known.pullRequest,
     } as SessionSummary);
-    const hook = renderHook(() => useBranches(client, 's'));
+    const hook = await renderHook(() => useBranches(client, 's'));
     expect(hook.result.current.pullRequest).toEqual(known.pullRequest);
     await act(async () => slow.resolve(branches('merged', 'success')));
     expect(hook.result.current.pullRequest?.phase).toBe('merged');
-    hook.unmount();
-    const reopened = renderHook(() => useBranches(client, 's'));
+    await hook.unmount();
+    const reopened = await renderHook(() => useBranches(client, 's'));
     expect(reopened.result.current.pullRequest?.phase).toBe('merged');
-    reopened.unmount();
+    await reopened.unmount();
   });
 
   it('never carries cached PR state into a different session or client', async () => {
@@ -281,21 +281,21 @@ describe('useBranches live updates', () => {
       getBranches: jest.fn().mockReturnValue(slow.promise),
     } as unknown as VerityClient;
     rememberBranches(client, 's', branches());
-    const hook = renderHook<ReturnType<typeof useBranches>, { id: string; api: VerityClient }>(
-      ({ id, api }) => useBranches(api, id),
-      {
-        initialProps: { id: 's', api: client },
-      },
-    );
+    const hook = await renderHook<
+      ReturnType<typeof useBranches>,
+      { id: string; api: VerityClient }
+    >(({ id, api }) => useBranches(api, id), {
+      initialProps: { id: 's', api: client },
+    });
     expect(hook.result.current.currentPr).toBe(42);
-    hook.rerender({ id: 'other', api: client });
+    await hook.rerender({ id: 'other', api: client });
     expect(hook.result.current.currentPr).toBeNull();
     const other = {
       getBranches: jest.fn().mockReturnValue(slow.promise),
     } as unknown as VerityClient;
-    hook.rerender({ id: 's', api: other });
+    await hook.rerender({ id: 's', api: other });
     expect(hook.result.current.currentPr).toBeNull();
-    hook.unmount();
+    await hook.unmount();
     await act(async () => slow.resolve(branches()));
   });
 
@@ -308,7 +308,7 @@ describe('useBranches live updates', () => {
         }),
       ),
     } as unknown as VerityClient;
-    const hook = renderHook(() => useBranches(client, 's'));
+    const hook = await renderHook(() => useBranches(client, 's'));
     await advance(0);
     await act(async () => {
       expect(await hook.result.current.mergePullRequest(42)).toEqual({
@@ -332,7 +332,7 @@ describe('useBranches live updates', () => {
           }),
         ),
       } as unknown as VerityClient;
-      const hook = renderHook(() => useBranches(client, 's'));
+      const hook = await renderHook(() => useBranches(client, 's'));
       await advance(0);
       await act(async () => {
         expect(await hook.result.current.mergePullRequest(42)).toMatchObject({
@@ -341,7 +341,7 @@ describe('useBranches live updates', () => {
         });
       });
       expect(client.getBranches).toHaveBeenCalledTimes(2);
-      hook.unmount();
+      await hook.unmount();
       await act(async () => slow.resolve(branches()));
     },
   );
@@ -352,7 +352,7 @@ describe('useBranches live updates', () => {
     } as unknown as VerityClient;
     const legacy = branches();
     rememberBranches(client, 's', legacy);
-    const hook = renderHook(() => useBranches(client, 's'));
+    const hook = await renderHook(() => useBranches(client, 's'));
     expect(hook.result.current.pullRequests).toEqual([legacy.pullRequest]);
     await advance(0);
   });
@@ -392,7 +392,7 @@ describe('useBranches live updates', () => {
       const client = {
         getBranches: jest.fn().mockResolvedValue({ ...snapshot, pullRequests: rows }),
       } as unknown as VerityClient;
-      const { result } = renderHook(() => useBranches(client, 's'));
+      const { result } = await renderHook(() => useBranches(client, 's'));
       await advance(0);
       expect(result.current.pullRequests).toEqual([primary, ...rows]);
     },
@@ -405,9 +405,9 @@ describe('useBranches live updates', () => {
       mergePullRequest: jest.fn().mockResolvedValue(undefined),
     } as unknown as VerityClient;
     rememberBranches(client, 's', branches());
-    const hook = renderHook(() => useBranches(client, 's'));
+    const hook = await renderHook(() => useBranches(client, 's'));
     let merged!: ReturnType<typeof hook.result.current.mergePullRequest>;
-    act(() => {
+    await act(() => {
       merged = hook.result.current.mergePullRequest(42);
     });
     await advance(0);
@@ -422,7 +422,7 @@ describe('useBranches live updates', () => {
     const slow = deferred<BranchList>();
     const getBranches = jest.fn().mockImplementation(() => Promise.resolve(branches()));
     const client = { getBranches } as unknown as VerityClient;
-    const hook = renderHook(() => useBranches(client, 's'));
+    const hook = await renderHook(() => useBranches(client, 's'));
     await advance(0);
     await advance(3_000);
     await act(async () => hook.result.current.refresh());
@@ -439,8 +439,8 @@ describe('useBranches live updates', () => {
     const slow = deferred<BranchList>();
     const getBranches = jest.fn().mockResolvedValue(branches()).mockReturnValueOnce(slow.promise);
     const client = { getBranches } as unknown as VerityClient;
-    const hook = renderHook(() => useBranches(client, 's'));
-    act(() => {
+    const hook = await renderHook(() => useBranches(client, 's'));
+    await act(() => {
       hook.result.current.refresh();
       hook.result.current.refresh();
     });
@@ -455,12 +455,12 @@ describe('useBranches live updates', () => {
     const getBranches = jest.fn().mockResolvedValue(branches());
     const switchBranch = jest.fn().mockResolvedValue(undefined);
     const client = { getBranches, switchBranch } as unknown as VerityClient;
-    const hook = renderHook(() => useBranches(client, 's'));
+    const hook = await renderHook(() => useBranches(client, 's'));
     await advance(0);
     getBranches.mockReturnValueOnce(old.promise);
     await changed();
     let switched!: ReturnType<typeof hook.result.current.switchTo>;
-    act(() => {
+    await act(() => {
       switched = hook.result.current.switchTo({ branch: 'fix/new' });
     });
     await advance(0);
@@ -478,7 +478,7 @@ describe('useBranches live updates', () => {
     async (phase) => {
       const getBranches = jest.fn().mockResolvedValue(branches(phase));
       const client = { getBranches } as unknown as VerityClient;
-      renderHook(() => useBranches(client, 's'));
+      await renderHook(() => useBranches(client, 's'));
       await advance(0);
       await advance(60_000);
       expect(getBranches).toHaveBeenCalledTimes(1);
@@ -491,17 +491,17 @@ describe('useBranches live updates', () => {
     const slow = deferred<BranchList>();
     const getBranches = jest.fn().mockResolvedValue(branches()).mockReturnValueOnce(slow.promise);
     const client = { getBranches } as unknown as VerityClient;
-    const hook = renderHook(() => useBranches(client, 's'));
-    act(() => listeners.forEach((listener) => listener('background')));
+    const hook = await renderHook(() => useBranches(client, 's'));
+    await act(() => listeners.forEach((listener) => listener('background')));
     await act(async () => slow.resolve(branches()));
     expect(hook.result.current.current).toBeUndefined();
     await advance(60_000);
     expect(getBranches).toHaveBeenCalledTimes(1);
-    act(() => listeners.forEach((listener) => listener('active')));
+    await act(() => listeners.forEach((listener) => listener('active')));
     await advance(0);
     expect(getBranches).toHaveBeenCalledTimes(2);
     mockFocused = false;
-    hook.rerender({});
+    await hook.rerender({});
     await advance(60_000);
     expect(getBranches).toHaveBeenCalledTimes(2);
   });

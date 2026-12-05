@@ -52,11 +52,11 @@ describe('an account of the person', () => {
         usesInstanceLogins: false,
       }),
     } as unknown as VerityClient;
-    render(<AiAccountView client={client} id="max" />);
+    await render(<AiAccountView client={client} id="max" />);
     expect(await screen.findByText('Managed by the server administrator')).toBeOnTheScreen();
     expect(screen.queryByText('Remove account')).toBeNull();
     expect(screen.queryByText('Sign in again')).toBeNull();
-    fireEvent.press(screen.getByText('Default for Claude'));
+    await fireEvent.press(screen.getByText('Default for Claude'));
     await waitFor(() => expect(providerAccounts.setDefault).toHaveBeenCalledWith('claude', 'max'));
   });
 
@@ -69,14 +69,14 @@ describe('an account of the person', () => {
         usesInstanceLogins: false,
       }),
     } as unknown as VerityClient;
-    render(<AiAccountView client={client} id="pro" />);
-    fireEvent.press(await screen.findByText('Sign in again'));
+    await render(<AiAccountView client={client} id="pro" />);
+    await fireEvent.press(await screen.findByText('Sign in again'));
     expect(mockPush).toHaveBeenCalledWith({
       pathname: '/settings/ai-accounts/connect',
       params: { provider: 'claude', account: 'pro' },
     });
-    fireEvent.press(screen.getByText('Remove account'));
-    fireEvent.press(await screen.findByText('Remove'));
+    await fireEvent.press(screen.getByText('Remove account'));
+    await fireEvent.press(await screen.findByText('Remove'));
     await waitFor(() => expect(providerAccounts.removeOwn).toHaveBeenCalledWith('pro'));
     await waitFor(() => expect(mockBack).toHaveBeenCalled());
   });
@@ -96,13 +96,13 @@ describe('managed AI accounts', () => {
         getSharedOpenCode: jest.fn().mockResolvedValue({ access: null, people }),
       },
     } as unknown as VerityClient;
-    render(<ManagedAiAccountsView client={client} />);
+    await render(<ManagedAiAccountsView client={client} />);
     expect(
       await screen.findByLabelText('Claude · Max 20x, Max Mustermann, Connected'),
     ).toBeOnTheScreen();
     expect(screen.getByText('Not assigned')).toBeOnTheScreen();
-    fireEvent.press(screen.getByText('Add account'));
-    fireEvent.press(await screen.findByText('Codex'));
+    await fireEvent.press(screen.getByText('Add account'));
+    await fireEvent.press(await screen.findByText('Codex'));
     expect(mockPush).toHaveBeenCalledWith({
       pathname: '/settings/ai-accounts/connect',
       params: { provider: 'codex', account: 'add', managed: '1' },
@@ -122,14 +122,14 @@ describe('managed AI accounts', () => {
       }),
       assignManaged: jest.fn().mockResolvedValue(undefined),
     };
-    render(
+    await render(
       <ManagedAiAccountView client={{ providerAccounts } as unknown as VerityClient} id="a1" />,
     );
     expect(await screen.findByLabelText('Max Mustermann')).toBeOnTheScreen();
     expect(screen.getByText('Also has Claude · Max 5x')).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText('Erika Musterfrau'));
+    await fireEvent.press(screen.getByLabelText('Erika Musterfrau'));
     expect(providerAccounts.assignManaged).not.toHaveBeenCalled();
-    fireEvent.press(await screen.findByText('Reassign'));
+    await fireEvent.press(await screen.findByText('Reassign'));
     await waitFor(() => expect(providerAccounts.assignManaged).toHaveBeenCalledWith('a1', 'erika'));
   });
 
@@ -176,11 +176,11 @@ describe('inviting with a managed account', () => {
 
   it('offers only free accounts and gives the chosen one', async () => {
     const { client, create } = inviting();
-    render(<InviteView client={client} projectId="p1" />);
-    fireEvent.changeText(screen.getByLabelText('Who are you inviting?'), 'Max');
-    fireEvent.press(await screen.findByLabelText('Claude · Max 5x'));
+    await render(<InviteView client={client} projectId="p1" />);
+    await fireEvent.changeText(screen.getByLabelText('Who are you inviting?'), 'Max');
+    await fireEvent.press(await screen.findByLabelText('Claude · Max 5x'));
     expect(screen.queryByLabelText('Claude · Max 20x')).toBeNull();
-    fireEvent.press(screen.getByText('Create invitation'));
+    await fireEvent.press(screen.getByText('Create invitation'));
     await waitFor(() =>
       expect(create).toHaveBeenCalledWith(
         'p1',
@@ -192,12 +192,12 @@ describe('inviting with a managed account', () => {
   // Turns need Edit; an account given to a reader would sit unused and taken.
   it('gives no account to someone who may only read', async () => {
     const { client, create } = inviting();
-    render(<InviteView client={client} projectId="p1" />);
-    fireEvent.changeText(screen.getByLabelText('Who are you inviting?'), 'Max');
-    fireEvent.press(await screen.findByLabelText('Claude · Max 5x'));
-    fireEvent.press(screen.getByText('Can edit'));
+    await render(<InviteView client={client} projectId="p1" />);
+    await fireEvent.changeText(screen.getByLabelText('Who are you inviting?'), 'Max');
+    await fireEvent.press(await screen.findByLabelText('Claude · Max 5x'));
+    await fireEvent.press(screen.getByText('Can edit'));
     expect(screen.queryByLabelText('Claude · Max 5x')).toBeNull();
-    fireEvent.press(screen.getByText('Create invitation'));
+    await fireEvent.press(screen.getByText('Create invitation'));
     await waitFor(() => expect(create).toHaveBeenCalled());
     expect(create.mock.calls[0]![1]).not.toHaveProperty('managedConnectionId');
   });

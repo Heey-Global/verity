@@ -3,7 +3,7 @@ import { Platform } from 'react-native';
 import { Button } from './Button';
 import { useTextPrompt } from './TextPrompt';
 
-it('edits text with a shared sheet on Android', () => {
+it('edits text with a shared sheet on Android', async () => {
   const platform = jest.replaceProperty(Platform, 'OS', 'android');
   const onSave = jest.fn();
   function Example() {
@@ -21,10 +21,10 @@ it('edits text with a shared sheet on Android', () => {
     );
   }
   try {
-    render(<Example />);
-    fireEvent.press(screen.getByText('Edit'));
-    fireEvent.changeText(screen.getByLabelText('Title'), 'Updated');
-    fireEvent.press(screen.getByText('Save'));
+    await render(<Example />);
+    await fireEvent.press(screen.getByText('Edit'));
+    await fireEvent.changeText(screen.getByLabelText('Title'), 'Updated');
+    await fireEvent.press(screen.getByText('Save'));
     expect(onSave).toHaveBeenCalledWith('Updated');
     expect(screen.queryByText('Save')).toBeNull();
   } finally {

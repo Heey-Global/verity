@@ -28,7 +28,7 @@ export function BrowserAlertHost() {
   return (
     <Sheet
       visible
-      title={title}
+      title={title ?? ''}
       onClose={cancel}
       dismissible={options?.cancelable !== false}
       footer={

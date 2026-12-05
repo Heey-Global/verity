@@ -94,7 +94,7 @@ async function renderInbox(
   const onRepairProject = jest.fn();
   const onCountChange = jest.fn();
   const onOpenSharedKnowledge = jest.fn();
-  const view = render(
+  const view = await render(
     <HomeInbox
       client={client as unknown as VerityClient}
       sessions={sessions}
@@ -139,7 +139,7 @@ it('answers a question in place and hides it until the session moves on', async 
   expect(await screen.findByText(/Which validation library\?$/)).toBeTruthy();
   expect(onCountChange).toHaveBeenLastCalledWith(1);
   await act(async () => {
-    fireEvent.press(screen.getByRole('button', { name: 'Zod' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Zod' }));
   });
   // Sent through the same idempotent route a notification reply uses.
   expect(client.sendTurn).toHaveBeenCalledWith('form', {
@@ -161,10 +161,10 @@ it('opens long answers in full before sending a selected answer', async () => {
   };
   const { client } = await renderInbox([longQuestion]);
   expect(screen.queryByText(label)).toBeNull();
-  fireEvent.press(screen.getByRole('button', { name: '2 answers' }));
+  await fireEvent.press(screen.getByRole('button', { name: '2 answers' }));
   expect(screen.getByText(label)).toBeTruthy();
   expect(client.sendTurn).not.toHaveBeenCalled();
-  await act(async () => fireEvent.press(screen.getByRole('button', { name: label })));
+  await act(async () => await fireEvent.press(screen.getByRole('button', { name: label })));
   expect(client.sendTurn).toHaveBeenCalledTimes(1);
   expect(client.sendTurn).toHaveBeenCalledWith('form', expect.objectContaining({ prompt: label }));
   expect(screen.queryByRole('button', { name: '2 answers' })).toBeNull();
@@ -175,8 +175,8 @@ it('keeps opening a long-answer sheet separate from writing an own answer', asyn
   const { client, onOpenSession } = await renderInbox([
     { ...question, openChoices: { question: 'How?', options: [{ label }] } },
   ]);
-  fireEvent.press(screen.getByRole('button', { name: '1 answers' }));
-  fireEvent.press(screen.getByRole('button', { name: 'Open session' }));
+  await fireEvent.press(screen.getByRole('button', { name: '1 answers' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Open session' }));
   expect(onOpenSession).toHaveBeenCalledWith('form');
   expect(client.sendTurn).not.toHaveBeenCalled();
   expect(screen.queryByText(label)).toBeNull();
@@ -196,11 +196,11 @@ it('sends a long answer only once when tapped twice before the sheet closes', as
     [{ ...question, openChoices: { question: 'How?', options: [{ label }] } }],
     client,
   );
-  fireEvent.press(screen.getByRole('button', { name: '1 answers' }));
+  await fireEvent.press(screen.getByRole('button', { name: '1 answers' }));
   const choice = screen.getByRole('button', { name: label });
-  act(() => {
-    fireEvent.press(choice);
-    fireEvent.press(choice);
+  await act(async () => {
+    await fireEvent.press(choice);
+    await fireEvent.press(choice);
   });
   expect(client.sendTurn).toHaveBeenCalledTimes(1);
   expect(screen.queryByText(label)).toBeNull();
@@ -212,9 +212,9 @@ it('removes a long-answer sheet when another client resolves the question', asyn
   const { client, rerender, onOpenSession, onRepairProject } = await renderInbox([
     { ...question, openChoices: { question: 'How?', options: [{ label }] } },
   ]);
-  fireEvent.press(screen.getByRole('button', { name: '1 answers' }));
+  await fireEvent.press(screen.getByRole('button', { name: '1 answers' }));
   expect(screen.getByText(label)).toBeTruthy();
-  rerender(
+  await rerender(
     <HomeInbox
       onOpenSharedKnowledge={jest.fn()}
       client={client as unknown as VerityClient}
@@ -230,7 +230,7 @@ it('removes a long-answer sheet when another client resolves the question', asyn
   expect(client.sendTurn).not.toHaveBeenCalled();
 });
 
-it('closes an open sheet when its question changes or the card becomes hidden', () => {
+it('closes an open sheet when its question changes or the card becomes hidden', async () => {
   const label = 'Build the admin bot with a token stored in Doppler';
   const item: InboxItem = {
     key: 'q',
@@ -249,10 +249,10 @@ it('closes an open sheet when its question changes or the card becomes hidden', 
     disabled: false,
     onAction: jest.fn(),
   };
-  const view = render(<InboxCard {...props} />);
-  fireEvent.press(screen.getByRole('button', { name: '1 answers' }));
+  const view = await render(<InboxCard {...props} />);
+  await fireEvent.press(screen.getByRole('button', { name: '1 answers' }));
   expect(screen.getByText(label)).toBeTruthy();
-  view.rerender(
+  await view.rerender(
     <InboxCard
       {...props}
       item={{
@@ -269,16 +269,16 @@ it('closes an open sheet when its question changes or the card becomes hidden', 
     />,
   );
   expect(screen.queryByText(label)).toBeNull();
-  fireEvent.press(screen.getByRole('button', { name: '1 answers' }));
-  view.rerender(
+  await fireEvent.press(screen.getByRole('button', { name: '1 answers' }));
+  await view.rerender(
     <InboxCard
       {...props}
       item={{ ...item, actions: [{ ...item.actions[0]!, label: `${label} instead` }] }}
     />,
   );
   expect(screen.queryByText(`${label} instead`)).toBeNull();
-  fireEvent.press(screen.getByRole('button', { name: '1 answers' }));
-  view.rerender(<InboxCard {...props} onRestore={jest.fn()} />);
+  await fireEvent.press(screen.getByRole('button', { name: '1 answers' }));
+  await view.rerender(<InboxCard {...props} onRestore={jest.fn()} />);
   expect(screen.queryByText(label)).toBeNull();
 });
 
@@ -288,13 +288,13 @@ it('keeps an item when the answer could not be delivered', async () => {
   await renderInbox([question], client);
   await screen.findByText(/Which validation library\?$/);
   await act(async () => {
-    fireEvent.press(screen.getByRole('button', { name: 'Valibot' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Valibot' }));
   });
   expect(screen.getByText(/Which validation library\?$/)).toBeTruthy();
   // The first request may have landed: the retry must carry the same idempotency
   // key, or the agent receives the answer twice.
   await act(async () => {
-    fireEvent.press(screen.getByRole('button', { name: 'Valibot' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Valibot' }));
   });
   const ids = client.sendTurn.mock.calls.map(
     (call) => (call as unknown as [string, { clientReplyId: string }])[1].clientReplyId,
@@ -325,7 +325,7 @@ it('decides a described permission without opening the session', async () => {
   expect(screen.getByTestId('inbox-line-code').props.numberOfLines).toBeUndefined();
   expect(screen.queryByTestId('inbox-request')).toBeNull();
   await act(async () => {
-    fireEvent.press(allow);
+    await fireEvent.press(allow);
   });
   expect(client.decidePermission).toHaveBeenCalledWith('egress', 't1', { behavior: 'allow' });
 });
@@ -353,14 +353,14 @@ it('shows an unknown summary once and opens its session without approving', asyn
   expect(screen.getAllByText(/^The investigation/)).toHaveLength(1);
   expect(screen.queryByTestId('inbox-request')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Allow once' })).toBeNull();
-  fireEvent.press(review);
+  await fireEvent.press(review);
   expect(onOpenSession).toHaveBeenCalledWith('firewall');
   expect(client.decidePermission).not.toHaveBeenCalled();
 });
 
 it('opens the session for answers it cannot give in place', async () => {
   const { onOpenSession } = await renderInbox([question]);
-  fireEvent.press(await screen.findByRole('button', { name: 'Own answer' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Own answer' }));
   expect(onOpenSession).toHaveBeenCalledWith('form');
 });
 
@@ -378,10 +378,10 @@ it('offers an online meeting inside the join window and survives a failed calend
   const { client, unmount } = await renderInbox([], fakeClient(Promise.resolve([soon])));
   const join = await screen.findByRole('button', { name: 'Join with Verity' });
   await act(async () => {
-    fireEvent.press(join);
+    await fireEvent.press(join);
   });
   expect(client.joinCalendarMeeting).toHaveBeenCalledWith('cal:weekly');
-  unmount();
+  await unmount();
 
   await renderInbox([question], fakeClient(Promise.reject(new Error('calendar unavailable'))));
   expect(await screen.findAllByText(/Which validation library\?$/)).toHaveLength(1);
@@ -390,7 +390,7 @@ it('offers an online meeting inside the join window and survives a failed calend
 it('opens a project and hands repair to the overview', async () => {
   const broken = { ...project, id: 'broken', state: 'failed', provisionError: 'Image pull failed' };
   const onRepairProject = jest.fn();
-  render(
+  await render(
     <HomeInbox
       onOpenSharedKnowledge={jest.fn()}
       client={fakeClient() as unknown as VerityClient}
@@ -403,11 +403,11 @@ it('opens a project and hands repair to the overview', async () => {
     />,
   );
   await act(async () => undefined);
-  fireEvent.press(await screen.findByLabelText('Repair'));
+  await fireEvent.press(await screen.findByLabelText('Repair'));
   expect(onRepairProject).toHaveBeenCalledWith('broken');
   // The row itself leads to its project, as every needs-you row leads to its subject.
   expect(screen.queryByRole('button', { name: 'Open' })).toBeNull();
-  fireEvent.press(screen.getByText('acme/website'));
+  await fireEvent.press(screen.getByText('acme/website'));
   expect(router.push).toHaveBeenCalledWith({ pathname: '/project/[id]', params: { id: 'broken' } });
 });
 
@@ -480,7 +480,7 @@ it('opens the full write in its session instead of deciding from a path', async 
   expect(screen.queryByRole('button', { name: 'Deny' })).toBeNull();
   expect(screen.queryByTestId('inbox-request')).toBeNull();
   expect(screen.queryByText('Full request')).toBeNull();
-  fireEvent.press(review);
+  await fireEvent.press(review);
   expect(onOpenSession).toHaveBeenCalledWith('writer');
   expect(client.decidePermission).not.toHaveBeenCalled();
 });
@@ -509,7 +509,7 @@ it('previews a long session message and reviews it in the correct session', asyn
   expect(screen.getByText(/^Finding 0/).props.numberOfLines).toBe(INBOX_LINE_CLAMP);
   expect(screen.queryByTestId('inbox-request')).toBeNull();
   expect(screen.queryByText('Full request')).toBeNull();
-  fireEvent.press(review);
+  await fireEvent.press(review);
   expect(onOpenSession).toHaveBeenCalledWith('messenger');
 });
 
@@ -595,7 +595,7 @@ describe('dismissing', () => {
     const { client, onCountChange } = await renderInbox([dismissible]);
     await screen.findByText(/Which validation library\?$/);
     await act(async () => {
-      fireEvent.press(screen.getByRole('button', { name: 'Dismiss' }));
+      await fireEvent.press(screen.getByRole('button', { name: 'Dismiss' }));
     });
     expect(client.setSessionInboxDismissed).toHaveBeenCalledWith(
       'form',
@@ -614,7 +614,7 @@ describe('dismissing', () => {
     await renderInbox([dismissible], client);
     await screen.findByText(/Which validation library\?$/);
     await act(async () => {
-      fireEvent.press(screen.getByRole('button', { name: 'Dismiss' }));
+      await fireEvent.press(screen.getByRole('button', { name: 'Dismiss' }));
     });
     expect(screen.getByText(/Which validation library\?$/)).toBeTruthy();
     expect(alert).toHaveBeenCalledWith('Not hidden', expect.any(String));
@@ -627,14 +627,14 @@ describe('dismissing', () => {
     const first = await renderInbox([dismissible]);
     await screen.findByText(/Which validation library\?$/);
     await act(async () => {
-      fireEvent.press(screen.getByRole('button', { name: 'Dismiss' }));
+      await fireEvent.press(screen.getByRole('button', { name: 'Dismiss' }));
     });
     const [, savedKey] = first.client.setSessionInboxDismissed.mock.calls[0] as unknown as [
       string,
       string,
     ];
     expect(savedKey.startsWith(key)).toBe(true);
-    first.unmount();
+    await first.unmount();
 
     // Another device: the synced list already carries the dismissal.
     const { client, onCountChange } = await renderInbox([
@@ -642,12 +642,12 @@ describe('dismissing', () => {
     ]);
     expect(screen.queryByText(/Which validation library\?$/)).toBeNull();
     expect(onCountChange).toHaveBeenLastCalledWith(0);
-    fireEvent.press(screen.getByRole('button', { name: '1 hidden' }));
+    await fireEvent.press(screen.getByRole('button', { name: '1 hidden' }));
     expect(screen.getByTestId('inbox-hidden-question')).toBeTruthy();
     // A dismissed item offers only Restore, never its answers.
     expect(screen.queryByRole('button', { name: 'Zod' })).toBeNull();
     await act(async () => {
-      fireEvent.press(screen.getByRole('button', { name: 'Restore' }));
+      await fireEvent.press(screen.getByRole('button', { name: 'Restore' }));
     });
     expect(client.setSessionInboxDismissed).toHaveBeenCalledWith('form', savedKey, false);
     expect(
@@ -676,7 +676,7 @@ describe('dismissing', () => {
     const { client } = await renderInbox([], fakeClient(Promise.resolve([soon])));
     await screen.findByText('Weekly sync');
     await act(async () => {
-      fireEvent.press(screen.getByRole('button', { name: 'Dismiss' }));
+      await fireEvent.press(screen.getByRole('button', { name: 'Dismiss' }));
     });
     expect(client.skipCalendarMeeting).toHaveBeenCalledWith('cal:weekly');
     expect(client.setSessionInboxDismissed).not.toHaveBeenCalled();
@@ -705,7 +705,7 @@ it('ends with Shared knowledge, below the work, opened directly', async () => {
   walk(screen.toJSON());
   expect(order.indexOf('home-shared-knowledge')).toBeGreaterThan(order.indexOf('project-work'));
   expect(order.indexOf('project-work')).toBeGreaterThan(-1);
-  fireEvent.press(screen.getByRole('button', { name: /^Shared knowledge/ }));
+  await fireEvent.press(screen.getByRole('button', { name: /^Shared knowledge/ }));
   expect(onOpenSharedKnowledge).toHaveBeenCalledTimes(1);
 });
 
@@ -784,10 +784,10 @@ it('moves a Home session from work to a question and back without refreshing', a
     />
   );
   expect(within(screen.getByTestId('work-active')).getByText('form')).toBeTruthy();
-  rerender(page([question]));
+  await rerender(page([question]));
   expect(within(screen.getByTestId('work-needs-you')).getByText('form')).toBeTruthy();
   expect(screen.queryByTestId('work-active')).toBeNull();
-  rerender(page([running]));
+  await rerender(page([running]));
   expect(within(screen.getByTestId('work-active')).getByText('form')).toBeTruthy();
   expect(screen.queryByTestId('work-needs-you')).toBeNull();
   expect(screen.getAllByText('form')).toHaveLength(1);
@@ -849,14 +849,14 @@ it('keeps read results in place, appends new results and clears them only on exp
       onRepairProject={jest.fn()}
     />
   );
-  const view = render(page([first]));
+  const view = await render(page([first]));
   await act(async () => undefined);
-  fireEvent.press(screen.getByLabelText('first-result, acme/website, new answer'));
+  await fireEvent.press(screen.getByLabelText('first-result, acme/website, new answer'));
   expect(screen.queryByLabelText('Unread messages')).toBeNull();
   expect(screen.getByText('first-result')).toBeTruthy();
   expect(screen.queryByText(/1 new result/)).toBeNull();
   const read = { ...first, lastSeenEventCount: 5 };
-  view.rerender(page([second, read]));
+  await view.rerender(page([second, read]));
   const labels = () =>
     within(screen.getByTestId('work-results'))
       .getAllByRole('button')
@@ -866,9 +866,9 @@ it('keeps read results in place, appends new results and clears them only on exp
     'first-result, acme/website',
     'second-result, acme/website, new answer',
   ]);
-  view.rerender(page([read, { ...second, lastSeenEventCount: 6 }]));
+  await view.rerender(page([read, { ...second, lastSeenEventCount: 6 }]));
   expect(labels()).toEqual(['first-result, acme/website', 'second-result, acme/website']);
-  view.rerender(page([read, { ...second, lastSeenEventCount: 6 }], 1));
+  await view.rerender(page([read, { ...second, lastSeenEventCount: 6 }], 1));
   expect(screen.queryByTestId('work-results')).toBeNull();
   expect(within(screen.getByTestId('work-recent')).getByText('first-result')).toBeTruthy();
   expect(within(screen.getByTestId('work-recent')).getByText('second-result')).toBeTruthy();
@@ -890,14 +890,14 @@ it('appends a session to its destination category and keeps live actions current
       onRepairProject={jest.fn()}
     />
   );
-  const view = render(page([result, worker]));
+  const view = await render(page([result, worker]));
   await act(async () => undefined);
   const asking = { ...question, sessionId: result.sessionId, name: result.name };
-  view.rerender(page([asking, worker]));
+  await view.rerender(page([asking, worker]));
   expect(within(screen.getByTestId('work-needs-you')).getByText('result')).toBeTruthy();
   expect(screen.queryByTestId('work-results')).toBeNull();
   const running = { ...result, status: 'running' as const, lastSeenEventCount: 5 };
-  view.rerender(page([running, worker]));
+  await view.rerender(page([running, worker]));
   expect(screen.queryByRole('button', { name: 'Zod' })).toBeNull();
   expect(screen.queryByTestId('work-needs-you')).toBeNull();
   const labels = within(screen.getByTestId('work-active'))
@@ -944,20 +944,20 @@ it('drops retained results when they leave the project, are archived or deleted'
       onRepairProject={jest.fn()}
     />
   );
-  const view = render(page([unread]));
+  const view = await render(page([unread]));
   await act(async () => undefined);
   const read = { ...unread, lastSeenEventCount: 5 };
-  view.rerender(page([read]));
+  await view.rerender(page([read]));
   expect(screen.getByText('retained')).toBeTruthy();
-  view.rerender(page([{ ...read, projectId: 'other' }]));
+  await view.rerender(page([{ ...read, projectId: 'other' }]));
   expect(screen.queryByTestId('work-results')).toBeNull();
   expect(within(screen.getByTestId('work-recent')).getByText('retained')).toBeTruthy();
-  view.rerender(page([unread]));
-  view.rerender(page([read], [{ ...project, archived: true }]));
+  await view.rerender(page([unread]));
+  await view.rerender(page([read], [{ ...project, archived: true }]));
   expect(screen.queryByText('retained')).toBeNull();
-  view.rerender(page([unread]));
-  view.rerender(page([read]));
-  view.rerender(page([]));
+  await view.rerender(page([unread]));
+  await view.rerender(page([read]));
+  await view.rerender(page([]));
   expect(screen.queryByText('retained')).toBeNull();
 });
 
@@ -987,7 +987,7 @@ it('draws a decision card as an entry of the work group, filled when selected', 
     StyleSheet.flatten(
       screen
         .getByTestId(testID)
-        .findAll((node) => typeof node.type === 'string' && node.props.style !== undefined)[0]!
+        .queryAll((node) => typeof node.type === 'string' && node.props.style !== undefined)[0]!
         .props.style,
     ) as Record<string, unknown>;
   const permissionCard = frame('inbox-item-permission');
@@ -1036,41 +1036,43 @@ it('places the server widget last and scrolls to it after toggling details', asy
   } as never);
   await renderInbox([question], client);
   expect(await screen.findByTestId('host-figures')).toBeOnTheScreen();
-  const order = screen.UNSAFE_root.findAll(
-    (node) =>
-      typeof node.type === 'string' &&
-      (node.props.testID === 'home-shared-knowledge' || node.props.testID === 'host-resources'),
-  ).map((node) => node.props.testID as string);
+  const order = screen.container
+    .queryAll(
+      (node) =>
+        typeof node.type === 'string' &&
+        (node.props.testID === 'home-shared-knowledge' || node.props.testID === 'host-resources'),
+    )
+    .map((node) => node.props.testID as string);
   expect(order).toEqual(['home-shared-knowledge', 'host-resources']);
 
   const scrollToEnd = jest.spyOn(ScrollView.prototype, 'scrollToEnd').mockImplementation(() => {});
   try {
     const card = screen.getByTestId('host-resources');
-    const layoutCard = (height: number, y = 550) =>
-      fireEvent(card, 'layout', { nativeEvent: { layout: { y, height } } });
+    const layoutCard = async (height: number, y = 550) =>
+      await fireEvent(card, 'layout', { nativeEvent: { layout: { y, height } } });
     const toggle = screen.getByRole('button', { name: /^Server, CPU/ });
-    layoutCard(50);
+    await layoutCard(50);
     expect(scrollToEnd).not.toHaveBeenCalled();
 
-    fireEvent.press(toggle);
+    await fireEvent.press(toggle);
     expect(screen.getByTestId('host-cpu')).toBeOnTheScreen();
-    layoutCard(50, 540);
+    await layoutCard(50, 540);
     expect(scrollToEnd).not.toHaveBeenCalled();
-    layoutCard(150);
+    await layoutCard(150);
     expect(scrollToEnd).toHaveBeenCalledWith({ animated: true });
 
-    layoutCard(150);
+    await layoutCard(150);
     expect(scrollToEnd).toHaveBeenCalledTimes(1);
 
-    fireEvent.press(toggle);
+    await fireEvent.press(toggle);
     expect(screen.queryByTestId('host-cpu')).toBeNull();
-    layoutCard(50);
+    await layoutCard(50);
     expect(scrollToEnd).toHaveBeenCalledTimes(2);
     expect(scrollToEnd).toHaveBeenLastCalledWith({ animated: true });
 
-    fireEvent.press(toggle);
-    fireEvent.press(toggle);
-    layoutCard(50);
+    await fireEvent.press(toggle);
+    await fireEvent.press(toggle);
+    await layoutCard(50);
     expect(scrollToEnd).toHaveBeenCalledTimes(2);
   } finally {
     scrollToEnd.mockRestore();

@@ -12,10 +12,12 @@ it('explains standing consent and submits only the selected project proposal', a
     }),
     decideQAApproval,
   } as unknown as VerityClient;
-  render(<QAApprovalCard client={client} sessionId="qa" />);
+  await render(<QAApprovalCard client={client} sessionId="qa" />);
   await screen.findByText(/also permits future repairs/);
   expect(decideQAApproval).not.toHaveBeenCalled();
-  fireEvent.press(screen.getByRole('button', { name: 'Allow automatic repairs for this project' }));
+  await fireEvent.press(
+    screen.getByRole('button', { name: 'Allow automatic repairs for this project' }),
+  );
   await waitFor(() => expect(decideQAApproval).toHaveBeenCalledWith('p', 'proposal', true));
 });
 
@@ -24,7 +26,7 @@ it('stops asking a server that refuses the approvals to this person', async () =
   try {
     const qaApprovals = jest.fn().mockRejectedValue(new VerityApiError(403, 'forbidden'));
     const client = { qaApprovals } as unknown as VerityClient;
-    render(<QAApprovalCard client={client} sessionId="s" />);
+    await render(<QAApprovalCard client={client} sessionId="s" />);
     await waitFor(() => expect(qaApprovals).toHaveBeenCalledTimes(1));
     // An older server refuses members; polling it every three seconds would only
     // repeat the refusal for as long as the session stays open.
@@ -32,7 +34,7 @@ it('stops asking a server that refuses the approvals to this person', async () =
       jest.advanceTimersByTime(10_000);
     });
     expect(qaApprovals).toHaveBeenCalledTimes(1);
-    expect(screen.toJSON()).toBeNull();
+    expect(screen.root?.children ?? []).toHaveLength(0);
   } finally {
     jest.useRealTimers();
   }

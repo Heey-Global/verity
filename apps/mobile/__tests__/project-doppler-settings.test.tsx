@@ -70,29 +70,35 @@ describe('project Doppler settings', () => {
       }),
     );
     setSearchParams({ id: 'p/1', section: 'doppler' });
-    render(<ProjectServicesScreen />);
+    await render(<ProjectServicesScreen />);
 
     expect(await screen.findByText('Your token saved')).toBeOnTheScreen();
     expect(screen.getByText('Connect your token')).toBeOnTheScreen();
     expect(screen.queryByLabelText(/^Add binding/)).toBeNull();
     expect(screen.queryByLabelText(/^Manage portal/)).toBeNull();
 
-    fireEvent.press(screen.getByLabelText(/^Payments.*Connect your token/));
-    fireEvent.changeText(await screen.findByLabelText(/^Your Doppler token/), 'dp.st.billing');
-    fireEvent.press(screen.getByLabelText(/^Validate and connect/));
+    await fireEvent.press(screen.getByLabelText(/^Payments.*Connect your token/));
+    await fireEvent.changeText(
+      await screen.findByLabelText(/^Your Doppler token/),
+      'dp.st.billing',
+    );
+    await fireEvent.press(screen.getByLabelText(/^Validate and connect/));
     await waitFor(() =>
       expect(connectPersonalToken).toHaveBeenCalledWith('p/1', 'payments', 'dp.st.billing'),
     );
 
-    fireEvent.press(await screen.findByLabelText(/^Platform.*Your token saved/));
-    fireEvent.changeText(await screen.findByLabelText(/^New Doppler token/), 'dp.st.replacement');
-    fireEvent.press(screen.getByLabelText(/^Validate and replace/));
+    await fireEvent.press(await screen.findByLabelText(/^Platform.*Your token saved/));
+    await fireEvent.changeText(
+      await screen.findByLabelText(/^New Doppler token/),
+      'dp.st.replacement',
+    );
+    await fireEvent.press(screen.getByLabelText(/^Validate and replace/));
     await waitFor(() =>
       expect(connectPersonalToken).toHaveBeenCalledWith('p/1', 'platform', 'dp.st.replacement'),
     );
 
-    fireEvent.press(await screen.findByLabelText(/^Platform.*Your token saved/));
-    fireEvent.press(await screen.findByLabelText(/^Disconnect token/));
+    await fireEvent.press(await screen.findByLabelText(/^Platform.*Your token saved/));
+    await fireEvent.press(await screen.findByLabelText(/^Disconnect token/));
     await waitFor(() => expect(disconnectPersonalToken).toHaveBeenCalledWith('p/1', 'platform'));
     expect(await screen.findByLabelText(/^Platform.*Connect your token/)).toBeOnTheScreen();
   });
@@ -128,24 +134,24 @@ describe('project Doppler settings', () => {
       }),
     );
     setSearchParams({ id: 'p/1', section: 'doppler' });
-    render(<ProjectServicesScreen />);
+    await render(<ProjectServicesScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Add binding(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Add binding(,|$)/));
     if (multiple) {
       const payments = await screen.findByLabelText(
         scenario === 'same labels' ? 'Platform · Northstar Finance' : 'Payments',
       );
       expect(listDopplerProjects).not.toHaveBeenCalled();
-      fireEvent.press(payments);
+      await fireEvent.press(payments);
     }
     await waitFor(() => expect(listDopplerProjects).toHaveBeenCalledWith(connectionId));
-    fireEvent.press(await screen.findByLabelText(/^billing(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^billing(,|$)/));
     await waitFor(() => expect(listDopplerConfigs).toHaveBeenCalledWith('billing', connectionId));
-    fireEvent.press(await screen.findByLabelText(/^dev(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^dev(,|$)/));
     expect(
       await screen.findByText('The first binding becomes the default. Agents can use API_KEY.'),
     ).toBeOnTheScreen();
-    fireEvent.press(screen.getAllByLabelText(/^Add binding(,|$)/).at(-1)!);
+    await fireEvent.press(screen.getAllByLabelText(/^Add binding(,|$)/).at(-1)!);
     await waitFor(() =>
       expect(addBinding).toHaveBeenCalledWith('p/1', {
         connectionId,
@@ -173,11 +179,11 @@ describe('project Doppler settings', () => {
     }));
     mockCreateVerityClient.mockReturnValue(makeClient({ doppler: { personalTokens } }));
     setSearchParams({ id: 'p/1', section: 'doppler' });
-    render(<ProjectServicesScreen />);
+    await render(<ProjectServicesScreen />);
 
     expect(await screen.findByText('Your token saved')).toBeOnTheScreen();
     connected = false;
-    act(() => refocus());
+    await act(() => refocus());
     expect(await screen.findByText('Connect your token')).toBeOnTheScreen();
   });
 
@@ -188,11 +194,11 @@ describe('project Doppler settings', () => {
       .mockResolvedValue({ connections: [], canManageBindings: true });
     mockCreateVerityClient.mockReturnValue(makeClient({ doppler: { personalTokens } }));
     setSearchParams({ id: 'p/1', section: 'doppler' });
-    render(<ProjectServicesScreen />);
+    await render(<ProjectServicesScreen />);
 
     expect(await screen.findByText('Could not load your Doppler tokens.')).toBeOnTheScreen();
     expect(screen.queryByLabelText(/^Add binding/)).toBeNull();
-    fireEvent.press(screen.getByLabelText(/^Retry loading tokens/));
+    await fireEvent.press(screen.getByLabelText(/^Retry loading tokens/));
     expect(await screen.findByLabelText(/^Add binding/)).toBeOnTheScreen();
   });
 
@@ -207,14 +213,14 @@ describe('project Doppler settings', () => {
       .mockResolvedValue({ configs: [{ name: 'prd' }] });
     mockCreateVerityClient.mockReturnValue(makeClient({ listDopplerProjects, listDopplerConfigs }));
     setSearchParams({ id: 'p/1', section: 'doppler' });
-    render(<ProjectServicesScreen />);
+    await render(<ProjectServicesScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Add binding/));
+    await fireEvent.press(await screen.findByLabelText(/^Add binding/));
     expect(await screen.findByText('Could not load Doppler projects')).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText(/^Retry/));
-    fireEvent.press(await screen.findByLabelText(/^portal(,|$)/));
+    await fireEvent.press(screen.getByLabelText(/^Retry/));
+    await fireEvent.press(await screen.findByLabelText(/^portal(,|$)/));
     expect(await screen.findByText('Could not load Doppler configs')).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText(/^Retry/));
+    await fireEvent.press(screen.getByLabelText(/^Retry/));
     expect(await screen.findByLabelText(/^prd(,|$)/)).toBeOnTheScreen();
     expect(listDopplerProjects).toHaveBeenLastCalledWith('platform');
     expect(listDopplerConfigs).toHaveBeenLastCalledWith('portal', 'platform');
@@ -231,10 +237,10 @@ describe('project Doppler settings', () => {
       }),
     );
     setSearchParams({ id: 'p/1', section: 'doppler' });
-    render(<ProjectServicesScreen />);
+    await render(<ProjectServicesScreen />);
 
     expect(await screen.findByText('portal/prd')).toBeOnTheScreen();
-    fireEvent.press(await screen.findByLabelText(/^Add binding/));
+    await fireEvent.press(await screen.findByLabelText(/^Add binding/));
     expect(await screen.findByText('No Doppler connections available')).toBeOnTheScreen();
     expect(screen.getByText(/Add an instance token/)).toBeOnTheScreen();
     expect(listDopplerProjects).not.toHaveBeenCalled();
@@ -259,10 +265,10 @@ describe('project Doppler settings', () => {
       }),
     );
     setSearchParams({ id: 'p/1', section: 'doppler' });
-    render(<ProjectServicesScreen />);
+    await render(<ProjectServicesScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Add binding/));
-    if (lookup === 'configs') fireEvent.press(await screen.findByLabelText(/^portal(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Add binding/));
+    if (lookup === 'configs') await fireEvent.press(await screen.findByLabelText(/^portal(,|$)/));
     expect(
       await screen.findByText(`returned no Doppler ${lookup}.`, { exact: false }),
     ).toBeOnTheScreen();
@@ -288,24 +294,24 @@ describe('project Doppler settings', () => {
       }),
     );
     setSearchParams({ id: 'p/1', section: 'doppler' });
-    render(<ProjectServicesScreen />);
+    await render(<ProjectServicesScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Manage portal\/stg(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Manage portal\/stg(,|$)/));
     expect(
       screen.getByText('Agents then write API_KEY instead of portal/stg/API_KEY'),
     ).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText(/^Set as default/));
+    await fireEvent.press(screen.getByLabelText(/^Set as default/));
     await waitFor(() => expect(setDefaultBinding).toHaveBeenCalledWith('p/1', 'b2'));
 
-    fireEvent.press(await screen.findByLabelText(/^Manage portal\/prd(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Manage portal\/prd(,|$)/));
     // The default has nothing to become.
     expect(screen.queryByLabelText(/^Set as default/)).toBeNull();
-    fireEvent.press(screen.getByLabelText(/^Remove binding(,|$)/));
+    await fireEvent.press(screen.getByLabelText(/^Remove binding(,|$)/));
     expect(
       await screen.findByText(/The oldest remaining binding becomes the default/),
     ).toBeOnTheScreen();
     expect(removeBinding).not.toHaveBeenCalled();
-    fireEvent.press(screen.getAllByLabelText(/^Remove binding(,|$)/).at(-1)!);
+    await fireEvent.press(screen.getAllByLabelText(/^Remove binding(,|$)/).at(-1)!);
     await waitFor(() => expect(removeBinding).toHaveBeenCalledWith('p/1', 'b1', true));
   });
 
@@ -320,15 +326,15 @@ describe('project Doppler settings', () => {
       makeClient({ doppler: { listBindings, removeBinding } }),
     );
     setSearchParams({ id: 'p/1', section: 'doppler' });
-    render(<ProjectServicesScreen />);
+    await render(<ProjectServicesScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Manage portal/));
-    fireEvent.press(screen.getByLabelText(/^Remove binding/));
+    await fireEvent.press(await screen.findByLabelText(/^Manage portal/));
+    await fireEvent.press(screen.getByLabelText(/^Remove binding/));
     expect(
       await screen.findByText('Agents can no longer read secrets written as portal/prd/NAME.'),
     ).toBeOnTheScreen();
     listBindings.mockResolvedValue([{ ...binding, isDefault: true }]);
-    fireEvent.press(screen.getByLabelText(/^Remove binding/));
+    await fireEvent.press(screen.getByLabelText(/^Remove binding/));
 
     expect(
       await screen.findByText(/The oldest remaining binding becomes the default/),
@@ -336,7 +342,7 @@ describe('project Doppler settings', () => {
     expect(screen.getByText(/Review the updated details and confirm again/)).toBeOnTheScreen();
     expect(removeBinding).toHaveBeenCalledTimes(1);
     expect(removeBinding).toHaveBeenNthCalledWith(1, 'p/1', 'b1', false);
-    fireEvent.press(screen.getByLabelText(/^Remove binding/));
+    await fireEvent.press(screen.getByLabelText(/^Remove binding/));
     await waitFor(() => expect(removeBinding).toHaveBeenNthCalledWith(2, 'p/1', 'b1', true));
   });
 });

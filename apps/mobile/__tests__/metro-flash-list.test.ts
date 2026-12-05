@@ -2,10 +2,6 @@ import path from 'node:path';
 jest.mock('expo/metro-config', () => ({
   getDefaultConfig: () => ({ resolver: { assetExts: [] }, transformer: {} }),
 }));
-jest.mock('metro-config/private/defaults/exclusionList', () => ({
-  __esModule: true,
-  default: (patterns: RegExp[]) => patterns,
-}));
 // Exercise the resolver used by the export: a correct helper that Metro never
 // selects would leave all layout tests green while shipping the original bug.
 const config = require('../metro.config');

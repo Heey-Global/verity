@@ -17,16 +17,16 @@ jest.mock('../components/project/SessionRepositories', () => ({
 
 const queued = [{ id: 'q1', text: 'Also update the README' }];
 
-it('lets a member who may run the session take a queued message back', () => {
+it('lets a member who may run the session take a queued message back', async () => {
   const onRetract = jest.fn();
-  render(<QueuedMessages items={queued} onRetract={onRetract} />);
-  fireEvent.press(screen.getByRole('button', { name: 'Edit this queued message' }));
+  await render(<QueuedMessages items={queued} onRetract={onRetract} />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Edit this queued message' }));
   expect(onRetract).toHaveBeenCalledWith('q1');
 });
 
 // Retracting cancels the queued turn, which needs Execute.
-it('shows a reader the queued message without offering to edit it', () => {
-  render(<QueuedMessages items={queued} onRetract={undefined} />);
+it('shows a reader the queued message without offering to edit it', async () => {
+  await render(<QueuedMessages items={queued} onRetract={undefined} />);
   expect(screen.getByText('Also update the README')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Edit this queued message' })).toBeNull();
   expect(screen.getByText('⧖ waiting to send')).toBeTruthy();
@@ -43,8 +43,8 @@ function branches(): UseBranches {
   } as unknown as UseBranches;
 }
 
-it('offers switching, previewing and creating branches with Code', () => {
-  render(
+it('offers switching, previewing and creating branches with Code', async () => {
+  await render(
     <BranchSwitcherSheet
       client={{} as VerityClient}
       sessionId="s1"
@@ -58,8 +58,8 @@ it('offers switching, previewing and creating branches with Code', () => {
 });
 
 // Every branch change goes through `POST /sessions/:id/branch`, which needs Code.
-it('only names the current branch to a member without Code', () => {
-  render(
+it('only names the current branch to a member without Code', async () => {
+  await render(
     <BranchSwitcherSheet
       client={{} as VerityClient}
       sessionId="s1"

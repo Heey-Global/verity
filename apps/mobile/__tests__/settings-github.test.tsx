@@ -41,17 +41,17 @@ describe('settings/github — commit author', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient('unlocked', { settings: initial, updateVeritySettings }),
     );
-    render(<GitHubSettingsScreen />);
+    await render(<GitHubSettingsScreen />);
 
     expect(await screen.findByText('Connected')).toBeOnTheScreen();
     expect(screen.queryByLabelText('Manage GitHub connection')).toBeNull();
     expect(screen.queryByLabelText('Commit name')).toBeNull();
     expect(screen.queryByLabelText('Open GitHub SSH key settings')).toBeNull();
-    fireEvent.press(screen.getByText('Author identity'));
-    fireEvent.changeText(screen.getByLabelText('Commit name'), 'Draft author');
-    fireEvent.press(screen.getByText('Author identity'));
+    await fireEvent.press(screen.getByText('Author identity'));
+    await fireEvent.changeText(screen.getByLabelText('Commit name'), 'Draft author');
+    await fireEvent.press(screen.getByText('Author identity'));
     expect(screen.queryByLabelText('Commit name')).toBeNull();
-    fireEvent.press(screen.getByText('Author identity'));
+    await fireEvent.press(screen.getByText('Author identity'));
     expect(screen.getByLabelText('Commit name')).toHaveDisplayValue('Draft author');
     await waitFor(() =>
       expect(updateVeritySettings).toHaveBeenCalledWith({ gitUserName: 'Draft author' }),
@@ -66,13 +66,13 @@ describe('settings/github — commit author', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient('unlocked', { settings: initial, updateVeritySettings }),
     );
-    render(<GitHubSettingsScreen />);
+    await render(<GitHubSettingsScreen />);
 
-    fireEvent.press(await screen.findByText('Author identity'));
+    await fireEvent.press(await screen.findByText('Author identity'));
     const name = await screen.findByLabelText('Commit name');
-    fireEvent.changeText(name, 'new-bot');
+    await fireEvent.changeText(name, 'new-bot');
     expect(screen.getByText('Unsaved changes')).toBeOnTheScreen();
-    fireEvent(name, 'blur');
+    await fireEvent(name, 'blur');
 
     await waitFor(() => expect(updateVeritySettings).toHaveBeenCalledTimes(1));
     expect(await screen.findByText('All changes saved')).toBeOnTheScreen();
@@ -99,12 +99,12 @@ describe('settings/github — commit author', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient('unlocked', { settings: initial, updateVeritySettings }),
     );
-    render(<GitHubSettingsScreen />);
+    await render(<GitHubSettingsScreen />);
 
-    fireEvent.press(await screen.findByText('Author identity'));
+    await fireEvent.press(await screen.findByText('Author identity'));
     const email = await screen.findByLabelText('Commit email');
-    fireEvent.changeText(email, 'bot@acme.test');
-    fireEvent(email, 'blur');
+    await fireEvent.changeText(email, 'bot@acme.test');
+    await fireEvent(email, 'blur');
 
     await waitFor(() => expect(updateVeritySettings).toHaveBeenCalledTimes(1));
     const patch = updateVeritySettings.mock.calls[0]?.[0] as Record<string, unknown>;
@@ -121,14 +121,14 @@ describe('settings/github — commit author', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient('unlocked', { settings: initial, updateVeritySettings }),
     );
-    render(<GitHubSettingsScreen />);
+    await render(<GitHubSettingsScreen />);
 
-    fireEvent.press(await screen.findByText('Author identity'));
+    await fireEvent.press(await screen.findByText('Author identity'));
     const name = await screen.findByLabelText('Commit name');
-    fireEvent.changeText(name, 'retry-bot');
-    fireEvent(name, 'blur');
+    await fireEvent.changeText(name, 'retry-bot');
+    await fireEvent(name, 'blur');
     expect(await screen.findByText('Could not save settings')).toBeOnTheScreen();
-    fireEvent.press(screen.getByText('Retry'));
+    await fireEvent.press(screen.getByText('Retry'));
 
     await waitFor(() => expect(updateVeritySettings).toHaveBeenCalledTimes(2));
     expect(await screen.findByText('All changes saved')).toBeOnTheScreen();
@@ -137,12 +137,12 @@ describe('settings/github — commit author', () => {
   it('does not save a field the operator only tabbed through', async () => {
     const updateVeritySettings = jest.fn();
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked', { updateVeritySettings }));
-    render(<GitHubSettingsScreen />);
+    await render(<GitHubSettingsScreen />);
 
-    fireEvent.press(await screen.findByText('Author identity'));
+    await fireEvent.press(await screen.findByText('Author identity'));
     const name = await screen.findByLabelText('Commit name');
-    fireEvent(name, 'blur');
-    fireEvent(screen.getByLabelText('Commit email'), 'blur');
+    await fireEvent(name, 'blur');
+    await fireEvent(screen.getByLabelText('Commit email'), 'blur');
 
     // Nothing changed, so there is nothing to write — an unchanged PATCH would
     // still bump `updatedAt` and mark running containers as out of date.
@@ -162,14 +162,14 @@ describe('settings/github — commit author', () => {
         }),
       }),
     );
-    render(<GitHubSettingsScreen />);
+    await render(<GitHubSettingsScreen />);
 
-    fireEvent.press(await screen.findByText('Author identity'));
+    await fireEvent.press(await screen.findByText('Author identity'));
     const name = await screen.findByLabelText('Commit name');
     expect(screen.queryByText('Ready')).toBeNull();
 
-    fireEvent.changeText(name, 'new-bot');
-    fireEvent.changeText(screen.getByLabelText('Commit email'), 'bot@acme.test');
+    await fireEvent.changeText(name, 'new-bot');
+    await fireEvent.changeText(screen.getByLabelText('Commit email'), 'bot@acme.test');
 
     // The summary must update before a save, while the draft is still local.
     await waitFor(() => expect(screen.getByText('new-bot · bot@acme.test')).toBeOnTheScreen());
@@ -179,9 +179,9 @@ describe('settings/github — commit author', () => {
 describe('settings/github — repository access', () => {
   it('links to the standalone manage screen instead of editing App credentials here', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-    render(<GitHubSettingsScreen />);
+    await render(<GitHubSettingsScreen />);
 
-    fireEvent.press(await screen.findByText('GitHub connection'));
+    await fireEvent.press(await screen.findByText('GitHub connection'));
     const manage = await screen.findByLabelText('Manage GitHub connection');
     // The App id / installation id are plumbing, not settings: they stay off
     // this screen, and the private key is pasted on /github-connect.
@@ -190,7 +190,7 @@ describe('settings/github — repository access', () => {
     expect(screen.queryByPlaceholderText('Paste PEM…')).toBeNull();
     expect(screen.getByText('Connected')).toBeOnTheScreen();
 
-    fireEvent.press(manage);
+    await fireEvent.press(manage);
     expect(mockPush).toHaveBeenCalledWith('/github-connect');
   });
 
@@ -204,7 +204,7 @@ describe('settings/github — repository access', () => {
         }),
       }),
     );
-    render(<GitHubSettingsScreen />);
+    await render(<GitHubSettingsScreen />);
 
     expect(await screen.findByText('Not connected')).toBeOnTheScreen();
   });
@@ -220,7 +220,7 @@ describe('settings/github — repository access', () => {
       .mockResolvedValueOnce(disconnected)
       .mockResolvedValue(makeSettings());
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked', { getVeritySettings }));
-    render(<GitHubSettingsScreen />);
+    await render(<GitHubSettingsScreen />);
 
     expect(await screen.findByText('Not connected')).toBeOnTheScreen();
     await act(async () => refocus());
@@ -228,9 +228,9 @@ describe('settings/github — repository access', () => {
     expect(await screen.findByText('Connected')).toBeOnTheScreen();
   });
 
-  it('renders a not-connected message when no server URL is configured', () => {
+  it('renders a not-connected message when no server URL is configured', async () => {
     mockCreateVerityClient.mockReturnValue(null);
-    render(<GitHubSettingsScreen />);
+    await render(<GitHubSettingsScreen />);
     expect(screen.getByText('Not connected')).toBeOnTheScreen();
   });
 });
@@ -258,10 +258,10 @@ describe('settings/github — verified commits', () => {
         generateSigningKey,
       }),
     );
-    render(<GitHubSettingsScreen />);
+    await render(<GitHubSettingsScreen />);
 
-    fireEvent.press(await screen.findByText('Signing'));
-    fireEvent.press(await screen.findByLabelText('Create signing key'));
+    await fireEvent.press(await screen.findByText('Signing'));
+    await fireEvent.press(await screen.findByLabelText('Create signing key'));
 
     await waitFor(() => expect(generateSigningKey).toHaveBeenCalledWith(undefined));
     expect(await screen.findByText(publicKey)).toBeOnTheScreen();
@@ -275,11 +275,11 @@ describe('settings/github — verified commits', () => {
         getSigningKey: jest.fn().mockResolvedValue({ configured: true, publicKey }),
       }),
     );
-    render(<GitHubSettingsScreen />);
+    await render(<GitHubSettingsScreen />);
 
-    fireEvent.press(await screen.findByText('Signing'));
+    await fireEvent.press(await screen.findByText('Signing'));
     expect(await screen.findByText(publicKey)).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText('Open GitHub SSH key settings'));
+    await fireEvent.press(screen.getByLabelText('Open GitHub SSH key settings'));
     // The key is added on GitHub's own page; the app only takes the operator
     // there. Any other destination sends them somewhere it cannot be pasted.
     expect(mockOpenURL).toHaveBeenCalledWith('https://github.com/settings/ssh/new');
@@ -291,10 +291,10 @@ describe('settings/github — verified commits', () => {
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValue({ configured: false, publicKey: null });
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked', { getSigningKey }));
-    render(<GitHubSettingsScreen />);
+    await render(<GitHubSettingsScreen />);
 
-    fireEvent.press(await screen.findByText('Signing'));
-    fireEvent.press(await screen.findByLabelText('Retry loading signing key'));
+    await fireEvent.press(await screen.findByText('Signing'));
+    await fireEvent.press(await screen.findByLabelText('Retry loading signing key'));
     await waitFor(() => expect(getSigningKey).toHaveBeenCalledTimes(2));
   });
 });

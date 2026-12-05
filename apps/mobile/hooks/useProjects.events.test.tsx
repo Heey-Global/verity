@@ -60,11 +60,13 @@ describe('useProjects project events', () => {
         .mockResolvedValueOnce([starting])
         .mockImplementation(() => new Promise<ProjectRecord[]>((resolve) => (release = resolve))),
     };
-    const { result, unmount } = renderHook(() => useProjects(client as unknown as VerityClient));
+    const { result, unmount } = await renderHook(() =>
+      useProjects(client as unknown as VerityClient),
+    );
     await waitFor(() => expect(result.current.projects).toHaveLength(1));
     await waitFor(() => expect(mockSinks.has('project:p1')).toBe(true));
     const reads = client.listProjects.mock.calls.length;
-    act(() =>
+    await act(() =>
       mockSinks.get('project:p1')!.event({
         t: 'sandbox.lifecycle',
         projectId: 'p1',
@@ -77,19 +79,19 @@ describe('useProjects project events', () => {
     expect(client.listProjects.mock.calls.length).toBe(reads + 1);
     await act(async () => release([{ ...starting, state: 'active', provisionWarning: 'w' }]));
     expect(result.current.projects[0]!.provisionWarning).toBe('w');
-    unmount();
+    await unmount();
   });
 
   it('keeps a change for a hidden list and reads when the list is shown again', async () => {
     const client = { listProjects: jest.fn().mockResolvedValue([starting]) };
-    const { result, rerender, unmount } = renderHook(() =>
+    const { result, rerender, unmount } = await renderHook(() =>
       useProjects(client as unknown as VerityClient),
     );
     await waitFor(() => expect(mockSinks.has('project:p1')).toBe(true));
     mockFocused = false;
-    rerender({});
+    await rerender({});
     const reads = client.listProjects.mock.calls.length;
-    act(() =>
+    await act(() =>
       mockSinks.get('project:p1')!.event({
         t: 'project.changed',
         projectId: 'p1',
@@ -97,7 +99,7 @@ describe('useProjects project events', () => {
         patch: { name: 'Renamed' },
       }),
     );
-    act(() =>
+    await act(() =>
       mockSinks.get('project:p1')!.event({
         t: 'sandbox.update',
         projectId: 'p1',
@@ -109,9 +111,9 @@ describe('useProjects project events', () => {
     // Hidden: nothing is read until the list is shown.
     expect(client.listProjects.mock.calls.length).toBe(reads);
     mockFocused = true;
-    rerender({});
+    await rerender({});
     await waitFor(() => expect(client.listProjects.mock.calls.length).toBeGreaterThan(reads));
-    unmount();
+    await unmount();
   });
 
   // Home and the project page share one store (ADR 0033): an action taken on
@@ -124,18 +126,18 @@ describe('useProjects project events', () => {
       getProject: jest.fn().mockResolvedValue({ project: folded, settings: null, sessions: [] }),
       setProjectSetupStatus: jest.fn(),
     } as unknown as VerityClient;
-    const home = renderHook(() => useProjects(client));
+    const home = await renderHook(() => useProjects(client));
     await waitFor(() => expect(home.result.current.projects).toHaveLength(1));
-    const page = renderHook(() => useProjectDetail(client, 'p1'));
+    const page = await renderHook(() => useProjectDetail(client, 'p1'));
     await waitFor(() => expect(page.result.current.detail).toBeDefined());
     const reads = (client.listProjects as jest.Mock).mock.calls.length;
-    act(() =>
+    await act(() =>
       page.result.current.onProjectUpdated({ ...starting, state: 'absent', collapsed: false }),
     );
     expect(home.result.current.projects[0]).toMatchObject({ state: 'absent', collapsed: true });
     expect((client.listProjects as jest.Mock).mock.calls.length).toBe(reads);
-    page.unmount();
-    home.unmount();
+    await page.unmount();
+    await home.unmount();
   });
 
   it('lists a project an action on its page made visible', async () => {
@@ -145,23 +147,31 @@ describe('useProjects project events', () => {
       getProject: jest.fn().mockResolvedValue({ project: paused, settings: null, sessions: [] }),
       setProjectSetupStatus: jest.fn(),
     } as unknown as VerityClient;
-    const home = renderHook(() => useProjects(client));
+    const home = await renderHook(() => useProjects(client));
     await waitFor(() => expect(home.result.current.projects).toHaveLength(1));
-    const page = renderHook(() => useProjectDetail(client, 'p9'));
+    const page = await renderHook(() => useProjectDetail(client, 'p9'));
     await waitFor(() => expect(page.result.current.detail).toBeDefined());
     // Not on the overview while absent.
     expect(home.result.current.projects.map((project) => project.id)).toEqual(['p1']);
-    act(() => page.result.current.onProjectUpdated({ ...paused, state: 'container_starting' }));
-    expect(home.result.current.projects.map((project) => project.id)).toEqual(['p1', 'p9']);
-    page.unmount();
-    home.unmount();
+    (client.listProjects as jest.Mock).mockResolvedValue([
+      starting,
+      { ...paused, state: 'container_starting' },
+    ]);
+    await act(() =>
+      page.result.current.onProjectUpdated({ ...paused, state: 'container_starting' }),
+    );
+    await waitFor(() =>
+      expect(home.result.current.projects.map((project) => project.id)).toEqual(['p1', 'p9']),
+    );
+    await page.unmount();
+    await home.unmount();
   });
 
   it('keeps the order of its read and the same list when nothing changed', async () => {
     const second = { ...starting, id: 'p2', name: 'P2' } satisfies ProjectRecord;
     const client = { listProjects: jest.fn().mockResolvedValue([second, starting]) };
     const render = jest.fn();
-    const { result, unmount } = renderHook(() => {
+    const { result, unmount } = await renderHook(() => {
       render();
       return useProjects(client as unknown as VerityClient);
     });
@@ -170,9 +180,10 @@ describe('useProjects project events', () => {
     expect(before.map((project) => project.id)).toEqual(['p2', 'p1']);
     // A session read changes the store but no project: no new list, so the
     // project cards do not render again for every session change.
-    const store = renderHook(() => useOverviewStore('https://core.example'));
+    const store = await renderHook(() => useOverviewStore('https://core.example'));
+    await act(async () => undefined);
     render.mockClear();
-    act(() => {
+    await act(() => {
       store.result.current.applySessions(
         store.result.current.beginRead(),
         [{ sessionId: 's', projectId: 'p1' } as SessionSummary],
@@ -182,8 +193,8 @@ describe('useProjects project events', () => {
     expect(store.result.current.session('s')).toBeDefined();
     expect(render).not.toHaveBeenCalled();
     expect(result.current.projects).toBe(before);
-    store.unmount();
-    unmount();
+    await store.unmount();
+    await unmount();
   });
 
   // Past the replay bound the store refuses the read; Home must still list
@@ -199,9 +210,11 @@ describe('useProjects project events', () => {
         )
         .mockImplementation(() => new Promise<ProjectRecord[]>(() => undefined)),
     };
-    const { result, unmount } = renderHook(() => useProjects(client as unknown as VerityClient));
+    const { result, unmount } = await renderHook(() =>
+      useProjects(client as unknown as VerityClient),
+    );
     await waitFor(() => expect(mockSinks.has('project:p1')).toBe(true));
-    act(() =>
+    await act(() =>
       mockSinks.get('project:p1')!.event({
         t: 'project.changed',
         projectId: 'p1',
@@ -210,7 +223,7 @@ describe('useProjects project events', () => {
       }),
     );
     const sink = mockSinks.get('project:p1')!;
-    act(() => {
+    await act(() => {
       for (let i = 0; i < 257; i += 1)
         sink.event({ t: 'choices.answered', sessionId: `other-${i}`, rev: i + 2 });
     });
@@ -218,7 +231,7 @@ describe('useProjects project events', () => {
     await act(async () => release([{ ...starting, name: 'From the read' }]));
     expect(result.current.projects[0]!.name).toBe('From the read');
     await waitFor(() => expect(client.listProjects.mock.calls.length).toBe(reads + 1));
-    unmount();
+    await unmount();
   });
 });
 
@@ -232,14 +245,16 @@ describe('useProjects project collection', () => {
       listProjects: jest.fn().mockResolvedValue([active]),
       getProject: jest.fn().mockResolvedValue({ project: added, settings: null, sessions: [] }),
     };
-    const { result, unmount } = renderHook(() => useProjects(client as unknown as VerityClient));
+    const { result, unmount } = await renderHook(() =>
+      useProjects(client as unknown as VerityClient),
+    );
     await waitFor(() => expect(result.current.projects).toHaveLength(1));
     await waitFor(() => expect(mockSinks.has('collection:projects')).toBe(true));
     const reads = client.listProjects.mock.calls.length;
     const collection = mockSinks.get('collection:projects')!;
 
     // Already listed: nothing to read.
-    act(() => collection.event({ t: 'project.listed', projectId: 'p1', rev: 1 }));
+    await act(() => collection.event({ t: 'project.listed', projectId: 'p1', rev: 1 }));
     expect(client.getProject).not.toHaveBeenCalled();
 
     await act(async () => collection.event({ t: 'project.listed', projectId: 'p2', rev: 2 }));
@@ -248,12 +263,12 @@ describe('useProjects project collection', () => {
     );
     expect(client.getProject).toHaveBeenCalledWith('p2');
 
-    act(() => collection.event({ t: 'project.unlisted', projectId: 'p1', rev: 3 }));
+    await act(() => collection.event({ t: 'project.unlisted', projectId: 'p1', rev: 3 }));
     await waitFor(() =>
       expect(result.current.projects.map((project) => project.id)).toEqual(['p2']),
     );
     expect(client.listProjects.mock.calls.length).toBe(reads);
-    unmount();
+    await unmount();
   });
 
   // A listing still reading must not bring back a project unlisted meanwhile.
@@ -264,17 +279,19 @@ describe('useProjects project collection', () => {
       listProjects: jest.fn().mockResolvedValue([active]),
       getProject: jest.fn(() => new Promise((resolve) => (answer = resolve))),
     };
-    const { result, unmount } = renderHook(() => useProjects(client as unknown as VerityClient));
+    const { result, unmount } = await renderHook(() =>
+      useProjects(client as unknown as VerityClient),
+    );
     await waitFor(() => expect(mockSinks.has('collection:projects')).toBe(true));
     const collection = mockSinks.get('collection:projects')!;
-    act(() => collection.event({ t: 'project.listed', projectId: 'p2', rev: 1 }));
+    await act(() => collection.event({ t: 'project.listed', projectId: 'p2', rev: 1 }));
     await waitFor(() => expect(client.getProject).toHaveBeenCalled());
-    act(() => collection.event({ t: 'project.unlisted', projectId: 'p2', rev: 2 }));
+    await act(() => collection.event({ t: 'project.unlisted', projectId: 'p2', rev: 2 }));
     await act(async () =>
       answer({ project: { ...active, id: 'p2' }, settings: null, sessions: [] }),
     );
     expect(result.current.projects.map((project) => project.id)).toEqual(['p1']);
-    unmount();
+    await unmount();
   });
 
   // A read that failed for a passing reason must not leave the project off
@@ -285,14 +302,14 @@ describe('useProjects project collection', () => {
       listProjects: jest.fn().mockResolvedValue([active]),
       getProject: jest.fn().mockRejectedValue(new Error('network down')),
     };
-    const { unmount } = renderHook(() => useProjects(client as unknown as VerityClient));
+    const { unmount } = await renderHook(() => useProjects(client as unknown as VerityClient));
     await waitFor(() => expect(mockSinks.has('collection:projects')).toBe(true));
     const reads = client.listProjects.mock.calls.length;
     await act(async () =>
       mockSinks.get('collection:projects')!.event({ t: 'project.listed', projectId: 'p2', rev: 1 }),
     );
     await waitFor(() => expect(client.listProjects.mock.calls.length).toBe(reads + 1));
-    unmount();
+    await unmount();
   });
 
   // A hide and a restore can both arrive before the list renders again; the
@@ -303,7 +320,9 @@ describe('useProjects project collection', () => {
       listProjects: jest.fn().mockResolvedValue([active]),
       getProject: jest.fn().mockResolvedValue({ project: active, settings: null, sessions: [] }),
     };
-    const { result, unmount } = renderHook(() => useProjects(client as unknown as VerityClient));
+    const { result, unmount } = await renderHook(() =>
+      useProjects(client as unknown as VerityClient),
+    );
     await waitFor(() => expect(result.current.projects).toHaveLength(1));
     await waitFor(() => expect(mockSinks.has('collection:projects')).toBe(true));
     const collection = mockSinks.get('collection:projects')!;
@@ -313,6 +332,6 @@ describe('useProjects project collection', () => {
     });
     await waitFor(() => expect(result.current.projects.map((p) => p.id)).toEqual(['p1']));
     expect(client.getProject).toHaveBeenCalledWith('p1');
-    unmount();
+    await unmount();
   });
 });

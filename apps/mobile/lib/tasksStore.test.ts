@@ -43,7 +43,7 @@ it('hides the previous credential cache immediately and keeps its outbox isolate
   await Storage.clear();
   jest.mocked(subscribeLiveRefresh).mockClear();
   const stop = startTasksStore();
-  const { result } = renderHook(() => useTasks());
+  const { result } = await renderHook(() => useTasks());
   await act(async () => {
     await captureTask({
       title: 'Private capture',
@@ -61,14 +61,14 @@ it('hides the previous credential cache immediately and keeps its outbox isolate
   expect(subscribeLiveRefresh).not.toHaveBeenCalled();
   expect(mockClient.listTasks).not.toHaveBeenCalled();
   const calls = mockClient.saveTask.mock.calls.length;
-  act(() => {
+  await act(() => {
     mockCredential = 'second';
     for (const listener of mockListeners) listener();
   });
   expect(result.current.tasks).toHaveLength(0);
   await waitFor(() => expect(result.current.pending).toHaveLength(0));
   expect(mockClient.saveTask).toHaveBeenCalledTimes(calls);
-  act(() => {
+  await act(() => {
     mockCredential = null;
     for (const listener of mockListeners) listener();
   });
@@ -83,9 +83,9 @@ it('does not restore another server cache with the same credential identifier', 
   await act(async () => {
     await captureTask({ title: 'Private capture', projectId: 'p' });
   });
-  const { result } = renderHook(() => useTasks());
+  const { result } = await renderHook(() => useTasks());
   await waitFor(() => expect(result.current.tasks[0]?.title).toBe('Private capture'));
-  act(() => {
+  await act(() => {
     mockUrl = 'https://other.test';
     for (const listener of mockListeners) listener();
   });
@@ -110,7 +110,7 @@ it('follows task updates only while a view is open, also across a restart', asyn
   mockClient.listTasks.mockClear();
   const stop = startTasksStore();
   expect(subscribeLiveRefresh).not.toHaveBeenCalled();
-  const view = renderHook(() => useTaskView('s1'));
+  const view = await renderHook(() => useTaskView('s1'));
   expect(subscribeLiveRefresh).toHaveBeenCalledWith(
     mockClient,
     expect.any(Function),
@@ -132,7 +132,7 @@ it('follows task updates only while a view is open, also across a restart', asyn
   expect(detach).toHaveBeenCalledTimes(1);
   const stopAgain = startTasksStore();
   expect(subscribeLiveRefresh).toHaveBeenCalledTimes(2);
-  view.unmount();
+  await view.unmount();
   expect(jest.mocked(subscribeLiveRefresh).mock.results[1]!.value).toHaveBeenCalledTimes(1);
   stopAgain();
 });

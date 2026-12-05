@@ -16,34 +16,34 @@ beforeEach(() => {
   });
 });
 afterEach(() => jest.restoreAllMocks());
-function frame() {
-  act(() => {
+async function frame() {
+  await act(() => {
     const pending = [...frames.values()];
     frames.clear();
     pending.forEach((callback) => callback(0));
   });
 }
 
-it('renders selection feedback before invoking the expensive child', () => {
+it('renders selection feedback before invoking the expensive child', async () => {
   const mount = jest.fn();
   function Chat() {
     mount();
     return <Text>Chat</Text>;
   }
-  const screen = render(
+  const screen = await render(
     <DeferredSessionPane fallback={<Text>Loading selected session</Text>}>
       <Chat />
     </DeferredSessionPane>,
   );
   expect(screen.getByText('Loading selected session')).toBeTruthy();
   expect(mount).not.toHaveBeenCalled();
-  frame();
+  await frame();
   expect(mount).not.toHaveBeenCalled();
-  frame();
+  await frame();
   expect(screen.getByText('Chat')).toBeTruthy();
 });
 
-it('replaces old content and cancels superseded mounts during rapid switches', () => {
+it('replaces old content and cancels superseded mounts during rapid switches', async () => {
   const mount = jest.fn();
   function Chat({ id }: { id: string }) {
     mount(id);
@@ -56,39 +56,39 @@ it('replaces old content and cancels superseded mounts during rapid switches', (
       </DeferredSessionPane>
     </View>
   );
-  const screen = render(pane('a'));
-  frame();
-  frame();
-  screen.rerender(pane('b'));
+  const screen = await render(pane('a'));
+  await frame();
+  await frame();
+  await screen.rerender(pane('b'));
   expect(screen.queryByText('a')).toBeNull();
-  frame();
+  await frame();
   const stale = [...frames.values()];
-  screen.rerender(pane('c'));
-  act(() => stale.forEach((callback) => callback(0)));
+  await screen.rerender(pane('c'));
+  await act(() => stale.forEach((callback) => callback(0)));
   expect(screen.getByText('Loading c')).toBeTruthy();
-  frame();
-  frame();
+  await frame();
+  await frame();
   expect(screen.getByText('c')).toBeTruthy();
   expect(mount).not.toHaveBeenCalledWith('b');
-  screen.rerender(pane('d'));
-  screen.unmount();
+  await screen.rerender(pane('d'));
+  await screen.unmount();
   expect(frames.size).toBe(0);
 });
 
-it('records the deferred frame and commit milestones in order', () => {
+it('records the deferred frame and commit milestones in order', async () => {
   const core = require('@verity/mobile');
   const trace = core.beginSessionSwitch('pane-timing');
-  const screen = render(
+  const screen = await render(
     <DeferredSessionPane sessionId="pane-timing" fallback={<Text>Loading</Text>}>
       <Text>Chat</Text>
     </DeferredSessionPane>,
   );
   expect(trace.phases.map((p: { phase: string }) => p.phase)).toContain('deferred-pane-effect');
-  frame();
+  await frame();
   expect(trace.phases.map((p: { phase: string }) => p.phase)).toContain(
     'deferred-pane-first-frame',
   );
-  frame();
+  await frame();
   expect(trace.phases.map((p: { phase: string }) => p.phase)).toEqual(
     expect.arrayContaining([
       'deferred-pane-second-frame',
@@ -96,23 +96,23 @@ it('records the deferred frame and commit milestones in order', () => {
       'deferred-pane-ready-commit',
     ]),
   );
-  screen.unmount();
+  await screen.unmount();
 });
 
-it('does not put an old pane commit on a replacement switch', () => {
+it('does not put an old pane commit on a replacement switch', async () => {
   const core = require('@verity/mobile');
   core.beginSessionSwitch('replacement-timing');
-  const screen = render(
+  const screen = await render(
     <DeferredSessionPane sessionId="replacement-timing" fallback={<Text>Loading</Text>}>
       <Text>Chat</Text>
     </DeferredSessionPane>,
   );
-  frame();
+  await frame();
   const replacement = core.beginSessionSwitch('replacement-timing');
-  frame();
+  await frame();
   expect(screen.getByText('Chat')).toBeTruthy();
   expect(replacement.phases.map((p: { phase: string }) => p.phase)).not.toContain(
     'deferred-pane-ready-commit',
   );
-  screen.unmount();
+  await screen.unmount();
 });

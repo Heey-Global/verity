@@ -28,10 +28,10 @@ import { findMockup, MOCKUP_SPECS } from '../mockups/registry';
 
 const MOCKUPS_DIR = join(__dirname, '..', 'mockups');
 
-function open(spec: string | undefined, screenId: string | undefined) {
+async function open(spec: string | undefined, screenId: string | undefined) {
   mockParams.spec = spec;
   mockParams.mockup = screenId;
-  return render(<MockupRoute />);
+  return await render(<MockupRoute />);
 }
 
 afterEach(() => {
@@ -39,15 +39,15 @@ afterEach(() => {
 });
 
 describe('mockup route', () => {
-  it('sends the operator home outside demo mode, even for an existing mockup', () => {
+  it('sends the operator home outside demo mode, even for an existing mockup', async () => {
     mockDemoMode.mockReturnValue(false);
-    open('factory-spec', 'home');
+    await open('factory-spec', 'home');
     expect(screen.getByText('redirect:/')).toBeOnTheScreen();
     expect(screen.queryByText('Approve spec: pricing page')).toBeNull();
   });
 
-  it('lists the available mockups for an unknown path', () => {
-    open('factory-spec', 'missing');
+  it('lists the available mockups for an unknown path', async () => {
+    await open('factory-spec', 'missing');
     expect(screen.getByTestId('mockup-not-found')).toBeOnTheScreen();
     expect(screen.getByText('factory-spec/home')).toBeOnTheScreen();
   });
@@ -60,7 +60,7 @@ describe('mockup route', () => {
   it.each(MOCKUP_SPECS.flatMap((spec) => Object.keys(spec.screens).map((id) => [spec.id, id])))(
     'renders %s/%s without throwing',
     async (spec, screenId) => {
-      open(spec, screenId);
+      await open(spec, screenId);
       // Home's header loads the capture preference asynchronously.
       await act(async () => undefined);
       expect(screen.queryByTestId('mockup-not-found')).toBeNull();

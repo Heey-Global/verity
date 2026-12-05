@@ -58,10 +58,10 @@ it('switches QA on for every coding project and lists each project with its stat
     ]),
     projectQA: { settings },
   } as unknown as VerityClient);
-  render(<RepairsScreen />);
+  await render(<RepairsScreen />);
   const toggle = await screen.findByRole('switch', { name: 'QA in coding projects' });
   await act(async () => {
-    fireEvent(toggle, 'valueChange', true);
+    await fireEvent(toggle, 'valueChange', true);
   });
   await waitFor(() => expect(settings).toHaveBeenCalledWith(true));
   settings.mockResolvedValue({ enabled: true, health: 'pending', brakeAt: null });
@@ -84,8 +84,8 @@ it('lists projects once QA is on and opens a project QA', async () => {
       settings: jest.fn().mockResolvedValue({ enabled: true, health: 'healthy', brakeAt: null }),
     },
   } as unknown as VerityClient);
-  render(<RepairsScreen />);
-  fireEvent.press(await screen.findByText('Team App'));
+  await render(<RepairsScreen />);
+  await fireEvent.press(await screen.findByText('Team App'));
   expect(mockPush).toHaveBeenCalledWith({ pathname: '/project/[id]/qa', params: { id: 'p' } });
   expect(screen.queryByRole('button', { name: 'Release brake' })).toBeNull();
 });
@@ -101,10 +101,10 @@ it('offers to release an engaged emergency brake', async () => {
       releaseBrake,
     },
   } as unknown as VerityClient);
-  render(<RepairsScreen />);
+  await render(<RepairsScreen />);
   const release = await screen.findByRole('button', { name: 'Release brake' });
   await act(async () => {
-    fireEvent.press(release);
+    await fireEvent.press(release);
   });
   expect(releaseBrake).toHaveBeenCalled();
 });
@@ -118,7 +118,7 @@ it('keeps a project switch disabled while QA is off in system settings', async (
       setMode,
     },
   } as unknown as VerityClient);
-  render(<ProjectRepairsScreen />);
+  await render(<ProjectRepairsScreen />);
   await screen.findByText(/switched off in system settings/);
   expect(screen.getByRole('switch', { name: 'QA for this project' })).toBeDisabled();
   expect(setMode).not.toHaveBeenCalled();
@@ -130,14 +130,18 @@ it('changes a project’s mode and switches its QA off', async () => {
   mockCreateVerityClient.mockReturnValue({
     projectQA: { state: jest.fn().mockResolvedValue(state()), setMode },
   } as unknown as VerityClient);
-  render(<ProjectRepairsScreen />);
+  await render(<ProjectRepairsScreen />);
   const observe = await screen.findByRole('radio', { name: /^Observe and propose/ });
   await act(async () => {
-    fireEvent.press(observe);
+    await fireEvent.press(observe);
   });
   expect(setMode).toHaveBeenCalledWith('p', 'monitor');
   await act(async () => {
-    fireEvent(screen.getByRole('switch', { name: 'QA for this project' }), 'valueChange', false);
+    await fireEvent(
+      screen.getByRole('switch', { name: 'QA for this project' }),
+      'valueChange',
+      false,
+    );
   });
   expect(setMode).toHaveBeenCalledWith('p', 'off');
 });
@@ -148,11 +152,11 @@ it('lets a project opt out while QA is off in system settings', async () => {
   mockCreateVerityClient.mockReturnValue({
     projectQA: { state: jest.fn().mockResolvedValue(state({ enabled: false })), setMode },
   } as unknown as VerityClient);
-  render(<ProjectRepairsScreen />);
+  await render(<ProjectRepairsScreen />);
   const toggle = await screen.findByRole('switch', { name: 'QA for this project' });
   expect(toggle).not.toBeDisabled();
   await act(async () => {
-    fireEvent(toggle, 'valueChange', false);
+    await fireEvent(toggle, 'valueChange', false);
   });
   expect(setMode).toHaveBeenCalledWith('p', 'off');
 });
@@ -171,7 +175,7 @@ it('shows projects to people who may not change the system switch', async () => 
     ]),
     projectQA: { settings: jest.fn().mockRejectedValue(new Error('403')) },
   } as unknown as VerityClient);
-  render(<RepairsScreen />);
+  await render(<RepairsScreen />);
   expect(await screen.findByText('Team App')).toBeTruthy();
   expect(screen.getByText('Only administrators can switch QA on or off.')).toBeTruthy();
   expect(screen.getByRole('switch', { name: 'QA in coding projects' })).toBeDisabled();

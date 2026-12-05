@@ -1,3 +1,4 @@
+import { queryNativeHosts } from './support/nativeHosts';
 // The project's state on its page (components/project/ProjectPage.tsx) next to
 // its card in the list (components/project/ProjectCard.tsx).
 //
@@ -34,7 +35,7 @@ import {
   type VerityClient,
 } from '@verity/mobile';
 import { act, render, screen, within } from '@testing-library/react-native';
-import { ActivityIndicator, StyleSheet } from 'react-native';
+import { StyleSheet } from 'react-native';
 
 import { ProjectCard } from '../components/project/ProjectCard';
 import { ProjectPage } from '../components/project/ProjectPage';
@@ -75,7 +76,7 @@ function tileColours(testID: string) {
   };
 }
 
-function cardColours(project: ProjectRecord) {
+async function cardColours(project: ProjectRecord) {
   const group = {
     id: project.id,
     title: 'verity',
@@ -84,7 +85,7 @@ function cardColours(project: ProjectRecord) {
     project,
     sessions: [],
   } as unknown as SessionProjectGroup;
-  const view = render(
+  const view = await render(
     <ProjectCard
       group={group}
       client={{} as VerityClient}
@@ -102,7 +103,7 @@ function cardColours(project: ProjectRecord) {
     />,
   );
   const colours = tileColours(`project-card-tile-${group.id}`);
-  view.unmount();
+  await view.unmount();
   return colours;
 }
 
@@ -119,7 +120,7 @@ async function renderPage(project: ProjectRecord) {
   const verity = client as unknown as VerityClient;
   // The knowledge browser opens its own client, as its settings route does.
   mockCreateVerityClient.mockReturnValue(verity);
-  render(<ProjectPage client={verity} projectId="p/1" onOpenSession={jest.fn()} />);
+  await render(<ProjectPage client={verity} projectId="p/1" onOpenSession={jest.fn()} />);
   await screen.findByTestId('project-line');
   await act(async () => undefined);
 }
@@ -132,7 +133,7 @@ afterEach(() => {
 describe('the project page tile', () => {
   it.each(CASES)('has the colour of the card while %s', async (_name, lifecycle) => {
     const project = projectWith(lifecycle);
-    const card = cardColours(project);
+    const card = await cardColours(project);
     await renderPage(project);
     expect(tileColours('project-state-tile')).toEqual(card);
     // The colour is not the only carrier of the state.
@@ -144,7 +145,7 @@ describe('the project page tile', () => {
   // Without this the colour comparison above passes with every tile the same.
   it('tells the states apart', () => {
     const grounds = new Set(
-      CASES.map(([, lifecycle]) => cardColours(projectWith(lifecycle)).ground),
+      CASES.map(async ([, lifecycle]) => (await cardColours(projectWith(lifecycle))).ground),
     );
     expect(grounds.size).toBe(
       new Set(CASES.map(([, l]) => projectCardState(projectWith(l)).state)).size,
@@ -167,8 +168,6 @@ describe('the state beside the project name', () => {
     expect(shown).not.toBeNull();
     expect(within(shown!).getByText(note.label)).toBeTruthy();
     // A spinner on a sleeping project would say it is about to change.
-    expect(within(shown!).UNSAFE_queryAllByType(ActivityIndicator)).toHaveLength(
-      note.transient ? 1 : 0,
-    );
+    expect(queryNativeHosts(shown!, 'ActivityIndicator')).toHaveLength(note.transient ? 1 : 0);
   });
 });

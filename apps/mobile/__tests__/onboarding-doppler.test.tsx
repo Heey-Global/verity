@@ -9,11 +9,11 @@ jest.mock('expo-router', () => ({
   },
 }));
 afterEach(() => mockRedirect.mockClear());
-it('opens Connections for a legacy Doppler setup link', () => {
-  render(<OnboardingDoppler />);
+it('opens Connections for a legacy Doppler setup link', async () => {
+  await render(<OnboardingDoppler />);
   expect(mockRedirect).toHaveBeenCalledWith('/settings/services/doppler');
 });
-it('opens GitHub settings for a legacy GitHub setup link', () => {
-  render(<OnboardingGithub />);
+it('opens GitHub settings for a legacy GitHub setup link', async () => {
+  await render(<OnboardingGithub />);
   expect(mockRedirect).toHaveBeenCalledWith('/settings/github');
 });

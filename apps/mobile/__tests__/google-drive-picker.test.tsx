@@ -41,7 +41,7 @@ it('uses an existing Drive connection without authorizing it again', async () =>
   } as unknown as VerityClient;
   mockCreateVerityClient.mockReturnValue(client);
 
-  render(<GoogleDrivePickerScreen />);
+  await render(<GoogleDrivePickerScreen />);
 
   await waitFor(() => expect(screen.getByPlaceholderText('Search Google Drive')).toBeTruthy());
   expect(mockRunGoogleDriveAuth).not.toHaveBeenCalled();
@@ -71,9 +71,9 @@ it('reports missing Drive access after the unified consent', async () => {
   } as unknown as VerityClient;
   mockCreateVerityClient.mockReturnValue(client);
 
-  render(<GoogleDrivePickerScreen />);
+  await render(<GoogleDrivePickerScreen />);
   // The heading and the button share the label; the button comes last.
-  fireEvent.press((await screen.findAllByText('Connect Google Drive')).at(-1)!);
+  await fireEvent.press((await screen.findAllByText('Connect Google Drive')).at(-1)!);
 
   await waitFor(() =>
     expect(alert).toHaveBeenCalledWith(
@@ -103,10 +103,10 @@ it('opens a shared drive from the combined Shared view', async () => {
   } as unknown as VerityClient;
   mockCreateVerityClient.mockReturnValue(client);
 
-  render(<GoogleDrivePickerScreen />);
-  fireEvent.press(await screen.findByText('Shared'));
+  await render(<GoogleDrivePickerScreen />);
+  await fireEvent.press(await screen.findByText('Shared'));
   expect(await screen.findByText('Shared drive')).toBeTruthy();
-  fireEvent.press(screen.getByText('Finance'));
+  await fireEvent.press(screen.getByText('Finance'));
 
   await waitFor(() =>
     expect(listFiles).toHaveBeenCalledWith(
@@ -143,12 +143,12 @@ it('selects a folder without importing or assigning a document', async () => {
     assignSessionGoogleWorkspaceFile: assign,
     importGoogleDriveFile: importFile,
   } as unknown as VerityClient);
-  render(<GoogleDrivePickerScreen />);
-  fireEvent.press(await screen.findByText('Notes'));
+  await render(<GoogleDrivePickerScreen />);
+  await fireEvent.press(await screen.findByText('Notes'));
   expect(assign).not.toHaveBeenCalled();
   expect(importFile).not.toHaveBeenCalled();
-  fireEvent.press(screen.getByText('Project documents'));
-  fireEvent.press(await screen.findByText('Connect this folder'));
+  await fireEvent.press(screen.getByText('Project documents'));
+  await fireEvent.press(await screen.findByText('Connect this folder'));
   await waitFor(() =>
     expect(connectFolder).toHaveBeenCalledWith('session-1', 'folder-1', 'read-only', undefined),
   );

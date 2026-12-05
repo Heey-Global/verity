@@ -23,10 +23,87 @@ jest.mock(
 // image lightbox's pinch/pan gestures.
 import 'react-native-gesture-handler/jestSetup';
 
+// Native swipe animations do not run in Jest. Render the action lanes so
+// component tests can exercise their buttons without synthesizing a swipe.
+jest.mock('react-native-gesture-handler/ReanimatedSwipeable', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+  function Swipeable({ children, renderLeftActions, renderRightActions, ref }) {
+    const methods = React.useMemo(
+      () => ({ close: jest.fn(), reset: jest.fn(), openLeft: jest.fn(), openRight: jest.fn() }),
+      [],
+    );
+    React.useImperativeHandle(ref, () => methods, [methods]);
+    const progress = { value: 0 };
+    return React.createElement(
+      View,
+      null,
+      renderLeftActions?.(progress, progress, methods),
+      children,
+      renderRightActions?.(progress, progress, methods),
+    );
+  }
+  return { __esModule: true, default: Swipeable };
+});
+
 // Reanimated's real hooks require its Babel worklet transform and native UI
 // runtime. Use the package's supported Jest implementation so gesture-heavy
 // components can exercise their render contract without booting either runtime.
-jest.mock('react-native-reanimated', () => require('react-native-reanimated/mock'));
+jest.mock('react-native-worklets', () => require('react-native-worklets/lib/module/mock'));
+jest.mock('react-native-reanimated', () => {
+  const mock = require('react-native-reanimated/mock');
+  return {
+    ...mock,
+    useSharedValue: (initial) => {
+      const value = mock.useSharedValue(initial);
+      // Gesture Handler v3 subscribes to mutable gesture configuration even
+      // when the native detector itself is mocked.
+      const listeners = new Map();
+      return new Proxy(value, {
+        get(target, key, receiver) {
+          if (key === 'addListener') return listeners.set.bind(listeners);
+          if (key === 'removeListener') return listeners.delete.bind(listeners);
+          return Reflect.get(target, key, receiver);
+        },
+        set(target, key, next, receiver) {
+          const updated = Reflect.set(target, key, next, receiver);
+          if (updated && key === 'value') for (const listener of listeners.values()) listener(next);
+          return updated;
+        },
+      });
+    },
+  };
+});
+
+jest.mock('@testing-library/react-native', () => {
+  const actual = jest.requireActual('@testing-library/react-native');
+  const React = require('react');
+  // Keep RNTL's live screen getter when replacing render.
+  const descriptors = Object.getOwnPropertyDescriptors(actual);
+  return Object.defineProperties(
+    {},
+    {
+      ...descriptors,
+      render: {
+        value: (element, options) => {
+          const GestureHandlerRootView = require(
+            'react-native-gesture-handler/lib/module/components/GestureHandlerRootView'
+          ).default;
+          const Wrapper = options?.wrapper;
+          return actual.render(element, {
+            ...options,
+            wrapper: ({ children }) =>
+              React.createElement(
+                GestureHandlerRootView,
+                null,
+                Wrapper ? React.createElement(Wrapper, null, children) : children,
+              ),
+          });
+        },
+      },
+    },
+  );
+});
 
 // react-native-keyboard-controller is native-backed too. Its shipped jest mock
 // renders `KeyboardAwareScrollView` as a plain RN `ScrollView` and
@@ -37,7 +114,7 @@ jest.mock('react-native-keyboard-controller', () =>
   require('react-native-keyboard-controller/jest'),
 );
 
-// Expo 57 resolves vector-icon fonts through the runtime asset registry, where
+// Expo resolves vector-icon fonts through the runtime asset registry, where
 // Jest's numeric font module has no registered Metro asset. Tests exercise our
 // icon wrapper's layout and interaction, not the native font loader, so keep a
 // lightweight host component while preserving every prop for assertions.

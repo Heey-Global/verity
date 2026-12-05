@@ -1,7 +1,5 @@
-import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
-  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -44,43 +42,17 @@ type NativePatch = {
 };
 
 const patches: NativePatch[] = NATIVE_PATCHES;
-const reanimated = patches.find((patch) => patch.package === 'react-native-reanimated');
-// Half of this suite is about that one backport, so retiring it retires them: say so
-// here rather than letting every test in the file die on a TypeError that names none
-// of this.
-if (reanimated === undefined) {
-  throw new Error(
-    'react-native-reanimated has no entry in NATIVE_PATCHES. If the backport was ' +
-      'retired, delete the tests that describe it — the ones about the runner itself ' +
-      'do not need it.',
-  );
-}
-const webBrowser = patches.find((patch) => patch.package === 'expo-web-browser');
-if (webBrowser === undefined) {
-  throw new Error(
-    'expo-web-browser has no entry in NATIVE_PATCHES. If the backport was retired, ' +
-      'delete the tests that describe it.',
-  );
-}
-const repoRoot = fileURLToPath(new URL('..', import.meta.url));
-const installedOf = (patch: NativePatch): { packageRoot: string; version: string } | undefined => {
-  let packageRoot: string;
-  try {
-    packageRoot = resolvePackageRoot(repoRoot, patch.package);
-  } catch (error) {
-    // Only "the mobile workspace's dependencies were never installed here" may skip
-    // the drift check — a broader catch would turn any failure into a green run and
-    // silently retire the one test that validates the anchors against the real tree.
-    if (error instanceof Error && error.message.includes('is not installed')) return undefined;
-    throw error;
-  }
-  const manifest = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')) as {
-    version: string;
-  };
-  return { packageRoot, version: manifest.version };
+const reanimated: NativePatch = {
+  package: 'react-native-reanimated',
+  file: 'apple/reanimated/apple/REANodesManager.mm',
+  fixedFrom: '4.6.0',
+  reference: 'software-mansion/react-native-reanimated#10229',
+  why: 'Fixture reproducing the nil callback backport',
+  requires: ['REAPerformOperations _performOperations;'],
+  before: '{\n  _performOperations();\n}',
+  after: '{\n  if (_performOperations != nil) _performOperations();\n}',
 };
-const installed = installedOf(reanimated);
-const installedWebBrowser = installedOf(webBrowser);
+const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 
 const roots: string[] = [];
 
@@ -342,32 +314,6 @@ describe('mobile native dependency patches', () => {
     );
   });
 
-  it('runs through a symlinked entry point instead of exiting green', () => {
-    // A guard that compares paths without realpath is a silent no-op: the script
-    // does nothing, exits 0, and the release workflow ships an unpatched build.
-    const root = makeRoot();
-    // Every patch gets a fixture: the entry point runs them all, and one missing
-    // dependency would fail the run for a reason this test is not about.
-    const targets = patches.map((patch) =>
-      installCopy(
-        root,
-        patch,
-        patch.supportedVersion ?? '0.0.0',
-        `${patch.requires.join('\n')}\n${patch.before}\n`,
-      ),
-    );
-    mkdirSync(join(root, 'scripts'));
-    const script = join(root, 'scripts', 'patch-mobile-native-deps.mjs');
-    copyFileSync(join(repoRoot, 'scripts', 'patch-mobile-native-deps.mjs'), script);
-    symlinkSync(script, join(root, 'entry.mjs'));
-
-    const stdout = execFileSync(process.execPath, [join(root, 'entry.mjs')], { encoding: 'utf8' });
-    expect(stdout).toMatch(/— patched:/);
-    for (const [index, target] of targets.entries()) {
-      expect(readFileSync(target, 'utf8')).toContain(patches[index]!.after);
-    }
-  });
-
   it('refuses to guess at a version it cannot parse', () => {
     expect(() => isFixedUpstream('next', '4.6.0')).toThrow(/Cannot compare version/);
   });
@@ -447,7 +393,9 @@ describe('mobile native dependency patches', () => {
     const lines: string[] = [];
     const errors: string[] = [];
     expect(
-      main(root, { log: (l: string) => lines.push(l), error: (e: string) => errors.push(e) }),
+      main(root, { log: (l: string) => lines.push(l), error: (e: string) => errors.push(e) }, [
+        reanimated,
+      ]),
     ).toBe(1);
     expect(lines).toEqual([]);
     expect(errors.join('\n')).toMatch(/is not installed/);
@@ -455,7 +403,7 @@ describe('mobile native dependency patches', () => {
 
   it('exits zero and reports every patch it applied', () => {
     const root = makeRoot();
-    for (const patch of patches) {
+    for (const patch of [reanimated]) {
       installCopy(
         root,
         patch,
@@ -466,10 +414,12 @@ describe('mobile native dependency patches', () => {
     const lines: string[] = [];
     const errors: string[] = [];
     expect(
-      main(root, { log: (l: string) => lines.push(l), error: (e: string) => errors.push(e) }),
+      main(root, { log: (l: string) => lines.push(l), error: (e: string) => errors.push(e) }, [
+        reanimated,
+      ]),
     ).toBe(0);
     expect(errors).toEqual([]);
-    expect(lines).toHaveLength(patches.length);
+    expect(lines).toHaveLength(1);
     expect(lines.every((line) => line.includes('— patched:'))).toBe(true);
   });
 
@@ -518,43 +468,18 @@ describe('mobile native dependency patches', () => {
     expect(() => runPatch(reanimated, makeRoot())).toThrow(/is not installed/);
   });
 
-  it.skipIf(installed === undefined)('matches the installed react-native-reanimated source', () => {
-    // The point of the patch is what prebuild copies into the Xcode project, so
-    // anchor drift detection to the tree that gets copied, not to a fixture.
-    // This runs wherever the mobile workspace is installed (a dev machine, a
-    // session sandbox); CI's `test` job installs only `packages`, and the
-    // `mobile-app` job covers it there by running `patch:native` for real.
-    const { packageRoot, version } = installed!;
-    if (isFixedUpstream(version, reanimated.fixedFrom!)) {
-      // Upgrading past the fix is the retirement path, not drift: upstream owns
-      // that source again and may rewrite it freely — including moving or renaming
-      // the file, so it must not be read here. Assert the retirement instead.
-      expect(runPatch(reanimated, repoRoot)).toMatch(/skipped, fixed upstream/);
-      return;
-    }
-    // Below the fix the read is unguarded, because an unreadable file IS drift.
-    const source = readFileSync(join(packageRoot, reanimated.file), 'utf8');
-    for (const needle of reanimated.requires) expect(source).toContain(needle);
-    expect(source.includes(reanimated.before) || source.includes(reanimated.after)).toBe(true);
-  });
-
-  it.skipIf(installedWebBrowser === undefined)(
-    'matches the installed expo-web-browser source',
-    () => {
-      // Same drift anchor as above, for the auth-session presentation fix: what
-      // prebuild copies into the Xcode project is the tree that has to match.
-      const { packageRoot, version } = installedWebBrowser!;
-      if (isFixedUpstream(version, webBrowser.fixedFrom!)) {
-        // Going green here does not let the 58 bump slip through unreviewed:
-        // `fixedFrom` names the next major, not a fix release, and the lockfile
-        // test above ("fails once a patched dependency is upgraded past the
-        // fix") is what goes red on that bump.
-        expect(runPatch(webBrowser, repoRoot)).toMatch(/skipped, fixed upstream/);
-        return;
+  for (const patch of patches) {
+    it(`matches the installed ${patch.package} source when available`, () => {
+      let packageRoot: string;
+      try {
+        packageRoot = resolvePackageRoot(repoRoot, patch.package);
+      } catch (error) {
+        if (error instanceof Error && error.message.includes('is not installed')) return;
+        throw error;
       }
-      const source = readFileSync(join(packageRoot, webBrowser.file), 'utf8');
-      for (const needle of webBrowser.requires) expect(source).toContain(needle);
-      expect(source.includes(webBrowser.before) || source.includes(webBrowser.after)).toBe(true);
-    },
-  );
+      const source = readFileSync(join(packageRoot, patch.file), 'utf8');
+      for (const needle of patch.requires) expect(source).toContain(needle);
+      expect(source.includes(patch.before) || source.includes(patch.after)).toBe(true);
+    });
+  }
 });

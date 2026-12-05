@@ -6,9 +6,9 @@ it('defaults to the current design and remembers the preview per device', async 
   // nothing earlier can have loaded or changed it.
   const { setNewDesignEnabled, useNewDesign } =
     jest.requireActual<typeof import('./homePreferences')>('./homePreferences');
-  const { result } = renderHook(() => useNewDesign());
+  const { result } = await renderHook(() => useNewDesign());
   expect(result.current).toBe(false);
-  act(() => setNewDesignEnabled(true));
+  await act(() => setNewDesignEnabled(true));
   expect(result.current).toBe(true);
   await waitFor(async () =>
     expect(JSON.parse((await AsyncStorage.getItem('verity.home.preferences')) ?? '{}')).toEqual({

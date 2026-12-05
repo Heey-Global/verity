@@ -95,7 +95,7 @@ describe('settings/services/mcp — the list', () => {
         listHttpMcpConnections: jest.fn().mockResolvedValue([connection]),
       }),
     );
-    render(<McpConnectionsScreen />);
+    await render(<McpConnectionsScreen />);
 
     expect(await screen.findByText(connection.name)).toBeOnTheScreen();
     expect(screen.getByText(connection.url)).toBeOnTheScreen();
@@ -110,7 +110,7 @@ describe('settings/services/mcp — the list', () => {
       .mockResolvedValueOnce([])
       .mockResolvedValue([makeConnection({ name: 'drive' })]);
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked', { listHttpMcpConnections }));
-    render(<McpConnectionsScreen />);
+    await render(<McpConnectionsScreen />);
 
     expect(await screen.findByText('No MCP connections yet.')).toBeOnTheScreen();
     await act(async () => refocus());
@@ -124,7 +124,7 @@ describe('settings/services/mcp — the list', () => {
       .mockReturnValueOnce(first.promise)
       .mockResolvedValueOnce([makeConnection({ name: 'newest' })]);
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked', { listHttpMcpConnections }));
-    render(<McpConnectionsScreen />);
+    await render(<McpConnectionsScreen />);
 
     await act(async () => refocus());
     expect(await screen.findByText('newest')).toBeOnTheScreen();
@@ -136,9 +136,9 @@ describe('settings/services/mcp — the list', () => {
 
   it('leads to the add screen rather than expanding a form in place', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-    render(<McpConnectionsScreen />);
+    await render(<McpConnectionsScreen />);
 
-    fireEvent.press(await screen.findByLabelText('Add connection'));
+    await fireEvent.press(await screen.findByLabelText('Add connection'));
     expect(mockPush).toHaveBeenCalledWith('/settings/services/mcp/new');
     expect(screen.queryByLabelText('Remote HTTPS MCP URL')).toBeNull();
   });
@@ -149,7 +149,7 @@ describe('settings/services/mcp — the list', () => {
         listHttpMcpConnections: jest.fn().mockResolvedValue([OAUTH_CONNECTION]),
       }),
     );
-    render(<McpConnectionsScreen />);
+    await render(<McpConnectionsScreen />);
 
     expect(await screen.findByText('Not authorized')).toBeOnTheScreen();
     expect(screen.getByLabelText(`Connect OAuth for ${OAUTH_CONNECTION.name}`)).toBeOnTheScreen();
@@ -169,9 +169,11 @@ describe('settings/services/mcp — the list', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient('unlocked', { listHttpMcpConnections, completeHttpMcpOAuth }),
     );
-    render(<McpConnectionsScreen />);
+    await render(<McpConnectionsScreen />);
 
-    fireEvent.press(await screen.findByLabelText(`Connect OAuth for ${OAUTH_CONNECTION.name}`));
+    await fireEvent.press(
+      await screen.findByLabelText(`Connect OAuth for ${OAUTH_CONNECTION.name}`),
+    );
 
     await waitFor(() => expect(completeHttpMcpOAuth).toHaveBeenCalledTimes(1));
     expect(completeHttpMcpOAuth.mock.calls[0]?.[0]).toBe(OAUTH_CONNECTION.id);
@@ -189,9 +191,11 @@ describe('settings/services/mcp — the list', () => {
         completeHttpMcpOAuth,
       }),
     );
-    render(<McpConnectionsScreen />);
+    await render(<McpConnectionsScreen />);
 
-    fireEvent.press(await screen.findByLabelText(`Connect OAuth for ${OAUTH_CONNECTION.name}`));
+    await fireEvent.press(
+      await screen.findByLabelText(`Connect OAuth for ${OAUTH_CONNECTION.name}`),
+    );
 
     await waitFor(() =>
       expect(screen.getByLabelText(`Connect OAuth for ${OAUTH_CONNECTION.name}`)).toBeEnabled(),
@@ -210,9 +214,9 @@ describe('settings/services/mcp — the list', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient('unlocked', { listHttpMcpConnections, deleteHttpMcpConnection }),
     );
-    render(<McpConnectionsScreen />);
+    await render(<McpConnectionsScreen />);
 
-    fireEvent.press(await screen.findByLabelText(`Remove ${connection.name} MCP connection`));
+    await fireEvent.press(await screen.findByLabelText(`Remove ${connection.name} MCP connection`));
     expect(deleteHttpMcpConnection).not.toHaveBeenCalled();
 
     // The confirmation says what else it takes with it — removing a connection
@@ -220,7 +224,7 @@ describe('settings/services/mcp — the list', () => {
     expect(
       screen.getByText(`This also removes ${connection.name} from every project.`),
     ).toBeOnTheScreen();
-    fireEvent.press(screen.getByRole('button', { name: 'Remove connection' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Remove connection' }));
 
     await waitFor(() => expect(deleteHttpMcpConnection).toHaveBeenCalledWith(connection.id));
     expect(await screen.findByText('No MCP connections yet.')).toBeOnTheScreen();
@@ -232,7 +236,7 @@ describe('settings/services/mcp — the list', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient('unlocked', { listHttpMcpConnections: null }),
     );
-    render(<McpConnectionsScreen />);
+    await render(<McpConnectionsScreen />);
 
     expect(await screen.findByText('No MCP connections yet.')).toBeOnTheScreen();
     expect(screen.queryByText('Could not load MCP connections.')).toBeNull();
@@ -245,14 +249,14 @@ describe('settings/services/mcp — the list', () => {
         listHttpMcpConnections: jest.fn().mockRejectedValue(new Error('offline')),
       }),
     );
-    render(<McpConnectionsScreen />);
+    await render(<McpConnectionsScreen />);
 
     expect(await screen.findByText('Could not load MCP connections.')).toBeOnTheScreen();
   });
 
-  it('renders a not-connected message when no server URL is configured', () => {
+  it('renders a not-connected message when no server URL is configured', async () => {
     mockCreateVerityClient.mockReturnValue(null);
-    render(<McpConnectionsScreen />);
+    await render(<McpConnectionsScreen />);
     expect(screen.getByText('Not connected')).toBeOnTheScreen();
   });
 });
@@ -260,14 +264,14 @@ describe('settings/services/mcp — the list', () => {
 describe('settings/services/mcp/new — adding one', () => {
   it('will not submit until it has a name and a URL', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-    render(<NewMcpConnectionScreen />);
+    await render(<NewMcpConnectionScreen />);
 
     const add = await screen.findByLabelText('Add MCP connection');
     expect(add).toBeDisabled();
 
-    fireEvent.changeText(screen.getByLabelText('Connection name'), 'gmail');
+    await fireEvent.changeText(screen.getByLabelText('Connection name'), 'gmail');
     expect(add).toBeDisabled();
-    fireEvent.changeText(
+    await fireEvent.changeText(
       screen.getByLabelText('Remote HTTPS MCP URL'),
       'https://mcp.example.test/gmail',
     );
@@ -279,10 +283,10 @@ describe('settings/services/mcp/new — adding one', () => {
   it('explains a name the server would reject and suggests one it accepts', async () => {
     const createHttpMcpConnection = jest.fn();
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked', { createHttpMcpConnection }));
-    render(<NewMcpConnectionScreen />);
+    await render(<NewMcpConnectionScreen />);
 
-    fireEvent.changeText(await screen.findByLabelText('Connection name'), 'Heey Docs Privat');
-    fireEvent.changeText(
+    await fireEvent.changeText(await screen.findByLabelText('Connection name'), 'Heey Docs Privat');
+    await fireEvent.changeText(
       screen.getByLabelText('Remote HTTPS MCP URL'),
       'https://mcp.example.test/mcp/privat',
     );
@@ -292,7 +296,7 @@ describe('settings/services/mcp/new — adding one', () => {
     const add = screen.getByLabelText('Add MCP connection');
     expect(add).toBeDisabled();
 
-    fireEvent.changeText(screen.getByLabelText('Connection name'), 'heey-docs-privat');
+    await fireEvent.changeText(screen.getByLabelText('Connection name'), 'heey-docs-privat');
     expect(screen.queryByText('Invalid name')).toBeNull();
     await waitFor(() => expect(add).toBeEnabled());
     expect(createHttpMcpConnection).not.toHaveBeenCalled();
@@ -301,14 +305,14 @@ describe('settings/services/mcp/new — adding one', () => {
   it('creates an unauthenticated connection and returns to the list', async () => {
     const createHttpMcpConnection = jest.fn().mockResolvedValue(undefined);
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked', { createHttpMcpConnection }));
-    render(<NewMcpConnectionScreen />);
+    await render(<NewMcpConnectionScreen />);
 
-    fireEvent.changeText(await screen.findByLabelText('Connection name'), 'gmail');
-    fireEvent.changeText(
+    await fireEvent.changeText(await screen.findByLabelText('Connection name'), 'gmail');
+    await fireEvent.changeText(
       screen.getByLabelText('Remote HTTPS MCP URL'),
       'https://mcp.example.test/gmail',
     );
-    fireEvent.press(screen.getByLabelText('Add MCP connection'));
+    await fireEvent.press(screen.getByLabelText('Add MCP connection'));
 
     await waitFor(() => expect(createHttpMcpConnection).toHaveBeenCalledTimes(1));
     expect(createHttpMcpConnection.mock.calls[0]?.[0]).toEqual({
@@ -324,16 +328,16 @@ describe('settings/services/mcp/new — adding one', () => {
     const created = deferred<void>();
     const createHttpMcpConnection = jest.fn().mockReturnValue(created.promise);
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked', { createHttpMcpConnection }));
-    render(<NewMcpConnectionScreen />);
+    await render(<NewMcpConnectionScreen />);
 
-    fireEvent.changeText(await screen.findByLabelText('Connection name'), 'gmail');
-    fireEvent.changeText(
+    await fireEvent.changeText(await screen.findByLabelText('Connection name'), 'gmail');
+    await fireEvent.changeText(
       screen.getByLabelText('Remote HTTPS MCP URL'),
       'https://mcp.example.test/gmail',
     );
     const add = screen.getByLabelText('Add MCP connection');
-    fireEvent.press(add);
-    fireEvent.press(add);
+    await fireEvent.press(add);
+    await fireEvent.press(add);
 
     expect(createHttpMcpConnection).toHaveBeenCalledTimes(1);
     await act(async () => created.resolve());
@@ -342,15 +346,18 @@ describe('settings/services/mcp/new — adding one', () => {
   it('sends a pasted Authorization header as a static credential', async () => {
     const createHttpMcpConnection = jest.fn().mockResolvedValue(undefined);
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked', { createHttpMcpConnection }));
-    render(<NewMcpConnectionScreen />);
+    await render(<NewMcpConnectionScreen />);
 
-    fireEvent.changeText(await screen.findByLabelText('Connection name'), 'internal');
-    fireEvent.changeText(
+    await fireEvent.changeText(await screen.findByLabelText('Connection name'), 'internal');
+    await fireEvent.changeText(
       screen.getByLabelText('Remote HTTPS MCP URL'),
       'https://mcp.example.test/internal',
     );
-    fireEvent.changeText(screen.getByLabelText('Authorization header'), 'Bearer token-fixture');
-    fireEvent.press(screen.getByLabelText('Add MCP connection'));
+    await fireEvent.changeText(
+      screen.getByLabelText('Authorization header'),
+      'Bearer token-fixture',
+    );
+    await fireEvent.press(screen.getByLabelText('Add MCP connection'));
 
     await waitFor(() => expect(createHttpMcpConnection).toHaveBeenCalledTimes(1));
     expect(createHttpMcpConnection.mock.calls[0]?.[0]).toEqual({
@@ -372,19 +379,19 @@ describe('settings/services/mcp/new — adding one', () => {
     const api = makeClient('unlocked', { createHttpMcpConnection });
     Object.assign(api, { discoverHttpMcpOAuth });
     mockCreateVerityClient.mockReturnValue(api);
-    render(<NewMcpConnectionScreen />);
-    fireEvent.changeText(await screen.findByLabelText('Connection name'), 'tools');
-    fireEvent.changeText(
+    await render(<NewMcpConnectionScreen />);
+    await fireEvent.changeText(await screen.findByLabelText('Connection name'), 'tools');
+    await fireEvent.changeText(
       screen.getByLabelText('Remote HTTPS MCP URL'),
       'https://tools.example/mcp',
     );
-    fireEvent.press(screen.getByText('Use OAuth 2.0'));
-    fireEvent.press(screen.getByText('Detect OAuth settings'));
+    await fireEvent.press(screen.getByText('Use OAuth 2.0'));
+    await fireEvent.press(screen.getByText('Detect OAuth settings'));
     expect(
       await screen.findByText('OAuth detected. Verity can register a client automatically.'),
     ).toBeOnTheScreen();
     expect(screen.getByLabelText('Add MCP connection')).toBeEnabled();
-    fireEvent.press(screen.getByLabelText('Add MCP connection'));
+    await fireEvent.press(screen.getByLabelText('Add MCP connection'));
     await waitFor(() =>
       expect(createHttpMcpConnection).toHaveBeenCalledWith({
         name: 'tools',
@@ -408,17 +415,17 @@ describe('settings/services/mcp/new — adding one', () => {
       }),
     });
     mockCreateVerityClient.mockReturnValue(api);
-    render(<NewMcpConnectionScreen />);
-    fireEvent.changeText(await screen.findByLabelText('Connection name'), 'tools');
-    fireEvent.changeText(
+    await render(<NewMcpConnectionScreen />);
+    await fireEvent.changeText(await screen.findByLabelText('Connection name'), 'tools');
+    await fireEvent.changeText(
       screen.getByLabelText('Remote HTTPS MCP URL'),
       'https://tools.example/mcp',
     );
-    fireEvent.press(screen.getByText('Use OAuth 2.0'));
-    fireEvent.press(screen.getByText('Detect OAuth settings'));
+    await fireEvent.press(screen.getByText('Use OAuth 2.0'));
+    await fireEvent.press(screen.getByText('Detect OAuth settings'));
     await screen.findByText('OAuth detected. This provider requires your own OAuth client ID.');
     expect(screen.getByLabelText('Add MCP connection')).toBeDisabled();
-    fireEvent.changeText(screen.getByLabelText('OAuth client ID'), 'client');
+    await fireEvent.changeText(screen.getByLabelText('OAuth client ID'), 'client');
     expect(screen.getByLabelText('Add MCP connection')).toBeEnabled();
   });
 
@@ -426,22 +433,25 @@ describe('settings/services/mcp/new — adding one', () => {
     const api = makeClient('unlocked');
     Object.assign(api, { discoverHttpMcpOAuth: jest.fn().mockRejectedValue(new Error('missing')) });
     mockCreateVerityClient.mockReturnValue(api);
-    render(<NewMcpConnectionScreen />);
-    fireEvent.changeText(await screen.findByLabelText('Connection name'), 'tools');
-    fireEvent.changeText(
+    await render(<NewMcpConnectionScreen />);
+    await fireEvent.changeText(await screen.findByLabelText('Connection name'), 'tools');
+    await fireEvent.changeText(
       screen.getByLabelText('Remote HTTPS MCP URL'),
       'https://tools.example/mcp',
     );
-    fireEvent.press(screen.getByText('Use OAuth 2.0'));
-    fireEvent.press(screen.getByText('Detect OAuth settings'));
+    await fireEvent.press(screen.getByText('Use OAuth 2.0'));
+    await fireEvent.press(screen.getByText('Detect OAuth settings'));
     await screen.findByLabelText('Authorization endpoint');
     expect(screen.getByLabelText('Add MCP connection')).toBeDisabled();
-    fireEvent.changeText(screen.getByLabelText('OAuth client ID'), 'client');
-    fireEvent.changeText(
+    await fireEvent.changeText(screen.getByLabelText('OAuth client ID'), 'client');
+    await fireEvent.changeText(
       screen.getByLabelText('Authorization endpoint'),
       'https://identity.example/authorize',
     );
-    fireEvent.changeText(screen.getByLabelText('Token endpoint'), 'https://identity.example/token');
+    await fireEvent.changeText(
+      screen.getByLabelText('Token endpoint'),
+      'https://identity.example/token',
+    );
     expect(screen.getByLabelText('Add MCP connection')).toBeEnabled();
     expect(screen.getByText('Copy callback URL')).toBeOnTheScreen();
   });
@@ -458,14 +468,14 @@ describe('settings/services/mcp/new — adding one', () => {
         .mockRejectedValue(new VerityApiError(400, reason, { code: 'address_refused' })),
     });
     mockCreateVerityClient.mockReturnValue(api);
-    render(<NewMcpConnectionScreen />);
-    fireEvent.changeText(await screen.findByLabelText('Connection name'), 'docs');
-    fireEvent.changeText(
+    await render(<NewMcpConnectionScreen />);
+    await fireEvent.changeText(await screen.findByLabelText('Connection name'), 'docs');
+    await fireEvent.changeText(
       screen.getByLabelText('Remote HTTPS MCP URL'),
       'https://heey-docs.example.ts.net/mcp/privat',
     );
-    fireEvent.press(screen.getByText('Use OAuth 2.0'));
-    fireEvent.press(screen.getByText('Detect OAuth settings'));
+    await fireEvent.press(screen.getByText('Use OAuth 2.0'));
+    await fireEvent.press(screen.getByText('Detect OAuth settings'));
 
     expect(await screen.findByText('OAuth not detected')).toBeOnTheScreen();
     expect(
@@ -488,14 +498,14 @@ describe('settings/services/mcp/new — adding one', () => {
       discoverHttpMcpOAuth: jest.fn().mockRejectedValue(failure),
     });
     mockCreateVerityClient.mockReturnValue(api);
-    render(<NewMcpConnectionScreen />);
-    fireEvent.changeText(await screen.findByLabelText('Connection name'), 'docs');
-    fireEvent.changeText(
+    await render(<NewMcpConnectionScreen />);
+    await fireEvent.changeText(await screen.findByLabelText('Connection name'), 'docs');
+    await fireEvent.changeText(
       screen.getByLabelText('Remote HTTPS MCP URL'),
       'https://tools.example/mcp',
     );
-    fireEvent.press(screen.getByText('Use OAuth 2.0'));
-    fireEvent.press(screen.getByText('Detect OAuth settings'));
+    await fireEvent.press(screen.getByText('Use OAuth 2.0'));
+    await fireEvent.press(screen.getByText('Detect OAuth settings'));
 
     expect(
       await screen.findByText('Check the URL or enter the provider settings under Advanced.'),
@@ -505,19 +515,22 @@ describe('settings/services/mcp/new — adding one', () => {
   it('explains a rejected connection instead of leaving the button silent', async () => {
     const createHttpMcpConnection = jest.fn().mockRejectedValue(new Error('bad url'));
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked', { createHttpMcpConnection }));
-    render(<NewMcpConnectionScreen />);
+    await render(<NewMcpConnectionScreen />);
 
-    fireEvent.changeText(await screen.findByLabelText('Connection name'), 'gmail');
-    fireEvent.changeText(screen.getByLabelText('Remote HTTPS MCP URL'), 'http://10.0.0.1/mcp');
-    fireEvent.press(screen.getByLabelText('Add MCP connection'));
+    await fireEvent.changeText(await screen.findByLabelText('Connection name'), 'gmail');
+    await fireEvent.changeText(
+      screen.getByLabelText('Remote HTTPS MCP URL'),
+      'http://10.0.0.1/mcp',
+    );
+    await fireEvent.press(screen.getByLabelText('Add MCP connection'));
 
     expect(await screen.findByText('bad url')).toBeOnTheScreen();
     expect(mockBack).not.toHaveBeenCalled();
   });
 
-  it('renders a not-connected message when no server URL is configured', () => {
+  it('renders a not-connected message when no server URL is configured', async () => {
     mockCreateVerityClient.mockReturnValue(null);
-    render(<NewMcpConnectionScreen />);
+    await render(<NewMcpConnectionScreen />);
     expect(screen.getByText('Not connected')).toBeOnTheScreen();
   });
 });

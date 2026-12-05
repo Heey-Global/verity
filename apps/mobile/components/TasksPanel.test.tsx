@@ -1,7 +1,6 @@
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 import { act, render, fireEvent } from '@testing-library/react-native';
 import { TasksPanel } from './TasksPanel';
-import { FileRowActions } from './files/FileRowActions';
 import { Alert } from 'react-native';
 import { router } from 'expo-router';
 import { dispatchTasks } from '../lib/taskDispatch';
@@ -9,6 +8,30 @@ import { saveTaskPreferences } from '../lib/taskPreferences';
 import { createVerityClient } from '../lib/client';
 import { patchTask, removeTask, useTasks } from '../lib/tasksStore';
 import type { Task } from '@verity/mobile';
+jest.mock('./files/FileRowActions', () => {
+  const actual =
+    jest.requireActual<typeof import('./files/FileRowActions')>('./files/FileRowActions');
+  const { View } = require('react-native');
+  return {
+    ...actual,
+    FileRowActions: (props: Parameters<typeof actual.FileRowActions>[0]) => (
+      <View testID="task-file-actions" actionProps={props}>
+        <actual.FileRowActions {...props} />
+      </View>
+    ),
+  };
+});
+jest.mock('react-native-gesture-handler', () => {
+  const actual = jest.requireActual<typeof import('react-native-gesture-handler')>(
+    'react-native-gesture-handler',
+  );
+  return {
+    ...actual,
+    GestureHandlerRootView: (props: Parameters<typeof actual.GestureHandlerRootView>[0]) => (
+      <actual.GestureHandlerRootView {...props} testID="task-gesture-root" />
+    ),
+  };
+});
 jest.mock('../lib/tasksStore', () => ({
   useTasks: jest.fn(),
   useTaskView: jest.fn(),
@@ -72,9 +95,9 @@ const props = {
   onClose: jest.fn(),
   onCapture: jest.fn(),
 };
-it('offers no session action for tasks awaiting project assignment', () => {
+it('offers no session action for tasks awaiting project assignment', async () => {
   jest.mocked(useTasks).mockReturnValue({ tasks: [task], pending: [], conflicts: [] });
-  const ui = render(<TasksPanel {...props} />);
+  const ui = await render(<TasksPanel {...props} />);
   expect(ui.queryByText(/New Session/)).toBeNull();
   expect(ui.queryByText(/This Session/)).toBeNull();
 });
@@ -86,12 +109,12 @@ it.each([
   jest.mocked(dispatchTasks).mockReturnValue(new Promise((done) => (resolve = done)));
   const projectTask = { ...task, projectId: 'p' };
   jest.mocked(useTasks).mockReturnValue({ tasks: [projectTask], pending: [], conflicts: [] });
-  const ui = render(<TasksPanel {...props} context={{ projectId: 'p', sessionId: 's' }} />);
-  fireEvent.press(ui.getByText(label));
+  const ui = await render(<TasksPanel {...props} context={{ projectId: 'p', sessionId: 's' }} />);
+  await fireEvent.press(ui.getByText(label));
   expect(ui.getByText(status)).toBeTruthy();
   expect(ui.getByRole('button', { name: '+ New Session' })).toBeDisabled();
   expect(ui.getByRole('button', { name: '↳ This Session' })).toBeDisabled();
-  fireEvent.press(ui.getByText(label));
+  await fireEvent.press(ui.getByText(label));
   expect(dispatchTasks).toHaveBeenCalledTimes(1);
   expect(dispatchTasks).toHaveBeenCalledWith([projectTask], target);
   expect(props.onClose).not.toHaveBeenCalled();
@@ -113,8 +136,8 @@ it('clears dispatch feedback on failure and allows retry without closing the pan
     pending: [],
     conflicts: [],
   });
-  const ui = render(<TasksPanel {...props} context={{ projectId: 'p', sessionId: 's' }} />);
-  fireEvent.press(ui.getByText('+ New Session'));
+  const ui = await render(<TasksPanel {...props} context={{ projectId: 'p', sessionId: 's' }} />);
+  await fireEvent.press(ui.getByText('+ New Session'));
   await act(async () => reject(new Error('Connection lost')));
   expect(ui.queryByText('Starting new session…')).toBeNull();
   expect(alert).toHaveBeenCalledWith('Task action failed', 'Connection lost');
@@ -122,23 +145,23 @@ it('clears dispatch feedback on failure and allows retry without closing the pan
   expect(router.push).not.toHaveBeenCalled();
   expect(ui.getByRole('button', { name: '+ New Session' })).not.toBeDisabled();
   jest.mocked(dispatchTasks).mockResolvedValue('retry');
-  await act(async () => fireEvent.press(ui.getByText('+ New Session')));
+  await act(async () => await fireEvent.press(ui.getByText('+ New Session')));
   expect(router.push).toHaveBeenCalledWith({ pathname: '/session/[id]', params: { id: 'retry' } });
   alert.mockRestore();
 });
-it('offers both actions only in the matching project session', () => {
+it('offers both actions only in the matching project session', async () => {
   jest
     .mocked(useTasks)
     .mockReturnValue({ tasks: [{ ...task, projectId: 'p' }], pending: [], conflicts: [] });
-  const ui = render(<TasksPanel {...props} context={{ projectId: 'p', sessionId: 's' }} />);
+  const ui = await render(<TasksPanel {...props} context={{ projectId: 'p', sessionId: 's' }} />);
   expect(ui.getByText('+ New Session')).toBeTruthy();
   expect(ui.getByText('↳ This Session')).toBeTruthy();
-  ui.rerender(<TasksPanel {...props} context={{ projectId: 'other', sessionId: 's2' }} />);
-  fireEvent.press(ui.getByLabelText('Project · 1'));
+  await ui.rerender(<TasksPanel {...props} context={{ projectId: 'other', sessionId: 's2' }} />);
+  await fireEvent.press(ui.getByLabelText('Project · 1'));
   expect(ui.getByText('+ New Session')).toBeTruthy();
   expect(ui.queryByText('↳ This Session')).toBeNull();
 });
-it('shows where an assigned task went instead of offering to assign it again', () => {
+it('shows where an assigned task went instead of offering to assign it again', async () => {
   jest.mocked(useTasks).mockReturnValue({
     tasks: [
       { ...task, id: 'mine', title: 'Already here', projectId: 'p', sessionId: 's' },
@@ -147,13 +170,13 @@ it('shows where an assigned task went instead of offering to assign it again', (
     pending: [],
     conflicts: [],
   });
-  const ui = render(<TasksPanel {...props} context={{ projectId: 'p', sessionId: 's' }} />);
+  const ui = await render(<TasksPanel {...props} context={{ projectId: 'p', sessionId: 's' }} />);
   expect(ui.getByText(/in this session/)).toBeTruthy();
   expect(ui.queryByText(/New Session/)).toBeNull();
   expect(ui.queryByText(/This Session/)).toBeNull();
   expect(ui.getAllByText('↳ Open session')).toHaveLength(1);
 });
-it('separates agent steps and includes completed steps in the current session', () => {
+it('separates agent steps and includes completed steps in the current session', async () => {
   jest.mocked(useTasks).mockReturnValue({
     tasks: [
       {
@@ -185,10 +208,10 @@ it('separates agent steps and includes completed steps in the current session', 
     pending: [],
     conflicts: [],
   });
-  const ui = render(<TasksPanel {...props} context={{ projectId: 'p', sessionId: 's' }} />);
+  const ui = await render(<TasksPanel {...props} context={{ projectId: 'p', sessionId: 's' }} />);
   // Nothing of the agent's shows in the operator's list; the section is shut.
   expect(ui.queryByText('Rate-limit login')).toBeNull();
-  fireEvent.press(ui.getByLabelText('Agent'));
+  await fireEvent.press(ui.getByLabelText('Agent'));
   expect(ui.getByText('Rotate tokens')).toBeTruthy();
   expect(ui.getByText('Rate-limit login')).toBeTruthy();
   expect(ui.queryByText('Other session step')).toBeNull();
@@ -196,23 +219,23 @@ it('separates agent steps and includes completed steps in the current session', 
   // Agent steps use the same revealable actions as user tasks.
   expect(
     ui
-      .UNSAFE_getAllByType(FileRowActions)
-      .every((row) => row.props.moveLabel === 'Move to my tasks'),
+      .getAllByTestId('task-file-actions')
+      .every((row) => row.props.actionProps.moveLabel === 'Move to my tasks'),
   ).toBe(true);
-  expect(ui.UNSAFE_getAllByType(FileRowActions)).toHaveLength(2);
+  expect(ui.getAllByTestId('task-file-actions')).toHaveLength(2);
   expect(ui.queryByLabelText('Step actions')).toBeNull();
   expect(ui.queryByLabelText('Session · 1')).toBeNull();
   expect(ui.getAllByText('1/2')).toHaveLength(2);
-  ui.rerender(<TasksPanel {...props} context={{ projectId: 'p', sessionId: 'x' }} />);
+  await ui.rerender(<TasksPanel {...props} context={{ projectId: 'p', sessionId: 'x' }} />);
   expect(ui.getByText('Other session step')).toBeTruthy();
   expect(ui.queryByText('Rotate tokens')).toBeNull();
   expect(ui.queryByText('Rate-limit login')).toBeNull();
   expect(ui.getAllByText('0/1')).toHaveLength(2);
-  ui.rerender(<TasksPanel {...props} context={{ projectId: 'p', sessionId: 'empty' }} />);
+  await ui.rerender(<TasksPanel {...props} context={{ projectId: 'p', sessionId: 'empty' }} />);
   expect(ui.queryByText('Other session step')).toBeNull();
   expect(ui.queryByText('This session')).toBeNull();
   expect(ui.getByText('0/0')).toBeTruthy();
-  ui.rerender(<TasksPanel {...props} />);
+  await ui.rerender(<TasksPanel {...props} />);
   expect(ui.queryByLabelText('Agent')).toBeNull();
   expect(ui.getByLabelText('Mine').props.accessibilityState.selected).toBe(true);
   expect(ui.queryByLabelText('Session · 1')).toBeNull();
@@ -221,26 +244,26 @@ it('separates agent steps and includes completed steps in the current session', 
   expect(ui.queryByText('Rotate tokens')).toBeNull();
   expect(ui.queryByText('Rate-limit login')).toBeNull();
 });
-it('edits the text in place and saves it when the field is left', () => {
+it('edits the text in place and saves it when the field is left', async () => {
   jest.mocked(useTasks).mockReturnValue({ tasks: [task], pending: [], conflicts: [] });
   jest.mocked(patchTask).mockResolvedValue(undefined as never);
-  const ui = render(<TasksPanel {...props} />);
+  const ui = await render(<TasksPanel {...props} />);
   const field = ui.getByDisplayValue('General outcome');
-  fireEvent(field, 'focus');
-  fireEvent.changeText(field, '  Sharper outcome ');
+  await fireEvent(field, 'focus');
+  await fireEvent.changeText(field, '  Sharper outcome ');
   expect(patchTask).not.toHaveBeenCalled();
-  fireEvent(field, 'blur');
+  await fireEvent(field, 'blur');
   expect(patchTask).toHaveBeenCalledWith(task, { title: 'Sharper outcome' });
   // Emptying the field restores the text instead of saving nothing.
   jest.mocked(patchTask).mockClear();
   jest.mocked(removeTask).mockClear();
-  fireEvent(field, 'focus');
-  fireEvent.changeText(field, '   ');
-  fireEvent(field, 'blur');
+  await fireEvent(field, 'focus');
+  await fireEvent.changeText(field, '   ');
+  await fireEvent(field, 'blur');
   expect(patchTask).not.toHaveBeenCalled();
   expect(ui.getByDisplayValue('General outcome')).toBeTruthy();
 });
-it('keeps steps of ended sessions out of the operator list', () => {
+it('keeps steps of ended sessions out of the operator list', async () => {
   jest.mocked(useTasks).mockReturnValue({
     tasks: [
       { ...task, id: 'mine', title: 'My capture', projectId: 'p' },
@@ -256,41 +279,41 @@ it('keeps steps of ended sessions out of the operator list', () => {
     pending: [],
     conflicts: [],
   });
-  const ui = render(<TasksPanel {...props} context={{ projectId: 'p', sessionId: 's' }} />);
+  const ui = await render(<TasksPanel {...props} context={{ projectId: 'p', sessionId: 's' }} />);
   expect(ui.getByDisplayValue('My capture')).toBeTruthy();
   // Their session is gone, so they were dropped server-side; never list them.
   expect(ui.queryByText('Orphaned step')).toBeNull();
 });
 
-it('does not overwrite a concurrent title on blur without typing', () => {
+it('does not overwrite a concurrent title on blur without typing', async () => {
   jest.mocked(patchTask).mockClear();
   jest.mocked(removeTask).mockClear();
   jest.mocked(useTasks).mockReturnValue({ tasks: [task], pending: [], conflicts: [] });
-  const ui = render(<TasksPanel {...props} />);
-  fireEvent(ui.getByLabelText('Task text'), 'focus');
+  const ui = await render(<TasksPanel {...props} />);
+  await fireEvent(ui.getByLabelText('Task text'), 'focus');
   jest.mocked(useTasks).mockReturnValue({
     tasks: [{ ...task, title: 'Remote edit', revision: 2 }],
     pending: [],
     conflicts: [],
   });
-  ui.rerender(<TasksPanel {...props} />);
-  fireEvent(ui.getByLabelText('Task text'), 'blur');
+  await ui.rerender(<TasksPanel {...props} />);
+  await fireEvent(ui.getByLabelText('Task text'), 'blur');
   expect(patchTask).not.toHaveBeenCalled();
   expect(ui.getByDisplayValue('Remote edit')).toBeTruthy();
 });
-it('uses the revision at focus when saving across a concurrent edit', () => {
+it('uses the revision at focus when saving across a concurrent edit', async () => {
   jest.mocked(patchTask).mockClear().mockResolvedValue(undefined);
   jest.mocked(useTasks).mockReturnValue({ tasks: [task], pending: [], conflicts: [] });
-  const ui = render(<TasksPanel {...props} />);
-  fireEvent(ui.getByLabelText('Task text'), 'focus');
-  fireEvent.changeText(ui.getByLabelText('Task text'), 'My edit');
+  const ui = await render(<TasksPanel {...props} />);
+  await fireEvent(ui.getByLabelText('Task text'), 'focus');
+  await fireEvent.changeText(ui.getByLabelText('Task text'), 'My edit');
   jest.mocked(useTasks).mockReturnValue({
     tasks: [{ ...task, title: 'Remote edit', revision: 2 }],
     pending: [],
     conflicts: [],
   });
-  ui.rerender(<TasksPanel {...props} />);
-  fireEvent(ui.getByLabelText('Task text'), 'blur');
+  await ui.rerender(<TasksPanel {...props} />);
+  await fireEvent(ui.getByLabelText('Task text'), 'blur');
   expect(patchTask).toHaveBeenCalledWith(task, { title: 'My edit' });
 });
 
@@ -302,46 +325,46 @@ it('keeps a new draft when an earlier save fails', async () => {
     }),
   );
   jest.mocked(useTasks).mockReturnValue({ tasks: [task], pending: [], conflicts: [] });
-  const ui = render(<TasksPanel {...props} />);
+  const ui = await render(<TasksPanel {...props} />);
   const field = ui.getByLabelText('Task text');
-  fireEvent(field, 'focus');
-  fireEvent.changeText(field, 'First edit');
-  fireEvent(field, 'blur');
-  fireEvent(field, 'focus');
-  fireEvent.changeText(field, 'New draft');
+  await fireEvent(field, 'focus');
+  await fireEvent.changeText(field, 'First edit');
+  await fireEvent(field, 'blur');
+  await fireEvent(field, 'focus');
+  await fireEvent.changeText(field, 'New draft');
   await act(async () => {
     rejectSave(new Error('Offline'));
   });
   expect(ui.getByDisplayValue('New draft')).toBeTruthy();
 });
 
-it('starts legacy tasks collapsed when a project is current and removes empty copy', () => {
+it('starts legacy tasks collapsed when a project is current and removes empty copy', async () => {
   jest.mocked(useTasks).mockReturnValue({
     tasks: [task, { ...task, id: 'p-task', title: 'Project task', projectId: 'p' }],
     pending: [],
     conflicts: [],
   });
-  const ui = render(<TasksPanel {...props} context={{ projectId: 'p', sessionId: 's' }} />);
+  const ui = await render(<TasksPanel {...props} context={{ projectId: 'p', sessionId: 's' }} />);
   expect(ui.queryByDisplayValue(task.title)).toBeNull();
-  fireEvent.press(ui.getByLabelText('Assign to project · 1'));
+  await fireEvent.press(ui.getByLabelText('Assign to project · 1'));
   expect(ui.getByDisplayValue(task.title)).toBeTruthy();
   expect(ui.queryByText(/Nothing.*here|Nothing captured/)).toBeNull();
 });
 it('remembers Agent across reopening and falls back from unavailable Issues', async () => {
   jest.mocked(useTasks).mockReturnValue({ tasks: [], pending: [], conflicts: [] });
   const sessionContext = { projectId: 'p', sessionId: 's' };
-  let ui = render(<TasksPanel {...props} context={sessionContext} />);
-  fireEvent.press(ui.getByLabelText('Agent'));
+  let ui = await render(<TasksPanel {...props} context={sessionContext} />);
+  await fireEvent.press(ui.getByLabelText('Agent'));
   expect(saveTaskPreferences).toHaveBeenCalledWith({ tab: 'agent' });
-  ui.unmount();
-  ui = render(<TasksPanel {...props} context={sessionContext} />);
+  await ui.unmount();
+  ui = await render(<TasksPanel {...props} context={sessionContext} />);
   expect(ui.getByLabelText('Agent').props.accessibilityState.selected).toBe(true);
-  ui.rerender(<TasksPanel {...props} />);
+  await ui.rerender(<TasksPanel {...props} />);
   expect(ui.queryByLabelText('Agent')).toBeNull();
   expect(ui.getByLabelText('Mine').props.accessibilityState.selected).toBe(true);
-  ui.unmount();
+  await ui.unmount();
   await saveTaskPreferences({ tab: 'issues' });
-  ui = render(<TasksPanel {...props} />);
+  ui = await render(<TasksPanel {...props} />);
   expect(ui.getByLabelText('Mine').props.accessibilityState.selected).toBe(true);
   expect(ui.queryByLabelText('GitHub Issues')).toBeNull();
 });
@@ -365,7 +388,7 @@ it('shows GitHub Issues only for a connected project and hides Mine while select
     ]),
     listSessions: jest.fn(async () => []),
   } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
-  const ui = render(
+  const ui = await render(
     <TasksPanel
       {...props}
       projects={[{ id: 'p', owner: 'acme', repo: 'app', kind: 'github' } as never]}
@@ -373,10 +396,10 @@ it('shows GitHub Issues only for a connected project and hides Mine while select
     />,
   );
   await act(async () => {});
-  fireEvent.press(ui.getByLabelText('GitHub Issues'));
+  await fireEvent.press(ui.getByLabelText('GitHub Issues'));
   expect(ui.queryByDisplayValue(task.title)).toBeNull();
   expect(ui.getByText('Assigned to me')).toBeTruthy();
-  ui.rerender(<TasksPanel {...props} />);
+  await ui.rerender(<TasksPanel {...props} />);
   expect(ui.queryByLabelText('GitHub Issues')).toBeNull();
   expect(ui.getByLabelText('Mine').props.accessibilityState.selected).toBe(true);
   jest.mocked(createVerityClient).mockReturnValue(null);
@@ -386,7 +409,7 @@ it('selects a project outside a session and remembers it for capture', async () 
   jest
     .mocked(useTasks)
     .mockReturnValue({ tasks: [{ ...task, projectId: 'p' }], pending: [], conflicts: [] });
-  const ui = render(
+  const ui = await render(
     <TasksPanel
       {...props}
       projects={[
@@ -406,38 +429,38 @@ it('selects a project outside a session and remembers it for capture', async () 
     />,
   );
   expect(ui.queryByDisplayValue(task.title)).toBeNull();
-  await act(async () => fireEvent.press(ui.getAllByText('Project')[0]!));
+  await act(async () => await fireEvent.press(ui.getAllByText('Project')[0]!));
   expect(ui.getByDisplayValue(task.title)).toBeTruthy();
   expect(saveTaskPreferences).toHaveBeenCalledWith({ projectId: 'p' });
   expect(ui.queryByText('General')).toBeNull();
 });
 
-it('keeps the full description behind an accessible expandable control', () => {
+it('keeps the full description behind an accessible expandable control', async () => {
   const detail = 'The complete original spoken request with all its context.';
   jest
     .mocked(useTasks)
     .mockReturnValue({ tasks: [{ ...task, detail }], pending: [], conflicts: [] });
-  const ui = render(<TasksPanel {...props} />);
+  const ui = await render(<TasksPanel {...props} />);
   expect(ui.queryByText(detail)).toBeNull();
-  fireEvent.press(ui.getByText('Show description'));
+  await fireEvent.press(ui.getByText('Show description'));
   expect(ui.getByText(detail)).toBeTruthy();
   expect(
     ui.getByRole('button', { name: 'Hide description' }).props.accessibilityState.expanded,
   ).toBe(true);
-  fireEvent.press(ui.getByText('Hide description'));
+  await fireEvent.press(ui.getByText('Hide description'));
   expect(ui.queryByText(detail)).toBeNull();
 });
 
 it.each(['pending', 'failed'] as const)(
   'shows only the original description while title generation is %s',
-  (titleGenerationStatus) => {
+  async (titleGenerationStatus) => {
     const detail = 'Please make the spoken tasks easier to read while preserving all the details.';
     jest.mocked(useTasks).mockReturnValue({
       tasks: [{ ...task, title: 'Internal fallback', detail, titleGenerationStatus }],
       pending: [],
       conflicts: [],
     });
-    const ui = render(<TasksPanel {...props} />);
+    const ui = await render(<TasksPanel {...props} />);
     expect(ui.getByDisplayValue(detail)).toBeTruthy();
     expect(ui.queryByDisplayValue('Internal fallback')).toBeNull();
     expect(ui.queryByText('Show description')).toBeNull();
@@ -446,15 +469,15 @@ it.each(['pending', 'failed'] as const)(
       pending: [],
       conflicts: [],
     });
-    ui.rerender(<TasksPanel {...props} />);
+    await ui.rerender(<TasksPanel {...props} />);
     expect(ui.getByDisplayValue('Improve spoken tasks')).toBeTruthy();
     expect(ui.queryByDisplayValue(detail)).toBeNull();
-    fireEvent.press(ui.getByText('Show description'));
+    await fireEvent.press(ui.getByText('Show description'));
     expect(ui.getByText(detail)).toBeTruthy();
   },
 );
 
-it('preserves a focused description edit when generation switches to a title', () => {
+it('preserves a focused description edit when generation switches to a title', async () => {
   const detail = 'Please improve spoken task capture and preserve every detail.';
   const pendingTask = {
     ...task,
@@ -464,23 +487,23 @@ it('preserves a focused description edit when generation switches to a title', (
   };
   jest.mocked(useTasks).mockReturnValue({ tasks: [pendingTask], pending: [], conflicts: [] });
   jest.mocked(patchTask).mockResolvedValue(undefined as never);
-  const ui = render(<TasksPanel {...props} />);
-  fireEvent(ui.getByLabelText('Task text'), 'focus');
-  fireEvent.changeText(ui.getByLabelText('Task text'), 'Edited description');
+  const ui = await render(<TasksPanel {...props} />);
+  await fireEvent(ui.getByLabelText('Task text'), 'focus');
+  await fireEvent.changeText(ui.getByLabelText('Task text'), 'Edited description');
   const readyTask = {
     ...pendingTask,
     title: 'Improve spoken capture',
     titleGenerationStatus: 'ready' as const,
   };
   jest.mocked(useTasks).mockReturnValue({ tasks: [readyTask], pending: [], conflicts: [] });
-  ui.rerender(<TasksPanel {...props} />);
+  await ui.rerender(<TasksPanel {...props} />);
   expect(ui.getByDisplayValue(readyTask.title)).toBeTruthy();
   expect(patchTask).toHaveBeenCalledWith(pendingTask, { detail: 'Edited description' });
   jest.mocked(patchTask).mockClear();
   jest.mocked(removeTask).mockClear();
-  fireEvent(ui.getByLabelText('Task text'), 'focus');
-  fireEvent.changeText(ui.getByLabelText('Task text'), 'Better title');
-  fireEvent(ui.getByLabelText('Task text'), 'blur');
+  await fireEvent(ui.getByLabelText('Task text'), 'focus');
+  await fireEvent.changeText(ui.getByLabelText('Task text'), 'Better title');
+  await fireEvent(ui.getByLabelText('Task text'), 'blur');
   expect(patchTask).toHaveBeenCalledWith(readyTask, { title: 'Better title' });
 });
 
@@ -491,12 +514,12 @@ it('confirms a revealed Delete before deleting a task, and retains completion', 
   jest.mocked(patchTask).mockResolvedValue(undefined);
   jest.mocked(useTasks).mockReturnValue({ tasks: [task], pending: [], conflicts: [] });
   try {
-    const ui = render(<TasksPanel {...props} />);
+    const ui = await render(<TasksPanel {...props} />);
     await act(async () => {});
-    await act(async () => fireEvent.press(ui.getByLabelText('Complete task')));
+    await act(async () => await fireEvent.press(ui.getByLabelText('Complete task')));
     expect(patchTask).toHaveBeenCalledWith(task, { status: 'done' });
-    act(() => ui.UNSAFE_getByType(FileRowActions).props.onDelete());
-    act(() => jest.advanceTimersByTime(350));
+    await act(() => ui.getByTestId('task-file-actions').props.actionProps.onDelete());
+    await act(() => jest.advanceTimersByTime(350));
     expect(removeTask).not.toHaveBeenCalled();
     expect(alert).toHaveBeenLastCalledWith('Delete task?', task.title, expect.any(Array));
     await act(async () =>
@@ -520,13 +543,13 @@ it('drops agent steps through the same reveal gesture without deleting task reco
   jest.mocked(patchTask).mockResolvedValue(undefined);
   jest.mocked(useTasks).mockReturnValue({ tasks: [step], pending: [], conflicts: [] });
   try {
-    const ui = render(<TasksPanel {...props} context={{ projectId: 'p', sessionId: 's' }} />);
+    const ui = await render(<TasksPanel {...props} context={{ projectId: 'p', sessionId: 's' }} />);
     await act(async () => {});
-    fireEvent.press(ui.getByLabelText('Agent'));
-    const actions = ui.UNSAFE_getByType(FileRowActions);
-    expect(actions.props.deleteLabel).toBe('Drop step');
-    act(() => actions.props.onDelete());
-    act(() => jest.advanceTimersByTime(350));
+    await fireEvent.press(ui.getByLabelText('Agent'));
+    const actions = ui.getByTestId('task-file-actions');
+    expect(actions.props.actionProps.deleteLabel).toBe('Drop step');
+    await act(() => actions.props.actionProps.onDelete());
+    await act(() => jest.advanceTimersByTime(350));
     expect(patchTask).not.toHaveBeenCalled();
     await act(async () =>
       alert.mock.calls
@@ -544,20 +567,20 @@ it('drops agent steps through the same reveal gesture without deleting task reco
 
 it('reveals only Move and Delete, with completion kept on the dot', async () => {
   jest.mocked(useTasks).mockReturnValue({ tasks: [task], pending: [], conflicts: [] });
-  const ui = render(<TasksPanel {...props} />);
+  const ui = await render(<TasksPanel {...props} />);
   await act(async () => {});
-  const actions = ui.UNSAFE_getByType(FileRowActions);
-  expect(actions.props.onMenu).toBeUndefined();
+  const actions = ui.getByTestId('task-file-actions');
+  expect(actions.props.actionProps.onMenu).toBeUndefined();
   expect(ui.queryByLabelText('Task actions')).toBeNull();
   expect(ui.queryByText('Mark done')).toBeNull();
   expect(ui.getByLabelText('Complete task')).toBeTruthy();
-  act(() => actions.props.onMove());
+  await act(() => actions.props.actionProps.onMove());
   expect(ui.getByText('Move to')).toBeTruthy();
 });
 
-it('mounts task gestures inside the modal gesture root', () => {
+it('mounts task gestures inside the modal gesture root', async () => {
   jest.mocked(useTasks).mockReturnValue({ tasks: [task], pending: [], conflicts: [] });
-  const ui = render(<TasksPanel {...props} />);
-  const root = ui.UNSAFE_getByType(require('react-native-gesture-handler').GestureHandlerRootView);
-  expect(root.findAllByType(FileRowActions).length).toBeGreaterThan(0);
+  const ui = await render(<TasksPanel {...props} />);
+  const root = ui.getByTestId('task-gesture-root');
+  expect(root.queryAll((node) => node.props.testID === 'task-file-actions')).not.toHaveLength(0);
 });

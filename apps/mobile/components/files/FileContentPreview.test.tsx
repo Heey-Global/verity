@@ -3,8 +3,8 @@ import { Text } from 'react-native';
 import { FileContentPreview } from './FileContentPreview';
 
 const markdown = '# Heading\n\n```ts\nconst x = 1;\n```';
-const preview = (path: string, content = markdown) =>
-  render(
+const preview = async (path: string, content = markdown) =>
+  await render(
     <FileContentPreview
       path={path}
       content={content}
@@ -20,26 +20,26 @@ const preview = (path: string, content = markdown) =>
     />,
   );
 
-it('starts with formatted Markdown and switches to the exact source', () => {
-  preview('notes.md');
+it('starts with formatted Markdown and switches to the exact source', async () => {
+  await preview('notes.md');
   expect(screen.getByText('Formatted: # Heading')).toBeTruthy();
   expect(screen.getByText('Code: const x = 1;')).toBeTruthy();
-  fireEvent.press(screen.getByLabelText('Source'));
+  await fireEvent.press(screen.getByLabelText('Source'));
   expect(screen.getByText(markdown)).toBeTruthy();
   expect(screen.queryByText('Formatted: # Heading')).toBeNull();
-  fireEvent.press(screen.getByLabelText('Preview'));
+  await fireEvent.press(screen.getByLabelText('Preview'));
   expect(screen.getByText('Formatted: # Heading')).toBeTruthy();
 });
 
-it('keeps other text files in source view without Markdown controls', () => {
-  preview('notes.txt');
+it('keeps other text files in source view without Markdown controls', async () => {
+  await preview('notes.txt');
   expect(screen.getByText(markdown)).toBeTruthy();
   expect(screen.queryByLabelText('Preview')).toBeNull();
 });
 
-it('shows an empty-file message in both modes', () => {
-  preview('empty.md', '');
+it('shows an empty-file message in both modes', async () => {
+  await preview('empty.md', '');
   expect(screen.getByText('Empty file')).toBeTruthy();
-  fireEvent.press(screen.getByLabelText('Source'));
+  await fireEvent.press(screen.getByLabelText('Source'));
   expect(screen.getByText('Empty file')).toBeTruthy();
 });

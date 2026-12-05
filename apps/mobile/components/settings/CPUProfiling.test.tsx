@@ -35,15 +35,15 @@ beforeEach(() => {
 afterEach(() => jest.useRealTimers());
 it('keeps the controls hidden in ordinary binaries', async () => {
   jest.mocked(cpuProfilingStatus).mockResolvedValue({ supported: false, capture: null });
-  render(<CPUProfiling />);
+  await render(<CPUProfiling />);
   await waitFor(() => expect(cpuProfilingStatus).toHaveBeenCalled());
   expect(screen.queryByText('Record CPU activity')).toBeNull();
 });
 it('reports native start errors and permits a retry', async () => {
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   jest.mocked(startCPUProfiling).mockRejectedValueOnce(new Error('sampler unavailable'));
-  render(<CPUProfiling />);
-  fireEvent.press(await screen.findByLabelText(/^Record CPU activity(,|$)/));
+  await render(<CPUProfiling />);
+  await fireEvent.press(await screen.findByLabelText(/^Record CPU activity(,|$)/));
   await waitFor(() => expect(alert).toHaveBeenCalledWith('CPU profiling', 'sampler unavailable'));
   expect(screen.getByLabelText(/^Record CPU activity(,|$)/)).toBeEnabled();
   alert.mockRestore();
@@ -53,8 +53,8 @@ it('offers manual stop and observes a native deadline before enabling export', a
   jest
     .mocked(cpuProfilingStatus)
     .mockResolvedValue({ supported: true, capture: { ...capture, recording: true } });
-  render(<CPUProfiling />);
-  fireEvent.press(await screen.findByLabelText(/^Stop CPU recording(,|$)/));
+  await render(<CPUProfiling />);
+  await fireEvent.press(await screen.findByLabelText(/^Stop CPU recording(,|$)/));
   await waitFor(() => expect(stopCPUProfiling).toHaveBeenCalledTimes(1));
   jest.mocked(cpuProfilingStatus).mockResolvedValue({
     supported: true,
@@ -64,6 +64,6 @@ it('offers manual stop and observes a native deadline before enabling export', a
     jest.advanceTimersByTime(1000);
   });
   await waitFor(() => expect(screen.getByLabelText(/^Export CPU capture(,|$)/)).toBeEnabled());
-  fireEvent.press(screen.getByLabelText(/^Export CPU capture(,|$)/));
+  await fireEvent.press(screen.getByLabelText(/^Export CPU capture(,|$)/));
   await waitFor(() => expect(shareCPUProfile).toHaveBeenCalledTimes(1));
 });

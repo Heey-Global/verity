@@ -28,7 +28,7 @@ describe('settings/services/opencode', () => {
         updateVeritySettings,
       }),
     );
-    render(<OpenCodeSettingsScreen />);
+    await render(<OpenCodeSettingsScreen />);
     await screen.findByLabelText('Alpha/model-2');
     expect(screen.getAllByRole('switch').map((row) => row.props.accessibilityLabel)).toEqual([
       'Alpha/model-2',
@@ -37,14 +37,14 @@ describe('settings/services/opencode', () => {
     ]);
     expect(screen.getAllByTestId('opencode-model-separator')).toHaveLength(1);
     const search = screen.getByLabelText('Search models');
-    fireEvent.changeText(search, ' ZETA/MODEL-2 ');
+    await fireEvent.changeText(search, ' ZETA/MODEL-2 ');
     expect(screen.getAllByRole('switch')).toHaveLength(1);
     expect(screen.getByLabelText('zeta/model-2').props.accessibilityState.checked).toBe(false);
     expect(screen.queryByTestId('opencode-model-separator')).toBeNull();
     expect(screen.getByText('2 of 3 enabled')).toBeOnTheScreen();
-    fireEvent.changeText(search, 'unavailable');
+    await fireEvent.changeText(search, 'unavailable');
     expect(screen.getByText('No models match your search.')).toBeOnTheScreen();
-    fireEvent.changeText(search, '');
+    await fireEvent.changeText(search, '');
     expect(screen.getAllByRole('switch')).toHaveLength(3);
     expect(updateVeritySettings).not.toHaveBeenCalled();
   });
@@ -64,18 +64,18 @@ describe('settings/services/opencode', () => {
       }),
     );
     const labels = () => screen.getAllByRole('switch').map((row) => row.props.accessibilityLabel);
-    const view = render(<OpenCodeSettingsScreen />);
+    const view = await render(<OpenCodeSettingsScreen />);
     await screen.findByLabelText('a/one');
     expect(labels()).toEqual(['b/two', 'z/three', 'a/one']);
     expect(screen.getAllByTestId('opencode-model-separator')).toHaveLength(1);
-    fireEvent.press(screen.getByLabelText('a/one'));
+    await fireEvent.press(screen.getByLabelText('a/one'));
     await waitFor(() =>
       expect(screen.getByLabelText('a/one').props.accessibilityState.checked).toBe(true),
     );
     expect(labels()).toEqual(['b/two', 'z/three', 'a/one']);
     expect(screen.getAllByTestId('opencode-model-separator')).toHaveLength(1);
-    view.unmount();
-    render(<OpenCodeSettingsScreen />);
+    await view.unmount();
+    await render(<OpenCodeSettingsScreen />);
     await screen.findByLabelText('a/one');
     await waitFor(() => expect(labels()).toEqual(['a/one', 'b/two', 'z/three']));
     expect(screen.queryByTestId('opencode-model-separator')).toBeNull();
@@ -90,7 +90,7 @@ describe('settings/services/opencode', () => {
         }),
       }),
     );
-    render(<OpenCodeSettingsScreen />);
+    await render(<OpenCodeSettingsScreen />);
     await screen.findByLabelText('a/one');
     expect(screen.getAllByRole('switch').map((row) => row.props.accessibilityLabel)).toEqual([
       'a/one',
@@ -117,21 +117,21 @@ describe('settings/services/opencode', () => {
         updateVeritySettings,
       }),
     );
-    const view = render(<OpenCodeSettingsScreen />);
-    fireEvent.press(await screen.findByLabelText('a/one'));
+    const view = await render(<OpenCodeSettingsScreen />);
+    await fireEvent.press(await screen.findByLabelText('a/one'));
     await waitFor(() => expect(updateVeritySettings).toHaveBeenCalledTimes(1));
-    fireEvent.press(screen.getByLabelText('b/two'));
+    await fireEvent.press(screen.getByLabelText('b/two'));
     await act(async () => complete.shift()!());
     await waitFor(() => expect(updateVeritySettings).toHaveBeenCalledTimes(2));
     // The first response cannot erase B before the next edit is calculated.
     expect(screen.getByLabelText('b/two').props.accessibilityState.checked).toBe(false);
-    fireEvent.press(screen.getByLabelText('c/three'));
+    await fireEvent.press(screen.getByLabelText('c/three'));
     await act(async () => complete.shift()!());
     await waitFor(() => expect(updateVeritySettings).toHaveBeenCalledTimes(3));
     await act(async () => complete.shift()!());
     expect(current.opencodeDisabledModels).toBe('a/one\nb/two\nc/three');
-    view.unmount();
-    render(<OpenCodeSettingsScreen />);
+    await view.unmount();
+    await render(<OpenCodeSettingsScreen />);
     await screen.findByLabelText('c/three');
     await waitFor(() => expect(screen.getByText('0 of 3 enabled')).toBeOnTheScreen());
   });
@@ -158,10 +158,10 @@ describe('settings/services/opencode', () => {
         updateVeritySettings,
       }),
     );
-    render(<OpenCodeSettingsScreen />);
-    fireEvent.press(await screen.findByLabelText('provider/one'));
+    await render(<OpenCodeSettingsScreen />);
+    await fireEvent.press(await screen.findByLabelText('provider/one'));
     await waitFor(() => expect(updateVeritySettings).toHaveBeenCalledTimes(1));
-    fireEvent.press(screen.getByLabelText('provider/two'));
+    await fireEvent.press(screen.getByLabelText('provider/two'));
     await act(async () => complete.shift()!());
     await waitFor(() => expect(updateVeritySettings).toHaveBeenCalledTimes(2));
     expect(screen.getByLabelText('provider/two').props.accessibilityState.checked).toBe(false);
@@ -170,7 +170,7 @@ describe('settings/services/opencode', () => {
       expect(current.opencodeDisabledModels).toBe('provider/one');
       expect(screen.getByLabelText('provider/one').props.accessibilityState.checked).toBe(false);
       expect(screen.getByLabelText('provider/two').props.accessibilityState.checked).toBe(true);
-      fireEvent.press(screen.getByRole('button', { name: 'Retry' }));
+      await fireEvent.press(screen.getByRole('button', { name: 'Retry' }));
       await waitFor(() => expect(updateVeritySettings).toHaveBeenCalledTimes(3));
       await act(async () => complete.shift()!());
     }
@@ -194,14 +194,14 @@ describe('settings/services/opencode', () => {
         updateVeritySettings,
       }),
     );
-    render(<OpenCodeSettingsScreen />);
-    fireEvent.press(await screen.findByLabelText('provider/two'));
+    await render(<OpenCodeSettingsScreen />);
+    await fireEvent.press(await screen.findByLabelText('provider/two'));
     await screen.findByText('Could not save settings');
     await waitFor(() =>
       expect(screen.getByLabelText('provider/two').props.accessibilityState.checked).toBe(true),
     );
     expect(screen.queryByText('All changes saved')).toBeNull();
-    fireEvent.press(screen.getByRole('button', { name: 'Retry' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() =>
       expect(screen.getByLabelText('provider/two').props.accessibilityState.checked).toBe(false),
     );
@@ -216,13 +216,13 @@ describe('settings/services/opencode', () => {
         updateVeritySettings,
       }),
     );
-    render(<OpenCodeSettingsScreen />);
+    await render(<OpenCodeSettingsScreen />);
     const toggle = await screen.findByLabelText('provider/one');
     expect(toggle).toBeDisabled();
     expect(screen.getByLabelText('Disable all models')).toBeDisabled();
     expect(screen.getByText('Unlock credentials to change model availability.')).toBeOnTheScreen();
-    fireEvent.press(toggle);
-    fireEvent.press(screen.getByLabelText('Disable all models'));
+    await fireEvent.press(toggle);
+    await fireEvent.press(screen.getByLabelText('Disable all models'));
     expect(updateVeritySettings).not.toHaveBeenCalled();
   });
 
@@ -241,9 +241,9 @@ describe('settings/services/opencode', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient('unlocked', { settings: initial, updateVeritySettings }),
     );
-    render(<OpenCodeSettingsScreen />);
+    await render(<OpenCodeSettingsScreen />);
 
-    fireEvent.press(await screen.findByLabelText('provider/two'));
+    await fireEvent.press(await screen.findByLabelText('provider/two'));
     await waitFor(() =>
       expect(updateVeritySettings).toHaveBeenCalledWith({
         opencodeDisabledModels: 'provider/two',
@@ -251,8 +251,8 @@ describe('settings/services/opencode', () => {
     );
 
     const key = screen.getByPlaceholderText('Paste the provider API key…');
-    fireEvent.changeText(key, 'replacement-key');
-    fireEvent(key, 'blur');
+    await fireEvent.changeText(key, 'replacement-key');
+    await fireEvent(key, 'blur');
     await waitFor(() =>
       expect(updateVeritySettings).toHaveBeenCalledWith({ opencodeApiKey: 'replacement-key' }),
     );
@@ -267,7 +267,7 @@ describe('settings/services/opencode', () => {
         }),
       }),
     );
-    render(<OpenCodeSettingsScreen />);
+    await render(<OpenCodeSettingsScreen />);
 
     expect((await screen.findByLabelText('provider/old')).props.accessibilityState).toMatchObject({
       checked: false,

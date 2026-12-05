@@ -24,8 +24,8 @@ jest.mock('../lib/googleDrive', () => ({
   runGoogleAccountAuth: (...args: unknown[]) => mockAuth(...args),
 }));
 
-function focus(value: boolean) {
-  act(() => {
+async function focus(value: boolean) {
+  await act(() => {
     mockFocused = value;
     for (const listener of [...mockListeners[value ? 'focus' : 'blur']]) listener();
   });
@@ -37,7 +37,7 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
-function setup() {
+async function setup() {
   const drive = deferred<{ clientId: string }>();
   const getDrive = jest.fn(() => drive.promise);
   const connect = jest.fn().mockResolvedValue({
@@ -62,7 +62,7 @@ function setup() {
     getSessionCalendarConnection: get,
     getSessionContactsConnection: get,
   } as unknown as VerityClient;
-  const hook = renderHook(
+  const hook = await renderHook(
     ({ ready }: { ready: boolean }) => useSessionGoogleStatus(client, 's', undefined, false, ready),
     { initialProps: { ready: false } },
   );
@@ -78,15 +78,15 @@ beforeEach(() => {
 it.each(['blur', 'unmount', 'return'] as const)(
   'does not start OAuth after pending discovery loses ownership on %s',
   async (leave) => {
-    const hook = setup();
+    const hook = await setup();
     const current = hook.result.current.invalidate();
     expect(current()).toBe(true);
     const pending = connectSessionGoogleService(hook.client, 's', 'gmail', null, current);
     expect(hook.getDrive).toHaveBeenCalledTimes(1);
-    if (leave === 'unmount') hook.unmount();
+    if (leave === 'unmount') await hook.unmount();
     else {
-      focus(false);
-      if (leave === 'return') focus(true);
+      await focus(false);
+      if (leave === 'return') await focus(true);
     }
     await act(async () => {
       hook.drive.resolve({ clientId: 'client' });
@@ -99,23 +99,23 @@ it.each(['blur', 'unmount', 'return'] as const)(
   },
 );
 
-it('rejects actions started while blurred and permits a new action after returning', () => {
-  const hook = setup();
+it('rejects actions started while blurred and permits a new action after returning', async () => {
+  const hook = await setup();
   const old = hook.result.current.invalidate();
-  focus(false);
+  await focus(false);
   expect(hook.result.current.invalidate()()).toBe(false);
-  focus(true);
+  await focus(true);
   expect(old()).toBe(false);
   const current = hook.result.current.invalidate();
   expect(current()).toBe(true);
-  hook.rerender({ ready: true });
+  await hook.rerender({ ready: true });
   expect(current()).toBe(true);
-  hook.unmount();
+  await hook.unmount();
   expect(current()).toBe(false);
 });
 
 it('does not bind an OAuth result delivered after leaving the session', async () => {
-  const hook = setup();
+  const hook = await setup();
   const auth = deferred<{
     kind: string;
     code: string;
@@ -129,7 +129,7 @@ it('does not bind an OAuth result delivered after leaving the session', async ()
     hook.drive.resolve({ clientId: 'client' });
   });
   expect(mockAuth).toHaveBeenCalledTimes(1);
-  focus(false);
+  await focus(false);
   await act(async () => {
     auth.resolve({
       kind: 'success',
@@ -144,7 +144,7 @@ it('does not bind an OAuth result delivered after leaving the session', async ()
 });
 
 it('does not grant session access after account exchange completes on a departed screen', async () => {
-  const hook = setup();
+  const hook = await setup();
   const exchanged = deferred<{ accountId: string; scopes: string[] }>();
   hook.connect.mockReturnValueOnce(exchanged.promise);
   mockAuth.mockResolvedValueOnce({
@@ -164,7 +164,7 @@ it('does not grant session access after account exchange completes on a departed
     hook.drive.resolve({ clientId: 'client' });
   });
   expect(hook.connect).toHaveBeenCalledTimes(1);
-  focus(false);
+  await focus(false);
   await act(async () => {
     exchanged.resolve({ accountId: 'new', scopes: [] });
     expect(await pending).toEqual({ kind: 'cancelled' });
@@ -173,7 +173,7 @@ it('does not grant session access after account exchange completes on a departed
 });
 
 it('completes a newly authorized connection while the session remains focused', async () => {
-  const hook = setup();
+  const hook = await setup();
   mockAuth.mockResolvedValueOnce({
     kind: 'success',
     code: 'code',

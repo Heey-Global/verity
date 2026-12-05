@@ -53,7 +53,7 @@ describe('useServerUpdateBadge', () => {
     const getServerUpdates = jest.fn().mockResolvedValue(available);
     createClient.mockReturnValue(fakeClient(getServerUpdates));
 
-    const { result } = renderHook(() => useServerUpdateBadge(true));
+    const { result } = await renderHook(() => useServerUpdateBadge(true));
 
     await waitFor(() => expect(result.current).toBe('v11.1.0'));
     expect(getServerUpdates).toHaveBeenCalledTimes(1);
@@ -68,7 +68,7 @@ describe('useServerUpdateBadge', () => {
     const getServerUpdates = jest.fn().mockResolvedValue(available);
     createClient.mockReturnValue(fakeClient(getServerUpdates));
 
-    const { result } = renderHook(() => useServerUpdateBadge(false));
+    const { result } = await renderHook(() => useServerUpdateBadge(false));
 
     await act(async () => undefined);
     expect(getServerUpdates).not.toHaveBeenCalled();
@@ -85,7 +85,7 @@ describe('useServerUpdateBadge', () => {
     const getServerUpdates = jest.fn().mockResolvedValue(available);
     createClient.mockReturnValue(null);
 
-    const { result } = renderHook(() => useServerUpdateBadge(true));
+    const { result } = await renderHook(() => useServerUpdateBadge(true));
     expect(result.current).toBeNull();
     createClient.mockReturnValue(fakeClient(getServerUpdates));
 
@@ -109,13 +109,13 @@ describe('when the server changes underneath it', () => {
     const getServerUpdates = jest.fn().mockResolvedValue(available);
     createClient.mockReturnValue(fakeClient(getServerUpdates));
 
-    const { result, rerender } = renderHook(() => useServerUpdateBadge(true));
+    const { result, rerender } = await renderHook(() => useServerUpdateBadge(true));
     await waitFor(() => expect(result.current).toBe('v11.1.0'));
 
     // The operator points the app at a different server. Nothing has been asked
     // of it yet, so the dot must go dark rather than inherit the old answer.
     baseUrl.mockReturnValue('http://server-b');
-    rerender(undefined);
+    await rerender(undefined);
     expect(result.current).toBeNull();
   });
 
@@ -128,13 +128,13 @@ describe('when the server changes underneath it', () => {
     const getServerUpdates = jest.fn().mockResolvedValue(available);
     createClient.mockReturnValue(fakeClient(getServerUpdates));
 
-    const { result, rerender } = renderHook(() => useServerUpdateBadge(true));
+    const { result, rerender } = await renderHook(() => useServerUpdateBadge(true));
     await act(async () => undefined);
     expect(result.current).toBe('v11.1.0');
 
     baseUrl.mockReturnValue('http://server-b');
     getServerUpdates.mockRejectedValue(new Error('unreachable'));
-    rerender(undefined);
+    await rerender(undefined);
     await act(async () => {
       for (const listener of [...mockBase]) listener();
     });
@@ -146,7 +146,7 @@ describe('when the server changes underneath it', () => {
     const getServerUpdates = jest.fn().mockResolvedValue(available);
     createClient.mockReturnValue(fakeClient(getServerUpdates));
 
-    const { result } = renderHook(() => useServerUpdateBadge(true));
+    const { result } = await renderHook(() => useServerUpdateBadge(true));
     await act(async () => undefined);
     expect(result.current).toBe('v11.1.0');
 
@@ -162,7 +162,7 @@ describe('when the server changes underneath it', () => {
     const getServerUpdates = jest.fn().mockResolvedValue(available);
     createClient.mockReturnValue(fakeClient(getServerUpdates));
 
-    const { result } = renderHook(() => useServerUpdateBadge(true));
+    const { result } = await renderHook(() => useServerUpdateBadge(true));
     await act(async () => undefined);
     expect(result.current).toBe('v11.1.0');
 
@@ -184,16 +184,19 @@ describe('when the server changes underneath it', () => {
     const getServerUpdates = jest.fn().mockResolvedValue(available);
     createClient.mockReturnValue(fakeClient(getServerUpdates));
 
-    const { result, rerender } = renderHook(({ on }: { on: boolean }) => useServerUpdateBadge(on), {
-      initialProps: { on: true },
-    });
+    const { result, rerender } = await renderHook(
+      ({ on }: { on: boolean }) => useServerUpdateBadge(on),
+      {
+        initialProps: { on: true },
+      },
+    );
     await waitFor(() => expect(result.current).toBe('v11.1.0'));
 
-    rerender({ on: false });
+    await rerender({ on: false });
     // Back on the overview, with a server that now answers nothing: the dot must
     // come from a fresh answer, not from the one before the pause.
     createClient.mockReturnValue(null);
-    rerender({ on: true });
+    await rerender({ on: true });
     expect(result.current).toBeNull();
   });
 });
@@ -204,7 +207,7 @@ describe('useServerUpdateNotice', () => {
   it('marks a release offered next to an unfinished operation as a problem', async () => {
     const getServerUpdates = jest.fn().mockResolvedValue(available);
     createClient.mockReturnValue(fakeClient(getServerUpdates));
-    const { result, unmount } = renderHook(() => useServerUpdateNotice(true));
+    const { result, unmount } = await renderHook(() => useServerUpdateNotice(true));
     await waitFor(() =>
       expect(result.current).toEqual({
         baseUrl: 'http://server-a',
@@ -212,16 +215,16 @@ describe('useServerUpdateNotice', () => {
         problem: false,
       }),
     );
-    unmount();
+    await unmount();
 
     const failed = {
       ...available,
       operation: { state: 'failed', phase: 'failed' },
     } as unknown as ServerUpdateStatus;
     createClient.mockReturnValue(fakeClient(jest.fn().mockResolvedValue(failed)));
-    const again = renderHook(() => useServerUpdateNotice(true));
+    const again = await renderHook(() => useServerUpdateNotice(true));
     await waitFor(() => expect(again.result.current).toMatchObject({ problem: true }));
-    again.unmount();
+    await again.unmount();
 
     // A finished earlier update is history: that banner can still be put away.
     const completed = {
@@ -229,7 +232,7 @@ describe('useServerUpdateNotice', () => {
       operation: { state: 'completed', phase: 'completed' },
     } as unknown as ServerUpdateStatus;
     createClient.mockReturnValue(fakeClient(jest.fn().mockResolvedValue(completed)));
-    const later = renderHook(() => useServerUpdateNotice(true));
+    const later = await renderHook(() => useServerUpdateNotice(true));
     await waitFor(() => expect(later.result.current).toMatchObject({ problem: false }));
   });
 });

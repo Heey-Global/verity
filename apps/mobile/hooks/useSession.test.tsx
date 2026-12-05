@@ -76,29 +76,29 @@ describe('useSession frame publication', () => {
   const appListeners = new Set<(state: AppStateStatus) => void>();
   let nextFrame = 0;
   const client = {} as VerityClient;
-  let initialAppState: AppStateStatus;
+  let initialAppState: typeof AppState.currentState;
 
-  it('routes an explicit history retry to the current session model', () => {
-    const { result } = renderHook(() => useSession(client, 's1', 'http://host'));
-    act(() => result.current.retryHistory());
+  it('routes an explicit history retry to the current session model', async () => {
+    const { result } = await renderHook(() => useSession(client, 's1', 'http://host'));
+    await act(() => result.current.retryHistory());
     expect(mockModels[0]?.retryHistory).toHaveBeenCalledTimes(1);
   });
 
-  it('hides a permission elsewhere only after the server accepted the decision', () => {
+  it('hides a permission elsewhere only after the server accepted the decision', async () => {
     // A refused decision (404) can leave the request pending on the server;
     // announcing it as settled would drop a Home card the server still shows.
     const settled: string[] = [];
     const detach = subscribeSettledPermissions((_sessionId, toolUseId) => settled.push(toolUseId));
-    renderHook(() => useSession(client, 's1', 'http://host'));
-    act(() => mockModels[0]?.onPermissionSettled?.('refused', false));
-    act(() => mockModels[0]?.onPermissionSettled?.('accepted', true));
+    await renderHook(() => useSession(client, 's1', 'http://host'));
+    await act(() => mockModels[0]?.onPermissionSettled?.('refused', false));
+    await act(() => mockModels[0]?.onPermissionSettled?.('accepted', true));
     detach();
     expect(settled).toEqual(['accepted']);
   });
 
-  it('refreshes metadata after session settings change', () => {
-    const { result } = renderHook(() => useSession(client, 's1', 'http://host'));
-    act(() => result.current.refreshMetadata());
+  it('refreshes metadata after session settings change', async () => {
+    const { result } = await renderHook(() => useSession(client, 's1', 'http://host'));
+    await act(() => result.current.refreshMetadata());
     expect(mockModels[0]?.refreshMetadata).toHaveBeenCalledTimes(1);
   });
 
@@ -132,8 +132,8 @@ describe('useSession frame publication', () => {
     jest.restoreAllMocks();
   });
 
-  function paint(): void {
-    act(() => {
+  async function paint(): Promise<void> {
+    await act(() => {
       for (const [id, callback] of [...frames]) {
         frames.delete(id);
         callback(16);
@@ -141,17 +141,17 @@ describe('useSession frame publication', () => {
     });
   }
 
-  it('publishes the newest snapshot once per frame without dropping later bursts', () => {
+  it('publishes the newest snapshot once per frame without dropping later bursts', async () => {
     const rendered: Array<string | null | undefined> = [];
-    const hook = renderHook(() => {
+    const hook = await renderHook(() => {
       const session = useSession(client, 's1', 'http://host');
       rendered.push(session.name);
       return session;
     });
     const model = mockModels[0]!;
-    act(() => emit(model, 'loaded'));
+    await act(() => emit(model, 'loaded'));
     const before = rendered.length;
-    act(() => {
+    await act(() => {
       emit(model, 'a');
       emit(model, 'ab');
       emit(model, 'abc');
@@ -159,104 +159,104 @@ describe('useSession frame publication', () => {
     // Token bursts must not force a screen render for every socket message.
     expect(rendered).toHaveLength(before);
     expect(frames.size).toBe(1);
-    paint();
+    await paint();
     expect(rendered).toHaveLength(before + 1);
     expect(hook.result.current.name).toBe('abc');
-    act(() => emit(model, 'abcd'));
-    paint();
+    await act(() => emit(model, 'abcd'));
+    await paint();
     expect(hook.result.current.name).toBe('abcd');
-    hook.unmount();
+    await hook.unmount();
   });
 
-  it('publishes loaded history without waiting for an animation frame', () => {
+  it('publishes loaded history without waiting for an animation frame', async () => {
     const trace = beginSessionSwitch('s1');
-    const hook = renderHook(() => useSession(client, 's1', 'http://host'));
+    const hook = await renderHook(() => useSession(client, 's1', 'http://host'));
     const model = mockModels[0]!;
-    act(() => model.onChange({ ...model.state, loaded: true }));
+    await act(() => model.onChange({ ...model.state, loaded: true }));
     expect(hook.result.current.loaded).toBe(true);
     expect(frames.size).toBe(0);
     expect(trace.phases.map((p) => p.phase)).toEqual([
       'loaded-model-state-publish',
       'loaded-model-state-react-dispatch',
     ]);
-    act(() => model.onChange({ ...model.state, loaded: true }));
-    paint();
+    await act(() => model.onChange({ ...model.state, loaded: true }));
+    await paint();
     expect(trace.phases).toHaveLength(2);
-    hook.unmount();
+    await hook.unmount();
   });
 
-  it('cancels an older queued snapshot when loaded history arrives', () => {
-    const hook = renderHook(() => useSession(client, 's1', 'http://host'));
+  it('cancels an older queued snapshot when loaded history arrives', async () => {
+    const hook = await renderHook(() => useSession(client, 's1', 'http://host'));
     const model = mockModels[0]!;
-    act(() => model.onChange({ ...model.state, name: 'queued' }));
+    await act(() => model.onChange({ ...model.state, name: 'queued' }));
     expect(frames.size).toBe(1);
-    act(() => emit(model, 'history'));
+    await act(() => emit(model, 'history'));
     expect(frames.size).toBe(0);
     expect(hook.result.current.name).toBe('history');
-    paint();
+    await paint();
     expect(hook.result.current.name).toBe('history');
-    hook.unmount();
+    await hook.unmount();
   });
 
-  it('cancels pending publication and ignores late model callbacks on unmount', () => {
-    const hook = renderHook(() => useSession(client, 's1', 'http://host'));
+  it('cancels pending publication and ignores late model callbacks on unmount', async () => {
+    const hook = await renderHook(() => useSession(client, 's1', 'http://host'));
     const model = mockModels[0]!;
-    act(() => emit(model, 'loaded'));
-    act(() => emit(model, 'pending'));
+    await act(() => emit(model, 'loaded'));
+    await act(() => emit(model, 'pending'));
     expect(frames.size).toBe(1);
-    hook.unmount();
+    await hook.unmount();
     expect(frames.size).toBe(0);
-    act(() => emit(model, 'late'));
+    await act(() => emit(model, 'late'));
     expect(frames.size).toBe(0);
     expect(model.stop).toHaveBeenCalledTimes(1);
   });
 
-  it('flushes the latest snapshot before native animation frames stop in background', () => {
-    const hook = renderHook(() => useSession(client, 's1', 'http://host'));
+  it('flushes the latest snapshot before native animation frames stop in background', async () => {
+    const hook = await renderHook(() => useSession(client, 's1', 'http://host'));
     const model = mockModels[0]!;
-    act(() => emit(model, 'loaded'));
-    act(() => emit(model, 'tail'));
-    act(() => appListeners.forEach((listener) => listener('background')));
+    await act(() => emit(model, 'loaded'));
+    await act(() => emit(model, 'tail'));
+    await act(() => appListeners.forEach((listener) => listener('background')));
     expect(hook.result.current.name).toBe('tail');
     expect(frames.size).toBe(0);
     expect(model.pause).toHaveBeenCalledTimes(1);
-    act(() => appListeners.forEach((listener) => listener('active')));
+    await act(() => appListeners.forEach((listener) => listener('active')));
     expect(model.resume).toHaveBeenCalledTimes(1);
-    hook.unmount();
+    await hook.unmount();
   });
 
-  it('discards old-session frames and late callbacks when the session changes', () => {
-    const hook = renderHook<UseSession, { id: string }>(
+  it('discards old-session frames and late callbacks when the session changes', async () => {
+    const hook = await renderHook<UseSession, { id: string }>(
       ({ id }) => useSession(client, id, 'http://host'),
       {
         initialProps: { id: 's1' },
       },
     );
     const old = mockModels[0]!;
-    act(() => emit(old, 'loaded'));
-    act(() => emit(old, 'old tail'));
-    hook.rerender({ id: 's2' });
+    await act(() => emit(old, 'loaded'));
+    await act(() => emit(old, 'old tail'));
+    await hook.rerender({ id: 's2' });
     expect(frames.size).toBe(0);
     const current = mockModels[1]!;
-    act(() => emit(old, 'late old tail'));
+    await act(() => emit(old, 'late old tail'));
     expect(frames.size).toBe(0);
-    act(() => emit(current, 'new tail'));
-    paint();
+    await act(() => emit(current, 'new tail'));
+    await paint();
     expect(hook.result.current.name).toBe('new tail');
-    hook.unmount();
+    await hook.unmount();
   });
 
-  it('marks the session as viewed while focused, so its own notifications stay quiet', () => {
-    const hook = renderHook(() => useSession(client, 's1', 'http://host'));
+  it('marks the session as viewed while focused, so its own notifications stay quiet', async () => {
+    const hook = await renderHook(() => useSession(client, 's1', 'http://host'));
     const model = mockModels[0]!;
     expect(model.setView).toHaveBeenLastCalledWith(true);
-    hook.unmount();
+    await hook.unmount();
     expect(model.setView).toHaveBeenLastCalledWith(false);
   });
 
-  it('uses one coordinated activity subscription and returns its pending work', () => {
+  it('uses one coordinated activity subscription and returns its pending work', async () => {
     mockRefreshSubscriptions.length = 0;
-    const hook = renderHook(() => useSession(client, 's1', 'http://host'));
+    const hook = await renderHook(() => useSession(client, 's1', 'http://host'));
     const model = mockModels[0]!;
     const pending = new Promise<void>(() => {});
     model.refreshActivity.mockReturnValue(pending);
@@ -268,6 +268,6 @@ describe('useSession frame publication', () => {
     // A second hint listener silently bypasses the shared debounce/coalescer.
     const { useLiveHints } = require('../lib/liveConnection');
     expect(useLiveHints).not.toHaveBeenCalled();
-    hook.unmount();
+    await hook.unmount();
   });
 });

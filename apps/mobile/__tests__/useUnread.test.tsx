@@ -44,10 +44,10 @@ describe('useUnread', () => {
       Promise.resolve({ sessionId: id, lastSeenEventCount: n }),
     );
     const sessions = [session('a', 10, 5)]; // eventCount 10 > seen 5 → unread
-    const { result } = renderHook(() => useUnread(client, sessions));
+    const { result } = await renderHook(() => useUnread(client, sessions));
     expect(result.current.unread.has('a')).toBe(true);
 
-    act(() => result.current.markSeen('a', 10, 'agent-text-v2'));
+    await act(() => result.current.markSeen('a', 10, 'agent-text-v2'));
 
     expect(result.current.unread.has('a')).toBe(false); // override cleared it at once
     expect(setSessionSeen).toHaveBeenCalledWith('a', 10, 'agent-text-v2');
@@ -58,15 +58,15 @@ describe('useUnread', () => {
     const { client } = fakeClient((id, n) =>
       Promise.resolve({ sessionId: id, lastSeenEventCount: n }),
     );
-    const { result, rerender } = renderHook(
+    const { result, rerender } = await renderHook(
       ({ sessions }: { sessions: SessionSummary[] }) => useUnread(client, sessions),
       {
         initialProps: { sessions: [session('a', 10, 5)] },
       },
     );
-    act(() => result.current.markSeen('a', 10));
+    await act(() => result.current.markSeen('a', 10));
     expect(result.current.unread.has('a')).toBe(false);
-    rerender({
+    await rerender({
       sessions: [{ ...session('a', 2, 1), eventCountVersion: 'agent-text-v2' }],
     });
     expect(result.current.unread.has('a')).toBe(true);
@@ -76,11 +76,11 @@ describe('useUnread', () => {
     const { client, setSessionSeen } = fakeClient((id, n) =>
       Promise.resolve({ sessionId: id, lastSeenEventCount: n }),
     );
-    const { result } = renderHook(() => useUnread(client, [session('a', 10, 5)]));
+    const { result } = await renderHook(() => useUnread(client, [session('a', 10, 5)]));
 
-    act(() => result.current.markSeen('a', 10));
-    act(() => result.current.markSeen('a', 10)); // same count → skipped
-    act(() => result.current.markSeen('a', 8)); // older count → skipped
+    await act(() => result.current.markSeen('a', 10));
+    await act(() => result.current.markSeen('a', 10)); // same count → skipped
+    await act(() => result.current.markSeen('a', 8)); // older count → skipped
 
     expect(setSessionSeen).toHaveBeenCalledTimes(1);
   });
@@ -92,7 +92,7 @@ describe('useUnread', () => {
     });
     const { client, setSessionSeen } = fakeClient(() => Promise.resolve({}));
     setSessionSeen.mockReturnValueOnce(oldWrite);
-    const { result, rerender } = renderHook(
+    const { result, rerender } = await renderHook(
       ({ sessions }: { sessions: SessionSummary[] }) => useUnread(client, sessions),
       {
         initialProps: {
@@ -100,14 +100,14 @@ describe('useUnread', () => {
         },
       },
     );
-    act(() => result.current.markSeen('a', 2, 'dev-servers-excluded-v1'));
-    rerender({ sessions: [{ ...session('a', 2, 1), eventCountVersion: 'agent-text-v2' }] });
-    act(() => result.current.markSeen('a', 2, 'agent-text-v2'));
+    await act(() => result.current.markSeen('a', 2, 'dev-servers-excluded-v1'));
+    await rerender({ sessions: [{ ...session('a', 2, 1), eventCountVersion: 'agent-text-v2' }] });
+    await act(() => result.current.markSeen('a', 2, 'agent-text-v2'));
     await act(async () => {
       rejectOld(new Error('counter incompatible'));
     });
     expect(result.current.unread.has('a')).toBe(false);
-    act(() => result.current.markSeen('a', 2, 'agent-text-v2'));
+    await act(() => result.current.markSeen('a', 2, 'agent-text-v2'));
     expect(setSessionSeen).toHaveBeenCalledTimes(2);
   });
 
@@ -115,10 +115,10 @@ describe('useUnread', () => {
     const { client, setSessionSeen } = fakeClient((id, n) =>
       Promise.resolve({ sessionId: id, lastSeenEventCount: n }),
     );
-    const { result } = renderHook(() => useUnread(client, [session('a', 10, 5)]));
+    const { result } = await renderHook(() => useUnread(client, [session('a', 10, 5)]));
 
-    act(() => result.current.markSeen('a', 10));
-    act(() => result.current.markSeen('a', 14)); // new events → fresh write
+    await act(() => result.current.markSeen('a', 10));
+    await act(() => result.current.markSeen('a', 14)); // new events → fresh write
 
     expect(setSessionSeen).toHaveBeenNthCalledWith(1, 'a', 10, undefined);
     expect(setSessionSeen).toHaveBeenNthCalledWith(2, 'a', 14, undefined);
@@ -126,9 +126,9 @@ describe('useUnread', () => {
 
   it('rolls the dot back when the write fails', async () => {
     const { client } = fakeClient(() => Promise.reject(new Error('offline')));
-    const { result } = renderHook(() => useUnread(client, [session('a', 10, 5)]));
+    const { result } = await renderHook(() => useUnread(client, [session('a', 10, 5)]));
 
-    act(() => result.current.markSeen('a', 10));
+    await act(() => result.current.markSeen('a', 10));
     expect(result.current.unread.has('a')).toBe(false); // optimistic clear
 
     await waitFor(() => expect(result.current.unread.has('a')).toBe(true)); // rolled back
@@ -138,16 +138,16 @@ describe('useUnread', () => {
     const { client } = fakeClient((id, n) =>
       Promise.resolve({ sessionId: id, lastSeenEventCount: n }),
     );
-    const { result, rerender } = renderHook(
+    const { result, rerender } = await renderHook(
       ({ sessions }: { sessions: SessionSummary[] }) => useUnread(client, sessions),
       { initialProps: { sessions: [session('a', 10, 5)] } },
     );
 
-    act(() => result.current.markSeen('a', 10));
+    await act(() => result.current.markSeen('a', 10));
     // Server confirms the mark on the next poll; the override is now redundant, and a
     // freshly-arrived event (eventCount 12 > server mark 10) must read as unread again.
     await act(async () => {
-      rerender({ sessions: [session('a', 12, 10)] });
+      await rerender({ sessions: [session('a', 12, 10)] });
     });
 
     expect(result.current.unread.has('a')).toBe(true);

@@ -21,22 +21,22 @@ it.each([
   ['an unreachable profile', () => Promise.reject(new Error('offline')), true],
 ])('reads %s', async (_case, answer, expected) => {
   mockMyProfile.mockImplementation(answer);
-  const { result } = renderHook(() => useIsAdministrator());
+  const { result } = await renderHook(() => useIsAdministrator());
   await waitFor(() => expect(result.current).toBe(expected));
 });
 
 it('keeps the last answer while it asks again, so the header does not flicker', async () => {
   mockMyProfile.mockResolvedValue({ role: 'administrator' });
-  const first = renderHook(() => useIsAdministrator());
+  const first = await renderHook(() => useIsAdministrator());
   await waitFor(() => expect(first.result.current).toBe(true));
   mockMyProfile.mockReturnValue(new Promise(() => undefined));
-  const again = renderHook(() => useIsAdministrator());
+  const again = await renderHook(() => useIsAdministrator());
   expect(again.result.current).toBe(true);
 });
 
-it('asks nothing while disabled', () => {
+it('asks nothing while disabled', async () => {
   mockMyProfile.mockClear();
-  const { result } = renderHook(() => useIsAdministrator(false));
+  const { result } = await renderHook(() => useIsAdministrator(false));
   expect(result.current).toBeUndefined();
   expect(mockMyProfile).not.toHaveBeenCalled();
 });

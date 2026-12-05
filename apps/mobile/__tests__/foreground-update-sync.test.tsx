@@ -4,7 +4,7 @@ import { ForegroundUpdateSync } from '../components/ForegroundUpdateSync';
 import { downloadAppUpdate } from '../lib/automaticUpdates';
 jest.mock('../lib/automaticUpdates', () => ({ downloadAppUpdate: jest.fn() }));
 
-it('checks immediately, on return and every 30 seconds only while active, then cleans up', () => {
+it('checks immediately, on return and every 30 seconds only while active, then cleans up', async () => {
   jest.useFakeTimers();
   const original = AppState.currentState;
   let change!: (state: AppStateStatus) => void;
@@ -21,26 +21,26 @@ it('checks immediately, on return and every 30 seconds only while active, then c
     writable: true,
   });
   try {
-    const view = render(<ForegroundUpdateSync />);
+    const view = await render(<ForegroundUpdateSync />);
     expect(downloadAppUpdate).toHaveBeenCalledTimes(1);
-    act(() => {
+    await act(() => {
       jest.advanceTimersByTime(30_000);
     });
     expect(downloadAppUpdate).toHaveBeenCalledTimes(2);
-    act(() => {
+    await act(() => {
       AppState.currentState = 'background';
       change('background');
       jest.advanceTimersByTime(60_000);
     });
     expect(downloadAppUpdate).toHaveBeenCalledTimes(2);
-    act(() => {
+    await act(() => {
       AppState.currentState = 'active';
       change('active');
       change('active');
     });
     expect(downloadAppUpdate).toHaveBeenCalledTimes(3);
-    view.unmount();
-    act(() => {
+    await view.unmount();
+    await act(() => {
       jest.advanceTimersByTime(30_000);
     });
     expect(downloadAppUpdate).toHaveBeenCalledTimes(3);

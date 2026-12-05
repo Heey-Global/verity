@@ -56,14 +56,14 @@ const INFRA: RepositoryPullRequests = {
   pullRequests: [],
 };
 
-function renderPage(repositories: RepositoryPullRequests[] = [SITE, INFRA], canCode = true) {
+async function renderPage(repositories: RepositoryPullRequests[] = [SITE, INFRA], canCode = true) {
   const client = {
     getProjectPullRequests: jest.fn().mockResolvedValue(repositories),
     mergeProjectPullRequest: jest.fn().mockResolvedValue({ merged: true }),
     mergePullRequest: jest.fn().mockResolvedValue({ merged: true }),
     fixProjectPullRequest: jest.fn().mockResolvedValue({ sessionId: 'fix-1', created: true }),
   };
-  render(
+  await render(
     <RepositoriesPage client={client as unknown as VerityClient} projectId="p" canCode={canCode} />,
   );
   return client;
@@ -71,11 +71,13 @@ function renderPage(repositories: RepositoryPullRequests[] = [SITE, INFRA], canC
 
 async function confirmMerge() {
   // The confirmation's button comes last, after the list's own Merge buttons.
-  await act(async () => fireEvent.press(screen.getAllByRole('button', { name: 'Merge' }).at(-1)!));
+  await act(
+    async () => await fireEvent.press(screen.getAllByRole('button', { name: 'Merge' }).at(-1)!),
+  );
 }
 
 it('offers Merge on green rows and Fix only where no session owns the failure', async () => {
-  renderPage();
+  await renderPage();
   const site = await screen.findByTestId('repository-default:p');
   // Conflicting Renovate PR: Fix. Failing session PR: its session fixes it, no button.
   expect(within(site).getAllByRole('button', { name: 'Fix' })).toHaveLength(1);
@@ -88,20 +90,20 @@ it('offers Merge on green rows and Fix only where no session owns the failure', 
 
 it('shows a member without Code where each pull request stands, with nothing to press', async () => {
   // Both routes need Code; a button here would end in "forbidden" (ADR 0023 §1).
-  renderPage([SITE], false);
+  await renderPage([SITE], false);
   const site = await screen.findByTestId('repository-default:p');
   expect(within(site).queryByRole('button', { name: 'Fix' })).toBeNull();
   expect(within(site).queryByRole('button', { name: 'Merge' })).toBeNull();
-  fireEvent.press(within(site).getByText('PR 1'));
+  await fireEvent.press(within(site).getByText('PR 1'));
   expect(await screen.findByText('PR #1')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Fix in new session' })).toBeNull();
   expect(screen.queryByText(/A new session starts on/)).toBeNull();
 });
 
 it('merges a Renovate PR at the commit the list showed, after confirming', async () => {
-  const client = renderPage([SITE]);
+  const client = await renderPage([SITE]);
   const site = await screen.findByTestId('repository-default:p');
-  fireEvent.press(within(site).getAllByRole('button', { name: 'Merge' })[0]!);
+  await fireEvent.press(within(site).getAllByRole('button', { name: 'Merge' })[0]!);
   expect(client.mergeProjectPullRequest).not.toHaveBeenCalled();
   expect(screen.getByText(/at commit abc3def/)).toBeTruthy();
   await confirmMerge();
@@ -113,9 +115,9 @@ it('merges a Renovate PR at the commit the list showed, after confirming', async
 });
 
 it('merges a session-linked PR by repository, at the commit the list showed', async () => {
-  const client = renderPage([SITE]);
+  const client = await renderPage([SITE]);
   const site = await screen.findByTestId('repository-default:p');
-  fireEvent.press(within(site).getAllByRole('button', { name: 'Merge' })[1]!);
+  await fireEvent.press(within(site).getAllByRole('button', { name: 'Merge' })[1]!);
   await confirmMerge();
   // A fix session may be pushing to this branch, and its own route would check the
   // session's branch rather than this pull request: only the commit shown merges.
@@ -127,19 +129,19 @@ it('merges a session-linked PR by repository, at the commit the list showed', as
 });
 
 it('starts the fix session and opens it', async () => {
-  const client = renderPage([SITE]);
+  const client = await renderPage([SITE]);
   const site = await screen.findByTestId('repository-default:p');
-  await act(async () => fireEvent.press(within(site).getByRole('button', { name: 'Fix' })));
+  await act(async () => await fireEvent.press(within(site).getByRole('button', { name: 'Fix' })));
   expect(client.fixProjectPullRequest).toHaveBeenCalledWith('p', 'default:p', 1, 'branch-1');
   expect(router.push).toHaveBeenCalledWith({ pathname: '/session/[id]', params: { id: 'fix-1' } });
 });
 
 it('says why a merge was refused instead of failing silently', async () => {
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-  const client = renderPage([SITE]);
+  const client = await renderPage([SITE]);
   client.mergeProjectPullRequest.mockRejectedValue(new Error('changed since it was shown'));
   const site = await screen.findByTestId('repository-default:p');
-  fireEvent.press(within(site).getAllByRole('button', { name: 'Merge' })[0]!);
+  await fireEvent.press(within(site).getAllByRole('button', { name: 'Merge' })[0]!);
   await confirmMerge();
   expect(alert).toHaveBeenCalledWith('Not merged', 'changed since it was shown');
 });

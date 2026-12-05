@@ -91,7 +91,7 @@ describe('apply-settings banner', () => {
   // apply would just be that row again, in a louder place.
   it('stays hidden while nothing saved needs applying', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-    render(<ServerUpdateScreen />);
+    await render(<ServerUpdateScreen />);
 
     await screen.findByText(/updates itself externally/);
     expect(screen.queryByLabelText(APPLY)).toBeNull();
@@ -109,7 +109,7 @@ describe('apply-settings banner', () => {
     await act(async () => {
       await saveVeritySettings(client, { advancedModeEnabled: true });
     });
-    render(<ServerUpdateScreen />);
+    await render(<ServerUpdateScreen />);
 
     await screen.findByText(/updates itself externally/);
     expect(screen.queryByLabelText(APPLY)).toBeNull();
@@ -127,9 +127,9 @@ describe('apply-settings banner', () => {
         ]),
       recreateProjectContainer,
     });
-    render(<ServerUpdateScreen />);
+    await render(<ServerUpdateScreen />);
 
-    fireEvent.press(await screen.findByLabelText(APPLY));
+    await fireEvent.press(await screen.findByLabelText(APPLY));
 
     expect(await screen.findByText('Applied to 2 running containers.')).toBeOnTheScreen();
     // A non-active container has no recreate to perform — the server 409s on it.
@@ -142,9 +142,9 @@ describe('apply-settings banner', () => {
       listProjects: jest.fn().mockResolvedValue([makeProject('one', 'absent')]),
       recreateProjectContainer: jest.fn(),
     });
-    render(<ServerUpdateScreen />);
+    await render(<ServerUpdateScreen />);
 
-    fireEvent.press(await screen.findByLabelText(APPLY));
+    await fireEvent.press(await screen.findByLabelText(APPLY));
     expect(await screen.findByText(/No running containers/)).toBeOnTheScreen();
   });
 
@@ -157,9 +157,9 @@ describe('apply-settings banner', () => {
         .mockResolvedValueOnce(undefined)
         .mockRejectedValueOnce(new Error('daemon refused')),
     });
-    render(<ServerUpdateScreen />);
+    await render(<ServerUpdateScreen />);
 
-    fireEvent.press(await screen.findByLabelText(APPLY));
+    await fireEvent.press(await screen.findByLabelText(APPLY));
 
     expect(await screen.findByText('Not applied to acme/two.')).toBeOnTheScreen();
     expect(screen.getByLabelText(APPLY)).toBeOnTheScreen();
@@ -181,7 +181,7 @@ describe('apply-settings banner', () => {
       listProjects: jest.fn().mockResolvedValue([makeProject('one')]),
       recreateProjectContainer,
     });
-    render(
+    await render(
       <>
         <ServerUpdateScreen />
         <ServerUpdateScreen />
@@ -189,7 +189,7 @@ describe('apply-settings banner', () => {
     );
 
     const [first] = await screen.findAllByLabelText(APPLY);
-    fireEvent.press(first!);
+    await fireEvent.press(first!);
     await waitFor(() => expect(recreateProjectContainer).toHaveBeenCalledTimes(1));
     for (const button of screen.getAllByLabelText(APPLY)) expect(button).toBeDisabled();
 
@@ -205,8 +205,8 @@ describe('apply-settings banner', () => {
       listProjects: jest.fn().mockResolvedValue([makeProject('one')]),
       recreateProjectContainer: jest.fn().mockResolvedValue(undefined),
     });
-    render(<ServerUpdateScreen />);
-    fireEvent.press(await screen.findByLabelText(APPLY));
+    await render(<ServerUpdateScreen />);
+    await fireEvent.press(await screen.findByLabelText(APPLY));
     await screen.findByText('Applied to 1 running container.');
 
     await act(async () => {
@@ -230,8 +230,8 @@ describe('apply-settings banner', () => {
           }),
       ),
     });
-    render(<ServerUpdateScreen />);
-    fireEvent.press(await screen.findByLabelText(APPLY));
+    await render(<ServerUpdateScreen />);
+    await fireEvent.press(await screen.findByLabelText(APPLY));
     await waitFor(() => expect(finish).toBeDefined());
 
     await act(async () => {
@@ -258,11 +258,11 @@ describe('apply-settings banner', () => {
           }),
       ),
     });
-    render(<ServerUpdateScreen />);
-    fireEvent.press(await screen.findByLabelText(APPLY));
+    await render(<ServerUpdateScreen />);
+    await fireEvent.press(await screen.findByLabelText(APPLY));
     await waitFor(() => expect(pending).toHaveLength(1));
 
-    act(() => resetVeritySettingsStore());
+    await act(() => resetVeritySettingsStore());
     await saveIdentityChange();
     await act(async () => pending[0]?.());
 
@@ -275,9 +275,9 @@ describe('apply-settings banner', () => {
     await saveIdentityChange({
       listProjects: jest.fn().mockRejectedValue(new VerityApiError(503, 'store sealed')),
     });
-    render(<ServerUpdateScreen />);
+    await render(<ServerUpdateScreen />);
 
-    fireEvent.press(await screen.findByLabelText(APPLY));
+    await fireEvent.press(await screen.findByLabelText(APPLY));
     expect(await screen.findByText('store sealed')).toBeOnTheScreen();
     await waitFor(() => expect(screen.getByLabelText(APPLY)).toBeEnabled());
   });
@@ -303,7 +303,7 @@ describe('release notes', () => {
     githubRelease('1.2.0', '### Features\n\n* already installed'),
   ];
 
-  function renderAvailable(running: string | undefined) {
+  async function renderAvailable(running: string | undefined) {
     const client = makeClient('unlocked', {
       getServerUpdates: jest
         .fn()
@@ -311,12 +311,12 @@ describe('release notes', () => {
     });
     (client.getHealth as jest.Mock).mockResolvedValue({ status: 'ok', version: running });
     mockCreateVerityClient.mockReturnValue(client);
-    render(<ServerUpdateScreen />);
+    await render(<ServerUpdateScreen />);
   }
 
   it('lists what changed since the running version under the install button', async () => {
     mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(RELEASES) });
-    renderAvailable('1.2.0');
+    await renderAvailable('1.2.0');
 
     expect(await screen.findByText("What's new")).toBeOnTheScreen();
     expect(screen.getByText('Announce updates')).toBeOnTheScreen();
@@ -324,7 +324,7 @@ describe('release notes', () => {
     expect(screen.getByText('Keep sessions alive')).toBeOnTheScreen();
     expect(screen.queryByText('Already installed')).toBeNull();
 
-    fireEvent.press(screen.getByLabelText(/^Full release notes on GitHub(,|$)/));
+    await fireEvent.press(screen.getByLabelText(/^Full release notes on GitHub(,|$)/));
     expect(mockOpenURL).toHaveBeenCalledWith(
       'https://github.com/Heey-Global/verity/releases/tag/v1.4.0',
     );
@@ -334,7 +334,7 @@ describe('release notes', () => {
   // an offline phone must leave the install exactly as it was.
   it('leaves the install alone when GitHub cannot be read', async () => {
     mockFetch.mockResolvedValue({ ok: false, json: () => Promise.resolve({}) });
-    renderAvailable('1.2.0');
+    await renderAvailable('1.2.0');
 
     expect(await screen.findByLabelText(/^Install 1\.4\.0(,|$)/)).toBeEnabled();
     await waitFor(() => expect(mockFetch).toHaveBeenCalled());
@@ -351,18 +351,18 @@ describe('settings/server-update', () => {
       getServerUpdateChannel: jest.fn().mockResolvedValue('stable'),
     });
     mockCreateVerityClient.mockReturnValue(client);
-    render(<ServerUpdateScreen />);
+    await render(<ServerUpdateScreen />);
     await screen.findByLabelText(/^Install 1\.4\.0(,|$)/);
     expect(screen.queryByText('Stable')).toBeNull();
     expect(screen.queryByText('Prereleases')).toBeNull();
-    fireEvent.press(screen.getByLabelText(/^Update channel(,|$)/));
+    await fireEvent.press(screen.getByLabelText(/^Update channel(,|$)/));
     expect(mockPush).toHaveBeenCalledWith('/settings/server-update-channel');
     expect(client.getServerUpdateChannel).not.toHaveBeenCalled();
   });
 
-  it('renders a not-connected message when no server URL is configured', () => {
+  it('renders a not-connected message when no server URL is configured', async () => {
     mockCreateVerityClient.mockReturnValue(null);
-    render(<ServerUpdateScreen />);
+    await render(<ServerUpdateScreen />);
     expect(screen.getByText('Not connected')).toBeOnTheScreen();
   });
 
@@ -370,7 +370,7 @@ describe('settings/server-update', () => {
   // unmanaged one must say why there is nothing to install rather than go blank.
   it('explains a deployment Verity does not manage instead of offering an install', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-    render(<ServerUpdateScreen />);
+    await render(<ServerUpdateScreen />);
 
     expect(await screen.findByText(/updates itself externally/)).toBeOnTheScreen();
     expect(screen.queryByLabelText(/^Install 1\.4\.0(,|$)/)).toBeNull();
@@ -387,7 +387,7 @@ describe('settings/server-update', () => {
       })
       .mockResolvedValue({ state: 'available', release: RELEASE, operation: null });
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked', { getServerUpdates }));
-    render(<ServerUpdateScreen />);
+    await render(<ServerUpdateScreen />);
 
     expect(await screen.findByText('Update check unavailable')).toBeOnTheScreen();
     await act(async () => refocus());
@@ -405,7 +405,7 @@ describe('settings/server-update', () => {
       .mockReturnValueOnce(first)
       .mockResolvedValueOnce({ state: 'available', release: RELEASE, operation: null });
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked', { getServerUpdates }));
-    render(<ServerUpdateScreen />);
+    await render(<ServerUpdateScreen />);
 
     await waitFor(() => expect(getServerUpdates).toHaveBeenCalledTimes(1));
     await act(async () => refocus());
@@ -445,9 +445,9 @@ describe('settings/server-update', () => {
         requestServerUpdate,
       }),
     );
-    render(<ServerUpdateScreen />);
+    await render(<ServerUpdateScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Install 1\.4\.0(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Install 1\.4\.0(,|$)/));
 
     await waitFor(() => expect(requestServerUpdate).toHaveBeenCalledTimes(1));
     expect(requestServerUpdate.mock.calls[0]?.[0]).toEqual(
@@ -485,10 +485,10 @@ describe('settings/server-update', () => {
         requestServerUpdate,
       }),
     );
-    render(<ServerUpdateScreen />);
+    await render(<ServerUpdateScreen />);
 
     expect(await screen.findByText('The new version could not be downloaded.')).toBeOnTheScreen();
-    fireEvent.press(await screen.findByLabelText(/^Try again(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Try again(,|$)/));
 
     await waitFor(() => expect(requestServerUpdate).toHaveBeenCalledTimes(1));
     const sent: unknown = requestServerUpdate.mock.calls[0]?.[0];
@@ -528,9 +528,9 @@ describe('settings/server-update', () => {
         requestServerUpdate: jest.fn().mockRejectedValue(new Error('network')),
       }),
     );
-    render(<ServerUpdateScreen />);
+    await render(<ServerUpdateScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Install 1\.4\.0(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Install 1\.4\.0(,|$)/));
 
     expect(await screen.findByText(/· step 2 of 14$/)).toBeOnTheScreen();
     expect(screen.queryByText('Could not start the update.')).toBeNull();
@@ -570,9 +570,9 @@ describe('settings/server-update', () => {
           .mockRejectedValue(new VerityApiError(409, 'no update is available (current)')),
       }),
     );
-    render(<ServerUpdateScreen />);
+    await render(<ServerUpdateScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Install 1\.4\.0(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Install 1\.4\.0(,|$)/));
 
     expect(await screen.findByText('Up to date')).toBeOnTheScreen();
     expect(screen.queryByText('Could not start the update.')).toBeNull();
@@ -596,9 +596,9 @@ describe('settings/server-update', () => {
         requestServerUpdate: jest.fn().mockRejectedValue(new Error('network')),
       }),
     );
-    render(<ServerUpdateScreen />);
+    await render(<ServerUpdateScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Install 1\.4\.0(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Install 1\.4\.0(,|$)/));
     // The install button spins and locks while the request is in flight.
     await waitFor(() =>
       expect(
@@ -656,9 +656,9 @@ describe('settings/server-update', () => {
           .mockRejectedValue(new VerityApiError(503, 'updater is unavailable')),
       }),
     );
-    render(<ServerUpdateScreen />);
+    await render(<ServerUpdateScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Install 1\.4\.0(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Install 1\.4\.0(,|$)/));
     await waitFor(() =>
       expect(
         screen.getByRole('button', { name: /^Install 1\.4\.0/ }).props.accessibilityState,
@@ -686,9 +686,9 @@ describe('settings/server-update', () => {
         requestServerUpdate: jest.fn().mockRejectedValue(new VerityApiError(503, 'unavailable')),
       }),
     );
-    render(<ServerUpdateScreen />);
+    await render(<ServerUpdateScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Install 1\.4\.0(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Install 1\.4\.0(,|$)/));
     await act(() => jest.advanceTimersByTimeAsync(10_000));
     expect(screen.queryByText('Could not start the update.')).toBeNull();
 
@@ -711,9 +711,9 @@ describe('settings/server-update', () => {
           .mockRejectedValue(new VerityApiError(403, 'updates require a paired device')),
       }),
     );
-    render(<ServerUpdateScreen />);
+    await render(<ServerUpdateScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Install 1\.4\.0(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Install 1\.4\.0(,|$)/));
 
     expect(
       await screen.findByText('Set a master password before updating Verity.'),
@@ -736,14 +736,14 @@ describe('server update channel selection', () => {
       ),
     });
     mockCreateVerityClient.mockReturnValue(client);
-    const submenu = render(<ServerUpdateChannelScreen />);
-    fireEvent.press(await screen.findByText('Prereleases'));
+    const submenu = await render(<ServerUpdateChannelScreen />);
+    await fireEvent.press(await screen.findByText('Prereleases'));
     await act(async () => {
-      fireEvent.press(screen.getByRole('button', { name: 'Change channel' }));
+      await fireEvent.press(screen.getByRole('button', { name: 'Change channel' }));
     });
-    submenu.unmount();
+    await submenu.unmount();
     jest.mocked(client.getServerUpdates).mockClear();
-    render(<ServerUpdateScreen />);
+    await render(<ServerUpdateScreen />);
     await act(async () => undefined);
     expect(screen.queryByLabelText(/^Install 1\.4\.0(,|$)/)).toBeNull();
     expect(client.getServerUpdates).not.toHaveBeenCalled();
@@ -766,7 +766,7 @@ describe('server update channel selection', () => {
         getServerUpdateChannel: jest.fn().mockResolvedValue('stable'),
       }),
     );
-    render(<ServerUpdateChannelScreen />);
+    await render(<ServerUpdateChannelScreen />);
     await screen.findByText('Prereleases');
     expect(screen.queryByText('Version')).toBeNull();
     expect(screen.queryByText('Version 1.4.0 available')).toBeNull();
@@ -798,7 +798,7 @@ describe('server update channel selection', () => {
         getServerUpdateChannel: jest.fn().mockResolvedValue('stable'),
       }),
     );
-    render(<ServerUpdateChannelScreen />);
+    await render(<ServerUpdateChannelScreen />);
     await screen.findByText('Prereleases');
     expect(screen.getByRole('radio', { name: 'Prereleases' })).toBeDisabled();
     expect(screen.getByRole('radio', { name: 'Stable' })).toBeDisabled();
@@ -822,10 +822,10 @@ describe('server update channel selection', () => {
           setServerUpdateChannel: jest.fn().mockRejectedValue(new Error('response lost')),
         }),
       );
-      render(<ServerUpdateChannelScreen />);
-      fireEvent.press(await screen.findByText('Prereleases'));
+      await render(<ServerUpdateChannelScreen />);
+      await fireEvent.press(await screen.findByText('Prereleases'));
       await act(async () => {
-        fireEvent.press(screen.getByRole('button', { name: 'Change channel' }));
+        await fireEvent.press(screen.getByRole('button', { name: 'Change channel' }));
       });
       expect(screen.queryByLabelText(/^Install 1\.4\.0(,|$)/)).toBeNull();
       expect(
@@ -858,12 +858,12 @@ describe('server update channel selection', () => {
         setServerUpdateChannel: jest.fn().mockResolvedValue('staging'),
       }),
     );
-    render(<ServerUpdateChannelScreen />);
+    await render(<ServerUpdateChannelScreen />);
     await screen.findByText('Prereleases');
     expect(screen.queryByLabelText(/^Install 1\.4\.0(,|$)/)).toBeNull();
-    fireEvent.press(await screen.findByText('Prereleases'));
+    await fireEvent.press(await screen.findByText('Prereleases'));
     await act(async () => {
-      fireEvent.press(screen.getByRole('button', { name: 'Change channel' }));
+      await fireEvent.press(screen.getByRole('button', { name: 'Change channel' }));
     });
     expect(screen.queryByLabelText(/^Install 1\.4\.0(,|$)/)).toBeNull();
     expect(
@@ -898,10 +898,10 @@ describe('server update channel selection', () => {
         requestServerUpdate,
       }),
     );
-    render(<ServerUpdateChannelScreen />);
-    fireEvent.press(await screen.findByText('Prereleases'));
+    await render(<ServerUpdateChannelScreen />);
+    await fireEvent.press(await screen.findByText('Prereleases'));
     await act(async () => {
-      fireEvent.press(screen.getByRole('button', { name: 'Change channel' }));
+      await fireEvent.press(screen.getByRole('button', { name: 'Change channel' }));
     });
     expect(screen.queryByLabelText(/^Install 1\.4\.0(,|$)/)).toBeNull();
     expect(requestServerUpdate).not.toHaveBeenCalled();
@@ -932,14 +932,14 @@ describe('server update channel selection', () => {
           setServerUpdateChannel,
         }),
       );
-      render(<ServerUpdateChannelScreen />);
+      await render(<ServerUpdateChannelScreen />);
       const prereleases = await screen.findByText('Prereleases');
-      fireEvent.press(prereleases);
+      await fireEvent.press(prereleases);
       expect(setServerUpdateChannel).not.toHaveBeenCalled();
       expect(screen.getByText('Use prereleases?')).toBeOnTheScreen();
       expect(screen.getByText(/does not install an older version/)).toBeOnTheScreen();
       await act(async () => {
-        fireEvent.press(screen.getByRole('button', { name: 'Change channel' }));
+        await fireEvent.press(screen.getByRole('button', { name: 'Change channel' }));
       });
       expect(setServerUpdateChannel).toHaveBeenCalledWith('staging');
       await waitFor(() => expect(screen.getByRole('radio', { name: 'Prereleases' })).toBeChecked());
@@ -989,7 +989,7 @@ describe('stuck server update', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient('unlocked', { getServerUpdates: jest.fn().mockResolvedValue(stuck) }),
     );
-    render(<ServerUpdateScreen />);
+    await render(<ServerUpdateScreen />);
 
     expect(await screen.findByText('Update to 4.52.0 did not finish')).toBeOnTheScreen();
     expect(screen.getByText('Version 4.52.0')).toBeOnTheScreen();
@@ -1012,15 +1012,15 @@ describe('stuck server update', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient('unlocked', { getServerUpdates, retryServerUpdate }),
     );
-    render(<ServerUpdateScreen />);
+    await render(<ServerUpdateScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Retry 4\.52\.0(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Retry 4\.52\.0(,|$)/));
     await waitFor(() => expect(retryServerUpdate).toHaveBeenCalledWith('update-155'));
     // The screen re-reads what the Updater is doing instead of assuming.
     await waitFor(() => expect(getServerUpdates.mock.calls.length).toBeGreaterThan(1));
     expect(await screen.findByText('Retry requested')).toBeOnTheScreen();
     expect(screen.getByLabelText(/^Retry 4\.52\.0(,|$)/)).toBeDisabled();
-    fireEvent.press(screen.getByLabelText(/^Retry 4\.52\.0(,|$)/));
+    await fireEvent.press(screen.getByLabelText(/^Retry 4\.52\.0(,|$)/));
     expect(retryServerUpdate).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('Could not retry the update.')).toBeNull();
   });
@@ -1033,8 +1033,8 @@ describe('stuck server update', () => {
         retryServerUpdate: jest.fn().mockResolvedValue(stuck.operation),
       }),
     );
-    render(<ServerUpdateScreen />);
-    fireEvent.press(await screen.findByLabelText(/^Retry 4\.52\.0(,|$)/));
+    await render(<ServerUpdateScreen />);
+    await fireEvent.press(await screen.findByLabelText(/^Retry 4\.52\.0(,|$)/));
     await screen.findByText('Retry requested');
     getServerUpdates.mockResolvedValue({
       ...stuck,
@@ -1058,8 +1058,8 @@ describe('stuck server update', () => {
           retryServerUpdate: jest.fn().mockResolvedValue(stuck.operation),
         }),
       );
-      render(<ServerUpdateScreen />);
-      fireEvent.press(await screen.findByLabelText(/^Retry 4\.52\.0(,|$)/));
+      await render(<ServerUpdateScreen />);
+      await fireEvent.press(await screen.findByLabelText(/^Retry 4\.52\.0(,|$)/));
       await screen.findByText('Retry requested');
       await act(async () => {
         await jest.advanceTimersByTimeAsync(60_000);
@@ -1084,9 +1084,9 @@ describe('stuck server update', () => {
           .mockRejectedValue(new VerityApiError(409, 'operation-in-progress')),
       }),
     );
-    render(<ServerUpdateScreen />);
+    await render(<ServerUpdateScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Retry 4\.52\.0(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Retry 4\.52\.0(,|$)/));
     expect(
       await screen.findByText(
         'Retry was not accepted. The updater limits retries to once a minute.',
@@ -1111,9 +1111,9 @@ describe('stuck server update', () => {
         requestServerUpdate,
       }),
     );
-    render(<ServerUpdateScreen />);
+    await render(<ServerUpdateScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Install 4\.52\.1(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Install 4\.52\.1(,|$)/));
     await waitFor(() => expect(requestServerUpdate).toHaveBeenCalledTimes(1));
     const sent = requestServerUpdate.mock.calls[0]?.[0] as {
       targetDigest: string;
@@ -1171,11 +1171,11 @@ describe('terminal host preparation failure', () => {
           requestServerUpdate,
         }),
       );
-      render(<ServerUpdateScreen />);
+      await render(<ServerUpdateScreen />);
       const install = await screen.findByLabelText(/^Install 4\.80\.2(,|$)/);
       if (sidecar) expect(screen.getByText(/Restoration could not be verified/)).toBeOnTheScreen();
-      fireEvent.press(install);
-      fireEvent.press(install);
+      await fireEvent.press(install);
+      await fireEvent.press(install);
       expect(requestServerUpdate).toHaveBeenCalledTimes(1);
       expect(requestServerUpdate).toHaveBeenCalledWith({
         targetDigest: nextRelease.serverImage,
@@ -1209,13 +1209,13 @@ describe('terminal host preparation failure', () => {
       mockCreateVerityClient.mockReturnValue(
         makeClient('unlocked', { getServerUpdates, requestServerUpdate }),
       );
-      render(<ServerUpdateScreen />);
+      await render(<ServerUpdateScreen />);
       const check = await screen.findByLabelText(/^Check for updates(,|$)/);
       expect(screen.queryByLabelText(/^Try again(,|$)/)).toBeNull();
       if (state === 'current')
         expect(screen.getByText(/No newer release is currently offered/)).toBeOnTheScreen();
       const reads = getServerUpdates.mock.calls.length;
-      fireEvent.press(check);
+      await fireEvent.press(check);
       await waitFor(() => expect(getServerUpdates).toHaveBeenCalledTimes(reads + 1));
       expect(requestServerUpdate).not.toHaveBeenCalled();
     },

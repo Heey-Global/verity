@@ -45,43 +45,43 @@ it('publishes session changes without rendering for project-only catch-up', asyn
   AppState.currentState = 'active';
   const client = { listSessions: jest.fn().mockResolvedValue([]) } as unknown as VerityClient;
   const render = jest.fn();
-  const home = renderHook(() => {
+  const home = await renderHook(() => {
     render();
     return useSessionList(client);
   });
   await waitFor(() => expect(home.result.current.loading).toBe(false));
-  const view = renderHook(() => useOverviewStore('https://core.example'));
+  const view = await renderHook(() => useOverviewStore('https://core.example'));
   const store = view.result.current;
   render.mockClear();
-  act(() => {
+  await act(() => {
     store.applyProjects(store.beginRead(), [{ id: 'p1' } as ProjectRecord], { covers: () => true });
   });
   expect(render).not.toHaveBeenCalled();
 
-  act(() => {
+  await act(() => {
     store.applySessions(store.beginRead(), [{ sessionId: 's1' } as SessionSummary], {
       covers: () => true,
     });
   });
   expect(home.result.current.sessions.map(({ sessionId }) => sessionId)).toEqual(['s1']);
-  view.unmount();
-  home.unmount();
+  await view.unmount();
+  await home.unmount();
 });
 
 describe('useSessionList server attention', () => {
   // Home followed the server's conditions only through its list read; an
   // administrator must see a sealed server or a silent Updater as it happens.
-  it('shows the signals the server topic announces, and reads the list on resync', () => {
+  it('shows the signals the server topic announces, and reads the list on resync', async () => {
     jest.spyOn(SessionListModel.prototype, 'start').mockImplementation(() => {});
     jest.spyOn(SessionListModel.prototype, 'stop').mockImplementation(() => {});
     jest.spyOn(SessionListModel.prototype, 'refresh').mockResolvedValue(undefined);
     const applyHints = jest.spyOn(SessionListModel.prototype, 'applyHints');
     // One client for every render: a new one would make a new model each time.
     const client = {} as VerityClient;
-    const hook = renderHook(() => useSessionList(client));
+    const hook = await renderHook(() => useSessionList(client));
     const sink = mockSinks.get('server:attention');
     expect(sink).toBeDefined();
-    act(() =>
+    await act(() =>
       sink!.event({
         t: 'server.attention',
         rev: 1,
@@ -91,9 +91,9 @@ describe('useSessionList server attention', () => {
     expect(hook.result.current.serverAttention).toMatchObject({ code: 'secret_sealed' });
     applyHints.mockClear();
     // Missed changes: the list read reports the signals as they are now.
-    act(() => sink!.resync());
+    await act(() => sink!.resync());
     expect(applyHints).toHaveBeenCalledWith([]);
-    hook.unmount();
+    await hook.unmount();
     expect(mockSinks.has('server:attention')).toBe(false);
   });
 });

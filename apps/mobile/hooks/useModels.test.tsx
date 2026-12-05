@@ -12,7 +12,7 @@ describe('useModels', () => {
   it('defers the catalog request until enabled', async () => {
     const listModels = jest.fn().mockResolvedValue({ models: ['codex/default'] });
     const client = fakeClient(listModels);
-    const { result, rerender } = renderHook(
+    const { result, rerender } = await renderHook(
       ({ ready }: { ready: boolean }) => useModels(client, ready),
       {
         initialProps: { ready: false },
@@ -20,7 +20,7 @@ describe('useModels', () => {
     );
     // A request here silently competes with the history fetch for the transport.
     expect(listModels).not.toHaveBeenCalled();
-    rerender({ ready: true });
+    await rerender({ ready: true });
     await waitFor(() => expect(result.current.models).toEqual(['codex/default']));
     expect(listModels).toHaveBeenCalledTimes(1);
   });
@@ -32,7 +32,7 @@ describe('useModels', () => {
       .fn()
       .mockResolvedValue({ models: ['codex/gpt-5.6-sol'], allowedAgents: ['codex'] });
     const client = fakeClient(listModels);
-    const { result } = renderHook(() => useModels(client, true, 'p/1'));
+    const { result } = await renderHook(() => useModels(client, true, 'p/1'));
     await waitFor(() => expect(result.current.allowedAgents).toEqual(['codex']));
     expect(listModels).toHaveBeenCalledWith('p/1', expect.any(AbortSignal));
   });
@@ -50,12 +50,12 @@ describe('useModels', () => {
     // A stable client reference so the hook's load effect fires once on mount and only
     // re-runs on an explicit refresh() — mirrors the memoized client in the screen.
     const client = fakeClient(listModels);
-    const { result } = renderHook(() => useModels(client));
+    const { result } = await renderHook(() => useModels(client));
 
     await waitFor(() => expect(result.current.models).toEqual(['codex/default']));
     expect(listModels).toHaveBeenCalledTimes(1);
 
-    act(() => result.current.refresh());
+    await act(() => result.current.refresh());
     await waitFor(() =>
       expect(result.current.models).toEqual(['codex/default', 'codex/gpt-5.6-sol']),
     );
@@ -74,24 +74,24 @@ it('loads only on demand, shares concurrent picker opens, and cancels stale proj
       }),
   );
   const client = fakeClient(listModels);
-  const { result, rerender } = renderHook(
+  const { result, rerender } = await renderHook(
     ({ project }: { project: string }) => useModels(client, false, project),
     {
       initialProps: { project: 'one' },
     },
   );
   expect(listModels).not.toHaveBeenCalled();
-  act(() => {
+  await act(() => {
     result.current.refresh();
     result.current.refresh();
   });
   expect(listModels).toHaveBeenCalledTimes(1);
   const signal = listModels.mock.calls[0]![1] as AbortSignal;
-  rerender({ project: 'two' });
+  await rerender({ project: 'two' });
   expect(signal.aborted).toBe(true);
   await act(async () => resolve({ models: ['old'] }));
   expect(result.current.models).toEqual([]);
-  act(() => result.current.refresh());
+  await act(() => result.current.refresh());
   expect(listModels).toHaveBeenLastCalledWith('two', expect.any(AbortSignal));
 });
 
@@ -100,19 +100,19 @@ it('loads on picker visibility and replaces an unscoped read when the project ar
     (_project?: string, _signal?: AbortSignal) => new Promise<ModelList>(() => {}),
   );
   const client = fakeClient(listModels);
-  const hook = renderHook(
+  const hook = await renderHook(
     ({ open, project }: { open: boolean; project: string | null }) =>
       useModels(client, open, project),
     { initialProps: { open: false, project: null } },
   );
   expect(listModels).not.toHaveBeenCalled();
-  hook.rerender({ open: true, project: null });
+  await hook.rerender({ open: true, project: null });
   expect(listModels).toHaveBeenCalledTimes(1);
   const first = listModels.mock.calls[0]![1]!;
-  hook.rerender({ open: true, project: 'project' });
+  await hook.rerender({ open: true, project: 'project' });
   expect(first.aborted).toBe(true);
   expect(listModels).toHaveBeenCalledTimes(2);
   expect(listModels).toHaveBeenLastCalledWith('project', expect.any(AbortSignal));
-  hook.rerender({ open: false, project: 'project' });
+  await hook.rerender({ open: false, project: 'project' });
   expect(listModels.mock.calls[1]![1]!.aborted).toBe(true);
 });

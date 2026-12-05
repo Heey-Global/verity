@@ -1,3 +1,17 @@
+jest.mock('../components/ui/SwipeActions', () => {
+  const actual = jest.requireActual<typeof import('../components/ui/SwipeActions')>(
+    '../components/ui/SwipeActions',
+  );
+  const { View } = require('react-native');
+  return {
+    ...actual,
+    SwipeActionButton: (props: Parameters<typeof actual.SwipeActionButton>[0]) => (
+      <View testID="swipe-action-props" buttonProps={props}>
+        <actual.SwipeActionButton {...props} />
+      </View>
+    ),
+  };
+});
 // The project page's session list (components/project/ProjectWork.tsx) for a
 // member: each action follows the route it calls (ADR 0023 §1). Starting a
 // session and the session's settings need Execute in its project; deleting
@@ -7,7 +21,6 @@ import type { ProjectRecord, SessionSummary, VerityClient } from '@verity/mobile
 import { act, render, screen } from '@testing-library/react-native';
 
 import { ProjectWork } from '../components/project/ProjectWork';
-import { SwipeActionButton } from '../components/ui/SwipeActions';
 
 jest.mock('expo-router', () => require('./support/settingsHarness').expoRouterMock());
 jest.mock('../lib/client', () => require('./support/settingsHarness').clientMock());
@@ -48,7 +61,7 @@ const client = {
 } as unknown as VerityClient;
 
 async function renderWork(rights: ProjectRecord['viewer']) {
-  render(
+  await render(
     <ProjectWork
       client={client}
       projectId="p/1"
@@ -60,7 +73,7 @@ async function renderWork(rights: ProjectRecord['viewer']) {
     />,
   );
   await act(async () => undefined);
-  return screen.UNSAFE_queryAllByType(SwipeActionButton).map(({ props }) => props.label);
+  return screen.queryAllByTestId('swipe-action-props').map(({ props }) => props.buttonProps.label);
 }
 
 it('offers a reader only their own star, and no new session', async () => {
@@ -85,7 +98,7 @@ it('lets a project manager delete a session as well', async () => {
 // A session outside any project is an administrator's: the server refuses a
 // member every change to it, even one who manages this project.
 it('offers a member no action on a session outside a project', async () => {
-  render(
+  await render(
     <ProjectWork
       client={client}
       projectId="p/1"
@@ -98,7 +111,7 @@ it('offers a member no action on a session outside a project', async () => {
   );
   await act(async () => undefined);
   expect(screen.getByText('loose')).toBeTruthy();
-  expect(screen.UNSAFE_queryAllByType(SwipeActionButton).map(({ props }) => props.label)).toEqual(
-    [],
-  );
+  expect(
+    screen.queryAllByTestId('swipe-action-props').map(({ props }) => props.buttonProps.label),
+  ).toEqual([]);
 });

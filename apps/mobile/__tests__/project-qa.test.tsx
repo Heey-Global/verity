@@ -111,7 +111,7 @@ const state = (issues: QAIssue[]): ProjectQAState => ({
 });
 
 describe('QA row', () => {
-  it('says in a few words what QA needs or does, and opens QA', () => {
+  it('says in a few words what QA needs or does, and opens QA', async () => {
     const onOpen = jest.fn();
     const stopped = {
       id: 'issue-88',
@@ -121,7 +121,7 @@ describe('QA row', () => {
       detail: null,
       updatedAt: new Date().toISOString(),
     };
-    const { rerender } = render(
+    const { rerender } = await render(
       <ProjectQARole
         summary={summary({ stopped: [stopped] })}
         canManage
@@ -131,9 +131,9 @@ describe('QA row', () => {
     );
     expect(screen.getByText('Needs you')).toBeTruthy();
     expect(screen.getByText('PR #88 “Update sigstore to v5”')).toBeTruthy();
-    fireEvent.press(screen.getByText('QA'));
+    await fireEvent.press(screen.getByText('QA'));
     expect(onOpen).toHaveBeenCalled();
-    rerender(
+    await rerender(
       <ProjectQARole
         summary={summary({ needsYou: 0, withSessions: 1 })}
         canManage
@@ -143,7 +143,7 @@ describe('QA row', () => {
     );
     expect(screen.getByText('Watching')).toBeTruthy();
     expect(screen.getByText('1 PR with their sessions')).toBeTruthy();
-    rerender(
+    await rerender(
       <ProjectQARole
         summary={summary({ needsYou: 0, open: 0, repairing: 0, failingPullRequests: 0 })}
         canManage
@@ -155,8 +155,8 @@ describe('QA row', () => {
     expect(screen.getByText(/^Checked \d\d:\d\d$/)).toBeTruthy();
   });
 
-  it('claims nothing while paused and offers to turn a switched-off QA on only to managers', () => {
-    const { rerender } = render(
+  it('claims nothing while paused and offers to turn a switched-off QA on only to managers', async () => {
+    const { rerender } = await render(
       <ProjectQARole
         summary={summary({ mode: 'paused' })}
         canManage
@@ -167,7 +167,7 @@ describe('QA row', () => {
     expect(screen.getByText('Paused · not watching')).toBeTruthy();
     expect(screen.queryByText('Watching')).toBeNull();
     const onTurnOn = jest.fn();
-    rerender(
+    await rerender(
       <ProjectQARole
         summary={summary({ mode: 'off' })}
         canManage
@@ -175,9 +175,9 @@ describe('QA row', () => {
         onTurnOn={onTurnOn}
       />,
     );
-    fireEvent.press(screen.getByRole('button', { name: 'Turn on' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Turn on' }));
     expect(onTurnOn).toHaveBeenCalled();
-    rerender(
+    await rerender(
       <ProjectQARole
         summary={summary({ mode: 'off' })}
         canManage={false}
@@ -232,7 +232,7 @@ describe('QA page', () => {
         ),
       },
     } as unknown as VerityClient);
-    render(<ProjectQAScreen />);
+    await render(<ProjectQAScreen />);
     expect(await screen.findByText('Needs you · 1')).toBeTruthy();
     // One row per case with the phase it is in, not one row per step QA took.
     expect(screen.getByText('In progress · 1')).toBeTruthy();
@@ -245,15 +245,15 @@ describe('QA page', () => {
     expect(screen.getByText('Bump glob')).toBeTruthy();
     // A case nobody worked on waits behind one row instead of filling the history.
     expect(screen.queryByText('Flaky e2e')).toBeNull();
-    fireEvent.press(screen.getByText('1 fixed on its own'));
+    await fireEvent.press(screen.getByText('1 fixed on its own'));
     expect(screen.getByText('Flaky e2e')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
-    fireEvent.press(screen.getByText('PR #88 “Update sigstore to v5”'));
+    await fireEvent.press(screen.getByText('PR #88 “Update sigstore to v5”'));
     expect(mockPush).toHaveBeenCalledWith({
       pathname: '/project/[id]/qa/[issue]',
       params: { id: 'p', issue: 'issue-88' },
     });
-    fireEvent.press(screen.getByText('Chat'));
+    await fireEvent.press(screen.getByText('Chat'));
     expect(mockPush).toHaveBeenCalledWith({
       pathname: '/session/[id]',
       params: { id: 'qa-session' },
@@ -270,11 +270,11 @@ describe('QA page', () => {
         chat,
       },
     } as unknown as VerityClient);
-    render(<ProjectQAScreen />);
+    await render(<ProjectQAScreen />);
     expect(await screen.findByText(/^No cases yet\./)).toBeTruthy();
     expect(screen.queryByText(/^In progress/)).toBeNull();
     await act(async () => {
-      fireEvent.press(screen.getByText('Chat'));
+      await fireEvent.press(screen.getByText('Chat'));
     });
     expect(chat).toHaveBeenCalledWith('p');
     expect(mockPush).toHaveBeenCalledWith({ pathname: '/session/[id]', params: { id: 'new-qa' } });
@@ -283,12 +283,12 @@ describe('QA page', () => {
   it('answers a stopped case, lists its failed checks and leads to the pull request and session', async () => {
     setSearchParams({ id: 'p', issue: 'issue-88' });
     const decide = jest.fn().mockResolvedValue(state([issue({ state: 'open', reason: null })]));
-    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
     mockCreateVerityClient.mockReturnValue({
       getProject: jest.fn().mockRejectedValue(new Error('offline')),
       projectQA: { state: jest.fn().mockResolvedValue(state([issue()])), decide },
     } as unknown as VerityClient);
-    render(<ProjectQAIssueScreen />);
+    await render(<ProjectQAIssueScreen />);
     expect(
       await screen.findByText('QA tried and it still fails. sigstore v5 changed its signing API.'),
     ).toBeTruthy();
@@ -301,12 +301,12 @@ describe('QA page', () => {
     expect(screen.getByText('What happened')).toBeTruthy();
     expect(screen.getByText('PR #88 “Update sigstore to v5” needs you')).toBeTruthy();
     expect(screen.queryByText('PR #91 “Login flow” failed')).toBeNull();
-    fireEvent.press(screen.getByRole('button', { name: 'Open on GitHub' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Open on GitHub' }));
     expect(openURL).toHaveBeenCalledWith('https://github.com/acme/app/pull/88');
-    fireEvent.press(screen.getByRole('button', { name: 'Open session' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Open session' }));
     expect(mockPush).toHaveBeenCalledWith({ pathname: '/session/[id]', params: { id: 'repair' } });
     await act(async () => {
-      fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+      await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
     });
     expect(decide).toHaveBeenCalledWith('p', 'issue-88', 'another_round');
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull());
@@ -333,7 +333,7 @@ describe('QA page', () => {
         }),
       },
     } as unknown as VerityClient);
-    render(<ProjectQAIssueScreen />);
+    await render(<ProjectQAIssueScreen />);
     expect(await screen.findByText('Next: QA starts a repair at 05:37.')).toBeTruthy();
     expect(screen.getByLabelText('Phase 1 of 4: Failed')).toBeTruthy();
     // Without activity the case still shows when it failed, as a red step.
@@ -363,12 +363,12 @@ describe('Repair now', () => {
         repairNow,
       },
     } as unknown as VerityClient);
-    render(<ProjectQAIssueScreen />);
+    await render(<ProjectQAIssueScreen />);
     expect(
       await screen.findByText('Next: Nothing. Repairs are off, QA only watches this project.'),
     ).toBeTruthy();
     await act(async () => {
-      fireEvent.press(screen.getByRole('button', { name: 'Repair now' }));
+      await fireEvent.press(screen.getByRole('button', { name: 'Repair now' }));
     });
     expect(repairNow).toHaveBeenCalledWith('p', 'issue-88');
     expect(await screen.findByText('Next: QA is repairing it, try 2 of 2.')).toBeTruthy();
@@ -392,7 +392,7 @@ describe('Repair now', () => {
         }),
       },
     } as unknown as VerityClient);
-    render(<ProjectQAIssueScreen />);
+    await render(<ProjectQAIssueScreen />);
     // The page explains the fork instead of offering a repair QA can't push.
     expect(
       await screen.findByText(
@@ -411,7 +411,7 @@ describe('QA beside the project on a wide screen', () => {
     } as unknown as VerityClient;
     const onClose = jest.fn();
     const onOpenSession = jest.fn();
-    render(
+    await render(
       <ProjectQAPane
         client={client}
         projectId="p"
@@ -420,14 +420,14 @@ describe('QA beside the project on a wide screen', () => {
       />,
     );
     expect(await screen.findByText('QA · Project')).toBeTruthy();
-    fireEvent.press(screen.getByText('PR #88 “Update sigstore to v5”'));
+    await fireEvent.press(screen.getByText('PR #88 “Update sigstore to v5”'));
     expect(await screen.findByTestId('project-qa-issue')).toBeTruthy();
     expect(mockPush).not.toHaveBeenCalled();
-    fireEvent.press(screen.getByLabelText('Back to QA'));
+    await fireEvent.press(screen.getByLabelText('Back to QA'));
     expect(await screen.findByText('History · last 30 days')).toBeTruthy();
-    fireEvent.press(screen.getByText('Chat'));
+    await fireEvent.press(screen.getByText('Chat'));
     expect(onOpenSession).toHaveBeenCalledWith('qa-session');
-    fireEvent.press(screen.getByLabelText('Close QA'));
+    await fireEvent.press(screen.getByLabelText('Close QA'));
     expect(onClose).toHaveBeenCalled();
   });
 });

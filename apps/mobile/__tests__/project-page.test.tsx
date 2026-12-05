@@ -1,3 +1,4 @@
+import { queryNativeHosts } from './support/nativeHosts';
 // The project page of the new design (components/project/ProjectPage.tsx) and the
 // `/project/[id]` route that chooses between it and the project settings.
 //
@@ -37,7 +38,7 @@ jest.mock('../lib/homePreferences', () => ({
 import type { SessionSummary, VerityClient } from '@verity/mobile';
 import { inboxItems, VerityApiError } from '@verity/mobile';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
-import { Alert, ScrollView, StyleSheet } from 'react-native';
+import { Alert, StyleSheet } from 'react-native';
 
 import ProjectEntry from '../app/project/[id]/index';
 import ProjectSettingsIndexScreen from '../app/project/[id]/settings/index';
@@ -139,7 +140,9 @@ async function renderPage(
   // The knowledge browser opens its own client, as its settings route does.
   mockCreateVerityClient.mockReturnValue(client);
   const onOpenSession = jest.fn();
-  render(<ProjectPage client={client} projectId="p/1" onOpenSession={onOpenSession} {...props} />);
+  await render(
+    <ProjectPage client={client} projectId="p/1" onOpenSession={onOpenSession} {...props} />,
+  );
   await screen.findByTestId('project-line');
   await act(async () => undefined);
   return { client, onOpenSession };
@@ -157,10 +160,10 @@ afterEach(() => {
 });
 
 describe('the /project/[id] route', () => {
-  it('keeps opening the project settings with the switch off', () => {
+  it('keeps opening the project settings with the switch off', async () => {
     mockDesign.value = false;
     mockCreateVerityClient.mockReturnValue(clientWith([]));
-    render(<ProjectEntry />);
+    await render(<ProjectEntry />);
     expect(mockReplace).toHaveBeenCalledWith({
       pathname: '/project/[id]/settings',
       params: { id: 'p/1' },
@@ -168,30 +171,30 @@ describe('the /project/[id] route', () => {
     expect(screen.queryByTestId('project-page')).toBeNull();
   });
 
-  it('waits for the stored choice instead of guessing the old world', () => {
+  it('waits for the stored choice instead of guessing the old world', async () => {
     mockDesign.value = undefined;
     mockCreateVerityClient.mockReturnValue(clientWith([]));
-    render(<ProjectEntry />);
+    await render(<ProjectEntry />);
     expect(mockReplace).not.toHaveBeenCalled();
     expect(screen.queryByTestId('project-page')).toBeNull();
   });
 
   it('opens the project page on a phone with the switch on', async () => {
     mockCreateVerityClient.mockReturnValue(clientWith([running]));
-    render(<ProjectEntry />);
+    await render(<ProjectEntry />);
     expect(await screen.findByTestId('project-page')).toBeTruthy();
     expect(mockReplace).not.toHaveBeenCalled();
-    fireEvent.press(screen.getByLabelText('Project settings'));
+    await fireEvent.press(screen.getByLabelText('Project settings'));
     expect(mockPush).toHaveBeenCalledWith({
       pathname: '/project/[id]/settings',
       params: { id: 'p/1' },
     });
   });
 
-  it('hands a wide screen to the split layout’s left column', () => {
+  it('hands a wide screen to the split layout’s left column', async () => {
     mockWide.value = true;
     mockCreateVerityClient.mockReturnValue(clientWith([]));
-    render(<ProjectEntry />);
+    await render(<ProjectEntry />);
     expect(mockDismissTo).toHaveBeenCalledWith({ pathname: '/', params: { project: 'p/1' } });
   });
 });
@@ -202,15 +205,15 @@ describe('project page', () => {
     const props = { client, onOpenSession: jest.fn(), onChanged: jest.fn() };
     const z = session('z', { status: 'running' });
     const a = session('a');
-    const view = render(<ProjectWork {...props} sessions={[z, a]} />);
+    const view = await render(<ProjectWork {...props} sessions={[z, a]} />);
     await act(async () => undefined);
     const workingNames = () =>
       within(screen.getByTestId('work-active'))
         .getAllByLabelText(/, working$/)
         .map((row) => row.props.accessibilityLabel);
-    view.rerender(<ProjectWork {...props} sessions={[{ ...a, status: 'running' }, z]} />);
+    await view.rerender(<ProjectWork {...props} sessions={[{ ...a, status: 'running' }, z]} />);
     expect(workingNames()).toEqual(['z, working', 'a, working']);
-    view.rerender(
+    await view.rerender(
       <ProjectWork
         {...props}
         sessions={[
@@ -219,7 +222,7 @@ describe('project page', () => {
         ]}
       />,
     );
-    view.rerender(<ProjectWork {...props} sessions={[z, { ...a, status: 'running' }]} />);
+    await view.rerender(<ProjectWork {...props} sessions={[z, { ...a, status: 'running' }]} />);
     expect(workingNames()).toEqual(['a, working', 'z, working']);
   });
 
@@ -230,14 +233,14 @@ describe('project page', () => {
     const pending = session('queued', {
       pr: { phase: 'open', pipeline: 'pending', mergeable: null },
     });
-    const view = render(<ProjectWork {...props} sessions={[ci, pending]} />);
+    const view = await render(<ProjectWork {...props} sessions={[ci, pending]} />);
     await act(async () => undefined);
     expect(within(screen.getByTestId('work-active')).getByText('checks')).toBeTruthy();
     expect(within(screen.getByTestId('work-active')).getByText('queued')).toBeTruthy();
     const finished = [
       { ...ci, pr: { ...ci.pr!, phase: 'merged' as const, pipeline: 'success' as const } },
     ];
-    view.rerender(<ProjectWork {...props} sessions={finished} />);
+    await view.rerender(<ProjectWork {...props} sessions={finished} />);
     expect(screen.queryByText('checks')).toBeNull();
     expect(screen.queryByText('queued')).toBeNull();
     expect(screen.queryByTestId('work-active')).toBeNull();
@@ -249,7 +252,9 @@ describe('project page', () => {
     const props = { client, onOpenSession: jest.fn(), onChanged: jest.fn() };
     const fresh = session('answer', { eventCount: 7, lastSeenEventCount: 3 });
     const quiet = session('quiet');
-    const view = render(<ProjectWork {...props} sessions={[quiet, fresh]} initialFilter="all" />);
+    const view = await render(
+      <ProjectWork {...props} sessions={[quiet, fresh]} initialFilter="all" />,
+    );
     await act(async () => undefined);
     const names = () =>
       within(screen.getByTestId('project-work'))
@@ -257,7 +262,7 @@ describe('project page', () => {
         .map((row) => row.props.accessibilityLabel as string)
         .filter((label) => /^(answer|quiet)/.test(label));
     expect(names()[0]).toMatch(/^answer/);
-    view.rerender(
+    await view.rerender(
       <ProjectWork
         {...props}
         initialFilter="all"
@@ -272,23 +277,25 @@ describe('project page', () => {
       />,
     );
     expect(names()[0]).toMatch(/^answer/);
-    fireEvent.press(screen.getByRole('tab', { name: /^Now/ }));
-    fireEvent.press(screen.getByRole('tab', { name: 'All' }));
+    await fireEvent.press(screen.getByRole('tab', { name: /^Now/ }));
+    await fireEvent.press(screen.getByRole('tab', { name: 'All' }));
     expect(names()[0]).toMatch(/^quiet/);
   });
 
   it('moves a resolved question to work and a new question back without duplicate rows', async () => {
     const client = clientWith([]);
     const props = { client, onOpenSession: jest.fn(), onChanged: jest.fn() };
-    const view = render(<ProjectWork {...props} sessions={[question]} />);
+    const view = await render(<ProjectWork {...props} sessions={[question]} />);
     await act(async () => undefined);
     expect(screen.getByText('Which validation library?')).toBeTruthy();
-    view.rerender(<ProjectWork {...props} sessions={[session('form', { status: 'running' })]} />);
+    await view.rerender(
+      <ProjectWork {...props} sessions={[session('form', { status: 'running' })]} />,
+    );
     expect(screen.queryByText('Which validation library?')).toBeNull();
     expect(screen.getAllByText('form')).toHaveLength(1);
     expect(screen.queryByTestId('work-needs-you')).toBeNull();
     expect(within(screen.getByTestId('work-active')).getByText('form')).toBeTruthy();
-    view.rerender(<ProjectWork {...props} sessions={[question]} />);
+    await view.rerender(<ProjectWork {...props} sessions={[question]} />);
     expect(screen.queryByTestId('work-active')).toBeNull();
     expect(
       within(screen.getByTestId('work-needs-you')).getByText('Which validation library?'),
@@ -304,18 +311,20 @@ describe('project page', () => {
     const hidden = new Set([repair.sessionId]);
     // QA starting a session per failing check flooded Now and All with sessions the
     // user never started; their case on the QA page is where they belong.
-    const view = render(
+    const view = await render(
       <ProjectWork {...props} sessions={[repair, running]} hiddenSessions={hidden} />,
     );
     await act(async () => undefined);
     expect(within(screen.getByTestId('work-active')).getByText('login')).toBeTruthy();
     expect(screen.queryByText('QA · Update glob')).toBeNull();
-    fireEvent.press(screen.getByRole('tab', { name: 'All' }));
+    await fireEvent.press(screen.getByRole('tab', { name: 'All' }));
     expect(screen.queryByText('QA · Update glob')).toBeNull();
     expect(screen.queryByRole('tab', { name: /From QA/ })).toBeNull();
-    fireEvent.press(screen.getByRole('tab', { name: /^Now/ }));
+    await fireEvent.press(screen.getByRole('tab', { name: /^Now/ }));
     const asking = { ...question, sessionId: repair.sessionId, name: 'QA · Update glob' };
-    view.rerender(<ProjectWork {...props} sessions={[asking, running]} hiddenSessions={hidden} />);
+    await view.rerender(
+      <ProjectWork {...props} sessions={[asking, running]} hiddenSessions={hidden} />,
+    );
     expect(
       within(screen.getByTestId('work-needs-you')).getByText('Which validation library?'),
     ).toBeTruthy();
@@ -333,10 +342,10 @@ describe('project page', () => {
         reloadOn={reloadOn}
       />
     );
-    const view = render(page(1));
+    const view = await render(page(1));
     await screen.findByTestId('project-line');
     await act(async () => undefined);
-    fireEvent.press(screen.getByLabelText('read-me, new answer'));
+    await fireEvent.press(screen.getByLabelText('read-me, new answer'));
     expect(screen.getByText('read-me')).toBeTruthy();
     expect(screen.queryByLabelText('Unread messages')).toBeNull();
     const detail = await (client.getProject as jest.Mock).mock.results[0]!.value;
@@ -344,12 +353,12 @@ describe('project page', () => {
       ...detail,
       sessions: [{ ...unread, lastSeenEventCount: 5 }],
     });
-    view.rerender(page(2));
+    await view.rerender(page(2));
     await act(async () => undefined);
     expect(screen.getByText('read-me')).toBeTruthy();
-    const scroll = view
-      .UNSAFE_getAllByType(ScrollView)
-      .find((node) => node.props.refreshControl !== undefined)!;
+    const scroll = queryNativeHosts(view, 'RCTScrollView').find(
+      (node) => node.props.refreshControl !== undefined,
+    )!;
     await act(async () => scroll.props.refreshControl.props.onRefresh());
     expect(screen.queryByText('read-me')).toBeNull();
   });
@@ -357,10 +366,10 @@ describe('project page', () => {
   it('appends newly eligible sessions without moving existing rows', async () => {
     const props = { client: clientWith([]), onOpenSession: jest.fn(), onChanged: jest.fn() };
     const z = session('z', { status: 'running' });
-    const view = render(<ProjectWork {...props} sessions={[z]} />);
+    const view = await render(<ProjectWork {...props} sessions={[z]} />);
     await act(async () => undefined);
     const ci = session('a', { pr: { phase: 'open', pipeline: 'running', mergeable: null } });
-    view.rerender(<ProjectWork {...props} sessions={[ci, z, question]} />);
+    await view.rerender(<ProjectWork {...props} sessions={[ci, z, question]} />);
     const rows = within(screen.getByTestId('work-active')).getAllByRole('button');
     expect(
       rows
@@ -368,7 +377,7 @@ describe('project page', () => {
         .filter((label) => label.includes(',')),
     ).toEqual(['z, working', 'a, CI running']);
     expect(screen.getAllByText('form')).toHaveLength(1);
-    view.rerender(<ProjectWork {...props} sessions={[ci]} />);
+    await view.rerender(<ProjectWork {...props} sessions={[ci]} />);
     expect(screen.queryByText('z')).toBeNull();
     expect(screen.queryByText('form')).toBeNull();
   });
@@ -379,17 +388,17 @@ describe('project page', () => {
     const page = (reloadOn: number) => (
       <ProjectPage client={client} projectId="p/1" onOpenSession={jest.fn()} reloadOn={reloadOn} />
     );
-    const view = render(page(1));
+    const view = await render(page(1));
     await screen.findByTestId('project-line');
     await act(async () => undefined);
     const detail = await (client.getProject as jest.Mock).mock.results[0]!.value;
     (client.getProject as jest.Mock).mockResolvedValue({ ...detail, sessions: [question] });
-    view.rerender(page(2));
+    await view.rerender(page(2));
     await act(async () => undefined);
     const needs = within(screen.getByTestId('work-needs-you'));
     expect(needs.getByText('Which validation library?')).toBeTruthy();
     expect(screen.queryByTestId('work-active')).toBeNull();
-    await act(async () => fireEvent.press(needs.getByRole('button', { name: 'Zod' })));
+    await act(async () => await fireEvent.press(needs.getByRole('button', { name: 'Zod' })));
     expect(client.sendTurn).toHaveBeenCalledWith(
       'form',
       expect.objectContaining({ prompt: expect.stringContaining('Zod') }),
@@ -400,10 +409,12 @@ describe('project page', () => {
 
   it('removes a deliberately unfavorited session from Favorites', async () => {
     const props = { client: clientWith([]), onOpenSession: jest.fn(), onChanged: jest.fn() };
-    const view = render(<ProjectWork {...props} sessions={[favorite]} initialFilter="favorites" />);
+    const view = await render(
+      <ProjectWork {...props} sessions={[favorite]} initialFilter="favorites" />,
+    );
     await act(async () => undefined);
     expect(screen.getByText('blog')).toBeTruthy();
-    view.rerender(
+    await view.rerender(
       <ProjectWork
         {...props}
         sessions={[{ ...favorite, favorite: false }]}
@@ -428,7 +439,7 @@ describe('project page', () => {
         .mockResolvedValue(makeDetail({ description: 'Self-hosted agent workspace' })),
     });
     mockCreateVerityClient.mockReturnValue(client);
-    render(<ProjectPage client={client} projectId="p/1" onOpenSession={jest.fn()} />);
+    await render(<ProjectPage client={client} projectId="p/1" onOpenSession={jest.fn()} />);
     expect(await screen.findByTestId('project-line')).toHaveTextContent(
       'Self-hosted agent workspace',
     );
@@ -454,7 +465,7 @@ describe('project page', () => {
     it('renames the project from its name and reloads the page', async () => {
       const { client, updateProjectProfile } = managed();
       const onProjectChanged = jest.fn();
-      render(
+      await render(
         <ProjectPage
           client={client}
           projectId="p/1"
@@ -462,19 +473,19 @@ describe('project page', () => {
           onProjectChanged={onProjectChanged}
         />,
       );
-      fireEvent.press(await screen.findByLabelText('Project name: Verity Plattform'));
+      await fireEvent.press(await screen.findByLabelText('Project name: Verity Plattform'));
       await act(async () => undefined);
       const loadsBefore = (client.getProject as jest.Mock).mock.calls.length;
       const input = screen.getByTestId('project-name-input');
       expect(input.props.value).toBe('Verity Plattform');
-      fireEvent.changeText(input, '  Verity Mobile  ');
-      fireEvent(input, 'submitEditing');
+      await fireEvent.changeText(input, '  Verity Mobile  ');
+      await fireEvent(input, 'submitEditing');
       await waitFor(() =>
         expect(updateProjectProfile).toHaveBeenCalledWith('p/1', { name: 'Verity Mobile' }),
       );
       await waitFor(() => expect(onProjectChanged).toHaveBeenCalled());
       // Saved once, though Return blurs the field as well.
-      fireEvent(input, 'blur');
+      await fireEvent(input, 'blur');
       expect(updateProjectProfile).toHaveBeenCalledTimes(1);
       expect(client.getProject).toHaveBeenCalledTimes(loadsBefore + 1);
     });
@@ -483,8 +494,8 @@ describe('project page', () => {
       'keeps the saved %s when the detail refresh fails',
       async (field) => {
         const { client, updateProjectProfile } = managed('Old description');
-        render(<ProjectPage client={client} projectId="p/1" onOpenSession={jest.fn()} />);
-        fireEvent.press(
+        await render(<ProjectPage client={client} projectId="p/1" onOpenSession={jest.fn()} />);
+        await fireEvent.press(
           await screen.findByLabelText(
             field === 'name' ? 'Project name: Verity Plattform' : 'Description: Old description',
           ),
@@ -493,8 +504,8 @@ describe('project page', () => {
         (client.getProject as jest.Mock).mockRejectedValue(new Error('offline'));
         updateProjectProfile.mockResolvedValue({ [field]: 'Saved value' });
         const input = screen.getByLabelText(field === 'name' ? 'Project name' : 'Description');
-        fireEvent.changeText(input, 'Saved value');
-        fireEvent(input, 'submitEditing');
+        await fireEvent.changeText(input, 'Saved value');
+        await fireEvent(input, 'submitEditing');
         expect(
           await screen.findByLabelText(
             `${field === 'name' ? 'Project name' : 'Description'}: Saved value`,
@@ -511,27 +522,27 @@ describe('project page', () => {
         settings: null,
         viewer: { canManage: true },
       });
-      render(<ProjectPage client={client} projectId="p/1" onOpenSession={jest.fn()} />);
-      fireEvent.press(await screen.findByLabelText('Add description'));
+      await render(<ProjectPage client={client} projectId="p/1" onOpenSession={jest.fn()} />);
+      await fireEvent.press(await screen.findByLabelText('Add description'));
       await act(async () => undefined);
       (client.getProject as jest.Mock).mockRejectedValue(new Error('offline'));
       updateProjectProfile.mockResolvedValue({ description: 'Saved description' });
       const input = screen.getByLabelText('Description');
-      fireEvent.changeText(input, 'Saved description');
-      fireEvent(input, 'submitEditing');
+      await fireEvent.changeText(input, 'Saved description');
+      await fireEvent(input, 'submitEditing');
       expect(await screen.findByLabelText('Description: Saved description')).toBeOnTheScreen();
     });
 
     it('puts the old name back on Escape and saves nothing', async () => {
       const { client, updateProjectProfile } = managed();
-      render(<ProjectPage client={client} projectId="p/1" onOpenSession={jest.fn()} />);
-      fireEvent.press(await screen.findByLabelText('Project name: Verity Plattform'));
+      await render(<ProjectPage client={client} projectId="p/1" onOpenSession={jest.fn()} />);
+      await fireEvent.press(await screen.findByLabelText('Project name: Verity Plattform'));
       const input = screen.getByTestId('project-name-input');
-      fireEvent.changeText(input, 'Something else');
+      await fireEvent.changeText(input, 'Something else');
       // A browser blurs the focused field as Escape removes it, reaching the
       // handler the field had at that moment — which holds the discarded text.
       const blurAsRemoved = screen.getByTestId('project-name-input').props.onBlur as () => void;
-      fireEvent(input, 'keyPress', { nativeEvent: { key: 'Escape' } });
+      await fireEvent(input, 'keyPress', { nativeEvent: { key: 'Escape' } });
       await act(async () => blurAsRemoved());
       expect(screen.getByLabelText('Project name: Verity Plattform')).toBeOnTheScreen();
       expect(updateProjectProfile).not.toHaveBeenCalled();
@@ -539,28 +550,28 @@ describe('project page', () => {
 
     it('refuses an empty name and keeps a failed save open with its reason', async () => {
       const { client, updateProjectProfile } = managed();
-      render(<ProjectPage client={client} projectId="p/1" onOpenSession={jest.fn()} />);
-      fireEvent.press(await screen.findByLabelText('Project name: Verity Plattform'));
+      await render(<ProjectPage client={client} projectId="p/1" onOpenSession={jest.fn()} />);
+      await fireEvent.press(await screen.findByLabelText('Project name: Verity Plattform'));
       const input = screen.getByTestId('project-name-input');
-      fireEvent.changeText(input, '   ');
-      fireEvent(input, 'blur');
+      await fireEvent.changeText(input, '   ');
+      await fireEvent(input, 'blur');
       expect(await screen.findByText('Project name cannot be empty.')).toBeOnTheScreen();
       expect(updateProjectProfile).not.toHaveBeenCalled();
 
       updateProjectProfile.mockRejectedValueOnce(new Error('The server did not answer.'));
-      fireEvent.changeText(input, 'Verity Mobile');
-      fireEvent.press(screen.getByLabelText('Save project name'));
+      await fireEvent.changeText(input, 'Verity Mobile');
+      await fireEvent.press(screen.getByLabelText('Save project name'));
       expect(await screen.findByText('The server did not answer.')).toBeOnTheScreen();
       expect(screen.getByTestId('project-name-input').props.value).toBe('Verity Mobile');
     });
 
     it('offers a missing description to add', async () => {
       const { client, updateProjectProfile } = managed();
-      render(<ProjectPage client={client} projectId="p/1" onOpenSession={jest.fn()} />);
-      fireEvent.press(await screen.findByLabelText('Add description'));
+      await render(<ProjectPage client={client} projectId="p/1" onOpenSession={jest.fn()} />);
+      await fireEvent.press(await screen.findByLabelText('Add description'));
       const input = screen.getByTestId('project-line-input');
-      fireEvent.changeText(input, 'Agent workspace');
-      fireEvent(input, 'blur');
+      await fireEvent.changeText(input, 'Agent workspace');
+      await fireEvent(input, 'blur');
       await waitFor(() =>
         expect(updateProjectProfile).toHaveBeenCalledWith('p/1', {
           description: 'Agent workspace',
@@ -570,12 +581,12 @@ describe('project page', () => {
 
     it('clears the description when its text is removed', async () => {
       const { client, updateProjectProfile } = managed('Agent workspace');
-      render(<ProjectPage client={client} projectId="p/1" onOpenSession={jest.fn()} />);
-      fireEvent.press(await screen.findByLabelText('Description: Agent workspace'));
+      await render(<ProjectPage client={client} projectId="p/1" onOpenSession={jest.fn()} />);
+      await fireEvent.press(await screen.findByLabelText('Description: Agent workspace'));
       const input = screen.getByTestId('project-line-input');
       expect(input.props.value).toBe('Agent workspace');
-      fireEvent.changeText(input, '');
-      fireEvent(input, 'submitEditing');
+      await fireEvent.changeText(input, '');
+      await fireEvent(input, 'submitEditing');
       await waitFor(() =>
         expect(updateProjectProfile).toHaveBeenCalledWith('p/1', { description: null }),
       );
@@ -591,7 +602,7 @@ describe('project page', () => {
         }),
       });
       mockCreateVerityClient.mockReturnValue(client);
-      render(<ProjectPage client={client} projectId="p/1" onOpenSession={jest.fn()} />);
+      await render(<ProjectPage client={client} projectId="p/1" onOpenSession={jest.fn()} />);
       expect(await screen.findByText('Verity Plattform')).toBeOnTheScreen();
       expect(screen.getByTestId('project-line')).toHaveTextContent('Agent workspace');
       expect(screen.queryByLabelText(/^Project name:/)).toBeNull();
@@ -645,7 +656,7 @@ describe('project page', () => {
       ]),
     });
     mockCreateVerityClient.mockReturnValue(client);
-    render(<ProjectPage client={client} projectId="p/1" onOpenSession={jest.fn()} />);
+    await render(<ProjectPage client={client} projectId="p/1" onOpenSession={jest.fn()} />);
     const row = await screen.findByLabelText(/^Repositories/);
     expect(row.props.accessibilityLabel).toContain(
       '2 repositories · 3 open PRs · 1 failing · 1 conflict · 1 unavailable',
@@ -674,9 +685,13 @@ describe('project page', () => {
     Object.assign(client, { sendTurn: jest.fn().mockResolvedValue({ queued: false }) });
     const needs = screen.getByTestId('work-needs-you');
     // The row itself opens the session, for an answer of the operator's own.
-    fireEvent.press(within(needs).getByLabelText('form, Which validation library?, Question'));
+    await fireEvent.press(
+      within(needs).getByLabelText('form, Which validation library?, Question'),
+    );
     expect(onOpenSession).toHaveBeenCalledWith('form');
-    await act(async () => fireEvent.press(within(needs).getByRole('button', { name: 'Zod' })));
+    await act(
+      async () => await fireEvent.press(within(needs).getByRole('button', { name: 'Zod' })),
+    );
     expect(client.sendTurn).toHaveBeenCalledWith(
       'form',
       expect.objectContaining({ prompt: expect.stringContaining('Zod') }),
@@ -706,12 +721,12 @@ describe('project page', () => {
     expect(needs.getByText('Permission')).toBeTruthy();
     expect(needs.queryByRole('button', { name: 'Allow once' })).toBeNull();
     expect(needs.queryByTestId('inbox-line-code')).toBeNull();
-    fireEvent.press(needs.getByRole('button', { name: 'Review' }));
+    await fireEvent.press(needs.getByRole('button', { name: 'Review' }));
     expect(onOpenSession).toHaveBeenCalledWith('shell');
-    fireEvent.press(needs.getAllByLabelText('Dismiss').at(-1)!);
+    await fireEvent.press(needs.getAllByLabelText('Dismiss').at(-1)!);
     await act(async () => undefined);
     expect(client.setSessionInboxDismissed).toHaveBeenCalled();
-    fireEvent.press(await screen.findByRole('button', { name: '1 hidden' }));
+    await fireEvent.press(await screen.findByRole('button', { name: '1 hidden' }));
     expect(screen.getByTestId('inbox-hidden-question')).toBeTruthy();
   });
 
@@ -739,7 +754,7 @@ describe('project page', () => {
     expect(needs.getAllByText(/^The investigation/)).toHaveLength(1);
     expect(needs.queryByTestId('inbox-request')).toBeNull();
     expect(needs.queryByRole('button', { name: 'Allow once' })).toBeNull();
-    fireEvent.press(needs.getByRole('button', { name: 'Review' }));
+    await fireEvent.press(needs.getByRole('button', { name: 'Review' }));
     expect(onOpenSession).toHaveBeenCalledWith('firewall');
     expect(client.decidePermission).not.toHaveBeenCalled();
   });
@@ -783,13 +798,13 @@ describe('project page', () => {
     };
     const { client } = await renderPage([both, second]);
     Object.assign(client, { sendTurn: jest.fn(() => new Promise(() => undefined)) });
-    await act(async () => fireEvent.press(screen.getByRole('button', { name: 'Yup' })));
+    await act(async () => await fireEvent.press(screen.getByRole('button', { name: 'Yup' })));
     const busy = (name: string) => screen.getByRole('button', { name }).props.accessibilityState;
     // The spinner sits on the answer tapped, not on the row's first one.
     expect(busy('Yup')).toMatchObject({ busy: true, disabled: true });
     expect(busy('Zod')).toMatchObject({ busy: false, disabled: true });
     expect(busy('Hono')).toMatchObject({ busy: false, disabled: false });
-    await act(async () => fireEvent.press(screen.getByRole('button', { name: 'Hono' })));
+    await act(async () => await fireEvent.press(screen.getByRole('button', { name: 'Hono' })));
     expect(client.sendTurn).toHaveBeenCalledTimes(2);
   });
 
@@ -819,10 +834,10 @@ describe('project page', () => {
     expect(screen.getAllByRole('button', { name: 'Wait' })).toHaveLength(1);
     expect(screen.getByRole('button', { name: `${String(many.length)} answers` })).toBeTruthy();
 
-    fireEvent.press(screen.getByRole('button', { name: '2 answers' }));
+    await fireEvent.press(screen.getByRole('button', { name: '2 answers' }));
     // The sheet shows the answer whole; a row wrapped or cut it into a pill.
     const option = screen.getByRole('button', { name: long });
-    await act(async () => fireEvent.press(option));
+    await act(async () => await fireEvent.press(option));
     expect(client.sendTurn).toHaveBeenCalledWith(
       'wordy',
       expect.objectContaining({ prompt: expect.stringContaining(long) }),
@@ -856,7 +871,7 @@ describe('project page', () => {
         'plan, Plan ready for review, Plan',
       ),
     ).toBeTruthy();
-    fireEvent.press(screen.getByRole('tab', { name: 'All' }));
+    await fireEvent.press(screen.getByRole('tab', { name: 'All' }));
     expect(screen.getByLabelText('plan, Plan')).toBeTruthy();
   });
 
@@ -887,7 +902,7 @@ describe('project page', () => {
     ]) {
       expect(screen.queryByLabelText(new RegExp(`^${title}`))).toBeNull();
     }
-    fireEvent.press(screen.getByLabelText('Project settings'));
+    await fireEvent.press(screen.getByLabelText('Project settings'));
     expect(mockPush).toHaveBeenCalledWith({
       pathname: '/project/[id]/settings',
       params: { id: 'p/1' },
@@ -896,7 +911,7 @@ describe('project page', () => {
 
   it('highlights the session open beside the project Work list', async () => {
     await renderPage([running, favorite], { inline: true, selectedSessionId: running.sessionId });
-    fireEvent.press(screen.getByRole('tab', { name: 'All' }));
+    await fireEvent.press(screen.getByRole('tab', { name: 'All' }));
     expect(
       screen.getByRole('button', { name: /login, working/ }).props.accessibilityState,
     ).toMatchObject({
@@ -942,12 +957,12 @@ describe('project page', () => {
     ]);
     expect(screen.queryByLabelText(/blog/)).toBeNull();
     // A star, named for VoiceOver: the word no longer fits beside "+" on a phone.
-    fireEvent.press(screen.getByRole('tab', { name: 'Favorites' }));
+    await fireEvent.press(screen.getByRole('tab', { name: 'Favorites' }));
     expect(screen.getByLabelText('blog, favorite')).toBeTruthy();
     expect(screen.queryByLabelText(/^login/)).toBeNull();
-    fireEvent.press(screen.getByLabelText('blog, favorite'));
+    await fireEvent.press(screen.getByLabelText('blog, favorite'));
     expect(onOpenSession).toHaveBeenCalledWith('blog');
-    fireEvent.press(screen.getByRole('button', { name: 'New session' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'New session' }));
     expect(mockPush).toHaveBeenCalledWith({ pathname: '/new', params: { projectId: 'p/1' } });
   });
 
@@ -962,13 +977,13 @@ describe('project page', () => {
     expect(screen.getByLabelText('Unread messages')).toBeTruthy();
     expect(within(screen.getByTestId('work-results')).getByText('answered')).toBeTruthy();
     expect(screen.queryByTestId('work-active')).toBeNull();
-    fireEvent.press(screen.getByLabelText('answered, new answer'));
+    await fireEvent.press(screen.getByLabelText('answered, new answer'));
     expect(onOpenSession).toHaveBeenCalledWith('answered');
     expect(client.setSessionSeen).toHaveBeenCalledWith('answered', 7, 'agent-text-v2');
     expect(screen.queryByLabelText('Unread messages')).toBeNull();
     expect(within(screen.getByTestId('work-results')).getByText('answered')).toBeTruthy();
-    fireEvent.press(screen.getByRole('tab', { name: 'All' }));
-    fireEvent.press(screen.getByRole('tab', { name: /^Now/ }));
+    await fireEvent.press(screen.getByRole('tab', { name: 'All' }));
+    await fireEvent.press(screen.getByRole('tab', { name: /^Now/ }));
     expect(screen.queryByText('answered')).toBeNull();
     await act(async () => undefined);
   });
@@ -982,14 +997,14 @@ describe('project page', () => {
         lastSeenEventCount: 2,
       });
       const props = { client: clientWith([]), onOpenSession: jest.fn(), onChanged: jest.fn() };
-      const view = render(<ProjectWork {...props} sessions={[pending]} />);
+      const view = await render(<ProjectWork {...props} sessions={[pending]} />);
       await act(async () => undefined);
       expect(screen.getByLabelText('Agent is working')).toBeTruthy();
       expect(screen.queryByLabelText('Unread messages')).toBeNull();
       expect(screen.queryByText(/Unread/)).toBeNull();
       expect(screen.getByLabelText('active-answer, working')).toBeTruthy();
 
-      view.rerender(
+      await view.rerender(
         <ProjectWork
           {...props}
           sessions={[{ ...pending, status: 'idle', backgroundWorking: false }]}
@@ -1014,7 +1029,7 @@ describe('project page', () => {
     const needs = within(screen.getByTestId('work-needs-you'));
     expect(needs.queryByLabelText('Unread messages')).toBeNull();
     expect(needs.getByRole('button', { name: 'Dismiss' })).toBeTruthy();
-    fireEvent.press(needs.getByRole('button', { name: /form, Which validation library/ }));
+    await fireEvent.press(needs.getByRole('button', { name: /form, Which validation library/ }));
     expect(client.setSessionSeen).toHaveBeenCalledWith('form', 9, undefined);
     expect(screen.queryByLabelText('Unread messages')).toBeNull();
     expect(screen.getByTestId('work-needs-you')).toBeTruthy();
@@ -1028,7 +1043,7 @@ describe('project page', () => {
     });
     const quiet = session('quiet', { lastActivityAt: Date.now() });
     await renderPage([quiet, favorite, answered, running, question]);
-    fireEvent.press(screen.getByRole('tab', { name: 'All' }));
+    await fireEvent.press(screen.getByRole('tab', { name: 'All' }));
     const rows = within(screen.getByTestId('project-work'))
       .getAllByRole('button')
       .map((row) => row.props.accessibilityLabel as string | undefined)
@@ -1076,7 +1091,7 @@ describe('project page', () => {
       favorite: true,
     });
     await renderPage([shippedLater, shippedEarlier, chat, shippedStarred]);
-    fireEvent.press(screen.getByRole('tab', { name: 'All' }));
+    await fireEvent.press(screen.getByRole('tab', { name: 'All' }));
     const rows = within(screen.getByTestId('project-work'))
       .getAllByRole('button')
       .filter((row) => /^(chat|shipped)/.test(String(row.props.accessibilityLabel)));
@@ -1102,7 +1117,7 @@ describe('project page', () => {
     await renderPage([failing, quiet]);
     // All draws every session with its tile; Now gives a failing PR the "Needs
     // you" status dot instead, beside the tag that names the problem.
-    fireEvent.press(screen.getByRole('tab', { name: 'All' }));
+    await fireEvent.press(screen.getByRole('tab', { name: 'All' }));
     // Both corners at once: the verdict below, the working agent above. Losing
     // either to the other is the regression this layout exists to prevent.
     expect(screen.getByTestId('work-result-checks').props.accessibilityLabel).toBe('CI failed');
@@ -1124,7 +1139,7 @@ describe('project page', () => {
       online: new Set(['blog']),
     });
     await renderPage([running, favorite]);
-    fireEvent.press(screen.getByRole('tab', { name: 'All' }));
+    await fireEvent.press(screen.getByRole('tab', { name: 'All' }));
     expect(screen.getByLabelText('login, working, shared on the local network')).toBeTruthy();
     expect(screen.getByLabelText('blog, favorite, shared online')).toBeTruthy();
     expect(screen.getAllByTestId('session-marker-shared')).toHaveLength(2);
@@ -1164,20 +1179,21 @@ describe('project page', () => {
         startVulnerabilityFix: jest.fn().mockResolvedValue({ sessionId: 'fix-1', accepted: true }),
       });
       mockCreateVerityClient.mockReturnValue(client);
-      render(<ProjectPage client={client} projectId="p/1" onOpenSession={onOpenSession} />);
+      await render(<ProjectPage client={client} projectId="p/1" onOpenSession={onOpenSession} />);
       await screen.findByTestId('project-line');
       await act(async () => undefined);
       const needs = await screen.findByTestId('work-needs-you');
       expect(within(needs).getByText('1 package to update')).toBeTruthy();
       // Content keeps its own row, so the findings stay reachable once fixed.
       expect(screen.getByLabelText('Vulnerabilities, 1 package to update, Security')).toBeTruthy();
-      fireEvent.press(within(needs).getByRole('button', { name: 'Show findings' }));
+      await fireEvent.press(within(needs).getByRole('button', { name: 'Show findings' }));
       expect(mockPush).toHaveBeenLastCalledWith({
         pathname: '/project/[id]/vulnerability-scan',
         params: { id: 'p/1' },
       });
-      await act(async () =>
-        fireEvent.press(within(needs).getByRole('button', { name: 'Fix with agent' })),
+      await act(
+        async () =>
+          await fireEvent.press(within(needs).getByRole('button', { name: 'Fix with agent' })),
       );
       expect(client.startVulnerabilityFix).toHaveBeenCalledWith('p/1', {
         sessionId: expect.any(String),
@@ -1208,7 +1224,7 @@ describe('project page', () => {
       getProject: jest.fn().mockResolvedValue(makeDetail({ kind: 'local' })),
       projectVulnerabilities: jest.fn(),
     });
-    render(<ProjectPage client={client} projectId="p/1" onOpenSession={jest.fn()} />);
+    await render(<ProjectPage client={client} projectId="p/1" onOpenSession={jest.fn()} />);
     await screen.findByTestId('project-line');
     await act(async () => undefined);
     expect(client.projectVulnerabilities).not.toHaveBeenCalled();
@@ -1219,9 +1235,9 @@ describe('project page', () => {
     const alert = jest.spyOn(Alert, 'alert');
     const onSessionChanged = jest.fn();
     const { client } = await renderPage([running], { onSessionChanged });
-    fireEvent(screen.getByLabelText(/^login/), 'longPress');
+    await fireEvent(screen.getByLabelText(/^login/), 'longPress');
     expect(alert).not.toHaveBeenCalled();
-    await act(async () => fireEvent.press(screen.getByLabelText('Favorite')));
+    await act(async () => await fireEvent.press(screen.getByLabelText('Favorite')));
     expect(client.setSessionFavorite).toHaveBeenCalledWith('login', true);
     expect(onSessionChanged).toHaveBeenCalledWith('login', false);
   });
@@ -1233,12 +1249,12 @@ describe('project page', () => {
       listProjects: jest.fn().mockResolvedValue([makeDetail().project]),
     });
     // The linked session is quiet, so only All lists it with its marker.
-    fireEvent.press(screen.getByRole('tab', { name: 'All' }));
-    await act(async () => fireEvent.press(screen.getAllByLabelText('Edit')[0]!));
+    await fireEvent.press(screen.getByRole('tab', { name: 'All' }));
+    await act(async () => await fireEvent.press(screen.getAllByLabelText('Edit')[0]!));
     expect(screen.getByLabelText('Close session settings')).toBeTruthy();
     // Links arise from coordination only: neither the sheet nor the row marker links by hand.
     expect(screen.queryByText('Linked sessions')).toBeNull();
-    fireEvent.press(screen.getByLabelText('Close session settings'));
+    await fireEvent.press(screen.getByLabelText('Close session settings'));
     expect(screen.queryByLabelText('Open linked sessions')).toBeNull();
   });
 
@@ -1246,11 +1262,11 @@ describe('project page', () => {
     const alert = jest.spyOn(Alert, 'alert');
     const onSessionChanged = jest.fn();
     const { client } = await renderPage([running], { onSessionChanged });
-    fireEvent.press(screen.getByLabelText('Delete'));
+    await fireEvent.press(screen.getByLabelText('Delete'));
     expect(alert).not.toHaveBeenCalled();
     // A project session is kept for its Wiki unless the switch is turned off.
     expect(screen.getByText('Use for the Wiki')).toBeTruthy();
-    await act(async () => fireEvent.press(screen.getAllByText('Delete').at(-1)!));
+    await act(async () => await fireEvent.press(screen.getAllByText('Delete').at(-1)!));
     expect(client.deleteSession).toHaveBeenCalledWith('login', { wiki: true });
     // The wide layout clears its session pane and refreshes its list from this.
     expect(onSessionChanged).toHaveBeenCalledWith('login', true);
@@ -1258,9 +1274,9 @@ describe('project page', () => {
 
   it('deletes without keeping anything for the Wiki when the switch is off', async () => {
     const { client } = await renderPage([running]);
-    fireEvent.press(screen.getByLabelText('Delete'));
-    fireEvent.press(screen.getByText('Use for the Wiki'));
-    await act(async () => fireEvent.press(screen.getAllByText('Delete').at(-1)!));
+    await fireEvent.press(screen.getByLabelText('Delete'));
+    await fireEvent.press(screen.getByText('Use for the Wiki'));
+    await act(async () => await fireEvent.press(screen.getAllByText('Delete').at(-1)!));
     expect(client.deleteSession).toHaveBeenCalledWith('login', {});
   });
 
@@ -1280,14 +1296,14 @@ describe('project page', () => {
             reject = no;
           }),
       );
-      fireEvent.press(screen.getByLabelText('Delete'));
+      await fireEvent.press(screen.getByLabelText('Delete'));
       expect(screen.getByLabelText('login, working')).toBeTruthy();
       expect(client.deleteSession).not.toHaveBeenCalled();
-      act(() => fireEvent.press(screen.getAllByText('Delete').at(-1)!));
+      await act(async () => await fireEvent.press(screen.getAllByText('Delete').at(-1)!));
       expect(screen.queryByLabelText('login, working')).toBeNull();
       expect(onSessionChanged).not.toHaveBeenCalled();
       // Switching filters must not revive a row from the parent's stale snapshot.
-      fireEvent.press(screen.getByRole('tab', { name: 'All' }));
+      await fireEvent.press(screen.getByRole('tab', { name: 'All' }));
       expect(screen.queryByLabelText('login, working')).toBeNull();
       expect(screen.getByLabelText('blog, favorite')).toBeTruthy();
 
@@ -1313,7 +1329,7 @@ describe('project page', () => {
                 finish = yes;
               }),
           );
-          act(() => retry.find((button) => button.text === 'Delete anyway')!.onPress!());
+          await act(() => retry.find((button) => button.text === 'Delete anyway')!.onPress!());
           expect(screen.queryByLabelText('login, working')).toBeNull();
           // Forcing a busy session keeps the choice to use it for the Wiki.
           expect(client.deleteSession).toHaveBeenLastCalledWith('login', {
@@ -1334,7 +1350,7 @@ describe('project page', () => {
       ['Wiki', 'insights'],
       ['Sources', 'sources'],
     ] as const) {
-      fireEvent.press(screen.getByLabelText(new RegExp(`^${label}`)));
+      await fireEvent.press(screen.getByLabelText(new RegExp(`^${label}`)));
       expect(mockPush).toHaveBeenLastCalledWith({
         pathname: '/project/[id]/knowledge',
         params: { id: 'p/1', folder },
@@ -1345,7 +1361,7 @@ describe('project page', () => {
 
   it('opens the Wiki in the wide layout’s column and comes back', async () => {
     const { client } = await renderPage([], { inline: true });
-    fireEvent.press(screen.getByLabelText(/^Wiki/));
+    await fireEvent.press(screen.getByLabelText(/^Wiki/));
     expect(await screen.findByTestId('project-knowledge')).toBeTruthy();
     // At the Wiki itself, not at the areas above it.
     await waitFor(() =>
@@ -1354,7 +1370,7 @@ describe('project page', () => {
     expect(mockPush).not.toHaveBeenCalledWith(
       expect.objectContaining({ pathname: '/project/[id]/knowledge' }),
     );
-    fireEvent.press(screen.getByText('verity'));
+    await fireEvent.press(screen.getByText('verity'));
     expect(screen.queryByTestId('project-knowledge')).toBeNull();
     expect(screen.getByTestId('project-work')).toBeTruthy();
   });
@@ -1372,17 +1388,17 @@ describe('project page', () => {
     const page = (reloadOn: unknown) => (
       <ProjectPage client={client} projectId="p/1" onOpenSession={jest.fn()} reloadOn={reloadOn} />
     );
-    const view = render(page(1));
+    const view = await render(page(1));
     await screen.findByTestId('project-line');
     await act(async () => undefined);
-    fireEvent.press(screen.getByRole('button', { name: '2 answers' }));
+    await fireEvent.press(screen.getByRole('button', { name: '2 answers' }));
     expect(screen.getByRole('button', { name: long })).toBeTruthy();
     const detail = await (client.getProject as jest.Mock).mock.results[0]!.value;
     (client.getProject as jest.Mock).mockResolvedValue({
       ...detail,
       sessions: [session('wordy', { status: 'running' })],
     });
-    view.rerender(page(2));
+    await view.rerender(page(2));
     await act(async () => undefined);
     expect(screen.queryByRole('button', { name: long })).toBeNull();
   });
@@ -1393,12 +1409,12 @@ describe('project page', () => {
     const page = (reloadOn: unknown) => (
       <ProjectPage client={client} projectId="p/1" onOpenSession={jest.fn()} reloadOn={reloadOn} />
     );
-    const view = render(page(1));
+    const view = await render(page(1));
     await screen.findByTestId('project-line');
     const reads = (client.getProject as jest.Mock).mock.calls.length;
-    view.rerender(page(1));
+    await view.rerender(page(1));
     expect(client.getProject).toHaveBeenCalledTimes(reads);
-    view.rerender(page(2));
+    await view.rerender(page(2));
     await act(async () => undefined);
     // Without this the page beside Home keeps showing items Home already answered.
     expect(client.getProject).toHaveBeenCalledTimes(reads + 1);
@@ -1407,7 +1423,7 @@ describe('project page', () => {
   it('goes back to the project list from the wide layout’s column', async () => {
     const onBack = jest.fn();
     await renderPage([], { inline: true, onBack });
-    fireEvent.press(screen.getByText('Projects'));
+    await fireEvent.press(screen.getByText('Projects'));
     expect(onBack).toHaveBeenCalled();
   });
 });
@@ -1415,7 +1431,7 @@ describe('project page', () => {
 describe('project settings index with the new design', () => {
   it('leaves project knowledge to the project page', async () => {
     mockCreateVerityClient.mockReturnValue(clientWith([]));
-    render(<ProjectSettingsIndexScreen />);
+    await render(<ProjectSettingsIndexScreen />);
     await screen.findByLabelText(/^Sandbox/);
     expect(screen.queryByLabelText(/^Project knowledge/)).toBeNull();
   });

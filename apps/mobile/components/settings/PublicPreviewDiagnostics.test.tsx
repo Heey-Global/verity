@@ -36,9 +36,9 @@ import { PublicPreviewDiagnostics } from './PublicPreviewDiagnostics';
 import type { ReactElement } from 'react';
 import { Text } from 'react-native';
 
-function render(element: ReactElement) {
-  const result = renderScreen(element);
-  fireEvent.press(screen.getByText('Advanced diagnostics'));
+async function render(element: ReactElement) {
+  const result = await renderScreen(element);
+  await fireEvent.press(screen.getByText('Advanced diagnostics'));
   return result;
 }
 
@@ -50,8 +50,10 @@ it('finishes the tunnel test while the separate Core status refresh is pending',
   mockTestRemoteControl.mockResolvedValue({ ready: false, detail: 'probe timed out' });
   const getUplinkDiagnostics = jest.fn(() => new Promise<never>(() => undefined));
 
-  render(<PublicPreviewDiagnostics client={{ getUplinkDiagnostics } as never} keyConfigured />);
-  fireEvent.press(screen.getByRole('button', { name: 'Test Remote access through Uplink' }));
+  await render(
+    <PublicPreviewDiagnostics client={{ getUplinkDiagnostics } as never} keyConfigured />,
+  );
+  await fireEvent.press(screen.getByRole('button', { name: 'Test Remote access through Uplink' }));
 
   await waitFor(() => {
     expect(screen.getByText('Remote access failed at probe timed out.')).toBeOnTheScreen();
@@ -101,7 +103,9 @@ it("shows Core's side of each tunnel stream beside the phone test result", async
     ],
   });
 
-  render(<PublicPreviewDiagnostics client={{ getUplinkDiagnostics } as never} keyConfigured />);
+  await render(
+    <PublicPreviewDiagnostics client={{ getUplinkDiagnostics } as never} keyConfigured />,
+  );
   // Without Core's view a request the ingress swallowed is indistinguishable
   // from one Uplink never delivered.
   await waitFor(() =>
@@ -127,14 +131,14 @@ it('offers the tunnel test when Core settings and status are unavailable', async
   mockTestRemoteControl.mockResolvedValue({ ready: false, detail: 'probe timed out' });
   const getUplinkDiagnostics = jest.fn().mockRejectedValue(new Error('offline'));
 
-  render(
+  await render(
     <PublicPreviewDiagnostics
       client={{ getUplinkDiagnostics } as never}
       keyConfigured={undefined}
     />,
   );
   await waitFor(() => expect(screen.getByText(/Core did not answer/u)).toBeOnTheScreen());
-  fireEvent.press(screen.getByRole('button', { name: 'Test Remote access through Uplink' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Test Remote access through Uplink' }));
   await waitFor(() =>
     expect(screen.getByText('Remote access failed at probe timed out.')).toBeOnTheScreen(),
   );
@@ -148,17 +152,19 @@ it('records only the explicitly selected connection test and copies the safe nat
   mockTestRemoteControl.mockClear().mockResolvedValue({ ready: true, detail: 'ready' });
   mockExportData.mockResolvedValue({ status: 'ready', recording: '[{"version":1}]' });
   mockCopy.mockResolvedValue(undefined);
-  render(
+  await render(
     <PublicPreviewDiagnostics
       client={{ getUplinkDiagnostics: jest.fn().mockResolvedValue(null) } as never}
       keyConfigured
     />,
   );
-  fireEvent.press(screen.getByRole('button', { name: 'Record Remote access connection test' }));
+  await fireEvent.press(
+    screen.getByRole('button', { name: 'Record Remote access connection test' }),
+  );
   await waitFor(() =>
     expect(mockTestRemoteControl).toHaveBeenCalledWith('https://verity.example', true),
   );
-  fireEvent.press(screen.getByLabelText('Copy connection recording'));
+  await fireEvent.press(screen.getByLabelText('Copy connection recording'));
   await waitFor(() => expect(mockCopy).toHaveBeenCalledWith('[{"version":1}]'));
   expect(screen.getByText('Connection recording copied.')).toBeOnTheScreen();
 });
@@ -170,13 +176,13 @@ it('does not copy when a safe recording is unavailable', async () => {
   });
   mockExportData.mockResolvedValue({ status: 'empty' });
   mockCopy.mockClear();
-  render(
+  await render(
     <PublicPreviewDiagnostics
       client={{ getUplinkDiagnostics: jest.fn().mockResolvedValue(null) } as never}
       keyConfigured
     />,
   );
-  fireEvent.press(screen.getByLabelText('Copy connection recording'));
+  await fireEvent.press(screen.getByLabelText('Copy connection recording'));
   await waitFor(() =>
     expect(screen.getByText(/No connection recording was retained/u)).toBeOnTheScreen(),
   );
@@ -193,15 +199,17 @@ it('copies retained stream diagnostics after leaving and reopening settings with
   mockExportData.mockResolvedValue({ status: 'ready', recording: retained });
   mockCopy.mockClear().mockResolvedValue(undefined);
   const client = { getUplinkDiagnostics: jest.fn().mockResolvedValue(null) } as never;
-  const first = render(<PublicPreviewDiagnostics client={client} keyConfigured />);
-  fireEvent.press(screen.getByRole('button', { name: 'Record Remote access connection test' }));
+  const first = await render(<PublicPreviewDiagnostics client={client} keyConfigured />);
+  await fireEvent.press(
+    screen.getByRole('button', { name: 'Record Remote access connection test' }),
+  );
   await waitFor(() =>
     expect(screen.getByText('Remote access failed at probe timed out.')).toBeOnTheScreen(),
   );
-  first.unmount();
-  render(<PublicPreviewDiagnostics client={client} keyConfigured />);
+  await first.unmount();
+  await render(<PublicPreviewDiagnostics client={client} keyConfigured />);
   expect(screen.queryByText('Remote access failed at probe timed out.')).toBeNull();
-  fireEvent.press(screen.getByLabelText('Copy connection recording'));
+  await fireEvent.press(screen.getByLabelText('Copy connection recording'));
   await waitFor(() => expect(mockCopy).toHaveBeenCalledWith(retained));
   expect(mockTestRemoteControl).toHaveBeenCalledTimes(1);
 });
@@ -214,13 +222,13 @@ it.each([
   mockGetServerProfile.mockReturnValue({ activeUrl: 'https://verity.example', remoteControl: {} });
   mockExportData.mockResolvedValue({ status });
   mockCopy.mockClear();
-  render(
+  await render(
     <PublicPreviewDiagnostics
       client={{ getUplinkDiagnostics: jest.fn().mockResolvedValue(null) } as never}
       keyConfigured
     />,
   );
-  fireEvent.press(screen.getByLabelText('Copy connection recording'));
+  await fireEvent.press(screen.getByLabelText('Copy connection recording'));
   await waitFor(() => expect(screen.getByText(message)).toBeOnTheScreen());
   expect(mockCopy).not.toHaveBeenCalled();
 });
@@ -236,7 +244,9 @@ it('distinguishes a local switch from an entitlement the subscription does not i
       remoteAccess: { granted: false, enabled: true, effective: false },
     },
   });
-  render(<PublicPreviewDiagnostics client={{ getUplinkDiagnostics } as never} keyConfigured />);
+  await render(
+    <PublicPreviewDiagnostics client={{ getUplinkDiagnostics } as never} keyConfigured />,
+  );
   expect(await screen.findByText('Switched off in Verity Premium')).toBeOnTheScreen();
   expect(screen.getByText('Not included in your subscription')).toBeOnTheScreen();
 });
@@ -263,7 +273,7 @@ it('shows idle sharing and explicitly checks rights without implying a reconnect
       remoteAccess: { enabled: false, granted: false, effective: false },
     },
   });
-  render(
+  await render(
     <PublicPreviewDiagnostics
       client={{ getUplinkDiagnostics, checkUplinkEntitlements } as never}
       keyConfigured
@@ -274,7 +284,7 @@ it('shows idle sharing and explicitly checks rights without implying a reconnect
   );
   expect(screen.getByText('Idle')).toBeOnTheScreen();
   expect(screen.getByText('Not checked')).toBeOnTheScreen();
-  fireEvent.press(screen.getByLabelText(/^Check subscription rights(,|$)/));
+  await fireEvent.press(screen.getByLabelText(/^Check subscription rights(,|$)/));
   await waitFor(() => expect(screen.getAllByText('On demand')).toHaveLength(2));
   expect(screen.getByText('Connects when a feature is in use')).toBeOnTheScreen();
   expect(checkUplinkEntitlements).toHaveBeenCalledTimes(1);
@@ -295,7 +305,9 @@ it('never reports Remote access as on demand while the channel idles', async () 
       remoteAccess: { enabled: true, granted: true, effective: false },
     },
   });
-  render(<PublicPreviewDiagnostics client={{ getUplinkDiagnostics } as never} keyConfigured />);
+  await render(
+    <PublicPreviewDiagnostics client={{ getUplinkDiagnostics } as never} keyConfigured />,
+  );
   // One for the Uplink channel itself, one for Online sharing — none for Remote access.
   await waitFor(() => expect(screen.getAllByText('On demand')).toHaveLength(2));
   expect(screen.getByText('–')).toBeOnTheScreen();
@@ -309,8 +321,10 @@ it('offers a retry when the status could not be loaded', async () => {
     .fn()
     .mockRejectedValueOnce(new Error('offline'))
     .mockResolvedValue({ control: 'connected', sharing: 'ready', remoteControl: 'ready' });
-  render(<PublicPreviewDiagnostics client={{ getUplinkDiagnostics } as never} keyConfigured />);
-  fireEvent.press(await screen.findByLabelText(/^Try again(,|$)/));
+  await render(
+    <PublicPreviewDiagnostics client={{ getUplinkDiagnostics } as never} keyConfigured />,
+  );
+  await fireEvent.press(await screen.findByLabelText(/^Try again(,|$)/));
   await waitFor(() => expect(screen.getByText('Connected')).toBeOnTheScreen());
   expect(screen.queryByLabelText(/^Try again(,|$)/)).toBeNull();
 });
@@ -322,8 +336,10 @@ it.each([null, { activeUrl: 'https://verity.example' }])(
     mockExportData.mockResolvedValue({ status: 'ready', recording: '[{"version":1}]' });
     mockCopy.mockClear().mockResolvedValue(undefined);
     const getUplinkDiagnostics = jest.fn().mockRejectedValue(new Error('offline'));
-    render(<PublicPreviewDiagnostics client={{ getUplinkDiagnostics } as never} keyConfigured />);
-    fireEvent.press(screen.getByLabelText('Copy connection recording'));
+    await render(
+      <PublicPreviewDiagnostics client={{ getUplinkDiagnostics } as never} keyConfigured />,
+    );
+    await fireEvent.press(screen.getByLabelText('Copy connection recording'));
     await waitFor(() => expect(mockCopy).toHaveBeenCalledWith('[{"version":1}]'));
     expect(getUplinkDiagnostics).toHaveBeenCalledTimes(1);
   },
@@ -335,12 +351,12 @@ it('only reads recording status on mount and stops locally while a probe and Cor
   mockTestRemoteControl.mockClear().mockReturnValue(new Promise(() => undefined));
   mockStopRecording.mockClear().mockResolvedValue(true);
   const client = { getUplinkDiagnostics: jest.fn(() => new Promise(() => undefined)) } as never;
-  render(<PublicPreviewDiagnostics client={client} keyConfigured />);
+  await render(<PublicPreviewDiagnostics client={client} keyConfigured />);
   await screen.findByText('Recording · 60 seconds remaining');
   expect(mockTestRemoteControl).not.toHaveBeenCalled();
   expect(mockStopRecording).not.toHaveBeenCalled();
-  fireEvent.press(screen.getByLabelText('Test Remote access through Uplink'));
-  fireEvent.press(screen.getByText('Stop local recording'));
+  await fireEvent.press(screen.getByLabelText('Test Remote access through Uplink'));
+  await fireEvent.press(screen.getByText('Stop local recording'));
   await screen.findByText('Not recording');
   expect(mockStopRecording).toHaveBeenCalledTimes(1);
   expect(mockTestRemoteControl).toHaveBeenCalledTimes(1);
@@ -349,13 +365,13 @@ it('only reads recording status on mount and stops locally while a probe and Cor
 it('keeps local stop available without a profile and reports a failed stop honestly', async () => {
   mockGetServerProfile.mockReturnValue(null);
   mockStopRecording.mockClear().mockResolvedValue(false);
-  render(
+  await render(
     <PublicPreviewDiagnostics
       client={{ getUplinkDiagnostics: jest.fn().mockRejectedValue(new Error('offline')) } as never}
       keyConfigured
     />,
   );
-  fireEvent.press(screen.getByText('Stop local recording'));
+  await fireEvent.press(screen.getByText('Stop local recording'));
   await screen.findByText('Could not confirm recording stopped.');
   expect(mockStopRecording).toHaveBeenCalledTimes(1);
 });
@@ -364,7 +380,7 @@ it('keeps standalone controls advanced while unified recording stays visible', a
   mockGetServerProfile.mockReturnValue(null);
   mockRecordingRemaining.mockResolvedValue(0);
   mockTestRemoteControl.mockClear();
-  renderScreen(
+  await renderScreen(
     <PublicPreviewDiagnostics client={null} keyConfigured={undefined}>
       <Text>Server-only controls</Text>
     </PublicPreviewDiagnostics>,
@@ -375,8 +391,8 @@ it('keeps standalone controls advanced while unified recording stays visible', a
   expect(screen.queryByText('Stop local recording')).toBeNull();
   expect(screen.getByText('Unified recording')).toBeOnTheScreen();
   expect(mockTestRemoteControl).not.toHaveBeenCalled();
-  fireEvent.press(screen.getByText('Advanced diagnostics'));
+  await fireEvent.press(screen.getByText('Advanced diagnostics'));
   expect(screen.getByText('Server-only controls')).toBeOnTheScreen();
-  fireEvent.press(screen.getByText('Hide advanced diagnostics'));
+  await fireEvent.press(screen.getByText('Hide advanced diagnostics'));
   expect(screen.queryByText('Server-only controls')).toBeNull();
 });

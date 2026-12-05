@@ -51,28 +51,28 @@ beforeEach(() => {
 });
 
 it('shows the first issues then expands and filters the API results', async () => {
-  const ui = render(list([repository()]));
+  const ui = await render(list([repository()]));
   await act(async () => {});
   const last = `Issue ${String(FIRST_ISSUES + 1)}`;
   expect(ui.queryByText(last)).toBeNull();
-  fireEvent.press(ui.getByText(`Show all ${String(FIRST_ISSUES + 1)} issues`));
+  await fireEvent.press(ui.getByText(`Show all ${String(FIRST_ISSUES + 1)} issues`));
   expect(ui.getByText(last)).toBeTruthy();
-  fireEvent.press(ui.getByText('Bugs'));
+  await fireEvent.press(ui.getByText('Bugs'));
   expect(ui.getByText(last)).toBeTruthy();
   expect(ui.queryByText('Issue 1')).toBeNull();
 });
 
 it('does not pretend installation authentication identifies your assignments', async () => {
-  const ui = render(list([repository()]));
+  const ui = await render(list([repository()]));
   await act(async () => {});
   expect(ui.queryByText('Assigned to me')).toBeNull();
 });
 
 it('filters assignments when a viewer is known and offers this session', async () => {
-  const ui = render(list([repository({ viewerLogin: 'ME' })], { currentSessionId: 's' }));
+  const ui = await render(list([repository({ viewerLogin: 'ME' })], { currentSessionId: 's' }));
   await act(async () => {});
   expect(ui.getAllByText('This session')).toHaveLength(FIRST_ISSUES);
-  fireEvent.press(ui.getByText('Assigned to me'));
+  await fireEvent.press(ui.getByText('Assigned to me'));
   expect(ui.getByText('Issue 1')).toBeTruthy();
   expect(ui.queryByText('Issue 2')).toBeNull();
 });
@@ -80,9 +80,9 @@ it('filters assignments when a viewer is known and offers this session', async (
 it('hands an issue to Verity with its repository', async () => {
   jest.mocked(dispatchTaskIssue).mockResolvedValue('created');
   const site = repository({ id: 'site', kind: 'forgejo', isDefault: false, issues: [issues[0]!] });
-  const ui = render(list([repository({ issues: [issues[1]!] }), site]));
+  const ui = await render(list([repository({ issues: [issues[1]!] }), site]));
   await act(async () => {});
-  await act(async () => fireEvent.press(ui.getByLabelText('Let Verity fix: Issue 1')));
+  await act(async () => await fireEvent.press(ui.getByLabelText('Let Verity fix: Issue 1')));
   expect(dispatchTaskIssue).toHaveBeenCalledWith('p', issues[0], undefined, site);
 });
 
@@ -97,7 +97,7 @@ it('keeps retry available when a created issue session has an unsent initial tur
   jest.mocked(dispatchTaskIssue).mockResolvedValue('created');
   const onOpen = jest.fn();
   const main = repository({ issues: [issues[0]!] });
-  const ui = render(
+  const ui = await render(
     <TaskIssuesList
       projectId="p"
       repositories={[main]}
@@ -108,7 +108,7 @@ it('keeps retry available when a created issue session has an unsent initial tur
   await act(async () => {});
   // The session started for the issue opens from its row.
   expect(ui.getByText('In a session')).toBeTruthy();
-  await act(async () => fireEvent.press(ui.getByText('Retry')));
+  await act(async () => await fireEvent.press(ui.getByText('Retry')));
   expect(dispatchTaskIssue).toHaveBeenCalledWith('p', issues[0], undefined, main);
   expect(onOpen).toHaveBeenCalledWith('created');
 });
@@ -122,7 +122,7 @@ it('matches sessions to issues of the default repository only', async () => {
     ]),
   } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
   const site = repository({ id: 'site', isDefault: false, issues: [issues[0]!] });
-  const ui = render(list([repository({ issues: [] }), site]));
+  const ui = await render(list([repository({ issues: [] }), site]));
   await act(async () => {});
   expect(ui.queryByText('In a session')).toBeNull();
   expect(ui.getByLabelText('Let Verity fix: Issue 1')).toBeTruthy();
@@ -130,7 +130,7 @@ it('matches sessions to issues of the default repository only', async () => {
 
 it('shows an unavailable repository in its own section and retries it', async () => {
   const onRetry = jest.fn();
-  const ui = render(
+  const ui = await render(
     <TaskIssuesList
       projectId="p"
       repositories={[
@@ -152,10 +152,10 @@ it('shows an unavailable repository in its own section and retries it', async ()
   await act(async () => {});
   expect(ui.getByText('Issue 1')).toBeTruthy();
   expect(ui.getByText('Could not load issues')).toBeTruthy();
-  fireEvent.press(ui.getByText('Retry'));
+  await fireEvent.press(ui.getByText('Retry'));
   expect(onRetry).toHaveBeenCalled();
   // With several repositories each section folds.
-  fireEvent.press(ui.getByLabelText('GitHub test/repo · 1 open'));
+  await fireEvent.press(ui.getByLabelText('GitHub test/repo · 1 open'));
   expect(ui.queryByText('Issue 1')).toBeNull();
 });
 
@@ -170,7 +170,7 @@ it('finds the session started for another repository’s issue', async () => {
   records({ retry: null, sessions: ['started'] });
   const onOpen = jest.fn();
   const site = repository({ id: 'site', isDefault: false, issues: [issues[0]!] });
-  const ui = render(
+  const ui = await render(
     <TaskIssuesList
       projectId="p"
       repositories={[repository({ issues: [] }), site]}
@@ -184,7 +184,7 @@ it('finds the session started for another repository’s issue', async () => {
     expect.arrayContaining([{ number: 1, repository: site }]),
   );
   expect(ui.queryByLabelText('Let Verity fix: Issue 1')).toBeNull();
-  fireEvent.press(ui.getByText('Issue 1'));
+  await fireEvent.press(ui.getByText('Issue 1'));
   expect(onOpen).toHaveBeenCalledWith('started');
 });
 
@@ -197,7 +197,7 @@ it('finds a default-repository issue handed to an existing session', async () =>
     ]),
   } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
   records({ retry: null, sessions: ['other'] });
-  const ui = render(list([repository({ issues: [issues[0]!] })]));
+  const ui = await render(list([repository({ issues: [issues[0]!] })]));
   await act(async () => {});
   expect(ui.queryByLabelText('Let Verity fix: Issue 1')).toBeNull();
   expect(ui.getByText('In a session')).toBeTruthy();

@@ -43,7 +43,7 @@ it('waits for server creation before reading inquiries', async () => {
   const created = deferred<void>();
   registerPendingSession('creating-inquiries', created.promise);
   const listProjectInquiries = jest.fn().mockResolvedValue([]);
-  const view = render(
+  const view = await render(
     <ProjectInquiryCards
       client={{ listProjectInquiries } as unknown as VerityClient}
       sessionId="creating-inquiries"
@@ -55,7 +55,7 @@ it('waits for server creation before reading inquiries', async () => {
     created.resolve();
   });
   expect(listProjectInquiries).toHaveBeenCalledTimes(1);
-  view.unmount();
+  await view.unmount();
 });
 
 it('never reads after failed creation, including refocus', async () => {
@@ -66,14 +66,14 @@ it('never reads after failed creation, including refocus', async () => {
     client: { listProjectInquiries: read } as unknown as VerityClient,
     sessionId: 'failed-inquiries',
   };
-  const view = render(<ProjectInquiryCards {...props} />);
+  const view = await render(<ProjectInquiryCards {...props} />);
   await act(async () => {
     created.reject(new Error('creation failed'));
   });
   mockFocused = false;
-  view.rerender(<ProjectInquiryCards {...props} />);
+  await view.rerender(<ProjectInquiryCards {...props} />);
   mockFocused = true;
-  view.rerender(<ProjectInquiryCards {...props} />);
+  await view.rerender(<ProjectInquiryCards {...props} />);
   await act(async () => {
     jest.advanceTimersByTime(180_000);
   });
@@ -82,7 +82,7 @@ it('never reads after failed creation, including refocus', async () => {
 
 it('refreshes a session every ten seconds, where the agent has just asked', async () => {
   const read = jest.fn().mockResolvedValue([]);
-  render(
+  await render(
     <ProjectInquiryCards
       client={{ listProjectInquiries: read } as unknown as VerityClient}
       sessionId="asking"
@@ -98,7 +98,7 @@ it('refreshes a session every ten seconds, where the agent has just asked', asyn
 it('refreshes once per minute and pauses on blur', async () => {
   const read = jest.fn().mockResolvedValue([]);
   const props = { client: { listProjectInquiries: read } as unknown as VerityClient };
-  const view = render(<ProjectInquiryCards {...props} />);
+  const view = await render(<ProjectInquiryCards {...props} />);
   await flush();
   await act(async () => {
     jest.advanceTimersByTime(59_999);
@@ -109,20 +109,20 @@ it('refreshes once per minute and pauses on blur', async () => {
   });
   expect(read).toHaveBeenCalledTimes(2);
   mockFocused = false;
-  view.rerender(<ProjectInquiryCards {...props} />);
+  await view.rerender(<ProjectInquiryCards {...props} />);
   await act(async () => {
     jest.advanceTimersByTime(180_000);
   });
   expect(read).toHaveBeenCalledTimes(2);
   mockFocused = true;
-  view.rerender(<ProjectInquiryCards {...props} />);
+  await view.rerender(<ProjectInquiryCards {...props} />);
   await flush();
   expect(read).toHaveBeenCalledTimes(3);
 });
 
 it('keeps real errors visible without retrying until requested', async () => {
   const read = jest.fn().mockRejectedValueOnce(new Error('not found')).mockResolvedValue([]);
-  const view = render(
+  const view = await render(
     <ProjectInquiryCards client={{ listProjectInquiries: read } as unknown as VerityClient} />,
   );
   await flush();
@@ -131,7 +131,7 @@ it('keeps real errors visible without retrying until requested', async () => {
     jest.advanceTimersByTime(180_000);
   });
   expect(read).toHaveBeenCalledTimes(1);
-  fireEvent.press(view.getByText('Retry project requests'));
+  await fireEvent.press(view.getByText('Retry project requests'));
   await flush();
   expect(read).toHaveBeenCalledTimes(2);
   expect(view.queryByText('not found')).toBeNull();
@@ -145,10 +145,10 @@ it('does not query in the background and discards background responses', async (
   });
   const pending = deferred<never[]>();
   const read = jest.fn().mockReturnValueOnce(pending.promise).mockResolvedValue([]);
-  render(
+  await render(
     <ProjectInquiryCards client={{ listProjectInquiries: read } as unknown as VerityClient} />,
   );
-  act(() => onState('background'));
+  await act(() => onState('background'));
   await act(async () => {
     pending.reject(new Error('stale error'));
   });
@@ -156,7 +156,7 @@ it('does not query in the background and discards background responses', async (
     jest.advanceTimersByTime(180_000);
   });
   expect(read).toHaveBeenCalledTimes(1);
-  act(() => onState('active'));
+  await act(() => onState('active'));
   await flush();
   expect(read).toHaveBeenCalledTimes(2);
 });
@@ -165,13 +165,13 @@ it('discards late errors after session changes and coalesces refocus reads', asy
   const pending = deferred<never[]>();
   const read = jest.fn().mockReturnValueOnce(pending.promise).mockResolvedValue([]);
   const client = { listProjectInquiries: read } as unknown as VerityClient;
-  const view = render(<ProjectInquiryCards client={client} sessionId="old" />);
+  const view = await render(<ProjectInquiryCards client={client} sessionId="old" />);
   mockFocused = false;
-  view.rerender(<ProjectInquiryCards client={client} sessionId="old" />);
+  await view.rerender(<ProjectInquiryCards client={client} sessionId="old" />);
   mockFocused = true;
-  view.rerender(<ProjectInquiryCards client={client} sessionId="old" />);
+  await view.rerender(<ProjectInquiryCards client={client} sessionId="old" />);
   expect(read).toHaveBeenCalledTimes(1);
-  view.rerender(<ProjectInquiryCards client={client} sessionId="new" />);
+  await view.rerender(<ProjectInquiryCards client={client} sessionId="new" />);
   await act(async () => {
     pending.reject(new Error('obsolete'));
   });
@@ -183,13 +183,13 @@ it('does not read when creation finishes after leaving the screen', async () => 
   const created = deferred<void>();
   registerPendingSession('abandoned-inquiries', created.promise);
   const read = jest.fn().mockResolvedValue([]);
-  const view = render(
+  const view = await render(
     <ProjectInquiryCards
       client={{ listProjectInquiries: read } as unknown as VerityClient}
       sessionId="abandoned-inquiries"
     />,
   );
-  view.unmount();
+  await view.unmount();
   await act(async () => {
     created.resolve();
   });
@@ -204,7 +204,7 @@ it('waits for foreground before the first query', async () => {
     return { remove: jest.fn() };
   });
   const read = jest.fn().mockResolvedValue([]);
-  render(
+  await render(
     <ProjectInquiryCards
       client={{ listProjectInquiries: read } as unknown as VerityClient}
       projectId="project"
@@ -214,7 +214,7 @@ it('waits for foreground before the first query', async () => {
     jest.advanceTimersByTime(180_000);
   });
   expect(read).not.toHaveBeenCalled();
-  act(() => onState('active'));
+  await act(() => onState('active'));
   await flush();
   expect(read).toHaveBeenCalledWith(undefined, 'project');
 });
@@ -227,18 +227,18 @@ it('retries errors on refocus but not on app foreground alone', async () => {
   });
   const read = jest.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue([]);
   const props = { client: { listProjectInquiries: read } as unknown as VerityClient };
-  const view = render(<ProjectInquiryCards {...props} />);
+  const view = await render(<ProjectInquiryCards {...props} />);
   await flush();
-  act(() => {
+  await act(() => {
     onState('background');
     onState('active');
   });
   await flush();
   expect(read).toHaveBeenCalledTimes(1);
   mockFocused = false;
-  view.rerender(<ProjectInquiryCards {...props} />);
+  await view.rerender(<ProjectInquiryCards {...props} />);
   mockFocused = true;
-  view.rerender(<ProjectInquiryCards {...props} />);
+  await view.rerender(<ProjectInquiryCards {...props} />);
   await flush();
   expect(read).toHaveBeenCalledTimes(2);
   expect(view.queryByText('offline')).toBeNull();
@@ -265,7 +265,7 @@ it('refreshes an approved inquiry when an older pending poll fails', async () =>
     .mockReturnValueOnce(poll.promise)
     .mockResolvedValue([]);
   const decideProjectInquiry = jest.fn().mockResolvedValue(undefined);
-  const view = render(
+  const view = await render(
     <ProjectInquiryCards
       client={{ listProjectInquiries: read, decideProjectInquiry } as unknown as VerityClient}
       sessionId="target"
@@ -275,8 +275,8 @@ it('refreshes an approved inquiry when an older pending poll fails', async () =>
   await act(async () => {
     jest.advanceTimersByTime(60_000);
   });
-  fireEvent.press(view.getByRole('button', { name: 'Project requests' }));
-  fireEvent.press(view.getByText('Allow once'));
+  await fireEvent.press(view.getByRole('button', { name: 'Project requests' }));
+  await fireEvent.press(view.getByText('Allow once'));
   await flush();
   expect(read).toHaveBeenCalledTimes(2);
   await act(async () => {
@@ -292,11 +292,11 @@ it('starts a fresh read after a pre-blur flight instead of publishing its stale 
   const fresh = deferred<never[]>();
   const read = jest.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(fresh.promise);
   const props = { client: { listProjectInquiries: read } as unknown as VerityClient };
-  const view = render(<ProjectInquiryCards {...props} />);
+  const view = await render(<ProjectInquiryCards {...props} />);
   mockFocused = false;
-  view.rerender(<ProjectInquiryCards {...props} />);
+  await view.rerender(<ProjectInquiryCards {...props} />);
   mockFocused = true;
-  view.rerender(<ProjectInquiryCards {...props} />);
+  await view.rerender(<ProjectInquiryCards {...props} />);
   expect(read).toHaveBeenCalledTimes(1);
   await act(async () => {
     old.reject(new Error('pre-blur failure'));

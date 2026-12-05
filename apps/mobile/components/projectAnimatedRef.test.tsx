@@ -1,6 +1,6 @@
 import { renderHook } from '@testing-library/react-native';
 import type { ForwardedRef } from 'react';
-import type { View } from 'react-native';
+import { type ViewInstance } from 'react-native';
 import type { useAnimatedRef as animatedRefHook } from 'react-native-reanimated';
 
 import { projectHandleRef } from '../lib/projectHandleRef';
@@ -39,22 +39,22 @@ jest.mock('react-native-worklets', () => ({
   serializableMappingCache: new WeakMap(),
 }));
 
-it('does not invoke a native shadow node as a cleanup function', () => {
-  const { result } = renderHook(() => useAnimatedRef<View>());
-  const detach = passForwardedRef({} as View, result.current);
+it('does not invoke a native shadow node as a cleanup function', async () => {
+  const { result } = await renderHook(() => useAnimatedRef<ViewInstance>());
+  const detach = passForwardedRef({} as ViewInstance, result.current);
   expect(() => detach()).not.toThrow();
 });
 
-it('can detach and reattach the project handle without calling a shadow node', () => {
-  const { result } = renderHook(() => useAnimatedRef<View>());
+it('can detach and reattach the project handle without calling a shadow node', async () => {
+  const { result } = await renderHook(() => useAnimatedRef<ViewInstance>());
   const callback = projectHandleRef(result.current);
   const onUnmount = jest.fn();
-  const first = {} as View;
+  const first = {} as ViewInstance;
   const detach = passForwardedRef(first, callback, undefined, onUnmount);
   expect(result.current.current).toBe(first);
   expect(() => detach()).not.toThrow();
   expect(onUnmount).toHaveBeenCalledTimes(1);
-  const next = {} as View;
+  const next = {} as ViewInstance;
   const detachNext = passForwardedRef(next, callback);
   expect(result.current.current).toBe(next);
   expect(() => detachNext()).not.toThrow();

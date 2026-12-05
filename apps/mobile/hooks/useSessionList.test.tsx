@@ -19,7 +19,7 @@ jest.mock('expo-router', () => ({
 describe('useSessionList focus lifecycle', () => {
   afterEach(() => jest.restoreAllMocks());
 
-  it('changes focus without adding overview renders or losing mutation refreshes', () => {
+  it('changes focus without adding overview renders or losing mutation refreshes', async () => {
     mockFocused = true;
     jest.spyOn(SessionListModel.prototype, 'start').mockImplementation(() => {});
     jest.spyOn(SessionListModel.prototype, 'stop').mockImplementation(() => {});
@@ -29,7 +29,7 @@ describe('useSessionList focus lifecycle', () => {
       .mockImplementation(() => {});
     const renders = jest.fn();
     const client = {} as VerityClient;
-    const hook = renderHook(() => {
+    const hook = await renderHook(() => {
       renders();
       return useSessionList(client);
     });
@@ -38,9 +38,9 @@ describe('useSessionList focus lifecycle', () => {
     // Navigation already renders the route; focus must not schedule another
     // full overview/transcript render while the transition is running.
     mockFocused = false;
-    hook.rerender({});
+    await hook.rerender({});
     expect(renders).toHaveBeenCalledTimes(1);
-    act(() => {
+    await act(() => {
       publishSettledPermission('session-1', 'tool-1');
       publishPullRequestStatusMutation({ sessionId: 'session-1' });
     });
@@ -48,9 +48,9 @@ describe('useSessionList focus lifecycle', () => {
 
     renders.mockClear();
     mockFocused = true;
-    hook.rerender({});
+    await hook.rerender({});
     expect(renders).toHaveBeenCalledTimes(1);
-    act(() => {
+    await act(() => {
       publishSettledPermission('session-1', 'tool-1');
       publishPullRequestStatusMutation({
         sessionId: 'session-1',
@@ -66,9 +66,9 @@ describe('useSessionList focus lifecycle', () => {
     );
     expect(refresh).toHaveBeenNthCalledWith(1, { silent: true });
     expect(refresh).toHaveBeenNthCalledWith(2, { silent: true });
-    hook.unmount();
+    await hook.unmount();
   });
-  it('stops on blur and only resumes on app activation while focused', () => {
+  it('stops on blur and only resumes on app activation while focused', async () => {
     mockFocused = true;
     const start = jest.spyOn(SessionListModel.prototype, 'start').mockImplementation(() => {});
     const stop = jest.spyOn(SessionListModel.prototype, 'stop').mockImplementation(() => {});
@@ -86,24 +86,24 @@ describe('useSessionList focus lifecycle', () => {
     const previousState = AppState.currentState;
     AppState.currentState = 'active';
     const client = {} as VerityClient;
-    const hook = renderHook(() => useSessionList(client));
+    const hook = await renderHook(() => useSessionList(client));
     expect(start).toHaveBeenCalledTimes(1);
 
     mockFocused = false;
-    hook.rerender({});
+    await hook.rerender({});
     expect(stop).toHaveBeenCalledTimes(1);
     // An app foreground event must not restart a route hidden beneath settings.
-    act(() => listeners.forEach((listener) => listener('active')));
+    await act(() => listeners.forEach((listener) => listener('active')));
     expect(start).toHaveBeenCalledTimes(1);
 
     mockFocused = true;
-    hook.rerender({});
+    await hook.rerender({});
     expect(start).toHaveBeenCalledTimes(2);
-    act(() => listeners.forEach((listener) => listener('background')));
+    await act(() => listeners.forEach((listener) => listener('background')));
     expect(stop).toHaveBeenCalledTimes(2);
-    act(() => listeners.forEach((listener) => listener('active')));
+    await act(() => listeners.forEach((listener) => listener('active')));
     expect(start).toHaveBeenCalledTimes(3);
-    hook.unmount();
+    await hook.unmount();
     subscription.mockRestore();
     AppState.currentState = previousState;
     start.mockRestore();

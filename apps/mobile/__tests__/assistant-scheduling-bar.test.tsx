@@ -58,8 +58,8 @@ it('says how long a request waits and when no time is left to pick', () => {
   ).toMatch(/^Sent today · no times left · closes /u);
 });
 
-it('stays hidden while nothing is open', () => {
-  render(
+it('stays hidden while nothing is open', async () => {
+  await render(
     <AssistantSchedulingBar
       items={[{ request: request({ state: 'booked' }), project: null }]}
       now={NOW}
@@ -69,7 +69,7 @@ it('stays hidden while nothing is open', () => {
 });
 
 it('shows one line and the open requests with their project on demand', async () => {
-  render(
+  await render(
     <AssistantSchedulingBar
       items={[
         { request: request(), project: 'Shop' },
@@ -83,7 +83,9 @@ it('shows one line and the open requests with their project on demand', async ()
   );
   expect(screen.getByText('2 open scheduling requests')).toBeTruthy();
   expect(screen.getByText('Anna, ben@example.test')).toBeTruthy();
-  fireEvent.press(screen.getByLabelText('2 open scheduling requests: Anna, ben@example.test'));
+  await fireEvent.press(
+    screen.getByLabelText('2 open scheduling requests: Anna, ben@example.test'),
+  );
   expect(await screen.findByText('Anna · Intro call')).toBeTruthy();
   expect(screen.getByText(/^Shop · Waiting 2 days/u)).toBeTruthy();
 });
@@ -97,11 +99,13 @@ it('appears only in the assistant session', async () => {
       .mockResolvedValue({ assistantSessionId: 'assistant', requests: [request()] }),
     listProjects: jest.fn().mockResolvedValue([{ id: 'p1', repo: 'Shop' }]),
   } as unknown as VerityClient;
-  const { unmount } = render(<AssistantSchedulingOverview client={client} sessionId="other" />);
+  const { unmount } = await render(
+    <AssistantSchedulingOverview client={client} sessionId="other" />,
+  );
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(screen.queryByText(/open scheduling request/u)).toBeNull();
-  unmount();
-  render(<AssistantSchedulingOverview client={client} sessionId="assistant" />);
+  await unmount();
+  await render(<AssistantSchedulingOverview client={client} sessionId="assistant" />);
   expect(await screen.findByText('1 open scheduling request')).toBeTruthy();
   expect(client.assistantSchedulingRequests).toHaveBeenLastCalledWith('assistant');
 });
@@ -110,7 +114,7 @@ it('leads to all requests instead of a deleted chat, and stays put for its own',
   const { mockPush } = jest.requireActual<typeof import('./support/settingsHarness')>(
     './support/settingsHarness',
   );
-  render(
+  await render(
     <AssistantSchedulingBar
       sessionId="assistant"
       items={[
@@ -128,11 +132,11 @@ it('leads to all requests instead of a deleted chat, and stays put for its own',
       now={NOW}
     />,
   );
-  fireEvent.press(screen.getByLabelText(/open scheduling requests/u));
-  fireEvent.press(await screen.findByText('Anna · Intro call'));
+  await fireEvent.press(screen.getByLabelText(/open scheduling requests/u));
+  await fireEvent.press(await screen.findByText('Anna · Intro call'));
   expect(mockPush).toHaveBeenLastCalledWith('/settings/scheduling-requests');
   mockPush.mockClear();
-  fireEvent.press(screen.getByLabelText(/open scheduling requests/u));
-  fireEvent.press(await screen.findByText('Ben · Intro call'));
+  await fireEvent.press(screen.getByLabelText(/open scheduling requests/u));
+  await fireEvent.press(await screen.findByText('Ben · Intro call'));
   expect(mockPush).not.toHaveBeenCalled();
 });

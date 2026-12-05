@@ -14,9 +14,9 @@ function Harness() {
 }
 
 it('asks only which account to use and marks the one in use', async () => {
-  render(<Harness />);
+  await render(<Harness />);
   let result!: Promise<string | null>;
-  act(() => {
+  await act(() => {
     result = choose({
       accounts: [account('private'), account('work', 'Business')],
       title: 'Gmail account',
@@ -35,15 +35,15 @@ it('asks only which account to use and marks the one in use', async () => {
     'props.accessibilityState.checked',
     false,
   );
-  fireEvent.press(screen.getByText('private@example.test'));
+  await fireEvent.press(screen.getByText('private@example.test'));
   await expect(result).resolves.toBe('private');
 });
 
 it('skips the sheet when there is nothing to choose', async () => {
-  render(<Harness />);
+  await render(<Harness />);
   let single!: Promise<string | null>;
   let none!: Promise<string | null>;
-  act(() => {
+  await act(() => {
     single = choose({ accounts: [account('only')] });
     none = choose({ accounts: [] });
   });

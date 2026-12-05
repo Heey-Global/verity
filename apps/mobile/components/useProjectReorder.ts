@@ -8,7 +8,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { AppState, type View } from 'react-native';
+import { type ViewInstance, AppState } from 'react-native';
 import { Gesture } from 'react-native-gesture-handler';
 import {
   measure,
@@ -45,12 +45,12 @@ import {
 type Header = {
   id: string;
   scope?: string;
-  row: AnimatedRef<View>;
-  handle: AnimatedRef<View>;
-  slot: AnimatedRef<View>;
-  excluded?: readonly AnimatedRef<View>[];
+  row: AnimatedRef<ViewInstance>;
+  handle: AnimatedRef<ViewInstance>;
+  slot: AnimatedRef<ViewInstance>;
+  excluded?: readonly AnimatedRef<ViewInstance>[];
 };
-function measureMounted(ref: AnimatedRef<View>) {
+function measureMounted(ref: AnimatedRef<ViewInstance>) {
   'worklet';
   // A ref may detach before its passive registration cleanup runs. Native
   // measure cannot convert a null shadow node, so skip it before crossing native.
@@ -102,7 +102,7 @@ export function useProjectReorder({
   sessionOrders?: Readonly<Record<string, readonly string[]>>;
   onDropSession?: (scope: string, order: readonly string[]) => void;
 }) {
-  const hostRef = useAnimatedRef<View>();
+  const hostRef = useAnimatedRef<ViewInstance>();
   const listRef = useAnimatedRef<React.Component>();
   const drag = useSharedValue<ProjectDrag | null>(null);
   const pickup = useSharedValue<Pickup | null>(null);
@@ -505,11 +505,11 @@ export function useProjectRowDrag({
   enabled: boolean;
   floating?: boolean;
   scope?: string;
-  excluded?: readonly AnimatedRef<View>[];
+  excluded?: readonly AnimatedRef<ViewInstance>[];
 }) {
-  const slotRef = useAnimatedRef<View>();
-  const rowRef = useAnimatedRef<View>();
-  const handleRef = useAnimatedRef<View>();
+  const slotRef = useAnimatedRef<ViewInstance>();
+  const rowRef = useAnimatedRef<ViewInstance>();
+  const handleRef = useAnimatedRef<ViewInstance>();
   const handleCallbackRef = useMemo(() => projectHandleRef(handleRef), [handleRef]);
   const { register, drag, heights, sessionOverlayReady } = reorder;
   const reducedMotion = useReducedMotion();

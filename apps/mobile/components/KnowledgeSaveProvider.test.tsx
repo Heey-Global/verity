@@ -28,12 +28,12 @@ it('keeps historical consumers idle on unrelated updates and saves through the c
       <TranscriptRow item={item} isLatest={false} renderContent={renderContent} />
     </KnowledgeSaveProvider>
   );
-  const screen = render(tree());
+  const screen = await render(tree());
   const initialRenderCount = rendered.mock.calls.length;
   const initialKnowledge = knowledge;
   // Context propagation bypasses TranscriptRow's memo boundary, so fresh parent
   // renders used to rebuild historical messages even when all row props matched.
-  screen.rerender(tree());
+  await screen.rerender(tree());
   expect(rendered).toHaveBeenCalledTimes(initialRenderCount);
   expect(knowledge).toBe(initialKnowledge);
   const save = async () => {
@@ -48,22 +48,22 @@ it('keeps historical consumers idle on unrelated updates and saves through the c
     text: 'History',
   });
 
-  screen.rerender(tree('session-2'));
+  await screen.rerender(tree('session-2'));
   await save();
   expect(client.saveSessionKnowledge).toHaveBeenLastCalledWith('session-2', {
     messageId: 'text-1',
     text: 'History',
   });
-  screen.rerender(tree('session-2', 'project-2', replacementClient));
+  await screen.rerender(tree('session-2', 'project-2', replacementClient));
   await save();
   expect(replacementClient.saveSessionKnowledge).toHaveBeenCalledWith('session-2', {
     messageId: 'text-1',
     text: 'History',
   });
-  screen.rerender(tree('session-2', null, replacementClient));
+  await screen.rerender(tree('session-2', null, replacementClient));
   expect(screen.getByText('Save unavailable')).toBeTruthy();
   expect(knowledge).toBeNull();
-  screen.rerender(tree('session-2', 'project-2', replacementClient));
+  await screen.rerender(tree('session-2', 'project-2', replacementClient));
   expect(screen.getByText('Save available')).toBeTruthy();
 });
 

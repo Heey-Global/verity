@@ -20,9 +20,9 @@
     "@expo/cli": {
       "zod": "$zod"
     },
-    "metro": "0.84.5",
-    "metro-config": "0.84.5",
-    "metro-transform-worker": "0.84.5",
+    "metro": "0.88.1",
+    "metro-config": "0.88.1",
+    "metro-transform-worker": "0.88.1",
     "xcode@3.0.1": {
       "uuid": "14.0.3"
     },
@@ -34,7 +34,13 @@
       "@expo/plist": {
         "@xmldom/xmldom": "0.8.15"
       }
-    }
+    },
+    "babel-plugin-istanbul": {
+      "test-exclude": "8.0.0"
+    },
+    "react-native-reanimated": "4.7.1",
+    "react-native-worklets": "0.13.0",
+    "react-native-nitro-modules": "0.37.1"
   },
   "scripts": {
     "build": "tsc -b",
@@ -68,24 +74,26 @@
     "@modelcontextprotocol/ext-apps": "2.0.4",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@openai/codex": "0.172.0",
+    "@react-native/metro-config": "0.88.1",
     "@types/node": "26.6.11",
     "@types/react-dom": "19.3.0",
     "@types/semver": "7.8.0",
     "@vitest/coverage-v8": "5.1.2",
     "esbuild": "0.28.2",
     "eslint": "10.16.0",
+    "expo": "58.1.1",
     "ignore": "7.0.17",
     "knip": "6.50.0",
-    "metro": "0.84.5",
-    "metro-config": "0.84.5",
-    "metro-transform-worker": "0.84.5",
+    "metro": "0.88.1",
+    "metro-config": "0.88.1",
+    "metro-transform-worker": "0.88.1",
     "pg-connection-string": "2.14.1",
     "playwright": "1.65.2",
     "prettier": "3.10.1",
     "query-string": "file:vendor/expo-router-query-string",
-    "react": "19.2.3",
-    "react-dom": "19.2.3",
-    "react-native": "0.86.3",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.1",
     "react-native-unistyles": "3.5.1",
     "release-please": "17.11.2",
     "semver": "7.8.6",

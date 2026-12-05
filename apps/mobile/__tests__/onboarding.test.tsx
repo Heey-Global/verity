@@ -134,8 +134,8 @@ beforeEach(() => {
 
 describe('onboarding wizard shell — step screen', () => {
   it('opens the demo from the welcome screen without pairing', async () => {
-    render(<OnboardingWelcome />);
-    await act(async () => fireEvent.press(screen.getByLabelText('Try demo')));
+    await render(<OnboardingWelcome />);
+    await act(async () => await fireEvent.press(screen.getByLabelText('Try demo')));
     expect(mockEnterDemoMode).toHaveBeenCalledTimes(1);
     expect(mockReplace).toHaveBeenCalledWith('/');
     expect(mockCreateVerityClient).not.toHaveBeenCalled();
@@ -144,29 +144,29 @@ describe('onboarding wizard shell — step screen', () => {
 
   it('keeps both setup paths from racing a demo that is still starting', async () => {
     mockEnterDemoMode.mockReturnValue(new Promise<void>(() => undefined));
-    render(<OnboardingWelcome />);
-    await act(async () => fireEvent.press(screen.getByLabelText('Try demo')));
+    await render(<OnboardingWelcome />);
+    await act(async () => await fireEvent.press(screen.getByLabelText('Try demo')));
     expect(screen.getByLabelText('Set up my own server')).toBeDisabled();
     expect(screen.getByLabelText('Join a shared project')).toBeDisabled();
   });
 
-  it('renders the welcome step without a progress indicator', () => {
-    render(<OnboardingWelcome />);
+  it('renders the welcome step without a progress indicator', async () => {
+    await render(<OnboardingWelcome />);
     // Welcome is preflight before any server/secret setup, not a numbered wizard step.
     expect(screen.queryByLabelText(/Step \d+ of \d+/)).toBeNull();
     expect(screen.getByText('Build software with the AI of your choice.')).toBeOnTheScreen();
     expect(screen.getByLabelText('Version 1.30.0, bundle dev')).toBeOnTheScreen();
   });
 
-  it('sets up an own server or joins a shared project from the welcome screen', () => {
-    render(<OnboardingWelcome />);
-    fireEvent.press(screen.getByLabelText('Set up my own server'));
+  it('sets up an own server or joins a shared project from the welcome screen', async () => {
+    await render(<OnboardingWelcome />);
+    await fireEvent.press(screen.getByLabelText('Set up my own server'));
     expect(mockPush).toHaveBeenCalledWith('/onboarding/server-url');
-    fireEvent.press(screen.getByLabelText('Join a shared project'));
+    await fireEvent.press(screen.getByLabelText('Join a shared project'));
     expect(mockPush).toHaveBeenCalledWith('/onboarding/join');
   });
 
-  it('offers deterministic Back navigation on a non-first step', () => {
+  it('offers deterministic Back navigation on a non-first step', async () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient(
         jest.fn().mockResolvedValue(makeStatus({ masterPasswordSet: true, sealed: false })),
@@ -178,11 +178,11 @@ describe('onboarding wizard shell — step screen', () => {
         .mockResolvedValue(makeStatus({ masterPasswordSet: true, sealed: false })),
       getVeritySettings: jest.fn().mockResolvedValue({}),
     } as unknown as VerityClient);
-    render(<OnboardingAiBackends />);
+    await render(<OnboardingAiBackends />);
     // GitHub is step 2 of 4 and can go back to the master-password step.
     expect(screen.getByLabelText('Step 2 of 2')).toBeOnTheScreen();
     mockCanGoBack.mockReturnValue(true);
-    fireEvent.press(screen.getByLabelText('Back'));
+    await fireEvent.press(screen.getByLabelText('Back'));
     expect(mockBack).not.toHaveBeenCalled();
     expect(mockReplace).toHaveBeenCalledWith('/onboarding/master-password');
   });
@@ -192,7 +192,7 @@ describe('onboarding first-run gate', () => {
   it('opens demo screens without reading real authentication or contacting the saved server', async () => {
     mockDemoMode = true;
     mockHasConfiguredVerityBaseUrl.mockReturnValue(false);
-    render(<GateProbe />);
+    await render(<GateProbe />);
     expect(await screen.findByText('gate:done')).toBeOnTheScreen();
     expect(mockCreateVerityClient).not.toHaveBeenCalled();
     expect(mockGetAuthToken).not.toHaveBeenCalled();
@@ -202,7 +202,7 @@ describe('onboarding first-run gate', () => {
   it.each(['onboarding', 'unlock-device'])('keeps %s routes out of the demo', async (route) => {
     mockDemoMode = true;
     mockSegments = [route];
-    render(<GateProbe />);
+    await render(<GateProbe />);
     expect(await screen.findByText('gate:done:/')).toBeOnTheScreen();
     expect(mockCreateVerityClient).not.toHaveBeenCalled();
   });
@@ -220,12 +220,12 @@ describe('onboarding first-run gate', () => {
       );
       const secretStatus = jest.fn().mockResolvedValue('unlocked');
       mockCreateVerityClient.mockReturnValue(makeClient(fetchStatus, secretStatus));
-      const view = render(<GateProbe />);
+      const view = await render(<GateProbe />);
       await screen.findByText('gate:done');
       mockPathname = '/session/new';
       mockSegments = ['session', 'new'];
       mockSearchParams = { targetMessageId: '42' };
-      view.rerender(<GateProbe />);
+      await view.rerender(<GateProbe />);
       expect(fetchStatus).toHaveBeenCalledTimes(1);
       expect(secretStatus).toHaveBeenCalledTimes(1);
       secretStatus.mockResolvedValue('sealed');
@@ -237,7 +237,7 @@ describe('onboarding first-run gate', () => {
           'gate:done:/unlock-device?returnTo=%2Fsession%2Fnew%3FtargetMessageId%3D42&serverSecret=1',
         ),
       ).toBeOnTheScreen();
-      view.unmount();
+      await view.unmount();
     } finally {
       jest.useRealTimers();
     }
@@ -248,7 +248,7 @@ describe('onboarding first-run gate', () => {
     mockHasConfiguredVerityBaseUrl.mockReturnValue(false);
     const fetchOnboardingStatus = jest.fn().mockResolvedValue(makeStatus());
     mockCreateVerityClient.mockReturnValue(makeClient(fetchOnboardingStatus));
-    render(<GateProbe />);
+    await render(<GateProbe />);
 
     expect(await screen.findByText('gate:done:/onboarding/welcome')).toBeOnTheScreen();
     expect(mockReplace).not.toHaveBeenCalled();
@@ -259,7 +259,7 @@ describe('onboarding first-run gate', () => {
   it('does not redirect to server-url when already inside the wizard even with no base URL', async () => {
     mockGetVerityBaseUrl.mockReturnValue(null);
     mockSegments = ['onboarding', 'server-url'];
-    render(<GateProbe />);
+    await render(<GateProbe />);
 
     await screen.findByText('gate:done');
     expect(mockReplace).not.toHaveBeenCalled();
@@ -267,7 +267,7 @@ describe('onboarding first-run gate', () => {
 
   it('redirects a reset pristine server back to welcome even when a base URL is saved', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient(jest.fn().mockResolvedValue(makeStatus())));
-    render(<GateProbe />);
+    await render(<GateProbe />);
 
     expect(await screen.findByText('gate:done:/onboarding/welcome')).toBeOnTheScreen();
     expect(mockReplace).not.toHaveBeenCalled();
@@ -277,7 +277,7 @@ describe('onboarding first-run gate', () => {
     // Master password already set → resume at github.
     const status = makeStatus({ masterPasswordSet: true, sealed: false, nextStep: 'github' });
     mockCreateVerityClient.mockReturnValue(makeClient(jest.fn().mockResolvedValue(status)));
-    render(<GateProbe />);
+    await render(<GateProbe />);
 
     expect(await screen.findByText('gate:done:/onboarding/ai-backends')).toBeOnTheScreen();
     expect(mockReplace).not.toHaveBeenCalled();
@@ -287,7 +287,7 @@ describe('onboarding first-run gate', () => {
     mockGetAuthToken.mockReturnValue(null);
     const status = makeStatus({ masterPasswordSet: true, sealed: false, nextStep: 'github' });
     mockCreateVerityClient.mockReturnValue(makeClient(jest.fn().mockResolvedValue(status)));
-    render(<GateProbe />);
+    await render(<GateProbe />);
 
     expect(
       await screen.findByText('gate:done:/unlock-device?returnTo=%2Fonboarding%2Fai-backends'),
@@ -303,7 +303,7 @@ describe('onboarding first-run gate', () => {
     const status = jest.fn().mockRejectedValue(new Error('Core unreachable'));
     const secret = jest.fn().mockRejectedValue(new Error('Core unreachable'));
     mockCreateVerityClient.mockReturnValue(makeClient(status, secret));
-    render(<GateProbe />);
+    await render(<GateProbe />);
 
     // Remote Control needs the bearer; fetching Core first silently skips Face ID offline.
     expect(
@@ -316,7 +316,7 @@ describe('onboarding first-run gate', () => {
     mockGetAuthToken.mockReturnValue(null);
     mockHasStoredAuthToken.mockResolvedValue(true);
     mockSegments = ['unlock-device'];
-    render(<GateProbe />);
+    await render(<GateProbe />);
 
     expect(await screen.findByText('gate:done')).toBeOnTheScreen();
     expect(mockCreateVerityClient).not.toHaveBeenCalled();
@@ -328,7 +328,7 @@ describe('onboarding first-run gate', () => {
     mockSegments = ['onboarding', 'github'];
     const fetchStatus = jest.fn().mockResolvedValue(makeStatus({ sealed: false }));
     mockCreateVerityClient.mockReturnValue(makeClient(fetchStatus));
-    render(<GateProbe />);
+    await render(<GateProbe />);
 
     expect(await screen.findByText('gate:done')).toBeOnTheScreen();
     expect(fetchStatus).toHaveBeenCalled();
@@ -351,7 +351,7 @@ describe('onboarding first-run gate', () => {
         ),
       ),
     );
-    render(<GateProbe />);
+    await render(<GateProbe />);
 
     expect(await screen.findByText('gate:done:/unlock-device?returnTo=%2F')).toBeOnTheScreen();
     expect(mockReplace).not.toHaveBeenCalled();
@@ -360,7 +360,7 @@ describe('onboarding first-run gate', () => {
   it('does not redirect when already inside the onboarding wizard', async () => {
     mockSegments = ['onboarding', 'github'];
     mockCreateVerityClient.mockReturnValue(makeClient(jest.fn().mockResolvedValue(makeStatus())));
-    render(<GateProbe />);
+    await render(<GateProbe />);
 
     await screen.findByText('gate:done');
     expect(mockReplace).not.toHaveBeenCalled();
@@ -384,7 +384,7 @@ describe('onboarding first-run gate', () => {
         ),
       ),
     );
-    render(<GateProbe />);
+    await render(<GateProbe />);
 
     expect(
       await screen.findByText('gate:done:/unlock-device?returnTo=%2F&serverSecret=1'),
@@ -410,7 +410,7 @@ describe('onboarding first-run gate', () => {
         ),
       ),
     );
-    render(<GateProbe />);
+    await render(<GateProbe />);
 
     expect(
       await screen.findByText(
@@ -438,7 +438,7 @@ describe('onboarding first-run gate', () => {
         ),
       ),
     );
-    render(<GateProbe />);
+    await render(<GateProbe />);
 
     expect(await screen.findByText('gate:done')).toBeOnTheScreen();
     expect(mockReplace).not.toHaveBeenCalled();
@@ -458,7 +458,7 @@ describe('onboarding first-run gate', () => {
         ),
       ),
     );
-    render(<GateProbe />);
+    await render(<GateProbe />);
 
     expect(
       await screen.findByText('gate:done:/unlock-device?returnTo=%2F&serverSecret=1'),
@@ -480,7 +480,7 @@ describe('onboarding first-run gate', () => {
         ),
       ),
     );
-    render(<GateProbe />);
+    await render(<GateProbe />);
 
     await screen.findByText('gate:done');
     expect(mockReplace).not.toHaveBeenCalled();
@@ -491,7 +491,7 @@ describe('onboarding first-run gate', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient(jest.fn().mockRejectedValue(new VerityApiError(500, 'boom'))),
     );
-    render(<GateProbe />);
+    await render(<GateProbe />);
 
     // The gate must resolve (not hang) and must NOT trap the operator in the wizard.
     expect(await screen.findByText('gate:done')).toBeOnTheScreen();
@@ -508,7 +508,7 @@ describe('onboarding first-run gate', () => {
         getSecretStatus,
       ),
     );
-    render(<GateProbe />);
+    await render(<GateProbe />);
 
     expect(
       await screen.findByText('gate:done:/unlock-device?returnTo=%2F&serverSecret=1'),
@@ -523,7 +523,7 @@ describe('onboarding first-run gate', () => {
     const fetchOnboardingStatus = jest.fn().mockResolvedValue(makeStatus());
     const getSecretStatus = jest.fn().mockResolvedValue('sealed');
     mockCreateVerityClient.mockReturnValue(makeClient(fetchOnboardingStatus, getSecretStatus));
-    render(<GateProbe />);
+    await render(<GateProbe />);
 
     expect(
       await screen.findByText('gate:done:/unlock-device?returnTo=%2F&serverSecret=1'),
@@ -536,7 +536,7 @@ describe('onboarding first-run gate', () => {
     const fetchOnboardingStatus = jest.fn().mockResolvedValue(makeStatus());
     const getSecretStatus = jest.fn().mockRejectedValue(new Error('offline'));
     mockCreateVerityClient.mockReturnValue(makeClient(fetchOnboardingStatus, getSecretStatus));
-    render(<GateProbe />);
+    await render(<GateProbe />);
 
     expect(await screen.findByText('gate:done:/onboarding/welcome')).toBeOnTheScreen();
     expect(fetchOnboardingStatus).toHaveBeenCalledTimes(1);
@@ -544,7 +544,7 @@ describe('onboarding first-run gate', () => {
 
   it('lets through with no server configured (client is null)', async () => {
     mockCreateVerityClient.mockReturnValue(null);
-    render(<GateProbe />);
+    await render(<GateProbe />);
 
     expect(await screen.findByText('gate:done')).toBeOnTheScreen();
     expect(mockReplace).not.toHaveBeenCalled();

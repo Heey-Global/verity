@@ -42,8 +42,8 @@ beforeEach(() => {
 });
 
 describe('useOverviewTopics', () => {
-  it('subscribes each project once and resubscribes only when the set changes', () => {
-    const { rerender, unmount } = renderHook(
+  it('subscribes each project once and resubscribes only when the set changes', async () => {
+    const { rerender, unmount } = await renderHook(
       ({ ids }: { ids: string[] }) =>
         useOverviewTopics(
           'https://core.example',
@@ -54,17 +54,17 @@ describe('useOverviewTopics', () => {
       { initialProps: { ids: ['p2', 'p1', 'p1'] } },
     );
     expect([...mockSinks.keys()].sort()).toEqual(['project:p1', 'project:p2']);
-    rerender({ ids: ['p1', 'p2'] });
+    await rerender({ ids: ['p1', 'p2'] });
     expect(mockUnsubscribed).toEqual([]);
-    rerender({ ids: ['p1'] });
+    await rerender({ ids: ['p1'] });
     expect(mockUnsubscribed.sort()).toEqual(['project:p1', 'project:p2']);
-    unmount();
+    await unmount();
   });
 
   it('delivers each revision once and reads once for a burst of resyncs', async () => {
     const events: DomainEvent[] = [];
     const resyncs = jest.fn();
-    renderHook(() =>
+    await renderHook(() =>
       useOverviewTopics('https://core.example', ['p1', 'p2'], (e) => events.push(e), resyncs),
     );
     const sink = mockSinks.get('project:p1')!;
@@ -84,9 +84,9 @@ describe('useOverviewTopics', () => {
   // Verity Control has no project, so its row and requests reach only its own
   // topic. Without it the session list cannot stop watching `/sessions`, and
   // the server rebuilds the whole list every thirty seconds.
-  it('follows listed sessions without a project on their own topic', () => {
+  it('follows listed sessions without a project on their own topic', async () => {
     const events: DomainEvent[] = [];
-    const { unmount } = renderHook(() =>
+    const { unmount } = await renderHook(() =>
       useOverviewTopics(
         'https://core.example',
         ['p1'],
@@ -98,15 +98,15 @@ describe('useOverviewTopics', () => {
     expect([...mockSinks.keys()].sort()).toEqual(['project:p1', 'session:control']);
     mockSinks.get('session:control')!.event(answered(3));
     expect(events).toEqual([answered(3)]);
-    unmount();
+    await unmount();
     expect(mockUnsubscribed.sort()).toEqual(['project:p1', 'session:control']);
   });
 
   // Session topics share the connection's 64 with open sessions; the overview
   // takes a few, and the list keeps watching for any it could not follow.
-  it('follows at most eight sessions without a project, leaving project topics their share', () => {
+  it('follows at most eight sessions without a project, leaving project topics their share', async () => {
     const sessions = Array.from({ length: 10 }, (_, index) => `s${index}`);
-    renderHook(() =>
+    await renderHook(() =>
       useOverviewTopics(
         'https://core.example',
         ['p1'],
@@ -127,10 +127,10 @@ describe('useOverviewTopics', () => {
 
   // The connection may keep a session topic for an open session screen while
   // the overview takes or releases it; only this tells the list to re-check.
-  it('tells listeners when the overview takes or releases a topic', () => {
+  it('tells listeners when the overview takes or releases a topic', async () => {
     const changed = jest.fn();
     const stop = onOverviewFollowsChanged(changed);
-    const { unmount } = renderHook(() =>
+    const { unmount } = await renderHook(() =>
       useOverviewTopics(
         'https://core.example',
         [],
@@ -140,19 +140,19 @@ describe('useOverviewTopics', () => {
       ),
     );
     expect(changed).toHaveBeenCalledTimes(1);
-    unmount();
+    await unmount();
     expect(changed).toHaveBeenCalledTimes(2);
     expect(overviewFollows('https://core.example', 'session:control')).toBe(false);
     stop();
   });
 
-  it('shares one subscription and one gate between views of the same project', () => {
+  it('shares one subscription and one gate between views of the same project', async () => {
     const home: DomainEvent[] = [];
     const page: DomainEvent[] = [];
-    const homeView = renderHook(() =>
+    const homeView = await renderHook(() =>
       useOverviewTopics('https://core.example', ['p1', 'p2'], (e) => home.push(e), jest.fn()),
     );
-    const pageView = renderHook(() =>
+    const pageView = await renderHook(() =>
       useOverviewTopics('https://core.example', ['p1'], (e) => page.push(e), jest.fn()),
     );
     expect(mockSubscribed.sort()).toEqual(['project:p1', 'project:p2']);
@@ -162,86 +162,90 @@ describe('useOverviewTopics', () => {
     // The page hears its own project only.
     expect(page).toEqual([answered(3)]);
     // Leaving the page keeps the topic Home still shows.
-    pageView.unmount();
+    await pageView.unmount();
     expect(mockUnsubscribed).toEqual([]);
-    homeView.unmount();
+    await homeView.unmount();
     expect(mockUnsubscribed.sort()).toEqual(['project:p1', 'project:p2']);
   });
 
   it('asks a view joining a live topic to read, since the server answers only new subscriptions', async () => {
-    renderHook(() => useOverviewTopics('https://core.example', ['p1'], jest.fn(), jest.fn()));
+    await renderHook(() => useOverviewTopics('https://core.example', ['p1'], jest.fn(), jest.fn()));
     const joined = jest.fn();
-    renderHook(() => useOverviewTopics('https://core.example', ['p1'], jest.fn(), joined));
+    await renderHook(() => useOverviewTopics('https://core.example', ['p1'], jest.fn(), joined));
     await Promise.resolve();
     expect(joined).toHaveBeenCalledTimes(1);
     expect(mockSubscribed).toEqual(['project:p1']);
   });
 
-  it('keeps topics for a project page while Home waits past its share', () => {
+  it('keeps topics for a project page while Home waits past its share', async () => {
     const many = Array.from({ length: 48 }, (_, i) => `p${String(i).padStart(2, '0')}`);
-    renderHook(() => useOverviewTopics('https://core.example', many, jest.fn(), jest.fn()));
+    await renderHook(() => useOverviewTopics('https://core.example', many, jest.fn(), jest.fn()));
     // Home's long list leaves the reserve free, so an opened page is live.
     expect(mockSubscribed).toHaveLength(40);
-    renderHook(() => useOverviewTopics('https://core.example', ['zz'], jest.fn(), jest.fn()));
+    await renderHook(() => useOverviewTopics('https://core.example', ['zz'], jest.fn(), jest.fn()));
     expect(mockSubscribed).toContain('project:zz');
     // A page of a project Home waits for takes it out of the queue.
-    renderHook(() => useOverviewTopics('https://core.example', ['p47'], jest.fn(), jest.fn()));
-    expect(mockSubscribed).toContain('project:p47');
-  });
-
-  it('returns a reserved topic once the page leaves and Home is past its share', () => {
-    const many = Array.from({ length: 48 }, (_, i) => `p${String(i).padStart(2, '0')}`);
-    renderHook(() => useOverviewTopics('https://core.example', many, jest.fn(), jest.fn()));
-    const page = renderHook(() =>
+    await renderHook(() =>
       useOverviewTopics('https://core.example', ['p47'], jest.fn(), jest.fn()),
     );
     expect(mockSubscribed).toContain('project:p47');
-    page.unmount();
+  });
+
+  it('returns a reserved topic once the page leaves and Home is past its share', async () => {
+    const many = Array.from({ length: 48 }, (_, i) => `p${String(i).padStart(2, '0')}`);
+    await renderHook(() => useOverviewTopics('https://core.example', many, jest.fn(), jest.fn()));
+    const page = await renderHook(() =>
+      useOverviewTopics('https://core.example', ['p47'], jest.fn(), jest.fn()),
+    );
+    expect(mockSubscribed).toContain('project:p47');
+    await page.unmount();
     // Otherwise every page visit would use up the reserve for good.
     expect(mockUnsubscribed).toEqual(['project:p47']);
   });
 
-  it("keeps a topic within Home's share when a page of that project leaves", () => {
+  it("keeps a topic within Home's share when a page of that project leaves", async () => {
     const many = Array.from({ length: 48 }, (_, i) => `p${String(i).padStart(2, '0')}`);
-    renderHook(() => useOverviewTopics('https://core.example', many, jest.fn(), jest.fn()));
-    renderHook(() => useOverviewTopics('https://core.example', ['p47'], jest.fn(), jest.fn()));
-    const page = renderHook(() =>
+    await renderHook(() => useOverviewTopics('https://core.example', many, jest.fn(), jest.fn()));
+    await renderHook(() =>
+      useOverviewTopics('https://core.example', ['p47'], jest.fn(), jest.fn()),
+    );
+    const page = await renderHook(() =>
       useOverviewTopics('https://core.example', ['p00'], jest.fn(), jest.fn()),
     );
-    page.unmount();
+    await page.unmount();
     // p00 was Home's own, not the reserve's.
     expect(mockUnsubscribed).toEqual([]);
   });
 
-  it('gives a freed topic to a project that waited past the cap', () => {
+  it('gives a freed topic to a project that waited past the cap', async () => {
     const many = Array.from({ length: 41 }, (_, i) => `p${String(i).padStart(2, '0')}`);
-    const first = renderHook(() =>
+    const first = await renderHook(() =>
       useOverviewTopics('https://core.example', many.slice(0, 20), jest.fn(), jest.fn()),
     );
-    renderHook(() =>
+    await renderHook(() =>
       useOverviewTopics('https://core.example', many.slice(20), jest.fn(), jest.fn()),
     );
     expect(mockSubscribed).toHaveLength(40);
     expect(mockSubscribed).not.toContain('project:p40');
-    first.unmount();
+    await first.unmount();
     expect(mockSubscribed).toContain('project:p40');
   });
 
-  it('does not promote a waiting project of the view that detaches', () => {
+  it('does not promote a waiting project of the view that detaches', async () => {
     // 41 projects: the last one waits. Unmounting must not subscribe it on its
     // way out only to release it again.
     const many = Array.from({ length: 41 }, (_, i) => `p${String(i).padStart(2, '0')}`);
-    const home = renderHook(() =>
+    const home = await renderHook(() =>
       useOverviewTopics('https://core.example', many, jest.fn(), jest.fn()),
     );
     expect(mockSubscribed).not.toContain('project:p40');
-    home.unmount();
+    await home.unmount();
     expect(mockSubscribed).not.toContain('project:p40');
   });
 
-  it('lets a resync of one topic replay only that topic', () => {
+  it('lets a resync of one topic replay only that topic', async () => {
     const events: DomainEvent[] = [];
-    renderHook(() =>
+    await renderHook(() =>
       useOverviewTopics('https://core.example', ['p1', 'p2'], (e) => events.push(e), jest.fn()),
     );
     const other: DomainEvent = { t: 'choices.answered', sessionId: 's2', rev: 3 };
@@ -253,23 +257,23 @@ describe('useOverviewTopics', () => {
     expect(events).toEqual([other]);
   });
 
-  it('keeps one hub per server while views of two servers are mounted', () => {
-    renderHook(() => useOverviewTopics('https://a.example', ['p1'], jest.fn(), jest.fn()));
-    renderHook(() => useOverviewTopics('https://b.example', ['p1'], jest.fn(), jest.fn()));
-    renderHook(() => useOverviewTopics('https://a.example', ['p1'], jest.fn(), jest.fn()));
+  it('keeps one hub per server while views of two servers are mounted', async () => {
+    await renderHook(() => useOverviewTopics('https://a.example', ['p1'], jest.fn(), jest.fn()));
+    await renderHook(() => useOverviewTopics('https://b.example', ['p1'], jest.fn(), jest.fn()));
+    await renderHook(() => useOverviewTopics('https://a.example', ['p1'], jest.fn(), jest.fn()));
     // The second view of server A shares its topic instead of subscribing again.
     expect(mockSubscribed).toEqual(['project:p1', 'project:p1']);
   });
 
-  it('starts from an empty store for another account', () => {
+  it('starts from an empty store for another account', async () => {
     const events: DomainEvent[] = [];
-    const first = renderHook(() =>
+    const first = await renderHook(() =>
       useOverviewTopics('https://core.example', ['p1'], (e) => events.push(e), jest.fn()),
     );
     mockSinks.get('project:p1')!.event(answered(5));
-    first.unmount();
+    await first.unmount();
     mockAccount += 1;
-    renderHook(() =>
+    await renderHook(() =>
       useOverviewTopics('https://core.example', ['p1'], (e) => events.push(e), jest.fn()),
     );
     // The other account's gate never saw revision 5.
@@ -277,14 +281,14 @@ describe('useOverviewTopics', () => {
     expect(events).toEqual([answered(5), answered(5)]);
   });
 
-  it('moves a view that stays mounted to the new account', () => {
+  it('moves a view that stays mounted to the new account', async () => {
     const events: DomainEvent[] = [];
-    renderHook(() =>
+    await renderHook(() =>
       useOverviewTopics('https://core.example', ['p1'], (e) => events.push(e), jest.fn()),
     );
     const before = mockSinks.get('project:p1')!;
     before.event(answered(5));
-    act(() => {
+    await act(() => {
       mockAccount += 1;
       for (const listener of mockAccountListeners) listener();
     });
@@ -295,52 +299,54 @@ describe('useOverviewTopics', () => {
     expect(events).toEqual([answered(5), answered(5)]);
   });
 
-  const switchAccount = (to: number) =>
-    act(() => {
+  const switchAccount = async (to: number) =>
+    await act(() => {
       mockAccount = to;
       for (const listener of mockAccountListeners) listener();
     });
 
-  it('shares one store per server and account, and starts empty after a switch', () => {
+  it('shares one store per server and account, and starts empty after a switch', async () => {
     const account = mockAccount;
-    const topics = renderHook(() =>
+    const topics = await renderHook(() =>
       useOverviewTopics('https://core.example', ['p1'], jest.fn(), jest.fn()),
     );
-    const store = renderHook(() => useOverviewStore('https://core.example')).result.current;
-    expect(renderHook(() => useOverviewStore('https://core.example')).result.current).toBe(store);
-    const mounted = renderHook(() => useOverviewStore('https://core.example'));
-    switchAccount(account + 1);
+    const store = (await renderHook(() => useOverviewStore('https://core.example'))).result.current;
+    expect((await renderHook(() => useOverviewStore('https://core.example'))).result.current).toBe(
+      store,
+    );
+    const mounted = await renderHook(() => useOverviewStore('https://core.example'));
+    await switchAccount(account + 1);
     // Another account never sees the previous one's sessions.
     expect(mounted.result.current).not.toBe(store);
     // The view moved to the other account, so nothing kept following the
     // first one's events: coming back starts empty.
-    switchAccount(account);
+    await switchAccount(account);
     expect(mounted.result.current).not.toBe(store);
-    topics.unmount();
+    await topics.unmount();
   });
 
   // A store nothing holds stopped following events; a page opened later
   // would show a copy that missed them.
-  it('drops the store once nothing holds it', () => {
-    const topics = renderHook(() =>
+  it('drops the store once nothing holds it', async () => {
+    const topics = await renderHook(() =>
       useOverviewTopics('https://core.example', ['p1'], jest.fn(), jest.fn()),
     );
-    const view = renderHook(() => useOverviewStore('https://core.example'));
+    const view = await renderHook(() => useOverviewStore('https://core.example'));
     const store = view.result.current;
-    topics.unmount();
+    await topics.unmount();
     // The page still shows it; its next subscription brings it up to date.
-    const again = renderHook(() => useOverviewStore('https://core.example'));
+    const again = await renderHook(() => useOverviewStore('https://core.example'));
     expect(again.result.current).toBe(store);
-    again.unmount();
-    view.unmount();
-    expect(renderHook(() => useOverviewStore('https://core.example')).result.current).not.toBe(
-      store,
-    );
+    await again.unmount();
+    await view.unmount();
+    expect(
+      (await renderHook(() => useOverviewStore('https://core.example'))).result.current,
+    ).not.toBe(store);
   });
 
   // One screen replaces another in a single commit, each the only holder: the
   // old one's release must not send the new one chasing dropped stores.
-  it('keeps the store when the only view holding it is replaced', () => {
+  it('keeps the store when the only view holding it is replaced', async () => {
     const seen: unknown[] = [];
     const Screen = () => {
       seen.push(useOverviewStore('https://core.example'));
@@ -348,32 +354,34 @@ describe('useOverviewTopics', () => {
     };
     const ScreenX = () => createElement(Screen);
     const ScreenY = () => createElement(Screen);
-    const view = render(createElement(ScreenX));
+    const view = await render(createElement(ScreenX));
     const first = seen.at(-1);
-    view.rerender(createElement(ScreenY));
+    await view.rerender(createElement(ScreenY));
     expect(seen.at(-1)).toBe(first);
-    expect(renderHook(() => useOverviewStore('https://core.example')).result.current).toBe(first);
-    view.unmount();
+    expect((await renderHook(() => useOverviewStore('https://core.example'))).result.current).toBe(
+      first,
+    );
+    await view.unmount();
   });
 
   // A page whose project changes re-attaches; the store it renders must be
   // the one the live topics still apply events to.
-  it('moves a view to the store its hub feeds when its projects change', () => {
-    const { result, rerender } = renderHook(
+  it('moves a view to the store its hub feeds when its projects change', async () => {
+    const { result, rerender } = await renderHook(
       ({ ids }: { ids: string[] }) => {
         useOverviewTopics('https://core.example', ids, jest.fn(), jest.fn());
         return useOverviewStore('https://core.example');
       },
       { initialProps: { ids: ['p1'] } },
     );
-    rerender({ ids: ['p2'] });
+    await rerender({ ids: ['p2'] });
     const store = result.current;
-    act(() =>
+    await act(() =>
       store.applyProjects(store.beginRead(), [{ id: 'p2', state: 'cloning' } as ProjectRecord], {
         covers: (p) => p.id === 'p2',
       }),
     );
-    act(() =>
+    await act(() =>
       mockSinks.get('project:p2')!.event({
         t: 'sandbox.lifecycle',
         projectId: 'p2',
@@ -384,24 +392,24 @@ describe('useOverviewTopics', () => {
     expect(result.current.project('p2')?.state).toBe('active');
   });
 
-  it("drops a signed-out account's store once no view holds it", () => {
+  it("drops a signed-out account's store once no view holds it", async () => {
     const account = mockAccount;
-    const view = renderHook(() => useOverviewStore('https://core.example'));
+    const view = await renderHook(() => useOverviewStore('https://core.example'));
     const store = view.result.current;
-    view.unmount();
-    act(() => {
+    await view.unmount();
+    await act(() => {
       mockAccount += 1;
       for (const listener of mockAccountListeners) listener();
     });
     mockAccount = account;
     // Signing back in must not show the sessions kept from before.
-    expect(renderHook(() => useOverviewStore('https://core.example')).result.current).not.toBe(
-      store,
-    );
+    expect(
+      (await renderHook(() => useOverviewStore('https://core.example'))).result.current,
+    ).not.toBe(store);
   });
 
-  it('subscribes nothing without a server or projects', () => {
-    renderHook(() =>
+  it('subscribes nothing without a server or projects', async () => {
+    await renderHook(() =>
       useOverviewTopics(
         null,
         ['p1'],
@@ -409,7 +417,7 @@ describe('useOverviewTopics', () => {
         () => undefined,
       ),
     );
-    renderHook(() =>
+    await renderHook(() =>
       useOverviewTopics(
         'https://core.example',
         [],

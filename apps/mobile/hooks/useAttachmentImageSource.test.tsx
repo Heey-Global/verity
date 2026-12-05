@@ -68,20 +68,20 @@ beforeEach(() => {
 // session fetched every image anew, about 1 MB each over a pinned connection.
 describe('content-addressed images over a pinned connection', () => {
   it('downloads an image once and serves later views from the stored copy', async () => {
-    const first = renderHook(() => useAttachmentImageSource(image));
+    const first = await renderHook(() => useAttachmentImageSource(image));
     await waitFor(() => expect(first.result.current?.uri).toMatch(/aaaa$/u));
     const stored = first.result.current!.uri;
-    first.unmount();
+    await first.unmount();
     // Leaving the view keeps the copy.
     expect(mockFiles.has(stored!)).toBe(true);
-    const second = renderHook(() => useAttachmentImageSource(image));
+    const second = await renderHook(() => useAttachmentImageSource(image));
     await waitFor(() => expect(second.result.current?.uri).toBe(stored));
     expect(mockDownload).toHaveBeenCalledTimes(1);
   });
 
   it('shares one download between views showing the image at once', async () => {
-    const one = renderHook(() => useAttachmentImageSource(image));
-    const two = renderHook(() => useAttachmentImageSource(image));
+    const one = await renderHook(() => useAttachmentImageSource(image));
+    const two = await renderHook(() => useAttachmentImageSource(image));
     await waitFor(() => expect(one.result.current?.uri).toBeDefined());
     await waitFor(() => expect(two.result.current?.uri).toBe(one.result.current?.uri));
     expect(mockDownload).toHaveBeenCalledTimes(1);
@@ -90,12 +90,12 @@ describe('content-addressed images over a pinned connection', () => {
   // Kept images belong to the server's sessions; forgetting the server's
   // credentials must not leave them on the device.
   it('forgets the kept images with the server', async () => {
-    const first = renderHook(() => useAttachmentImageSource(image));
+    const first = await renderHook(() => useAttachmentImageSource(image));
     await waitFor(() => expect(first.result.current?.uri).toBeDefined());
-    first.unmount();
+    await first.unmount();
     forgetStoredImages('https://core.example');
     expect(mockFiles.size).toBe(0);
-    const second = renderHook(() => useAttachmentImageSource(image));
+    const second = await renderHook(() => useAttachmentImageSource(image));
     await waitFor(() => expect(second.result.current?.uri).toBeDefined());
     expect(mockDownload).toHaveBeenCalledTimes(2);
   });
@@ -113,7 +113,7 @@ describe('content-addressed images over a pinned connection', () => {
           };
         }),
     );
-    const view = renderHook(() => useAttachmentImageSource(image));
+    const view = await renderHook(() => useAttachmentImageSource(image));
     await waitFor(() => expect(mockDownload).toHaveBeenCalledTimes(1));
     forgetStoredImages('https://core.example');
     finish();
@@ -124,11 +124,12 @@ describe('content-addressed images over a pinned connection', () => {
   // Session files change under the same path: they must not be kept.
   it('still downloads a file that is not content-addressed for each view', async () => {
     const source = { uri: 'https://core.example/sessions/s1/files/raw?path=a.png' };
-    const view = () => renderHook(() => usePinnedImageSource(source, 'session-file-a.png'));
-    const first = view();
+    const view = async () =>
+      await renderHook(() => usePinnedImageSource(source, 'session-file-a.png'));
+    const first = await view();
     await waitFor(() => expect(first.result.current?.uri).toBeDefined());
-    first.unmount();
-    const second = view();
+    await first.unmount();
+    const second = await view();
     await waitFor(() => expect(second.result.current?.uri).toBeDefined());
     expect(mockDownload).toHaveBeenCalledTimes(2);
   });

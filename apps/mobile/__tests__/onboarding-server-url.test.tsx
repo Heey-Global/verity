@@ -91,17 +91,17 @@ beforeEach(() => {
 });
 
 describe('onboarding connection entry', () => {
-  it('offers scanning and pasting on recovery with an existing server address', () => {
+  it('offers scanning and pasting on recovery with an existing server address', async () => {
     mockGetVerityBaseUrl.mockReturnValue('https://verity.example.test:8082');
-    render(<OnboardingServerUrl />);
+    await render(<OnboardingServerUrl />);
     expect(screen.getByLabelText('Scan QR code')).toBeOnTheScreen();
     expect(screen.getByLabelText('Paste pairing code')).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText('Scan QR code'));
+    await fireEvent.press(screen.getByLabelText('Scan QR code'));
     expect(screen.getByTestId('camera')).toBeOnTheScreen();
   });
 
-  it('welcomes first-run users with installer guidance and no manual address field', () => {
-    render(<OnboardingServerUrl />);
+  it('welcomes first-run users with installer guidance and no manual address field', async () => {
+    await render(<OnboardingServerUrl />);
     expect(screen.getByText('Secure pairing')).toBeOnTheScreen();
     expect(screen.getByText('Install Verity on your server')).toBeOnTheScreen();
     expect(screen.getByText('Pair this device')).toBeOnTheScreen();
@@ -116,8 +116,8 @@ describe('onboarding connection entry', () => {
   });
 
   it('copies the canonical installer command', async () => {
-    render(<OnboardingServerUrl />);
-    fireEvent.press(screen.getByLabelText('Copy install command'));
+    await render(<OnboardingServerUrl />);
+    await fireEvent.press(screen.getByLabelText('Copy install command'));
     await waitFor(() =>
       expect(mockCopy).toHaveBeenCalledWith('curl -fsSL https://verity.build/install.sh | bash'),
     );
@@ -126,10 +126,10 @@ describe('onboarding connection entry', () => {
 
   it('opens the scanner and pairs immediately after a valid scan', async () => {
     mockEstablishPairing.mockResolvedValue(status());
-    render(<OnboardingServerUrl />);
-    fireEvent.press(screen.getByLabelText('Scan QR code'));
+    await render(<OnboardingServerUrl />);
+    await fireEvent.press(screen.getByLabelText('Scan QR code'));
     expect(await screen.findByTestId('camera')).toBeOnTheScreen();
-    act(() => {
+    await act(() => {
       scan?.({ data: 'verity-pair://payload' });
       scan?.({ data: 'verity-pair://payload' });
     });
@@ -171,10 +171,10 @@ describe('onboarding connection entry', () => {
       }),
     );
     mockGetAuthToken.mockReturnValue('enrolled-token');
-    render(<OnboardingServerUrl />);
-    fireEvent.press(screen.getByLabelText('Scan QR code'));
+    await render(<OnboardingServerUrl />);
+    await fireEvent.press(screen.getByLabelText('Scan QR code'));
     await screen.findByTestId('camera');
-    act(() => scan?.({ data: 'verity-pair://device' }));
+    await act(() => scan?.({ data: 'verity-pair://device' }));
 
     await waitFor(() =>
       expect(mockReplace).toHaveBeenCalledWith(
@@ -194,10 +194,10 @@ describe('onboarding connection entry', () => {
     ],
   ])('turns a native pairing failure into actionable guidance', async (failure, guidance) => {
     mockEstablishPairing.mockRejectedValue(new Error(failure));
-    render(<OnboardingServerUrl />);
-    fireEvent.press(screen.getByLabelText('Scan QR code'));
+    await render(<OnboardingServerUrl />);
+    await fireEvent.press(screen.getByLabelText('Scan QR code'));
     await screen.findByTestId('camera');
-    act(() => scan?.({ data: 'verity-pair://payload' }));
+    await act(() => scan?.({ data: 'verity-pair://payload' }));
 
     expect(await screen.findByText(guidance)).toBeOnTheScreen();
     expect(screen.queryByText(/ExpoModulesCore/)).toBeNull();
@@ -210,10 +210,10 @@ describe('onboarding connection entry', () => {
         'GenericException: Pinned TLS verification failed [TRUST_EVALUATION_FAILED:CSSMERR_TP_INVALID_CERTIFICATE].',
       ),
     );
-    render(<OnboardingServerUrl />);
-    fireEvent.press(screen.getByLabelText('Scan QR code'));
+    await render(<OnboardingServerUrl />);
+    await fireEvent.press(screen.getByLabelText('Scan QR code'));
     await screen.findByTestId('camera');
-    act(() => scan?.({ data: 'verity-pair://payload' }));
+    await act(() => scan?.({ data: 'verity-pair://payload' }));
 
     expect(
       await screen.findByText(
@@ -233,14 +233,14 @@ describe('onboarding connection entry', () => {
       ],
     });
     mockEstablishPairing.mockRejectedValue(failure);
-    render(<OnboardingServerUrl />);
-    fireEvent.press(screen.getByLabelText('Scan QR code'));
+    await render(<OnboardingServerUrl />);
+    await fireEvent.press(screen.getByLabelText('Scan QR code'));
     await screen.findByTestId('camera');
-    act(() => scan?.({ data: 'verity-pair://payload' }));
+    await act(() => scan?.({ data: 'verity-pair://payload' }));
 
     expect(await screen.findByText(/Open technical details below/)).toBeOnTheScreen();
     expect(screen.queryByText(/ERR_NETWORK_REQUEST_FAILED/)).toBeNull();
-    fireEvent.press(screen.getByLabelText('Toggle technical pairing details'));
+    await fireEvent.press(screen.getByLabelText('Toggle technical pairing details'));
     expect(screen.getByText(/ERR_NETWORK_REQUEST_FAILED/)).toBeOnTheScreen();
     expect(screen.getByText(/https:\/\/verity\.example\/\[path redacted\]/)).toBeOnTheScreen();
     expect(screen.getByText(/Authorization: \[redacted\]/)).toBeOnTheScreen();
@@ -254,22 +254,22 @@ describe('onboarding connection entry', () => {
 
   it('keeps technical details available for an empty native rejection', async () => {
     mockEstablishPairing.mockRejectedValue(undefined);
-    render(<OnboardingServerUrl />);
-    fireEvent.press(screen.getByLabelText('Scan QR code'));
+    await render(<OnboardingServerUrl />);
+    await fireEvent.press(screen.getByLabelText('Scan QR code'));
     await screen.findByTestId('camera');
-    act(() => scan?.({ data: 'verity-pair://payload' }));
+    await act(() => scan?.({ data: 'verity-pair://payload' }));
 
     expect(await screen.findByText('Could not pair with this server.')).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText('Toggle technical pairing details'));
+    await fireEvent.press(screen.getByLabelText('Toggle technical pairing details'));
     expect(screen.getByText(/"errorName": "undefined"/)).toBeOnTheScreen();
   });
 
   it('pairs immediately from a pasted installer pairing code', async () => {
     mockPaste.mockResolvedValue('verity://pair?payload=installer');
     mockEstablishPairing.mockResolvedValue(status());
-    render(<OnboardingServerUrl />);
+    await render(<OnboardingServerUrl />);
 
-    fireEvent.press(screen.getByLabelText('Paste pairing code'));
+    await fireEvent.press(screen.getByLabelText('Paste pairing code'));
 
     await waitFor(() =>
       expect(mockParsePairingUri).toHaveBeenCalledWith('verity://pair?payload=installer'),
@@ -286,9 +286,9 @@ describe('onboarding connection entry', () => {
     mockParsePairingUri.mockImplementationOnce(() => {
       throw new Error('This is not a Verity pairing code.');
     });
-    render(<OnboardingServerUrl />);
+    await render(<OnboardingServerUrl />);
 
-    fireEvent.press(screen.getByLabelText('Paste pairing code'));
+    await fireEvent.press(screen.getByLabelText('Paste pairing code'));
 
     expect(await screen.findByText('This is not a Verity pairing code.')).toBeOnTheScreen();
     expect(mockEstablishPairing).not.toHaveBeenCalled();
@@ -296,9 +296,9 @@ describe('onboarding connection entry', () => {
 
   it('reports a clipboard read failure without connecting', async () => {
     mockPaste.mockRejectedValue(new Error('Clipboard is unavailable.'));
-    render(<OnboardingServerUrl />);
+    await render(<OnboardingServerUrl />);
 
-    fireEvent.press(screen.getByLabelText('Paste pairing code'));
+    await fireEvent.press(screen.getByLabelText('Paste pairing code'));
 
     expect(await screen.findByText('Clipboard is unavailable.')).toBeOnTheScreen();
     expect(mockEstablishPairing).not.toHaveBeenCalled();
@@ -308,9 +308,12 @@ describe('onboarding connection entry', () => {
     mockParams = { reconfigure: '1' };
     mockGetVerityBaseUrl.mockReturnValue('https://old.example.test:8082');
     mockVerifyEndpoint.mockResolvedValue(status({ complete: true }));
-    render(<OnboardingServerUrl />);
-    fireEvent.changeText(screen.getByLabelText('Server address'), 'https://new.example.test:8082');
-    fireEvent.press(screen.getByLabelText('Test connection'));
+    await render(<OnboardingServerUrl />);
+    await fireEvent.changeText(
+      screen.getByLabelText('Server address'),
+      'https://new.example.test:8082',
+    );
+    await fireEvent.press(screen.getByLabelText('Test connection'));
     await waitFor(() =>
       expect(mockVerifyEndpoint).toHaveBeenCalledWith('https://new.example.test:8082'),
     );
@@ -329,9 +332,12 @@ describe('onboarding connection entry', () => {
         nextStep: 'first-project',
       }),
     );
-    render(<OnboardingServerUrl />);
-    fireEvent.changeText(screen.getByLabelText('Server address'), 'https://verity.example.test');
-    fireEvent.press(screen.getByLabelText('Test connection'));
+    await render(<OnboardingServerUrl />);
+    await fireEvent.changeText(
+      screen.getByLabelText('Server address'),
+      'https://verity.example.test',
+    );
+    await fireEvent.press(screen.getByLabelText('Test connection'));
 
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/'));
   });

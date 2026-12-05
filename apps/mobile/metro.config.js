@@ -2,7 +2,6 @@
 // both the app's and the root's node_modules so Metro resolves @verity/* from
 // packages/.
 const { getDefaultConfig } = require('expo/metro-config');
-const exclusionList = require('metro-config/private/defaults/exclusionList').default;
 const path = require('node:path');
 
 const projectRoot = __dirname;
@@ -20,10 +19,12 @@ config.resolver.nodeModulesPaths = [
 
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const workspaceRootPattern = escapeRegExp(workspaceRoot);
-config.resolver.blockList = exclusionList([
+const upstreamBlockList = config.resolver.blockList;
+config.resolver.blockList = [
+  ...[upstreamBlockList].flat().filter(Boolean),
   new RegExp(`${workspaceRootPattern}/\\.verity-sessions/.*`),
   new RegExp(`${workspaceRootPattern}/\\.wt-[^/]+/.*`),
-]);
+];
 
 // Resolve the @verity/* workspace packages from their TypeScript SOURCE rather
 // than their built `dist`. This makes data-layer edits (reducer, api, ui/*)

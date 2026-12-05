@@ -23,7 +23,7 @@ import {
   type SessionSummary,
   type VerityClient,
 } from '@verity/mobile';
-import { fireEvent, render, screen, within } from '@testing-library/react-native';
+import { fireEvent, render, screen, userEvent, within } from '@testing-library/react-native';
 
 import { AGENT_MARK } from '../components/AgentMark';
 import { ProjectCard, projectCardFacts, projectCardLine } from '../components/project/ProjectCard';
@@ -87,7 +87,7 @@ function group(sessions: SessionSummary[], over: Partial<SessionProjectGroup> = 
   } as SessionProjectGroup;
 }
 
-function renderCard(
+async function renderCard(
   item: SessionProjectGroup,
   onOpen?: () => void,
   expanded = false,
@@ -100,7 +100,7 @@ function renderCard(
   }: { sortable?: boolean; reordering?: boolean; movingProjects?: boolean } = {},
 ) {
   const onToggle = jest.fn();
-  render(
+  await render(
     <ProjectCard
       group={item}
       client={{} as VerityClient}
@@ -208,96 +208,93 @@ describe('project card facts', () => {
 describe('project card', () => {
   // A held press on the card is the only way in: no separate sort mode, so the
   // drag target must stay registered while the card is at rest.
-  it('registers the card as a drag target and still opens on a tap', () => {
+  it('registers the card as a drag target and still opens on a tap', async () => {
     const onOpen = jest.fn();
-    renderCard(group([]), onOpen);
+    await renderCard(group([]), onOpen);
     expect(jest.mocked(useProjectRowDrag)).toHaveBeenLastCalledWith(
       expect.objectContaining({ enabled: true }),
     );
     expect(screen.queryByTestId('project-card-handle-p1')).toBeNull();
-    fireEvent.press(screen.getByLabelText(/^website,/));
+    await fireEvent.press(screen.getByLabelText(/^website,/));
     expect(onOpen).toHaveBeenCalled();
   });
 
   // Pressable fires onPress when a hold is released unless a long-press handler
   // claims it: a pickup released in place would open the project.
-  it('claims a hold for the drag so its release does not open the card', () => {
+  it('claims a hold for the drag so its release does not open the card', async () => {
     const onOpen = jest.fn();
-    renderCard(group([]), onOpen);
-    // The press claims the hold no later than the drag picks the card up.
-    const [press] = screen.UNSAFE_getAllByProps({ delayLongPress: 260 });
-    expect(press?.props.onLongPress).toEqual(expect.any(Function));
-    fireEvent(screen.getByLabelText(/^website,/), 'longPress');
+    await renderCard(group([]), onOpen);
+    await userEvent.setup().longPress(screen.getByLabelText(/^website,/), { duration: 300 });
     expect(onOpen).not.toHaveBeenCalled();
   });
 
   // A session dragged inside an open group pauses the cards, but they are not
   // the ones moving: no handles, no "Move" labels.
-  it('keeps chevrons and labels while only a session moves', () => {
+  it('keeps chevrons and labels while only a session moves', async () => {
     const onOpen = jest.fn();
-    renderCard(group([]), onOpen, false, new Set(), jest.fn(), {
+    await renderCard(group([]), onOpen, false, new Set(), jest.fn(), {
       reordering: true,
       movingProjects: false,
     });
     expect(screen.queryByTestId('project-card-handle-p1')).toBeNull();
-    fireEvent.press(screen.getByLabelText(/^website,/));
+    await fireEvent.press(screen.getByLabelText(/^website,/));
     expect(onOpen).not.toHaveBeenCalled();
   });
 
-  it('leaves a card that cannot move out of the drag', () => {
-    renderCard(group([]), jest.fn(), false, new Set(), jest.fn(), { sortable: false });
+  it('leaves a card that cannot move out of the drag', async () => {
+    await renderCard(group([]), jest.fn(), false, new Set(), jest.fn(), { sortable: false });
     expect(jest.mocked(useProjectRowDrag)).toHaveBeenLastCalledWith(
       expect.objectContaining({ enabled: false }),
     );
     expect(screen.getByLabelText(/^website,/).props.accessibilityActions).toEqual([]);
   });
 
-  it('swaps the chevron for a handle and ignores taps while a card moves', () => {
+  it('swaps the chevron for a handle and ignores taps while a card moves', async () => {
     const onOpen = jest.fn();
-    renderCard(group([]), onOpen, false, new Set(), jest.fn(), { reordering: true });
+    await renderCard(group([]), onOpen, false, new Set(), jest.fn(), { reordering: true });
     expect(screen.getByTestId('project-card-handle-p1')).toBeTruthy();
-    fireEvent.press(screen.getByLabelText('Move website'));
+    await fireEvent.press(screen.getByLabelText('Move website'));
     expect(onOpen).not.toHaveBeenCalled();
   });
 
-  it('neither toggles an in-place group nor moves it while a card moves', () => {
+  it('neither toggles an in-place group nor moves it while a card moves', async () => {
     const onMove = jest.fn();
-    const { onToggle } = renderCard(group([]), undefined, false, new Set(), onMove, {
+    const { onToggle } = await renderCard(group([]), undefined, false, new Set(), onMove, {
       reordering: true,
     });
     const card = screen.getByLabelText('Move website');
-    fireEvent.press(card);
-    fireEvent(card, 'accessibilityAction', { nativeEvent: { actionName: 'moveUp' } });
+    await fireEvent.press(card);
+    await fireEvent(card, 'accessibilityAction', { nativeEvent: { actionName: 'moveUp' } });
     expect(onToggle).not.toHaveBeenCalled();
     expect(onMove).not.toHaveBeenCalled();
   });
 
-  it('moves one slot at a time through accessibility actions', () => {
+  it('moves one slot at a time through accessibility actions', async () => {
     const onMove = jest.fn();
-    renderCard(group([]), jest.fn(), false, new Set(), onMove);
+    await renderCard(group([]), jest.fn(), false, new Set(), onMove);
     const card = screen.getByLabelText(/^website,/);
-    fireEvent(card, 'accessibilityAction', { nativeEvent: { actionName: 'moveUp' } });
+    await fireEvent(card, 'accessibilityAction', { nativeEvent: { actionName: 'moveUp' } });
     expect(onMove).toHaveBeenLastCalledWith(['p1', 'before', 'after']);
-    fireEvent(card, 'accessibilityAction', { nativeEvent: { actionName: 'moveDown' } });
+    await fireEvent(card, 'accessibilityAction', { nativeEvent: { actionName: 'moveDown' } });
     expect(onMove).toHaveBeenLastCalledWith(['before', 'after', 'p1']);
   });
 
-  it('opens the project page instead of listing sessions', () => {
+  it('opens the project page instead of listing sessions', async () => {
     const onOpen = jest.fn();
-    renderCard(group([ask('a'), session('b', { status: 'running' })]), onOpen);
+    await renderCard(group([ask('a'), session('b', { status: 'running' })]), onOpen);
     expect(screen.getByTestId('project-card-line-p1')).toHaveTextContent(
       '1 waiting for you · 2 running',
     );
     expect(screen.queryByTestId('project-work')).toBeNull();
-    fireEvent.press(screen.getByLabelText(/^website,/));
+    await fireEvent.press(screen.getByLabelText(/^website,/));
     expect(onOpen).toHaveBeenCalled();
   });
 
   // The corner is the card's only cue at a glance and must say what the most
   // urgent session row says: one in the wrong tone says "new" for running work,
   // or hides that someone is waiting.
-  it('marks waiting before working before new, as the session rows do', () => {
-    renderCard(
+  it('marks waiting before working before new, as the session rows do', async () => {
+    await renderCard(
       group([session('a', { status: 'running' }), session('b')]),
       jest.fn(),
       false,
@@ -307,16 +304,16 @@ describe('project card', () => {
       'accessibilityLabel',
       AGENT_MARK.working.label,
     );
-    screen.unmount();
+    await screen.unmount();
 
-    renderCard(group([session('b')]), jest.fn(), false, new Set(['b']));
+    await renderCard(group([session('b')]), jest.fn(), false, new Set(['b']));
     expect(screen.getByTestId('project-card-mark-p1')).toHaveProp(
       'accessibilityLabel',
       AGENT_MARK.unread.label,
     );
-    screen.unmount();
+    await screen.unmount();
 
-    renderCard(
+    await renderCard(
       group([ask('a'), session('b', { status: 'running' })]),
       jest.fn(),
       false,
@@ -329,60 +326,60 @@ describe('project card', () => {
     // Said in words in the line, not as a count badge beside the chevron.
     expect(screen.queryByLabelText('1 waiting for you')).toBeNull();
     expect(screen.getByTestId('project-card-line-p1')).toHaveTextContent(/^1 waiting for you/);
-    screen.unmount();
+    await screen.unmount();
 
-    renderCard(group([session('c')]), jest.fn());
+    await renderCard(group([session('c')]), jest.fn());
     expect(screen.queryByTestId('project-card-mark-p1')).toBeNull();
   });
 
   // Right after a Server deploy every project updates at once; a card that
   // changes for it lights up the whole list for something nobody has to do.
-  it('keeps a running card unchanged while Verity works on its sandbox', () => {
+  it('keeps a running card unchanged while Verity works on its sandbox', async () => {
     const busy = {
       ...project,
       provisionWarning: PROJECT_IMAGE_REBUILDING_WARNING,
       sandboxUpdate: { state: 'available', selfRepair: 'converging', turnBlocked: false },
     } as ProjectRecord;
-    renderCard(group([session('a')], { project: busy }), jest.fn());
+    await renderCard(group([session('a')], { project: busy }), jest.fn());
     expect(screen.getByLabelText(/^website, Running, /)).toBeTruthy();
     expect(screen.getByTestId('project-card-line-p1')).toHaveTextContent('1 session');
     expect(screen.queryByLabelText(/in progress$/)).toBeNull();
   });
 
-  it('names the state in the spoken label and the line, without a tag', () => {
+  it('names the state in the spoken label and the line, without a tag', async () => {
     const failed = {
       ...project,
       state: 'failed',
       provisionError: 'Sandbox container stopped',
     } as ProjectRecord;
-    renderCard(group([], { project: failed }), jest.fn());
+    await renderCard(group([], { project: failed }), jest.fn());
     expect(screen.getByLabelText(/^website, Error, /)).toBeTruthy();
     expect(screen.getByTestId('project-card-line-p1')).toHaveTextContent(
       'Needs repair · Sandbox container stopped',
     );
     expect(screen.queryByLabelText(/, needs setup$/)).toBeNull();
-    screen.unmount();
+    await screen.unmount();
 
     const sleeping = { ...project, lifecycleState: 'sleeping' } as ProjectRecord;
-    renderCard(group([session('a')], { project: sleeping }), jest.fn());
+    await renderCard(group([session('a')], { project: sleeping }), jest.fn());
     expect(screen.getByLabelText(/^website, Not running, /)).toBeTruthy();
     expect(screen.getByTestId('project-card-line-p1')).toHaveTextContent('1 session · asleep');
   });
 
-  it('shows the sessions of a group without a page in place', () => {
+  it('shows the sessions of a group without a page in place', async () => {
     const other = group([session('loose', { projectId: null })], {
       id: 'default',
       title: 'Other sessions',
       project: undefined,
     });
-    const { onToggle } = renderCard(other, undefined, true);
+    const { onToggle } = await renderCard(other, undefined, true);
     expect(screen.getByTestId('project-work')).toBeTruthy();
     expect(screen.getByLabelText(/^loose/)).toBeTruthy();
-    fireEvent.press(screen.getByLabelText(/^Other sessions,/));
+    await fireEvent.press(screen.getByLabelText(/^Other sessions,/));
     expect(onToggle).toHaveBeenCalled();
   });
 
-  it('keeps a waiting session in Now and answers it like Home without the page’s feed', () => {
+  it('keeps a waiting session in Now and answers it like Home without the page’s feed', async () => {
     // The card passes no inbox feed; without its own items a session waiting
     // for an answer would drop out of Now while the head counts it.
     const other = group([ask('loose')], {
@@ -390,8 +387,8 @@ describe('project card', () => {
       title: 'Other sessions',
       project: undefined,
     });
-    renderCard(other, undefined, true);
-    fireEvent.press(screen.getByRole('tab', { name: 'Now · 1' }));
+    await renderCard(other, undefined, true);
+    await fireEvent.press(screen.getByRole('tab', { name: 'Now · 1' }));
     const needs = screen.getByTestId('work-needs-you');
     expect(within(needs).getByLabelText(/^loose, .*Question$/)).toBeTruthy();
     // The list keeps its own feed, so the card answers in place like Home.

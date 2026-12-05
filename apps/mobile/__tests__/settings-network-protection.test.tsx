@@ -15,7 +15,11 @@ import {
 
 afterEach(() => resetSettingsHarness());
 
-function setup(enabled: boolean | undefined, available: boolean | undefined, reason?: string) {
+async function setup(
+  enabled: boolean | undefined,
+  available: boolean | undefined,
+  reason?: string,
+) {
   const settings = makeSettings({
     projectEgressEnabled: enabled,
     projectEgressAvailable: available,
@@ -25,8 +29,8 @@ function setup(enabled: boolean | undefined, available: boolean | undefined, rea
   mockCreateVerityClient.mockReturnValue(
     makeClient('unlocked', { settings, updateVeritySettings: update }),
   );
-  const view = render(<NetworkProtectionScreen />);
-  const toggle = () => view.UNSAFE_getByType(SettingsToggleRow);
+  const view = await render(<NetworkProtectionScreen />);
+  const toggle = () => view.getByRole('switch');
   return { update, toggle };
 }
 
@@ -39,39 +43,43 @@ it.each([
 ] as const)(
   'shows the confirmed mode %s with availability %s',
   async (enabled, available, status, disabled) => {
-    const { toggle } = setup(enabled, available);
+    const { toggle } = await setup(enabled, available);
     await screen.findByText(status);
-    await waitFor(() => expect(toggle().props.disabled).toBe(disabled));
-    expect(toggle().props.value).toBe(enabled === true);
+    await waitFor(() =>
+      expect(toggle().props.accessibilityState?.disabled ?? toggle().props.disabled ?? false).toBe(
+        disabled,
+      ),
+    );
+    expect(toggle().props.accessibilityState.checked).toBe(enabled === true);
   },
 );
 
 it('saves only the switch without asking to recreate containers', async () => {
-  const { update, toggle } = setup(false, true);
+  const { update, toggle } = await setup(false, true);
   await screen.findByText('Off');
-  fireEvent(toggle(), 'valueChange', true);
+  await fireEvent.press(toggle());
   await screen.findByText('On');
   expect(update).toHaveBeenCalledWith({ projectEgressEnabled: true });
   expect(veritySettingsSnapshot().applyPending).toBe(false);
 });
 
 it('keeps the confirmed mode after a failed save and retries it', async () => {
-  const { update, toggle } = setup(false, true);
+  const { update, toggle } = await setup(false, true);
   update.mockRejectedValueOnce(new Error('Host unavailable'));
   await screen.findByText('Off');
-  fireEvent(toggle(), 'valueChange', true);
+  await fireEvent.press(toggle());
   await screen.findByText('Could not save settings');
-  expect(toggle().props.value).toBe(false);
-  fireEvent.press(screen.getByText('Retry'));
+  expect(toggle().props.accessibilityState.checked).toBe(false);
+  await fireEvent.press(screen.getByText('Retry'));
   await screen.findByText('On');
   expect(update).toHaveBeenCalledTimes(2);
 });
 
 it('can disable protection while the host service is unavailable', async () => {
-  const { update, toggle } = setup(true, false);
+  const { update, toggle } = await setup(true, false);
   await screen.findByText('Host service unavailable');
-  fireEvent(toggle(), 'valueChange', false);
-  await waitFor(() => expect(toggle().props.value).toBe(false));
+  await fireEvent.press(toggle());
+  await waitFor(() => expect(toggle().props.accessibilityState.checked).toBe(false));
   expect(update).toHaveBeenCalledWith({ projectEgressEnabled: false });
 });
 
@@ -112,8 +120,8 @@ it.each([
 ])(
   'explains unavailable protection for %s without exposing raw host errors',
   async (reason, message) => {
-    const { toggle } = setup(false, false, reason);
+    const { toggle } = await setup(false, false, reason);
     await screen.findByText(new RegExp(message));
-    expect(toggle().props.disabled).toBe(true);
+    expect(toggle().props.accessibilityState.disabled).toBe(true);
   },
 );

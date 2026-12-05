@@ -2,11 +2,10 @@ jest.mock('../lib/meetingStartAccess', () => ({
   ...jest.requireActual('../lib/meetingStartAccess'),
   requireMeetingStartAccess: jest.fn().mockResolvedValue(undefined),
 }));
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { VerityApiError } from '@verity/mobile';
 import { Alert, FlatList } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { KEYBOARD_BOTTOM_OFFSET } from '../lib/keyboardOffsets';
 
 import MeetingScreen from '../app/meeting/[sessionId]';
@@ -118,7 +117,7 @@ jest.mock('../lib/client', () => ({
 
 async function noteInput() {
   const target = await screen.findByLabelText(/^(Write a note|Add a meeting note)$/);
-  if (target.props.accessibilityLabel === 'Write a note') fireEvent.press(target);
+  if (target.props.accessibilityLabel === 'Write a note') await fireEvent.press(target);
   return screen.getByLabelText('Add a meeting note');
 }
 
@@ -142,12 +141,12 @@ beforeEach(() => {
 });
 
 async function openSection(name: string) {
-  fireEvent.press(await screen.findByText(new RegExp(`^${name}( · \\d+)?$`)));
+  await fireEvent.press(await screen.findByText(new RegExp(`^${name}( · \\d+)?$`)));
 }
 function expectTurn(speaker: string, words: RegExp | string) {
   const parts = screen
     .getByTestId('meeting-transcript')
-    .findAll((node) => typeof node.props.children === 'string' && String(node.type) === 'Text')
+    .queryAll((node) => typeof node.props.children === 'string' && String(node.type) === 'Text')
     .map((node) => String(node.props.children));
   const heading = /^(Speaker \d+|Unknown speaker|Anna|Ben)$/;
   let current: string | null = null;
@@ -160,36 +159,36 @@ function expectTurn(speaker: string, words: RegExp | string) {
   expect(owners).toContain(speaker);
 }
 it('checks permission before recording with the selected group size', async () => {
-  render(<MeetingScreen />);
-  fireEvent.press(await screen.findByRole('radio', { name: /^Up to 4 people/ }));
+  await render(<MeetingScreen />);
+  await fireEvent.press(await screen.findByRole('radio', { name: /^Up to 4 people/ }));
   expect(screen.getByRole('radio', { name: /^Up to 4 people/ }).props.accessibilityState).toEqual(
     expect.objectContaining({ checked: true }),
   );
   jest
     .mocked(requireMeetingStartAccess)
     .mockRejectedValueOnce(new Error('Execute permission required'));
-  fireEvent.press(screen.getByLabelText('Start meeting'));
+  await fireEvent.press(screen.getByLabelText('Start meeting'));
   expect(await screen.findByText(/Execute permission required/)).toBeOnTheScreen();
   expect(startMeeting).not.toHaveBeenCalled();
   const assertAccess = jest.fn();
   jest.mocked(requireMeetingStartAccess).mockResolvedValueOnce(assertAccess);
-  fireEvent.press(screen.getByLabelText('Start meeting'));
+  await fireEvent.press(screen.getByLabelText('Start meeting'));
   await waitFor(() => expect(jest.mocked(startMeeting).mock.lastCall?.[2]).toBe(4));
   expect(jest.mocked(startMeeting).mock.lastCall?.[4]?.assertAccess).toBe(assertAccess);
 });
 it('offers larger groups and passes their size to the recorder', async () => {
-  render(<MeetingScreen />);
-  fireEvent.press(await screen.findByRole('radio', { name: /^Larger group/ }));
-  fireEvent.press(screen.getByLabelText('Start meeting'));
+  await render(<MeetingScreen />);
+  await fireEvent.press(await screen.findByRole('radio', { name: /^Larger group/ }));
+  await fireEvent.press(screen.getByLabelText('Start meeting'));
   await waitFor(() => expect(jest.mocked(startMeeting).mock.lastCall?.[2]).toBe(10));
 });
 
 it('keeps raw audio buffering off unless explicitly enabled before starting', async () => {
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   const toggle = await screen.findByLabelText('Audio safety buffer, off');
-  fireEvent.press(toggle);
+  await fireEvent.press(toggle);
   expect(screen.getByLabelText('Audio safety buffer, on')).toBeOnTheScreen();
-  fireEvent.press(screen.getByLabelText('Start meeting'));
+  await fireEvent.press(screen.getByLabelText('Start meeting'));
   await waitFor(() =>
     expect(startMeeting).toHaveBeenCalledWith('session-1', 'fluid-nemotron', 4, undefined, {
       audioSafetyBuffer: true,
@@ -213,12 +212,12 @@ it('offers explicit local recovery only for saved audio belonging to this sessio
     { meetingId: 'audio-meeting', duration: 12, segments: 1, locale: 'de-DE' },
     { meetingId: 'another-session', duration: 20, segments: 1, locale: 'de-DE' },
   ]);
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   expect(await screen.findByText(/Recover locally with Apple Speech/)).toBeOnTheScreen();
   expect(screen.getAllByText('Recover audio')).toHaveLength(1);
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   jest.mocked(recoverMeetingAudio).mockRejectedValueOnce(new Error('Language assets missing'));
-  fireEvent.press(screen.getByText('Recover audio'));
+  await fireEvent.press(screen.getByText('Recover audio'));
   await waitFor(() => expect(recoverMeetingAudio).toHaveBeenCalledWith('audio-meeting'));
   await waitFor(() =>
     expect(alert).toHaveBeenCalledWith(
@@ -254,9 +253,9 @@ it('shows a listening state before speech and numbered voices as they are recogn
     listener(meeting);
     return jest.fn();
   });
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   expect(await screen.findByText('No one has spoken yet.')).toBeOnTheScreen();
-  act(() =>
+  await act(() =>
     publish({
       ...meeting,
       speakerTurns: [
@@ -315,14 +314,14 @@ it('keeps research and fact checks in the meeting while sending turns to its ses
       },
     ]),
   } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   expect(await screen.findByText('Is the release still Friday?')).toBeOnTheScreen();
   expect(await screen.findByText('The delivery dates differ.')).toBeOnTheScreen();
   expect(screen.getByText('Source: insights/plan.md')).toBeOnTheScreen();
   expect(screen.queryByTestId('meeting-transcript')).toBeNull();
-  fireEvent.press(screen.getByLabelText('Open full transcript'));
+  await fireEvent.press(screen.getByLabelText('Open full transcript'));
   expect(screen.getByTestId('meeting-transcript')).toBeOnTheScreen();
-  fireEvent.press(screen.getByLabelText('Research meeting question'));
+  await fireEvent.press(screen.getByLabelText('Research meeting question'));
   await waitFor(() => {
     expect(sendTurn).toHaveBeenCalledWith(
       'session-1',
@@ -337,7 +336,7 @@ it('keeps research and fact checks in the meeting while sending turns to its ses
   expect(screen.queryByLabelText('Research meeting question')).toBeNull();
   expect(screen.queryByText(/Project knowledge and the web/)).toBeNull();
   expect(router.push).not.toHaveBeenCalled();
-  fireEvent.press(screen.getByLabelText('Check meeting claim'));
+  await fireEvent.press(screen.getByLabelText('Check meeting claim'));
   await waitFor(() => expect(sendTurn).toHaveBeenCalledTimes(2));
   expect(sendTurn.mock.calls[1]?.[1].prompt).toContain(
     'Check whether “Tuesday” conflicts with “Friday”',
@@ -395,7 +394,7 @@ it('shows the compact session answer in the meeting after reopening it', async (
       ],
     }),
   } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   expect(await screen.findByTestId('meeting-answer')).toBeOnTheScreen();
   // Markdown renders as a bullet with bold text, never as raw markers.
   expect(screen.getByText('The roadmap confirms Tuesday.')).toBeOnTheScreen();
@@ -403,7 +402,7 @@ it('shows the compact session answer in the meeting after reopening it', async (
   expect(screen.queryByText(/\*\*/)).toBeNull();
   expect(screen.getByText('What changed?')).toBeOnTheScreen();
   expect(router.push).not.toHaveBeenCalled();
-  fireEvent.press(screen.getByLabelText('Open answer in chat'));
+  await fireEvent.press(screen.getByLabelText('Open answer in chat'));
   expect(router.push).toHaveBeenCalledWith({
     pathname: '/session/[id]',
     params: { id: 'session-1' },
@@ -437,9 +436,9 @@ it('shows a spoken request as working without leaving the meeting', async () => 
     .mocked(useLocalSearchParams)
     .mockReturnValue({ sessionId: 'session-1', meetingId: meeting.id });
   jest.mocked(listMeetings).mockResolvedValue([meeting]);
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   await screen.findByLabelText('Open full transcript');
-  act(() =>
+  await act(() =>
     notify({
       meetingId: meeting.id,
       sessionId: meeting.sessionId,
@@ -476,8 +475,8 @@ it('shows timed transcript words with their speaker when attribution is unambigu
     .mockReturnValue({ sessionId: 'session-1', meetingId: meeting.id });
   jest.mocked(listMeetings).mockResolvedValue([meeting]);
   jest.mocked(currentMeeting).mockReturnValue(meeting);
-  render(<MeetingScreen />);
-  fireEvent.press(await screen.findByLabelText('Open full transcript'));
+  await render(<MeetingScreen />);
+  await fireEvent.press(await screen.findByLabelText('Open full transcript'));
   expectTurn('Speaker 1', /Hello/);
   expectTurn('Unknown speaker', /yes/);
 });
@@ -501,8 +500,8 @@ it('keeps the unfinished transcript visible after timed words', async () => {
     .mocked(useLocalSearchParams)
     .mockReturnValue({ sessionId: 'session-1', meetingId: meeting.id });
   jest.mocked(listMeetings).mockResolvedValue([meeting]);
-  render(<MeetingScreen />);
-  fireEvent.press(await screen.findByLabelText('Open full transcript'));
+  await render(<MeetingScreen />);
+  await fireEvent.press(await screen.findByLabelText('Open full transcript'));
   expectTurn('Speaker 1', /Hello,/);
   expect(screen.getByText('from the meeting')).toBeOnTheScreen();
 });
@@ -534,8 +533,8 @@ it('attributes live words from open diarizer turns and leaves unreached words pe
     .mocked(useLocalSearchParams)
     .mockReturnValue({ sessionId: 'session-1', meetingId: meeting.id });
   jest.mocked(listMeetings).mockResolvedValue([meeting]);
-  render(<MeetingScreen />);
-  fireEvent.press(await screen.findByLabelText('Open full transcript'));
+  await render(<MeetingScreen />);
+  await fireEvent.press(await screen.findByLabelText('Open full transcript'));
   expectTurn('Speaker 1', /Hello/);
   expectTurn('Speaker 2', /there\./);
   expect(screen.getByText('Still talking')).toBeOnTheScreen();
@@ -561,8 +560,8 @@ it('shows the transcript once when its text no longer matches the timed words', 
     .mocked(useLocalSearchParams)
     .mockReturnValue({ sessionId: 'session-1', meetingId: meeting.id });
   jest.mocked(listMeetings).mockResolvedValue([meeting]);
-  render(<MeetingScreen />);
-  fireEvent.press(await screen.findByLabelText('Open full transcript'));
+  await render(<MeetingScreen />);
+  await fireEvent.press(await screen.findByLabelText('Open full transcript'));
   expect(screen.getByText('Revised meeting text')).toBeOnTheScreen();
   expect(screen.queryByText('Speaker 1: Old')).not.toBeOnTheScreen();
 });
@@ -593,11 +592,11 @@ it('saves a correction for one speaker segment without changing the other', asyn
     .mocked(useLocalSearchParams)
     .mockReturnValue({ sessionId: 'session-1', meetingId: meeting.id });
   jest.mocked(listMeetings).mockResolvedValue([meeting]);
-  render(<MeetingScreen />);
-  fireEvent.press(await screen.findByLabelText('Open full transcript'));
-  fireEvent.press(screen.getByLabelText('Correct speaker for Hello'));
+  await render(<MeetingScreen />);
+  await fireEvent.press(await screen.findByLabelText('Open full transcript'));
+  await fireEvent.press(screen.getByLabelText('Correct speaker for Hello'));
   const buttons = alert.mock.calls.at(-1)?.[2] ?? [];
-  act(() => buttons.find((button) => button.text === 'Speaker 2')?.onPress?.());
+  await act(() => buttons.find((button) => button.text === 'Speaker 2')?.onPress?.());
   await waitFor(() =>
     expect(updateSpeakerEdits).toHaveBeenCalledWith(
       meeting.id,
@@ -639,18 +638,17 @@ it('names a speaker only after the suggestion is confirmed', async () => {
     .mocked(useLocalSearchParams)
     .mockReturnValue({ sessionId: 'session-1', meetingId: meeting.id });
   jest.mocked(listMeetings).mockResolvedValue([meeting]);
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   expect(await screen.findByText('Speaker 1 is Holger?')).toBeOnTheScreen();
   expect(updateSpeakerEdits).not.toHaveBeenCalled();
   // A failed save keeps the suggestion in the recording, so it is offered again.
   jest.mocked(updateSpeakerEdits).mockRejectedValueOnce(new Error('disk full'));
-  fireEvent.press(screen.getByLabelText('Yes, Holger'));
+  await fireEvent.press(screen.getByLabelText('Yes, Holger'));
   expect(await screen.findByText(/Could not save speaker correction/)).toBeOnTheScreen();
   expect(clearSpeakerNameSuggestion).not.toHaveBeenCalled();
   expect(screen.getByLabelText('Yes, Holger')).toBeOnTheScreen();
   expect(updateSpeakerEdits).toHaveBeenCalledWith(meeting.id, { '0': 'Holger' }, [], {});
-
-  fireEvent.press(screen.getByLabelText('Not Anna'));
+  await fireEvent.press(screen.getByLabelText('Not Anna'));
   expect(clearSpeakerNameSuggestion).toHaveBeenCalledWith(meeting.id, 1, true);
   expect(updateSpeakerEdits).toHaveBeenCalledTimes(1);
 });
@@ -692,16 +690,16 @@ it('clears a confirmed name suggestion once the name is saved', async () => {
         finish = resolve;
       }),
   );
-  render(<MeetingScreen />);
-  fireEvent.press(await screen.findByLabelText('Yes, Holger'));
+  await render(<MeetingScreen />);
+  await fireEvent.press(await screen.findByLabelText('Yes, Holger'));
   await waitFor(() => expect(updateSpeakerEdits).toHaveBeenCalledTimes(1));
-  fireEvent.press(screen.getByLabelText('Yes, Anna'));
+  await fireEvent.press(screen.getByLabelText('Yes, Anna'));
   expect(updateSpeakerEdits).toHaveBeenCalledTimes(1);
   await act(async () => finish());
   await waitFor(() =>
     expect(clearSpeakerNameSuggestion).toHaveBeenCalledWith(meeting.id, 0, false),
   );
-  fireEvent.press(screen.getByLabelText('Yes, Anna'));
+  await fireEvent.press(screen.getByLabelText('Yes, Anna'));
   await waitFor(() =>
     expect(updateSpeakerEdits).toHaveBeenLastCalledWith(
       meeting.id,
@@ -732,16 +730,16 @@ it('renames a speaker across the current meeting', async () => {
     .mocked(useLocalSearchParams)
     .mockReturnValue({ sessionId: 'session-1', meetingId: meeting.id });
   jest.mocked(listMeetings).mockResolvedValue([meeting]);
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   await openSection('People');
   await screen.findByLabelText('Rename Speaker 1');
-  fireEvent.press(screen.getByLabelText('Rename Speaker 1'));
+  await fireEvent.press(screen.getByLabelText('Rename Speaker 1'));
   const reply = prompt.mock.calls.at(-1)?.[2];
-  if (typeof reply === 'function') act(() => reply('Anna'));
+  if (typeof reply === 'function') await act(() => reply('Anna'));
   await waitFor(() =>
     expect(updateSpeakerEdits).toHaveBeenCalledWith(meeting.id, { '0': 'Anna' }, [], {}),
   );
-  fireEvent.press(screen.getByLabelText('Open full transcript'));
+  await fireEvent.press(screen.getByLabelText('Open full transcript'));
   expectTurn('Anna', /Hello/);
   prompt.mockRestore();
 });
@@ -771,17 +769,17 @@ it('keeps a rename when a correction is made before its save finishes', async ()
     .mocked(useLocalSearchParams)
     .mockReturnValue({ sessionId: 'session-1', meetingId: meeting.id });
   jest.mocked(listMeetings).mockResolvedValue([meeting]);
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   await openSection('People');
   await screen.findByLabelText('Rename Speaker 1');
-  fireEvent.press(screen.getByLabelText('Rename Speaker 1'));
+  await fireEvent.press(screen.getByLabelText('Rename Speaker 1'));
   const reply = prompt.mock.calls.at(-1)?.[2];
-  if (typeof reply === 'function') act(() => reply('Anna'));
+  if (typeof reply === 'function') await act(() => reply('Anna'));
   await waitFor(() => expect(updateSpeakerEdits).toHaveBeenCalledTimes(1));
-  fireEvent.press(screen.getByLabelText('Open full transcript'));
-  fireEvent.press(screen.getByLabelText('Correct speaker for Hello'));
+  await fireEvent.press(screen.getByLabelText('Open full transcript'));
+  await fireEvent.press(screen.getByLabelText('Correct speaker for Hello'));
   const buttons = alert.mock.calls.at(-1)?.[2] ?? [];
-  act(() => buttons.find((button) => button.text === 'Unknown speaker')?.onPress?.());
+  await act(() => buttons.find((button) => button.text === 'Unknown speaker')?.onPress?.());
   expect(updateSpeakerEdits).toHaveBeenCalledTimes(1);
   await act(async () => finishFirstSave());
   await waitFor(() =>
@@ -815,12 +813,12 @@ it('rejects a speaker name longer than the sync contract allows', async () => {
     .mocked(useLocalSearchParams)
     .mockReturnValue({ sessionId: 'session-1', meetingId: meeting.id });
   jest.mocked(listMeetings).mockResolvedValue([meeting]);
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   await openSection('People');
   await screen.findByLabelText('Rename Speaker 1');
-  fireEvent.press(screen.getByLabelText('Rename Speaker 1'));
+  await fireEvent.press(screen.getByLabelText('Rename Speaker 1'));
   const reply = prompt.mock.calls.at(-1)?.[2];
-  if (typeof reply === 'function') act(() => reply('A'.repeat(61)));
+  if (typeof reply === 'function') await act(() => reply('A'.repeat(61)));
   expect(screen.getByText('Speaker names can be at most 60 characters.')).toBeOnTheScreen();
   expect(updateSpeakerEdits).not.toHaveBeenCalled();
   prompt.mockRestore();
@@ -847,9 +845,9 @@ it('offers the expected speaker slots when no diarizer turn was detected', async
     .mocked(useLocalSearchParams)
     .mockReturnValue({ sessionId: 'session-1', meetingId: meeting.id });
   jest.mocked(listMeetings).mockResolvedValue([meeting]);
-  render(<MeetingScreen />);
-  fireEvent.press(await screen.findByLabelText('Open full transcript'));
-  fireEvent.press(screen.getByLabelText('Correct speaker for Hello'));
+  await render(<MeetingScreen />);
+  await fireEvent.press(await screen.findByLabelText('Open full transcript'));
+  await fireEvent.press(screen.getByLabelText('Correct speaker for Hello'));
   expect(alert.mock.calls.at(-1)?.[2]?.map((button) => button.text)).toContain('Speaker 2');
   alert.mockRestore();
 });
@@ -881,19 +879,19 @@ it('merges duplicate speaker labels and allows undo', async () => {
     .mocked(useLocalSearchParams)
     .mockReturnValue({ sessionId: 'session-1', meetingId: meeting.id });
   jest.mocked(listMeetings).mockResolvedValue([meeting]);
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   await openSection('People');
   expect(await screen.findByLabelText('Rename Speaker 2')).toBeOnTheScreen();
-  fireEvent(screen.getByLabelText('Rename Speaker 2'), 'longPress');
+  await fireEvent(screen.getByLabelText('Rename Speaker 2'), 'longPress');
   const buttons = alert.mock.calls.at(-1)?.[2] ?? [];
-  act(() => buttons.find((button) => button.text === 'Speaker 1')?.onPress?.());
+  await act(() => buttons.find((button) => button.text === 'Speaker 1')?.onPress?.());
   await waitFor(() =>
     expect(updateSpeakerEdits).toHaveBeenCalledWith(meeting.id, {}, [], { '1': 0 }),
   );
   expect(screen.queryByLabelText('Rename Speaker 2')).toBeNull();
-  fireEvent.press(screen.getByLabelText('Restore merged speaker'));
+  await fireEvent.press(screen.getByLabelText('Restore merged speaker'));
   const restoreButtons = alert.mock.calls.at(-1)?.[2] ?? [];
-  act(() => restoreButtons.find((button) => button.text === 'Speaker 2')?.onPress?.());
+  await act(() => restoreButtons.find((button) => button.text === 'Speaker 2')?.onPress?.());
   await waitFor(() => expect(updateSpeakerEdits).toHaveBeenLastCalledWith(meeting.id, {}, [], {}));
   alert.mockRestore();
 });
@@ -925,9 +923,9 @@ it('shows a spoken request failure without interrupting the meeting', async () =
     notify = listener;
     return jest.fn();
   });
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   expect(await screen.findByLabelText('Pause meeting')).toBeOnTheScreen();
-  act(() =>
+  await act(() =>
     notify({
       meetingId: meeting.id,
       sessionId: meeting.sessionId,
@@ -962,11 +960,11 @@ it('starts a direct meeting request and stays put when the server rejects it', a
     sendTurn,
     getLiveMeetingCommands: jest.fn().mockResolvedValue({ commands: [], recorderOnline: true }),
   } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
-  render(<MeetingScreen />);
-  fireEvent.press(await screen.findByLabelText('Ask Verity'));
+  await render(<MeetingScreen />);
+  await fireEvent.press(await screen.findByLabelText('Ask Verity'));
   const input = screen.getByLabelText('Ask Verity about this meeting');
-  fireEvent.changeText(input, 'What do you think?');
-  fireEvent.press(screen.getByLabelText('Ask Verity in meeting'));
+  await fireEvent.changeText(input, 'What do you think?');
+  await fireEvent.press(screen.getByLabelText('Ask Verity in meeting'));
   await waitFor(() =>
     expect(screen.getByText(/Could not start meeting request/)).toBeOnTheScreen(),
   );
@@ -1007,13 +1005,13 @@ it('preserves a new question typed while the previous request is sending', async
     sendTurn,
     getLiveMeetingCommands: jest.fn().mockResolvedValue({ commands: [], recorderOnline: true }),
   } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
-  render(<MeetingScreen />);
-  fireEvent.press(await screen.findByLabelText('Ask Verity'));
+  await render(<MeetingScreen />);
+  await fireEvent.press(await screen.findByLabelText('Ask Verity'));
   const input = screen.getByLabelText('Ask Verity about this meeting');
-  fireEvent.changeText(input, 'First question');
-  fireEvent.press(screen.getByLabelText('Ask Verity in meeting'));
+  await fireEvent.changeText(input, 'First question');
+  await fireEvent.press(screen.getByLabelText('Ask Verity in meeting'));
   await waitFor(() => expect(sendTurn).toHaveBeenCalledTimes(1));
-  fireEvent.changeText(input, 'Next question');
+  await fireEvent.changeText(input, 'Next question');
   await act(async () => resolveSend());
   expect(input).toHaveDisplayValue('Next question');
 });
@@ -1043,8 +1041,8 @@ it.each([
       requestLiveMeetingCommand,
     } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
     jest.mocked(listMeetings).mockResolvedValue([remote]);
-    render(<MeetingScreen />);
-    fireEvent.press(await screen.findByLabelText(button));
+    await render(<MeetingScreen />);
+    await fireEvent.press(await screen.findByLabelText(button));
     await waitFor(() =>
       expect(requestLiveMeetingCommand).toHaveBeenCalledWith('session-1', remote.id, action),
     );
@@ -1087,9 +1085,9 @@ it('explains an unreachable recorder and ends the meeting on the server instead'
     finalizeLiveMeeting,
   } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
   jest.mocked(listMeetings).mockResolvedValue([remote]);
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   await screen.findByText(/Recording device unreachable/);
-  fireEvent.press(screen.getByLabelText('End meeting'));
+  await fireEvent.press(screen.getByLabelText('End meeting'));
   await waitFor(() => expect(finalizeLiveMeeting).toHaveBeenCalledWith('session-1', remote.id));
 });
 
@@ -1108,11 +1106,11 @@ it('starts with Nemotron and saves a note at its first edit', async () => {
         }
       : null,
   );
-  render(<MeetingScreen />);
-  fireEvent.press(await screen.findByLabelText('Start meeting'));
+  await render(<MeetingScreen />);
+  await fireEvent.press(await screen.findByLabelText('Start meeting'));
   await waitFor(() => expect(jest.mocked(startMeeting).mock.lastCall?.[2]).toBe(4));
   const input = await noteInput();
-  fireEvent.changeText(input, 'Decision: ship locally');
+  await fireEvent.changeText(input, 'Decision: ship locally');
   await waitFor(() =>
     expect(saveNote).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1122,7 +1120,7 @@ it('starts with Nemotron and saves a note at its first edit', async () => {
     ),
   );
   await act(async () => {
-    fireEvent.press(screen.getByLabelText('Add note'));
+    await fireEvent.press(screen.getByLabelText('Add note'));
   });
 });
 
@@ -1141,12 +1139,12 @@ it('keeps fast keystrokes before a re-render in one note', async () => {
         }
       : null,
   );
-  render(<MeetingScreen />);
-  fireEvent.press(await screen.findByLabelText('Start meeting'));
+  await render(<MeetingScreen />);
+  await fireEvent.press(await screen.findByLabelText('Start meeting'));
   await waitFor(() => expect(startMeeting).toHaveBeenCalled());
   const input = await noteInput();
   // A hardware keyboard can deliver both changes before the screen renders the first one.
-  act(() => {
+  await act(() => {
     input.props.onChangeText('k');
     input.props.onChangeText('kl');
   });
@@ -1157,13 +1155,13 @@ it('keeps fast keystrokes before a re-render in one note', async () => {
 
   // Once saved, the module draft must be gone, or the next note would overwrite this one.
   await act(async () => {
-    fireEvent.press(screen.getByLabelText('Add note'));
+    await fireEvent.press(screen.getByLabelText('Add note'));
   });
   await waitFor(() => expect(finalizeNote).toHaveBeenCalledWith(ids[0], 'kl'));
   await waitFor(() =>
     expect(screen.getAllByLabelText('Add a meeting note')[0]).toHaveDisplayValue(''),
   );
-  act(() => screen.getAllByLabelText('Add a meeting note')[0]!.props.onChangeText('n'));
+  await act(() => screen.getAllByLabelText('Add a meeting note')[0]!.props.onChangeText('n'));
   expect(jest.mocked(saveNote).mock.calls.at(-1)![0].id).not.toBe(ids[0]);
 });
 
@@ -1180,22 +1178,21 @@ it('updates a mounted meeting screen when another instance edits a note', async 
   };
   jest.mocked(listMeetings).mockResolvedValue([live]);
   jest.mocked(currentMeeting).mockReturnValue(live);
-
-  render(
+  await render(
     <>
       <MeetingScreen />
       <MeetingScreen />
     </>,
   );
-  for (const button of await screen.findAllByLabelText('Write a note')) fireEvent.press(button);
+  for (const button of await screen.findAllByLabelText('Write a note'))
+    await fireEvent.press(button);
   await waitFor(() => expect(screen.getAllByLabelText('Add a meeting note')).toHaveLength(2));
   await act(async () => {
     await Promise.resolve();
   });
-  fireEvent.changeText(screen.getAllByLabelText('Add a meeting note')[1], 'Shared decision');
-
+  await fireEvent.changeText(screen.getAllByLabelText('Add a meeting note')[1], 'Shared decision');
   await act(async () => {
-    fireEvent.press(screen.getAllByLabelText('Add note')[1]);
+    await fireEvent.press(screen.getAllByLabelText('Add note')[1]);
   });
   await waitFor(() => expect(screen.getAllByTestId('meeting-note')).toHaveLength(2));
 });
@@ -1228,18 +1225,17 @@ it('shows an unsaved note and offers a retry after its write fails', async () =>
     .mockImplementation(() => (jest.mocked(startMeeting).mock.calls.length > 0 ? live : null));
   jest.mocked(saveNote).mockRejectedValueOnce(new Error('disk full'));
 
-  const view = render(<MeetingScreen />);
-  fireEvent.press(await screen.findByLabelText('Start meeting'));
-  fireEvent.changeText(await noteInput(), 'Unsaved decision');
+  const view = await render(<MeetingScreen />);
+  await fireEvent.press(await screen.findByLabelText('Start meeting'));
+  await fireEvent.changeText(await noteInput(), 'Unsaved decision');
   await screen.findByText('Note not saved yet. Use retry in the note field.');
   expect(screen.getByLabelText('Retry saving note')).toBeOnTheScreen();
-
-  fireEvent.press(screen.getByLabelText('End meeting'));
+  await fireEvent.press(screen.getByLabelText('End meeting'));
   await screen.findByText('Ended · note not saved');
   expect(screen.queryByLabelText('Speech recognition')).toBeNull();
   jest.mocked(listMeetings).mockResolvedValue([live]);
-  view.unmount();
-  render(<MeetingScreen />);
+  await view.unmount();
+  await render(<MeetingScreen />);
   await screen.findByText('New meeting');
   // The start controls used to stack under the ended meeting and push Start off-screen.
   expect(screen.getByLabelText('Speech recognition')).toBeOnTheScreen();
@@ -1256,15 +1252,15 @@ it('shows an unsaved note and offers a retry after its write fails', async () =>
         finishRetry = resolve;
       }),
   );
-  fireEvent.press(screen.getByLabelText('Retry saving note'));
+  await fireEvent.press(screen.getByLabelText('Retry saving note'));
   await waitFor(() => expect(saveNote).toHaveBeenCalledTimes(2));
   const next: MeetingRecord = { ...live, id: 'new-after-recovery', state: 'active', endedAt: null };
   jest.mocked(startMeeting).mockResolvedValueOnce(next);
   jest
     .mocked(currentMeeting)
     .mockImplementation(() => (jest.mocked(startMeeting).mock.calls.length > 1 ? next : live));
-  fireEvent.press(screen.getByLabelText('Start meeting'));
-  fireEvent.changeText(await noteInput(), 'New meeting note');
+  await fireEvent.press(screen.getByLabelText('Start meeting'));
+  await fireEvent.changeText(await noteInput(), 'New meeting note');
   await act(async () => finishRetry());
   expect(screen.getByLabelText('Add a meeting note')).toHaveDisplayValue('New meeting note');
   expect(jest.mocked(saveNote).mock.calls.at(-1)?.[0]).toMatchObject({
@@ -1298,10 +1294,10 @@ it('shows an autosaved draft after the meeting ends before Add note', async () =
     notify({ ...live });
   });
 
-  render(<MeetingScreen />);
-  fireEvent.changeText(await noteInput(), 'Draft at the end');
+  await render(<MeetingScreen />);
+  await fireEvent.changeText(await noteInput(), 'Draft at the end');
   expect(screen.queryByTestId('meeting-note')).toBeNull();
-  fireEvent.press(screen.getByLabelText('End meeting'));
+  await fireEvent.press(screen.getByLabelText('End meeting'));
   await screen.findByText('Meeting');
   expect((await noteInput()).props.value).toBe('Draft at the end');
 });
@@ -1320,9 +1316,9 @@ it('retries a failed save even when the edited draft contains only spaces', asyn
   jest.mocked(currentMeeting).mockReturnValue(live);
   jest.mocked(listMeetings).mockResolvedValue([live]);
   jest.mocked(saveNote).mockRejectedValueOnce(new Error('disk full'));
-  render(<MeetingScreen />);
-  fireEvent.changeText(await noteInput(), '   ');
-  fireEvent.press(await screen.findByLabelText('Retry saving note'));
+  await render(<MeetingScreen />);
+  await fireEvent.changeText(await noteInput(), '   ');
+  await fireEvent.press(await screen.findByLabelText('Retry saving note'));
   await waitFor(() => expect(saveNote).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(screen.queryByText(/Note not saved/)).toBeNull());
 });
@@ -1350,12 +1346,12 @@ it('keeps a new note when an older notes read finishes afterward', async () => {
     .mocked(currentMeeting)
     .mockImplementation(() => (jest.mocked(startMeeting).mock.calls.length > 0 ? live : null));
 
-  render(<MeetingScreen />);
-  fireEvent.press(await screen.findByLabelText('Start meeting'));
-  fireEvent.changeText(await noteInput(), 'New note');
+  await render(<MeetingScreen />);
+  await fireEvent.press(await screen.findByLabelText('Start meeting'));
+  await fireEvent.changeText(await noteInput(), 'New note');
   expect(screen.queryByTestId('meeting-note')).toBeNull();
   await act(async () => {
-    fireEvent(screen.getByLabelText('Add a meeting note'), 'submitEditing');
+    await fireEvent(screen.getByLabelText('Add a meeting note'), 'submitEditing');
   });
   await screen.findByText(/New note/);
   await act(async () => {
@@ -1387,20 +1383,20 @@ it('does not discard edits made while Done note awaits an earlier save', async (
     .mocked(currentMeeting)
     .mockImplementation(() => (jest.mocked(startMeeting).mock.calls.length > 0 ? live : null));
 
-  const view = render(<MeetingScreen />);
-  fireEvent.press(await screen.findByLabelText('Start meeting'));
+  const view = await render(<MeetingScreen />);
+  await fireEvent.press(await screen.findByLabelText('Start meeting'));
   const input = await noteInput();
-  fireEvent.changeText(input, 'First version');
-  fireEvent.press(screen.getByLabelText('Add note'));
-  fireEvent.changeText(input, 'Revised version');
+  await fireEvent.changeText(input, 'First version');
+  await fireEvent.press(screen.getByLabelText('Add note'));
+  await fireEvent.changeText(input, 'Revised version');
   await act(async () => {
     releaseFirst();
   });
 
   expect(screen.getByLabelText('Add a meeting note')).toHaveDisplayValue('Revised version');
   expect(screen.getByLabelText('Add note')).toBeOnTheScreen();
-  view.unmount();
-  render(<MeetingScreen />);
+  await view.unmount();
+  await render(<MeetingScreen />);
   expect(await noteInput()).toHaveDisplayValue('Revised version');
 });
 
@@ -1424,15 +1420,15 @@ it('keeps a newer draft when finalizing an earlier version completes late', asyn
   );
   jest.mocked(currentMeeting).mockReturnValue(live);
   jest.mocked(listMeetings).mockResolvedValue([live]);
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   const input = await noteInput();
-  fireEvent.changeText(input, 'First version');
-  fireEvent.press(screen.getByLabelText('Add note'));
+  await fireEvent.changeText(input, 'First version');
+  await fireEvent.press(screen.getByLabelText('Add note'));
   await waitFor(() => expect(finalizeNote).toHaveBeenCalledTimes(1));
-  fireEvent.changeText(input, 'Revised version');
+  await fireEvent.changeText(input, 'Revised version');
   await act(async () => releaseFinalize());
   expect(input).toHaveDisplayValue('Revised version');
-  fireEvent.press(screen.getByLabelText('Add note'));
+  await fireEvent.press(screen.getByLabelText('Add note'));
   await waitFor(() => expect(finalizeNote).toHaveBeenCalledTimes(2));
   expect(jest.mocked(finalizeNote).mock.calls[1]?.[1]).toBe('Revised version');
 });
@@ -1460,11 +1456,11 @@ it('shows a late note-save failure after the meeting screen is reopened', async 
     .mocked(currentMeeting)
     .mockImplementation(() => (jest.mocked(startMeeting).mock.calls.length > 0 ? live : null));
 
-  const first = render(<MeetingScreen />);
-  fireEvent.press(await screen.findByLabelText('Start meeting'));
-  fireEvent.changeText(await noteInput(), 'Keep this note');
-  first.unmount();
-  render(<MeetingScreen />);
+  const first = await render(<MeetingScreen />);
+  await fireEvent.press(await screen.findByLabelText('Start meeting'));
+  await fireEvent.changeText(await noteInput(), 'Keep this note');
+  await first.unmount();
+  await render(<MeetingScreen />);
   expect(await noteInput()).toHaveDisplayValue('Keep this note');
 
   await act(async () => {
@@ -1499,15 +1495,15 @@ it('keeps the retry draft when Done note is pressed after remount during a faile
     .mocked(currentMeeting)
     .mockImplementation(() => (jest.mocked(startMeeting).mock.calls.length > 0 ? live : null));
 
-  const first = render(<MeetingScreen />);
-  fireEvent.press(await screen.findByLabelText('Start meeting'));
-  fireEvent.changeText(await noteInput(), 'Recover me');
-  first.unmount();
-  render(<MeetingScreen />);
+  const first = await render(<MeetingScreen />);
+  await fireEvent.press(await screen.findByLabelText('Start meeting'));
+  await fireEvent.changeText(await noteInput(), 'Recover me');
+  await first.unmount();
+  await render(<MeetingScreen />);
   // The remounted screen keeps the draft behind the Note button.
   expect(await screen.findByText(/· draft/)).toBeOnTheScreen();
   await noteInput();
-  fireEvent.press(screen.getByLabelText('Add note'));
+  await fireEvent.press(screen.getByLabelText('Add note'));
   await act(async () => rejectSave(new Error('disk full')));
 
   expect(await screen.findByLabelText('Retry saving note')).toBeOnTheScreen();
@@ -1540,11 +1536,11 @@ it('stays on the live meeting without listing earlier meetings', async () => {
     return jest.fn();
   });
 
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   await waitFor(() => expect(listNotes).toHaveBeenCalledWith('live'));
   expect(screen.queryByText(/EARLIER MEETINGS/)).toBeNull();
   expect(screen.queryByText(/· ended/)).toBeNull();
-  fireEvent.press(await screen.findByLabelText('Open full transcript'));
+  await fireEvent.press(await screen.findByLabelText('Open full transcript'));
   await screen.findByText('Live text');
   expect(screen.queryByText('Historical transcript')).toBeNull();
 });
@@ -1566,14 +1562,14 @@ it('follows new transcript text until the reader scrolls away', async () => {
     .spyOn(FlatList.prototype, 'scrollToEnd')
     .mockImplementation(() => undefined);
   try {
-    render(<MeetingScreen />);
-    fireEvent.press(await screen.findByLabelText('Open full transcript'));
+    await render(<MeetingScreen />);
+    await fireEvent.press(await screen.findByLabelText('Open full transcript'));
     const transcript = await screen.findByTestId('meeting-transcript');
-    fireEvent(transcript, 'contentSizeChange', 200, 600);
+    await fireEvent(transcript, 'contentSizeChange', 200, 600);
     expect(scrollToEnd).toHaveBeenCalled();
     scrollToEnd.mockClear();
-    fireEvent(transcript, 'scrollBeginDrag');
-    fireEvent(transcript, 'contentSizeChange', 200, 700);
+    await fireEvent(transcript, 'scrollBeginDrag');
+    await fireEvent(transcript, 'contentSizeChange', 200, 700);
     expect(scrollToEnd).not.toHaveBeenCalled();
   } finally {
     scrollToEnd.mockRestore();
@@ -1600,11 +1596,11 @@ it('offers pause and resume on the full meeting screen', async () => {
     listener(live);
     return jest.fn();
   });
-  render(<MeetingScreen />);
-  await act(async () => fireEvent.press(await screen.findByLabelText('Pause meeting')));
+  await render(<MeetingScreen />);
+  await act(async () => await fireEvent.press(await screen.findByLabelText('Pause meeting')));
   expect(pauseMeeting).toHaveBeenCalledTimes(1);
-  act(() => notify({ ...live, captureStatus: 'paused' }));
-  await act(async () => fireEvent.press(await screen.findByLabelText('Resume meeting')));
+  await act(() => notify({ ...live, captureStatus: 'paused' }));
+  await act(async () => await fireEvent.press(await screen.findByLabelText('Resume meeting')));
   expect(resumeMeeting).toHaveBeenCalledTimes(1);
 });
 
@@ -1629,7 +1625,7 @@ it('stamps notes with the time of day rather than the meeting timer', async () =
   jest
     .mocked(listNotes)
     .mockResolvedValue([{ id: 'n', meetingId: meeting.id, atSeconds: 90, text: 'Budget' }]);
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   const expected = new Date(startedAt + 90_000).toLocaleTimeString([], {
     hour: '2-digit',
     minute: '2-digit',
@@ -1640,17 +1636,17 @@ it('stamps notes with the time of day rather than the meeting timer', async () =
 });
 
 it('opens online configuration without exposing provider details on the start screen', async () => {
-  render(<MeetingScreen />);
-  fireEvent.press(await screen.findByText(/Online meeting/));
+  await render(<MeetingScreen />);
+  await fireEvent.press(await screen.findByText(/Online meeting/));
   expect(screen.queryByText(/Attendee/)).toBeNull();
   expect(
     screen.getByText('Configure online meetings and enable Verity Premium Online sharing.'),
   ).toBeTruthy();
-  fireEvent.press(screen.getByText('Configure online meetings'));
+  await fireEvent.press(screen.getByText('Configure online meetings'));
   expect(router.push).toHaveBeenCalledWith('/settings/services');
-  fireEvent.press(screen.getByText('Verity Premium'));
+  await fireEvent.press(screen.getByText('Verity Premium'));
   expect(router.push).toHaveBeenCalledWith('/settings/premium');
-  fireEvent.press(screen.getByLabelText('Start meeting'));
+  await fireEvent.press(screen.getByLabelText('Start meeting'));
   expect(startMeeting).not.toHaveBeenCalled();
 });
 
@@ -1675,8 +1671,8 @@ it('allows cancellation of an interrupted online bot start', async () => {
       ReturnType<typeof createVerityClient>
     >);
   jest.mocked(listMeetings).mockResolvedValue([remote]);
-  render(<MeetingScreen />);
-  fireEvent.press(await screen.findByLabelText('End meeting'));
+  await render(<MeetingScreen />);
+  await fireEvent.press(await screen.findByLabelText('End meeting'));
   await waitFor(() => expect(stopOnlineMeeting).toHaveBeenCalledWith('session-1', remote.id));
 });
 
@@ -1712,9 +1708,9 @@ it('renames an online speaker using synchronized names without replacing other e
     publish = listener;
     return jest.fn();
   });
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   await screen.findByLabelText('Rename Alice');
-  act(() =>
+  await act(() =>
     publish({
       ...meeting,
       speakerNames: { '0': 'Alice', '1': 'Remote Bob' },
@@ -1722,9 +1718,9 @@ it('renames an online speaker using synchronized names without replacing other e
       speakerMerges: { '2': 1 },
     }),
   );
-  fireEvent.press(screen.getByLabelText('Rename Alice'));
+  await fireEvent.press(screen.getByLabelText('Rename Alice'));
   const reply = prompt.mock.calls.at(-1)?.[2];
-  if (typeof reply === 'function') act(() => reply('Anna'));
+  if (typeof reply === 'function') await act(() => reply('Anna'));
   await waitFor(() =>
     expect(editOnlineMeetingSpeakers).toHaveBeenCalledWith('session-1', meeting.id, {
       speakerNames: { '0': 'Anna', '1': 'Remote Bob' },
@@ -1776,8 +1772,8 @@ it('saves a noticed point as a note and hides a dismissed question', async () =>
       },
     ]),
   } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
-  render(<MeetingScreen />);
-  fireEvent.press((await screen.findAllByLabelText('Save as note'))[0]!);
+  await render(<MeetingScreen />);
+  await fireEvent.press((await screen.findAllByLabelText('Save as note'))[0]!);
   await waitFor(() =>
     expect(saveNote).toHaveBeenCalledWith(
       expect.objectContaining({ meetingId: meeting.id, text: 'The delivery dates differ.' }),
@@ -1791,7 +1787,7 @@ it('saves a noticed point as a note and hides a dismissed question', async () =>
 
   expect(screen.getByText('Is the release still Friday?')).toBeOnTheScreen();
   // The open question is the last card, after the insight it did not come from.
-  fireEvent.press(screen.getAllByLabelText('Dismiss meeting question').at(-1)!);
+  await fireEvent.press(screen.getAllByLabelText('Dismiss meeting question').at(-1)!);
   expect(screen.queryByText('Is the release still Friday?')).toBeNull();
 });
 
@@ -1828,8 +1824,8 @@ it('does not show a noticed-point note whose save failed', async () => {
       },
     ]),
   } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
-  render(<MeetingScreen />);
-  fireEvent.press(await screen.findByLabelText('Save as note'));
+  await render(<MeetingScreen />);
+  await fireEvent.press(await screen.findByLabelText('Save as note'));
   expect(await screen.findByText('Note could not be saved: Error: disk full')).toBeOnTheScreen();
   expect(screen.queryByTestId('meeting-note')).toBeNull();
   expect(finalizeNote).not.toHaveBeenCalled();
@@ -1892,15 +1888,15 @@ it('keeps one card per question, expands the newest answer and dismisses without
       },
     ]),
   } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   expect(await screen.findByText('Tracking arrives Monday.')).toBeOnTheScreen();
   expect(screen.queryByText('Tax is included.')).toBeNull();
   expect(screen.queryByText('How much is it?')).toBeNull();
   expect(screen.getAllByText('What is the price?')).toHaveLength(1);
-  fireEvent.press(screen.getAllByLabelText('Toggle meeting answer')[0]!);
+  await fireEvent.press(screen.getAllByLabelText('Toggle meeting answer')[0]!);
   expect(screen.getByText('Tax is included.')).toBeOnTheScreen();
   expect(screen.queryByText('Tracking arrives Monday.')).toBeNull();
-  fireEvent.press(screen.getAllByLabelText('Dismiss meeting answer')[1]!);
+  await fireEvent.press(screen.getAllByLabelText('Dismiss meeting answer')[1]!);
   expect(screen.queryByText('When is delivery?')).toBeNull();
   expect(cancelTurn).not.toHaveBeenCalled();
 });
@@ -1943,9 +1939,9 @@ it('replaces a question suggestion with a paraphrased spoken request using its s
       },
     ]),
   } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   expect(await screen.findByLabelText('Research meeting question')).toBeOnTheScreen();
-  act(() =>
+  await act(() =>
     notify({
       meetingId: meeting.id,
       sessionId: 'session-1',
@@ -2010,7 +2006,7 @@ it.each([false, true])(
       getLiveMeetingCommands: jest.fn().mockResolvedValue({ commands: [], recorderOnline: true }),
       getLiveMeetingInsights: jest.fn().mockResolvedValue([]),
     } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
-    render(<MeetingScreen />);
+    await render(<MeetingScreen />);
     expect(await screen.findByText('Where is the venue?')).toBeOnTheScreen();
     expect(screen.getByText('What is the price?')).toBeOnTheScreen();
     expect(screen.getByText('When is delivery?')).toBeOnTheScreen();
@@ -2066,11 +2062,11 @@ it.each(['requested', 'dismissed'])(
       getLiveMeetingCommands: jest.fn().mockResolvedValue({ commands: [], recorderOnline: true }),
       getLiveMeetingInsights: jest.fn().mockResolvedValue(insights),
     } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
-    render(<MeetingScreen />);
+    await render(<MeetingScreen />);
     if (hidden === 'dismissed') {
       await screen.findByText('Question 0?');
       for (let index = 0; index < 4; index++)
-        fireEvent.press(screen.getAllByLabelText('Dismiss meeting question')[0]!);
+        await fireEvent.press(screen.getAllByLabelText('Dismiss meeting question')[0]!);
     }
     expect(await screen.findByText('Question 4?')).toBeOnTheScreen();
     expect(screen.getAllByLabelText('Research meeting question')).toHaveLength(1);
@@ -2124,7 +2120,7 @@ it('keeps a pending question whose wording matches an answer for a different que
       },
     ]),
   } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   expect(await screen.findByText('An earlier price.')).toBeOnTheScreen();
   expect(screen.getByLabelText('Research meeting question')).toBeOnTheScreen();
 });
@@ -2168,9 +2164,9 @@ it('resets answer dismissal when switching to another meeting with the same requ
     getActivity: jest.fn().mockResolvedValue({ busy: false, queued: [] }),
     getLiveMeetingInsights: jest.fn().mockResolvedValue([]),
   } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   expect(await screen.findByText('Price is ten.')).toBeOnTheScreen();
-  fireEvent.press(screen.getByLabelText('Dismiss meeting answer'));
+  await fireEvent.press(screen.getByLabelText('Dismiss meeting answer'));
   expect(screen.queryByText('Price is ten.')).toBeNull();
   meeting = { ...meeting, id: 'meeting-second' };
   await act(async () => notify(meeting));
@@ -2191,7 +2187,7 @@ it('opens a fresh start instead of the latest saved meeting', async () => {
       error: null,
     },
   ]);
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   await waitFor(() => expect(listMeetings).toHaveBeenCalled());
   expect(await screen.findByText('New meeting')).toBeTruthy();
   expect(screen.queryByText('Old transcript')).toBeNull();
@@ -2213,7 +2209,7 @@ it('opens an explicitly selected ended meeting even when it is still the local r
     .mockReturnValue({ sessionId: 'session-1', meetingId: meeting.id });
   jest.mocked(currentMeeting).mockReturnValue(meeting);
   jest.mocked(listMeetings).mockResolvedValue([meeting]);
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   expect(await screen.findByText(/^Ended/)).toBeTruthy();
 });
 
@@ -2232,22 +2228,25 @@ it('preserves entered text through both composer switches', async () => {
     .mocked(useLocalSearchParams)
     .mockReturnValue({ sessionId: 'session-1', meetingId: meeting.id });
   jest.mocked(listMeetings).mockResolvedValue([meeting]);
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   const input = await noteInput();
-  fireEvent.changeText(input, 'Draft for Friday');
-  fireEvent.press(screen.getByLabelText('Switch to Ask Verity'));
+  await fireEvent.changeText(input, 'Draft for Friday');
+  await fireEvent.press(screen.getByLabelText('Switch to Ask Verity'));
   expect(screen.getByLabelText('Ask Verity about this meeting').props.value).toBe(
     'Draft for Friday',
   );
-  fireEvent.changeText(screen.getByLabelText('Ask Verity about this meeting'), 'Draft for Monday');
-  fireEvent.press(screen.getByLabelText('Switch to note'));
+  await fireEvent.changeText(
+    screen.getByLabelText('Ask Verity about this meeting'),
+    'Draft for Monday',
+  );
+  await fireEvent.press(screen.getByLabelText('Switch to note'));
   expect(screen.getByLabelText('Add a meeting note').props.value).toBe('Draft for Monday');
 });
 
 it('passes the chosen title to the recorder', async () => {
-  render(<MeetingScreen />);
-  fireEvent.changeText(await screen.findByLabelText('Meeting title'), 'Pricing sync');
-  fireEvent.press(screen.getByLabelText('Start meeting'));
+  await render(<MeetingScreen />);
+  await fireEvent.changeText(await screen.findByLabelText('Meeting title'), 'Pricing sync');
+  await fireEvent.press(screen.getByLabelText('Start meeting'));
   await waitFor(() => expect(jest.mocked(startMeeting).mock.lastCall?.[3]).toBe('Pricing sync'));
 });
 
@@ -2264,11 +2263,11 @@ it('hides recording controls while the full-screen transcript is open', async ()
     error: null,
   };
   jest.mocked(listMeetings).mockResolvedValue([meeting]);
-  render(<MeetingScreen />);
-  fireEvent.press(await screen.findByLabelText('Open full transcript'));
+  await render(<MeetingScreen />);
+  await fireEvent.press(await screen.findByLabelText('Open full transcript'));
   expect(screen.queryByLabelText('Pause meeting')).toBeNull();
   expect(screen.queryByLabelText('End meeting')).toBeNull();
-  fireEvent.press(screen.getByLabelText('Collapse transcript'));
+  await fireEvent.press(screen.getByLabelText('Collapse transcript'));
   expect(await screen.findByLabelText('Pause meeting')).toBeTruthy();
 });
 
@@ -2290,11 +2289,11 @@ it('recovers a persisted unfinished note on a fresh offline entry without showin
     atSeconds: 1,
     text: 'Finish this offline note',
   });
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   expect(await screen.findByText('“Finish this offline note”')).toBeOnTheScreen();
   expect(screen.getByText('New meeting')).toBeOnTheScreen();
   expect(screen.queryByText('Old transcript')).toBeNull();
-  fireEvent.press(screen.getByLabelText('Save recovered note'));
+  await fireEvent.press(screen.getByLabelText('Save recovered note'));
   await waitFor(() =>
     expect(finalizeNote).toHaveBeenCalledWith('persisted-note', 'Finish this offline note'),
   );
@@ -2339,11 +2338,11 @@ it('counts the complete ended answer history across pages and keeps the count af
     getLiveMeetingCommands: jest.fn().mockResolvedValue({ commands: [], recorderOnline: true }),
     getLiveMeetingInsights: jest.fn().mockResolvedValue([]),
   } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   await openSection('Verity’s answers');
   expect(screen.getByText('Verity’s answers · 6')).toBeOnTheScreen();
   expect(screen.getByText('Answer 0.')).toBeOnTheScreen();
-  fireEvent.press(screen.getAllByLabelText('Dismiss meeting answer')[0]!);
+  await fireEvent.press(screen.getAllByLabelText('Dismiss meeting answer')[0]!);
   expect(screen.getByText('Verity’s answers · 6')).toBeOnTheScreen();
 });
 
@@ -2363,14 +2362,14 @@ it('preserves the note draft when returning after sending an Ask', async () => {
     sendTurn: jest.fn().mockResolvedValue({ turnId: 'turn-1' }),
     getLiveMeetingCommands: jest.fn().mockResolvedValue({ commands: [], recorderOnline: true }),
   } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
-  render(<MeetingScreen />);
-  fireEvent.changeText(await noteInput(), 'Keep my note');
-  fireEvent.press(screen.getByLabelText('Switch to Ask Verity'));
-  fireEvent.press(screen.getByLabelText('Ask Verity in meeting'));
+  await render(<MeetingScreen />);
+  await fireEvent.changeText(await noteInput(), 'Keep my note');
+  await fireEvent.press(screen.getByLabelText('Switch to Ask Verity'));
+  await fireEvent.press(screen.getByLabelText('Ask Verity in meeting'));
   await waitFor(() =>
     expect(screen.getByLabelText('Ask Verity about this meeting')).toHaveDisplayValue(''),
   );
-  fireEvent.press(screen.getByLabelText('Switch to note'));
+  await fireEvent.press(screen.getByLabelText('Switch to note'));
   expect(screen.getByLabelText('Add a meeting note')).toHaveDisplayValue('Keep my note');
 });
 
@@ -2403,21 +2402,21 @@ it('edits the ended title and a personal note, then searches the transcript', as
   jest.mocked(listMeetings).mockResolvedValue([ended]);
   const note = { id: 'personal', meetingId: ended.id, atSeconds: 1, text: 'Check tickets' };
   jest.mocked(listNotes).mockResolvedValue([note]);
-  render(<MeetingScreen />);
-  fireEvent.press(await screen.findByLabelText('Edit meeting title'));
+  await render(<MeetingScreen />);
+  await fireEvent.press(await screen.findByLabelText('Edit meeting title'));
   const titleReply = prompt.mock.calls.at(-1)?.[2];
-  if (typeof titleReply === 'function') act(() => titleReply('Trip planning'));
+  if (typeof titleReply === 'function') await act(() => titleReply('Trip planning'));
   await waitFor(() => expect(updateMeetingTitle).toHaveBeenCalledWith(ended.id, 'Trip planning'));
   await openSection('Your notes');
-  fireEvent.press(screen.getByLabelText('Edit note: Check tickets'));
+  await fireEvent.press(screen.getByLabelText('Edit note: Check tickets'));
   const noteReply = prompt.mock.calls.at(-1)?.[2];
-  if (typeof noteReply === 'function') act(() => noteReply('Book tickets'));
+  if (typeof noteReply === 'function') await act(() => noteReply('Book tickets'));
   await waitFor(() => expect(updateNote).toHaveBeenCalledWith(note, 'Book tickets'));
-  fireEvent.press(screen.getByLabelText('Open full transcript'));
-  fireEvent.changeText(screen.getByLabelText('Search transcript'), 'Anna');
+  await fireEvent.press(screen.getByLabelText('Open full transcript'));
+  await fireEvent.changeText(screen.getByLabelText('Search transcript'), 'Anna');
   expect(screen.getByText(/Release in Paris/)).toBeOnTheScreen();
   expect(screen.queryByText(/Budget in London/)).toBeNull();
-  fireEvent.changeText(screen.getByLabelText('Search transcript'), 'London');
+  await fireEvent.changeText(screen.getByLabelText('Search transcript'), 'London');
   expect(screen.getByText(/Budget in London/)).toBeOnTheScreen();
   expect(screen.queryByText(/Release in Paris/)).toBeNull();
   prompt.mockRestore();
@@ -2443,19 +2442,19 @@ it('lets a second device save notes and ask research without starting its microp
     sendTurn,
     getLiveMeetingCommands: jest.fn().mockResolvedValue({ commands: [], recorderOnline: false }),
   } as never);
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   await screen.findByText(/Recording device unreachable.*transcript may be out of date/);
-  fireEvent.changeText(await noteInput(), 'Check launch date');
-  fireEvent.press(screen.getByLabelText('Add note'));
+  await fireEvent.changeText(await noteInput(), 'Check launch date');
+  await fireEvent.press(screen.getByLabelText('Add note'));
   await waitFor(() =>
     expect(finalizeNote).toHaveBeenCalledWith(expect.any(String), 'Check launch date'),
   );
-  fireEvent.press(screen.getByLabelText('Switch to Ask Verity'));
-  fireEvent.changeText(
+  await fireEvent.press(screen.getByLabelText('Switch to Ask Verity'));
+  await fireEvent.changeText(
     screen.getByLabelText('Ask Verity about this meeting'),
     'Research the launch requirements',
   );
-  fireEvent.press(screen.getByLabelText('Ask Verity in meeting'));
+  await fireEvent.press(screen.getByLabelText('Ask Verity in meeting'));
   await waitFor(() =>
     expect(sendTurn).toHaveBeenCalledWith(
       'session-1',
@@ -2473,8 +2472,8 @@ it('lets a second device save notes and ask research without starting its microp
 
 it('leaves a directly opened meeting screen when Cancel has no history', async () => {
   jest.mocked(router.canGoBack).mockReturnValueOnce(false);
-  render(<MeetingScreen />);
-  fireEvent.press(await screen.findByText('Cancel'));
+  await render(<MeetingScreen />);
+  await fireEvent.press(await screen.findByText('Cancel'));
   expect(router.replace).toHaveBeenCalledWith({
     pathname: '/session/[id]',
     params: { id: 'session-1' },
@@ -2496,13 +2495,13 @@ it('shows calendar entries for in-person meetings and uses the selected title', 
       },
     ]),
   } as never);
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   await screen.findByText('Office review');
   await waitFor(() =>
     expect(screen.getByLabelText('Meeting title').props.value).toBe('Office review'),
   );
-  fireEvent.press(await screen.findByRole('radio', { name: /^Up to 4 people/ }));
-  fireEvent.press(screen.getByLabelText('Start meeting'));
+  await fireEvent.press(await screen.findByRole('radio', { name: /^Up to 4 people/ }));
+  await fireEvent.press(screen.getByLabelText('Start meeting'));
   await waitFor(() => expect(jest.mocked(startMeeting).mock.lastCall?.[3]).toBe('Office review'));
 });
 
@@ -2510,13 +2509,13 @@ it('keeps manual meeting link entry in a keyboard-aware form', async () => {
   jest.mocked(createVerityClient).mockReturnValue({
     getUpcomingMeetings: jest.fn().mockResolvedValue([]),
   } as never);
-  render(<MeetingScreen />);
-  fireEvent.press(await screen.findByText('Online meeting'));
+  await render(<MeetingScreen />);
+  await fireEvent.press(await screen.findByText('Online meeting'));
   await waitFor(() => expect(screen.getByLabelText('Online meeting link')).toBeOnTheScreen());
-  const form = screen.UNSAFE_getByType(KeyboardAwareScrollView);
-  expect(form.findByProps({ accessibilityLabel: 'Online meeting link' })).toBeTruthy();
+  const form = screen.container.queryAll((node) => node.props.bottomOffset !== undefined)[0]!;
+  expect(within(form).getByLabelText('Online meeting link')).toBeOnTheScreen();
   expect(form.props.bottomOffset).toBe(KEYBOARD_BOTTOM_OFFSET);
-  fireEvent.changeText(
+  await fireEvent.changeText(
     screen.getByLabelText('Online meeting link'),
     'https://meet.google.com/abc-defg-hij',
   );
@@ -2545,15 +2544,15 @@ it('does not join a later in-person selection after switching to online', async 
     joinCalendarMeeting,
     startOnlineMeeting,
   } as never);
-  render(<MeetingScreen />);
-  fireEvent.press(await screen.findByText('Later review'));
+  await render(<MeetingScreen />);
+  await fireEvent.press(await screen.findByText('Later review'));
   await waitFor(() =>
     expect(screen.getByLabelText('Meeting title').props.value).toBe('Later review'),
   );
-  fireEvent.press(screen.getByText('Online meeting'));
+  await fireEvent.press(screen.getByText('Online meeting'));
   await waitFor(() => expect(screen.queryByText('Configure online meetings')).toBeNull());
   await waitFor(() => expect(screen.getByLabelText('Start meeting')).toBeDisabled());
-  fireEvent.press(screen.getByLabelText('Start meeting'));
+  await fireEvent.press(screen.getByLabelText('Start meeting'));
   expect(joinCalendarMeeting).not.toHaveBeenCalled();
   expect(startOnlineMeeting).not.toHaveBeenCalled();
 });
@@ -2566,8 +2565,8 @@ it('preserves a typed title when calendar loading finishes and uses a deliberate
   jest
     .mocked(createVerityClient)
     .mockReturnValue({ getUpcomingMeetings: jest.fn().mockReturnValue(pending) } as never);
-  render(<MeetingScreen />);
-  fireEvent.changeText(await screen.findByLabelText('Meeting title'), 'My notes');
+  await render(<MeetingScreen />);
+  await fireEvent.changeText(await screen.findByLabelText('Meeting title'), 'My notes');
   await act(async () => {
     resolveEvents([
       {
@@ -2584,7 +2583,7 @@ it('preserves a typed title when calendar loading finishes and uses a deliberate
   });
   await screen.findByText('Office review');
   expect(screen.getByLabelText('Meeting title').props.value).toBe('My notes');
-  fireEvent.press(screen.getByText('Office review'));
+  await fireEvent.press(screen.getByText('Office review'));
   await waitFor(() =>
     expect(screen.getByLabelText('Meeting title').props.value).toBe('Office review'),
   );
@@ -2612,21 +2611,21 @@ it('discards a finished meeting only after confirmation', async () => {
     .mocked(useLocalSearchParams)
     .mockReturnValue({ sessionId: 'session-1', meetingId: meeting.id });
   jest.mocked(listMeetings).mockResolvedValue([meeting]);
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   const openDiscard = async () => {
-    fireEvent.press(await screen.findByLabelText('Meeting actions'));
-    fireEvent.press(await screen.findByText('Discard meeting…'));
+    await fireEvent.press(await screen.findByLabelText('Meeting actions'));
+    await fireEvent.press(await screen.findByText('Discard meeting…'));
     expect(await screen.findByText('Discard “Weekly sync”?')).toBeOnTheScreen();
   };
   await openDiscard();
   expect(
     screen.getByText(/Deletes the transcript and the summary on this device\./),
   ).toBeOnTheScreen();
-  fireEvent.press(screen.getByText('Cancel'));
+  await fireEvent.press(screen.getByText('Cancel'));
   expect(discardFinishedMeeting).not.toHaveBeenCalled();
 
   await openDiscard();
-  fireEvent.press(screen.getByText('Discard'));
+  await fireEvent.press(screen.getByText('Discard'));
   await waitFor(() =>
     expect(discardFinishedMeeting).toHaveBeenCalledWith(
       'session-1',
@@ -2663,21 +2662,21 @@ function showSyncRecoveryMeeting(state: 'active' | 'ended', error: string | null
 
 it('keeps recovery available after local stop and finalizes without discarding its transcript', async () => {
   const meeting = showSyncRecoveryMeeting('ended');
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   expect(await screen.findByText('Server end not confirmed')).toBeOnTheScreen();
   expect(screen.getByText(/Your transcript is saved here/)).toBeOnTheScreen();
-  fireEvent.press(screen.getByText('End on server'));
+  await fireEvent.press(screen.getByText('End on server'));
   await waitFor(() =>
     expect(finalizeMeetingOnServer).toHaveBeenCalledWith('session-1', meeting.id),
   );
   expect(discardFinishedMeeting).not.toHaveBeenCalled();
-  fireEvent.press(screen.getByText('Retry sync'));
+  await fireEvent.press(screen.getByText('Retry sync'));
   await waitFor(() => expect(retryMeetingSync).toHaveBeenCalledWith('session-1', meeting.id));
 });
 
 it('never offers server finalization while the local recording is active', async () => {
   showSyncRecoveryMeeting('active');
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   expect(await screen.findByText('Transcript sync needs attention')).toBeOnTheScreen();
   expect(screen.queryByText('End on server')).not.toBeOnTheScreen();
   expect(screen.getByText('Retry sync')).toBeOnTheScreen();
@@ -2690,7 +2689,7 @@ it('keeps unsynced changes visible after server finalization without offering an
     message: 'Sync needs attention',
     serverFinalized: true,
   });
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   expect(await screen.findByText('Meeting ended on server')).toBeOnTheScreen();
   expect(screen.getByText(/Some transcript changes have not been synced/)).toBeOnTheScreen();
   expect(screen.queryByText('End on server')).not.toBeOnTheScreen();
@@ -2699,7 +2698,7 @@ it('keeps unsynced changes visible after server finalization without offering an
 
 it('does not claim local transcript safety after a local save failure', async () => {
   showSyncRecoveryMeeting('ended', 'Local save failed: storage full');
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   expect(await screen.findByText('Server end not confirmed')).toBeOnTheScreen();
   expect(screen.queryByText(/Your transcript is saved here/)).not.toBeOnTheScreen();
   expect(screen.getByText(/Check the local save error before leaving/)).toBeOnTheScreen();
@@ -2737,7 +2736,7 @@ describe('online meeting joining', () => {
   it('waits on the joining screen instead of the meeting', async () => {
     serve('joining');
     jest.mocked(listMeetings).mockResolvedValue([online()]);
-    render(<MeetingScreen />);
+    await render(<MeetingScreen />);
     expect(await screen.findByText('Joining the call')).toBeOnTheScreen();
     expect(await screen.findByText('Microsoft Teams')).toBeOnTheScreen();
     expect(screen.queryByLabelText('End meeting')).toBeNull();
@@ -2750,7 +2749,7 @@ describe('online meeting joining', () => {
       getOnlineMeetingStatus: jest.fn().mockRejectedValue(new VerityApiError(404, 'Not Found')),
     });
     jest.mocked(listMeetings).mockResolvedValue([online()]);
-    render(<MeetingScreen />);
+    await render(<MeetingScreen />);
     expect(await screen.findByLabelText('End meeting', {}, { timeout: 5000 })).toBeOnTheScreen();
     expect(screen.queryByText('Joining the call')).toBeNull();
   });
@@ -2758,7 +2757,7 @@ describe('online meeting joining', () => {
   it('shows the waiting room the provider reports', async () => {
     serve('waiting');
     jest.mocked(listMeetings).mockResolvedValue([online()]);
-    render(<MeetingScreen />);
+    await render(<MeetingScreen />);
     expect(await screen.findByText('Waiting to be let in')).toBeOnTheScreen();
     expect(screen.getByText('Let in')).toBeOnTheScreen();
   });
@@ -2766,7 +2765,7 @@ describe('online meeting joining', () => {
   it('opens the meeting once Verity is in the call, without a pause it cannot honour', async () => {
     serve('joined');
     jest.mocked(listMeetings).mockResolvedValue([online()]);
-    render(<MeetingScreen />);
+    await render(<MeetingScreen />);
     expect(await screen.findByLabelText('End meeting')).toBeOnTheScreen();
     expect(await screen.findByText('Microsoft Teams')).toBeOnTheScreen();
     // In the call but not transcribing yet: never "Joining…" once the bot is in.
@@ -2785,10 +2784,10 @@ describe('online meeting joining', () => {
     jest
       .mocked(useLocalSearchParams)
       .mockReturnValue({ sessionId: 'session-1', meetingId: 'online-1' });
-    render(<MeetingScreen />);
+    await render(<MeetingScreen />);
     expect(await screen.findByText('Could not join')).toBeOnTheScreen();
     expect(screen.getByText('The meeting requires sign-in.')).toBeOnTheScreen();
-    fireEvent.press(screen.getByText('Try again'));
+    await fireEvent.press(screen.getByText('Try again'));
     expect(await screen.findByLabelText('Start meeting')).toBeOnTheScreen();
   });
 
@@ -2801,7 +2800,7 @@ describe('online meeting joining', () => {
     jest
       .mocked(useLocalSearchParams)
       .mockReturnValue({ sessionId: 'session-1', meetingId: 'online-1' });
-    render(<MeetingScreen />);
+    await render(<MeetingScreen />);
     await waitFor(() => expect(screen.queryByText('Could not join')).toBeNull());
     expect((await screen.findAllByLabelText('Meeting actions')).length).toBeGreaterThan(0);
   });
@@ -2810,10 +2809,10 @@ describe('online meeting joining', () => {
   it('ends an online meeting once however often End is tapped', async () => {
     const client = serve('joined');
     jest.mocked(listMeetings).mockResolvedValue([online({ transcript: 'Hello' })]);
-    render(<MeetingScreen />);
+    await render(<MeetingScreen />);
     const end = await screen.findByLabelText('End meeting');
-    await act(async () => fireEvent.press(end));
-    await act(async () => fireEvent.press(screen.getByLabelText('End meeting')));
+    await act(async () => await fireEvent.press(end));
+    await act(async () => await fireEvent.press(screen.getByLabelText('End meeting')));
     expect(client.stopOnlineMeeting).toHaveBeenCalledTimes(1);
     expect(screen.getAllByText('Ending…').length).toBeGreaterThan(0);
   });
@@ -2826,29 +2825,29 @@ describe('online meeting joining', () => {
         .mockResolvedValue(undefined),
     });
     jest.mocked(listMeetings).mockResolvedValue([online({ transcript: 'Hello' })]);
-    render(<MeetingScreen />);
+    await render(<MeetingScreen />);
     const end = await screen.findByLabelText('End meeting', {}, { timeout: 5000 });
-    await act(async () => fireEvent.press(end));
+    await act(async () => await fireEvent.press(end));
     expect(await screen.findByText('Could not end')).toBeOnTheScreen();
     // The reason comes first: some failures need a reconnect rather than another tap.
     expect(screen.getByText('offline Tap End to try again.')).toBeOnTheScreen();
-    await act(async () => fireEvent.press(screen.getByLabelText('End meeting')));
+    await act(async () => await fireEvent.press(screen.getByLabelText('End meeting')));
     expect(client.stopOnlineMeeting).toHaveBeenCalledTimes(2);
   });
 
   it('refuses a link Verity cannot join at the field, before starting anything', async () => {
     const client = serve('joining', null, { startOnlineMeeting: jest.fn() });
-    render(<MeetingScreen />);
-    fireEvent.press(await screen.findByText('Online meeting'));
-    fireEvent.changeText(
+    await render(<MeetingScreen />);
+    await fireEvent.press(await screen.findByText('Online meeting'));
+    await fireEvent.changeText(
       await screen.findByLabelText('Online meeting link'),
       'https://meet.example.com/product-planning',
     );
     await waitFor(() => expect(screen.getByLabelText('Start meeting')).toBeEnabled());
-    await act(async () => fireEvent.press(screen.getByLabelText('Start meeting')));
+    await act(async () => await fireEvent.press(screen.getByLabelText('Start meeting')));
     expect(await screen.findByText('Link not supported')).toBeOnTheScreen();
     expect(client.startOnlineMeeting).not.toHaveBeenCalled();
-    fireEvent.changeText(
+    await fireEvent.changeText(
       screen.getByLabelText('Online meeting link'),
       'meet.google.com/abc-defg-hij',
     );

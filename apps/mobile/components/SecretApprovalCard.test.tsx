@@ -1,5 +1,5 @@
+import { queryNativeHosts } from '../__tests__/support/nativeHosts';
 import { fireEvent, render, screen, within } from '@testing-library/react-native';
-import { ScrollView } from 'react-native';
 
 import { darkTheme } from '../theme/tokens';
 import { SecretApprovalCard } from './SecretApprovalCard';
@@ -14,10 +14,10 @@ const request = {
   secretSource: { project: 'example', config: 'stg' },
 };
 
-it('shows all allowed choices with the exact request one tap away', () => {
+it('shows all allowed choices with the exact request one tap away', async () => {
   const allow = jest.fn();
   const deny = jest.fn();
-  render(
+  await render(
     <SecretApprovalCard
       request={request}
       actions={{ allow, deny, deciding: false, disabled: false }}
@@ -31,20 +31,20 @@ it('shows all allowed choices with the exact request one tap away', () => {
       'Verity signs in to staging.example.com for the agent. The agent sees the answer, never the secret.',
     ),
   ).toBeTruthy();
-  fireEvent.press(screen.getByRole('button', { name: 'Allow once' }));
-  fireEvent.press(screen.getByRole('button', { name: 'Allow this session' }));
-  fireEvent.press(screen.getByRole('button', { name: 'Allow in project for 30 days' }));
-  fireEvent.press(screen.getByRole('button', { name: 'Deny' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Allow once' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Allow this session' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Allow in project for 30 days' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Deny' }));
   expect(allow.mock.calls).toEqual([[], ['session'], ['project']]);
   expect(deny).toHaveBeenCalledTimes(1);
   // The exact request stays one tap away before the decision.
   expect(screen.queryByText('GET staging.example.com/health')).toBeNull();
-  fireEvent.press(screen.getByRole('button', { name: 'Show technical details' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Show technical details' }));
   expect(screen.getByText('GET staging.example.com/health')).toBeTruthy();
 });
 
-it('renders the answered card with the original binding and without approval controls', () => {
-  render(<SecretApprovalCard request={request} decision="once" />);
+it('renders the answered card with the original binding and without approval controls', async () => {
+  await render(<SecretApprovalCard request={request} decision="once" />);
 
   expect(screen.getByText('Allowed once')).toBeTruthy();
   expect(screen.getByText('HEALTH_TOKEN')).toBeTruthy();
@@ -54,8 +54,8 @@ it('renders the answered card with the original binding and without approval con
   expect(screen.getByRole('button', { name: 'Show technical details' })).toBeTruthy();
 });
 
-it('shows the full command and the plaintext hint before approval', () => {
-  render(
+it('shows the full command and the plaintext hint before approval', async () => {
+  await render(
     <SecretApprovalCard
       request={{
         tool: 'verity_secret_run',
@@ -73,13 +73,13 @@ it('shows the full command and the plaintext hint before approval', () => {
   // Renamed in the environment, so the mapping is spelled out.
   expect(screen.getByText('GITHUB_TOKEN as GH_TOKEN')).toBeTruthy();
   expect(screen.getByText('The program gets the secret itself, not just the result.')).toBeTruthy();
-  fireEvent.press(screen.getByRole('button', { name: 'Show technical details' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Show technical details' }));
   expect(screen.getByText('"gh" "api" "rate_limit"')).toBeTruthy();
 });
 
 // Plain words would hide where one argument ends: `rm "a b"` must not read as `rm a b`.
-it('keeps quotes when an argument could blur into the next', () => {
-  render(
+it('keeps quotes when an argument could blur into the next', async () => {
+  await render(
     <SecretApprovalCard
       request={{
         tool: 'verity_secret_run',
@@ -92,7 +92,7 @@ it('keeps quotes when an argument could blur into the next', () => {
   );
 
   expect(screen.getByText('"deploy" "release notes"')).toBeTruthy();
-  render(
+  await render(
     <SecretApprovalCard
       request={{
         tool: 'verity_secret_run',
@@ -108,8 +108,8 @@ it('keeps quotes when an argument could blur into the next', () => {
 
 // The command is the line the person approves; a reordering control in an argument
 // must not make it read as a different command.
-it('spells out reordering controls in a quoted command', () => {
-  render(
+it('spells out reordering controls in a quoted command', async () => {
+  await render(
     <SecretApprovalCard
       request={{
         tool: 'verity_secret_run',
@@ -134,8 +134,8 @@ it.each([
     'Stored in Verity and from Doppler · events, prd',
   ],
   [{ project: 'a/dev, b/prd', config: '' }, 'From Doppler · a/dev, b/prd'],
-])('names where the secret comes from before the decision (%j)', (secretSource, label) => {
-  render(
+])('names where the secret comes from before the decision (%j)', async (secretSource, label) => {
+  await render(
     <SecretApprovalCard
       request={{ ...request, secretSource }}
       actions={{ allow: jest.fn(), deny: jest.fn(), deciding: false, disabled: false }}
@@ -147,17 +147,17 @@ it.each([
 
 // Doppler used to be the only source, so an unknown one read as Doppler. With secrets
 // stored in Verity that guess can be wrong; an unknown source is left unnamed.
-it('does not guess a source it was not told', () => {
+it('does not guess a source it was not told', async () => {
   const { secretSource: _omitted, ...withoutSource } = request;
-  render(<SecretApprovalCard request={withoutSource} />);
+  await render(<SecretApprovalCard request={withoutSource} />);
 
   expect(screen.queryByText(/Doppler|Stored in Verity/)).toBeNull();
 });
 
 it.each([undefined, 'once'] as const)(
   'uses compact text for the approval card (%s)',
-  (decision) => {
-    render(<SecretApprovalCard request={request} decision={decision} />);
+  async (decision) => {
+    await render(<SecretApprovalCard request={request} decision={decision} />);
 
     const { bodySmall, footnote, subtitle } = darkTheme.typography;
     expect(screen.getByText('Web request')).toHaveStyle({ fontSize: bodySmall.fontSize });
@@ -168,7 +168,7 @@ it.each([undefined, 'once'] as const)(
     expect(screen.getByText('Show technical details')).toHaveStyle({
       fontSize: subtitle.fontSize,
     });
-    fireEvent.press(screen.getByRole('button', { name: 'Show technical details' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Show technical details' }));
     expect(screen.getByText('GET staging.example.com/health')).toHaveStyle({
       fontSize: subtitle.fontSize,
     });
@@ -178,44 +178,44 @@ it.each([undefined, 'once'] as const)(
 // Pinned above the composer, the card grows with its request. If the buttons sat inside
 // the scrolling body (or the body did not scroll), a long request would push "Allow once"
 // below the screen edge, unreachable, while every other assertion here stays green.
-it('keeps the decision buttons outside the scrolling request body', () => {
-  render(
+it('keeps the decision buttons outside the scrolling request body', async () => {
+  await render(
     <SecretApprovalCard
       request={{ ...request, input: { ...request.input, body: 'x'.repeat(20_000) } }}
       actions={{ allow: jest.fn(), deny: jest.fn(), deciding: false, disabled: false }}
     />,
   );
 
-  fireEvent.press(screen.getByRole('button', { name: 'Show technical details' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Show technical details' }));
   const body = screen.getByTestId('secret-approval-body');
   expect(within(body).getByText('GET staging.example.com/health')).toBeTruthy();
   expect(within(body).queryByRole('button', { name: 'Allow once' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Allow once' })).toBeTruthy();
 });
 
-it('leaves the answered transcript card unbounded', () => {
-  render(<SecretApprovalCard request={request} decision="once" />);
+it('leaves the answered transcript card unbounded', async () => {
+  await render(<SecretApprovalCard request={request} decision="once" />);
 
   expect(screen.queryByTestId('secret-approval-body')).toBeNull();
 });
 
-it('does not nest a second scroll box inside the pinned body', () => {
-  const view = render(
+it('does not nest a second scroll box inside the pinned body', async () => {
+  const view = await render(
     <SecretApprovalCard
       request={request}
       actions={{ allow: jest.fn(), deny: jest.fn(), deciding: false, disabled: false }}
     />,
   );
 
-  expect(view.UNSAFE_getAllByType(ScrollView)).toHaveLength(1);
+  expect(queryNativeHosts(view, 'RCTScrollView')).toHaveLength(1);
 });
 
 // A line limit ends a long alias or host in "…", so the operator would approve a
 // binding they cannot read in full; nothing else on screen would show it is cut.
-it('never shortens the secret, its source or the destination', () => {
+it('never shortens the secret, its source or the destination', async () => {
   const alias = 'STAGING_GOOGLE_AUTH_ID_FOR_THE_MOBILE_RELEASE_PIPELINE';
   const host = 'very-long-subdomain.api.appstoreconnect.apple.example.com';
-  render(
+  await render(
     <SecretApprovalCard
       request={{
         ...request,
@@ -233,8 +233,8 @@ it('never shortens the secret, its source or the destination', () => {
 
 // Without a line limit, a newline in an agent-supplied alias would start a line of its
 // own that reads like another source or destination of the approval.
-it('spells out line breaks inside a command binding instead of drawing extra lines', () => {
-  render(
+it('spells out line breaks inside a command binding instead of drawing extra lines', async () => {
+  await render(
     <SecretApprovalCard
       request={{
         tool: 'verity_secret_run',

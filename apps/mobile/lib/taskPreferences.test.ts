@@ -18,7 +18,7 @@ it('restores the selected task view and persists the next selection', async () =
   jest
     .mocked(AsyncStorage.getItem)
     .mockResolvedValueOnce(JSON.stringify({ tab: 'issues', projectId: 'p' }));
-  const { result } = renderHook(() => useTaskPreferences());
+  const { result } = await renderHook(() => useTaskPreferences());
   await waitFor(() => expect(result.current.loaded).toBe(true));
   expect(result.current.tab).toBe('issues');
   expect(result.current.projectId).toBe('p');
@@ -41,7 +41,7 @@ it.each(['unreadable storage', 'malformed JSON'])(
     if (failure === 'unreadable storage')
       jest.mocked(AsyncStorage.getItem).mockRejectedValueOnce(new Error('Unavailable'));
     else jest.mocked(AsyncStorage.getItem).mockResolvedValueOnce('{invalid');
-    const { result } = renderHook(() => useTaskPreferences());
+    const { result } = await renderHook(() => useTaskPreferences());
     await waitFor(() => expect(result.current.loaded).toBe(true));
     expect(result.current.tab).toBe('mine');
     await act(async () => saveTaskPreferences({ tab: 'agent' }));

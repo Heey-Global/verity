@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 
 import { ProjectInquiryGrants } from './ProjectInquiryGrants';
 
-function renderGrants(canRevoke: boolean) {
+async function renderGrants(canRevoke: boolean) {
   const client = {
     listProjects: jest.fn().mockResolvedValue([{ id: 'docs', owner: 'team', repo: 'docs' }]),
     listInquiryGrants: jest
@@ -14,7 +14,7 @@ function renderGrants(canRevoke: boolean) {
       ]),
     revokeInquiryGrant: jest.fn().mockResolvedValue(undefined),
   };
-  render(
+  await render(
     <ProjectInquiryGrants
       client={client as unknown as VerityClient}
       projectId="site"
@@ -25,15 +25,15 @@ function renderGrants(canRevoke: boolean) {
 }
 
 it('lets a manager revoke an allowed project', async () => {
-  const client = renderGrants(true);
+  const client = await renderGrants(true);
   const revoke = await screen.findByRole('button', { name: /Revoke questions to/ });
-  await act(async () => fireEvent.press(revoke));
+  await act(async () => await fireEvent.press(revoke));
   expect(client.revokeInquiryGrant).toHaveBeenCalledWith('site', 'docs');
 });
 
 it('shows anyone else which projects are allowed, without Revoke', async () => {
   // Revoking is `PUT /projects/:id/inquiry-grants`, which needs manage (ADR 0023 §1).
-  renderGrants(false);
+  await renderGrants(false);
   expect(await screen.findByText(/Always allowed since/)).toBeTruthy();
   expect(screen.queryByRole('button', { name: /Revoke/ })).toBeNull();
 });

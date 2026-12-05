@@ -1,6 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import type { MockupScreenView } from '@verity/mobile';
-import { ScrollView, View } from 'react-native';
 
 jest.mock('../hooks/useAttachmentImageSource', () => ({
   useAttachmentImageSource: () => ({ uri: 'https://verity.test/a' }),
@@ -40,10 +39,10 @@ const sheet = {
 beforeEach(() => jest.clearAllMocks());
 
 /** Lay out every measured view at the given size, as the native side would. */
-function layOut(view: ReturnType<typeof render>, width: number, height: number) {
-  for (const node of view.UNSAFE_getAllByType(View)) {
+async function layOut(view: Awaited<ReturnType<typeof render>>, width: number, height: number) {
+  for (const node of view.container.queryAll((node) => typeof node.props.onLayout === 'function')) {
     if (typeof node.props.onLayout === 'function')
-      act(() => node.props.onLayout({ nativeEvent: { layout: { width, height } } }));
+      await act(() => node.props.onLayout({ nativeEvent: { layout: { width, height } } }));
   }
 }
 
@@ -61,14 +60,14 @@ it('keeps HTML from servers before fixed viewports on its scrolling view', () =>
   expect(fixedHtmlViewport(phone('Home'))).toEqual({ width: 393, height: 852 });
 });
 
-it('swipes through HTML screens drawn like pictures, previewing only around the one in view', () => {
-  const view = render(
+it('swipes through HTML screens drawn like pictures, previewing only around the one in view', async () => {
+  const view = await render(
     <MockupReviewSheet {...sheet} screens={[phone('Home'), phone('Plans'), phone('Billing')]} />,
   );
-  layOut(view, 393, 600);
+  await layOut(view, 393, 600);
 
   // One horizontal pager as for images; no arrow buttons that would replace the swipe.
-  expect(view.UNSAFE_getAllByType(ScrollView).some((s) => s.props.horizontal)).toBe(true);
+  expect(view.container.queryAll((node) => node.props.horizontal === true).length > 0).toBe(true);
   expect(screen.queryByRole('button', { name: 'Next screen' })).toBeNull();
   // The previews take no touches, so the swipe reaches the pager.
   expect(screen.getByTestId('mockup-frame-Home')).toHaveProp('pointerEvents', 'none');
@@ -83,42 +82,42 @@ it('swipes through HTML screens drawn like pictures, previewing only around the 
   });
 });
 
-it('opens a screen to try out and returns to the same screen in the review', () => {
-  const view = render(
+it('opens a screen to try out and returns to the same screen in the review', async () => {
+  const view = await render(
     <MockupReviewSheet
       {...sheet}
       screens={[phone('Home'), phone('Plans')]}
       initialScreen="Plans"
     />,
   );
-  layOut(view, 393, 600);
+  await layOut(view, 393, 600);
 
-  fireEvent.press(screen.getByRole('button', { name: 'Try Plans' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Try Plans' }));
   expect(screen.getByText('Interactive')).toBeOnTheScreen();
-  layOut(view, 393, 700);
+  await layOut(view, 393, 700);
   expect(screen.getByTestId('live:plans-html')).toBeOnTheScreen();
   expect(sheet.onDecide).not.toHaveBeenCalled();
 
-  fireEvent.press(screen.getByRole('button', { name: 'Close interactive mockup' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Close interactive mockup' }));
   expect(screen.queryByText('Interactive')).toBeNull();
   expect(screen.getByText('Plans')).toBeOnTheScreen();
-  fireEvent.press(screen.getByRole('button', { name: 'Approve' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Approve' }));
   expect(sheet.onDecide).toHaveBeenLastCalledWith('Plans', { verdict: 'approved' });
 });
 
-it('does not bring the interactive view back when the review is reopened', () => {
+it('does not bring the interactive view back when the review is reopened', async () => {
   const screens = [phone('Home')];
-  const view = render(<MockupReviewSheet {...sheet} screens={screens} />);
-  layOut(view, 393, 600);
-  fireEvent.press(screen.getByRole('button', { name: 'Try Home' }));
-  view.rerender(<MockupReviewSheet {...sheet} screens={screens} visible={false} />);
-  view.rerender(<MockupReviewSheet {...sheet} screens={screens} />);
+  const view = await render(<MockupReviewSheet {...sheet} screens={screens} />);
+  await layOut(view, 393, 600);
+  await fireEvent.press(screen.getByRole('button', { name: 'Try Home' }));
+  await view.rerender(<MockupReviewSheet {...sheet} screens={screens} visible={false} />);
+  await view.rerender(<MockupReviewSheet {...sheet} screens={screens} />);
   expect(screen.queryByText('Interactive')).toBeNull();
 });
 
-it('shows the HTML screen in view in the chat and opens the review from it', () => {
+it('shows the HTML screen in view in the chat and opens the review from it', async () => {
   const onOpen = jest.fn();
-  const view = render(
+  const view = await render(
     <MockupPager
       sessionId="s1"
       screens={[phone('Home'), phone('Plans')]}
@@ -126,11 +125,11 @@ it('shows the HTML screen in view in the chat and opens the review from it', () 
       onOpen={onOpen}
     />,
   );
-  layOut(view, 360, 380);
+  await layOut(view, 360, 380);
 
   expect(screen.getByTestId('still:home-html')).toBeOnTheScreen();
   expect(screen.queryByTestId('still:plans-html')).toBeNull();
   expect(screen.getByText('Home · 1 of 2')).toBeOnTheScreen();
-  fireEvent.press(screen.getByRole('button', { name: 'Review Home' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Review Home' }));
   expect(onOpen).toHaveBeenCalledWith('Home');
 });

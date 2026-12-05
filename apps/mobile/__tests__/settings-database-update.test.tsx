@@ -88,23 +88,23 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-function open(overrides: Parameters<typeof makeClient>[1]) {
+async function open(overrides: Parameters<typeof makeClient>[1]) {
   const client = makeClient('unlocked', overrides);
   mockCreateVerityClient.mockReturnValue(client);
-  render(<ServerUpdateScreen />);
+  await render(<ServerUpdateScreen />);
   return client;
 }
 
 describe('the Database group', () => {
   it('is absent on a server without an Updater', async () => {
-    const client = open({});
+    const client = await open({});
     await waitFor(() => expect(client.getServerDatabase).toHaveBeenCalled());
     expect(screen.queryByText('PostgreSQL')).toBeNull();
   });
 
   // Patch releases come with Server updates; a separate install button would do nothing.
   it('shows the running version and offers only the major upgrade', async () => {
-    open({ getServerDatabase: jest.fn().mockResolvedValue(on18) });
+    await open({ getServerDatabase: jest.fn().mockResolvedValue(on18) });
     expect(await screen.findByText('Version 18.7')).toBeTruthy();
     expect(
       screen.getByText('Security fixes are installed with Verity Server updates.'),
@@ -114,7 +114,7 @@ describe('the Database group', () => {
   });
 
   it('names the version a host that is behind receives with the next Server update', async () => {
-    open({
+    await open({
       getServerDatabase: jest.fn().mockResolvedValue({
         ...on18,
         running: { major: 18, version: '18.6' },
@@ -134,17 +134,17 @@ describe('a major upgrade started from the app', () => {
     const requestPostgresUpgrade = jest
       .fn()
       .mockResolvedValue(accepted(operation('requested', 'preparing')));
-    const client = open({
+    const client = await open({
       getServerDatabase: jest.fn().mockResolvedValue(on18),
       getServerUpdates: jest.fn().mockResolvedValue(updates(null)),
       requestPostgresUpgrade,
     });
-    fireEvent.press(await screen.findByText('Upgrade'));
+    await fireEvent.press(await screen.findByText('Upgrade'));
     expect(await screen.findByText('Upgrade to PostgreSQL 19?')).toBeTruthy();
     expect(requestPostgresUpgrade).not.toHaveBeenCalled();
     // From here on the gateway answers 503 for the whole window.
     (client.getServerUpdates as jest.Mock).mockRejectedValue(new Error('503'));
-    fireEvent.press(screen.getByText('Start upgrade'));
+    await fireEvent.press(screen.getByText('Start upgrade'));
     expect(await screen.findByText('Upgrading database')).toBeTruthy();
     expect(requestPostgresUpgrade).toHaveBeenCalledWith(expect.objectContaining({ toMajor: 19 }));
     expect(screen.getByText('PostgreSQL 18 → 19')).toBeTruthy();
@@ -157,21 +157,21 @@ describe('a major upgrade started from the app', () => {
       .fn()
       .mockResolvedValueOnce(on18)
       .mockResolvedValue({ ...on18, upgrade: upgrade('reverted', 'the copy differs') });
-    open({
+    await open({
       getServerDatabase,
       getServerUpdates: jest.fn().mockResolvedValue(updates(operation('completed', 'completed'))),
       requestPostgresUpgrade: jest
         .fn()
         .mockResolvedValue(accepted(operation('requested', 'preparing'))),
     });
-    fireEvent.press(await screen.findByText('Upgrade'));
-    fireEvent.press(await screen.findByText('Start upgrade'));
+    await fireEvent.press(await screen.findByText('Upgrade'));
+    await fireEvent.press(await screen.findByText('Start upgrade'));
     expect(await screen.findByText('Upgrade did not finish')).toBeTruthy();
     expect(
       screen.getByText('Verity is running on PostgreSQL 18 again. Your data is unchanged.'),
     ).toBeTruthy();
     expect(screen.getByText('the copy differs')).toBeTruthy();
-    fireEvent.press(screen.getByText('Back to Verity'));
+    await fireEvent.press(screen.getByText('Back to Verity'));
     await waitFor(() => expect(screen.queryByText('Upgrade did not finish')).toBeNull());
     // The card keeps the reason after the maintenance screen is gone.
     expect(await screen.findByText('The upgrade to PostgreSQL 19 did not finish')).toBeTruthy();
@@ -188,15 +188,15 @@ describe('a major upgrade started from the app', () => {
         offer: null,
         upgrade: upgrade('released'),
       });
-    open({
+    await open({
       getServerDatabase,
       getServerUpdates: jest.fn().mockResolvedValue(updates(operation('completed', 'completed'))),
       requestPostgresUpgrade: jest
         .fn()
         .mockResolvedValue(accepted(operation('requested', 'preparing'))),
     });
-    fireEvent.press(await screen.findByText('Upgrade'));
-    fireEvent.press(await screen.findByText('Start upgrade'));
+    await fireEvent.press(await screen.findByText('Upgrade'));
+    await fireEvent.press(await screen.findByText('Start upgrade'));
     expect(await screen.findByText('Version 19.0')).toBeTruthy();
     expect(screen.queryByText('Upgrading database')).toBeNull();
   });
@@ -209,15 +209,15 @@ describe('the maintenance window', () => {
       .fn()
       .mockResolvedValueOnce(on18)
       .mockRejectedValue(new Error('503'));
-    open({
+    await open({
       getServerDatabase,
       getServerUpdates: jest.fn().mockRejectedValue(new Error('503')),
       requestPostgresUpgrade: jest
         .fn()
         .mockResolvedValue(accepted(operation('requested', 'preparing'))),
     });
-    fireEvent.press(await screen.findByText('Upgrade'));
-    fireEvent.press(await screen.findByText('Start upgrade'));
+    await fireEvent.press(await screen.findByText('Upgrade'));
+    await fireEvent.press(await screen.findByText('Start upgrade'));
     expect(await screen.findByText('Upgrading database')).toBeTruthy();
     await act(async () => refocus());
     await waitFor(() => expect(screen.queryByText('PostgreSQL 19 available')).toBeNull());
@@ -236,15 +236,15 @@ describe('an upgrade whose record does not settle', () => {
       .fn()
       .mockResolvedValueOnce(on18)
       .mockResolvedValue({ ...on18, offer: null, upgrade: upgrade('reverting', 'docker gone') });
-    open({
+    await open({
       getServerDatabase,
       getServerUpdates: jest.fn().mockResolvedValue(updates(operation('completed', 'completed'))),
       requestPostgresUpgrade: jest
         .fn()
         .mockResolvedValue(accepted(operation('requested', 'preparing'))),
     });
-    fireEvent.press(await screen.findByText('Upgrade'));
-    fireEvent.press(await screen.findByText('Start upgrade'));
+    await fireEvent.press(await screen.findByText('Upgrade'));
+    await fireEvent.press(await screen.findByText('Start upgrade'));
     expect(await screen.findByText('Upgrading database')).toBeTruthy();
     for (let poll = 0; poll < 20; poll += 1)
       await act(async () => {
@@ -259,7 +259,7 @@ describe('an upgrade whose record does not settle', () => {
 
 describe('reopening the app', () => {
   it('shows the maintenance screen of an upgrade still in progress', async () => {
-    open({
+    await open({
       getServerDatabase: jest.fn().mockResolvedValue({ ...on18, upgrade: upgrade('switched') }),
       getServerUpdates: jest
         .fn()
@@ -271,7 +271,7 @@ describe('reopening the app', () => {
   // A failed preparation leaves the record at `requested` for good.
   it('does not resurrect an upgrade whose preparation failed', async () => {
     const getServerUpdates = jest.fn().mockResolvedValue(updates(operation('failed', 'failed')));
-    open({
+    await open({
       getServerDatabase: jest.fn().mockResolvedValue({ ...on18, upgrade: upgrade('requested') }),
       getServerUpdates,
     });
@@ -285,7 +285,7 @@ describe('reopening the app', () => {
 
   // An interrupted revert leaves the record mid-upgrade after its operation ended.
   it('shows an unfinished upgrade on the card instead of covering the app', async () => {
-    open({
+    await open({
       getServerDatabase: jest
         .fn()
         .mockResolvedValue({ ...on18, offer: null, upgrade: upgrade('reverting') }),
@@ -294,8 +294,8 @@ describe('reopening the app', () => {
         .mockResolvedValue(updates(operation('rolled-back', 'rolled-back'))),
     });
     expect(await screen.findByText('The upgrade to PostgreSQL 19 stopped unfinished')).toBeTruthy();
-    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
-    fireEvent.press(screen.getByText('Operations guide'));
+    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    await fireEvent.press(screen.getByText('Operations guide'));
     expect(openURL).toHaveBeenCalledWith(`${DOCS_BASE_URL}${POSTGRES_UPGRADE_GUIDE_PATH}`);
     await expect(
       screen.findByText(/Upgrading database|Upgrade did not finish/, {}, { timeout: 1500 }),
@@ -309,16 +309,16 @@ describe('trying again', () => {
       .fn()
       .mockResolvedValueOnce(on18)
       .mockResolvedValue({ ...on18, offer: null, upgrade: upgrade('reverted', 'copy differs') });
-    open({
+    await open({
       getServerDatabase,
       getServerUpdates: jest.fn().mockResolvedValue(updates(operation('completed', 'completed'))),
       requestPostgresUpgrade: jest
         .fn()
         .mockResolvedValue(accepted(operation('requested', 'preparing'))),
     });
-    fireEvent.press(await screen.findByText('Upgrade'));
-    fireEvent.press(await screen.findByText('Start upgrade'));
-    fireEvent.press(await screen.findByText('Try again'));
+    await fireEvent.press(await screen.findByText('Upgrade'));
+    await fireEvent.press(await screen.findByText('Start upgrade'));
+    await fireEvent.press(await screen.findByText('Try again'));
     expect(await screen.findByText('This upgrade is not offered right now.')).toBeTruthy();
     expect(screen.queryByText('Upgrade to PostgreSQL 19?')).toBeNull();
   });
@@ -332,14 +332,14 @@ describe('the backup before an upgrade', () => {
       .mockImplementation(({ idempotencyKey }) =>
         Promise.resolve({ operation: null, preparation: preparation({ idempotencyKey }) }),
       );
-    const client = open({
+    const client = await open({
       getServerDatabase,
       getServerUpdates: jest.fn().mockResolvedValue(updates(null)),
       requestPostgresUpgrade,
     });
-    fireEvent.press(await screen.findByText('Upgrade'));
+    await fireEvent.press(await screen.findByText('Upgrade'));
     expect(await screen.findByText(/Verity creates a fresh encrypted backup first/)).toBeTruthy();
-    fireEvent.press(screen.getByText('Start upgrade'));
+    await fireEvent.press(screen.getByText('Start upgrade'));
     expect(await screen.findByText('Creating backup')).toBeTruthy();
     // The sheet promised a backup; the Server is held to it.
     expect(requestPostgresUpgrade).toHaveBeenCalledWith(
@@ -377,7 +377,7 @@ describe('the backup before an upgrade', () => {
     expect(await screen.findByText('Backup failed', {}, { timeout: 5000 })).toBeTruthy();
     expect(screen.getByText(/Verity is still running on PostgreSQL 18/)).toBeTruthy();
     requestPostgresUpgrade.mockResolvedValue(accepted(operation('requested', 'preparing')));
-    fireEvent.press(screen.getByText('Upgrade without backup'));
+    await fireEvent.press(screen.getByText('Upgrade without backup'));
     await waitFor(() =>
       expect(requestPostgresUpgrade).toHaveBeenLastCalledWith({
         idempotencyKey: key,
@@ -395,7 +395,7 @@ describe('the backup before an upgrade', () => {
       ...on18,
       preparation: preparation({ idempotencyKey: key, state: 'failed', failure: 'backup-failed' }),
     });
-    fireEvent.press(await screen.findByText('Cancel', {}, { timeout: 5000 }));
+    await fireEvent.press(await screen.findByText('Cancel', {}, { timeout: 5000 }));
     await waitFor(() => expect(screen.queryByText('Backup failed')).toBeNull());
     expect(requestPostgresUpgrade).toHaveBeenCalledTimes(1);
   });
@@ -407,14 +407,14 @@ describe('the backup before an upgrade', () => {
       ...on18,
       preparation: preparation({ idempotencyKey: key }),
     });
-    fireEvent.press(screen.getByText('Back to Verity'));
+    await fireEvent.press(screen.getByText('Back to Verity'));
     await waitFor(() => expect(screen.queryByText('Creating backup')).toBeNull());
     await waitFor(() => expect(getServerDatabase.mock.calls.length).toBeGreaterThan(2));
     await expect(screen.findByText('Creating backup', {}, { timeout: 1500 })).rejects.toThrow();
     // Leaving Settings and coming back mounts the screen anew; it stays closed, and the
     // card says the backup runs instead of offering a second start.
-    screen.unmount();
-    render(<ServerUpdateScreen />);
+    await screen.unmount();
+    await render(<ServerUpdateScreen />);
     expect(await screen.findByText('Backing up for PostgreSQL 19')).toBeTruthy();
     expect(screen.queryByText('PostgreSQL 19 available')).toBeNull();
     await expect(screen.findByText('Creating backup', {}, { timeout: 1500 })).rejects.toThrow();
@@ -427,7 +427,7 @@ describe('the backup before an upgrade', () => {
       ...on18,
       preparation: preparation({ idempotencyKey: key, state: 'failed', failure: 'backup-failed' }),
     });
-    fireEvent.press(screen.getByText('Back to Verity'));
+    await fireEvent.press(screen.getByText('Back to Verity'));
     expect(await screen.findByText('The upgrade to PostgreSQL 19 did not start')).toBeTruthy();
     expect(screen.getByText(/The backup failed, so nothing was changed/)).toBeTruthy();
   });
@@ -459,15 +459,15 @@ describe('the backup before an upgrade', () => {
   });
 
   it('says so when backups were paused after the sheet promised one', async () => {
-    open({
+    await open({
       getServerDatabase: jest.fn().mockResolvedValue(on18),
       getServerUpdates: jest.fn().mockResolvedValue(updates(null)),
       requestPostgresUpgrade: jest
         .fn()
         .mockRejectedValue(new VerityApiError(409, 'backup-unavailable')),
     });
-    fireEvent.press(await screen.findByText('Upgrade'));
-    fireEvent.press(await screen.findByText('Start upgrade'));
+    await fireEvent.press(await screen.findByText('Upgrade'));
+    await fireEvent.press(await screen.findByText('Start upgrade'));
     expect(
       await screen.findByText(/Backups were turned off or paused in the meantime/),
     ).toBeTruthy();
@@ -500,23 +500,23 @@ describe('the backup before an upgrade', () => {
     const requestPostgresUpgrade = jest
       .fn()
       .mockResolvedValue(accepted(operation('requested', 'preparing')));
-    open({
+    await open({
       getServerDatabase: jest.fn().mockResolvedValue({ ...on18, backup: false }),
       getServerUpdates: jest.fn().mockResolvedValue(updates(null)),
       requestPostgresUpgrade,
     });
-    fireEvent.press(await screen.findByText('Upgrade'));
+    await fireEvent.press(await screen.findByText('Upgrade'));
     expect(
       await screen.findByText(/No backup will be created. Backups are either off or paused./),
     ).toBeTruthy();
-    fireEvent.press(screen.getByText('Upgrade without backup'));
+    await fireEvent.press(screen.getByText('Upgrade without backup'));
     await waitFor(() => expect(requestPostgresUpgrade).toHaveBeenCalled());
     // The Server records it as unbacked by itself; the flag is for a failed backup only.
     expect(requestPostgresUpgrade.mock.calls[0]![0]).not.toHaveProperty('withoutBackup');
   });
 
   it('shows a backup still running when the app is opened again', async () => {
-    open({
+    await open({
       getServerDatabase: jest.fn().mockResolvedValue({ ...on18, preparation: preparation() }),
       getServerUpdates: jest.fn().mockResolvedValue(updates(null)),
     });
@@ -530,7 +530,7 @@ describe('a backup whose record disappears', () => {
   // Verity serves throughout the backup, so nothing else would ever end the wait.
   it('stops waiting and says nothing was changed', async () => {
     jest.useFakeTimers();
-    open({
+    await open({
       getServerDatabase: jest.fn().mockResolvedValue(on18),
       getServerUpdates: jest.fn().mockResolvedValue(updates(null)),
       requestPostgresUpgrade: jest.fn().mockResolvedValue({
@@ -538,8 +538,8 @@ describe('a backup whose record disappears', () => {
         preparation: preparation(),
       }),
     });
-    fireEvent.press(await screen.findByText('Upgrade'));
-    fireEvent.press(await screen.findByText('Start upgrade'));
+    await fireEvent.press(await screen.findByText('Upgrade'));
+    await fireEvent.press(await screen.findByText('Start upgrade'));
     expect(await screen.findByText('Creating backup')).toBeTruthy();
     for (let poll = 0; poll < 20; poll += 1)
       await act(async () => {

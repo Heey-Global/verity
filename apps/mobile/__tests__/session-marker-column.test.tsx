@@ -40,8 +40,8 @@ describe('sessionMarkers', () => {
 });
 
 describe('SessionMarkerColumn', () => {
-  it('draws one entry per marker and nothing without markers', () => {
-    const { rerender } = render(
+  it('draws one entry per marker and nothing without markers', async () => {
+    const { rerender } = await render(
       <SessionMarkerColumn
         markers={sessionMarkers({ favorite: true, automation: undefined, shared: 'online' })}
         previewUrl="http://preview"
@@ -53,26 +53,26 @@ describe('SessionMarkerColumn', () => {
     expect(screen.getByTestId('session-marker-shared')).toBeTruthy();
     expect(screen.queryByTestId('session-marker-automation', hidden)).toBeNull();
 
-    rerender(<SessionMarkerColumn markers={[]} previewUrl={null} />);
+    await rerender(<SessionMarkerColumn markers={[]} previewUrl={null} />);
     expect(screen.queryByTestId('session-marker-column')).toBeNull();
   });
 
-  it('opens the preview from the share entry, which replaced the old preview icon', () => {
-    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
-    render(
+  it('opens the preview from the share entry, which replaced the old preview icon', async () => {
+    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    await render(
       <SessionMarkerColumn
         markers={sessionMarkers({ favorite: false, automation: undefined, shared: 'local' })}
         previewUrl="http://192.168.1.5:8080"
       />,
     );
 
-    fireEvent.press(screen.getByLabelText('Open preview'));
+    await fireEvent.press(screen.getByLabelText('Open preview'));
 
     expect(open).toHaveBeenCalledWith('http://192.168.1.5:8080');
   });
 });
 
-it('marks linked sessions between automation and sharing without a manual link entry', () => {
+it('marks linked sessions between automation and sharing without a manual link entry', async () => {
   const markers = sessionMarkers({
     favorite: true,
     automation: 'enabled',
@@ -87,7 +87,7 @@ it('marks linked sessions between automation and sharing without a manual link e
   ]);
   expect(markerIcon({ kind: 'linked' })).toBe('link');
   expect(sessionMarkersLabel([{ kind: 'linked' }])).toBe('linked sessions');
-  render(<SessionMarkerColumn markers={markers} previewUrl={null} />);
+  await render(<SessionMarkerColumn markers={markers} previewUrl={null} />);
   // Links arise from coordination only; the marker must not offer a manual entry point.
   expect(screen.queryByLabelText('Open linked sessions')).toBeNull();
 });

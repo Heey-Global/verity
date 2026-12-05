@@ -16,7 +16,7 @@ beforeEach(() => {
 
 it('opens a reachable preview without asking to publish it', async () => {
   probe.mockResolvedValue(true);
-  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
   const publish = jest.fn();
   await openLocalPreview(share, 'available', publish);
   expect(open).toHaveBeenCalledWith(share.url);

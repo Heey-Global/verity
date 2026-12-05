@@ -49,7 +49,7 @@ const gmail: GmailSessionConnection = {
   mode: 'account',
 };
 
-function renderMenu(
+async function renderMenu(
   overrides: Partial<{
     visible: boolean;
     remainingAttachments: number;
@@ -74,7 +74,7 @@ function renderMenu(
     onClose: jest.fn(),
     onDismiss: jest.fn(),
   };
-  const view = render(<AttachMenu visible={overrides.visible ?? true} {...props} />);
+  const view = await render(<AttachMenu visible={overrides.visible ?? true} {...props} />);
   return { ...view, props, onAttachRecent, onToggle };
 }
 
@@ -92,16 +92,16 @@ afterEach(() => {
 });
 
 it('opens with the camera, then screenshots before other recent images', async () => {
-  const { onAttachRecent } = renderMenu();
+  const { onAttachRecent } = await renderMenu();
   const tiles = await screen.findAllByLabelText(/^Select recent image/);
   expect(tiles).toHaveLength(4);
   expect(screen.getByLabelText('Take photo')).toBeTruthy();
   // The strip's camera replaces the row, so the camera is offered exactly once.
   expect(screen.queryByText('Take photo')).toBeNull();
-  fireEvent.press(tiles[1]);
-  fireEvent.press(tiles[0]);
-  fireEvent.press(tiles[2]);
-  fireEvent.press(tiles[2]);
+  await fireEvent.press(tiles[1]);
+  await fireEvent.press(tiles[0]);
+  await fireEvent.press(tiles[2]);
+  await fireEvent.press(tiles[2]);
   expect(tiles[0]).toHaveProperty('props.accessibilityState.checked', true);
   expect(tiles[2]).toHaveProperty('props.accessibilityState.checked', false);
   // The badge numbers the images in the order they will be attached.
@@ -109,14 +109,14 @@ it('opens with the camera, then screenshots before other recent images', async (
   expect(within(tiles[0]).getByText('2')).toBeTruthy();
   expect(within(tiles[2]).queryByText(/\d/)).toBeNull();
   expect(onAttachRecent).not.toHaveBeenCalled();
-  fireEvent.press(screen.getByRole('button', { name: 'Attach 2 images' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Attach 2 images' }));
   expect(onAttachRecent).toHaveBeenCalledWith(['shot-1', 'shot-2']);
 });
 
 it('shows a screenshot taken while the menu is open without attaching it', async () => {
-  const { onAttachRecent } = renderMenu();
+  const { onAttachRecent } = await renderMenu();
   const tiles = await screen.findAllByLabelText(/^Select recent image/);
-  fireEvent.press(tiles[0]);
+  await fireEvent.press(tiles[0]);
   mockLibrary.screenshots = [image('shot-3'), ...mockLibrary.screenshots];
   await act(async () => {
     for (const listener of mockListeners) listener();
@@ -127,7 +127,7 @@ it('shows a screenshot taken while the menu is open without attaching it', async
     false,
   );
   expect(onAttachRecent).not.toHaveBeenCalled();
-  fireEvent.press(screen.getByRole('button', { name: 'Attach 1 image' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Attach 1 image' }));
   expect(onAttachRecent).toHaveBeenCalledWith(['shot-2']);
 });
 
@@ -135,29 +135,29 @@ it.each(['all', 'limited'] as const)(
   'keeps a selected screenshot available when newer screenshots fill the strip (%s access)',
   async (access) => {
     mockLibrary.permission.accessPrivileges = access;
-    const { onAttachRecent } = renderMenu();
+    const { onAttachRecent } = await renderMenu();
     const tiles = await screen.findAllByLabelText(/^Select recent image/);
-    fireEvent.press(tiles[0]);
+    await fireEvent.press(tiles[0]);
     mockLibrary.screenshots = Array.from({ length: 10 }, (_, index) => image(`new-${index}`));
     await act(async () => {
       for (const listener of mockListeners) listener();
     });
     const retained = await screen.findByLabelText('Select recent image 11');
     expect(within(retained).getByText('1')).toBeTruthy();
-    fireEvent.press(screen.getByRole('button', { name: 'Attach 1 image' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Attach 1 image' }));
     expect(onAttachRecent).toHaveBeenCalledWith(['shot-2']);
-    fireEvent.press(retained);
+    await fireEvent.press(retained);
     expect(screen.queryByRole('button', { name: 'Attach 1 image' })).toBeNull();
   },
 );
 
 it('does not reselect an image when attachment capacity returns', async () => {
-  const view = renderMenu({ remainingAttachments: 2 });
+  const view = await renderMenu({ remainingAttachments: 2 });
   const tiles = await screen.findAllByLabelText(/^Select recent image/);
-  fireEvent.press(tiles[0]);
-  fireEvent.press(tiles[1]);
-  view.rerender(<AttachMenu {...view.props} visible remainingAttachments={1} />);
-  view.rerender(<AttachMenu {...view.props} visible remainingAttachments={2} />);
+  await fireEvent.press(tiles[0]);
+  await fireEvent.press(tiles[1]);
+  await view.rerender(<AttachMenu {...view.props} visible remainingAttachments={1} />);
+  await view.rerender(<AttachMenu {...view.props} visible remainingAttachments={2} />);
   expect(screen.getByRole('button', { name: 'Attach 1 image' })).toBeTruthy();
   expect(tiles[1]).toHaveProperty('props.accessibilityState.checked', false);
 });
@@ -165,7 +165,7 @@ it('does not reselect an image when attachment capacity returns', async () => {
 it('rechecks photo access when returning from Settings without a library event', async () => {
   mockLibrary.permission.status = 'denied';
   const appState = jest.mocked(AppState.addEventListener);
-  renderMenu();
+  await renderMenu();
   await screen.findByLabelText('Allow photo access');
   mockLibrary.permission.status = 'granted';
   await act(async () => {
@@ -175,20 +175,20 @@ it('rechecks photo access when returning from Settings without a library event',
 });
 
 it('hides the previous thumbnails while rechecking photo access on reopen', async () => {
-  const view = renderMenu();
+  const view = await renderMenu();
   await screen.findAllByLabelText(/^Select recent image/);
-  view.rerender(<AttachMenu visible={false} {...view.props} />);
+  await view.rerender(<AttachMenu visible={false} {...view.props} />);
   mockLibrary.permission.status = 'denied';
-  view.rerender(<AttachMenu visible {...view.props} />);
+  await view.rerender(<AttachMenu visible {...view.props} />);
   expect(screen.queryAllByLabelText(/^Select recent image/)).toHaveLength(0);
   await screen.findByLabelText('Allow photo access');
 });
 
 it('stops listening to the library once the menu closes', async () => {
-  const view = renderMenu();
+  const view = await renderMenu();
   await screen.findAllByLabelText(/^Select recent image/);
   expect(mockListeners.size).toBe(1);
-  view.rerender(<AttachMenu visible={false} {...view.props} />);
+  await view.rerender(<AttachMenu visible={false} {...view.props} />);
   expect(mockListeners.size).toBe(0);
 });
 
@@ -198,10 +198,10 @@ it('asks for photo access on the first open only', async () => {
     mockLibrary.permission = { status: 'granted', accessPrivileges: 'all', canAskAgain: true };
     return mockLibrary.permission;
   });
-  const view = renderMenu();
+  const view = await renderMenu();
   await screen.findAllByLabelText(/^Select recent image/);
-  view.rerender(<AttachMenu visible={false} {...view.props} />);
-  view.rerender(<AttachMenu visible {...view.props} />);
+  await view.rerender(<AttachMenu visible={false} {...view.props} />);
+  await view.rerender(<AttachMenu visible {...view.props} />);
   await screen.findAllByLabelText(/^Select recent image/);
   expect(mockRequestPermissions).toHaveBeenCalledTimes(1);
 });
@@ -210,7 +210,7 @@ it('asks for photo access on the first open only', async () => {
 it('keeps only the camera when the library cannot be read', async () => {
   const { getAssetsAsync } = jest.requireMock('expo-media-library/legacy');
   getAssetsAsync.mockRejectedValueOnce(new Error('io'));
-  renderMenu();
+  await renderMenu();
   await waitFor(() => expect(getAssetsAsync).toHaveBeenCalled());
   expect(screen.getByLabelText('Take photo')).toBeTruthy();
   expect(screen.queryByLabelText('Allow photo access')).toBeNull();
@@ -220,8 +220,8 @@ it('keeps only the camera when the library cannot be read', async () => {
 it('offers Settings in the strip when photo access was refused', async () => {
   mockLibrary.permission = { status: 'denied', accessPrivileges: 'none', canAskAgain: false };
   const openSettings = jest.spyOn(Linking, 'openSettings').mockResolvedValue(undefined);
-  renderMenu();
-  fireEvent.press(await screen.findByLabelText('Allow photo access'));
+  await renderMenu();
+  await fireEvent.press(await screen.findByLabelText('Allow photo access'));
   expect(openSettings).toHaveBeenCalledTimes(1);
   expect(screen.getByLabelText('Take photo')).toBeTruthy();
   expect(screen.queryAllByLabelText(/^Select recent image/)).toHaveLength(0);
@@ -229,15 +229,15 @@ it('offers Settings in the strip when photo access was refused', async () => {
 
 it('lets limited access widen the selection', async () => {
   mockLibrary.permission = { status: 'granted', accessPrivileges: 'limited', canAskAgain: true };
-  renderMenu();
+  await renderMenu();
   expect(await screen.findByLabelText('Manage')).toBeTruthy();
 });
 
-it('keeps the Take photo row where there is no library (web)', () => {
+it('keeps the Take photo row where there is no library (web)', async () => {
   const os = Platform.OS;
   Object.defineProperty(Platform, 'OS', { value: 'web', configurable: true });
   try {
-    renderMenu();
+    await renderMenu();
     expect(screen.getByText('Take photo')).toBeTruthy();
     expect(screen.queryByLabelText('Recent images')).toBeNull();
   } finally {
@@ -246,29 +246,29 @@ it('keeps the Take photo row where there is no library (web)', () => {
 });
 
 it('switches connectors in place and leaves project access to Project settings', async () => {
-  const { onToggle } = renderMenu();
-  fireEvent.press(await screen.findByText('Connectors'));
+  const { onToggle } = await renderMenu();
+  await fireEvent.press(await screen.findByText('Connectors'));
   const gmailSwitch = screen.getByRole('switch', { name: 'Gmail' });
   expect(gmailSwitch).toHaveProperty('props.accessibilityState.checked', true);
-  fireEvent.press(gmailSwitch);
+  await fireEvent.press(gmailSwitch);
   expect(onToggle).toHaveBeenCalledWith('gmail', false);
-  fireEvent.press(screen.getByRole('switch', { name: 'Google Contacts' }));
+  await fireEvent.press(screen.getByRole('switch', { name: 'Google Contacts' }));
   expect(onToggle).toHaveBeenLastCalledWith('contacts', true);
   const calendar = screen.getByRole('switch', { name: 'Google Calendar' });
   expect(calendar).toHaveProperty('props.accessibilityState.disabled', true);
-  fireEvent.press(calendar);
+  await fireEvent.press(calendar);
   expect(onToggle).toHaveBeenCalledTimes(2);
-  fireEvent.press(screen.getByLabelText('Back to the add menu'));
+  await fireEvent.press(screen.getByLabelText('Back to the add menu'));
   expect(screen.getByText('Choose photo')).toBeTruthy();
 });
 
 it('limits selection to free attachment slots and clears it on close', async () => {
-  const view = renderMenu({ remainingAttachments: 1 });
+  const view = await renderMenu({ remainingAttachments: 1 });
   const tiles = await screen.findAllByLabelText(/^Select recent image/);
-  fireEvent.press(tiles[0]);
+  await fireEvent.press(tiles[0]);
   expect(tiles[1]).toHaveProperty('props.accessibilityState.disabled', true);
-  view.rerender(<AttachMenu visible={false} {...view.props} />);
-  view.rerender(<AttachMenu visible {...view.props} />);
+  await view.rerender(<AttachMenu visible={false} {...view.props} />);
+  await view.rerender(<AttachMenu visible {...view.props} />);
   await screen.findAllByLabelText(/^Select recent image/);
   expect(screen.queryByRole('button', { name: 'Attach 1 image' })).toBeNull();
 });
@@ -283,10 +283,10 @@ it.each([
 ])(
   'shows the Google catalog status only under Connectors ($status)',
   async ({ loading, error, status }) => {
-    renderMenu({ google: { connected: false, loading, error } });
+    await renderMenu({ google: { connected: false, loading, error } });
     await screen.findAllByLabelText(/^Select recent image/);
     expect(screen.queryByText(status)).toBeNull();
-    fireEvent.press(screen.getByRole('button', { name: 'Connectors' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Connectors' }));
     expect(screen.getByText(status)).toBeTruthy();
     expect(screen.queryByRole('switch')).toBeNull();
   },

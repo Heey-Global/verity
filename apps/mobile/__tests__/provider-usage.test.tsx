@@ -49,14 +49,14 @@ describe('ProviderUsageGroup', () => {
   // One ring set per provider: the default account's, or the first account's
   // while the default has no reading. Filtering on the default flag alone would
   // drop Claude from the strip, as if it were not connected.
-  it('shows one account per provider, the first one while the default has no reading', () => {
+  it('shows one account per provider, the first one while the default has no reading', async () => {
     const account = (id: string, label: string) => ({
       id,
       label,
       managed: false,
       isDefault: false,
     });
-    render(
+    await render(
       <ProviderUsageGroup
         rows={[
           { ...claude(limit('five_hour', 72)), account: account('a', 'Max 5x') },
@@ -70,42 +70,46 @@ describe('ProviderUsageGroup', () => {
     expect(row().getAllByText('W', hidden)).toHaveLength(2);
   });
 
-  it('leaves out a window without data, for every provider', () => {
+  it('leaves out a window without data, for every provider', async () => {
     // An empty ring would read as "nothing used" for a window that is not
     // measured at all — for Codex today, and for Claude between windows.
-    render(
+    await render(
       <ProviderUsageGroup rows={[claude(limit('five_hour', 72)), codex]} presentation="popover" />,
     );
     expect(row().getAllByText('5h', hidden)).toHaveLength(1);
     expect(row().getAllByText('W', hidden)).toHaveLength(2);
 
-    screen.rerender(<ProviderUsageGroup rows={[claude(null), codex]} presentation="popover" />);
+    await screen.rerender(
+      <ProviderUsageGroup rows={[claude(null), codex]} presentation="popover" />,
+    );
     expect(row().queryByText('5h', hidden)).toBeNull();
     expect(row().getAllByText('W', hidden)).toHaveLength(2);
   });
 
-  it('leaves out a provider with no window at all, and renders nothing without any', () => {
+  it('leaves out a provider with no window at all, and renders nothing without any', async () => {
     const empty: ProviderLimitRow = { providerLabel: 'Codex', fiveHour: null, weekly: null };
-    render(<ProviderUsageGroup rows={[empty]} presentation="popover" />);
+    await render(<ProviderUsageGroup rows={[empty]} presentation="popover" />);
     expect(screen.queryByTestId('provider-usage')).toBeNull();
 
-    screen.unmount();
-    render(<ProviderUsageStrip rows={[]} />);
+    await screen.unmount();
+    await render(<ProviderUsageStrip rows={[]} />);
     expect(screen.queryByTestId('provider-usage-strip')).toBeNull();
   });
 
-  it('shows a figure only from the meter threshold on', () => {
-    render(<ProviderUsageGroup rows={[claude(limit('five_hour', 72))]} presentation="popover" />);
+  it('shows a figure only from the meter threshold on', async () => {
+    await render(
+      <ProviderUsageGroup rows={[claude(limit('five_hour', 72))]} presentation="popover" />,
+    );
     expect(screen.queryByText('72%')).toBeNull();
 
-    screen.rerender(
+    await screen.rerender(
       <ProviderUsageGroup rows={[claude(limit('five_hour', 93))]} presentation="popover" />,
     );
     expect(screen.getByText('93%')).toBeOnTheScreen();
   });
 
-  it('marks a spent window as "Limit" and draws no pace line on it', () => {
-    render(
+  it('marks a spent window as "Limit" and draws no pace line on it', async () => {
+    await render(
       <ProviderUsageGroup
         rows={[claude(limit('five_hour', 100, { status: 'rejected' }))]}
         presentation="popover"
@@ -116,10 +120,10 @@ describe('ProviderUsageGroup', () => {
     expect(row().getAllByTestId('usage-ring-pace', hidden)).toHaveLength(1);
   });
 
-  it('says a spent window has reached its limit, even short of 100 %', () => {
+  it('says a spent window has reached its limit, even short of 100 %', async () => {
     // The visible "Limit" sits inside the button whose label replaces it, so
     // the label alone has to carry the exhaustion.
-    render(
+    await render(
       <ProviderUsageGroup
         rows={[claude(limit('five_hour', 80, { status: 'rejected' }))]}
         presentation="popover"
@@ -129,26 +133,26 @@ describe('ProviderUsageGroup', () => {
     expect(label).toMatch(/5-hour window, 80 percent used, Limit reached, resets /);
   });
 
-  it('draws a pace line on every window that has one', () => {
-    render(
+  it('draws a pace line on every window that has one', async () => {
+    await render(
       <ProviderUsageGroup rows={[claude(limit('five_hour', 72)), codex]} presentation="popover" />,
     );
     expect(row().getAllByTestId('usage-ring-pace', hidden)).toHaveLength(3);
   });
 
-  it('moves the pace line with the clock while the data stays the same', () => {
+  it('moves the pace line with the clock while the data stays the same', async () => {
     // The header only re-renders when the rows change; an idle window must
     // still advance its even-pace position, or the line freezes until a poll
     // brings different numbers.
     jest.useFakeTimers();
     try {
-      render(<ProviderUsageGroup rows={[codex]} presentation="popover" />);
+      await render(<ProviderUsageGroup rows={[codex]} presentation="popover" />);
       const position = () => {
         const props = row().getByTestId('usage-ring-pace', hidden).props;
         return `${props.x1},${props.y1}`;
       };
       const before = position();
-      act(() => {
+      await act(() => {
         jest.advanceTimersByTime(30 * 60_000);
       });
       expect(position()).not.toBe(before);
@@ -157,8 +161,8 @@ describe('ProviderUsageGroup', () => {
     }
   });
 
-  it('speaks every window with its figure and reset', () => {
-    render(
+  it('speaks every window with its figure and reset', async () => {
+    await render(
       <ProviderUsageGroup rows={[claude(limit('five_hour', 72)), codex]} presentation="popover" />,
     );
     const label = screen.getByTestId('provider-usage').props.accessibilityLabel as string;
@@ -171,26 +175,26 @@ describe('ProviderUsageGroup', () => {
     expect(label).not.toMatch(/Codex: 5-hour/);
   });
 
-  it('drops the reset times, not the rings, when the slot is too narrow', () => {
-    render(<ProviderUsageGroup rows={[codex]} presentation="popover" />);
+  it('drops the reset times, not the rings, when the slot is too narrow', async () => {
+    await render(<ProviderUsageGroup rows={[codex]} presentation="popover" />);
     const reset = /^\w{3} \d/;
     expect(screen.getByText(reset)).toBeOnTheScreen();
-    fireEvent(screen.getByTestId('provider-usage-measure', hidden), 'layout', {
+    await fireEvent(screen.getByTestId('provider-usage-measure', hidden), 'layout', {
       nativeEvent: { layout: { width: 120, height: 44, x: 0, y: 0 } },
     });
-    fireEvent(screen.getByTestId('provider-usage-slot'), 'layout', {
+    await fireEvent(screen.getByTestId('provider-usage-slot'), 'layout', {
       nativeEvent: { layout: { width: 80, height: 44, x: 0, y: 0 } },
     });
     expect(screen.queryByText(reset)).toBeNull();
     expect(row().getByText('W', hidden)).toBeOnTheScreen();
   });
 
-  it('opens the details as a sheet on a phone and links to the provider settings', () => {
-    render(<ProviderUsageStrip rows={[claude(limit('five_hour', 72)), codex]} />);
-    fireEvent.press(screen.getByTestId('provider-usage'));
+  it('opens the details as a sheet on a phone and links to the provider settings', async () => {
+    await render(<ProviderUsageStrip rows={[claude(limit('five_hour', 72)), codex]} />);
+    await fireEvent.press(screen.getByTestId('provider-usage'));
     expect(screen.getByText('Agent usage')).toBeOnTheScreen();
     expect(screen.getByText('5-hour window · 72% used')).toBeOnTheScreen();
-    fireEvent.press(screen.getByRole('link', { name: 'Codex settings' }));
+    await fireEvent.press(screen.getByRole('link', { name: 'Codex settings' }));
     expect(mockPush).toHaveBeenCalledWith('/settings/ai-accounts/codex');
   });
 });

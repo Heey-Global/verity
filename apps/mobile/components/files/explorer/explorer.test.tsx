@@ -54,10 +54,10 @@ describe('an explorer row', () => {
     jest.replaceProperty(Platform, 'OS', 'web');
     jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled').mockResolvedValue(true);
     const menu = jest.fn();
-    render(<ExplorerRow name="notes.md" icon="file-text" onPress={noop} onMenu={menu} />);
+    await render(<ExplorerRow name="notes.md" icon="file-text" onPress={noop} onMenu={menu} />);
     await act(async () => {});
 
-    fireEvent.press(screen.getByRole('button', { name: 'Actions for notes.md' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Actions for notes.md' }));
     expect(menu).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('Actions for notes.md')).toBeNull();
   });
@@ -65,7 +65,7 @@ describe('an explorer row', () => {
   it('ends in "⋯" for its menu and offers More and Delete on the swipe', async () => {
     const menu = jest.fn();
     const remove = jest.fn();
-    render(
+    await render(
       <ExplorerRow
         name="notes.md"
         icon="file-text"
@@ -75,15 +75,15 @@ describe('an explorer row', () => {
       />,
     );
     await act(async () => {});
-    fireEvent.press(screen.getByLabelText('Actions for notes.md'));
-    fireEvent.press(screen.getByRole('button', { name: 'More' }));
+    await fireEvent.press(screen.getByLabelText('Actions for notes.md'));
+    await fireEvent.press(screen.getByRole('button', { name: 'More' }));
     expect(menu).toHaveBeenCalledTimes(2);
-    fireEvent.press(screen.getByRole('button', { name: 'Delete' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Delete' }));
     expect(remove).toHaveBeenCalledTimes(1);
   });
 
   it('gives "⋯" up for the check circle while selecting', async () => {
-    render(
+    await render(
       <ExplorerRow
         name="notes.md"
         icon="file-text"
@@ -112,7 +112,7 @@ describe('the folder picker', () => {
 
   it('moves only somewhere else, never into what it moves or a file', async () => {
     const pick = jest.fn().mockResolvedValue(undefined);
-    render(
+    await render(
       <FolderPicker
         title="Move 1 item"
         root={{ id: 'insights', label: 'Wiki', icon: 'book-open' }}
@@ -128,8 +128,8 @@ describe('the folder picker', () => {
     expect(screen.getByLabelText('Move to Wiki')).toBeDisabled();
     expect(screen.getByLabelText('moved')).toBeDisabled();
     expect(screen.getByLabelText('page.md')).toBeDisabled();
-    fireEvent.press(screen.getByLabelText('uplink'));
-    fireEvent.press(await screen.findByLabelText('Move to uplink'));
+    await fireEvent.press(screen.getByLabelText('uplink'));
+    await fireEvent.press(await screen.findByLabelText('Move to uplink'));
     await waitFor(() => expect(pick).toHaveBeenCalledWith('insights/uplink'));
   });
 
@@ -137,7 +137,7 @@ describe('the folder picker', () => {
     const create = jest
       .fn()
       .mockResolvedValue({ id: 'insights/new', name: 'new', folder: true } satisfies PickerEntry);
-    render(
+    await render(
       <FolderPicker
         title="Move 1 item"
         root={{ id: 'insights', label: 'Wiki', icon: 'book-open' }}
@@ -150,9 +150,9 @@ describe('the folder picker', () => {
       />,
     );
     await screen.findByLabelText('uplink');
-    fireEvent.press(screen.getByRole('button', { name: 'New folder…' }));
-    fireEvent.changeText(screen.getByLabelText('File name'), 'new');
-    fireEvent.press(screen.getByRole('button', { name: 'Create' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'New folder…' }));
+    await fireEvent.changeText(screen.getByLabelText('File name'), 'new');
+    await fireEvent.press(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(create).toHaveBeenCalledWith('insights', 'new'));
     // It waits for the new folder's listing before it lets Move go.
     await waitFor(() => expect(screen.getByLabelText('Move to new')).toBeEnabled());

@@ -45,10 +45,10 @@ describe('useBranches on the session topic', () => {
   it('follows the session while it is shown, and stops after', async () => {
     const getBranches = jest.fn().mockResolvedValue(list('main'));
     const client = { getBranches } as unknown as VerityClient;
-    const { result, unmount } = renderHook(() => useBranches(client, 's1'));
+    const { result, unmount } = await renderHook(() => useBranches(client, 's1'));
     await waitFor(() => expect(result.current.current).toBe('main'));
     expect(mockSinks.has('session:s1')).toBe(true);
-    unmount();
+    await unmount();
     expect(mockSinks.has('session:s1')).toBe(false);
   });
 
@@ -58,19 +58,19 @@ describe('useBranches on the session topic', () => {
       .mockResolvedValueOnce(list('main'))
       .mockResolvedValue(list('feat/terminal'));
     const client = { getBranches } as unknown as VerityClient;
-    const { result, unmount } = renderHook(() => useBranches(client, 's1'));
+    const { result, unmount } = await renderHook(() => useBranches(client, 's1'));
     await waitFor(() => expect(result.current.current).toBe('main'));
     const sink = mockSinks.get('session:s1')!;
 
     // Rows for other changes, and those naming the shown branch, read nothing.
-    act(() => sink.event(row(undefined, 1)));
-    act(() => sink.event(row('main', 2)));
+    await act(() => sink.event(row(undefined, 1)));
+    await act(() => sink.event(row('main', 2)));
     expect(getBranches).toHaveBeenCalledTimes(1);
 
-    act(() => sink.event(row('feat/terminal', 3)));
+    await act(() => sink.event(row('feat/terminal', 3)));
     await waitFor(() => expect(result.current.current).toBe('feat/terminal'));
     expect(getBranches).toHaveBeenCalledTimes(2);
-    unmount();
+    await unmount();
   });
 
   // Rows come with every status change while the agent works. A row that
@@ -78,16 +78,16 @@ describe('useBranches on the session topic', () => {
   it('reads once per announced branch, even when the read shows it otherwise', async () => {
     const getBranches = jest.fn().mockResolvedValue(list('main'));
     const client = { getBranches } as unknown as VerityClient;
-    const { result, unmount } = renderHook(() => useBranches(client, 's1'));
+    const { result, unmount } = await renderHook(() => useBranches(client, 's1'));
     await waitFor(() => expect(result.current.current).toBe('main'));
     const sink = mockSinks.get('session:s1')!;
-    act(() => sink.event(row('origin/preview', 1)));
+    await act(() => sink.event(row('origin/preview', 1)));
     await waitFor(() => expect(getBranches).toHaveBeenCalledTimes(2));
-    act(() => sink.event(row('origin/preview', 2)));
-    act(() => sink.event(row('origin/preview', 3)));
+    await act(() => sink.event(row('origin/preview', 2)));
+    await act(() => sink.event(row('origin/preview', 3)));
     await act(async () => undefined);
     expect(getBranches).toHaveBeenCalledTimes(2);
-    unmount();
+    await unmount();
   });
 
   // A read that failed leaves the old branch shown; the branch is read again
@@ -100,16 +100,16 @@ describe('useBranches on the session topic', () => {
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValue(list('feat/terminal'));
     const client = { getBranches } as unknown as VerityClient;
-    const { result, unmount } = renderHook(() => useBranches(client, 's1'));
+    const { result, unmount } = await renderHook(() => useBranches(client, 's1'));
     await waitFor(() => expect(result.current.current).toBe('main'));
     const sink = mockSinks.get('session:s1')!;
-    act(() => sink.event(row('feat/terminal', 1)));
+    await act(() => sink.event(row('feat/terminal', 1)));
     await waitFor(() => expect(getBranches).toHaveBeenCalledTimes(2));
     expect(result.current.current).toBe('main');
     now.mockReturnValue(1_031_000);
-    act(() => sink.event(row('feat/terminal', 2)));
+    await act(() => sink.event(row('feat/terminal', 2)));
     await waitFor(() => expect(result.current.current).toBe('feat/terminal'));
-    unmount();
+    await unmount();
   });
 
   // Local commits and other repositories' pull requests change the list
@@ -117,24 +117,24 @@ describe('useBranches on the session topic', () => {
   it('reads the branch list again when it changed, for its own session only', async () => {
     const getBranches = jest.fn().mockResolvedValue(list('main'));
     const client = { getBranches } as unknown as VerityClient;
-    const { result, unmount } = renderHook(() => useBranches(client, 's1'));
+    const { result, unmount } = await renderHook(() => useBranches(client, 's1'));
     await waitFor(() => expect(result.current.current).toBe('main'));
     const sink = mockSinks.get('session:s1')!;
-    act(() => sink.event({ t: 'branches.changed', sessionId: 's2', rev: 1 }));
+    await act(() => sink.event({ t: 'branches.changed', sessionId: 's2', rev: 1 }));
     await act(async () => undefined);
     expect(getBranches).toHaveBeenCalledTimes(1);
-    act(() => sink.event({ t: 'branches.changed', sessionId: 's1', rev: 2 }));
+    await act(() => sink.event({ t: 'branches.changed', sessionId: 's1', rev: 2 }));
     await waitFor(() => expect(getBranches).toHaveBeenCalledTimes(2));
-    unmount();
+    await unmount();
   });
 
   it('reads again after missed rows', async () => {
     const getBranches = jest.fn().mockResolvedValue(list('main'));
     const client = { getBranches } as unknown as VerityClient;
-    const { result, unmount } = renderHook(() => useBranches(client, 's1'));
+    const { result, unmount } = await renderHook(() => useBranches(client, 's1'));
     await waitFor(() => expect(result.current.current).toBe('main'));
-    act(() => mockSinks.get('session:s1')!.resync());
+    await act(() => mockSinks.get('session:s1')!.resync());
     await waitFor(() => expect(getBranches).toHaveBeenCalledTimes(2));
-    unmount();
+    await unmount();
   });
 });

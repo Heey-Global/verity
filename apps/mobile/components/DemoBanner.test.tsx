@@ -15,13 +15,13 @@ jest.mock('react-native-safe-area-context', () => ({
 
 beforeEach(() => jest.clearAllMocks());
 
-it('labels the simulated experience and returns home before discarding demo data', () => {
-  render(<DemoBanner />);
+it('labels the simulated experience and returns home before discarding demo data', async () => {
+  await render(<DemoBanner />);
   expect(screen.getByText(/Local sample data and simulated AI/)).toBeOnTheScreen();
   // The welcome screen only links to the demo, so this banner is the one place
   // that warns against typing real secrets into simulated flows.
   expect(screen.getByText(/Do not enter real credentials/)).toBeOnTheScreen();
-  fireEvent.press(screen.getByLabelText('Reset demo'));
+  await fireEvent.press(screen.getByLabelText('Reset demo'));
   expect(router.replace).toHaveBeenCalledWith('/');
   expect(restartDemoMode).toHaveBeenCalledTimes(1);
   expect(jest.mocked(router.replace).mock.invocationCallOrder[0]).toBeLessThan(
@@ -30,8 +30,8 @@ it('labels the simulated experience and returns home before discarding demo data
 });
 
 it('returns home before restoring the saved server connection', async () => {
-  render(<DemoBanner />);
-  await act(async () => fireEvent.press(screen.getByLabelText('Exit demo')));
+  await render(<DemoBanner />);
+  await act(async () => await fireEvent.press(screen.getByLabelText('Exit demo')));
   expect(exitDemoMode).toHaveBeenCalledTimes(1);
   expect(jest.mocked(router.replace).mock.invocationCallOrder[0]).toBeLessThan(
     jest.mocked(exitDemoMode).mock.invocationCallOrder[0]!,
@@ -42,8 +42,8 @@ it('allows retry when exiting cannot persist the mode change', async () => {
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
   jest.mocked(exitDemoMode).mockRejectedValueOnce(new Error('Storage unavailable'));
   try {
-    render(<DemoBanner />);
-    await act(async () => fireEvent.press(screen.getByLabelText('Exit demo')));
+    await render(<DemoBanner />);
+    await act(async () => await fireEvent.press(screen.getByLabelText('Exit demo')));
     expect(alert).toHaveBeenCalledWith('Could not exit demo', 'Please try again.');
     expect(screen.getByLabelText('Exit demo')).toBeEnabled();
   } finally {

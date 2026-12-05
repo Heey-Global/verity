@@ -39,12 +39,12 @@ function client(initial: CalendarWatch) {
 
 it('offers automatic joining only for a watched calendar', async () => {
   const methods = client(watch(false));
-  render(<MeetingCalendarsScreen />);
+  await render(<MeetingCalendarsScreen />);
   await screen.findByText('Work · you@company.com');
   expect(screen.getByText('No Calendar access')).toBeTruthy();
   expect(screen.queryByRole('switch', { name: /Join automatically/ })).toBeNull();
   methods.getCalendarWatch.mockResolvedValue(watch(true));
-  fireEvent(screen.getByRole('switch', { name: /Watch for meetings/ }), 'valueChange', true);
+  await fireEvent(screen.getByRole('switch', { name: /Watch for meetings/ }), 'valueChange', true);
   await waitFor(() =>
     expect(methods.setCalendarWatch).toHaveBeenCalledWith({
       accountId: 'work',
@@ -59,9 +59,9 @@ it('offers automatic joining only for a watched calendar', async () => {
 // Turning watching off must not leave automatic joining armed for the next time it is on.
 it('clears automatic joining when watching stops', async () => {
   const methods = client(watch(true, true));
-  render(<MeetingCalendarsScreen />);
+  await render(<MeetingCalendarsScreen />);
   const toggle = await screen.findByRole('switch', { name: /Watch for meetings/ });
-  fireEvent(toggle, 'valueChange', false);
+  await fireEvent(toggle, 'valueChange', false);
   await waitFor(() =>
     expect(methods.setCalendarWatch).toHaveBeenCalledWith({
       accountId: 'work',
@@ -74,9 +74,9 @@ it('clears automatic joining when watching stops', async () => {
 
 it('changes how long unassigned meetings are kept', async () => {
   const methods = client(watch(false));
-  render(<MeetingCalendarsScreen />);
-  fireEvent.press(await screen.findByRole('button', { name: /Keep for, 7 days/ }));
-  fireEvent.press(screen.getByRole('radio', { name: '30 days' }));
+  await render(<MeetingCalendarsScreen />);
+  await fireEvent.press(await screen.findByRole('button', { name: /Keep for, 7 days/ }));
+  await fireEvent.press(screen.getByRole('radio', { name: '30 days' }));
   await waitFor(() =>
     expect(methods.updateVeritySettings).toHaveBeenCalledWith({
       unassignedMeetingRetentionDays: 30,
@@ -88,9 +88,9 @@ it('changes how long unassigned meetings are kept', async () => {
 it('keeps the reason a change could not be saved', async () => {
   const methods = client(watch(false));
   methods.setCalendarWatch.mockRejectedValueOnce(new Error('Calendar access was revoked.'));
-  render(<MeetingCalendarsScreen />);
+  await render(<MeetingCalendarsScreen />);
   await screen.findByText('Work · you@company.com');
-  fireEvent(screen.getByRole('switch', { name: /Watch for meetings/ }), 'valueChange', true);
+  await fireEvent(screen.getByRole('switch', { name: /Watch for meetings/ }), 'valueChange', true);
   await waitFor(() => expect(methods.getCalendarWatch).toHaveBeenCalledTimes(2));
   expect(await screen.findByText(/Calendar access was revoked\./)).toBeTruthy();
 });

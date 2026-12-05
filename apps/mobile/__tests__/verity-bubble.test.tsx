@@ -69,8 +69,8 @@ it('rests as a whole circle a little in from either edge', () => {
   }
 });
 
-it('shows Verity’s mark on the app surface, not a cyan tint', () => {
-  render(<VerityBubble />);
+it('shows Verity’s mark on the app surface, not a cyan tint', async () => {
+  await render(<VerityBubble />);
   expect(screen.getByRole('button', { name: 'Verity' })).toBeTruthy();
   expect(screen.getByTestId('verity-mark')).toBeTruthy();
   const { backgroundColor } = StyleSheet.flatten(
@@ -79,10 +79,10 @@ it('shows Verity’s mark on the app surface, not a cyan tint', () => {
   expect([darkTheme.colors.surface, lightTheme.colors.surface]).toContain(backgroundColor);
 });
 
-it('stays on Home, the only way to Verity there', () => {
+it('stays on Home, the only way to Verity there', async () => {
   // Home once had her header and stepped the V back; hiding it again would
   // leave Home with no way to Verity at all.
   mockPathname.value = '/';
-  render(<VerityBubble />);
+  await render(<VerityBubble />);
   expect(screen.getByTestId('verity-bubble')).toBeTruthy();
 });
