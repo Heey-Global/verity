@@ -158,7 +158,7 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
   };
 
   // A backup left with "Back to Verity" keeps running; it is not brought back over the
-  // app on the next read, only once its upgrade takes Verity offline.
+  // app on the next read, only once the Updater runs its upgrade.
   const finished = useCallback(() => {
     if (tracking !== undefined && tracking.updateId === null)
       dismissedBackups.current = tracking.idempotencyKey;

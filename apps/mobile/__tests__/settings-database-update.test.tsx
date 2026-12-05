@@ -499,31 +499,3 @@ describe('a backup whose record disappears', () => {
     expect(screen.getByText(/Nothing was changed/)).toBeTruthy();
   });
 });
-
-describe('a backup whose status cannot be read', () => {
-  afterEach(() => jest.useRealTimers());
-
-  // Verity answers, only its database status fails: nothing would ever end the wait.
-  it('stops waiting while Verity is online', async () => {
-    jest.useFakeTimers();
-    const getServerDatabase = jest.fn().mockResolvedValue(on18);
-    open({
-      getServerDatabase,
-      getServerUpdates: jest.fn().mockResolvedValue(updates(null)),
-      requestPostgresUpgrade: jest
-        .fn()
-        .mockImplementation(({ idempotencyKey }) =>
-          Promise.resolve({ operation: null, preparation: preparation({ idempotencyKey }) }),
-        ),
-    });
-    fireEvent.press(await screen.findByText('Upgrade'));
-    fireEvent.press(await screen.findByText('Start upgrade'));
-    expect(await screen.findByText('Creating backup')).toBeTruthy();
-    getServerDatabase.mockRejectedValue(new Error('500'));
-    for (let poll = 0; poll < 21; poll += 1)
-      await act(async () => {
-        await jest.advanceTimersByTimeAsync(3_000);
-      });
-    expect(await screen.findByText('Upgrade did not finish')).toBeTruthy();
-  });
-});

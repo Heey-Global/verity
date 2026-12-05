@@ -96,8 +96,9 @@ export function PostgresUpgradeOverlay({
         setHandedOver(ran.updateId);
         return;
       }
-      // A status that keeps failing while Verity answers counts like a missing record.
-      unknown = next.kind === 'unknown' || (database === undefined && !offline) ? unknown + 1 : 0;
+      // Only a record that is gone counts. A status read that keeps failing says nothing
+      // about the backup, which may still hand over; the screen can be left meanwhile.
+      unknown = next.kind === 'unknown' ? unknown + 1 : 0;
       if (next.kind === 'handed-over') setHandedOver(next.updateId);
       else if (next.kind === 'backup-failed') setProgress({ kind: 'backup-failed' });
       else if (next.kind === 'not-started' || unknown >= SETTLE_POLLS)
