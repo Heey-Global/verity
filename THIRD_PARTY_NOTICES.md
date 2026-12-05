@@ -59,7 +59,7 @@ separately by `TRADEMARKS.md`.
 | CC-BY-3.0 | 1 |
 | CC-BY-4.0 | 1 |
 | CC0-1.0 | 2 |
-| ISC | 65 |
+| ISC | 66 |
 | LGPL-3.0-or-later | 10 |
 | MIT | 1055 |
 | MIT AND Apache-2.0 | 1 |
@@ -829,6 +829,7 @@ separately by `TRADEMARKS.md`.
 | glob-parent | ISC | [source](https://www.npmjs.com/package/glob-parent) |
 | glob | BlueOak-1.0.0 | [source](https://www.npmjs.com/package/glob) |
 | glob | ISC | [source](https://www.npmjs.com/package/glob) |
+| globster | ISC | [source](https://www.npmjs.com/package/globster) |
 | gopd | MIT | [source](https://www.npmjs.com/package/gopd) |
 | graceful-fs | BlueOak-1.0.0 | [source](https://www.npmjs.com/package/graceful-fs) |
 | graphql | MIT | [source](https://www.npmjs.com/package/graphql) |
