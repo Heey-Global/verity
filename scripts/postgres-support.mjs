@@ -152,6 +152,16 @@ export function labelValue(catalog) {
   return Buffer.from(labelJson(catalog)).toString('base64');
 }
 
+/**
+ * One `<from image> <to image>` line per offered upgrade: what the CI upgrade smoke
+ * runs, once per line, with the same script for every path.
+ * @param {Catalog} catalog
+ */
+export function upgradeLines(catalog) {
+  const image = (major) => catalog.majors.find((entry) => entry.major === major)?.image;
+  return catalog.upgrades.map((path) => `${image(path.from)} ${image(path.to)}\n`).join('');
+}
+
 /** @param {Catalog} catalog */
 function labelJson(catalog) {
   return JSON.stringify({
@@ -255,15 +265,7 @@ async function main(argv) {
       process.stdout.write(catalog.majors.map((entry) => `${entry.image}\n`).join(''));
       return;
     case 'upgrades':
-      // One `<from image> <to image>` line per offered upgrade, for the CI upgrade smoke.
-      process.stdout.write(
-        catalog.upgrades
-          .map((path) => {
-            const image = (major) => catalog.majors.find((entry) => entry.major === major)?.image;
-            return `${image(path.from)} ${image(path.to)}\n`;
-          })
-          .join(''),
-      );
+      process.stdout.write(upgradeLines(catalog));
       return;
     case 'registry':
       for (const entry of catalog.majors)

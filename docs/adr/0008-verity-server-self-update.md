@@ -588,7 +588,11 @@ operation of their own.
 ### D14 amendment — guided major upgrades (2026-12-04)
 
 A release offers a major upgrade only for a path listed in the catalog's
-`upgrades`, from the major the host runs to the next one.
+`upgrades`, from the major the host runs to the next one. A further path is one
+more catalog entry and needs no code of its own: the release bakes the catalog
+into the image label, the Updater offers what the label lists, and CI runs the
+same upgrade smoke for every listed path. `scripts/postgres-upgrade-paths.test.ts`
+holds that to a path beyond the shipped ones.
 
 - **Request.** `POST /v1/postgres/upgrade` on the Updater control socket takes an
   idempotency key and the target major. It is refused (`not-offered`) unless the
