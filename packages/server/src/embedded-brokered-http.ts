@@ -80,11 +80,9 @@ export function createEmbeddedBrokeredHttp(
     if (bindings.length === 0) return;
     const sources = await getBrokeredProjectBindings(projectId);
     const builtinNames = new Set(sources.filter(isBuiltinSource).map(({ name }) => name));
-    const references = bindings
-      .map(({ secretAlias }) => secretAlias)
-      .filter((name) => builtinNames.has(name));
-    if (references.length > 0) {
-      // Only built-in references acquire a new rule check. Doppler retains its existing path.
+    const references = bindings.map(({ secretAlias }) => secretAlias);
+    // Doppler-only registrations keep their existing authorization path.
+    if (references.some((name) => builtinNames.has(name))) {
       return authorizeBuiltinSnapshot(projectId, referencedSnapshot(sources, references), {
         userId: await resolvePerson(),
       });

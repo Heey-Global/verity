@@ -61,6 +61,7 @@ export async function revokeBuiltinSecretGrants(
     projectId,
     userId,
     new Set(affectedSecrets.map(({ name }) => name)),
+    new Set(secrets.map(({ name }) => name)),
   );
   const active = await tx
     .selectFrom('secret_provider_permissions')

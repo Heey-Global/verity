@@ -3,6 +3,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { createIsolatedTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createEmbeddedBrokeredHttp } from './embedded-brokered-http.js';
 import { createBrokeredHttpGrantStore } from './brokered-http-grants.js';
 import { brokeredDopplerBindingId } from './brokered-doppler-binding.js';
 import { referencedSnapshot } from './brokered-http-tool.js';
@@ -238,21 +239,39 @@ describe('project team routes', () => {
     });
     const managed = ctx.store.managedDevServers;
     const servers: { id: string; seen: Parameters<typeof managed.approve>[1] }[] = [];
-    for (const { name, usage } of rows) {
-      const secretBindings = [{ env: 'TOKEN', secretAlias: name }];
+    const { authorizeBuiltinSecrets } = createEmbeddedBrokeredHttp(
+      ctx.db,
+      ctx.store,
+      async () => {
+        throw new Error('Doppler should not be read');
+      },
+      async () => 'reader',
+      {},
+    );
+    for (const config of [
+      ...rows.map(({ name }) => ({ name, secretBindings: [{ env: 'TOKEN', secretAlias: name }] })),
+      {
+        name: 'mixed',
+        secretBindings: [
+          { env: 'TOKEN', secretAlias: 'TEAM_TOKEN' },
+          { env: 'OTHER', secretAlias: 'app/prd/PROVIDER_TOKEN' },
+        ],
+      },
+    ]) {
       const server = await managed.create({
         projectId: 'p1',
-        name,
         command: 'node server.mjs',
-        secretBindings,
+        ...config,
       });
       const seen = {
         providerAuthority: 'test-authority',
         command: server.command,
         workdir: server.workdir,
-        secretBindings,
+        secretBindings: config.secretBindings,
         approvedBy: 'reader',
-        requiredSecretPermission: usage === 'code' ? ('code' as const) : ('execute' as const),
+        requiredSecretPermission: await authorizeBuiltinSecrets('p1', config.secretBindings, () =>
+          Promise.resolve('reader'),
+        ),
       };
       expect(await managed.approve(server.id, seen)).toMatchObject({ approved: true });
       servers.push({ id: server.id, seen });
@@ -267,6 +286,11 @@ describe('project team routes', () => {
     await expect(grants.grant(inputs[0]!)).rejects.toThrow('Secret access changed');
     await expect(grants.grant(inputs[4]!)).rejects.toThrow('Secret access changed');
     await expect(managed.approve(servers[0]!.id, servers[0]!.seen)).resolves.toBeUndefined();
+    await expect(
+      authorizeBuiltinSecrets('p1', servers[3]!.seen.secretBindings!, () =>
+        Promise.resolve('reader'),
+      ),
+    ).rejects.toThrow('needs Code');
     await setRights(true);
     expect(await Promise.all(inputs.map((input) => grants.check(input)))).toEqual([
       false,
@@ -275,7 +299,7 @@ describe('project team routes', () => {
       true,
       false,
     ]);
-    expect(await managedApprovals()).toEqual([false, true, true]);
+    expect(await managedApprovals()).toEqual([false, true, true, false]);
     await setRights(false, false);
     await expect(grants.grant(inputs[1]!)).rejects.toThrow('Secret access changed');
     await expect(grants.grant(inputs[3]!)).rejects.toThrow('Secret access changed');
@@ -287,7 +311,7 @@ describe('project team routes', () => {
       false,
       false,
     ]);
-    expect(await managedApprovals()).toEqual([false, false, false]);
+    expect(await managedApprovals()).toEqual([false, false, false, false]);
     await grants.grant(inputs[0]!);
     // Previous versions could lose Code without touching the grant.
     await ctx.db

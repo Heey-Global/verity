@@ -375,9 +375,10 @@ export class ManagedDevServerStore {
   async revokeSecretApprovals(
     projectId: string,
     userId: string,
-    names: ReadonlySet<string>,
+    affectedNames: ReadonlySet<string>,
+    builtinNames: ReadonlySet<string>,
   ): Promise<void> {
-    if (names.size === 0) return;
+    if (builtinNames.size === 0) return;
     const approved = await this.db
       .selectFrom('managed_dev_servers')
       .select(['id', 'approved_secret_bindings'])
@@ -385,9 +386,14 @@ export class ManagedDevServerStore {
       .where('approved_by_user_id', '=', userId)
       .execute();
     const ids = approved
-      .filter(({ approved_secret_bindings }) =>
-        approved_secret_bindings?.some(({ secretAlias }) => names.has(secretAlias)),
-      )
+      .filter(({ approved_secret_bindings }) => {
+        const aliases = (approved_secret_bindings ?? []).map(({ secretAlias }) => secretAlias);
+        return (
+          aliases.some((name) => affectedNames.has(name)) ||
+          (aliases.some((name) => builtinNames.has(name)) &&
+            aliases.some((name) => !builtinNames.has(name)))
+        );
+      })
       .map(({ id }) => id);
     if (ids.length > 0)
       await this.db
