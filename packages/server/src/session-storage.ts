@@ -1,7 +1,4 @@
-import {
-  workspaceDependencyLinks,
-  type WorkspaceDependencyLinks,
-} from './dependency-workspace-links.js';
+import { workspaceDependencyLinks } from './dependency-workspace-links.js';
 import { dependencyInputIdentity } from './dependency-inputs.js';
 import {
   recordRecoveryHolds,
@@ -9,20 +6,14 @@ import {
   type RecoveryHolds,
   type DependencyCopyObservation,
 } from './dependency-recovery.js';
-import { digest, shareDependencyFiles } from './dependency-sharing.js';
-import { createHash, randomUUID } from 'node:crypto';
 import {
-  lstat,
-  mkdir,
-  open,
-  opendir,
-  readFile,
-  readdir,
-  readlink,
-  realpath,
-  rename,
-  rm,
-} from 'node:fs/promises';
+  atomicJson,
+  compareDependencyTrees,
+  reclaimPreservedDependencies,
+} from './preserved-dependencies.js';
+import { shareDependencyFiles } from './dependency-sharing.js';
+import { createHash } from 'node:crypto';
+import { lstat, open, opendir, readFile, readdir, realpath, rm } from 'node:fs/promises';
 import { basename, dirname, join, resolve, relative, isAbsolute } from 'node:path';
 import type { ProjectRecord, SessionRecord } from '@verity/store';
 import type { GitOutput } from './branches.js';
@@ -160,26 +151,6 @@ function ownsRetirement(entry: Retirement, session: SessionRecord): boolean {
     (entry.sessionId === null && basename(entry.path) === `code-${session.sessionId}`)
   );
 }
-async function atomicJson(path: string, value: unknown): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  if ((await lstat(dirname(path))).isSymbolicLink())
-    throw new Error('Storage journal is a symlink');
-  const temp = `${path}.${randomUUID()}.tmp`;
-  const file = await open(temp, 'wx', 0o600);
-  try {
-    await file.writeFile(JSON.stringify(value));
-    await file.sync();
-  } finally {
-    await file.close();
-  }
-  await rename(temp, path);
-  const dir = await open(dirname(path), 'r');
-  try {
-    await dir.sync();
-  } finally {
-    await dir.close();
-  }
-}
 async function optionalFile(path: string): Promise<string | null> {
   try {
     return await readFile(path, 'utf8');
@@ -295,113 +266,6 @@ async function linksOnly(modules: string): Promise<boolean> {
       if (!scoped.isSymbolicLink()) return false;
   }
   return true;
-}
-
-/** Beside `verity-dependencies-preserved` in a worktree's Git directory, so it
- *  goes with the worktree: when this collector first saw each preserved copy. */
-const PRESERVED_JOURNAL = 'verity-dependencies-preserved.observed.json';
-async function readObservations(path: string): Promise<Record<string, number>> {
-  try {
-    const stat = await lstat(path);
-    // A journal that is not a regular file is replaced, never read through.
-    if (!stat.isFile()) return {};
-    const value = JSON.parse(await readFile(path, 'utf8')) as unknown;
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) return {};
-    return Object.fromEntries(
-      Object.entries(value).filter(
-        ([name, at]) =>
-          PRESERVED_COPY.test(name) && typeof at === 'number' && Number.isFinite(at) && at > 0,
-      ),
-    );
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
-    // A corrupt journal restarts the window; it never shortens it.
-    if (error instanceof SyntaxError) return {};
-    throw error;
-  }
-}
-const PRESERVED_COPY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
-
-export async function compareDependencyTrees(
-  privatePath: string,
-  sharedPath: string,
-  signal: AbortSignal,
-  roots: { local: string; shared: string; workspaceLinks?: WorkspaceDependencyLinks } = {
-    local: privatePath,
-    shared: sharedPath,
-  },
-  links: 'exact' | 'content-free' = 'exact',
-): Promise<number> {
-  signal.throwIfAborted();
-  const [local, shared] = await Promise.all([lstat(privatePath), lstat(sharedPath)]);
-  // A removed link takes nothing but its own text with it; its target stays.
-  // Callers that delete a tree which is no longer resolved from (preserved
-  // copies) may therefore accept any link where the shared tree has one.
-  if (links === 'content-free' && local.isSymbolicLink()) {
-    if (!shared.isSymbolicLink()) throw new Error('Dependency link differs');
-    return 0;
-  }
-  if (local.isSymbolicLink()) {
-    const workspace = roots.workspaceLinks?.get(relative(roots.local, privatePath));
-    if (workspace) {
-      if (
-        !shared.isSymbolicLink() ||
-        (await realpath(privatePath)) !== workspace.local ||
-        (await realpath(sharedPath)) !== workspace.shared
-      )
-        throw new Error('Workspace dependency link differs from its declared source');
-      return 0;
-    }
-    if (!shared.isSymbolicLink() || (await readlink(privatePath)) !== (await readlink(sharedPath)))
-      throw new Error('Dependency link differs');
-    const target = await readlink(privatePath);
-    const localRelative = relative(roots.local, resolve(dirname(privatePath), target));
-    const sharedRelative = relative(roots.shared, resolve(dirname(sharedPath), target));
-    const internal =
-      !isAbsolute(target) &&
-      !isAbsolute(localRelative) &&
-      !isAbsolute(sharedRelative) &&
-      localRelative !== '..' &&
-      !localRelative.startsWith('../') &&
-      sharedRelative !== '..' &&
-      !sharedRelative.startsWith('../');
-    if (!internal && (await realpath(privatePath)) !== (await realpath(sharedPath)))
-      throw new Error('Dependency link resolves to different source trees');
-    return 0;
-  }
-  if (local.isDirectory() && shared.isDirectory()) {
-    let bytes = 0;
-    const entries = (await readdir(privatePath))
-      .filter((entry) => entry !== '.package-lock.json' || !privatePath.endsWith('/node_modules'))
-      .sort();
-    const sharedEntries = (await readdir(sharedPath))
-      .filter((entry) => entry !== '.package-lock.json' || !sharedPath.endsWith('/node_modules'))
-      .sort();
-    if (JSON.stringify(entries) !== JSON.stringify(sharedEntries))
-      throw new Error('Dependency directory entries differ');
-    for (const entry of entries) {
-      if (entry === '.package-lock.json' && privatePath.endsWith('/node_modules')) continue; // npm-generated installation receipt, never source.
-      bytes += await compareDependencyTrees(
-        join(privatePath, entry),
-        join(sharedPath, entry),
-        signal,
-        roots,
-        links,
-      );
-    }
-    return bytes;
-  }
-  if (
-    !local.isFile() ||
-    !shared.isFile() ||
-    local.size !== shared.size ||
-    // Shared inventories are read-only; write bits never carry an edit.
-    (local.mode & 0o555) !== (shared.mode & 0o555) ||
-    (await digest(privatePath, signal)) !== (await digest(sharedPath, signal))
-  ) {
-    throw new Error('Dependency has local edits or no shared copy');
-  }
-  return local.blocks * 512;
 }
 
 export class SessionStorage {
@@ -1074,9 +938,6 @@ export class SessionStorage {
         linkWorkspacePackages(root, path);
     }
   }
-  /** A preserved tree is recovery data until comparison proves it redundant.
-   * Missing receipts and retired inventories never become deletion authority
-   * merely because a session or an observation has grown old. */
   private async reclaimPreservedDependencies(
     root: string,
     path: string,
@@ -1089,70 +950,14 @@ export class SessionStorage {
       root,
       (await git(['-C', path, 'rev-parse', '--absolute-git-dir'])).trim(),
     );
-    if (dirname(gitDir) !== join(root, '.git', 'worktrees') || (await realpath(gitDir)) !== gitDir)
-      throw new Error('Worktree Git directory is unknown or symlinked');
-    const preserved = join(gitDir, 'verity-dependencies-preserved');
-    const journal = join(gitDir, PRESERVED_JOURNAL);
-    if (!(await exists(preserved))) {
-      if (!this.deps.dryRun && (await exists(journal))) await rm(journal);
-      return;
-    }
-    if ((await realpath(preserved)) !== preserved)
-      throw new Error('Preserved dependency directory is symlinked');
-    const seen = await readObservations(journal);
-    const observed: Record<string, number> = {};
-    const now = this.passStartedAt;
-    let reachedAll = false;
-    try {
-      for (const entry of await readdir(preserved, { withFileTypes: true })) {
-        signal.throwIfAborted();
-        if (!entry.isDirectory() || !PRESERVED_COPY.test(entry.name)) continue;
-        const copy = join(preserved, entry.name);
-        // A clock that moved backwards must not extend the window indefinitely.
-        const since = Math.min(seen[entry.name] ?? now, now);
-        observed[entry.name] = since;
-        try {
-          const receipt = await optionalFile(join(copy, '.verity-install.json'));
-          const identity = (JSON.parse(receipt ?? 'null') as { identity?: unknown } | null)
-            ?.identity;
-          if (typeof identity !== 'string' || !/^[a-f0-9]{64}$/u.test(identity))
-            throw new Error('Preserved dependencies have no installation receipt');
-          const central = join(root, '.git', 'verity-dependencies', identity, 'node_modules');
-          if (!(await exists(central)) || (await realpath(central)) !== central)
-            throw new Error('Central installation for preserved dependencies is unavailable');
-          const before = await lstat(copy);
-          const bytes = await compareDependencyTrees(
-            copy,
-            central,
-            signal,
-            { local: copy, shared: central },
-            'content-free',
-          );
-          signal.throwIfAborted();
-          const latest = await lstat(copy);
-          if (latest.ino !== before.ino || latest.dev !== before.dev)
-            throw new Error('Dependency root changed');
-          report.comparedDependencyBytes += bytes;
-          if (!this.deps.dryRun) await rm(copy, { recursive: true });
-          report.dependenciesRemoved.push(copy);
-          delete observed[entry.name];
-        } catch (error) {
-          report.blockers.push({
-            path: copy,
-            reason: error instanceof Error ? error.message : String(error),
-          });
-          signal.throwIfAborted();
-        }
-      }
-      reachedAll = true;
-    } finally {
-      // Keep first observations of copies not yet reached when a pass stops at
-      // its budget or fails, so an interrupted pass never resets their clock.
-      const next = { ...(reachedAll ? {} : seen), ...observed };
-      // Rewrite only on change: continuation passes would otherwise sync every journal.
-      if (!this.deps.dryRun && JSON.stringify(next) !== JSON.stringify(seen))
-        await atomicJson(journal, next);
-    }
+    await reclaimPreservedDependencies(
+      root,
+      gitDir,
+      report,
+      signal,
+      this.passStartedAt,
+      this.deps.dryRun,
+    );
   }
   /** Idle age permits comparison, never deletion of unknown package edits.
    *  Only a byte-identical reference permits removing a private installation;

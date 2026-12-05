@@ -494,6 +494,7 @@ describe('dependency copy capacity admission', () => {
     const result = f.run('install');
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain('Dependency recovery budget exceeded: at least ');
+    expect(result.stderr).toContain('verity dependencies recovery discard <id>');
     // An unknown replacement must be prepared before its recovery allowance is known.
     expect(readFileSync(f.called, 'utf8').match(/\nci\n/g)).toHaveLength(2);
     expect(readFileSync(join(active, 'patch'), 'utf8')).toBe('unique active edit');

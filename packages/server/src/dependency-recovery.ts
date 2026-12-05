@@ -83,14 +83,14 @@ async function readCopyObservation(
   }
 }
 
-async function readBoundedJson(path: string): Promise<unknown> {
+export async function readBoundedJson(path: string, maximumBytes = MAX_BYTES): Promise<unknown> {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = await file.stat();
-    if (!stat.isFile() || stat.size > MAX_BYTES) return;
-    const buffer = Buffer.alloc(MAX_BYTES + 1);
+    if (!stat.isFile() || stat.size > maximumBytes) return;
+    const buffer = Buffer.alloc(maximumBytes + 1);
     const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
-    if (bytesRead > MAX_BYTES) return;
+    if (bytesRead > maximumBytes) return;
     return JSON.parse(buffer.subarray(0, bytesRead).toString('utf8')) as unknown;
   } finally {
     await file.close();

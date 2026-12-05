@@ -11,7 +11,8 @@ import {
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import type { ProjectRecord, SessionRecord } from '../packages/store/src/index.js';
-import { SessionStorage, compareDependencyTrees } from '../packages/server/src/session-storage.js';
+import { SessionStorage } from '../packages/server/src/session-storage.js';
+import { compareDependencyTrees } from '../packages/server/src/preserved-dependencies.js';
 import { workspaceDependencyLinks } from '../packages/server/src/dependency-workspace-links.js';
 import { fixture as dependencyFixture, env as dependencyEnv } from './dependency-fixture.js';
 
