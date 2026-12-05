@@ -146,6 +146,7 @@ export function AiAccountView({ client, id }: { client: VerityClient; id: string
     });
 
   const managed = account?.managed === true;
+  const shared = account?.shared === true;
   // An expired account is signed in again first; renaming can wait.
   const expired = account?.signIn === 'expired';
   const renameRow = <Row leading={{ icon: 'edit-2' }} title="Rename" onPress={rename} />;
@@ -171,13 +172,7 @@ export function AiAccountView({ client, id }: { client: VerityClient; id: string
                 ),
               }}
               title={name}
-              subtitle={
-                managed
-                  ? 'Managed by the server administrator'
-                  : provider === 'opencode'
-                    ? (account.baseUrl ?? 'Personal')
-                    : 'Personal'
-              }
+              subtitle={managed ? 'Managed by the server administrator' : 'Personal'}
               trailing={accountSignInTag(account.signIn)}
             />
             {managed ? null : (
@@ -207,26 +202,30 @@ export function AiAccountView({ client, id }: { client: VerityClient; id: string
           </Group>
           {managed ? (
             <Text variant="bodySmall" tone="muted">
-              {expired
-                ? 'Its sign-in expired. Ask your administrator to sign it in again; until then your turns cannot use it.'
-                : 'The administrator signed this account in for you. Signing in again and removing it happen there; you can use it and make it your default.'}
+              {shared
+                ? 'The administrator shares this OpenCode access with you and others. Your use is counted for you. An OpenCode provider of your own takes its place.'
+                : expired
+                  ? 'Its sign-in expired. Ask your administrator to sign it in again; until then your turns cannot use it.'
+                  : 'The administrator signed this account in for you. Signing in again and removing it happen there; you can use it and make it your default.'}
             </Text>
           ) : null}
-          <SettingsGroup title="Use">
-            <SettingsListPanel>
-              <Row
-                title={`Default for ${providerTitle}`}
-                subtitle="New sessions start on this account"
-                trailing={
-                  <Toggle
-                    value={account.isDefault}
-                    disabled={busy || (account.isDefault && !canUnsetDefault)}
-                  />
-                }
-                onPress={toggleDefault}
-              />
-            </SettingsListPanel>
-          </SettingsGroup>
+          {shared ? null : (
+            <SettingsGroup title="Use">
+              <SettingsListPanel>
+                <Row
+                  title={`Default for ${providerTitle}`}
+                  subtitle="New sessions start on this account"
+                  trailing={
+                    <Toggle
+                      value={account.isDefault}
+                      disabled={busy || (account.isDefault && !canUnsetDefault)}
+                    />
+                  }
+                  onPress={toggleDefault}
+                />
+              </SettingsListPanel>
+            </SettingsGroup>
+          )}
         </>
       )}
       {confirmSheet}

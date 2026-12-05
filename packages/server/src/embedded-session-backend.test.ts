@@ -34,6 +34,7 @@ function fixture() {
   const store = {
     getProject: vi.fn(async () => project),
     getProjectSettings: vi.fn(async () => undefined),
+    sharedOpenCode: { closeOpenTurns: vi.fn().mockResolvedValue(undefined) },
   };
   const runtime: Context['runtime'] = {
     log: { warn: vi.fn() } as unknown as Context['runtime']['log'],

@@ -19,6 +19,7 @@ import { providerConnectionsMigration } from './provider-connections-migration.j
 import { invitationManagedAccountMigration } from './invitation-managed-account-migration.js';
 import { providerSignInStateMigration } from './provider-sign-in-state-migration.js';
 import { qaMetricsMigration } from './qa-metrics-migration.js';
+import { sharedOpenCodeAccessMigration } from './shared-opencode-access-migration.js';
 import { sessionProcessReportsMigration } from './session-process-reports-migration.js';
 import { sessionEventStatsDeleteMigration } from './session-event-stats-delete-migration.js';
 import { sql, type Kysely } from 'kysely';
@@ -812,3 +813,4 @@ migrations['0256_secret_usage_audit'] = {
 migrations['0257_provider_connections'] = providerConnectionsMigration;
 migrations['0258_invitation_managed_account'] = invitationManagedAccountMigration;
 migrations['0259_provider_sign_in_state'] = providerSignInStateMigration;
+migrations['0260_shared_opencode_access'] = sharedOpenCodeAccessMigration;

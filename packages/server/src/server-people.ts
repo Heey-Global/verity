@@ -1,3 +1,5 @@
+import { openCodeAccessFor, openCodeProviderFor } from './opencode-access.js';
+import { installSharedOpenCode } from './shared-opencode-routes.js';
 import {
   installManagedProviderAccounts,
   type ManagedProviderAccounts,
@@ -137,11 +139,12 @@ export async function modelAccounts(store: EventStore, viewer: string | undefine
   const usesInstance = viewer === undefined || viewer === legacyAdministratorId;
   const own = viewer === undefined ? [] : await store.userProviderConnections.status(viewer);
   const owns = (provider: string) => own.some((connection) => connection.provider === provider);
-  const ownOpenCode = own.find((connection) => connection.provider === 'opencode');
   const instanceOpenCode =
     settings?.opencodeBaseUrl?.trim() && settings.opencodeApiKey?.trim()
       ? selectedOpenCodeModels(settings)
       : [];
+  // Their own key, else the shared access granted to them (ADR 0023 §3b).
+  const openCode = viewer === undefined ? undefined : await openCodeProviderFor(store, viewer);
   return {
     claude:
       owns('claude') ||
@@ -149,8 +152,8 @@ export async function modelAccounts(store: EventStore, viewer: string | undefine
     codex: owns('codex') || (usesInstance && (settings?.codexAuthJson ?? '').trim().length > 0),
     // A person's own OpenCode provider replaces the instance one for them.
     openCode:
-      ownOpenCode !== undefined
-        ? (ownOpenCode.models ?? '').split('\n').filter(Boolean)
+      openCode !== undefined
+        ? (openCode.models ?? '').split('\n').filter(Boolean)
         : usesInstance
           ? instanceOpenCode
           : [],
@@ -280,11 +283,12 @@ export function peopleDirectQueries(ctx: ServerContext, availableModels: Availab
           (id) => id.startsWith('codex/') && id !== CODEX_DEFAULT_MODEL,
         ),
       openCode: async () => {
-        if (userId !== undefined) {
-          const own = await deps.eventStore.userProviderConnections.get(userId, 'opencode');
-          const baseUrl = own?.baseUrl?.trim();
-          if (own !== undefined && baseUrl) return { baseUrl, apiKey: own.credential };
-        }
+        // Their own key or the shared access granted to them; the instance
+        // owner's is the instance one.
+        const access =
+          userId === undefined ? undefined : await openCodeAccessFor(deps.eventStore, userId);
+        const ownUrl = access?.baseUrl?.trim();
+        if (access !== undefined && ownUrl) return { baseUrl: ownUrl, apiKey: access.apiKey };
         if (!instance) return undefined;
         const settings = await veritySettingsStore(deps.eventStore).getVeritySettings();
         const baseUrl = settings?.opencodeBaseUrl?.trim();
@@ -340,6 +344,10 @@ export function installPeople(
     persist: persistPersonal,
   });
   installManagedProviderAccounts(app, ctx, { agentLogin, accounts: managedAccounts });
+  installSharedOpenCode(app, ctx, {
+    persist: persistPersonal,
+    listOpenCodeModels: (baseUrl, apiKey) => fetchOpenCodeModels(baseUrl, apiKey),
+  });
   const revokeMember = createMemberRevocation({
     store: deps.eventStore,
     dequeue: (sessionId, id) => conductor.dequeue(sessionId, id),

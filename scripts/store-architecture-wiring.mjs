@@ -217,6 +217,7 @@ export function isStoreGetterWiring(expression, member) {
     case 'SessionMoveStore':
       return args.length === 1;
     case 'UserProviderConnectionStore':
+    case 'SharedOpenCodeStore':
     case 'UserDopplerConnectionStore':
     case 'DopplerConnectionStore':
     case 'UserGithubAuthorizationStore':

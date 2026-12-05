@@ -122,6 +122,9 @@ const providerConnectionSchema = z.object({
   label: z.string().nullable().default(null),
   /** Signed in by the administrator and given to this person (ADR 0023 §3a). */
   managed: z.boolean().default(false),
+  /** The administrator's shared OpenCode access, granted to this person (§3b).
+   *  Managed like an assigned account, but serving others too. */
+  shared: z.boolean().default(false),
   /** The account new sessions start on; older servers had one per provider. */
   isDefault: z.boolean().default(true),
   signIn: signInStateSchema,

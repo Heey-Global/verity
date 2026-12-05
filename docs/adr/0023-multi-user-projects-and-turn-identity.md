@@ -452,7 +452,7 @@ OpenCode/provider access, transcription, or a shared MCP connection as an
 instance or project service. Such a service has its own connection, allowed
 users/projects, revocation policy, and usage attribution. Selecting it must be
 visible in the UI. It is not an implicit fallback to an administrator's
-personal account.
+personal account. Section 3b specifies the shared OpenCode access.
 
 OpenCode is an execution backend, not itself a universal billing account. A
 shared deployment must isolate its execution state and bind the actual
@@ -594,6 +594,59 @@ invitation id; the invitation records who redeemed it. A managed account
 whose sign-in turns expired is audited once per expiry, with the system as
 initiator and its holder as assignee. As elsewhere in
 section 3, no upstream account identifier or label is written into audit
+payloads.
+
+### 3b. Shared OpenCode access
+
+_Amendment, 2026-12._ Section 3 lets an administrator provide shared
+OpenCode/provider access as a service. This section specifies it.
+
+**Why OpenCode, and not Claude or Codex.** A Claude or Codex subscription is
+held by one person under its provider's terms, which is why a managed account
+(section 3a) serves exactly one person and is never pooled. OpenCode reaches a
+provider through an API key billed by use; such a key may serve several
+people. Subscriptions therefore stay exclusive, and only an OpenCode provider
+key is shared.
+
+**What is shared.** An instance has at most one shared OpenCode access: a
+provider address, its key and the models the provider listed for that key.
+Only this upstream key is shared. OpenCode's own state, its sessions and its
+configuration stay per person and per sandbox, as for a person's own key; the
+gateway holds the key and each sandbox sees only its placeholder.
+
+**Who may use it.** The administrator grants it to selected people or switches
+on **All members**, which also covers people who join later. The access never
+serves the administrator who owns the instance login: their OpenCode is the
+instance settings, which stay theirs.
+
+**Resolution.** A person's OpenCode is their own key; otherwise the shared
+access, when it is granted to them; otherwise none, and an OpenCode turn is
+refused with the existing "connect your account" message. Nobody falls back to
+the administrator's personal key or the instance login. The resolution is the
+same for the gateway's personal section, the person's sandbox configuration,
+their model list and server-side OpenCode calls made for them.
+
+**Visibility.** In a member's account list the access is a managed account, as
+in section 3a, and reads "Managed" like an assigned Claude or Codex account;
+their own accounts read "Personal". The model picker names it beside the
+OpenCode heading. A member can add their own key at any time, which then takes
+its place.
+
+**Revocation.** Revoking a person, switching off All members or removing the
+access takes effect on the next gateway projection: the person's projected
+OpenCode entry and their sandbox's model file go away, and a running turn gets
+nothing from the gateway from then on. A disabled or removed person is never
+served.
+
+**Attribution.** Each OpenCode turn the shared access serves is recorded with
+its person, session and model when it starts; its token counts are added from
+the turn's result. The administrator sees the tokens per person and model over
+the last 7 and 30 days. Verity knows no provider prices, so it reports tokens,
+not amounts, and sets no limit. Removing the access removes its recorded use.
+
+**Audit.** Saving, granting, revoking, switching All members and removing the
+access are audited with the acting administrator, the access id and the person
+granted or revoked. Its address, label and key are never written into audit
 payloads.
 
 ### 4. Execution isolation and gateway routing

@@ -989,7 +989,7 @@ it('keeps the existing OpenCode account connected when all models are disabled',
     }),
   });
   render(<AiAccountsView client={client} />);
-  const openCode = await screen.findByLabelText(/^OpenCode(,|$)/);
+  const openCode = await screen.findByLabelText(rowLabel('provider.example.test'));
   expect(within(openCode).getByLabelText(/^Connected(,|$)/)).toBeOnTheScreen();
 });
 
