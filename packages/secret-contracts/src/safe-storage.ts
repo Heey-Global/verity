@@ -155,7 +155,13 @@ export const safeImportBindingSchema = z
     version: positiveVersionSchema,
     importKeyId: secretContractIdSchema,
   })
-  .strict();
+  .strict()
+  .superRefine((binding, ctx) => {
+    // As in the stored record: a project key is only ever the secret's own project's.
+    if (binding.owner.kind === 'project' && binding.owner.projectId !== binding.projectId) {
+      ctx.addIssue({ code: 'custom', path: ['owner'], message: 'owner is another project' });
+    }
+  });
 export type SafeImportBinding = z.infer<typeof safeImportBindingSchema>;
 
 export const SAFE_IMPORT_SUITE = 'X25519-HKDF-SHA256-AES256GCM' as const;

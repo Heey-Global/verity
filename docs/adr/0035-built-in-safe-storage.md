@@ -104,11 +104,13 @@ source either way.
 ### Value transfer from the app
 
 The app encrypts a new value for the Safe's import key; the Server forwards
-only ciphertext. The scheme follows HPKE base mode with fixed primitives,
-named `X25519-HKDF-SHA256-AES256GCM` in the envelope:
+only ciphertext. The scheme is modelled on HPKE base mode but is not
+RFC 9180 compatible; the steps below and `safeImportKdfInfo` define it. The
+envelope names it `X25519-HKDF-SHA256-AES256GCM`:
 
 1. The app creates an ephemeral X25519 key pair and computes the shared secret
-   with the Safe's import public key.
+   with the Safe's import public key. The Safe rejects an all-zero shared
+   secret.
 2. HKDF-SHA256 derives 44 bytes from the shared secret. The salt is the raw
    ephemeral public key followed by the raw import public key (`enc ‖ pkR`,
    32 bytes each). The info is the label `verity-safe-import/v1`, a newline and
@@ -153,8 +155,12 @@ nothing in this step uses them. Owner keys keep room for a system owner.
 
 - The Server owns membership and the usage rule. A compromised Server can deny
   use, approve use for an agent it controls, or restore an older stored
-  ciphertext of a secret, but it cannot read a value or create a value the
-  person did not send.
+  ciphertext of a secret, but it cannot read a value.
+- The import scheme does not authenticate the sender. The import key is
+  public, so a compromised Server can store a value of its own choosing, for
+  example a token for an account it controls. The binding only stops it from
+  redirecting or replaying a value a person sent. Signing imports with a
+  device-held key belongs to the per-use device approval of ADR 0034 step 5.
 - The Server holds no key that opens built-in values. Root on the shared host
   can still read the Safe's volume and memory, as ADR 0034 notes.
 - The import key's first fingerprint comes through the Server (trust on first

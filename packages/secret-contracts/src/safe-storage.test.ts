@@ -135,6 +135,16 @@ describe('safe import', () => {
     importKeyId: 'imp_1',
   };
 
+  // Otherwise the Safe would encrypt an import under another project's data key.
+  it("rejects another project's key owner", () => {
+    expect(
+      safeImportBindingSchema.safeParse({
+        ...binding,
+        owner: { kind: 'project', projectId: 'website' },
+      }).success,
+    ).toBe(false);
+  });
+
   it('binds every field the app and the Safe agree on', () => {
     expect(safeImportBindingSchema.safeParse(binding).success).toBe(true);
     for (const field of Object.keys(safeImportBindingSchema.shape)) {
