@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.99.8](https://github.com/Heey-Global/verity/compare/mobile-v1.99.7...mobile-v1.99.8) (2026-12-05)
+
+
+### Bug Fixes
+
+* **mobile:** order the Updates screen app, server, database ([#3316](https://github.com/Heey-Global/verity/issues/3316)) ([40a4c19](https://github.com/Heey-Global/verity/commit/40a4c1952369f2518cf002950dcd5366a3fc2e7c))
+
 ## [1.99.7](https://github.com/Heey-Global/verity/compare/mobile-v1.99.6...mobile-v1.99.7) (2026-12-05)
 
 
