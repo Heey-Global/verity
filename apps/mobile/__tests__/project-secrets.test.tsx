@@ -170,3 +170,18 @@ it('switches the secret on in projects the person manages', async () => {
   fireEvent(screen.getByLabelText('Admin dashboard'), 'valueChange', true);
   await waitFor(() => expect(safeSecrets.share).toHaveBeenCalledWith('shop', 'stripe', 'admin'));
 });
+
+it('reports a delete the Server refused and keeps the secret', async () => {
+  const { client, safeSecrets } = fakeClient({ manage: true });
+  const { VerityApiError } = jest.requireActual('@verity/mobile');
+  safeSecrets.remove.mockRejectedValueOnce(
+    new VerityApiError(409, 'changed', { code: 'secret_changed' }),
+  );
+  render(<ProjectSecretView client={client} projectId="shop" secretId="stripe" />);
+  fireEvent.press(await screen.findByText('Delete secret'));
+  fireEvent.press(await screen.findByText('Delete'));
+  expect(
+    await screen.findByText('The secret changed in the meantime. Open it again.'),
+  ).toBeTruthy();
+  expect(mockRouter.back).not.toHaveBeenCalled();
+});

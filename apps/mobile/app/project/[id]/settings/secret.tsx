@@ -113,18 +113,29 @@ export function ProjectSecretView({
       setSaving(false);
     }
   };
+  // The confirmation stays open on failure and leaves the message to this screen.
+  const reported = async (work: () => Promise<void>, fallback: string) => {
+    setError(undefined);
+    try {
+      await work();
+    } catch (caught) {
+      setError(safeSecretErrorMessage(caught, fallback));
+      throw caught;
+    }
+  };
   const remove = () => {
     const where = [projectName(projectId), ...sharedWith.map(projectName)];
     confirm({
       title: `Delete ${secret.name}?`,
-      message: `Agents in ${where.join(' and ')} can no longer use it. The value cannot be recovered.`,
+      message: `Agents in ${[where.slice(0, -1).join(', '), where.at(-1)].filter(Boolean).join(' and ')} can no longer use it. The value cannot be recovered.`,
       confirmLabel: 'Delete',
       destructive: true,
       afterSheet: true,
-      onConfirm: async () => {
-        await client.safeSecrets.remove(projectId, secret.id, secret.version);
-        router.back();
-      },
+      onConfirm: () =>
+        reported(async () => {
+          await client.safeSecrets.remove(projectId, secret.id, secret.version);
+          router.back();
+        }, 'Could not delete the secret'),
     });
   };
   const leave = () =>
@@ -134,10 +145,11 @@ export function ProjectSecretView({
       confirmLabel: 'Remove',
       destructive: true,
       afterSheet: true,
-      onConfirm: async () => {
-        await client.safeSecrets.leave(projectId, secret.id);
-        router.back();
-      },
+      onConfirm: () =>
+        reported(async () => {
+          await client.safeSecrets.leave(projectId, secret.id);
+          router.back();
+        }, 'Could not remove the secret from this project'),
     });
 
   return (

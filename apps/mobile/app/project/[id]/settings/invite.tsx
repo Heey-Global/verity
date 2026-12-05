@@ -182,7 +182,7 @@ export function InviteView({
       {secrets.length > 0 ? (
         <Text variant="bodySmall" tone="muted">
           {usableSecrets === 0
-            ? `With these rights, ${named === '' ? 'their' : `${named}’s`} agents cannot use this project's secrets.`
+            ? `With these rights, ${named === '' ? 'their' : `${named}’s`} agents cannot use this project’s secrets.`
             : `With these rights, ${named === '' ? 'their' : `${named}’s`} agents can use ${usableSecrets} ${usableSecrets === 1 ? 'secret' : 'secrets'} of this project after approval. ${named === '' ? 'They never see' : `${named} never sees`} the values.`}
         </Text>
       ) : null}
