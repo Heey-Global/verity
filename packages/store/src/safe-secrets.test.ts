@@ -258,8 +258,8 @@ describe('SafeSecretStore', () => {
 });
 
 // A recorded change sits inside a project's hash chain; reverting the kind would delete
-// it and break every later link, which reads as tampering. Without one, 0260 reverts.
-it('reverts 0260 only while no secret change is recorded', async () => {
+// it and break every later link, which reads as tampering. Without one, 0261 reverts.
+it('reverts 0261 only while no secret change is recorded', async () => {
   const raw = createRawDb();
   try {
     const migrator = new Migrator({ db: raw.db, provider: migrationProvider });
@@ -272,12 +272,12 @@ it('reverts 0260 only while no secret change is recorded', async () => {
         raw.db,
       );
     await recordChange();
-    const blocked = await migrator.migrateTo('0259_provider_sign_in_state');
+    const blocked = await migrator.migrateTo('0260_shared_opencode_access');
     expect(blocked.error).toEqual(
       expect.objectContaining({ message: expect.stringContaining('cannot be reverted') }),
     );
     await sql`delete from secret_audit_events`.execute(raw.db);
-    const reverted = await migrator.migrateTo('0259_provider_sign_in_state');
+    const reverted = await migrator.migrateTo('0260_shared_opencode_access');
     if (reverted.error) throw new Error('Downgrade failed', { cause: reverted.error });
     await expect(recordChange()).rejects.toThrow();
     const again = await migrator.migrateToLatest();
