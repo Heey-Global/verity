@@ -134,12 +134,16 @@ find out which major the database container runs:
 ```sh
 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.managed.yml \
   --profile managed stop verity-updater
-# FROM, TO and ID (the first eight characters of updateId), read from the record
+# FROM, TO and ID (the first eight characters of updateId), read from the record.
+# Stop here if this prints an error instead of the upgrade.
 eval "$(docker run --rm -v "$STATE_VOLUME":/state:ro --entrypoint node "$UPDATER_IMAGE" -e '
   const r = JSON.parse(require("node:fs").readFileSync("/state/postgres-upgrade.json", "utf8"));
-  console.log(`FROM=${r.fromMajor} TO=${r.toMajor} ID=${r.updateId.slice(0, 8)}`);')"
-[[ "$FROM" =~ ^[0-9]+$ && "$TO" =~ ^[0-9]+$ && "$ID" =~ ^[0-9a-f]{8}$ ]] \
-  && echo "$FROM -> $TO ($ID)" || echo 'the record does not name the upgrade; stop'
+  const id = String(r.updateId).slice(0, 8);
+  if (!Number.isInteger(r.fromMajor) || !Number.isInteger(r.toMajor) || !/^[0-9a-f]{8}$/.test(id)) {
+    console.error("the record does not name the upgrade; stop");
+    process.exit(1);
+  }
+  console.log(`FROM=${r.fromMajor} TO=${r.toMajor} ID=${id}`);')" && echo "$FROM -> $TO ($ID)"
 docker inspect -f '{{.Config.Image}}' "$PG"             # postgres:<major>-alpine@…
 docker exec "$PG" psql -U verity -d verity -tAc 'show server_version'   # if it runs
 ```
