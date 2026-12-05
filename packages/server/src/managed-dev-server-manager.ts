@@ -7,6 +7,7 @@ import {
   verifyRecoveryInstances,
 } from './managed-dev-server-recovery.js';
 import {
+  assertManagedLogReader,
   currentManagedProviderSnapshot,
   managedProviderApproved,
   managedRunApproved,
@@ -550,8 +551,6 @@ export class ManagedDevServerManager {
         by !== 'agent',
       );
     if (by === 'operator' || entry.secretBindings.length > 0) {
-      // Switching an entry on is the operator's own act and approves what runs,
-      // after the app showed the command (first approval goes through approve()).
       if (!entry.approved)
         throw new ManagedDevServerError('Review and approve the command first', 409);
     }
@@ -694,7 +693,6 @@ export class ManagedDevServerManager {
       (!entry.approved || !(await managedProviderApproved(this.options, entry)))
     )
       throw new ManagedDevServerError('Review and approve the command first', 409);
-    // Also before stopping: someone else's approval must not cost the running server.
     this.assertOwnApproval(entry, by, person);
     await this.locked(context.project.id, async () => {
       const instance = (await this.servers.listInstances({ serverId: entry.id, sessionId }))[0];
@@ -744,11 +742,12 @@ export class ManagedDevServerManager {
     return this.viewOf(sessionId, entry.id);
   }
 
-  async logs(sessionId: string, idOrName: string, lines = 300): Promise<string> {
+  async logs(sessionId: string, idOrName: string, requester: string, lines = 300): Promise<string> {
     const { project } = await this.context(sessionId);
     const entry = await this.entry(project.id, idOrName);
     const instance = (await this.servers.listInstances({ serverId: entry.id, sessionId }))[0];
     if (!instance) return '';
+    await assertManagedLogReader(this.options.store, instance, requester);
     return this.options.runtime.managedServerLogs(
       await this.inSandbox(project, instance.lastRunUserId),
       instance.id,
@@ -822,8 +821,7 @@ export class ManagedDevServerManager {
     return view;
   }
 
-  /** The project as seen from the sandbox a server runs in: its container is that
-   *  sandbox's. Every runtime call for an instance goes through this. */
+  /** Route runtime calls through the container that owns the instance. */
   private async inSandbox(
     project: ProjectRecord,
     userId: string | null,
@@ -856,13 +854,7 @@ export class ManagedDevServerManager {
     return person;
   }
 
-  /**
-   * Secrets resolve through the starter's own connection (ADR 0023 §3): they
-   * start it only on a command they approved themselves, never on another
-   * person's approval. Approvals from before the approver was recorded were
-   * assigned to the administrator by migration; one still without an approver
-   * admits no person's start.
-   */
+  /** Secret-bearing starts require the runner’s own approval (ADR 0023 §3). */
   private assertOwnApproval(
     entry: ManagedDevServerRecord,
     by: StartedBy,
@@ -1039,10 +1031,15 @@ export class ManagedDevServerManager {
     try {
       if (secretBindings.length > 0) {
         const queued = instance.detail === WAKING_DETAIL;
-        const approval = async () =>
-          by === 'recovery' && !(await managedRunProviderCurrent(this.options.store, instance))
-            ? undefined
-            : approvedManagedRunAuthority(this.options.store, instance, queued, runAs);
+        const approval = async () => {
+          const current =
+            by !== 'recovery' || (await managedRunProviderCurrent(this.options.store, instance));
+          if (current === undefined)
+            throw new ManagedDevServerError('Secret access could not be verified.', 503);
+          return current
+            ? approvedManagedRunAuthority(this.options.store, instance, queued, runAs)
+            : undefined;
+        };
         const approvedAuthority = await approval();
         if (
           approvedAuthority === undefined ||
@@ -1069,6 +1066,8 @@ export class ManagedDevServerManager {
         runAuthority = approvedAuthority;
       }
     } catch (error) {
+      if (by === 'recovery' && error instanceof ManagedDevServerError && error.statusCode === 503)
+        return;
       await this.servers.updateInstance(instance.id, {
         desired: 'stopped',
         state: 'crashed',

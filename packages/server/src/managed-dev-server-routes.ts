@@ -126,7 +126,7 @@ export function registerManagedDevServerRoutes(
     if (!m) return;
     return respond(reply, async () => {
       const { sessionId, serverId } = serverParams.parse(request.params);
-      return { logs: await m.logs(sessionId, serverId) };
+      return { logs: await m.logs(sessionId, serverId, viewerId(request)) };
     });
   });
   app.delete('/sessions/:sessionId/managed-dev-servers/:serverId', async (request, reply) => {
@@ -318,7 +318,7 @@ export function registerManagedDevServerAgentRoute(
           };
         }
         case 'logs':
-          return { logs: await m.logs(body.sessionId, name) };
+          return { logs: await m.logs(body.sessionId, name, binding.userId) };
       }
     });
   });

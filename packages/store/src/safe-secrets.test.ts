@@ -282,13 +282,12 @@ it('reverts 0261 only while no secret change is recorded', async () => {
       containerName: 'verity-app',
       state: 'active',
     });
-    const recorded = JSON.stringify({ change: { secretId: 'secret-1', action: 'deleted' } });
-    const recordChange = () =>
+    const recordChange = (action = 'deleted', sequence = 0) =>
       sql`insert into secret_audit_events
         (project_id, sequence, kind, event_json, prev_hash, event_hash, recorded_at)
-        values ('p1', 0, 'secret_changed', ${recorded}, ${'0'.repeat(64)}, ${'1'.repeat(64)}, now())`.execute(
-        raw.db,
-      );
+        values ('p1', ${sequence}, 'secret_changed',
+          ${JSON.stringify({ change: { secretId: 'secret-1', action } })},
+          ${'0'.repeat(64)}, ${String(sequence + 1).repeat(64)}, now())`.execute(raw.db);
     await recordChange();
     const latest = await migrator.migrateToLatest();
     if (latest.error) throw new Error('Migration failed', { cause: latest.error });
@@ -313,6 +312,14 @@ it('reverts 0261 only while no secret change is recorded', async () => {
       }),
     );
     await store.delete({ projectId: 'p1', id: personal.id, expectedVersion: personal.version });
+    await recordChange('rule_changed', 1);
+    const rollbackWithRuleChange = await migrator.migrateTo('0262_shared_opencode_turn_identity');
+    expect(rollbackWithRuleChange.error).toEqual(
+      expect.objectContaining({
+        message: expect.stringContaining('while rule changes are recorded'),
+      }),
+    );
+    await sql`delete from secret_audit_events where sequence = 1`.execute(raw.db);
     const blocked = await migrator.migrateTo('0260_shared_opencode_access');
     expect(blocked.error).toEqual(
       expect.objectContaining({ message: expect.stringContaining('cannot be reverted') }),

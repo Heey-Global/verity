@@ -289,6 +289,13 @@ describe('managed servers with secret bindings', () => {
     });
     expect(sandbox.stop).not.toHaveBeenCalled();
     expect(sandbox.started).toEqual([]);
+    await ctx.store.managedDevServers.updateInstance(instance.id, {
+      lastRunUserId: 'owner',
+      lastRunSecretBindings: secretBindings,
+    });
+    await expect(manager.logs('s1', entry.id, 'member')).rejects.toMatchObject({ statusCode: 403 });
+    await expect(manager.logs('s1', entry.id, 'owner')).resolves.toEqual(expect.any(String));
+
     turnPerson = undefined;
     const dopplerConfig = {
       ...config,

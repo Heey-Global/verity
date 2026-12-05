@@ -1,3 +1,4 @@
+import { ManagedDevServerError } from './managed-dev-server-error.js';
 import { originalSandboxUser } from './project-sandbox.js';
 import type { DopplerPerson } from './doppler-credential.js';
 import type { SecretAccess } from './secret-access.js';
@@ -197,6 +198,18 @@ export async function managedRunProviderCurrent(
   } catch (error) {
     return error instanceof DopplerSecretResolutionError ? false : undefined;
   }
+}
+
+/** Secret-bearing processes can write their environment to their own logs. */
+export async function assertManagedLogReader(
+  store: Pick<EventStore, 'projectSandboxes'>,
+  instance: ManagedDevServerInstanceRecord,
+  requester: string,
+): Promise<void> {
+  if (instance.lastRunSecretBindings.length === 0) return;
+  const runner = instance.lastRunUserId ?? (await originalSandboxUser(store, instance.projectId));
+  if (requester !== runner)
+    throw new ManagedDevServerError('Only the person who ran this server can read its logs.', 403);
 }
 
 export class ManagedPreviewAuthorityError extends PreviewShareConflictError {}
