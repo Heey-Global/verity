@@ -49,13 +49,11 @@ it('keeps one access whose key is encrypted and kept when not replaced', async (
 // Grants decide whom the access serves; a disabled person is never served,
 // even while the access is granted to every member.
 it('serves the granted active people, or every active one with All members', async () => {
-  expect(await shared.setGrant('lena', true)).toBe(false);
-  await shared.save(ADMIN, { ...access, credential: 'sk-1' });
+  const { id } = await shared.save(ADMIN, { ...access, credential: 'sk-1' });
   expect(await shared.grantedUserIds()).toEqual([]);
 
-  expect(await shared.setGrant('lena', true)).toBe(true);
-  expect(await shared.setGrant('lena', true)).toBe(false);
-  expect(await shared.setGrant('gone', true)).toBe(true);
+  expect(await shared.setGrant(id, 'lena', true)).toBe(true);
+  expect(await shared.setGrant(id, 'gone', true)).toBe(true);
   expect(await shared.grantedUserIds()).toEqual(['lena']);
   expect(await shared.isGranted('lena')).toBe(true);
   expect(await shared.isGranted('max')).toBe(false);
@@ -68,18 +66,18 @@ it('serves the granted active people, or every active one with All members', asy
     userIds: ['lena'],
   });
 
-  expect(await shared.setAllMembers(true)).toBe(true);
-  expect(await shared.setAllMembers(true)).toBe(false);
+  expect(await shared.setAllMembers(id, true)).toBe(true);
+  expect(await shared.setAllMembers(id, true)).toBe(false);
   expect(await shared.grantedUserIds()).toEqual([ADMIN, 'lena', 'max'].sort());
   expect(await shared.isGranted('max')).toBe(true);
   expect(await shared.isGranted('gone')).toBe(false);
 
-  await shared.setAllMembers(false);
-  expect(await shared.setGrant('lena', false)).toBe(true);
+  await shared.setAllMembers(id, false);
+  expect(await shared.setGrant(id, 'lena', false)).toBe(true);
   expect(await shared.isGranted('lena')).toBe(false);
   expect((await shared.status())?.grantees).toEqual(['gone']);
 
-  await shared.setGrant('lena', true);
+  await shared.setGrant(id, 'lena', true);
   await shared.remove();
   await shared.save(ADMIN, { ...access, credential: 'sk-replacement' });
   expect(await shared.providerFor('lena')).toBeUndefined();
@@ -88,11 +86,11 @@ it('serves the granted active people, or every active one with All members', asy
 });
 
 it('removes grants and recorded use with the access', async () => {
-  await shared.save(ADMIN, { ...access, credential: 'sk-1' });
-  await shared.setGrant('lena', true);
+  const { id } = await shared.save(ADMIN, { ...access, credential: 'sk-1' });
+  await shared.setGrant(id, 'lena', true);
   await shared.recordTurn({
     turnId: 'removed-turn',
-    accessId: (await shared.status())!.id,
+    accessId: id,
     userId: 'lena',
     sessionId: 's',
     model: 'a/b',
