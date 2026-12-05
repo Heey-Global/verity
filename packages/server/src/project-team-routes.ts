@@ -240,8 +240,8 @@ export function registerProjectTeamRoutes(
     const rights = rightsBody.parse(request.body);
     let member: ProjectMember;
     try {
-      member = await team().setMemberRights(id, userId, rights, (tx, lost) =>
-        revokeBuiltinSecretGrants(tx, id, userId, lost),
+      member = await team().setMemberRights(id, userId, rights, (tx, permission) =>
+        revokeBuiltinSecretGrants(tx, id, userId, permission),
       );
     } catch (error) {
       const { status, body } = refusal(error);

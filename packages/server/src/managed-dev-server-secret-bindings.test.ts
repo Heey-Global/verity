@@ -202,15 +202,30 @@ describe('managed servers with secret bindings', () => {
         ConstructorParameters<typeof ManagedDevServerManager>[0]['authorizeBuiltinSecrets']
       >
     >(async (_projectId, bindings, resolvePerson) => {
-      if (
-        bindings.some((entry) => entry.secretAlias === secretBindings[0]!.secretAlias) &&
-        (await resolvePerson()) !== 'owner'
-      )
+      if (!bindings.some((entry) => entry.secretAlias === secretBindings[0]!.secretAlias))
+        return undefined;
+      if ((await resolvePerson()) !== 'owner')
         throw builtinSecretUnavailable(
           secretBindings[0]!.secretAlias,
           'is unavailable to this person',
         );
+      return 'execute';
     });
+    await ctx.db
+      .insertInto('users')
+      .values({ id: 'owner', role: 'member', status: 'active' })
+      .execute();
+    await ctx.db
+      .insertInto('project_memberships')
+      .values({
+        project_id: 'p1',
+        user_id: 'owner',
+        can_read: true,
+        can_execute: true,
+        can_code: false,
+        can_manage: false,
+      })
+      .execute();
     manager = new ManagedDevServerManager({
       store: ctx.store,
       runtime: sandbox.runtime,

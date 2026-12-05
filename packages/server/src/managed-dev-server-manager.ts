@@ -417,9 +417,9 @@ export class ManagedDevServerManager {
     projectId: string,
     bindings: readonly ManagedDevServerSecretBinding[],
     resolvePerson: () => Promise<string | null>,
-  ): Promise<void> {
+  ): Promise<'execute' | 'code' | undefined> {
     try {
-      await this.options.authorizeBuiltinSecrets?.(projectId, bindings, resolvePerson);
+      return await this.options.authorizeBuiltinSecrets?.(projectId, bindings, resolvePerson);
     } catch (error) {
       if (error instanceof DopplerSecretResolutionError)
         throw new ManagedDevServerError(error.message, 403);
@@ -443,6 +443,7 @@ export class ManagedDevServerManager {
     const entry = await this.entry(project.id, idOrName);
     await this.locked(project.id, async () => {
       let providerAuthority: string | undefined;
+      let requiredSecretPermission: 'execute' | 'code' | undefined;
       if (seen.secretBindings?.length) {
         const current = await currentManagedProviderSnapshot(
           this.options,
@@ -462,10 +463,10 @@ export class ManagedDevServerManager {
             'The secret provider changed or is unavailable. Refresh and review it again before approving.',
             409,
           );
-        await this.authorizeRequestedSecrets(
+        requiredSecretPermission = await this.authorizeRequestedSecrets(
           project.id,
           seen.secretBindings,
-          async () => options.approvedBy ?? null,
+          () => Promise.resolve(options.approvedBy ?? null),
         );
         providerAuthority = current.authority;
       }
@@ -473,6 +474,7 @@ export class ManagedDevServerManager {
         ...seen,
         ...(providerAuthority === undefined ? {} : { providerAuthority }),
         approvedBy: options.approvedBy ?? null,
+        requiredSecretPermission,
       });
       if (!approved)
         throw new ManagedDevServerError(
@@ -532,10 +534,8 @@ export class ManagedDevServerManager {
     const person = await this.personFor(sessionId, context.project.id, by, options.person);
     const entry = await this.entry(context.project.id, idOrName);
     if (by !== 'recovery' && entry.secretBindings.length)
-      await this.authorizeRequestedSecrets(
-        context.project.id,
-        entry.secretBindings,
-        async () => person,
+      await this.authorizeRequestedSecrets(context.project.id, entry.secretBindings, () =>
+        Promise.resolve(person),
       );
     if (by === 'operator' || entry.secretBindings.length > 0) {
       // Switching an entry on is the operator's own act and approves what runs,
@@ -660,10 +660,8 @@ export class ManagedDevServerManager {
     const person = await this.personFor(sessionId, context.project.id, by, operator);
     const entry = await this.entry(context.project.id, idOrName);
     if (by !== 'recovery' && entry.secretBindings.length)
-      await this.authorizeRequestedSecrets(
-        context.project.id,
-        entry.secretBindings,
-        async () => person,
+      await this.authorizeRequestedSecrets(context.project.id, entry.secretBindings, () =>
+        Promise.resolve(person),
       );
     // Refuse before stopping: a restart that cannot start must not kill what runs.
     if (

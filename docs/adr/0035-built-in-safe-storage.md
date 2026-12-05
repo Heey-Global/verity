@@ -48,7 +48,8 @@ owner leaves the project it was created in.
 This amends ADR 0023. A person with Execute may approve a web request, command
 or managed dev server using a built-in secret if they meet its rule. A
 request using multiple built-in secrets requires the person to meet every
-rule. The command card warns that the command can read and share the full
+rule. A brokered request that also uses Doppler requires Code for that source.
+The command card warns that the command can read and share the full
 value.
 
 Members with Manage add, replace and delete secrets and change their rule.

@@ -55,7 +55,7 @@ export interface ManagedDevServerManagerOptions {
     projectId: string,
     bindings: readonly ManagedDevServerSecretBinding[],
     resolvePerson: () => Promise<string | null>,
-  ) => Promise<void>;
+  ) => Promise<'execute' | 'code' | undefined>;
   resolveSecrets?: (
     projectId: string,
     bindings: readonly ManagedDevServerSecretBinding[],

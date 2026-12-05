@@ -204,12 +204,23 @@ describe('project team routes', () => {
       }),
     );
     const grants = createBrokeredHttpGrantStore(ctx.db, { requireCurrentDopplerBinding: true });
-    const sources = builtinSecretSources(rows);
+    const connectionId = await ctx.store.dopplerConnections.add({
+      label: 'Platform',
+      token: 'synthetic-test-token',
+      workplace: { slug: null, name: null },
+    });
+    const doppler = await ctx.store.projectDopplerBindings.add('p1', {
+      connectionId,
+      dopplerProject: 'app',
+      dopplerConfig: 'prd',
+    });
+    const sources = [...builtinSecretSources(rows), doppler];
     const inputs = [
       ['CODE_TOKEN'],
       ['TEAM_TOKEN'],
       ['CODE_TOKEN', 'TEAM_TOKEN'],
       ['PERSONAL_TOKEN'],
+      ['TEAM_TOKEN', 'app/prd/PROVIDER_TOKEN'],
     ].map((names) => {
       const approvedBinding = referencedSnapshot(sources, names);
       return {
@@ -225,19 +236,46 @@ describe('project team routes', () => {
         channel: 'acp' as const,
       };
     });
+    const managed = ctx.store.managedDevServers;
+    const servers: { id: string; seen: Parameters<typeof managed.approve>[1] }[] = [];
+    for (const { name, usage } of rows) {
+      const secretBindings = [{ env: 'TOKEN', secretAlias: name }];
+      const server = await managed.create({
+        projectId: 'p1',
+        name,
+        command: 'node server.mjs',
+        secretBindings,
+      });
+      const seen = {
+        providerAuthority: 'test-authority',
+        command: server.command,
+        workdir: server.workdir,
+        secretBindings,
+        approvedBy: 'reader',
+        requiredSecretPermission: usage === 'code' ? ('code' as const) : ('execute' as const),
+      };
+      expect(await managed.approve(server.id, seen)).toMatchObject({ approved: true });
+      servers.push({ id: server.id, seen });
+    }
+    const managedApprovals = () =>
+      Promise.all(servers.map(async ({ id }) => (await managed.get(id))?.approved));
     for (const input of inputs) {
       await grants.grant(input);
       expect(await grants.check(input)).toBe(true);
     }
     await setRights(false);
     await expect(grants.grant(inputs[0]!)).rejects.toThrow('Secret access changed');
+    await expect(grants.grant(inputs[4]!)).rejects.toThrow('Secret access changed');
+    await expect(managed.approve(servers[0]!.id, servers[0]!.seen)).resolves.toBeUndefined();
     await setRights(true);
     expect(await Promise.all(inputs.map((input) => grants.check(input)))).toEqual([
       false,
       true,
       false,
       true,
+      false,
     ]);
+    expect(await managedApprovals()).toEqual([false, true, true]);
     await setRights(false, false);
     await expect(grants.grant(inputs[1]!)).rejects.toThrow('Secret access changed');
     await expect(grants.grant(inputs[3]!)).rejects.toThrow('Secret access changed');
@@ -247,7 +285,20 @@ describe('project team routes', () => {
       false,
       false,
       false,
+      false,
     ]);
+    expect(await managedApprovals()).toEqual([false, false, false]);
+    await grants.grant(inputs[0]!);
+    // Previous versions could lose Code without touching the grant.
+    await ctx.db
+      .updateTable('project_memberships')
+      .set({ can_code: false })
+      .where('project_id', '=', 'p1')
+      .where('user_id', '=', 'reader')
+      .execute();
+    expect(await grants.check(inputs[0]!)).toBe(true);
+    await setRights(true);
+    expect(await grants.check(inputs[0]!)).toBe(false);
   });
 
   // Only someone who manages the project may see or change its team; a person

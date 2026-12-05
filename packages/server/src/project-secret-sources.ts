@@ -86,10 +86,21 @@ export async function assertBuiltinSnapshotUsage(
   projectId: string,
   snapshot: BrokeredDopplerBinding,
   userId: string | null,
-): Promise<void> {
-  for (const binding of snapshot.bindings) {
-    if ('storage' in binding) await authorizedBuiltinSecret(store, projectId, binding, userId);
+): Promise<'execute' | 'code' | undefined> {
+  const builtins = snapshot.bindings.filter((binding) => 'storage' in binding);
+  if (builtins.length === 0) return undefined;
+  let required: 'execute' | 'code' = 'execute';
+  for (const binding of builtins) {
+    const row = await authorizedBuiltinSecret(store, projectId, binding, userId);
+    if (row.usage === 'code') required = 'code';
   }
+  if (builtins.length !== snapshot.bindings.length && required !== 'code') {
+    const actor = await personForCredential(store, projectId, userId);
+    if (!(await store.hasProjectPermission(actor, projectId, 'code')))
+      throw builtinSecretUnavailable(builtins[0]!.name, 'needs Code for this mixed-source request');
+    required = 'code';
+  }
+  return required;
 }
 
 /** Recheck the approved version, rule and current project rights before a value is opened. */

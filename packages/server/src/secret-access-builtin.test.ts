@@ -263,6 +263,19 @@ describe('the check when a built-in secret is read for use', () => {
     usage: 'owner' as const,
   };
 
+  it('requires Code before consent for a request with both Doppler and built-in secrets', async () => {
+    const snapshot = referencedSnapshot([doppler, builtin], ['API_TOKEN', 'acme/prd/DB_URL']);
+    const everyone = { ...row, usage: 'everyone' as const };
+    const executor = reader({ row: everyone, canCode: false });
+    await expect(
+      assertBuiltinSnapshotUsage(executor.store, 'p1', snapshot, 'user-1'),
+    ).rejects.toThrow('needs Code for this mixed-source request');
+    const coder = reader({ row: everyone });
+    await expect(assertBuiltinSnapshotUsage(coder.store, 'p1', snapshot, 'user-1')).resolves.toBe(
+      'code',
+    );
+  });
+
   it('only serves project-owned secrets to personless work in an unshared project', async () => {
     const work = { ...input, person: { userId: null } };
     await expect(reader({ row, shared: false }).read(work)).resolves.toEqual(stored);

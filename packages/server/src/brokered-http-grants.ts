@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { BUILTIN_SOURCE_PREFIX } from './doppler-secret-reference.js';
 import { listProjectSecretSources } from './project-secret-sources.js';
 
 import type { BrokeredGrantChannel } from '@verity/events';
 import {
   lockDopplerTopology,
+  ManagedDevServerStore,
   ProjectDopplerBindingStore,
   SafeSecretStore,
   type Database,
@@ -39,20 +41,27 @@ const GRANT_ISSUER = 'brokered-prompt-v2';
 const DEFAULT_BOUND_GRANT_VERSION = 2;
 const TRUSTED_CLI_GRANT_TARGET = /^v[12]:\/[^#]+#[a-f0-9]{64}$/u;
 
-/** Retire grants for the built-in rules the person can no longer satisfy. */
+/** Retire built-in grants whose required project right changed. */
 export async function revokeBuiltinSecretGrants(
   tx: Transaction<Database>,
   projectId: string,
   userId: string,
-  lost: 'execute' | 'code',
+  permission: 'execute' | 'code',
 ): Promise<void> {
   const secrets = await new SafeSecretStore(tx).list(projectId);
-  const affected = new Set(
-    secrets
-      .filter((secret) => lost === 'execute' || secret.usage === 'code')
-      .map(({ id, version }) => builtinGrantId({ secretId: id, version })),
+  if (secrets.length === 0) return;
+  const affectedSecrets = secrets.filter(
+    (secret) => permission === 'execute' || secret.usage === 'code',
   );
-  if (affected.size === 0) return;
+  const idsFor = (rows: typeof secrets) =>
+    new Set(rows.map(({ id, version }) => builtinGrantId({ secretId: id, version })));
+  const affected = idsFor(affectedSecrets);
+  const builtinIds = idsFor(secrets);
+  await new ManagedDevServerStore(tx).revokeSecretApprovals(
+    projectId,
+    userId,
+    new Set(affectedSecrets.map(({ name }) => name)),
+  );
   const active = await tx
     .selectFrom('secret_provider_permissions')
     .select(['id', 'binding_id'])
@@ -62,9 +71,14 @@ export async function revokeBuiltinSecretGrants(
     .where('issuer', '=', GRANT_ISSUER)
     .execute();
   const ids = active
-    .filter(({ binding_id }) =>
-      brokeredGrantBindingMembers(binding_id).some((id) => affected.has(id)),
-    )
+    .filter(({ binding_id }) => {
+      const members = brokeredGrantBindingMembers(binding_id);
+      return (
+        members.some((id) => affected.has(id)) ||
+        (members.some((id) => builtinIds.has(id)) &&
+          members.some((id) => !id.startsWith(BUILTIN_SOURCE_PREFIX)))
+      );
+    })
     .map(({ id }) => id);
   if (ids.length > 0)
     await tx
@@ -90,11 +104,12 @@ async function lockBuiltinGrantMembership(
     .where('user_id', '=', userId)
     .forShare()
     .executeTakeFirst();
+  if (!member?.can_execute || (builtin.length !== approved.bindings.length && !member.can_code))
+    throw new Error('Secret access changed before saving approval');
   const safe = new SafeSecretStore(tx);
   for (const binding of builtin) {
     const row = await safe.get(projectId, binding.secretId);
     if (
-      !member?.can_execute ||
       !row ||
       row.version !== binding.version ||
       (row.usage === 'code' && !member.can_code) ||

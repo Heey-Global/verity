@@ -231,6 +231,16 @@ export interface ManagedDevServerInstancePatch {
   localAccess?: boolean;
 }
 
+interface ManagedApproval {
+  providerAuthority?: string;
+  command: string;
+  workdir: string;
+  secretBindings?: ManagedDevServerSecretBinding[] | undefined;
+  /** The person approving; their approval admits their own secret-bearing starts. */
+  approvedBy?: string | null | undefined;
+  requiredSecretPermission?: 'execute' | 'code' | undefined;
+}
+
 export class ManagedDevServerStore {
   constructor(private readonly db: Kysely<Database>) {}
 
@@ -361,19 +371,67 @@ export class ManagedDevServerStore {
     return row?.approved_provider_authority ?? undefined;
   }
 
+  /** Clear approvals that relied on a named built-in secret. Called within membership changes. */
+  async revokeSecretApprovals(
+    projectId: string,
+    userId: string,
+    names: ReadonlySet<string>,
+  ): Promise<void> {
+    if (names.size === 0) return;
+    const approved = await this.db
+      .selectFrom('managed_dev_servers')
+      .select(['id', 'approved_secret_bindings'])
+      .where('project_id', '=', projectId)
+      .where('approved_by_user_id', '=', userId)
+      .execute();
+    const ids = approved
+      .filter(({ approved_secret_bindings }) =>
+        approved_secret_bindings?.some(({ secretAlias }) => names.has(secretAlias)),
+      )
+      .map(({ id }) => id);
+    if (ids.length > 0)
+      await this.db
+        .updateTable('managed_dev_servers')
+        .set({
+          approved_provider_authority: null,
+          approved_command: null,
+          approved_workdir: null,
+          approved_by_user_id: null,
+          approved_secret_bindings: '[]',
+          updated_at: sql`now()` as unknown as string,
+        })
+        .where('id', 'in', ids)
+        .where('approved_by_user_id', '=', userId)
+        .execute();
+  }
+
   /** Approve only the command, directory and aliases that were reviewed. */
-  async approve(
+  async approve(id: string, seen: ManagedApproval): Promise<ManagedDevServerRecord | undefined> {
+    if (seen.requiredSecretPermission === undefined) return this.approveRow(this.db, id, seen);
+    if (seen.approvedBy == null) return undefined;
+    const { approvedBy, requiredSecretPermission } = seen;
+    return this.db.transaction().execute(async (tx) => {
+      // Membership changes revoke approvals while holding the same row.
+      const member = await tx
+        .selectFrom('project_memberships as m')
+        .innerJoin('managed_dev_servers as s', 's.project_id', 'm.project_id')
+        .select(['m.can_execute', 'm.can_code'])
+        .where('s.id', '=', id)
+        .where('m.user_id', '=', approvedBy)
+        .forShare('m')
+        .executeTakeFirst();
+      if (!member?.can_execute || (requiredSecretPermission === 'code' && !member.can_code))
+        return undefined;
+      return this.approveRow(tx, id, seen);
+    });
+  }
+
+  private async approveRow(
+    db: Kysely<Database>,
     id: string,
-    seen: {
-      providerAuthority?: string;
-      command: string;
-      workdir: string;
-      secretBindings?: ManagedDevServerSecretBinding[] | undefined;
-      /** The person approving; their approval admits their own secret-bearing starts. */
-      approvedBy?: string | null | undefined;
-    },
+    seen: ManagedApproval,
   ): Promise<ManagedDevServerRecord | undefined> {
-    const row = await this.db
+    const row = await db
       .updateTable('managed_dev_servers')
       .set({
         approved_provider_authority: seen.providerAuthority ?? null,

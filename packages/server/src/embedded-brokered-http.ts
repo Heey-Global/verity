@@ -65,7 +65,7 @@ export function createEmbeddedBrokeredHttp(
     person: DopplerPerson,
   ) => {
     if (snapshot.bindings.some((binding) => 'storage' in binding))
-      await assertBuiltinSnapshotUsage(
+      return assertBuiltinSnapshotUsage(
         eventStore,
         projectId,
         snapshot,
@@ -85,7 +85,7 @@ export function createEmbeddedBrokeredHttp(
       .filter((name) => builtinNames.has(name));
     if (references.length > 0) {
       // Only built-in references acquire a new rule check. Doppler retains its existing path.
-      await authorizeBuiltinSnapshot(projectId, referencedSnapshot(sources, references), {
+      return authorizeBuiltinSnapshot(projectId, referencedSnapshot(sources, references), {
         userId: await resolvePerson(),
       });
     }
