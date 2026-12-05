@@ -286,6 +286,37 @@ describe('secrets stored in Verity', () => {
     ]);
   });
 
+  it("leaves an Only me secret's value to its owner", async () => {
+    await ctx.db
+      .insertInto('users')
+      .values({ id: 'manager', role: 'member', status: 'active' })
+      .execute();
+    await store.safeSecrets.create({
+      id: 'secret-1',
+      projectId: 'p1',
+      name: 'PERSONAL_TOKEN',
+      usage: 'owner',
+      owner: { kind: 'person', personId: 'manager' },
+      createdBy: 'manager',
+      ownerKey: { keyId: 'key-manager', wrapped: 'wrapped-manager' },
+      sealed: { keyId: 'key-manager', nonce: 'D'.repeat(16), ciphertext: 'E'.repeat(24) },
+    });
+    const { safe, imports } = fakeSafe();
+    const app = await server({ safe });
+    const replace = (user: string) =>
+      call(app, user, 'PUT', '/projects/p1/safe-secrets/secret-1/value', {
+        version: 2,
+        importKeyId: 'imp_1',
+        envelope,
+      });
+    const other = await replace('admin');
+    expect(other.statusCode).toBe(403);
+    expect(other.json()).toMatchObject({ code: 'secret_owner_only' });
+    expect(imports).toEqual([]);
+    expect((await replace('manager')).statusCode).toBe(200);
+    expect(imports[0]?.binding.owner).toEqual({ kind: 'person', personId: 'manager' });
+  });
+
   it('deletes only the version the person saw, and records it', async () => {
     const app = await server();
     await add(app, 'TOKEN', 'secret-1');

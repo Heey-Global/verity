@@ -302,6 +302,14 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
       );
     const current = await ctx.store.safeSecrets.get(projectId, params.data.secretId);
     if (current === undefined) return reply.code(404).send({ error: 'secret not found' });
+    // An "Only me" secret is its owner's to replace (ADR 0035); others may delete it.
+    if (current.owner.kind === 'person' && current.owner.personId !== userId)
+      return refuse(
+        reply,
+        403,
+        'secret_owner_only',
+        'Only the person who chose "Only me" can replace this secret.',
+      );
     if (input.data.version !== current.version + 1) return changed();
     const ownerKey = await ctx.store.safeSecrets.ownerKey(current.owner);
     // A stored secret's key owner always has a key; without one nothing can be replaced.
