@@ -1,4 +1,5 @@
 import type { QAAnalysisDeps } from './qa-analysis-tool.js';
+import type { SafeSecretRouteDeps } from './safe-secret-routes.js';
 import type { QAMetricsSource } from './qa-metrics-source.js';
 import type { NetworkShareClient } from './network-share-smb.js';
 import type { DependencyCapacity } from './dependency-capacity.js';
@@ -212,6 +213,9 @@ export interface ServerDeps {
    *  `forever` grant never expires, so this is the ONLY way it ends — ship it with the
    *  scope, not after. Resolves false when no active grant matched (→ 404). */
   revokeBrokeredGrant?: ((projectId: string, grantId: string) => Promise<boolean>) | undefined;
+  /** Secrets stored in Verity (ADR 0035), backing `/projects/:id/safe-secrets`. Absent →
+   *  the routes are not installed. */
+  safeSecrets?: SafeSecretRouteDeps | undefined;
   /** Re-attest Docker/runsc for health probes when the Secret Job runtime is required. */
   secretJobRuntimeReadiness?: (() => Promise<void>) | undefined;
   /** Expo notification transport + durable receipt worker. The factory form

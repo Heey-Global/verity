@@ -1,0 +1,383 @@
+import { createHash } from 'node:crypto';
+import type { FastifyInstance, FastifyReply } from 'fastify';
+import {
+  positiveVersionSchema,
+  safeImportEnvelopeSchema,
+  safeSecretNameSchema,
+  secretContractIdSchema,
+  type SafeImportBinding,
+  type SafeKeyOwner,
+} from '@verity/secret-contracts';
+import {
+  DuplicateSafeSecretError,
+  SafeOwnerKeyChangedError,
+  SafeSecretChangedError,
+  SafeSecretIdTakenError,
+  SafeSecretProjectGoneError,
+  type EventStore,
+  type SafeSecretChangeRecorder,
+  type SafeSecretRow,
+} from '@verity/store';
+import {
+  SafeKeyringError,
+  SecretSafeOutdatedError,
+  SecretSafeUnavailableError,
+} from '@verity/vault';
+import { z } from 'zod';
+
+import type { BrokeredHttpProjectBinding } from './brokered-http-tool.js';
+import { DopplerSecretResolutionError } from './doppler-secret-resolver.js';
+import type { SafeStorageClient } from './secret-access.js';
+import type { SecretAuditLog } from './secret-audit-log.js';
+
+/** Deployments without the auth gate have one implicit user, as in the task routes. */
+const legacyAdministratorId = '00000000-0000-4000-8000-000000000001';
+
+const projectParams = z.object({ id: z.string().min(1).max(200) }).strict();
+const secretParams = z
+  .object({ id: z.string().min(1).max(200), secretId: secretContractIdSchema })
+  .strict();
+const createBody = z
+  .object({
+    /** Chosen by the app, which binds the value to it before the Server sees it. */
+    id: secretContractIdSchema,
+    name: safeSecretNameSchema,
+    // The other rules arrive with their checks at the moment of use.
+    usage: z.literal('code').optional(),
+    importKeyId: secretContractIdSchema,
+    envelope: safeImportEnvelopeSchema,
+  })
+  .strict();
+const replaceBody = z
+  .object({
+    /** The new version: the current one plus one, as the app bound the value to. */
+    version: positiveVersionSchema,
+    importKeyId: secretContractIdSchema,
+    envelope: safeImportEnvelopeSchema,
+  })
+  .strict();
+const deleteBody = z.object({ version: positiveVersionSchema }).strict();
+
+export interface SafeSecretRouteDeps {
+  safe: SafeStorageClient;
+  /**
+   * The names in the project's default Doppler binding as this person can read them now:
+   * empty without a default binding, undefined when they cannot be read.
+   */
+  defaultDopplerNames(projectId: string, userId: string): Promise<readonly string[] | undefined>;
+  audit: Pick<SecretAuditLog, 'append'>;
+}
+
+export interface SafeSecretRouteContext extends SafeSecretRouteDeps {
+  store: Pick<EventStore, 'getProject' | 'safeSecrets'>;
+}
+
+/**
+ * The default Doppler binding's names as one person reads them, for the name check when
+ * adding a secret. The names are theirs to see only through their own access (ADR 0023
+ * §3). When that access is missing or Doppler refuses or fails, the result is undefined:
+ * a name Doppler holds out of view is settled at use, where the built-in secret wins.
+ */
+export function createDefaultDopplerNames(options: {
+  getProjectBindings(projectId: string): Promise<readonly BrokeredHttpProjectBinding[]>;
+  credentialFor(
+    userId: string,
+    projectId: string,
+    connectionId: string,
+    scope: Pick<BrokeredHttpProjectBinding, 'dopplerProject' | 'dopplerConfig'>,
+  ): Promise<Uint8Array>;
+  listNames(input: {
+    dopplerProject: string;
+    dopplerConfig: string;
+    token: Uint8Array;
+  }): Promise<string[]>;
+}): SafeSecretRouteDeps['defaultDopplerNames'] {
+  return async (projectId, userId) => {
+    const binding = (await options.getProjectBindings(projectId)).find(
+      (candidate) => candidate.isDefault,
+    );
+    if (binding === undefined) return [];
+    const scope = { dopplerProject: binding.dopplerProject, dopplerConfig: binding.dopplerConfig };
+    let token: Uint8Array;
+    try {
+      token = await options.credentialFor(userId, projectId, binding.connectionId, scope);
+    } catch (error) {
+      if (error instanceof DopplerSecretResolutionError) return undefined;
+      throw error;
+    }
+    try {
+      return await options.listNames({ ...scope, token });
+    } catch (error) {
+      // The lister reports a refused token and an unreachable Doppler alike.
+      if (error instanceof DopplerSecretResolutionError) return undefined;
+      throw error;
+    } finally {
+      token.fill(0);
+    }
+  };
+}
+
+/** What members see of a secret: never its ciphertext, its data key or its owner key. */
+function view(secret: SafeSecretRow) {
+  return {
+    id: secret.id,
+    name: secret.name,
+    storage: 'builtin' as const,
+    usage: secret.usage,
+    version: secret.version,
+    // How agents address it (ADR 0035): the bare name.
+    reference: secret.name,
+    createdBy: secret.createdBy,
+    createdAt: secret.createdAt.toISOString(),
+    updatedBy: secret.updatedBy,
+    updatedAt: secret.updatedAt.toISOString(),
+  };
+}
+
+function refuse(reply: FastifyReply, status: number, code: string, error: string) {
+  return reply.code(status).send({ error, code });
+}
+
+/** Safe failures as the app can explain them; anything else stays a server error. */
+function safeFailure(reply: FastifyReply, error: unknown) {
+  if (error instanceof SecretSafeUnavailableError || error instanceof SecretSafeOutdatedError)
+    return refuse(
+      reply,
+      503,
+      'safe_unavailable',
+      'The Secret Safe is not available. Ask the administrator to check the agent gateway.',
+    );
+  if (error instanceof SafeKeyringError)
+    return refuse(
+      reply,
+      409,
+      'safe_import_refused',
+      'The Secret Safe did not accept the value. Enter it again to encrypt it for the current Safe key.',
+    );
+  throw error;
+}
+
+/**
+ * Built-in secrets of a project (ADR 0035): stored in the Safe, managed next to the
+ * project's Doppler bindings. Members with Code see the list; members with Manage add,
+ * replace and delete (paired-route-policy.ts). Values arrive encrypted for the Safe's
+ * import key and leave only as ciphertext under the project's data key, which the
+ * Server cannot open. Every change is recorded in the project's secret audit chain in
+ * the same transaction.
+ */
+export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteContext) {
+  const actor = (request: { localUserId: string | null }) =>
+    request.localUserId ?? legacyAdministratorId;
+  const recorder =
+    (
+      projectId: string,
+      userId: string,
+      action: 'created' | 'replaced' | 'deleted',
+    ): SafeSecretChangeRecorder =>
+    async (tx, secret) => {
+      await ctx.audit.append(
+        {
+          projectId,
+          kind: 'secret_changed',
+          aliases: [],
+          providerBindings: [],
+          change: { secretId: secret.id, name: secret.name, version: secret.version, action },
+          actorHash: createHash('sha256').update(userId).digest('hex'),
+          recordedAt: new Date().toISOString(),
+        },
+        tx,
+      );
+    };
+
+  app.get('/projects/:id/safe-secrets', async (request, reply) => {
+    const params = projectParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: 'invalid project id' });
+    if ((await ctx.store.getProject(params.data.id)) === undefined)
+      return reply.code(404).send({ error: 'project not found' });
+    return { secrets: (await ctx.store.safeSecrets.list(params.data.id)).map(view) };
+  });
+
+  app.get('/projects/:id/safe-secrets/import-key', async (request, reply) => {
+    const params = projectParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: 'invalid project id' });
+    if ((await ctx.store.getProject(params.data.id)) === undefined)
+      return reply.code(404).send({ error: 'project not found' });
+    try {
+      // Only the key: the app computes the fingerprint it pins itself.
+      return await ctx.safe.importKey();
+    } catch (error) {
+      return safeFailure(reply, error);
+    }
+  });
+
+  app.post('/projects/:id/safe-secrets', async (request, reply) => {
+    const params = projectParams.safeParse(request.params);
+    const input = createBody.safeParse(request.body);
+    if (!params.success || !input.success) return reply.code(400).send({ error: 'invalid secret' });
+    const projectId = params.data.id;
+    const userId = actor(request);
+    const { id, name, importKeyId, envelope } = input.data;
+    if ((await ctx.store.getProject(projectId)) === undefined)
+      return reply.code(404).send({ error: 'project not found' });
+    const nameTaken = () =>
+      refuse(
+        reply,
+        409,
+        'secret_name_taken',
+        `A secret named ${name} already exists in this project.`,
+      );
+    if ((await ctx.store.safeSecrets.getByName(projectId, name)) !== undefined) return nameTaken();
+    // Names the person cannot see in the default binding are not checked; the built-in
+    // secret then wins for the bare name, as when Doppler gains it later.
+    const dopplerNames = await ctx.defaultDopplerNames(projectId, userId);
+    if (dopplerNames?.includes(name) === true)
+      return refuse(
+        reply,
+        409,
+        'secret_name_in_doppler',
+        `The project's default Doppler config already has ${name}. Choose another name.`,
+      );
+    const owner: SafeKeyOwner = { kind: 'project', projectId };
+    const binding: SafeImportBinding = {
+      projectId,
+      secretId: id,
+      name,
+      owner,
+      version: 1,
+      importKeyId,
+    };
+    // A concurrent first secret of the project may store its data key first; the value
+    // is then imported again under that key, which the envelope allows.
+    for (let attempt = 0; ; attempt += 1) {
+      const ownerKey = await ctx.store.safeSecrets.ownerKey(owner);
+      let imported;
+      try {
+        imported = await ctx.safe.importValue({ binding, envelope, ownerKey });
+      } catch (error) {
+        return safeFailure(reply, error);
+      }
+      try {
+        const created = await ctx.store.safeSecrets.create({
+          id,
+          projectId,
+          name,
+          usage: 'code',
+          owner,
+          createdBy: userId,
+          ownerKey: imported.ownerKey,
+          sealed: imported.sealed,
+          record: recorder(projectId, userId, 'created'),
+        });
+        reply.code(201);
+        return view(created);
+      } catch (error) {
+        if (error instanceof SafeOwnerKeyChangedError) {
+          if (attempt === 0) continue;
+          return refuse(reply, 409, 'secret_changed', 'Save the secret again.');
+        }
+        if (error instanceof DuplicateSafeSecretError) return nameTaken();
+        // The app chose the ID and bound the value to it; it encrypts again under a new one.
+        if (error instanceof SafeSecretIdTakenError)
+          return refuse(reply, 409, 'secret_id_taken', 'Save the secret again.');
+        if (error instanceof SafeSecretProjectGoneError)
+          return reply.code(404).send({ error: 'project not found' });
+        throw error;
+      }
+    }
+  });
+
+  app.put('/projects/:id/safe-secrets/:secretId/value', async (request, reply) => {
+    const params = secretParams.safeParse(request.params);
+    const input = replaceBody.safeParse(request.body);
+    if (!params.success || !input.success)
+      return reply.code(400).send({ error: 'invalid secret value' });
+    const projectId = params.data.id;
+    const userId = actor(request);
+    const changed = () =>
+      refuse(
+        reply,
+        409,
+        'secret_changed',
+        'The secret changed since it was opened. Open it again before saving.',
+      );
+    const current = await ctx.store.safeSecrets.get(projectId, params.data.secretId);
+    if (current === undefined) return reply.code(404).send({ error: 'secret not found' });
+    // An "Only me" secret is its owner's to replace (ADR 0035); others may delete it.
+    if (current.owner.kind === 'person' && current.owner.personId !== userId)
+      return refuse(
+        reply,
+        403,
+        'secret_owner_only',
+        'Only the person who chose "Only me" can replace this secret.',
+      );
+    if (input.data.version !== current.version + 1) return changed();
+    const ownerKey = await ctx.store.safeSecrets.ownerKey(current.owner);
+    // A stored secret's key owner always has a key; without one nothing can be replaced.
+    if (ownerKey === undefined) return changed();
+    let imported;
+    try {
+      imported = await ctx.safe.importValue({
+        binding: {
+          projectId,
+          secretId: current.id,
+          name: current.name,
+          owner: current.owner,
+          version: input.data.version,
+          importKeyId: input.data.importKeyId,
+        },
+        envelope: input.data.envelope,
+        ownerKey,
+      });
+    } catch (error) {
+      return safeFailure(reply, error);
+    }
+    try {
+      return view(
+        await ctx.store.safeSecrets.replace({
+          projectId,
+          id: current.id,
+          expectedVersion: current.version,
+          updatedBy: userId,
+          sealed: imported.sealed,
+          record: recorder(projectId, userId, 'replaced'),
+        }),
+      );
+    } catch (error) {
+      if (error instanceof SafeSecretChangedError || error instanceof SafeOwnerKeyChangedError)
+        return changed();
+      if (error instanceof SafeSecretProjectGoneError)
+        return reply.code(404).send({ error: 'project not found' });
+      throw error;
+    }
+  });
+
+  app.delete('/projects/:id/safe-secrets/:secretId', async (request, reply) => {
+    const params = secretParams.safeParse(request.params);
+    const input = deleteBody.safeParse(request.body);
+    if (!params.success || !input.success) return reply.code(400).send({ error: 'invalid secret' });
+    const projectId = params.data.id;
+    const userId = actor(request);
+    if ((await ctx.store.safeSecrets.get(projectId, params.data.secretId)) === undefined)
+      return reply.code(404).send({ error: 'secret not found' });
+    try {
+      await ctx.store.safeSecrets.delete({
+        projectId,
+        id: params.data.secretId,
+        expectedVersion: input.data.version,
+        record: recorder(projectId, userId, 'deleted'),
+      });
+    } catch (error) {
+      if (error instanceof SafeSecretChangedError)
+        return refuse(
+          reply,
+          409,
+          'secret_changed',
+          'The secret changed since it was opened. Open it again before deleting it.',
+        );
+      if (error instanceof SafeSecretProjectGoneError)
+        return reply.code(404).send({ error: 'project not found' });
+      throw error;
+    }
+    return reply.code(204).send();
+  });
+}

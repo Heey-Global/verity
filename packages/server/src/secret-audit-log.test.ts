@@ -89,6 +89,60 @@ describe.each<[string, () => SecretAuditLog]>([
     expect(verifySecretAuditChain(events, secretAuditSha256Hex).ok).toBe(true);
   });
 
+  // The database admits the kind only through migration 0261; a contract-only change
+  // would pass in memory and fail on the first stored change.
+  it('records a built-in secret change in the same verifiable chain', async () => {
+    const log = makeLog();
+    await log.append(event());
+    const change = {
+      secretId: 'secret-1',
+      name: 'NEWSLETTER_TOKEN',
+      version: 2,
+      action: 'replaced',
+    } as const;
+    const receipt = await log.append({
+      projectId: 'project-1',
+      kind: 'secret_changed',
+      aliases: [],
+      providerBindings: [],
+      actorHash: POLICY_HASH,
+      change,
+      recordedAt: '2026-07-20T00:00:01Z',
+    });
+    expect(receipt.change).toEqual(change);
+    const events = await log.query({ projectId: 'project-1', kind: 'secret_changed' });
+    expect(events.map((stored) => stored.change)).toEqual([change]);
+    expect(
+      verifySecretAuditChain(await log.query({ projectId: 'project-1' }), secretAuditSha256Hex).ok,
+    ).toBe(true);
+    // A change carries no usage, and a request hash would make it look like a call.
+    // The in-memory log throws synchronously, the stored one rejects; both refuse.
+    const append = (input: SecretAuditEventInput) =>
+      Promise.resolve().then(() => log.append(input));
+    await expect(
+      append({
+        projectId: 'project-1',
+        kind: 'secret_changed',
+        aliases: [],
+        providerBindings: [],
+        change,
+        requestHash: REQUEST_HASH,
+        recordedAt: '2026-07-20T00:00:02Z',
+      }),
+    ).rejects.toThrow();
+    await expect(
+      append({
+        projectId: 'project-1',
+        kind: 'secret_used',
+        aliases: [],
+        providerBindings: [],
+        change,
+        usage: { delivery: 'cli', references: ['NEWSLETTER_TOKEN'] },
+        recordedAt: '2026-07-20T00:00:02Z',
+      }),
+    ).rejects.toThrow();
+  });
+
   it('appends a contiguous, genesis-anchored, verifiable chain', async () => {
     const log = makeLog();
     const e0 = await log.append(event({ kind: 'grant_issued', grantId: 'grant-1' }));

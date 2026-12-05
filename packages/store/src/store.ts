@@ -127,6 +127,7 @@ import { UserGithubAuthorizationStore } from './user-github-authorization.js';
 import { UserDopplerConnectionStore } from './user-doppler-connection.js';
 import { DopplerConnectionStore } from './doppler-connections.js';
 import { ProjectDopplerBindingStore } from './project-doppler-bindings.js';
+import { SafeSecretStore } from './safe-secrets.js';
 import { ProjectSandboxStore } from './project-sandboxes.js';
 import { SessionMoveStore } from './session-moves.js';
 import { UserProviderConnectionStore } from './user-provider-connections.js';
@@ -607,6 +608,11 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
 
   get projectDopplerBindings(): ProjectDopplerBindingStore {
     return new ProjectDopplerBindingStore(this.db);
+  }
+
+  /** Built-in secrets (ADR 0035): metadata, ciphertext and wrapped owner keys. */
+  get safeSecrets(): SafeSecretStore {
+    return new SafeSecretStore(this.db);
   }
 
   get userGithubAuthorizations(): UserGithubAuthorizationStore {

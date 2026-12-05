@@ -48,6 +48,10 @@ that the command can read and share the full value. Members who can only read
 never use secrets.
 
 Members with Manage add, replace and delete secrets and change their rule.
+A replacement or deletion names the version the person saw, so a change made
+meanwhile is not overwritten unseen. Each change is recorded as
+`secret_changed` (secret ID, name, version and action, never the value) in the
+project's secret audit chain, in the same transaction as the change.
 An `owner` secret belongs to the member who chose "Only me", whether they
 created it or switched it later. Only that member changes its rule again or
 replaces its value; another member with Manage may still delete it. The rule choice is offered
@@ -77,9 +81,12 @@ and otherwise to the project's default Doppler binding.
 Names follow the same classic form as Doppler (`[A-Z][A-Z0-9_]*`, at most 128
 characters). A project's built-in names, its own and shared ones, are unique.
 Adding a built-in secret whose name exists in the default Doppler binding is
-refused. If Doppler gains the name later, the built-in secret wins for `NAME`,
-the full Doppler form still reaches Doppler, and the approval card names the
-source either way.
+refused. The check reads the default binding with the adding person's own
+Doppler access (ADR 0023 §3). Names the person cannot read there, because
+they lack access or Doppler does not answer, are not checked. If Doppler gains
+the name later, or holds it out of the person's view, the built-in secret wins
+for `NAME`, the full Doppler form still reaches Doppler, and the approval card
+names the source either way.
 
 ### Keys
 

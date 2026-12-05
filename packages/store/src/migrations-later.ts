@@ -18,6 +18,8 @@ import { sessionIssueLinksMigration } from './session-issue-links-migration.js';
 import { providerConnectionsMigration } from './provider-connections-migration.js';
 import { invitationManagedAccountMigration } from './invitation-managed-account-migration.js';
 import { providerSignInStateMigration } from './provider-sign-in-state-migration.js';
+import { safeSecretsMigration } from './safe-secrets-migration.js';
+import { installSecretAuditEventConstraints } from './secret-audit-constraints.js';
 import { qaMetricsMigration } from './qa-metrics-migration.js';
 import { sharedOpenCodeAccessMigration } from './shared-opencode-access-migration.js';
 import { sessionProcessReportsMigration } from './session-process-reports-migration.js';
@@ -771,30 +773,9 @@ migrations['0253_qa_repair_now'] = qaRepairNowMigration;
 migrations['0254_personal_overview'] = personalOverviewMigration;
 migrations['0255_session_issue_links'] = sessionIssueLinksMigration;
 
-async function installSecretAuditEventConstraints(
-  db: Kysely<unknown>,
-  supportsUsage: boolean,
-): Promise<void> {
-  const gatewayKinds = sql`'gateway_call_received', 'gateway_call_served', 'gateway_call_rejected'`;
-  const withoutRequestHash = supportsUsage ? sql`${gatewayKinds}, 'secret_used'` : gatewayKinds;
-  await sql`alter table secret_audit_events
-    drop constraint secret_audit_events_kind_check,
-    drop constraint secret_audit_events_identifier_check,
-    add constraint secret_audit_events_kind_check check (kind in (
-      'approval_approved', 'approval_denied', 'grant_issued', 'grant_redeemed',
-      'grant_redemption_refused', 'job_succeeded', 'job_failed', 'job_cancelled',
-      'cleanup_complete', 'cleanup_attention', ${withoutRequestHash}
-    )),
-    add constraint secret_audit_events_identifier_check check (
-      (kind in (${withoutRequestHash})) = (request_hash is null)
-      and not (request_hash is not null and request_mac is not null)
-      and (kind not in ('gateway_call_received', 'gateway_call_served') or request_mac is not null)
-    )`.execute(db);
-}
-
 migrations['0256_secret_usage_audit'] = {
   async up(db: Kysely<unknown>): Promise<void> {
-    await installSecretAuditEventConstraints(db, true);
+    await installSecretAuditEventConstraints(db, ['secret_used']);
   },
   async down(db: Kysely<unknown>): Promise<void> {
     // A usage event sits inside a project's hash chain; deleting it would break every
@@ -806,7 +787,7 @@ migrations['0256_secret_usage_audit'] = {
         '0256_secret_usage_audit cannot be reverted: secret usage events are recorded, and removing them would break the audit chain they are part of',
       );
     }
-    await installSecretAuditEventConstraints(db, false);
+    await installSecretAuditEventConstraints(db, []);
   },
 };
 
@@ -814,3 +795,4 @@ migrations['0257_provider_connections'] = providerConnectionsMigration;
 migrations['0258_invitation_managed_account'] = invitationManagedAccountMigration;
 migrations['0259_provider_sign_in_state'] = providerSignInStateMigration;
 migrations['0260_shared_opencode_access'] = sharedOpenCodeAccessMigration;
+migrations['0261_safe_secrets'] = safeSecretsMigration;

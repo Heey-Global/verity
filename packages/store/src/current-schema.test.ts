@@ -26,6 +26,8 @@ it('creates exactly the tables and columns the runtime store declares', async ()
     new URL('./schema-server-monitoring.ts', import.meta.url),
     new URL('./schema-wiki.ts', import.meta.url),
     new URL('./schema-personal-overview.ts', import.meta.url),
+    new URL('./schema-safe-secrets.ts', import.meta.url),
+    new URL('./schema-secret-audit.ts', import.meta.url),
   ].map((file) =>
     ts.createSourceFile(file.pathname, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true),
   );
