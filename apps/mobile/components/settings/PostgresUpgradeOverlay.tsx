@@ -143,7 +143,9 @@ export function PostgresUpgradeOverlay({
   }, [progress.kind, onFinished]);
 
   const failed = progress.kind === 'failed' ? progress : null;
-  const backingUp = progress.kind === 'running' && progress.step === 0;
+  // Until the Updater has the request, Verity has not gone into maintenance for it; a
+  // device that merely lost its own network must still be able to leave.
+  const backingUp = progress.kind === 'running' && updateId === null;
   if (progress.kind === 'backup-failed')
     return (
       <Modal visible animationType="fade" onRequestClose={onFinished}>
@@ -169,6 +171,7 @@ export function PostgresUpgradeOverlay({
         upgrade={upgrade}
         step={progress.kind === 'running' ? progress.step : UPGRADE_STEPS.length - 1}
         failed={failed}
+        leavable={backingUp}
         onBack={onFinished}
         onTryAgain={onTryAgain}
       />
@@ -180,12 +183,15 @@ function MaintenanceView({
   upgrade,
   step,
   failed,
+  leavable,
   onBack,
   onTryAgain,
 }: {
   upgrade: TrackedUpgrade;
   step: number;
   failed: Extract<UpgradeProgress, { kind: 'failed' }> | null;
+  /** Before the hand-over: the screen may be left, Verity is not in maintenance for it. */
+  leavable: boolean;
   onBack: () => void;
   onTryAgain: () => void;
 }) {
@@ -268,7 +274,7 @@ function MaintenanceView({
                 ? 'Verity stays online while the encrypted backup runs.'
                 : 'Verity is offline until the upgrade is done. You can close the app.'}
             </Text>
-            {step === 0 ? (
+            {leavable ? (
               <Button label="Back to Verity" variant="secondary" onPress={onBack} fullWidth />
             ) : null}
           </>

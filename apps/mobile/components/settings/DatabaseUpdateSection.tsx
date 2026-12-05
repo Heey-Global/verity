@@ -92,7 +92,7 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
     if (
       tracking === undefined &&
       preparation?.state === 'backing-up' &&
-      preparation.idempotencyKey !== dismissed.current &&
+      preparation.idempotencyKey !== dismissedBackups.current &&
       running != null
     ) {
       setTracking({
@@ -159,15 +159,12 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
 
   // A backup left with "Back to Verity" keeps running; it is not brought back over the
   // app on the next read, only once its upgrade takes Verity offline.
-  const dismissed = dismissedBackups;
   const finished = useCallback(() => {
-    setTracking((current) => {
-      if (current !== undefined && current.updateId === null)
-        dismissed.current = current.idempotencyKey;
-      return undefined;
-    });
+    if (tracking !== undefined && tracking.updateId === null)
+      dismissedBackups.current = tracking.idempotencyKey;
+    setTracking(undefined);
     void load();
-  }, [load]);
+  }, [load, tracking]);
 
   // Independent of the card: the status read fails for the whole maintenance window.
   const overlay = tracking ? (

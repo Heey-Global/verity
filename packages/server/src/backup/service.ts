@@ -499,14 +499,18 @@ export class BackupService {
           this.preUpdateCapturing = false;
         }
         // A committed snapshot is a committed snapshot: it settles staleness and failure
-        // alerts exactly as a scheduled one does.
-        const finished = await this.state.update((current) => ({
-          ...current,
-          schedule: { ...current.schedule, lastSuccess: Date.now(), failures: 0 },
-        }));
-        // Retention keeps the last two pre-update snapshots; a failure here does not undo
-        // the snapshot just written, and the alert reports it.
-        if (!finished.schedule.paused) await this.maintain().catch(this.options.onError);
+        // alerts exactly as a scheduled one does. Bookkeeping that fails afterwards is
+        // logged, never reported as a failed snapshot.
+        try {
+          const finished = await this.state.update((current) => ({
+            ...current,
+            schedule: { ...current.schedule, lastSuccess: Date.now(), failures: 0 },
+          }));
+          // Retention keeps the last two pre-update snapshots.
+          if (!finished.schedule.paused) await this.maintain();
+        } catch (error) {
+          this.options.onError(error);
+        }
       });
     } finally {
       this.preUpdateCapturing = false;

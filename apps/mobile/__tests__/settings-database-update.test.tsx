@@ -427,6 +427,8 @@ describe('the backup before an upgrade', () => {
     (client.getServerUpdates as jest.Mock).mockRejectedValue(new Error('503'));
     expect(await screen.findByText('Upgrading database', {}, { timeout: 5000 })).toBeTruthy();
     expect(screen.getByLabelText('Phase 3 of 4: Transfer data')).toBeTruthy();
+    // It may also be the device's own network: the screen can still be left.
+    expect(screen.getByText('Back to Verity')).toBeTruthy();
   });
 
   it('warns before an upgrade that takes no backup', async () => {
