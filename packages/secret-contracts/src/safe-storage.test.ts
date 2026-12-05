@@ -71,7 +71,7 @@ describe('safeSecretRecordSchema', () => {
   // The minimum counts bytes from the padded length; unpadded input would miscount it.
   it('accepts only padded ciphertext', () => {
     expect(
-      safeSecretRecordSchema.safeParse({ ...record, ciphertext: base64(17).replace(/=+$/, '') })
+      safeSecretRecordSchema.safeParse({ ...record, ciphertext: base64(20).replace(/=+$/, '') })
         .success,
     ).toBe(false);
   });
