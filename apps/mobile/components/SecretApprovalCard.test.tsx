@@ -14,7 +14,7 @@ const request = {
   secretSource: { project: 'example', config: 'stg' },
 };
 
-it('shows all allowed choices alongside the exact request details', () => {
+it('shows all allowed choices with the exact request one tap away', () => {
   const allow = jest.fn();
   const deny = jest.fn();
   render(
