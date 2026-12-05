@@ -36,6 +36,8 @@ function recordShare(
   targetProjectId: string,
 ): SafeSecretChangeRecorder {
   return async (tx, secret) => {
+    // Both chains in ID order, as every path recording in several chains takes them.
+    await lockSecretAuditChains(tx, [secret.projectId, targetProjectId]);
     await recordSafeSecretChange(ctx?.audit, userId, {
       action,
       sharedProjectId: targetProjectId,
@@ -118,6 +120,13 @@ export function installSafeSecretShares(app: FastifyInstance, ctx: SafeSecretRou
     if (secret === undefined) return reply.code(404).send({ error: 'secret not found' });
     if ((await ctx.store.getProject(targetId)) === undefined)
       return reply.code(404).send({ error: 'project not found' });
+    if (secret.owner.kind === 'person' && secret.owner.personId !== userId)
+      return refuse(
+        reply,
+        403,
+        'secret_owner_only',
+        new SafeSecretShareRefusedError('owner_only').message,
+      );
     // As when adding: names the person cannot read in the target's default binding are
     // not checked, and the built-in secret then wins for the bare name.
     const dopplerNames =

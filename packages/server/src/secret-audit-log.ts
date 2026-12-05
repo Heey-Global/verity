@@ -105,9 +105,9 @@ function buildEvent(
 }
 
 /**
- * Takes the per-project append locks in ID order. A transaction that appends to several
- * chains without holding their project locks takes them all here first, so two such
- * transactions cannot each hold one chain while waiting for the other's.
+ * Takes the per-project append locks in ID order. Every transaction that appends to
+ * several chains takes them all here first, so two such transactions cannot each hold
+ * one chain while waiting for the other's.
  */
 export async function lockSecretAuditChains(
   exec: SecretAuditTxn,

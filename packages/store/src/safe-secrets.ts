@@ -582,7 +582,10 @@ export class SafeSecretStore {
       if (current === undefined || current.version !== input.expectedVersion)
         throw new SafeSecretChangedError();
       const owner = rule?.owner ?? toRow(current).owner;
-      if (rule?.owner.kind === 'person' && current.owner_kind !== 'person') {
+      if (
+        rule?.owner.kind === 'person' &&
+        (current.owner_kind !== 'person' || current.owner_id !== rule.owner.personId)
+      ) {
         const shared = await tx
           .selectFrom('safe_secret_shares')
           .select('project_id')
