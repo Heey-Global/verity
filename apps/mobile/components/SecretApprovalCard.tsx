@@ -45,7 +45,7 @@ function secretSourceLabel(source: Request['secretSource']): string | undefined 
 function readableCommand(summary: TrustedCliSummary): string {
   return summary.command.every((token) => /^[^\s"'\\]+$/u.test(token))
     ? spellOutValue(summary.command.join(' '))
-    : trustedCliCommandLine(summary);
+    : spellOutValue(trustedCliCommandLine(summary));
 }
 /**
  * One value of the flow (an alias, its source, the destination) on the lines it really has.

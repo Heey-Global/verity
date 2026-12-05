@@ -92,6 +92,25 @@ it('keeps quotes when an argument could blur into the next', () => {
   );
 
   expect(screen.getByText('"deploy" "release notes"')).toBeTruthy();
+});
+
+// The command is the line the person approves; a reordering control in an argument
+// must not make it read as a different command.
+it('spells out reordering controls in a quoted command', () => {
+  render(
+    <SecretApprovalCard
+      request={{
+        tool: 'verity_secret_run',
+        input: {
+          command: ['deploy', 'safe\u202Etxt.sh'],
+          secrets: [{ secretAlias: 'API_KEY', env: 'API_KEY' }],
+        },
+      }}
+    />,
+  );
+
+  expect(screen.queryByText(/\u202E/)).toBeNull();
+  expect(screen.getByText(/deploy/).props.children).toContain('U+202E');
   // Same name in the environment: an "API_KEY as API_KEY" line would say nothing.
   expect(screen.queryByText('API_KEY as API_KEY')).toBeNull();
 });

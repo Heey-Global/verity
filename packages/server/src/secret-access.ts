@@ -204,7 +204,8 @@ async function useHttpViaSafe(
     for (const reference of references) {
       const { binding, builtin, name } = resolveSecretReference(input.bindings, reference);
       if (builtin !== undefined) {
-        if (deps.readBuiltin === undefined) throw new Error('built-in secrets are unavailable');
+        if (deps.readBuiltin === undefined)
+          throw builtinSecretUnavailable(name, 'needs the Secret Safe service');
         const stored = await deps.readBuiltin({
           projectId: input.projectId,
           secretId: builtin.secretId,
