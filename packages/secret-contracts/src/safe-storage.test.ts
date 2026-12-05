@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   BROKERED_SECRET_REFERENCE,
+  SAFE_IMPORT_LABEL,
   SAFE_SECRET_VALUE_MAX_BYTES,
   safeImportBindingText,
+  safeImportKdfInfo,
   safeImportBindingSchema,
   safeImportEnvelopeSchema,
   safeSecretAad,
@@ -97,15 +99,17 @@ describe('safeSecretNameSchema', () => {
 describe('safeSecretAad', () => {
   const binding: SafeSecretBinding = {
     id: 'sec_1',
+    projectId: 'shop',
     name: 'API_KEY',
-    owner: { kind: 'project', projectId: 'shop' },
+    owner: { kind: 'person', personId: 'anna' },
     version: 2,
     keyId: 'dek_1',
   };
   const changes: Record<keyof SafeSecretBinding, Partial<SafeSecretBinding>> = {
     id: { id: 'sec_2' },
+    projectId: { projectId: 'website' },
     name: { name: 'OTHER_KEY' },
-    owner: { owner: { kind: 'person', personId: 'shop' } },
+    owner: { owner: { kind: 'person', personId: 'max' } },
     version: { version: 3 },
     keyId: { keyId: 'dek_2' },
   };
@@ -147,6 +151,16 @@ describe('safe import', () => {
       };
       expect(safeImportBindingText(changed), field).not.toEqual(safeImportBindingText(binding));
     }
+  });
+
+  // The app and the Safe land separately; both derive the key from this exact text.
+  it('derives the HKDF info from the label and the binding text', () => {
+    expect(safeImportKdfInfo(binding)).toBe(
+      `${SAFE_IMPORT_LABEL}\n${safeImportBindingText(binding)}`,
+    );
+    expect(safeImportKdfInfo(binding)).toBe(
+      'verity-safe-import/v1\n{"importKeyId":"imp_1","name":"API_KEY","owner":{"kind":"project","projectId":"shop"},"projectId":"shop","secretId":"sec_1","version":1}',
+    );
   });
 
   it('accepts only a 32-byte ephemeral key and bounded ciphertext', () => {

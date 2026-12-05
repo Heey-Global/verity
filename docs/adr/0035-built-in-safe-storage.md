@@ -62,7 +62,8 @@ which replaces explicit groups. Sharing needs Manage in the secret's project
 and in the target project. The secret keeps its name and rule. The rule is
 evaluated against the person's rights in the project where it is used.
 Sharing fails when the target project already has a built-in secret of that
-name or its default Doppler binding has one, the same check as when adding. Ending a share ends the standing approvals given for the secret in that
+name or its default Doppler binding has one, the same check as when adding.
+Ending a share ends the standing approvals given for the secret in that
 project. Deleting the secret or its project ends every share.
 
 ### References
@@ -91,11 +92,11 @@ source either way.
   The Server stores only wrapped keys, so they are part of every backup.
 - **Values.** The Safe encrypts each value with its owner's data key
   (AES-256-GCM, random 96-bit nonce). The authenticated data binds the
-  secret's ID, name, owner, version and data key ID
-  (`safeSecretAad` in `@verity/secret-contracts`). Ciphertext moved to another
-  secret, owner or version fails to decrypt. Changing a rule between `owner`
-  and a project rule re-encrypts the value inside the Safe under the new
-  owner's key.
+  secret's ID, project, name, owner, version and data key ID
+  (`safeSecretAad` in `@verity/secret-contracts`). Ciphertext moved to
+  another secret, project, owner or version fails to decrypt. Changing a rule
+  between `owner` and a project rule re-encrypts the value inside the Safe
+  under the new owner's key.
 - **Import key.** The Safe derives an X25519 key pair from the master key
   (HKDF-SHA256, a fixed label and a generation number). It survives a restore
   with the master key, so the app's pinned fingerprint stays valid.
@@ -108,10 +109,11 @@ named `X25519-HKDF-SHA256-AES256GCM` in the envelope:
 
 1. The app creates an ephemeral X25519 key pair and computes the shared secret
    with the Safe's import public key.
-2. HKDF-SHA256 derives 44 bytes from the shared secret, with the ephemeral
-   and the import public keys as salt, and as info the label
-   `verity-safe-import/v1`, a newline and the canonical binding: a 32-byte key,
-   then a 12-byte nonce.
+2. HKDF-SHA256 derives 44 bytes from the shared secret. The salt is the raw
+   ephemeral public key followed by the raw import public key (`enc ‖ pkR`,
+   32 bytes each). The info is the label `verity-safe-import/v1`, a newline and
+   the canonical binding (`safeImportKdfInfo`). The first 32 bytes are the key,
+   the next 12 the nonce.
 3. AES-256-GCM encrypts the value with the canonical binding as authenticated
    data.
 

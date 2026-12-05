@@ -108,6 +108,8 @@ export type SafeSecretRecord = z.infer<typeof safeSecretRecordSchema>;
 /** The fields a value's ciphertext is bound to. */
 export interface SafeSecretBinding {
   id: string;
+  /** The project the secret was created in. */
+  projectId: string;
   name: string;
   owner: SafeKeyOwner;
   version: number;
@@ -115,8 +117,9 @@ export interface SafeSecretBinding {
 }
 
 /**
- * Authenticated data of a stored value, encoded as UTF-8 by the Safe. Ciphertext copied to another secret, owner or
- * version, or re-labelled with another data key, fails to decrypt.
+ * Authenticated data of a stored value, encoded as UTF-8 by the Safe. Ciphertext copied
+ * to another secret, project, owner or version, or re-labelled with another data key,
+ * fails to decrypt.
  */
 export function safeSecretAad(binding: SafeSecretBinding): string {
   return `verity-safe-secret/v1\n${canonicalJson({
@@ -124,6 +127,7 @@ export function safeSecretAad(binding: SafeSecretBinding): string {
     keyId: binding.keyId,
     name: binding.name,
     owner: binding.owner,
+    projectId: binding.projectId,
     version: binding.version,
   })}`;
 }
@@ -170,8 +174,9 @@ export const safeImportEnvelopeSchema = z
 export type SafeImportEnvelope = z.infer<typeof safeImportEnvelopeSchema>;
 
 /**
- * The text both sides bind an import to, encoded as UTF-8: the HKDF info is the label,
- * a newline and this text; the AES-GCM authenticated data is this text alone.
+ * The text both sides bind an import to, encoded as UTF-8: the AES-GCM authenticated
+ * data. The HKDF info is {@link safeImportKdfInfo}; the salt is `enc ‖ pkR`, the raw
+ * ephemeral public key followed by the raw import public key.
  */
 export function safeImportBindingText(binding: SafeImportBinding): string {
   return canonicalJson({
@@ -182,4 +187,9 @@ export function safeImportBindingText(binding: SafeImportBinding): string {
     secretId: binding.secretId,
     version: binding.version,
   });
+}
+
+/** The HKDF info of an import: the label, a newline and the binding text, as UTF-8. */
+export function safeImportKdfInfo(binding: SafeImportBinding): string {
+  return `${SAFE_IMPORT_LABEL}\n${safeImportBindingText(binding)}`;
 }

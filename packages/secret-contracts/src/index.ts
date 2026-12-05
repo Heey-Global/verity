@@ -244,6 +244,7 @@ export {
   SAFE_IMPORT_SUITE,
   SAFE_SECRET_VALUE_MAX_BYTES,
   safeImportBindingText,
+  safeImportKdfInfo,
   safeImportBindingSchema,
   safeImportEnvelopeSchema,
   safeImportKeySchema,
