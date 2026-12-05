@@ -1,0 +1,66 @@
+import { sql, type Kysely } from 'kysely';
+import type { Migration } from 'kysely/migration';
+import {
+  installSecretAuditEventConstraints,
+  secretAuditKindRecorded,
+} from './secret-audit-constraints.js';
+
+/**
+ * Built-in Safe storage (ADR 0035). Owner keys are data keys wrapped by the Safe's
+ * master key, one per project or person; secrets hold metadata and ciphertext. Both
+ * follow their project or person out: deleting either removes what only it could use.
+ * A secret's name is unique in its project. Its data key is kept while a secret
+ * still needs it, so a key is never deleted under a value it encrypts.
+ *
+ * Adding, replacing and deleting a secret is recorded as `secret_changed` in the
+ * project's secret audit chain.
+ */
+export const safeSecretsMigration: Migration = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`create table safe_owner_keys (
+      key_id text primary key,
+      project_id text references projects(id) on delete cascade,
+      person_id text references users(id) on delete cascade,
+      wrapped text not null check (wrapped <> ''),
+      created_at timestamptz not null default now(),
+      check ((project_id is null) <> (person_id is null))
+    )`.execute(db);
+    await sql`create unique index safe_owner_keys_project
+      on safe_owner_keys(project_id) where project_id is not null`.execute(db);
+    await sql`create unique index safe_owner_keys_person
+      on safe_owner_keys(person_id) where person_id is not null`.execute(db);
+    await sql`create table safe_secrets (
+      id text primary key,
+      project_id text not null references projects(id) on delete cascade,
+      name text not null check (name ~ '^[A-Z][A-Z0-9_]*$' and length(name) <= 128),
+      usage text not null check (usage in ('everyone', 'code', 'owner')),
+      owner_kind text not null check (owner_kind in ('project', 'person')),
+      owner_id text not null,
+      created_by text not null,
+      version integer not null check (version > 0),
+      key_id text not null references safe_owner_keys(key_id) on delete cascade,
+      nonce text not null,
+      ciphertext text not null,
+      created_at timestamptz not null default now(),
+      updated_at timestamptz not null default now(),
+      updated_by text not null,
+      unique (project_id, name),
+      check ((usage = 'owner') = (owner_kind = 'person')),
+      check (owner_kind = 'person' or owner_id = project_id)
+    )`.execute(db);
+    await sql`create index safe_secrets_key on safe_secrets(key_id)`.execute(db);
+    await installSecretAuditEventConstraints(db, ['secret_used', 'secret_changed']);
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    // As for 0256: a recorded change sits inside a hash chain, and deleting it would
+    // break every link after it. Refuse instead.
+    if (await secretAuditKindRecorded(db, 'secret_changed')) {
+      throw new Error(
+        '0261_safe_secrets cannot be reverted: changes to built-in secrets are recorded, and removing them would break the audit chain they are part of',
+      );
+    }
+    await installSecretAuditEventConstraints(db, ['secret_used']);
+    await sql`drop table safe_secrets`.execute(db);
+    await sql`drop table safe_owner_keys`.execute(db);
+  },
+};

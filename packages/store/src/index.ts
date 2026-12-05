@@ -365,6 +365,19 @@ export {
   type ProjectDopplerBindingRecord,
 } from './project-doppler-bindings.js';
 export {
+  DuplicateSafeSecretError,
+  SafeOwnerKeyChangedError,
+  SafeSecretChangedError,
+  SafeSecretProjectGoneError,
+  SafeSecretStore,
+  type SafeKeyOwnerRef,
+  type SafeOwnerKeyRecord,
+  type SafeSealedValue,
+  type SafeSecretChangeRecorder,
+  type SafeSecretRow,
+  type SafeSecretUsageRule,
+} from './safe-secrets.js';
+export {
   dopplerBindingGrantId,
   legacyDopplerBindingGrantId,
   type DopplerBindingIdentity,

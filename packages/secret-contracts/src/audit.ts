@@ -1,9 +1,11 @@
 import { z } from 'zod';
+import { safeSecretNameSchema } from './safe-storage.js';
 import { brokeredSecretReferenceSchema } from './tool.js';
 import {
   brokeredSecretsProtocolVersionSchema,
   canonicalJson,
   isoUtcTimestampSchema,
+  positiveVersionSchema,
   secretContractIdSchema,
   sha256HexSchema,
 } from './common.js';
@@ -66,6 +68,7 @@ export const secretAuditEventKindSchema = z.enum([
   'gateway_call_served',
   'gateway_call_rejected',
   'secret_used',
+  'secret_changed',
 ]);
 export type SecretAuditEventKind = z.infer<typeof secretAuditEventKindSchema>;
 
@@ -212,6 +215,20 @@ const secretAuditUsageSchema = z
   .strict()
   .refine((usage) => (usage.delivery === 'http') === (usage.targetHost !== undefined));
 
+/**
+ * A built-in secret added, replaced or deleted (ADR 0035): which secret, under which
+ * name, at which version. Never its value or ciphertext.
+ */
+const secretAuditChangeSchema = z
+  .object({
+    secretId: secretContractIdSchema,
+    name: safeSecretNameSchema,
+    version: positiveVersionSchema,
+    action: z.enum(['created', 'replaced', 'deleted']),
+  })
+  .strict();
+export type SecretAuditChange = z.infer<typeof secretAuditChangeSchema>;
+
 /** The safe, non-secret fields a caller supplies; the log assigns sequence, prevHash, eventHash. */
 export const secretAuditEventInputSchema = z
   .object({
@@ -230,6 +247,7 @@ export const secretAuditEventInputSchema = z
     actorHash: sha256HexSchema.optional(),
     gateway: secretAuditGatewayCallSchema.optional(),
     usage: secretAuditUsageSchema.optional(),
+    change: secretAuditChangeSchema.optional(),
     recordedAt: isoUtcTimestampSchema,
   })
   .strict()
@@ -254,6 +272,7 @@ export const secretAuditEventSchema = z
     actorHash: sha256HexSchema.optional(),
     gateway: secretAuditGatewayCallSchema.optional(),
     usage: secretAuditUsageSchema.optional(),
+    change: secretAuditChangeSchema.optional(),
     recordedAt: isoUtcTimestampSchema,
     prevHash: sha256HexSchema,
     eventHash: sha256HexSchema,
@@ -272,6 +291,7 @@ function requireKindReferences(
     approvalId?: string | undefined;
     gateway?: SecretAuditGatewayCall | undefined;
     usage?: z.infer<typeof secretAuditUsageSchema> | undefined;
+    change?: SecretAuditChange | undefined;
   },
   ctx: z.RefinementCtx,
 ): void {
@@ -284,7 +304,10 @@ function requireKindReferences(
   if ((event.kind === 'secret_used') !== (event.usage !== undefined)) {
     reject(['usage'], 'requires usage only for secret_used');
   }
-  if (event.kind === 'secret_used') {
+  if ((event.kind === 'secret_changed') !== (event.change !== undefined)) {
+    reject(['change'], 'requires change only for secret_changed');
+  }
+  if (event.kind === 'secret_used' || event.kind === 'secret_changed') {
     if (event.requestHash !== undefined) reject(['requestHash'], 'does not carry a requestHash');
     if (event.gateway !== undefined) reject(['gateway'], 'does not carry a gateway call');
     return;

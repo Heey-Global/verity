@@ -497,6 +497,28 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
     routeScopeKey('GET', '/projects/:id/doppler/bindings'),
     { kind: 'project', parameter: 'id', permission: 'code' },
   ],
+  // Secrets stored in Verity (ADR 0035): members with Code see which exist, members
+  // with Manage add, replace and delete them. Nobody reads a value back.
+  [
+    routeScopeKey('GET', '/projects/:id/safe-secrets'),
+    { kind: 'project', parameter: 'id', permission: 'code' },
+  ],
+  [
+    routeScopeKey('GET', '/projects/:id/safe-secrets/import-key'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  [
+    routeScopeKey('POST', '/projects/:id/safe-secrets'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  [
+    routeScopeKey('PUT', '/projects/:id/safe-secrets/:secretId/value'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  [
+    routeScopeKey('DELETE', '/projects/:id/safe-secrets/:secretId'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
   // Managing the project's repositories; sessions pick theirs through
   // `/sessions/:id/repositories`.
   [

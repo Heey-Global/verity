@@ -1,0 +1,447 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { EventStore, createSecretCipher } from '@verity/store';
+import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
+import {
+  SafeKeyringError,
+  secretHttpSocketPath,
+  startSecretHttpServer,
+  type SecretHttpServer,
+} from '@verity/vault';
+import {
+  verifySecretAuditChain,
+  type SafeImportBinding,
+  type SafeImportEnvelope,
+} from '@verity/secret-contracts';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+
+import { DopplerSecretResolutionError } from './doppler-secret-resolver.js';
+import { authorizePairedRoute } from './paired-route-policy.js';
+import {
+  createDefaultDopplerNames,
+  installSafeSecrets,
+  type SafeSecretRouteDeps,
+} from './safe-secret-routes.js';
+import { createSafeStorageClient, type SafeStorageClient } from './secret-access.js';
+import { createPostgresSecretAuditLog, secretAuditSha256Hex } from './secret-audit-log.js';
+
+let ctx: TestDb;
+let store: EventStore;
+beforeAll(async () => {
+  ctx = await createTestDb();
+  store = new EventStore(ctx.db, createSecretCipher('ef'.repeat(32)));
+});
+afterAll(async () => {
+  await ctx.close();
+});
+beforeEach(async () => {
+  await truncateAll(ctx.db);
+  for (const id of ['p1', 'p2'])
+    await store.upsertProject({
+      id,
+      owner: 'acme',
+      repo: id,
+      containerName: `dev-acme-${id}`,
+      state: 'active',
+    });
+});
+
+const envelope: SafeImportEnvelope = {
+  version: 1,
+  suite: 'X25519-HKDF-SHA256-AES256GCM',
+  enc: 'A'.repeat(43) + '=',
+  ciphertext: 'B'.repeat(24),
+};
+
+/**
+ * Stands in for the Safe: records what it was asked to seal and returns ciphertext under
+ * the owner key it was given, or a new one for the owner's first secret, as the Safe does.
+ */
+function fakeSafe(options: { refuse?: boolean } = {}) {
+  const imports: { binding: SafeImportBinding; ownerKeyId: string | undefined }[] = [];
+  let keys = 0;
+  const safe: SafeStorageClient = {
+    importKey: async () => ({ keyId: 'imp_1', publicKey: 'C'.repeat(43) + '=' }),
+    importValue: async ({ binding, ownerKey }) => {
+      if (options.refuse === true) throw new SafeKeyringError();
+      imports.push({ binding, ownerKeyId: ownerKey?.keyId });
+      const key = ownerKey ?? { keyId: `key-${(keys += 1)}`, wrapped: `wrapped-${keys}` };
+      return {
+        ownerKey: key,
+        sealed: { keyId: key.keyId, nonce: 'D'.repeat(16), ciphertext: 'E'.repeat(24) },
+      };
+    },
+  };
+  return { safe, imports };
+}
+
+async function server(deps: Partial<SafeSecretRouteDeps> = {}): Promise<FastifyInstance> {
+  const app = Fastify();
+  app.decorateRequest('localUserId', null);
+  app.addHook('onRequest', async (request) => {
+    request.localUserId = String(request.headers['x-test-user']);
+  });
+  app.addHook('preHandler', async (request, reply) => {
+    const outcome = await authorizePairedRoute(
+      {
+        isActiveLocalUser: async () => true,
+        isActiveAdministrator: async (id) => id === 'admin',
+        hasProjectPermission: async (userId, _projectId, permission) =>
+          userId === 'manager' ||
+          (userId === 'reader' && permission === 'read') ||
+          (userId === 'coder' && permission !== 'manage'),
+        getSession: async () => undefined,
+      },
+      request.localUserId!,
+      request.method,
+      request.routeOptions.url!,
+      request.params as Record<string, unknown>,
+    );
+    if (outcome !== 'allow') return reply.code(403).send();
+  });
+  installSafeSecrets(app, {
+    store,
+    safe: fakeSafe().safe,
+    defaultDopplerNames: async () => [],
+    audit: createPostgresSecretAuditLog(ctx.db),
+    ...deps,
+  });
+  return app;
+}
+
+const call = (
+  app: FastifyInstance,
+  user: string,
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  url: string,
+  payload?: object,
+) =>
+  app.inject({
+    method,
+    url,
+    headers: { 'x-test-user': user },
+    ...(payload === undefined ? {} : { payload }),
+  });
+
+const add = (app: FastifyInstance, name: string, id = `s-${name.toLowerCase()}`) =>
+  call(app, 'manager', 'POST', '/projects/p1/safe-secrets', {
+    id,
+    name,
+    importKeyId: 'imp_1',
+    envelope,
+  });
+
+async function auditChanges(projectId: string) {
+  const events = await createPostgresSecretAuditLog(ctx.db).query({ projectId });
+  expect(verifySecretAuditChain(events, secretAuditSha256Hex).ok).toBe(true);
+  return events.map((event) => event.change);
+}
+
+describe('secrets stored in Verity', () => {
+  it('binds a new value to the project, the name and version 1, and lists it without ciphertext', async () => {
+    const { safe, imports } = fakeSafe();
+    const app = await server({ safe });
+    const created = await add(app, 'NEWSLETTER_TOKEN', 'secret-1');
+    expect(created.statusCode).toBe(201);
+    expect(imports).toEqual([
+      {
+        binding: {
+          projectId: 'p1',
+          secretId: 'secret-1',
+          name: 'NEWSLETTER_TOKEN',
+          owner: { kind: 'project', projectId: 'p1' },
+          version: 1,
+          importKeyId: 'imp_1',
+        },
+        ownerKeyId: undefined,
+      },
+    ]);
+    const listed = await call(app, 'coder', 'GET', '/projects/p1/safe-secrets');
+    expect(listed.statusCode).toBe(200);
+    const [secret] = listed.json<{ secrets: Record<string, unknown>[] }>().secrets;
+    expect(secret).toMatchObject({
+      id: 'secret-1',
+      name: 'NEWSLETTER_TOKEN',
+      storage: 'builtin',
+      usage: 'code',
+      version: 1,
+      reference: 'NEWSLETTER_TOKEN',
+      createdBy: 'manager',
+    });
+    // Members see that a secret exists, never anything that belongs to its value.
+    expect(Object.keys(secret!).sort()).toEqual(
+      [
+        'createdAt',
+        'createdBy',
+        'id',
+        'name',
+        'reference',
+        'storage',
+        'updatedAt',
+        'updatedBy',
+        'usage',
+        'version',
+      ].sort(),
+    );
+    expect(JSON.stringify(listed.json())).not.toMatch(/E{24}|wrapped|key-1/u);
+    // The project's second secret is sealed under the data key the first one created.
+    expect((await add(app, 'SOCIAL_TOKEN')).statusCode).toBe(201);
+    expect(imports[1]?.ownerKeyId).toBe('key-1');
+    expect(await auditChanges('p1')).toEqual([
+      { secretId: 'secret-1', name: 'NEWSLETTER_TOKEN', version: 1, action: 'created' },
+      { secretId: 's-social_token', name: 'SOCIAL_TOKEN', version: 1, action: 'created' },
+    ]);
+  });
+
+  it('leaves reading to Code and every change to Manage', async () => {
+    const app = await server();
+    expect((await call(app, 'reader', 'GET', '/projects/p1/safe-secrets')).statusCode).toBe(403);
+    expect(
+      (await call(app, 'coder', 'GET', '/projects/p1/safe-secrets/import-key')).statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await call(app, 'coder', 'POST', '/projects/p1/safe-secrets', {
+          id: 'secret-1',
+          name: 'TOKEN',
+          importKeyId: 'imp_1',
+          envelope,
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect((await add(app, 'TOKEN', 'secret-1')).statusCode).toBe(201);
+    expect(
+      (
+        await call(app, 'coder', 'PUT', '/projects/p1/safe-secrets/secret-1/value', {
+          version: 2,
+          importKeyId: 'imp_1',
+          envelope,
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect(
+      (await call(app, 'coder', 'DELETE', '/projects/p1/safe-secrets/secret-1', { version: 1 }))
+        .statusCode,
+    ).toBe(403);
+    const key = await call(app, 'manager', 'GET', '/projects/p1/safe-secrets/import-key');
+    expect(key.json()).toEqual({ keyId: 'imp_1', publicKey: 'C'.repeat(43) + '=' });
+  });
+
+  it('refuses a name the project already has, built in or in its default Doppler config', async () => {
+    const app = await server({ defaultDopplerNames: async () => ['EXPO_TOKEN'] });
+    expect((await add(app, 'TOKEN')).statusCode).toBe(201);
+    const again = await add(app, 'TOKEN', 'secret-2');
+    expect(again.statusCode).toBe(409);
+    expect(again.json()).toMatchObject({ code: 'secret_name_taken' });
+    const doppler = await add(app, 'EXPO_TOKEN');
+    expect(doppler.statusCode).toBe(409);
+    expect(doppler.json()).toMatchObject({ code: 'secret_name_in_doppler' });
+    // The name check never decides for the agent's reference form: lower case is invalid.
+    expect((await add(app, 'expo_token')).statusCode).toBe(400);
+  });
+
+  it('refuses rather than guesses when Doppler cannot be asked', async () => {
+    const { safe, imports } = fakeSafe();
+    const app = await server({
+      safe,
+      defaultDopplerNames: async () => {
+        throw new Error('Doppler unavailable');
+      },
+    });
+    const response = await add(app, 'TOKEN');
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toMatchObject({ code: 'doppler_check_failed' });
+    expect(imports).toEqual([]);
+  });
+
+  it('replaces a value as the next version under the stored data key', async () => {
+    const { safe, imports } = fakeSafe();
+    const app = await server({ safe });
+    await add(app, 'TOKEN', 'secret-1');
+    const replace = (version: number) =>
+      call(app, 'manager', 'PUT', '/projects/p1/safe-secrets/secret-1/value', {
+        version,
+        importKeyId: 'imp_1',
+        envelope,
+      });
+    // Not the next version: the app encrypted for a state that is no longer current.
+    expect((await replace(3)).statusCode).toBe(409);
+    const replaced = await replace(2);
+    expect(replaced.statusCode).toBe(200);
+    expect(replaced.json()).toMatchObject({ version: 2 });
+    expect(imports.at(-1)).toEqual({
+      binding: expect.objectContaining({ secretId: 'secret-1', version: 2, name: 'TOKEN' }),
+      ownerKeyId: 'key-1',
+    });
+    expect((await replace(2)).json()).toMatchObject({ code: 'secret_changed' });
+    expect(
+      (
+        await call(app, 'manager', 'PUT', '/projects/p2/safe-secrets/secret-1/value', {
+          version: 3,
+          importKeyId: 'imp_1',
+          envelope,
+        })
+      ).statusCode,
+    ).toBe(404);
+    expect((await auditChanges('p1')).map((change) => change?.action)).toEqual([
+      'created',
+      'replaced',
+    ]);
+  });
+
+  it('deletes only the version the person saw, and records it', async () => {
+    const app = await server();
+    await add(app, 'TOKEN', 'secret-1');
+    const remove = (projectId: string, version: number) =>
+      call(app, 'manager', 'DELETE', `/projects/${projectId}/safe-secrets/secret-1`, { version });
+    expect((await remove('p2', 1)).statusCode).toBe(404);
+    expect((await remove('p1', 2)).json()).toMatchObject({ code: 'secret_changed' });
+    expect((await remove('p1', 1)).statusCode).toBe(204);
+    expect((await call(app, 'manager', 'GET', '/projects/p1/safe-secrets')).json()).toEqual({
+      secrets: [],
+    });
+    expect((await auditChanges('p1')).at(-1)).toEqual({
+      secretId: 'secret-1',
+      name: 'TOKEN',
+      version: 1,
+      action: 'deleted',
+    });
+  });
+
+  it('stores nothing when the Safe refuses the value', async () => {
+    const app = await server({ safe: fakeSafe({ refuse: true }).safe });
+    const response = await add(app, 'TOKEN');
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toMatchObject({ code: 'safe_import_refused' });
+    expect(await store.safeSecrets.list('p1')).toEqual([]);
+    expect(await store.safeSecrets.ownerKey({ kind: 'project', projectId: 'p1' })).toBeUndefined();
+    expect(await auditChanges('p1')).toEqual([]);
+  });
+
+  // Two first secrets at once each get a new data key from the Safe; the one that loses
+  // is imported again under the key that was stored, instead of failing.
+  it('imports again under the data key a concurrent first secret stored', async () => {
+    const { safe, imports } = fakeSafe();
+    let other: Promise<unknown> | undefined;
+    const racing: SafeStorageClient = {
+      ...safe,
+      importValue: async (input) => {
+        const result = await safe.importValue(input);
+        if (other === undefined) {
+          other = store.safeSecrets.create({
+            id: 'secret-0',
+            projectId: 'p1',
+            name: 'OTHER',
+            usage: 'code',
+            owner: { kind: 'project', projectId: 'p1' },
+            createdBy: 'manager',
+            ownerKey: { keyId: 'key-stored', wrapped: 'wrapped-stored' },
+            sealed: { keyId: 'key-stored', nonce: 'D'.repeat(16), ciphertext: 'F'.repeat(24) },
+          });
+          await other;
+        }
+        return result;
+      },
+    };
+    const app = await server({ safe: racing });
+    const response = await add(app, 'TOKEN', 'secret-1');
+    expect(response.statusCode).toBe(201);
+    expect(imports.map((entry) => entry.ownerKeyId)).toEqual([undefined, 'key-stored']);
+    expect((await store.safeSecrets.get('p1', 'secret-1'))?.keyId).toBe('key-stored');
+  });
+});
+
+describe('the Safe behind the routes', () => {
+  let root: string | undefined;
+  let safeServer: SecretHttpServer | undefined;
+  afterEach(async () => {
+    await safeServer?.close();
+    safeServer = undefined;
+    if (root !== undefined) await rm(root, { recursive: true, force: true });
+    root = undefined;
+  });
+
+  // A gateway whose master key is missing or damaged still serves Doppler; it must not
+  // look like a Safe that refused the value.
+  it('reports a Safe without its master key as unavailable', async () => {
+    root = await mkdtemp(join(process.env.TMPDIR ?? '/tmp', 'vss-'));
+    const socketPath = secretHttpSocketPath(join(root, 'control.sock'));
+    safeServer = await startSecretHttpServer({
+      socketPath,
+      resolveSecret: async () => Buffer.from('unused'),
+    });
+    const app = await server({ safe: createSafeStorageClient(socketPath) });
+    const key = await call(app, 'manager', 'GET', '/projects/p1/safe-secrets/import-key');
+    expect(key.statusCode).toBe(503);
+    expect(key.json()).toMatchObject({ code: 'safe_unavailable' });
+    const created = await add(app, 'TOKEN');
+    expect(created.statusCode).toBe(503);
+    expect(await store.safeSecrets.list('p1')).toEqual([]);
+  });
+
+  it('reports a Server without an agent gateway as unavailable', async () => {
+    const app = await server({ safe: createSafeStorageClient(undefined) });
+    expect(
+      (await call(app, 'manager', 'GET', '/projects/p1/safe-secrets/import-key')).statusCode,
+    ).toBe(503);
+  });
+});
+
+describe('createDefaultDopplerNames', () => {
+  const binding = {
+    id: 'b1',
+    connectionId: 'c1',
+    dopplerProject: 'portal',
+    dopplerConfig: 'prd',
+    isDefault: true,
+  };
+
+  it("lists the default binding's names with the person's own access and wipes the token", async () => {
+    const tokens: Uint8Array[] = [];
+    const names = createDefaultDopplerNames({
+      getProjectBindings: async () => [{ ...binding, id: 'b0', isDefault: false }, binding],
+      credentialFor: async (userId, projectId, connectionId, scope) => {
+        expect([userId, projectId, connectionId, scope]).toEqual([
+          'lena',
+          'p1',
+          'c1',
+          { dopplerProject: 'portal', dopplerConfig: 'prd' },
+        ]);
+        const token = Buffer.from('dp.st.token');
+        tokens.push(token);
+        return token;
+      },
+      listNames: async () => ['EXPO_TOKEN'],
+    });
+    expect(await names('p1', 'lena')).toEqual(['EXPO_TOKEN']);
+    expect(tokens[0]?.every((byte) => byte === 0)).toBe(true);
+  });
+
+  it('has nothing to check without a default binding, and cannot check without access', async () => {
+    const without = createDefaultDopplerNames({
+      getProjectBindings: async () => [],
+      credentialFor: async () => {
+        throw new Error('not asked');
+      },
+      listNames: async () => [],
+    });
+    expect(await without('p1', 'lena')).toEqual([]);
+    const noAccess = createDefaultDopplerNames({
+      getProjectBindings: async () => [binding],
+      credentialFor: async () => {
+        throw new DopplerSecretResolutionError('connect Doppler', 'Doppler connection');
+      },
+      listNames: async () => [],
+    });
+    expect(await noAccess('p1', 'lena')).toBeUndefined();
+    const failing = createDefaultDopplerNames({
+      getProjectBindings: async () => [binding],
+      credentialFor: async () => Buffer.from('dp.st.token'),
+      listNames: async () => {
+        throw new Error('Doppler unavailable');
+      },
+    });
+    await expect(failing('p1', 'lena')).rejects.toThrow('Doppler unavailable');
+  });
+});

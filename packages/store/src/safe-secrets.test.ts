@@ -1,0 +1,244 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+
+import {
+  DuplicateSafeSecretError,
+  SafeOwnerKeyChangedError,
+  SafeSecretChangedError,
+  SafeSecretProjectGoneError,
+  SafeSecretStore,
+} from './safe-secrets.js';
+import { createTestDb, truncateAll, type TestDb } from './testing.js';
+
+let ctx: TestDb;
+let secrets: SafeSecretStore;
+beforeAll(async () => {
+  ctx = await createTestDb();
+  secrets = new SafeSecretStore(ctx.db);
+});
+afterAll(async () => {
+  await ctx.close();
+});
+beforeEach(async () => {
+  await truncateAll(ctx.db);
+  await ctx.db
+    .insertInto('users')
+    .values({ id: 'lena', role: 'member', status: 'active' })
+    .execute();
+  for (const id of ['p1', 'p2'])
+    await ctx.store.upsertProject({
+      id,
+      owner: 'acme',
+      repo: id,
+      containerName: `dev-acme-${id}`,
+      state: 'active',
+    });
+});
+
+const projectKey = { keyId: 'key-p1', wrapped: 'wrapped-p1' };
+const sealed = (keyId = 'key-p1', marker = 'a') => ({
+  keyId,
+  nonce: 'AAAAAAAAAAAAAAAA',
+  ciphertext: `${marker.repeat(24)}==`,
+});
+function newSecret(overrides: Partial<Parameters<SafeSecretStore['create']>[0]> = {}) {
+  return {
+    id: 'secret-1',
+    projectId: 'p1',
+    name: 'NEWSLETTER_TOKEN',
+    usage: 'code' as const,
+    owner: { kind: 'project' as const, projectId: 'p1' },
+    createdBy: 'lena',
+    ownerKey: projectKey,
+    sealed: sealed(),
+    ...overrides,
+  };
+}
+
+describe('SafeSecretStore', () => {
+  it('stores a secret with its owner key and lists it by name', async () => {
+    const created = await secrets.create(newSecret());
+    expect(created).toMatchObject({
+      id: 'secret-1',
+      projectId: 'p1',
+      name: 'NEWSLETTER_TOKEN',
+      usage: 'code',
+      owner: { kind: 'project', projectId: 'p1' },
+      version: 1,
+      keyId: 'key-p1',
+      updatedBy: 'lena',
+    });
+    await secrets.create(newSecret({ id: 'secret-0', name: 'A_TOKEN' }));
+    expect((await secrets.list('p1')).map((secret) => secret.name)).toEqual([
+      'A_TOKEN',
+      'NEWSLETTER_TOKEN',
+    ]);
+    expect(await secrets.list('p2')).toEqual([]);
+    expect(await secrets.ownerKey({ kind: 'project', projectId: 'p1' })).toEqual(projectKey);
+    expect((await secrets.getByName('p1', 'NEWSLETTER_TOKEN'))?.id).toBe('secret-1');
+    expect(await secrets.get('p2', 'secret-1')).toBeUndefined();
+  });
+
+  it('refuses a second secret of the same name in a project, not in another', async () => {
+    await secrets.create(newSecret());
+    await expect(secrets.create(newSecret({ id: 'secret-2' }))).rejects.toBeInstanceOf(
+      DuplicateSafeSecretError,
+    );
+    await secrets.create(
+      newSecret({
+        id: 'secret-2',
+        projectId: 'p2',
+        owner: { kind: 'project', projectId: 'p2' },
+        ownerKey: { keyId: 'key-p2', wrapped: 'wrapped-p2' },
+        sealed: sealed('key-p2'),
+      }),
+    );
+  });
+
+  // Two first imports for one owner each get a new data key from the Safe. Keeping both
+  // would leave one owner with two keys; the loser imports again under the stored key.
+  it('keeps one data key per owner and refuses a value sealed under another', async () => {
+    await secrets.create(newSecret());
+    await expect(
+      secrets.create(
+        newSecret({
+          id: 'secret-2',
+          name: 'OTHER',
+          ownerKey: { keyId: 'key-p1b', wrapped: 'wrapped-p1b' },
+          sealed: sealed('key-p1b'),
+        }),
+      ),
+    ).rejects.toBeInstanceOf(SafeOwnerKeyChangedError);
+    // The stored key with a different wrapping is not the stored key either.
+    await expect(
+      secrets.create(
+        newSecret({ id: 'secret-2', name: 'OTHER', ownerKey: { ...projectKey, wrapped: 'x' } }),
+      ),
+    ).rejects.toBeInstanceOf(SafeOwnerKeyChangedError);
+    await expect(
+      secrets.create(newSecret({ id: 'secret-2', name: 'OTHER', sealed: sealed('key-other') })),
+    ).rejects.toBeInstanceOf(SafeOwnerKeyChangedError);
+    expect((await secrets.list('p1')).map((secret) => secret.id)).toEqual(['secret-1']);
+  });
+
+  it('lets only one of two concurrent first imports keep its key', async () => {
+    const results = await Promise.allSettled(
+      ['a', 'b'].map((suffix) =>
+        secrets.create(
+          newSecret({
+            id: `secret-${suffix}`,
+            name: `TOKEN_${suffix.toUpperCase()}`,
+            ownerKey: { keyId: `key-${suffix}`, wrapped: `wrapped-${suffix}` },
+            sealed: sealed(`key-${suffix}`),
+          }),
+        ),
+      ),
+    );
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    const refused = results.find((result) => result.status === 'rejected');
+    expect(refused?.reason).toBeInstanceOf(SafeOwnerKeyChangedError);
+  });
+
+  it('replaces a value only at the version the caller read, under the stored key', async () => {
+    await secrets.create(newSecret());
+    const replaced = await secrets.replace({
+      projectId: 'p1',
+      id: 'secret-1',
+      expectedVersion: 1,
+      updatedBy: 'lena',
+      sealed: sealed('key-p1', 'b'),
+    });
+    expect(replaced).toMatchObject({ version: 2, ciphertext: sealed('key-p1', 'b').ciphertext });
+    await expect(
+      secrets.replace({
+        projectId: 'p1',
+        id: 'secret-1',
+        expectedVersion: 1,
+        updatedBy: 'lena',
+        sealed: sealed('key-p1', 'c'),
+      }),
+    ).rejects.toBeInstanceOf(SafeSecretChangedError);
+    await expect(
+      secrets.replace({
+        projectId: 'p1',
+        id: 'secret-1',
+        expectedVersion: 2,
+        updatedBy: 'lena',
+        sealed: sealed('key-other', 'c'),
+      }),
+    ).rejects.toBeInstanceOf(SafeOwnerKeyChangedError);
+    // Another project's secret is not reachable under this project.
+    await expect(
+      secrets.replace({
+        projectId: 'p2',
+        id: 'secret-1',
+        expectedVersion: 2,
+        updatedBy: 'lena',
+        sealed: sealed('key-p1', 'c'),
+      }),
+    ).rejects.toBeInstanceOf(SafeSecretChangedError);
+  });
+
+  it('deletes a secret only in its own project and at the version read', async () => {
+    await secrets.create(newSecret());
+    await expect(
+      secrets.delete({ projectId: 'p2', id: 'secret-1', expectedVersion: 1 }),
+    ).rejects.toBeInstanceOf(SafeSecretChangedError);
+    await expect(
+      secrets.delete({ projectId: 'p1', id: 'secret-1', expectedVersion: 2 }),
+    ).rejects.toBeInstanceOf(SafeSecretChangedError);
+    const deleted = await secrets.delete({ projectId: 'p1', id: 'secret-1', expectedVersion: 1 });
+    expect(deleted.name).toBe('NEWSLETTER_TOKEN');
+    expect(await secrets.list('p1')).toEqual([]);
+  });
+
+  // The audit record commits with the change or not at all.
+  it('rolls a change back when its record fails', async () => {
+    const failing = () => Promise.reject(new Error('audit unavailable'));
+    await expect(secrets.create(newSecret({ record: failing }))).rejects.toThrow(
+      'audit unavailable',
+    );
+    expect(await secrets.list('p1')).toEqual([]);
+    expect(await secrets.ownerKey({ kind: 'project', projectId: 'p1' })).toBeUndefined();
+    const seen: number[] = [];
+    await secrets.create(
+      newSecret({
+        record: async (_tx, secret) => {
+          seen.push(secret.version);
+        },
+      }),
+    );
+    await expect(
+      secrets.replace({
+        projectId: 'p1',
+        id: 'secret-1',
+        expectedVersion: 1,
+        updatedBy: 'lena',
+        sealed: sealed('key-p1', 'b'),
+        record: failing,
+      }),
+    ).rejects.toThrow('audit unavailable');
+    await expect(
+      secrets.delete({ projectId: 'p1', id: 'secret-1', expectedVersion: 1, record: failing }),
+    ).rejects.toThrow('audit unavailable');
+    expect(await secrets.get('p1', 'secret-1')).toMatchObject({ version: 1 });
+    expect(seen).toEqual([1]);
+  });
+
+  it('removes secrets and the owner key with their project', async () => {
+    await secrets.create(newSecret());
+    await ctx.db.deleteFrom('projects').where('id', '=', 'p1').execute();
+    expect(await secrets.list('p1')).toEqual([]);
+    expect(await secrets.ownerKey({ kind: 'project', projectId: 'p1' })).toBeUndefined();
+    await expect(secrets.create(newSecret())).rejects.toBeInstanceOf(SafeSecretProjectGoneError);
+  });
+
+  // The rule decides the key owner (ADR 0035). A row that disagreed would let a rule
+  // change skip the re-encryption that moves the value to the right key.
+  it('refuses a row whose key owner does not follow its rule', async () => {
+    await expect(secrets.create(newSecret({ usage: 'owner' as const }))).rejects.toThrow();
+    await expect(
+      secrets.create(newSecret({ owner: { kind: 'project', projectId: 'p2' } })),
+    ).rejects.toThrow();
+    expect(await secrets.list('p1')).toEqual([]);
+  });
+});

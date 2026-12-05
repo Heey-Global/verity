@@ -181,6 +181,8 @@ export interface ControlPlaneDeps {
   listBrokeredGrants?: ((projectId: string) => Promise<BrokeredGrantRecord[]>) | undefined;
   /** Ends one standing grant — the only exit a `forever` grant has. */
   revokeBrokeredGrant?: ((projectId: string, grantId: string) => Promise<boolean>) | undefined;
+  /** Secrets stored in Verity (ADR 0035). */
+  safeSecrets?: ServerDeps['safeSecrets'];
   /** Re-attest Docker/runsc for `/healthz` when the Secret Job runtime is required. */
   secretJobRuntimeReadiness?: (() => Promise<void>) | undefined;
   /** Sender/receipt-worker factory; receives the server logger after Fastify exists. */
@@ -551,6 +553,7 @@ export function buildControlPlane(deps: ControlPlaneDeps): FastifyInstance {
     ...(deps.revokeBrokeredGrant !== undefined
       ? { revokeBrokeredGrant: deps.revokeBrokeredGrant }
       : {}),
+    ...(deps.safeSecrets !== undefined ? { safeSecrets: deps.safeSecrets } : {}),
     ...(deps.secretJobRuntimeReadiness !== undefined
       ? { secretJobRuntimeReadiness: deps.secretJobRuntimeReadiness }
       : {}),
