@@ -86,9 +86,8 @@ jest.mock('@testing-library/react-native', () => {
       ...descriptors,
       render: {
         value: (element, options) => {
-          const GestureHandlerRootView = require(
-            'react-native-gesture-handler/lib/module/components/GestureHandlerRootView'
-          ).default;
+          const GestureHandlerRootView =
+            require('react-native-gesture-handler/lib/module/components/GestureHandlerRootView').default;
           const Wrapper = options?.wrapper;
           return actual.render(element, {
             ...options,
