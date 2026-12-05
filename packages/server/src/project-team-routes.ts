@@ -2,13 +2,16 @@ import type { AuditRecorder } from './audit-recorder.js';
 import type { FastifyInstance } from 'fastify';
 import {
   ProjectTeamError,
+  type Database,
   type EventStore,
   type ProjectInvitation,
   type ProjectMember,
 } from '@verity/store';
+import type { Transaction } from 'kysely';
 import { z } from 'zod';
 import './fastify-augmentation.js';
 import { teamInvitationsPossible, type TeamAvailability } from './uplink-feature-state.js';
+import { revokeBuiltinSecretGrants } from './brokered-http-grants.js';
 import { viewerId } from './view-state-routes.js';
 
 type Store = Pick<EventStore, 'projectTeam' | 'userProfiles' | 'userProviderConnections'>;
@@ -102,6 +105,13 @@ export function registerProjectTeamRoutes(
     projectName: (projectId: string) => Promise<string | undefined>;
     /** Ends the person's access to the project at once (ADR 0023 §6). */
     onMemberRemoved?: (projectId: string, userId: string) => Promise<void>;
+    /** Removes and records the person's private secrets within the membership transaction. */
+    deleteMemberSecrets?: (
+      tx: Transaction<Database>,
+      projectId: string,
+      userId: string,
+      actorId: string,
+    ) => Promise<void>;
     /** Records that an administrator gave a managed AI account with an invitation. */
     auditOffer?: AuditRecorder['managedAccountOffered'];
   },
@@ -230,7 +240,9 @@ export function registerProjectTeamRoutes(
     const rights = rightsBody.parse(request.body);
     let member: ProjectMember;
     try {
-      member = await team().setMemberRights(id, userId, rights);
+      member = await team().setMemberRights(id, userId, rights, (tx, permission) =>
+        revokeBuiltinSecretGrants(tx, id, userId, permission),
+      );
     } catch (error) {
       const { status, body } = refusal(error);
       return reply.code(status).send(body);
@@ -243,7 +255,12 @@ export function registerProjectTeamRoutes(
   app.delete('/projects/:id/members/:userId', async (request, reply) => {
     const { id, userId } = memberParams.parse(request.params);
     try {
-      await team().removeMember(id, userId);
+      const deleteSecrets = deps.deleteMemberSecrets;
+      const actorId = viewerId(request);
+      await team().removeMember(id, userId, undefined, async (tx) => {
+        await revokeBuiltinSecretGrants(tx, id, userId, 'execute');
+        await deleteSecrets?.(tx, id, userId, actorId);
+      });
     } catch (error) {
       const { status, body } = refusal(error);
       // A retry after the membership was already gone still ends their access:

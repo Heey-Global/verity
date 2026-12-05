@@ -1,5 +1,9 @@
+import { ManagedDevServerError } from './managed-dev-server-error.js';
+import { originalSandboxUser } from './project-sandbox.js';
+import type { DopplerPerson } from './doppler-credential.js';
 import type { SecretAccess } from './secret-access.js';
-import { listProjectSecretSources } from './project-secret-sources.js';
+import { DopplerSecretResolutionError } from './doppler-secret-resolver.js';
+import { assertBuiltinSnapshotUsage, listProjectSecretSources } from './project-secret-sources.js';
 import { PreviewShareConflictError } from './preview-network-policy.js';
 import { createHash } from 'node:crypto';
 import type { ManagedServerProviderSnapshot } from '@verity/events';
@@ -82,6 +86,11 @@ export function managedDevServerProviderSnapshot(
 export function createManagedDevServerSecretResolver(options: {
   getProjectBindings(projectId: string): Promise<readonly BrokeredHttpProjectBinding[]>;
   secretAccess: Pick<SecretAccess, 'release' | 'recordUse'>;
+  authorizeBuiltinSnapshot?: (
+    projectId: string,
+    snapshot: ReturnType<typeof referencedSnapshot>,
+    person: DopplerPerson,
+  ) => Promise<'execute' | 'code' | undefined>;
 }) {
   /** `startedBy` is the person whose Doppler connection resolves the secrets: who
    *  started the server, also when it is recovered later (ADR 0023 §3). */
@@ -97,6 +106,14 @@ export function createManagedDevServerSecretResolver(options: {
       const projectBindings = await options.getProjectBindings(projectId);
       const used = managedDevServerProviderSnapshot(projectBindings, normalized).authority;
       if (approvedAuthority !== used) throw new Error('provider binding changed');
+      await options.authorizeBuiltinSnapshot?.(
+        projectId,
+        referencedSnapshot(
+          projectBindings,
+          normalized.map(({ secretAlias }) => secretAlias),
+        ),
+        { userId: startedBy },
+      );
       const secrets: { env: string; value: string }[] = [];
       for (const entry of normalized) {
         const raw = await options.secretAccess.release(projectBindings, {
@@ -135,9 +152,12 @@ export function createManagedDevServerSecretResolver(options: {
   };
 }
 
+type ManagedRunStore = Pick<EventStore, 'projectDopplerBindings' | 'managedDevServers'> &
+  Parameters<typeof assertBuiltinSnapshotUsage>[0];
+
 /** A running process may expose only the authority used to resolve its own secrets. */
 export async function managedRunProviderCurrent(
-  store: Pick<EventStore, 'projectDopplerBindings' | 'safeSecrets' | 'managedDevServers'>,
+  store: ManagedRunStore,
   instance: ManagedDevServerInstanceRecord,
 ): Promise<boolean | undefined> {
   if (instance.lastRunSecretBindings.length === 0) return true;
@@ -151,21 +171,56 @@ export async function managedRunProviderCurrent(
   } catch {
     return undefined;
   }
+  let snapshot;
   try {
-    return (
-      authority ===
+    if (
+      authority !==
       managedDevServerProviderSnapshot(bindings, instance.lastRunSecretBindings).authority
+    )
+      return false;
+    snapshot = referencedSnapshot(
+      bindings,
+      instance.lastRunSecretBindings.map(({ secretAlias }) => secretAlias),
     );
   } catch {
     return false;
   }
+  try {
+    const required = await assertBuiltinSnapshotUsage(
+      store,
+      instance.projectId,
+      snapshot,
+      instance.lastRunUserId,
+    );
+    if (!required) return true;
+    const runner = instance.lastRunUserId ?? (await originalSandboxUser(store, instance.projectId));
+    return (await store.managedDevServers.get(instance.serverId))?.approvedBy === runner;
+  } catch (error) {
+    return error instanceof DopplerSecretResolutionError ? false : undefined;
+  }
+}
+
+/** Secret-bearing processes can write their environment to their own logs. */
+export async function assertManagedLogReader(
+  store: Pick<EventStore, 'projectSandboxes'>,
+  instance: ManagedDevServerInstanceRecord,
+  requester: string,
+): Promise<void> {
+  if (instance.lastRunSecretBindings.length === 0) return;
+  const runner = instance.lastRunUserId ?? (await originalSandboxUser(store, instance.projectId));
+  if (requester !== runner)
+    throw new ManagedDevServerError('Only the person who ran this server can read its logs.', 403);
 }
 
 export class ManagedPreviewAuthorityError extends PreviewShareConflictError {}
 
 export async function managedPreviewInstance(
   store: EventStore,
-  input: { managedInstanceId?: string | null | undefined; sessionId?: string | null | undefined },
+  input: {
+    managedInstanceId?: string | null | undefined;
+    sessionId?: string | null | undefined;
+    requestedBy?: string;
+  },
 ) {
   if (!input.managedInstanceId) return undefined;
   const instance = await store.managedDevServers.getInstance(input.managedInstanceId);
@@ -178,11 +233,29 @@ export async function managedPreviewInstance(
     throw new ManagedPreviewAuthorityError(
       'Doppler access changed. Review and restart the managed server.',
     );
+  if (input.requestedBy !== undefined && instance.lastRunSecretBindings.length > 0) {
+    try {
+      const sources = await listProjectSecretSources(store, instance.projectId);
+      const references = instance.lastRunSecretBindings.map(({ secretAlias }) => secretAlias);
+      await assertBuiltinSnapshotUsage(
+        store,
+        instance.projectId,
+        referencedSnapshot(sources, references),
+        input.requestedBy,
+      );
+    } catch (error) {
+      if (error instanceof DopplerSecretResolutionError)
+        throw new ManagedPreviewAuthorityError(
+          'You cannot publish a preview that uses these secrets.',
+        );
+      throw error;
+    }
+  }
   return instance;
 }
 
 export async function managedRunApproved(
-  store: Pick<EventStore, 'projectDopplerBindings' | 'safeSecrets' | 'managedDevServers'>,
+  store: ManagedRunStore,
   instance: ManagedDevServerInstanceRecord,
 ): Promise<boolean> {
   return !!(
@@ -234,16 +307,20 @@ export async function managedProviderApproved(
 }
 
 export async function approvedManagedRunAuthority(
-  store: Pick<EventStore, 'managedDevServers'>,
+  store: Pick<EventStore, 'managedDevServers' | 'projectSandboxes'>,
   instance: ManagedDevServerInstanceRecord,
   queued: boolean,
   person: string | null,
+  builtinRule?: 'execute' | 'code',
 ): Promise<string | undefined> {
   const approval = await store.managedDevServers.approvedProviderAuthority(instance.serverId);
-  if (!queued) return approval;
-  if (approval !== instance.lastRunProviderAuthority) return undefined;
-  return person === null ||
-    (await store.managedDevServers.get(instance.serverId))?.approvedBy === person
+  if (queued && approval !== instance.lastRunProviderAuthority) return undefined;
+  if (!queued && builtinRule === undefined) return approval;
+  const runner = builtinRule
+    ? (person ?? (await originalSandboxUser(store, instance.projectId)))
+    : person;
+  return runner === null ||
+    (await store.managedDevServers.get(instance.serverId))?.approvedBy === runner
     ? approval
     : undefined;
 }

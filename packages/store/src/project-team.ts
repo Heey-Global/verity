@@ -923,6 +923,7 @@ export class ProjectTeamStore {
     projectId: string,
     userId: string,
     rights: { canExecute: boolean; canCode?: boolean | undefined; canManage: boolean },
+    revokeGrants?: (tx: Transaction<Database>, permission: 'execute' | 'code') => Promise<void>,
   ): Promise<ProjectMember> {
     const member = await this.db.transaction().execute(async (tx) => {
       const current = await this.requireChangeable(tx, projectId, userId);
@@ -947,6 +948,9 @@ export class ProjectTeamStore {
         .where('project_id', '=', projectId)
         .where('user_id', '=', userId)
         .execute();
+      // A stale grant from a release before revocation must also end on restoration.
+      if (current.can_execute !== next.canExecute) await revokeGrants?.(tx, 'execute');
+      else if (current.can_code !== next.canCode) await revokeGrants?.(tx, 'code');
       const member = (await this.listMembers(projectId, tx)).find(
         (entry) => entry.userId === userId,
       );
@@ -966,14 +970,24 @@ export class ProjectTeamStore {
     projectId: string,
     userId: string,
     now = new Date(),
+    recordRemoval?: (tx: Transaction<Database>) => Promise<void>,
   ): Promise<{ lastProject: boolean }> {
     const removed = await this.db.transaction().execute(async (tx) => {
+      // Safe writes lock the project before looking at memberships. Take locks in
+      // the same order so a personal secret cannot be stored after its owner's removal.
+      await tx
+        .selectFrom('projects')
+        .select('id')
+        .where('id', '=', projectId)
+        .forNoKeyUpdate()
+        .execute();
       await this.requireChangeable(tx, projectId, userId);
       await tx
         .deleteFrom('project_memberships')
         .where('project_id', '=', projectId)
         .where('user_id', '=', userId)
         .execute();
+      await recordRemoval?.(tx);
       const remaining = await tx
         .selectFrom('project_memberships')
         .select('project_id')
@@ -1177,11 +1191,11 @@ export class ProjectTeamStore {
     tx: Transaction<Database>,
     projectId: string,
     userId: string,
-  ): Promise<{ can_code: boolean }> {
+  ): Promise<{ can_code: boolean; can_execute: boolean }> {
     const row = await tx
       .selectFrom('project_memberships as m')
       .innerJoin('projects as p', 'p.id', 'm.project_id')
-      .select(['p.created_by_user_id', 'm.can_code'])
+      .select(['p.created_by_user_id', 'm.can_code', 'm.can_execute'])
       .where('m.project_id', '=', projectId)
       .where('m.user_id', '=', userId)
       // A concurrent change must not leave this one deriving Code from a stale value.

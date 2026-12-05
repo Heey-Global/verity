@@ -28,6 +28,7 @@ export interface ProjectBuiltinSecret {
   readonly name: string;
   readonly version: number;
   readonly usable: boolean;
+  readonly ownerId?: string;
 }
 
 /** Where a project's secrets come from: its Doppler bindings and its built-in secrets. */
@@ -94,10 +95,7 @@ export function resolveSecretReference(
       (source): source is ProjectBuiltinSecret => isBuiltinSource(source) && source.name === name,
     );
     if (builtin !== undefined) {
-      if (!builtin.usable)
-        throw unresolvable(
-          `Secret \`${name}\` is stored in Verity for a single person; agents cannot use it.`,
-        );
+      if (!builtin.usable) throw unresolvable(`Secret \`${name}\` is unavailable to the agent.`);
       return { builtin, name };
     }
     const binding = bindings.find((candidate) => candidate.isDefault);
@@ -194,6 +192,7 @@ export function referencedBindings(
 export function secretReferenceNames(
   entries: readonly { binding: ProjectDopplerBinding; names: readonly string[] }[],
   builtins: readonly ProjectBuiltinSecret[] = [],
+  userId: string | null = null,
 ): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
@@ -201,7 +200,8 @@ export function secretReferenceNames(
     if (seen.has(builtin.name)) continue;
     // An unusable one still claims its name: the Doppler secret behind it never resolves.
     seen.add(builtin.name);
-    if (builtin.usable) out.push(builtin.name);
+    if (builtin.usable && (builtin.ownerId === undefined || builtin.ownerId === userId))
+      out.push(builtin.name);
   }
   for (const { binding, names } of [...entries].sort(
     (a, b) => Number(b.binding.isDefault) - Number(a.binding.isDefault),

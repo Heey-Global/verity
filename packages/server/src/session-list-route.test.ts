@@ -1,3 +1,4 @@
+import { addressRequests } from './session-request-addressees.js';
 import Fastify from 'fastify';
 import { SESSION_SUMMARY_FIELDS } from '@verity/events';
 import { sharedRow } from './live/summary-events.js';
@@ -532,4 +533,31 @@ it('tells only Code holders that a session found new vulnerable packages', async
   } finally {
     await app.close();
   }
+});
+
+it('addresses an eligible built-in request to its Execute-only owner', async () => {
+  const addressed = await addressRequests(
+    {
+      store: {
+        sessionPeople: { owners: async () => new Map() } as never,
+        isActiveAdministrator: async () => false,
+        hasProjectPermission: async (_user, _project, permission) => permission !== 'code',
+      },
+      ownerMayApproveBuiltin: async (_session, request) => request === 'builtin',
+    },
+    [
+      {
+        sessionId: 's1',
+        projectId: 'p1',
+        requestInitiator: 'member',
+        pendingPermissions: ['builtin', 'doppler'],
+        pendingPermissionRequests: ['builtin', 'doppler'].map((toolUseId) => ({
+          toolUseId,
+          tool: 'verity_secret_run',
+          riskClass: 'ask',
+        })),
+      } as unknown as SessionSummary,
+    ],
+  );
+  expect(addressed.get('s1')).toEqual({ owner: 'member', forCode: new Set(['doppler']) });
 });

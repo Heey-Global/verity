@@ -46,7 +46,30 @@ beforeEach(async () => {
       containerName: `dev-acme-${id}`,
       state: 'active',
     });
+  await addManagerMember();
+  await ctx.db
+    .insertInto('users')
+    .values({ id: 'admin', role: 'administrator', status: 'active' })
+    .execute();
 });
+
+async function addManagerMember() {
+  await ctx.db
+    .insertInto('users')
+    .values({ id: 'manager', role: 'member', status: 'active' })
+    .execute();
+  await ctx.db
+    .insertInto('project_memberships')
+    .values({
+      project_id: 'p1',
+      user_id: 'manager',
+      can_read: true,
+      can_execute: true,
+      can_code: true,
+      can_manage: true,
+    })
+    .execute();
+}
 
 const envelope: SafeImportEnvelope = {
   version: 1,
@@ -61,6 +84,7 @@ const envelope: SafeImportEnvelope = {
  */
 function fakeSafe(options: { refuse?: boolean } = {}) {
   const imports: { binding: SafeImportBinding; ownerKeyId: string | undefined }[] = [];
+  const reseals: Parameters<SafeStorageClient['reseal']>[0][] = [];
   let keys = 0;
   const safe: SafeStorageClient = {
     importKey: async () => ({ keyId: 'imp_1', publicKey: 'C'.repeat(43) + '=' }),
@@ -73,8 +97,17 @@ function fakeSafe(options: { refuse?: boolean } = {}) {
         sealed: { keyId: key.keyId, nonce: 'D'.repeat(16), ciphertext: 'E'.repeat(24) },
       };
     },
+    reseal: async (input) => {
+      if (options.refuse === true) throw new SafeKeyringError();
+      reseals.push(input);
+      const key = input.nextOwnerKey ?? { keyId: `key-${(keys += 1)}`, wrapped: `wrapped-${keys}` };
+      return {
+        ownerKey: key,
+        sealed: { keyId: key.keyId, nonce: 'F'.repeat(16), ciphertext: 'G'.repeat(24) },
+      };
+    },
   };
-  return { safe, imports };
+  return { safe, imports, reseals };
 }
 
 async function server(deps: Partial<SafeSecretRouteDeps> = {}): Promise<FastifyInstance> {
@@ -241,12 +274,13 @@ describe('secrets stored in Verity', () => {
     expect(doppler.statusCode).toBe(409);
     expect(doppler.json()).toMatchObject({ code: 'secret_name_in_doppler' });
     // Another project's secret has the ID: the app saves again, and learns nothing more.
-    await call(app, 'manager', 'POST', '/projects/p2/safe-secrets', {
+    const elsewhere = await call(app, 'admin', 'POST', '/projects/p2/safe-secrets', {
       id: 'secret-p2',
       name: 'ELSEWHERE',
       importKeyId: 'imp_1',
       envelope,
     });
+    expect(elsewhere.statusCode).toBe(201);
     const clash = await add(app, 'FRESH', 'secret-p2');
     expect(clash.statusCode).toBe(409);
     expect(clash.json()).toEqual({ code: 'secret_id_taken', error: 'Save the secret again.' });
@@ -290,10 +324,6 @@ describe('secrets stored in Verity', () => {
   });
 
   it("leaves an Only me secret's value to its owner", async () => {
-    await ctx.db
-      .insertInto('users')
-      .values({ id: 'manager', role: 'member', status: 'active' })
-      .execute();
     await store.safeSecrets.create({
       id: 'secret-1',
       projectId: 'p1',
@@ -318,6 +348,139 @@ describe('secrets stored in Verity', () => {
     expect(imports).toEqual([]);
     expect((await replace('manager')).statusCode).toBe(200);
     expect(imports[0]?.binding.owner).toEqual({ kind: 'person', personId: 'manager' });
+  });
+
+  it('creates an Only me secret under the key of the member who chose the rule', async () => {
+    const { safe, imports } = fakeSafe();
+    const app = await server({ safe });
+    const response = await call(app, 'manager', 'POST', '/projects/p1/safe-secrets', {
+      id: 'secret-1',
+      name: 'TOKEN',
+      usage: 'owner',
+      importKeyId: 'imp_1',
+      envelope,
+    });
+    expect(response.statusCode).toBe(201);
+    expect(response.json()).toMatchObject({ usage: 'owner', version: 1 });
+    const owner = { kind: 'person', personId: 'manager' };
+    expect(imports[0]?.binding.owner).toEqual(owner);
+    expect(await store.safeSecrets.get('p1', 'secret-1')).toMatchObject({ owner });
+    const removed = await call(app, 'admin', 'DELETE', '/projects/p1/safe-secrets/secret-1', {
+      version: 1,
+    });
+    expect(removed.statusCode).toBe(204);
+  });
+
+  it.each(['create', 'replace'])(
+    'refuses to %s when Manage is lost during import',
+    async (action) => {
+      const { safe } = fakeSafe();
+      let revoke = false;
+      const app = await server({
+        safe: {
+          ...safe,
+          importValue: async (input) => {
+            if (revoke)
+              await store.projectTeam.setMemberRights('p1', 'manager', {
+                canExecute: true,
+                canCode: true,
+                canManage: false,
+              });
+            return safe.importValue(input);
+          },
+        },
+      });
+      if (action === 'replace') expect((await add(app, 'TOKEN', 'secret-1')).statusCode).toBe(201);
+      revoke = true;
+      const changed =
+        action === 'create'
+          ? await call(app, 'manager', 'POST', '/projects/p1/safe-secrets', {
+              id: 'secret-1',
+              name: 'TOKEN',
+              usage: 'everyone',
+              importKeyId: 'imp_1',
+              envelope,
+            })
+          : await call(app, 'manager', 'PUT', '/projects/p1/safe-secrets/secret-1/value', {
+              version: 2,
+              importKeyId: 'imp_1',
+              envelope,
+            });
+      expect(changed.statusCode).toBe(403);
+      expect(changed.json()).toMatchObject({ code: 'secret_manage_required' });
+      const row = await store.safeSecrets.get('p1', 'secret-1');
+      if (action === 'create') expect(row).toBeUndefined();
+      else expect(row).toMatchObject({ version: 1, usage: 'code' });
+    },
+  );
+
+  it('refuses to commit a rule change when Manage is lost during resealing', async () => {
+    const { safe } = fakeSafe();
+    const app = await server({
+      safe: {
+        ...safe,
+        reseal: async (input) => {
+          await store.projectTeam.setMemberRights('p1', 'manager', {
+            canExecute: true,
+            canCode: true,
+            canManage: false,
+          });
+          return safe.reseal(input);
+        },
+      },
+    });
+    expect((await add(app, 'TOKEN', 'secret-1')).statusCode).toBe(201);
+    const changed = await call(app, 'manager', 'PUT', '/projects/p1/safe-secrets/secret-1/usage', {
+      version: 1,
+      usage: 'everyone',
+    });
+    expect(changed.statusCode).toBe(403);
+    expect(changed.json()).toMatchObject({ code: 'secret_manage_required' });
+    expect(await store.safeSecrets.get('p1', 'secret-1')).toMatchObject({
+      usage: 'code',
+      version: 1,
+    });
+    expect(await createPostgresSecretAuditLog(ctx.db).query({ projectId: 'p1' })).toHaveLength(1);
+  });
+
+  it('reseals every changed rule at the next version and records both rules', async () => {
+    const { safe, reseals } = fakeSafe();
+    const app = await server({ safe });
+    await add(app, 'TOKEN', 'secret-1');
+    const change = (user: string, version: number, usage: string) =>
+      call(app, user, 'PUT', '/projects/p1/safe-secrets/secret-1/usage', { version, usage });
+
+    expect((await change('coder', 1, 'everyone')).statusCode).toBe(403);
+    expect((await change('manager', 2, 'everyone')).statusCode).toBe(409);
+    expect((await change('manager', 1, 'code')).json()).toMatchObject({ version: 1 });
+    expect(reseals).toHaveLength(0);
+
+    expect((await change('manager', 1, 'everyone')).json()).toMatchObject({
+      version: 2,
+      usage: 'everyone',
+    });
+    const projectOwner = { kind: 'project', projectId: 'p1' };
+    const personOwner = { kind: 'person', personId: 'manager' };
+    expect((await change('manager', 2, 'owner')).json()).toMatchObject({
+      version: 3,
+      usage: 'owner',
+    });
+    expect((await change('admin', 3, 'code')).statusCode).toBe(403);
+    expect((await change('manager', 3, 'code')).json()).toMatchObject({
+      version: 4,
+      usage: 'code',
+    });
+    expect(reseals).toMatchObject([
+      { secret: { version: 1, owner: projectOwner, keyId: 'key-1' }, nextOwner: projectOwner },
+      { secret: { version: 2, owner: projectOwner, keyId: 'key-1' }, nextOwner: personOwner },
+      { secret: { version: 3, owner: personOwner, keyId: 'key-2' }, nextOwner: projectOwner },
+    ]);
+    expect(await auditChanges('p1')).toMatchObject([
+      { action: 'created', version: 1 },
+      { action: 'rule_changed', version: 2, previousUsage: 'code', usage: 'everyone' },
+      { action: 'rule_changed', version: 3, previousUsage: 'everyone', usage: 'owner' },
+      { action: 'rule_changed', version: 4, previousUsage: 'owner', usage: 'code' },
+    ]);
   });
 
   it('deletes only the version the person saw, and records it', async () => {

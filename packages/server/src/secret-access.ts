@@ -4,12 +4,14 @@ import {
   type SafeImportBinding,
   type SafeImportEnvelope,
   type SafeImportKey,
+  type SafeKeyOwner,
 } from '@verity/secret-contracts';
 import {
   assertSecretSafeOperation,
   importSafeSecret,
   readSafeImportKey,
   releaseSecretValue,
+  resealSafeSecret,
   restrictedHttpRequestHash,
   SecretSafeOutdatedError,
   SecretSafeUnavailableError,
@@ -298,6 +300,7 @@ const SAFE_OPERATION_PURPOSE: Record<SecretSafeOperation, string> = {
   builtin: 'use secrets stored in Verity',
   'public-key': 'accept new secrets stored in Verity',
   import: 'accept new secrets stored in Verity',
+  reseal: 'change the usage rule for secrets stored in Verity',
 };
 
 /** Built-in storage also needs the Safe's master key, which a current gateway may lack. */
@@ -305,6 +308,7 @@ const BUILTIN_OPERATIONS: ReadonlySet<SecretSafeOperation> = new Set([
   'builtin',
   'public-key',
   'import',
+  'reseal',
 ]);
 
 function reportSafeFailure(error: unknown, socketPath: string, operation: SecretSafeOperation) {
@@ -334,6 +338,12 @@ export interface SafeStorageClient {
     envelope: SafeImportEnvelope;
     ownerKey?: WrappedOwnerKey | undefined;
   }): Promise<{ ownerKey: WrappedOwnerKey; sealed: SealedValue }>;
+  reseal(input: {
+    secret: BuiltinSecretSource['secret'];
+    ownerKey: WrappedOwnerKey;
+    nextOwner: SafeKeyOwner;
+    nextOwnerKey?: WrappedOwnerKey | undefined;
+  }): Promise<{ ownerKey: WrappedOwnerKey; sealed: SealedValue }>;
 }
 
 /**
@@ -358,6 +368,15 @@ export function createSafeStorageClient(socketPath: string | undefined): SafeSto
         return await importSafeSecret({ socketPath: path, ...input });
       } catch (error) {
         reportSafeFailure(error, path, 'import');
+        throw error;
+      }
+    },
+    reseal: async (input) => {
+      const path = await requireSafe(socketPath, 'reseal');
+      try {
+        return await resealSafeSecret({ socketPath: path, ...input });
+      } catch (error) {
+        reportSafeFailure(error, path, 'reseal');
         throw error;
       }
     },

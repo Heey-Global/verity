@@ -32,7 +32,16 @@ interface SafeSecretsTable {
   updated_by: string;
 }
 
+/** Secret IDs stay reserved after deletion so their approvals never match a new secret. */
+interface SafeSecretIdReservationsTable {
+  id: string;
+  project_id: string;
+  /** Name of a personal secret, kept hidden from other people after deletion. */
+  private_name: string | null;
+}
+
 export interface SafeSecretsDatabase {
   safe_owner_keys: SafeOwnerKeysTable;
   safe_secrets: SafeSecretsTable;
+  safe_secret_id_reservations: SafeSecretIdReservationsTable;
 }

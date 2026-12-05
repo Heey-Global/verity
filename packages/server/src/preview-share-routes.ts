@@ -1,3 +1,4 @@
+import { viewerId } from './view-state-routes.js';
 import type { LocalPreviewManager } from './local-preview-manager.js';
 import type { ListenerDiscovery } from './listener-discovery.js';
 import type { EventStore } from '@verity/store';
@@ -132,7 +133,11 @@ export function registerPreviewShareRoutes(
     try {
       const { sessionId } = sessionParams.parse(request.params);
       const body = portCreateBody.parse(request.body);
-      const share = await deps.manager.create({ sessionId, ...body });
+      const share = await deps.manager.create({
+        sessionId,
+        ...body,
+        requestedBy: viewerId(request),
+      });
       reply.code(201);
       return { share };
     } catch (error) {

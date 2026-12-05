@@ -65,7 +65,13 @@ function view(
   };
 }
 
-function agentApp(manager: Partial<ManagedDevServerManager>, internal = true) {
+function agentApp(
+  manager: Partial<ManagedDevServerManager>,
+  internal = true,
+  hiddenAliases: string[] = [],
+  owner = 'other',
+  retired: string[] = [],
+) {
   const app = Fastify();
   apps.push(app);
   if (internal) {
@@ -81,6 +87,13 @@ function agentApp(manager: Partial<ManagedDevServerManager>, internal = true) {
       resolve: async (token: string) => (token === 'good' ? binding : undefined),
     } as unknown as GhTokenCapabilityRegistry,
     eventStore: {
+      listRunningTurns: async () => [],
+      safeSecrets: {
+        hiddenPrivateNames: async (_projectId: string, personId: string | null) => [
+          ...retired,
+          ...(personId === owner ? [] : hiddenAliases),
+        ],
+      },
       getSession: async (id: string) =>
         id === 's1' ? { projectId: 'p1' } : id === 'foreign' ? { projectId: 'p2' } : undefined,
     } as unknown as EventStore,
@@ -125,6 +138,55 @@ describe('verity-dev-server broker route', () => {
     expect(start).not.toHaveBeenCalled();
   });
 
+  it.each(['other', SANDBOX_USER])(
+    'omits private mappings from a personless agent list (owner %s)',
+    async (owner) => {
+      const current = view({ state: 'running' });
+      const app = agentApp(
+        {
+          view: async () => [
+            {
+              ...current,
+              secretBindings: [
+                { env: 'PERSONAL', secretAlias: 'PRIVATE_TOKEN' },
+                { env: 'TEAM', secretAlias: 'TEAM_TOKEN' },
+              ],
+            },
+          ],
+        },
+        true,
+        ['PRIVATE_TOKEN'],
+        owner,
+      );
+      const result = await post(app, { action: 'list', sessionId: 's1' });
+      expect(result.statusCode).toBe(200);
+      expect(result.body).not.toContain('PRIVATE_TOKEN');
+      expect(result.body).toContain('TEAM_TOKEN');
+    },
+  );
+
+  it('omits a deleted personal alias from agent listings', async () => {
+    const result = await post(
+      agentApp(
+        {
+          view: async () => [
+            {
+              ...view({ state: 'running' }),
+              secretBindings: [{ env: 'TOKEN', secretAlias: 'DELETED' }],
+            },
+          ],
+        },
+        true,
+        [],
+        'other',
+        ['DELETED'],
+      ),
+      { action: 'list', sessionId: 's1' },
+    );
+    expect(result.statusCode).toBe(200);
+    expect(result.body).not.toContain('DELETED');
+  });
+
   it('starts as the agent, never as the operator', async () => {
     const start = vi.fn(async () => view({ state: 'starting' }));
     const response = await post(agentApp({ start }), {
@@ -133,7 +195,7 @@ describe('verity-dev-server broker route', () => {
       name: 'Curtis Demo',
     });
     expect(response.json()).toEqual({ server: 'Curtis Demo: starting' });
-    expect(start).toHaveBeenCalledWith('s1', 'Curtis Demo', 'agent');
+    expect(start).toHaveBeenCalledWith('s1', 'Curtis Demo', 'agent', { person: binding.userId });
   });
 
   it('turns manager errors into their status codes', async () => {
@@ -281,12 +343,16 @@ it('forwards alias-only registration metadata and rejects accidental value field
   };
   const response = await post(app, body);
   expect(response.statusCode).toBe(200);
-  expect(add).toHaveBeenCalledWith('s1', {
-    name: 'API',
-    command: 'node server.mjs',
-    workdir: undefined,
-    secretBindings,
-  });
+  expect(add).toHaveBeenCalledWith(
+    's1',
+    {
+      name: 'API',
+      command: 'node server.mjs',
+      workdir: undefined,
+      secretBindings,
+    },
+    binding.userId,
+  );
   expect(response.json<{ message: string }>().message).toContain('Preview first');
   expect(
     (

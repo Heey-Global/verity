@@ -7,6 +7,7 @@ import {
   verifyRecoveryInstances,
 } from './managed-dev-server-recovery.js';
 import {
+  assertManagedLogReader,
   currentManagedProviderSnapshot,
   managedProviderApproved,
   managedRunApproved,
@@ -14,6 +15,12 @@ import {
   priorManagedSandbox,
   managedRunProviderCurrent,
 } from './managed-dev-server-secrets.js';
+import type { ManagedDevServerManagerOptions } from './managed-dev-server-options.js';
+export type {
+  ManagedDevServerManagerOptions,
+  ManagedDevServerRuntime,
+  ManagedLocalShares,
+} from './managed-dev-server-options.js';
 import { ManagedDevServerLiveness } from './managed-dev-server-liveness.js';
 import { ManagedDevServerError } from './managed-dev-server-error.js';
 export { ManagedDevServerError };
@@ -21,13 +28,13 @@ import type { ManagedInstanceView, ManagedServerView } from './managed-dev-serve
 export type { ManagedInstanceView, ManagedServerView } from './managed-dev-server-views.js';
 import { PreviewNetworkProtectionError } from './preview-network-policy.js';
 import { DopplerSecretResolutionError } from './doppler-secret-resolver.js';
+import { originalSandboxUser } from './project-sandbox.js';
 import {
   ManagedDevServerConflictError,
   managedDevServerBindingsEqual,
   type ManagedDevServerSecretBinding,
   ManagedDevServerInputError,
   ManagedDevServerPortsFullError,
-  type EventStore,
   type ManagedDevServerInstanceRecord,
   type ManagedDevServerRecord,
   type ProjectRecord,
@@ -57,94 +64,6 @@ export interface ManagedSessionCleanupSnapshot {
   sessionId: string;
   projectId: string | null;
   instanceIds: string[];
-}
-
-export interface ManagedDevServerRuntime {
-  startManagedServer(
-    project: ProjectRecord,
-    input: {
-      instanceId: string;
-      command: string;
-      worktree: string;
-      workdir: string;
-      env: Record<string, string>;
-      secrets?: { env: string; value: string }[];
-    },
-  ): Promise<{ ok: true } | { ok: false; reason: string }>;
-  stopManagedServer(project: ProjectRecord, instanceId: string): Promise<void>;
-  managedServerStatus(
-    project: ProjectRecord,
-    instanceId: string,
-  ): Promise<{ alive: boolean; exitCode: number | null }>;
-  managedServerLogs(project: ProjectRecord, instanceId: string, lines?: number): Promise<string>;
-  listListeningProcesses(
-    project: ProjectRecord,
-    options?: { fresh?: boolean },
-  ): Promise<ListeningProcess[]>;
-}
-
-/** The subset of the local preview manager a managed instance publishes through. */
-export interface ManagedLocalShares {
-  create(
-    sessionId: string,
-    input: {
-      targetPort: number;
-      ttlSeconds: number;
-      networkPort: number;
-      managedInstanceId?: string;
-    },
-  ): Promise<LocalPreviewShare>;
-  stop(id: string): Promise<boolean>;
-  list(sessionId: string): LocalPreviewShare[];
-  heldPorts(): Map<number, LocalPreviewShare>;
-  portOf(shareId: string): number | undefined;
-}
-
-export interface ManagedDevServerManagerOptions {
-  store: EventStore;
-  runtime: ManagedDevServerRuntime;
-  providerSnapshot?: (
-    projectId: string,
-    bindings: readonly ManagedDevServerSecretBinding[],
-  ) => Promise<ManagedServerProviderSnapshot | undefined>;
-  resolveSecrets?: (
-    projectId: string,
-    bindings: readonly ManagedDevServerSecretBinding[],
-    providerAuthority: string,
-    startedBy: string | null,
-  ) => Promise<{ env: string; value: string }[]>;
-  /**
-   * The person an agent's request acts for: the initiator of the session's running
-   * turn, null for a turn without one, undefined when no turn runs. Its Doppler
-   * connection resolves the server's secrets (ADR 0023 §3).
-   */
-  agentPerson?: ((sessionId: string) => Promise<string | null | undefined>) | undefined;
-  /**
-   * The container of the sandbox a server runs in (ADR 0023 §4): the original
-   * sandbox for its owner and for no person, the person's own sandbox otherwise.
-   * With `start`, a person's sandbox is started when it is not running. Absent,
-   * every server runs in the project's container.
-   */
-  sandboxContainer?:
-    | ((project: ProjectRecord, userId: string | null, start: boolean) => Promise<string>)
-    | undefined;
-  /** Defer supervision until durable preview ownership is loaded and the store is unlocked. */
-  canSupervise?: () => boolean;
-  sandboxRunning?: (containerName: string) => Promise<boolean>;
-  /** Absent when local previews are unavailable; entries then run without an address. */
-  localShares?: ManagedLocalShares | undefined;
-  /** The local preview range, the only ports anyone sees. */
-  networkPorts: readonly number[];
-  /** The session worktree as the sandbox sees it. */
-  sandboxWorktree(project: ProjectRecord, worktree: string): string;
-  /** Instances whose public link is live and must keep their network port. */
-  protectedInstances?: () => ReadonlySet<string>;
-  /** Pushes a refreshed listener snapshot to the app. */
-  refreshListeners?: (project: ProjectRecord) => Promise<void> | void;
-  /** Wakes a sleeping sandbox (ADR 0020) so a start does not fail on it. */
-  wakeSandbox?: (projectId: string, sessionId: string) => Promise<unknown>;
-  now?: () => number;
-  log?: (message: string, detail?: Record<string, unknown>) => void;
 }
 
 interface SessionContext {
@@ -440,8 +359,10 @@ export class ManagedDevServerManager {
       workdir?: string | undefined;
       secretBindings?: ManagedDevServerSecretBinding[] | undefined;
     },
+    sandboxUserId?: string,
   ): Promise<ManagedDevServerRecord> {
     const { project } = await this.context(sessionId);
+    await this.authorizeAgentBindings(sessionId, project.id, input.secretBindings, sandboxUserId);
     return this.translate(() => this.servers.create({ projectId: project.id, ...input }));
   }
 
@@ -454,9 +375,16 @@ export class ManagedDevServerManager {
       workdir?: string | undefined;
       secretBindings?: ManagedDevServerSecretBinding[] | undefined;
     },
+    sandboxUserId?: string,
   ): Promise<ManagedDevServerRecord> {
     const { project } = await this.context(sessionId);
     const entry = await this.entry(project.id, idOrName);
+    await this.authorizeAgentBindings(
+      sessionId,
+      project.id,
+      patch.secretBindings ?? entry.secretBindings,
+      sandboxUserId,
+    );
     const updated = await this.translate(() => this.servers.update(entry.id, patch));
     if (!updated) throw new ManagedDevServerError('server not found', 404);
     return updated;
@@ -472,6 +400,42 @@ export class ManagedDevServerManager {
       await this.servers.delete(entry.id);
     });
     await this.refreshReserved();
+  }
+
+  private async authorizeAgentBindings(
+    sessionId: string,
+    projectId: string,
+    bindings: readonly ManagedDevServerSecretBinding[] | undefined,
+    sandboxUserId: string | undefined,
+  ): Promise<void> {
+    if (!bindings?.length || !this.options.authorizeBuiltinSecrets) return;
+    await this.authorizeRequestedSecrets(
+      projectId,
+      bindings,
+      () => this.personFor(sessionId, projectId, 'agent', sandboxUserId),
+      false,
+    );
+  }
+
+  private async authorizeRequestedSecrets(
+    projectId: string,
+    bindings: readonly ManagedDevServerSecretBinding[],
+    resolvePerson: () => Promise<string | null>,
+    describeRefusal = true,
+  ): Promise<'execute' | 'code' | undefined> {
+    try {
+      return await this.options.authorizeBuiltinSecrets?.(projectId, bindings, resolvePerson);
+    } catch (error) {
+      if (error instanceof DopplerSecretResolutionError)
+        throw new ManagedDevServerError(
+          describeRefusal
+            ? error.message
+            : 'You cannot use one or more secrets required by this server.',
+          403,
+        );
+      if (error instanceof ManagedDevServerError) throw error;
+      throw new ManagedDevServerError('Secret access could not be verified.', 503); // Retryable.
+    }
   }
 
   /** The operator approves exactly what they were shown. */
@@ -490,6 +454,7 @@ export class ManagedDevServerManager {
     const entry = await this.entry(project.id, idOrName);
     await this.locked(project.id, async () => {
       let providerAuthority: string | undefined;
+      let requiredSecretPermission: 'execute' | 'code' | undefined;
       if (seen.secretBindings?.length) {
         const current = await currentManagedProviderSnapshot(
           this.options,
@@ -509,12 +474,18 @@ export class ManagedDevServerManager {
             'The secret provider changed or is unavailable. Refresh and review it again before approving.',
             409,
           );
+        requiredSecretPermission = await this.authorizeRequestedSecrets(
+          project.id,
+          seen.secretBindings,
+          () => Promise.resolve(options.approvedBy ?? null),
+        );
         providerAuthority = current.authority;
       }
       const approved = await this.servers.approve(entry.id, {
         ...seen,
         ...(providerAuthority === undefined ? {} : { providerAuthority }),
         approvedBy: options.approvedBy ?? null,
+        requiredSecretPermission,
       });
       if (!approved)
         throw new ManagedDevServerError(
@@ -571,24 +542,27 @@ export class ManagedDevServerManager {
     options: { local?: boolean | undefined; person?: string | null | undefined } = {},
   ): Promise<ManagedServerView> {
     const context = await this.context(sessionId);
-    const person = await this.personFor(sessionId, by, options.person);
-    const entry = await this.entry(context.project.id, idOrName);
-    if (by === 'operator' || entry.secretBindings.length > 0) {
-      // Switching an entry on is the operator's own act and approves what runs,
-      // after the app showed the command (first approval goes through approve()).
-      if (!entry.approved)
-        throw new ManagedDevServerError('Review and approve the command first', 409);
-    }
-    await this.locked(context.project.id, () =>
-      this.startEntry(context, entry, by, options.local, person),
-    );
+    const person = await this.personFor(sessionId, context.project.id, by, options.person);
+    const entry = await this.locked(context.project.id, async () => {
+      const entry = await this.entry(context.project.id, idOrName);
+      if (by !== 'recovery' && entry.secretBindings.length)
+        await this.authorizeRequestedSecrets(
+          context.project.id,
+          entry.secretBindings,
+          () => Promise.resolve(person),
+          by !== 'agent',
+        );
+      if (by === 'operator' || entry.secretBindings.length > 0) {
+        if (!entry.approved)
+          throw new ManagedDevServerError('Review and approve the command first', 409);
+      }
+      await this.startEntry(context, entry, by, options.local, person);
+      return entry;
+    });
     return this.viewOf(sessionId, entry.id);
   }
 
-  /**
-   * The Local switch. On starts the server if needed and publishes it; off ends
-   * local access and, when no public link is left either, stops the server.
-   */
+  /** Switches local publishing and stops the server when its last access ends. */
   async setLocal(
     sessionId: string,
     idOrName: string,
@@ -597,10 +571,10 @@ export class ManagedDevServerManager {
   ): Promise<ManagedServerView> {
     const context = await this.context(sessionId);
     const { project } = context;
-    const entry = await this.entry(project.id, idOrName);
-    if (on && (!entry.approved || !(await managedProviderApproved(this.options, entry))))
-      throw new ManagedDevServerError('Review and approve the command first', 409);
-    await this.locked(project.id, async () => {
+    const entry = await this.locked(project.id, async () => {
+      const entry = await this.entry(project.id, idOrName);
+      if (on && (!entry.approved || !(await managedProviderApproved(this.options, entry))))
+        throw new ManagedDevServerError('Review and approve the command first', 409);
       const instance = (await this.servers.listInstances({ serverId: entry.id, sessionId }))[0];
       if (on) {
         // Reuse the process only while its command and authority still match.
@@ -614,18 +588,28 @@ export class ManagedDevServerManager {
             );
           }
           if (!authority || !this.ranApproved(entry, instance)) {
+            this.assertOwnApproval(entry, 'operator', person);
+            await this.authorizeRequestedSecrets(project.id, entry.secretBindings, () =>
+              Promise.resolve(person),
+            );
             await this.stopInstance(project, instance, null);
             await this.startEntry(context, entry, 'operator', true, person);
-            return;
+            return entry;
           }
+          const required = await this.authorizeRequestedSecrets(
+            project.id,
+            entry.secretBindings,
+            () => Promise.resolve(person),
+          );
+          if (required) this.assertOwnApproval(entry, 'operator', person);
           const updated = await this.servers.updateInstance(instance.id, { localAccess: true });
           if (updated?.state === 'running') await this.publish(project, updated);
-          return;
+          return entry;
         }
         await this.startEntry(context, entry, 'operator', true, person);
-        return;
+        return entry;
       }
-      if (!instance) return;
+      if (!instance) return entry;
       await this.servers.updateInstance(instance.id, { localAccess: false });
       if (!(await this.hasLivePublicLink(instance))) {
         // Persist stop intent before attempting edge cleanup: a Core restart
@@ -636,6 +620,7 @@ export class ManagedDevServerManager {
         this.refreshQuietly(project);
       }
       this.pendingLinkEnds.delete(instance.id);
+      return entry;
     });
     return this.viewOf(sessionId, entry.id);
   }
@@ -693,17 +678,23 @@ export class ManagedDevServerManager {
     operator: string | null = null,
   ): Promise<ManagedServerView> {
     const context = await this.context(sessionId);
-    const person = await this.personFor(sessionId, by, operator);
-    const entry = await this.entry(context.project.id, idOrName);
-    // Refuse before stopping: a restart that cannot start must not kill what runs.
-    if (
-      (by === 'operator' || entry.secretBindings.length > 0) &&
-      (!entry.approved || !(await managedProviderApproved(this.options, entry)))
-    )
-      throw new ManagedDevServerError('Review and approve the command first', 409);
-    // Also before stopping: someone else's approval must not cost the running server.
-    this.assertOwnApproval(entry, by, person);
-    await this.locked(context.project.id, async () => {
+    const person = await this.personFor(sessionId, context.project.id, by, operator);
+    const entry = await this.locked(context.project.id, async () => {
+      const entry = await this.entry(context.project.id, idOrName);
+      if (by !== 'recovery' && entry.secretBindings.length)
+        await this.authorizeRequestedSecrets(
+          context.project.id,
+          entry.secretBindings,
+          () => Promise.resolve(person),
+          by !== 'agent',
+        );
+      // Refuse before stopping: a restart that cannot start must not kill what runs.
+      if (
+        (by === 'operator' || entry.secretBindings.length > 0) &&
+        (!entry.approved || !(await managedProviderApproved(this.options, entry)))
+      )
+        throw new ManagedDevServerError('Review and approve the command first', 409);
+      this.assertOwnApproval(entry, by, person);
       const instance = (await this.servers.listInstances({ serverId: entry.id, sessionId }))[0];
       if (instance) await this.stopInstance(context.project, instance, null);
       // Restart keeps the switches; with both off it turns Local on.
@@ -712,6 +703,7 @@ export class ManagedDevServerManager {
           ? undefined
           : true;
       await this.startEntry(context, entry, by, by === 'operator' ? local : undefined, person);
+      return entry;
     });
     return this.viewOf(sessionId, entry.id);
   }
@@ -751,11 +743,12 @@ export class ManagedDevServerManager {
     return this.viewOf(sessionId, entry.id);
   }
 
-  async logs(sessionId: string, idOrName: string, lines = 300): Promise<string> {
+  async logs(sessionId: string, idOrName: string, requester: string, lines = 300): Promise<string> {
     const { project } = await this.context(sessionId);
     const entry = await this.entry(project.id, idOrName);
     const instance = (await this.servers.listInstances({ serverId: entry.id, sessionId }))[0];
     if (!instance) return '';
+    await assertManagedLogReader(this.options.store, instance, requester);
     return this.options.runtime.managedServerLogs(
       await this.inSandbox(project, instance.lastRunUserId),
       instance.id,
@@ -829,8 +822,7 @@ export class ManagedDevServerManager {
     return view;
   }
 
-  /** The project as seen from the sandbox a server runs in: its container is that
-   *  sandbox's. Every runtime call for an instance goes through this. */
+  /** Route runtime calls through the container that owns the instance. */
   private async inSandbox(
     project: ProjectRecord,
     userId: string | null,
@@ -845,24 +837,25 @@ export class ManagedDevServerManager {
 
   private async personFor(
     sessionId: string,
+    projectId: string,
     by: StartedBy,
-    operator: string | null | undefined,
+    requester: string | null | undefined,
   ): Promise<string | null> {
-    if (by !== 'agent') return operator ?? null;
+    if (by !== 'agent') return requester ?? null;
     if (this.options.agentPerson === undefined) return null;
     const person = await this.options.agentPerson(sessionId);
     if (person === undefined)
       throw new ManagedDevServerError('the session has no running turn to act for', 409);
+    // The session in the request can only name a turn running in the authenticated sandbox.
+    if (
+      requester != null &&
+      requester !== (person ?? (await originalSandboxUser(this.options.store, projectId)))
+    )
+      throw new ManagedDevServerError('The session is running in a different sandbox.', 403);
     return person;
   }
 
-  /**
-   * Secrets resolve through the starter's own connection (ADR 0023 §3): they
-   * start it only on a command they approved themselves, never on another
-   * person's approval. Approvals from before the approver was recorded were
-   * assigned to the administrator by migration; one still without an approver
-   * admits no person's start.
-   */
+  /** Secret-bearing starts require the runner’s own approval (ADR 0023 §3). */
   private assertOwnApproval(
     entry: ManagedDevServerRecord,
     by: StartedBy,
@@ -1039,8 +1032,17 @@ export class ManagedDevServerManager {
     try {
       if (secretBindings.length > 0) {
         const queued = instance.detail === WAKING_DETAIL;
-        const approval = () =>
-          approvedManagedRunAuthority(this.options.store, instance, queued, runAs);
+        const approval = async () => {
+          const current =
+            by !== 'recovery' || (await managedRunProviderCurrent(this.options.store, instance));
+          if (current === undefined)
+            throw new ManagedDevServerError('Secret access could not be verified.', 503);
+          if (!current) return undefined;
+          const rule = await this.authorizeRequestedSecrets(project.id, secretBindings, () =>
+            Promise.resolve(runAs),
+          );
+          return approvedManagedRunAuthority(this.options.store, instance, queued, runAs, rule);
+        };
         const approvedAuthority = await approval();
         if (
           approvedAuthority === undefined ||
@@ -1067,6 +1069,8 @@ export class ManagedDevServerManager {
         runAuthority = approvedAuthority;
       }
     } catch (error) {
+      if (by === 'recovery' && error instanceof ManagedDevServerError && error.statusCode === 503)
+        return;
       await this.servers.updateInstance(instance.id, {
         desired: 'stopped',
         state: 'crashed',

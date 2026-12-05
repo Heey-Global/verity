@@ -4,15 +4,19 @@ import {
   positiveVersionSchema,
   safeImportEnvelopeSchema,
   safeSecretNameSchema,
+  safeSecretUsageSchema,
   secretContractIdSchema,
   type SafeImportBinding,
   type SafeKeyOwner,
+  type SafeSecretUsage,
 } from '@verity/secret-contracts';
 import {
   DuplicateSafeSecretError,
   SafeOwnerKeyChangedError,
   SafeSecretChangedError,
   SafeSecretIdTakenError,
+  SafeSecretManageRequiredError,
+  SafeSecretOwnerNotMemberError,
   SafeSecretProjectGoneError,
   type EventStore,
   type SafeSecretChangeRecorder,
@@ -29,10 +33,8 @@ import type { BrokeredHttpProjectBinding } from './brokered-http-tool.js';
 import { dopplerBindingsOf, type ProjectDopplerBinding } from './doppler-secret-reference.js';
 import { DopplerSecretResolutionError } from './doppler-secret-resolver.js';
 import type { SafeStorageClient } from './secret-access.js';
-import type { SecretAuditLog } from './secret-audit-log.js';
-
-/** Deployments without the auth gate have one implicit user, as in the task routes. */
-const legacyAdministratorId = '00000000-0000-4000-8000-000000000001';
+import { createPostgresSecretAuditLog, type SecretAuditLog } from './secret-audit-log.js';
+import { viewerId } from './view-state-routes.js';
 
 const projectParams = z.object({ id: z.string().min(1).max(200) }).strict();
 const secretParams = z
@@ -43,8 +45,7 @@ const createBody = z
     /** Chosen by the app, which binds the value to it before the Server sees it. */
     id: secretContractIdSchema,
     name: safeSecretNameSchema,
-    // The other rules arrive with their checks at the moment of use.
-    usage: z.literal('code').optional(),
+    usage: safeSecretUsageSchema.default('code'),
     importKeyId: secretContractIdSchema,
     envelope: safeImportEnvelopeSchema,
   })
@@ -58,6 +59,7 @@ const replaceBody = z
   })
   .strict();
 const deleteBody = z.object({ version: positiveVersionSchema }).strict();
+const usageBody = deleteBody.extend({ usage: safeSecretUsageSchema });
 
 export interface SafeSecretRouteDeps {
   safe: SafeStorageClient;
@@ -140,7 +142,11 @@ function refuse(reply: FastifyReply, status: number, code: string, error: string
 }
 
 /** Safe failures as the app can explain them; anything else stays a server error. */
-function safeFailure(reply: FastifyReply, error: unknown) {
+function safeFailure(
+  reply: FastifyReply,
+  error: unknown,
+  operation: 'import' | 'reseal' = 'import',
+) {
   if (error instanceof SecretSafeUnavailableError || error instanceof SecretSafeOutdatedError)
     return refuse(
       reply,
@@ -148,47 +154,70 @@ function safeFailure(reply: FastifyReply, error: unknown) {
       'safe_unavailable',
       'The Secret Safe is not available. Ask the administrator to check the agent gateway.',
     );
-  if (error instanceof SafeKeyringError)
-    return refuse(
-      reply,
-      409,
-      'safe_import_refused',
-      'The Secret Safe did not accept the value. Enter it again to encrypt it for the current Safe key.',
-    );
+  if (error instanceof SafeKeyringError) {
+    return operation === 'import'
+      ? refuse(
+          reply,
+          409,
+          'safe_import_refused',
+          'The Secret Safe did not accept the value. Enter it again to encrypt it for the current Safe key.',
+        )
+      : refuse(
+          reply,
+          409,
+          'safe_reseal_refused',
+          'The Secret Safe could not apply the new usage rule.',
+        );
+  }
   throw error;
+}
+
+type SecretChangeAction =
+  | { action: 'created' | 'replaced' | 'deleted' }
+  | { action: 'rule_changed'; previousUsage: SafeSecretUsage; usage: SafeSecretUsage };
+
+/** The same audit record applies to a direct change and to deletion during member removal. */
+export function recordSafeSecretChange(
+  audit: SafeSecretRouteDeps['audit'] | undefined,
+  userId: string,
+  action: SecretChangeAction,
+): SafeSecretChangeRecorder {
+  const actorHash = createHash('sha256').update(userId).digest('hex');
+  return async (tx, secret) => {
+    await (audit ?? createPostgresSecretAuditLog(tx)).append(
+      {
+        projectId: secret.projectId,
+        kind: 'secret_changed',
+        aliases: [],
+        providerBindings: [],
+        change: { secretId: secret.id, name: secret.name, version: secret.version, ...action },
+        actorHash,
+        recordedAt: new Date().toISOString(),
+      },
+      tx,
+    );
+  };
+}
+
+function keyOwner(usage: SafeSecretUsage, projectId: string, userId: string): SafeKeyOwner {
+  return usage === 'owner' ? { kind: 'person', personId: userId } : { kind: 'project', projectId };
+}
+
+function ownerNotMember(reply: FastifyReply, error: SafeSecretOwnerNotMemberError) {
+  return refuse(reply, 403, 'secret_owner_not_member', error.message);
 }
 
 /**
  * Built-in secrets of a project (ADR 0035): stored in the Safe, managed next to the
  * project's Doppler bindings. Members with Code see the list; members with Manage add,
  * replace and delete (paired-route-policy.ts). Values arrive encrypted for the Safe's
- * import key and leave only as ciphertext under the project's data key, which the
+ * import key and leave only as ciphertext under the owner's data key, which the
  * Server cannot open. Every change is recorded in the project's secret audit chain in
  * the same transaction.
  */
 export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteContext) {
-  const actor = (request: { localUserId: string | null }) =>
-    request.localUserId ?? legacyAdministratorId;
-  const recorder =
-    (
-      projectId: string,
-      userId: string,
-      action: 'created' | 'replaced' | 'deleted',
-    ): SafeSecretChangeRecorder =>
-    async (tx, secret) => {
-      await ctx.audit.append(
-        {
-          projectId,
-          kind: 'secret_changed',
-          aliases: [],
-          providerBindings: [],
-          change: { secretId: secret.id, name: secret.name, version: secret.version, action },
-          actorHash: createHash('sha256').update(userId).digest('hex'),
-          recordedAt: new Date().toISOString(),
-        },
-        tx,
-      );
-    };
+  const recorder = (userId: string, action: SecretChangeAction) =>
+    recordSafeSecretChange(ctx.audit, userId, action);
 
   app.get('/projects/:id/safe-secrets', async (request, reply) => {
     const params = projectParams.safeParse(request.params);
@@ -216,8 +245,8 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
     const input = createBody.safeParse(request.body);
     if (!params.success || !input.success) return reply.code(400).send({ error: 'invalid secret' });
     const projectId = params.data.id;
-    const userId = actor(request);
-    const { id, name, importKeyId, envelope } = input.data;
+    const userId = viewerId(request);
+    const { id, name, usage, importKeyId, envelope } = input.data;
     if ((await ctx.store.getProject(projectId)) === undefined)
       return reply.code(404).send({ error: 'project not found' });
     const nameTaken = () =>
@@ -238,7 +267,7 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
         'secret_name_in_doppler',
         `The project's default Doppler config already has ${name}. Choose another name.`,
       );
-    const owner: SafeKeyOwner = { kind: 'project', projectId };
+    const owner = keyOwner(usage, projectId, userId);
     const binding: SafeImportBinding = {
       projectId,
       secretId: id,
@@ -262,12 +291,13 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
           id,
           projectId,
           name,
-          usage: 'code',
+          usage,
           owner,
           createdBy: userId,
+          checkManage: true,
           ownerKey: imported.ownerKey,
           sealed: imported.sealed,
-          record: recorder(projectId, userId, 'created'),
+          record: recorder(userId, { action: 'created' }),
         });
         reply.code(201);
         return view(created);
@@ -282,6 +312,9 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
           return refuse(reply, 409, 'secret_id_taken', 'Save the secret again.');
         if (error instanceof SafeSecretProjectGoneError)
           return reply.code(404).send({ error: 'project not found' });
+        if (error instanceof SafeSecretOwnerNotMemberError) return ownerNotMember(reply, error);
+        if (error instanceof SafeSecretManageRequiredError)
+          return refuse(reply, 403, 'secret_manage_required', error.message);
         throw error;
       }
     }
@@ -293,7 +326,7 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
     if (!params.success || !input.success)
       return reply.code(400).send({ error: 'invalid secret value' });
     const projectId = params.data.id;
-    const userId = actor(request);
+    const userId = viewerId(request);
     const changed = () =>
       refuse(
         reply,
@@ -339,8 +372,9 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
           id: current.id,
           expectedVersion: current.version,
           updatedBy: userId,
+          checkManage: true,
           sealed: imported.sealed,
-          record: recorder(projectId, userId, 'replaced'),
+          record: recorder(userId, { action: 'replaced' }),
         }),
       );
     } catch (error) {
@@ -348,7 +382,92 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
         return changed();
       if (error instanceof SafeSecretProjectGoneError)
         return reply.code(404).send({ error: 'project not found' });
+      if (error instanceof SafeSecretManageRequiredError)
+        return refuse(reply, 403, 'secret_manage_required', error.message);
       throw error;
+    }
+  });
+
+  app.put('/projects/:id/safe-secrets/:secretId/usage', async (request, reply) => {
+    const params = secretParams.safeParse(request.params);
+    const input = usageBody.safeParse(request.body);
+    if (!params.success || !input.success)
+      return reply.code(400).send({ error: 'invalid usage rule' });
+    const projectId = params.data.id;
+    const userId = viewerId(request);
+    const { version, usage } = input.data;
+    const changed = () =>
+      refuse(
+        reply,
+        409,
+        'secret_changed',
+        'The secret changed since it was opened. Open it again before saving.',
+      );
+    const current = await ctx.store.safeSecrets.get(projectId, params.data.secretId);
+    if (current === undefined) return reply.code(404).send({ error: 'secret not found' });
+    if (current.owner.kind === 'person' && current.owner.personId !== userId)
+      return refuse(
+        reply,
+        403,
+        'secret_owner_only',
+        'Only the person who chose "Only me" can change this usage rule.',
+      );
+    if (current.version !== version) return changed();
+    if (current.usage === usage) return view(current);
+    const owner = keyOwner(usage, projectId, userId);
+    const ownerKey = await ctx.store.safeSecrets.ownerKeyById(current.keyId);
+    if (ownerKey === undefined) return changed();
+    const secret = {
+      projectId,
+      id: current.id,
+      name: current.name,
+      owner: current.owner,
+      version,
+      keyId: current.keyId,
+      nonce: current.nonce,
+      ciphertext: current.ciphertext,
+    };
+    // The version is authenticated alongside the owner, so even a rule change that
+    // keeps the project owner needs a new ciphertext. Retry a competing first key.
+    for (let attempt = 0; ; attempt += 1) {
+      const nextOwnerKey = await ctx.store.safeSecrets.ownerKey(owner);
+      let resealed;
+      try {
+        resealed = await ctx.safe.reseal({ secret, ownerKey, nextOwner: owner, nextOwnerKey });
+      } catch (error) {
+        return safeFailure(reply, error, 'reseal');
+      }
+      try {
+        return view(
+          await ctx.store.safeSecrets.changeUsage({
+            projectId,
+            id: current.id,
+            expectedVersion: version,
+            updatedBy: userId,
+            usage,
+            owner,
+            ownerKey: resealed.ownerKey,
+            sealed: resealed.sealed,
+            record: recorder(userId, {
+              action: 'rule_changed',
+              previousUsage: current.usage,
+              usage,
+            }),
+          }),
+        );
+      } catch (error) {
+        if (error instanceof SafeOwnerKeyChangedError) {
+          if (attempt === 0) continue;
+          return changed();
+        }
+        if (error instanceof SafeSecretChangedError) return changed();
+        if (error instanceof SafeSecretProjectGoneError)
+          return reply.code(404).send({ error: 'project not found' });
+        if (error instanceof SafeSecretManageRequiredError)
+          return refuse(reply, 403, 'secret_manage_required', error.message);
+        if (error instanceof SafeSecretOwnerNotMemberError) return ownerNotMember(reply, error);
+        throw error;
+      }
     }
   });
 
@@ -357,7 +476,7 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
     const input = deleteBody.safeParse(request.body);
     if (!params.success || !input.success) return reply.code(400).send({ error: 'invalid secret' });
     const projectId = params.data.id;
-    const userId = actor(request);
+    const userId = viewerId(request);
     if ((await ctx.store.safeSecrets.get(projectId, params.data.secretId)) === undefined)
       return reply.code(404).send({ error: 'secret not found' });
     try {
@@ -365,7 +484,8 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
         projectId,
         id: params.data.secretId,
         expectedVersion: input.data.version,
-        record: recorder(projectId, userId, 'deleted'),
+        managedBy: userId,
+        record: recorder(userId, { action: 'deleted' }),
       });
     } catch (error) {
       if (error instanceof SafeSecretChangedError)
@@ -377,6 +497,8 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
         );
       if (error instanceof SafeSecretProjectGoneError)
         return reply.code(404).send({ error: 'project not found' });
+      if (error instanceof SafeSecretManageRequiredError)
+        return refuse(reply, 403, 'secret_manage_required', error.message);
       throw error;
     }
     return reply.code(204).send();

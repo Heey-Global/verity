@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { safeSecretNameSchema } from './safe-storage.js';
+import { safeSecretNameSchema, safeSecretUsageSchema } from './safe-storage.js';
 import { brokeredSecretReferenceSchema } from './tool.js';
 import {
   brokeredSecretsProtocolVersionSchema,
@@ -235,18 +235,32 @@ const secretAuditUsageSchema = z
       usage.builtinSecrets?.every((secret) => usage.references.includes(secret.reference)) ?? true,
   );
 
-/**
- * A built-in secret added, replaced or deleted (ADR 0035): which secret, under which
- * name, at which version. Never its value or ciphertext.
- */
-const secretAuditChangeSchema = z
-  .object({
-    secretId: secretContractIdSchema,
-    name: safeSecretNameSchema,
-    version: positiveVersionSchema,
-    action: z.enum(['created', 'replaced', 'deleted']),
-  })
-  .strict();
+/** A change to a built-in secret (ADR 0035), without its value or ciphertext. */
+const secretAuditChangeIdentity = {
+  secretId: secretContractIdSchema,
+  name: safeSecretNameSchema,
+  version: positiveVersionSchema,
+};
+const secretAuditChangeSchema = z.discriminatedUnion('action', [
+  z
+    .object({
+      ...secretAuditChangeIdentity,
+      action: z.enum(['created', 'replaced', 'deleted']),
+    })
+    .strict(),
+  z
+    .object({
+      ...secretAuditChangeIdentity,
+      action: z.literal('rule_changed'),
+      previousUsage: safeSecretUsageSchema,
+      usage: safeSecretUsageSchema,
+    })
+    .strict()
+    .refine((change) => change.previousUsage !== change.usage, {
+      path: ['usage'],
+      message: 'new usage must differ from previous usage',
+    }),
+]);
 export type SecretAuditChange = z.infer<typeof secretAuditChangeSchema>;
 
 /** The safe, non-secret fields a caller supplies; the log assigns sequence, prevHash, eventHash. */

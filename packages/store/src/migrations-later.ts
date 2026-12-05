@@ -18,7 +18,10 @@ import { sessionIssueLinksMigration } from './session-issue-links-migration.js';
 import { providerConnectionsMigration } from './provider-connections-migration.js';
 import { invitationManagedAccountMigration } from './invitation-managed-account-migration.js';
 import { providerSignInStateMigration } from './provider-sign-in-state-migration.js';
-import { safeSecretsMigration } from './safe-secrets-migration.js';
+import {
+  restrictSafeSecretDeletionMigration,
+  safeSecretsMigration,
+} from './safe-secrets-migration.js';
 import { installSecretAuditEventConstraints } from './secret-audit-constraints.js';
 import { qaMetricsMigration } from './qa-metrics-migration.js';
 import {
@@ -799,4 +802,6 @@ migrations['0258_invitation_managed_account'] = invitationManagedAccountMigratio
 migrations['0259_provider_sign_in_state'] = providerSignInStateMigration;
 migrations['0260_shared_opencode_access'] = sharedOpenCodeAccessMigration;
 migrations['0261_safe_secrets'] = safeSecretsMigration;
+
 migrations['0262_shared_opencode_turn_identity'] = sharedOpenCodeTurnIdentityMigration;
+migrations['0263_restrict_safe_secret_deletion'] = restrictSafeSecretDeletionMigration;

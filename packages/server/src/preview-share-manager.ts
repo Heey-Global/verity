@@ -694,11 +694,10 @@ export class PreviewShareManager {
               : share.staticPath === staticPath &&
                 (share.sessionId ?? null) === (input.sessionId ?? null)),
       );
-      if (winner) {
+      if (winner)
         throw new PreviewShareConflictError('dev server already has an active public share', {
           cause: error,
         });
-      }
       throw error;
     }
 
@@ -739,12 +738,10 @@ export class PreviewShareManager {
       if (session) {
         const currentSession = await this.options.store.getSession(session.sessionId);
         if (
-          !currentSession ||
-          currentSession.projectId !== project.id ||
+          currentSession?.projectId !== project.id ||
           currentSession.worktree !== session.worktree
-        ) {
+        )
           throw new Error('session worktree changed while the share was being created');
-        }
       }
       if (devServer) {
         const currentDevServer = await this.options.store.getDevServer(devServer.id);
@@ -764,6 +761,11 @@ export class PreviewShareManager {
       ) {
         throw new Error('the session port stopped listening while the share was being created');
       }
+      if (managed && input.requestedBy)
+        await managedPreviewInstance(this.options.store, {
+          ...input,
+          managedInstanceId: managed.id,
+        });
       this.assertEdgeAvailable();
       const active = await this.changes.transition(shareId, ['creating'], 'active', {
         connectorContainerId: connectorId,
@@ -1071,8 +1073,6 @@ export class PreviewShareManager {
     }
   }
 
-  /** The Uplink has authoritatively expired and removed the public edge. Only
-   * local connector cleanup remains; do not send a redundant control request. */
   async finishExpiredByUplink(id: string): Promise<void> {
     const record = await this.options.store.getPublicPreviewShare(id);
     if (!record || !ACTIVE_STATES.includes(record.state)) return;

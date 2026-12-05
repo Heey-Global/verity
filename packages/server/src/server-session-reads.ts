@@ -26,6 +26,8 @@ import type { SessionDetail } from './server-types.js';
 import type { ServerUpdateController } from './server-update-routes.js';
 import { sessionGoogleStatus } from './session-google-status.js';
 import { parseScrollDiagnostic, registerSessionHistoryRoutes } from './session-history-routes.js';
+import { mayApproveBuiltinSnapshot } from './permission-decision-authority.js';
+import { tryParseBrokeredDopplerBinding } from './brokered-doppler-binding.js';
 import { registerSessionListRoute, type SessionListReader } from './session-list-route.js';
 import { recentSessionDiagnostics } from './session-observation.js';
 import { registerSessionOrderRoute } from './session-order-route.js';
@@ -201,7 +203,18 @@ export function installSessionList(
         unassigned: false,
       };
     },
-    requestAddressing: { store: deps.eventStore },
+    requestAddressing: {
+      store: deps.eventStore,
+      ownerMayApproveBuiltin: async (sessionId, requestId, projectId, owner) => {
+        const bound = ctx.conductor.secretApprovalSnapshot(sessionId, requestId);
+        const snapshot = bound === undefined ? undefined : tryParseBrokeredDopplerBinding(bound);
+        return (
+          snapshot !== undefined &&
+          snapshot.bindings.every((binding) => 'storage' in binding) &&
+          (await mayApproveBuiltinSnapshot(deps.eventStore, projectId, snapshot, owner))
+        );
+      },
+    },
     changeSubmissions: {
       store: deps.eventStore,
       pullRequest: (session) => sessionOverview.sessionPrCache.get(session),

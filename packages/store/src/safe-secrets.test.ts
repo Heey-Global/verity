@@ -2,6 +2,7 @@ import { sql } from 'kysely';
 import { Migrator } from 'kysely/migration';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { EventStore } from './store.js';
 import { migrationProvider } from './migrations.js';
 
 import {
@@ -60,6 +61,13 @@ function newSecret(overrides: Partial<Parameters<SafeSecretStore['create']>[0]> 
 }
 
 describe('SafeSecretStore', () => {
+  it('removes project-owned secrets and their key when the entire project is deleted', async () => {
+    await secrets.create(newSecret());
+    await ctx.db.deleteFrom('projects').where('id', '=', 'p1').execute();
+    expect(await secrets.list('p1')).toEqual([]);
+    expect(await secrets.ownerKey({ kind: 'project', projectId: 'p1' })).toBeUndefined();
+  });
+
   it('stores a secret with its owner key and lists it by name', async () => {
     const created = await secrets.create(newSecret());
     expect(created).toMatchObject({
@@ -202,6 +210,7 @@ describe('SafeSecretStore', () => {
     ).rejects.toBeInstanceOf(SafeSecretChangedError);
     const deleted = await secrets.delete({ projectId: 'p1', id: 'secret-1', expectedVersion: 1 });
     expect(deleted.name).toBe('NEWSLETTER_TOKEN');
+    await expect(secrets.create(newSecret())).rejects.toBeInstanceOf(SafeSecretIdTakenError);
     expect(await secrets.list('p1')).toEqual([]);
   });
 
@@ -263,15 +272,69 @@ it('reverts 0261 only while no secret change is recorded', async () => {
   const raw = createRawDb();
   try {
     const migrator = new Migrator({ db: raw.db, provider: migrationProvider });
-    const latest = await migrator.migrateToLatest();
-    if (latest.error) throw new Error('Migration failed', { cause: latest.error });
-    const recordChange = () =>
+    const previous = await migrator.migrateTo('0262_shared_opencode_turn_identity');
+    if (previous.error)
+      throw new Error('Migration to the previous release failed', { cause: previous.error });
+    await new EventStore(raw.db).upsertProject({
+      id: 'p1',
+      owner: 'acme',
+      repo: 'app',
+      containerName: 'verity-app',
+      state: 'active',
+    });
+    const recordChange = (action = 'deleted', sequence = 0) =>
       sql`insert into secret_audit_events
         (project_id, sequence, kind, event_json, prev_hash, event_hash, recorded_at)
-        values ('p1', 0, 'secret_changed', '{}', ${'0'.repeat(64)}, ${'1'.repeat(64)}, now())`.execute(
-        raw.db,
-      );
+        values ('p1', ${sequence}, 'secret_changed',
+          ${JSON.stringify({ change: { secretId: 'secret-1', action } })},
+          ${'0'.repeat(64)}, ${String(sequence + 1).repeat(64)}, now())`.execute(raw.db);
     await recordChange();
+    const latest = await migrator.migrateToLatest();
+    if (latest.error) throw new Error('Migration failed', { cause: latest.error });
+    await expect(new SafeSecretStore(raw.db).create(newSecret())).rejects.toBeInstanceOf(
+      SafeSecretIdTakenError,
+    );
+    const personId = '00000000-0000-4000-8000-000000000001';
+    const store = new SafeSecretStore(raw.db);
+    const personal = await store.create(
+      newSecret({
+        id: 'personal',
+        usage: 'owner',
+        owner: { kind: 'person', personId },
+        ownerKey: { keyId: 'personal-key', wrapped: 'wrapped-personal-key' },
+        sealed: sealed('personal-key'),
+      }),
+    );
+    const rollback = await migrator.migrateTo('0262_shared_opencode_turn_identity');
+    expect(rollback.error).toEqual(
+      expect.objectContaining({
+        message: expect.stringContaining('while secrets with non-Code rules exist'),
+      }),
+    );
+    await store.delete({ projectId: 'p1', id: personal.id, expectedVersion: personal.version });
+    const everyone = await store.create(newSecret({ id: 'everyone', usage: 'everyone' }));
+    const rollbackWithEveryone = await migrator.migrateTo('0262_shared_opencode_turn_identity');
+    expect(rollbackWithEveryone.error).toEqual(
+      expect.objectContaining({
+        message: expect.stringContaining('while secrets with non-Code rules exist'),
+      }),
+    );
+    await store.delete({ projectId: 'p1', id: everyone.id, expectedVersion: everyone.version });
+    await recordChange('rule_changed', 1);
+    const rollbackWithRuleChange = await migrator.migrateTo('0262_shared_opencode_turn_identity');
+    expect(rollbackWithRuleChange.error).toEqual(
+      expect.objectContaining({
+        message: expect.stringContaining('while rule changes are recorded'),
+      }),
+    );
+    await sql`delete from secret_audit_events where sequence = 1`.execute(raw.db);
+    const rollbackWithPrivateAlias = await migrator.migrateTo('0262_shared_opencode_turn_identity');
+    expect(rollbackWithPrivateAlias.error).toEqual(
+      expect.objectContaining({
+        message: expect.stringContaining('while private aliases are reserved'),
+      }),
+    );
+    await raw.db.deleteFrom('safe_secret_id_reservations').where('id', '=', personal.id).execute();
     const blocked = await migrator.migrateTo('0260_shared_opencode_access');
     expect(blocked.error).toEqual(
       expect.objectContaining({ message: expect.stringContaining('cannot be reverted') }),

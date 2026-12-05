@@ -1,4 +1,4 @@
-import { createLocalSecretAccess } from './secret-access.js';
+import { builtinSecretUnavailable, createLocalSecretAccess } from './secret-access.js';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import type { ProjectRecord } from '@verity/store';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -193,6 +193,132 @@ describe('managed servers with secret bindings', () => {
       now: () => now,
     });
   };
+
+  it('checks a managed server’s requested secrets for both the turn and the approver', async () => {
+    await manager.close();
+    let turnPerson: string | undefined = 'member';
+    const authorizeBuiltinSecrets = vi.fn<
+      NonNullable<
+        ConstructorParameters<typeof ManagedDevServerManager>[0]['authorizeBuiltinSecrets']
+      >
+    >(async (_projectId, bindings, resolvePerson) => {
+      if (!bindings.some((entry) => entry.secretAlias === secretBindings[0]!.secretAlias))
+        return undefined;
+      if ((await resolvePerson()) !== 'owner')
+        throw builtinSecretUnavailable(
+          secretBindings[0]!.secretAlias,
+          'is unavailable to this person',
+        );
+      return 'execute';
+    });
+    await ctx.db
+      .insertInto('users')
+      .values({ id: 'owner', role: 'member', status: 'active' })
+      .execute();
+    await ctx.db
+      .insertInto('project_memberships')
+      .values({
+        project_id: 'p1',
+        user_id: 'owner',
+        can_read: true,
+        can_execute: true,
+        can_code: false,
+        can_manage: false,
+      })
+      .execute();
+    manager = new ManagedDevServerManager({
+      store: ctx.store,
+      runtime: sandbox.runtime,
+      agentPerson: async () => turnPerson,
+      authorizeBuiltinSecrets,
+      providerSnapshot: async (_projectId, bindings) =>
+        managedDevServerProviderSnapshot(
+          [
+            {
+              storage: 'builtin',
+              id: 'safe-secret:safe1',
+              secretId: 'safe1',
+              name: secretBindings[0]!.secretAlias,
+              version: 1,
+              usable: true,
+            },
+          ],
+          bindings,
+        ),
+      networkPorts: [8100, 8101],
+      sandboxWorktree: (_project, worktree) => worktree,
+    });
+    const config = { name: 'api', command: 'node server.mjs', secretBindings };
+    await expect(manager.add('s1', config)).rejects.toMatchObject({ statusCode: 403 });
+    expect(await manager.view('s1')).toEqual([]);
+    turnPerson = 'owner';
+    const entry = await manager.add('s1', config);
+    const seen = {
+      ...config,
+      workdir: '.',
+      providerSnapshot: (await manager.view('s1'))[0]!.providerSnapshot,
+    };
+    await expect(
+      manager.approve('s1', entry.id, seen, { approvedBy: 'member' }),
+    ).rejects.toMatchObject({
+      statusCode: 403,
+    });
+    expect((await ctx.store.managedDevServers.get(entry.id))?.approved).toBe(false);
+    await manager.approve('s1', entry.id, seen, { approvedBy: 'owner' });
+    expect((await ctx.store.managedDevServers.get(entry.id))?.approvedBy).toBe('owner');
+    await expect(manager.start('s1', entry.id, 'agent', { person: 'member' })).rejects.toThrow(
+      'different sandbox',
+    );
+    turnPerson = 'member';
+    const hiddenRefusal = {
+      statusCode: 403,
+      message: 'You cannot use one or more secrets required by this server.',
+    };
+    await expect(manager.start('s1', entry.id, 'agent')).rejects.toMatchObject(hiddenRefusal);
+    await expect(manager.update('s1', entry.id, { command: 'node new.mjs' })).rejects.toMatchObject(
+      hiddenRefusal,
+    );
+    const instance = await ctx.store.managedDevServers.ensureInstance({
+      serverId: entry.id,
+      sessionId: 's1',
+      sandboxPorts: [41000],
+    });
+    await ctx.store.managedDevServers.updateInstance(instance.id, { state: 'running' });
+    await expect(manager.setLocal('s1', entry.id, true, 'member')).rejects.toMatchObject({
+      statusCode: 409,
+    });
+    expect(sandbox.stop).not.toHaveBeenCalled();
+    expect(sandbox.started).toEqual([]);
+    await ctx.store.managedDevServers.updateInstance(instance.id, {
+      lastRunUserId: 'owner',
+      lastRunSecretBindings: secretBindings,
+    });
+    await expect(manager.logs('s1', entry.id, 'member')).rejects.toMatchObject({ statusCode: 403 });
+    await expect(manager.logs('s1', entry.id, 'owner')).resolves.toEqual(expect.any(String));
+
+    turnPerson = undefined;
+    const dopplerConfig = {
+      ...config,
+      name: 'doppler',
+      secretBindings: [{ env: 'TOKEN', secretAlias: 'app/dev/TOKEN' }],
+    };
+    await expect(manager.add('s1', dopplerConfig, 'member')).resolves.toMatchObject({
+      name: 'doppler',
+    });
+
+    // A store outage is retryable; recovery stops only on a 403 or a changed approval.
+    turnPerson = undefined;
+    authorizeBuiltinSecrets.mockImplementationOnce(async (_p, _b, resolvePerson) => {
+      await resolvePerson();
+      return undefined;
+    });
+    const noTurn = manager.update('s1', entry.id, { command: 'node again.mjs' });
+    await expect(noTurn).rejects.not.toMatchObject({ statusCode: 503 });
+    authorizeBuiltinSecrets.mockRejectedValueOnce(new Error('connection reset'));
+    await expect(
+      manager.update('s1', entry.id, { command: 'node again.mjs' }),
+    ).rejects.toMatchObject({ statusCode: 503 });
+  });
 
   it('does not launch when the queued approval changes while the sandbox wakes', async () => {
     const resolve = vi.fn(async () => [{ env: 'API_KEY', value: 'synthetic' }]);

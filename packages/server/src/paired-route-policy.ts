@@ -516,6 +516,10 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
     { kind: 'project', parameter: 'id', permission: 'manage' },
   ],
   [
+    routeScopeKey('PUT', '/projects/:id/safe-secrets/:secretId/usage'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  [
     routeScopeKey('DELETE', '/projects/:id/safe-secrets/:secretId'),
     { kind: 'project', parameter: 'id', permission: 'manage' },
   ],

@@ -73,6 +73,14 @@ export class SafeSecretChangedError extends Error {
   }
 }
 
+/** A personal secret cannot be stored for someone outside its project. */
+export class SafeSecretOwnerNotMemberError extends Error {
+  constructor() {
+    super('Only a project member can own an "Only me" secret.');
+    this.name = 'SafeSecretOwnerNotMemberError';
+  }
+}
+
 type Tx = Kysely<Database>;
 
 /**
@@ -169,6 +177,14 @@ async function lockProject(tx: Tx, projectId: string): Promise<boolean> {
   return rows.length > 0;
 }
 
+/** The actor lost permission while the Safe prepared the rule change. */
+export class SafeSecretManageRequiredError extends Error {
+  constructor() {
+    super('Managing this project is required to change a secret usage rule.');
+    this.name = 'SafeSecretManageRequiredError';
+  }
+}
+
 /** The project no longer exists. */
 export class SafeSecretProjectGoneError extends Error {
   constructor() {
@@ -216,6 +232,38 @@ export class SafeSecretStore {
     return row === undefined ? undefined : toRow(row);
   }
 
+  /** Use one snapshot for active personal aliases and deleted aliases still in mappings. */
+  async hiddenPrivateNames(projectId: string, personId: string | null): Promise<string[]> {
+    let active = this.db
+      .selectFrom('safe_secrets')
+      .select('name')
+      .where('project_id', '=', projectId)
+      .where('owner_kind', '=', 'person');
+    if (personId !== null) active = active.where('owner_id', '!=', personId);
+    const rows = await active
+      .unionAll((eb) =>
+        eb
+          .selectFrom('safe_secret_id_reservations as reservation')
+          .select('private_name as name')
+          .where('project_id', '=', projectId)
+          .where('private_name', 'is not', null)
+          .where((eb) =>
+            eb.not(
+              eb.exists(
+                eb
+                  .selectFrom('safe_secrets')
+                  .select('id')
+                  .whereRef('safe_secrets.project_id', '=', 'reservation.project_id')
+                  .whereRef('safe_secrets.name', '=', 'reservation.private_name'),
+              ),
+            ),
+          )
+          .$narrowType<{ name: string }>(),
+      )
+      .execute();
+    return rows.map(({ name }) => name);
+  }
+
   /** The owner's data key, or undefined before its first secret. */
   async ownerKey(owner: SafeKeyOwnerRef): Promise<SafeOwnerKeyRecord | undefined> {
     return ownerKeyIn(this.db, owner);
@@ -243,6 +291,7 @@ export class SafeSecretStore {
     usage: SafeSecretUsageRule;
     owner: SafeKeyOwnerRef;
     createdBy: string;
+    checkManage?: boolean;
     ownerKey: SafeOwnerKeyRecord;
     sealed: SafeSealedValue;
     record?: SafeSecretChangeRecorder;
@@ -250,6 +299,20 @@ export class SafeSecretStore {
     if (input.sealed.keyId !== input.ownerKey.keyId) throw new SafeOwnerKeyChangedError();
     return this.db.transaction().execute(async (tx) => {
       if (!(await lockProject(tx, input.projectId))) throw new SafeSecretProjectGoneError();
+      if (input.checkManage) await requireManage(tx, input.projectId, input.createdBy);
+      await requireOwnerMembership(tx, input.projectId, input.owner);
+      // A deleted identity must never match its old approvals or in-flight writes.
+      const reserved = await tx
+        .insertInto('safe_secret_id_reservations')
+        .values({
+          id: input.id,
+          project_id: input.projectId,
+          private_name: input.owner.kind === 'person' ? input.name : null,
+        })
+        .onConflict((conflict) => conflict.column('id').doNothing())
+        .returning('id')
+        .executeTakeFirst();
+      if (!reserved) throw new SafeSecretIdTakenError();
       await keepOwnerKey(tx, input.owner, input.ownerKey);
       const now = new Date().toISOString();
       let created: SafeSecretRow;
@@ -297,11 +360,44 @@ export class SafeSecretStore {
     id: string;
     expectedVersion: number;
     updatedBy: string;
+    checkManage?: boolean;
     sealed: SafeSealedValue;
     record?: SafeSecretChangeRecorder;
   }): Promise<SafeSecretRow> {
+    return this.update(input);
+  }
+
+  /** Commits the rule and resealed value together using the version the caller saw. */
+  async changeUsage(input: {
+    projectId: string;
+    id: string;
+    expectedVersion: number;
+    updatedBy: string;
+    usage: SafeSecretUsageRule;
+    owner: SafeKeyOwnerRef;
+    ownerKey: SafeOwnerKeyRecord;
+    sealed: SafeSealedValue;
+    record: SafeSecretChangeRecorder;
+  }): Promise<SafeSecretRow> {
+    if (input.sealed.keyId !== input.ownerKey.keyId) throw new SafeOwnerKeyChangedError();
+    return this.update(input, input);
+  }
+
+  private async update(
+    input: {
+      projectId: string;
+      id: string;
+      expectedVersion: number;
+      updatedBy: string;
+      checkManage?: boolean;
+      sealed: SafeSealedValue;
+      record?: SafeSecretChangeRecorder;
+    },
+    rule?: { usage: SafeSecretUsageRule; owner: SafeKeyOwnerRef; ownerKey: SafeOwnerKeyRecord },
+  ): Promise<SafeSecretRow> {
     return this.db.transaction().execute(async (tx) => {
       if (!(await lockProject(tx, input.projectId))) throw new SafeSecretProjectGoneError();
+      if (rule || input.checkManage) await requireManage(tx, input.projectId, input.updatedBy);
       const current = await tx
         .selectFrom('safe_secrets')
         .select(SECRET_COLUMNS)
@@ -311,12 +407,25 @@ export class SafeSecretStore {
         .executeTakeFirst();
       if (current === undefined || current.version !== input.expectedVersion)
         throw new SafeSecretChangedError();
-      const key = await ownerKeyIn(tx, toRow(current).owner);
+      const owner = rule?.owner ?? toRow(current).owner;
+      if (rule !== undefined) {
+        await requireOwnerMembership(tx, input.projectId, rule.owner);
+        await keepOwnerKey(tx, rule.owner, rule.ownerKey);
+        await tx
+          .updateTable('safe_secret_id_reservations')
+          .set({ private_name: rule.owner.kind === 'person' ? current.name : null })
+          .where('id', '=', input.id)
+          .execute();
+      }
+      const key = rule?.ownerKey ?? (await ownerKeyIn(tx, owner));
       if (key === undefined || key.keyId !== input.sealed.keyId)
         throw new SafeOwnerKeyChangedError();
       const row = await tx
         .updateTable('safe_secrets')
         .set({
+          usage: rule?.usage ?? current.usage,
+          owner_kind: owner.kind,
+          owner_id: ownerId(owner),
           version: input.expectedVersion + 1,
           key_id: input.sealed.keyId,
           nonce: input.sealed.nonce,
@@ -341,10 +450,12 @@ export class SafeSecretStore {
     projectId: string;
     id: string;
     expectedVersion: number;
+    managedBy?: string;
     record?: SafeSecretChangeRecorder;
   }): Promise<SafeSecretRow> {
     return this.db.transaction().execute(async (tx) => {
       if (!(await lockProject(tx, input.projectId))) throw new SafeSecretProjectGoneError();
+      if (input.managedBy !== undefined) await requireManage(tx, input.projectId, input.managedBy);
       const row = await tx
         .deleteFrom('safe_secrets')
         .where('project_id', '=', input.projectId)
@@ -358,6 +469,54 @@ export class SafeSecretStore {
       return deleted;
     });
   }
+
+  /** Called by member removal inside its transaction, with the project locked. */
+  async deleteOwnedByPerson(
+    tx: Tx,
+    projectId: string,
+    personId: string,
+    record: SafeSecretChangeRecorder,
+  ): Promise<void> {
+    const rows = await tx
+      .deleteFrom('safe_secrets')
+      .where('project_id', '=', projectId)
+      .where('owner_kind', '=', 'person')
+      .where('owner_id', '=', personId)
+      .returning(SECRET_COLUMNS)
+      .execute();
+    for (const row of rows) await record(tx, toRow(row));
+  }
+}
+
+/** The project lock serializes this check with member removal and its secret deletions. */
+async function requireManage(tx: Tx, projectId: string, userId: string): Promise<void> {
+  const user = await tx
+    .selectFrom('users')
+    .select(['role', 'status'])
+    .where('id', '=', userId)
+    .forShare()
+    .executeTakeFirst();
+  if (user?.status !== 'active') throw new SafeSecretManageRequiredError();
+  if (user.role === 'administrator') return;
+  const member = await tx
+    .selectFrom('project_memberships')
+    .select('can_manage')
+    .where('project_id', '=', projectId)
+    .where('user_id', '=', userId)
+    .forShare()
+    .executeTakeFirst();
+  if (!member?.can_manage) throw new SafeSecretManageRequiredError();
+}
+
+async function requireOwnerMembership(tx: Tx, projectId: string, owner: SafeKeyOwnerRef) {
+  if (owner.kind !== 'person') return;
+  const member = await tx
+    .selectFrom('project_memberships')
+    .select('user_id')
+    .where('project_id', '=', projectId)
+    .where('user_id', '=', owner.personId)
+    .executeTakeFirst();
+  if (member === undefined) throw new SafeSecretOwnerNotMemberError();
 }
 
 async function ownerKeyIn(db: Tx, owner: SafeKeyOwnerRef): Promise<SafeOwnerKeyRecord | undefined> {

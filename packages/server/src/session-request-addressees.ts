@@ -5,9 +5,9 @@ import type { SessionSummary } from './server-types.js';
 
 /**
  * Whom a session's open requests are for (ADR 0023): the person the current turn
- * runs for, else whoever started the session, else its project's creator. Allowing
- * a secret or network prompt needs Code, so one that person cannot allow goes to
- * everyone with Code in the project instead.
+ * runs for, else whoever started the session, else its project's creator. A
+ * prompt whose owner lacks Code can go to Code holders. Built-in secret rules
+ * can permit the owner to answer with Execute alone.
  */
 export interface RequestAddressing {
   /** Null when nobody is named: the request is then for everyone who sees it,
@@ -19,6 +19,12 @@ export interface RequestAddressing {
 
 export interface RequestAddressingDeps {
   store: Pick<EventStore, 'sessionPeople' | 'isActiveAdministrator' | 'hasProjectPermission'>;
+  ownerMayApproveBuiltin?: (
+    sessionId: string,
+    requestId: string,
+    projectId: string,
+    owner: string,
+  ) => Promise<boolean>;
 }
 
 type RightsStore = Pick<RequestAddressingDeps['store'], 'hasProjectPermission'> & {
@@ -120,10 +126,23 @@ export async function addressRequests(
     const ownerMayAllow =
       sensitive.length === 0 ||
       (owner !== null && (await cached('code', owner, summary.projectId)));
-    return {
-      owner,
-      forCode: new Set(ownerMayAllow ? [] : sensitive.map((request) => request.toolUseId)),
-    };
+    if (ownerMayAllow) return { owner, forCode: new Set() };
+    const forCode = new Set<string>();
+    for (const request of sensitive) {
+      if (
+        owner &&
+        summary.projectId &&
+        (await deps.ownerMayApproveBuiltin?.(
+          summary.sessionId,
+          request.toolUseId,
+          summary.projectId,
+          owner,
+        ))
+      )
+        continue;
+      forCode.add(request.toolUseId);
+    }
+    return { owner, forCode };
   };
   const resolved = await Promise.all(asking.map(resolve));
   asking.forEach((summary, index) => addressing.set(summary.sessionId, resolved[index]!));

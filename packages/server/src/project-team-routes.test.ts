@@ -3,8 +3,21 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { createIsolatedTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import {
+  approvedManagedRunAuthority,
+  managedDevServerProviderSnapshot,
+  managedPreviewInstance,
+  managedRunProviderCurrent,
+} from './managed-dev-server-secrets.js';
+import { createEmbeddedBrokeredHttp } from './embedded-brokered-http.js';
+import { createBrokeredHttpGrantStore } from './brokered-http-grants.js';
+import { brokeredDopplerBindingId } from './brokered-doppler-binding.js';
+import { referencedSnapshot } from './brokered-http-tool.js';
+import { builtinSecretSources } from './project-secret-sources.js';
 import { authorizePairedRoute } from './paired-route-policy.js';
 import { registerProjectTeamRoutes } from './project-team-routes.js';
+import { recordSafeSecretChange } from './safe-secret-routes.js';
+import { createPostgresSecretAuditLog } from './secret-audit-log.js';
 import type { TeamAvailability } from './uplink-feature-state.js';
 
 const ADMIN = '00000000-0000-4000-8000-000000000001';
@@ -48,6 +61,7 @@ function server(
   onMemberRemoved = vi.fn(async () => undefined),
   teamSharing?: () => TeamAvailability,
   auditOffer = vi.fn(async () => undefined),
+  deleteMemberSecrets?: Parameters<typeof registerProjectTeamRoutes>[1]['deleteMemberSecrets'],
 ) {
   const app = Fastify();
   app.decorateRequest('localUserId', null);
@@ -70,6 +84,7 @@ function server(
     projectName: async () => 'app',
     onMemberRemoved,
     auditOffer,
+    ...(deleteMemberSecrets === undefined ? {} : { deleteMemberSecrets }),
     ...(teamSharing === undefined ? {} : { teamSharing }),
     linkIdentity: () => ({
       serverId: 'srv_EREREREREREREREREREREQ',
@@ -91,6 +106,292 @@ const as = (
 ) => app.inject({ method, url, headers: { 'x-test-user': user }, ...(payload ? { payload } : {}) });
 
 describe('project team routes', () => {
+  it('co-commits membership removal, personal secret deletion and its audit event', async () => {
+    const owner = { kind: 'person' as const, personId: 'reader' };
+    const ownerKey = { keyId: 'person-key', wrapped: 'wrapped-person-key' };
+    const secret = {
+      id: 'secret-1',
+      projectId: 'p1',
+      name: 'TOKEN',
+      usage: 'owner' as const,
+      owner,
+      createdBy: 'reader',
+      ownerKey,
+      sealed: { keyId: ownerKey.keyId, nonce: 'D'.repeat(16), ciphertext: 'E'.repeat(24) },
+    };
+    await ctx.store.safeSecrets.create(secret);
+    await expect(
+      ctx.db.deleteFrom('safe_owner_keys').where('key_id', '=', ownerKey.keyId).execute(),
+    ).rejects.toThrow();
+
+    const audit = createPostgresSecretAuditLog(ctx.db);
+    let auditUnavailable = true;
+    const { app, onMemberRemoved } = server(
+      undefined,
+      undefined,
+      undefined,
+      (tx, projectId, userId, actorId) =>
+        ctx.store.safeSecrets.deleteOwnedByPerson(
+          tx,
+          projectId,
+          userId,
+          recordSafeSecretChange(
+            {
+              append: (record, transaction) =>
+                auditUnavailable
+                  ? Promise.reject(new Error('audit unavailable'))
+                  : audit.append(record, transaction),
+            },
+            actorId,
+            { action: 'deleted' },
+          ),
+        ),
+    );
+    const remove = () => as(app, ADMIN, 'DELETE', '/projects/p1/members/reader');
+    expect((await remove()).statusCode).toBe(500);
+    expect(await ctx.store.hasProjectPermission('reader', 'p1', 'read')).toBe(true);
+    expect(await ctx.store.safeSecrets.get('p1', secret.id)).toMatchObject({ owner });
+    expect(onMemberRemoved).not.toHaveBeenCalled();
+
+    auditUnavailable = false;
+    expect((await remove()).statusCode).toBe(204);
+    expect(await ctx.store.hasProjectPermission('reader', 'p1', 'read')).toBe(false);
+    expect(await ctx.store.safeSecrets.get('p1', secret.id)).toBeUndefined();
+    expect(await ctx.store.safeSecrets.hiddenPrivateNames('p1', null)).toEqual([secret.name]);
+    expect(await audit.query({ projectId: 'p1' })).toMatchObject([
+      { change: { secretId: secret.id, name: secret.name, version: 1, action: 'deleted' } },
+    ]);
+    expect(await audit.verifyChain('p1')).toMatchObject({ ok: true });
+    await expect(ctx.store.safeSecrets.create(secret)).rejects.toThrow('Only a project member');
+    await expect(
+      ctx.db.deleteFrom('users').where('id', '=', owner.personId).execute(),
+    ).rejects.toThrow();
+  });
+
+  it('revokes each standing approval when its required right is lost', async () => {
+    const { app } = server();
+    const setRights = async (canCode: boolean, canExecute = true) => {
+      const response = await as(app, ADMIN, 'PATCH', '/projects/p1/members/reader', {
+        canExecute,
+        canCode,
+        canManage: false,
+      });
+      expect(response.statusCode).toBe(200);
+    };
+    await setRights(true);
+    const ownerKey = { keyId: 'project-key', wrapped: 'wrapped-key' };
+    const rows = [];
+    for (const [name, usage] of [
+      ['CODE_TOKEN', 'code'],
+      ['TEAM_TOKEN', 'everyone'],
+    ] as const) {
+      rows.push(
+        await ctx.store.safeSecrets.create({
+          id: name,
+          projectId: 'p1',
+          name,
+          usage,
+          owner: { kind: 'project', projectId: 'p1' },
+          createdBy: ADMIN,
+          ownerKey,
+          sealed: { keyId: ownerKey.keyId, nonce: 'D'.repeat(16), ciphertext: 'E'.repeat(24) },
+        }),
+      );
+    }
+    const personalKey = { keyId: 'personal-key', wrapped: 'wrapped-personal-key' };
+    rows.push(
+      await ctx.store.safeSecrets.create({
+        id: 'PERSONAL_TOKEN',
+        projectId: 'p1',
+        name: 'PERSONAL_TOKEN',
+        usage: 'owner',
+        owner: { kind: 'person', personId: 'reader' },
+        createdBy: 'reader',
+        ownerKey: personalKey,
+        sealed: { keyId: personalKey.keyId, nonce: 'D'.repeat(16), ciphertext: 'E'.repeat(24) },
+      }),
+    );
+    const grants = createBrokeredHttpGrantStore(ctx.db, { requireCurrentDopplerBinding: true });
+    const connectionId = await ctx.store.dopplerConnections.add({
+      label: 'Platform',
+      token: 'synthetic-test-token',
+      workplace: { slug: null, name: null },
+    });
+    const doppler = await ctx.store.projectDopplerBindings.add('p1', {
+      connectionId,
+      dopplerProject: 'app',
+      dopplerConfig: 'prd',
+    });
+    const sources = [...builtinSecretSources(rows), doppler];
+    const inputs = [
+      ['CODE_TOKEN'],
+      ['TEAM_TOKEN'],
+      ['CODE_TOKEN', 'TEAM_TOKEN'],
+      ['PERSONAL_TOKEN'],
+      ['TEAM_TOKEN', 'app/prd/PROVIDER_TOKEN'],
+    ].map((names) => {
+      const approvedBinding = referencedSnapshot(sources, names);
+      return {
+        projectId: 'p1',
+        sessionId: 's1',
+        userId: 'reader',
+        bindingId: brokeredDopplerBindingId(approvedBinding),
+        approvedBinding,
+        secretAlias: names.join(','),
+        toolName: 'verity_http_request' as const,
+        target: 'example.com',
+        scope: 'project' as const,
+        channel: 'acp' as const,
+      };
+    });
+    const managed = ctx.store.managedDevServers;
+    const servers: { id: string; seen: Parameters<typeof managed.approve>[1] }[] = [];
+    const { authorizeBuiltinSecrets } = createEmbeddedBrokeredHttp(
+      ctx.db,
+      ctx.store,
+      async () => {
+        throw new Error('Doppler should not be read');
+      },
+      async () => 'reader',
+      {},
+    );
+    for (const config of [
+      ...rows.map(({ name }) => ({ name, secretBindings: [{ env: 'TOKEN', secretAlias: name }] })),
+      {
+        name: 'mixed',
+        secretBindings: [
+          { env: 'TOKEN', secretAlias: 'TEAM_TOKEN' },
+          { env: 'OTHER', secretAlias: 'app/prd/PROVIDER_TOKEN' },
+        ],
+      },
+    ]) {
+      const server = await managed.create({
+        projectId: 'p1',
+        command: 'node server.mjs',
+        ...config,
+      });
+      const seen = {
+        providerAuthority: managedDevServerProviderSnapshot(sources, config.secretBindings)
+          .authority,
+        command: server.command,
+        workdir: server.workdir,
+        secretBindings: config.secretBindings,
+        approvedBy: 'reader',
+        requiredSecretPermission: await authorizeBuiltinSecrets('p1', config.secretBindings, () =>
+          Promise.resolve('reader'),
+        ),
+      };
+      expect(await managed.approve(server.id, seen)).toMatchObject({ approved: true });
+      servers.push({ id: server.id, seen });
+    }
+    const managedApprovals = () =>
+      Promise.all(servers.map(async ({ id }) => (await managed.get(id))?.approved));
+    for (const input of inputs) {
+      await grants.grant(input);
+      expect(await grants.check(input)).toBe(true);
+    }
+    await ctx.store.createSession({
+      sessionId: 'running',
+      projectId: 'p1',
+      model: 'm',
+      worktree: '/clone/running',
+    });
+    const runningServer = servers[0]!;
+    const instance = await managed.ensureInstance({
+      serverId: runningServer.id,
+      sessionId: 'running',
+      sandboxPorts: [41000],
+    });
+    const running = {
+      ...instance,
+      lastRunUserId: 'reader',
+      lastRunProviderAuthority: runningServer.seen.providerAuthority!,
+      lastRunSecretBindings: runningServer.seen.secretBindings!,
+    };
+    await expect(
+      approvedManagedRunAuthority(ctx.store, running, false, null, 'code'),
+    ).resolves.toBeUndefined();
+    await expect(
+      approvedManagedRunAuthority(ctx.store, running, false, 'reader', 'code'),
+    ).resolves.toBe(running.lastRunProviderAuthority);
+    expect(await managedRunProviderCurrent(ctx.store, running)).toBe(true);
+    const personalServer = servers[2]!;
+    const personalRun = await managed.ensureInstance({
+      serverId: personalServer.id,
+      sessionId: 'running',
+      sandboxPorts: [41001],
+    });
+    await managed.updateInstance(personalRun.id, {
+      state: 'running',
+      lastRunUserId: 'reader',
+      lastRunProviderAuthority: personalServer.seen.providerAuthority!,
+      lastRunSecretBindings: personalServer.seen.secretBindings!,
+    });
+    const target = { sessionId: 'running', managedInstanceId: personalRun.id };
+    await expect(
+      managedPreviewInstance(ctx.store, { ...target, requestedBy: ADMIN }),
+    ).rejects.toThrow('You cannot publish a preview that uses these secrets');
+    await expect(
+      managedPreviewInstance(ctx.store, { ...target, requestedBy: 'reader' }),
+    ).resolves.toMatchObject({ id: personalRun.id });
+
+    await setRights(false);
+    await expect(grants.grant(inputs[0]!)).rejects.toThrow('Secret access changed');
+    await expect(grants.grant(inputs[4]!)).rejects.toThrow('Secret access changed');
+    await expect(managed.approve(servers[0]!.id, servers[0]!.seen)).resolves.toBeUndefined();
+    await expect(
+      authorizeBuiltinSecrets('p1', servers[3]!.seen.secretBindings!, () =>
+        Promise.resolve('reader'),
+      ),
+    ).rejects.toThrow('needs Code');
+    await managed.approve(runningServer.id, {
+      ...runningServer.seen,
+      approvedBy: ADMIN,
+      requiredSecretPermission: undefined,
+    });
+    expect(await managedRunProviderCurrent(ctx.store, running)).toBe(false);
+    await setRights(true);
+    expect(await managedRunProviderCurrent(ctx.store, running)).toBe(false);
+    await setRights(false);
+    await managed.approve(runningServer.id, {
+      ...runningServer.seen,
+      approvedBy: 'reader',
+      requiredSecretPermission: undefined,
+    });
+    await setRights(true);
+    expect(await Promise.all(inputs.map((input) => grants.check(input)))).toEqual([
+      false,
+      true,
+      false,
+      true,
+      false,
+    ]);
+    expect(await managedApprovals()).toEqual([false, true, true, false]);
+    await setRights(false, false);
+    await expect(grants.grant(inputs[1]!)).rejects.toThrow('Secret access changed');
+    await expect(grants.grant(inputs[3]!)).rejects.toThrow('Secret access changed');
+    await setRights(true);
+    expect(await Promise.all(inputs.map((input) => grants.check(input)))).toEqual([
+      false,
+      false,
+      false,
+      false,
+      false,
+    ]);
+    expect(await managedApprovals()).toEqual([false, false, false, false]);
+    await grants.grant(inputs[0]!);
+    // Previous versions could lose Code without touching the grant.
+    await ctx.db
+      .updateTable('project_memberships')
+      .set({ can_code: false })
+      .where('project_id', '=', 'p1')
+      .where('user_id', '=', 'reader')
+      .execute();
+    expect(await grants.check(inputs[0]!)).toBe(true);
+    await setRights(true);
+    expect(await grants.check(inputs[0]!)).toBe(false);
+  });
+
   // Only someone who manages the project may see or change its team; a person
   // who may only read it must not invite anyone or change rights.
   it('lets only a manager invite, list and change the team', async () => {

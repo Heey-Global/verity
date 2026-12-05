@@ -6,7 +6,10 @@ import type {
   BrokeredToolApprovalRecord,
   BrokeredToolApprovalStore,
 } from './brokered-tool-approval-store.js';
-import { tryParseBrokeredDopplerBinding } from './brokered-doppler-binding.js';
+import {
+  tryParseBrokeredDopplerBinding,
+  type BrokeredDopplerBinding,
+} from './brokered-doppler-binding.js';
 
 const sessionParams = z.object({ id: z.string().min(1) });
 const approvalParams = sessionParams.extend({ approvalId: z.uuid() });
@@ -18,6 +21,11 @@ export function registerSecretApprovalRoutes(
     approvals: BrokeredToolApprovalStore;
     store: Pick<EventStore, 'getSession'>;
     permitted: (userId: string | undefined, projectId: string) => Promise<boolean>;
+    mayRequestSources?: (
+      userId: string | undefined,
+      projectId: string,
+      snapshot: BrokeredDopplerBinding,
+    ) => Promise<boolean>;
     refresh: (sessionId: string) => Promise<void>;
     isCurrent: (record: BrokeredToolApprovalRecord) => Promise<boolean>;
     historyMatcher?: () => (record: BrokeredToolApprovalRecord) => Promise<boolean>;
@@ -52,11 +60,13 @@ export function registerSecretApprovalRoutes(
       (session.projectId !== null && session.projectId !== record.projectId)
     )
       return reply.code(404).send({ error: 'Approval not found.' });
-    if (!(await deps.permitted(request.localUserId ?? undefined, record.projectId)))
+    const userId = request.localUserId ?? undefined;
+    if (!(await deps.permitted(userId, record.projectId)))
       return reply.code(403).send({ error: 'Project execution permission is required.' });
     if (record.status === 'pending')
       return reply.code(409).send({ error: 'This approval is still pending.' });
-    if (!tryParseBrokeredDopplerBinding(record.authorizationSnapshot))
+    const snapshot = tryParseBrokeredDopplerBinding(record.authorizationSnapshot);
+    if (!snapshot)
       return reply
         .code(409)
         .send({ error: 'This approval is obsolete. Submit the secret request again.' });
@@ -67,10 +77,21 @@ export function registerSecretApprovalRoutes(
       return reply
         .code(503)
         .send({ error: 'Could not save the previous decision yet. Try again.' });
-    if (!(await deps.isCurrent(record)))
+    if (!(await deps.isCurrent(record))) {
+      const source = snapshot.bindings.some((binding) => 'storage' in binding)
+        ? 'Secret'
+        : 'Doppler';
       return reply
         .code(409)
-        .send({ error: 'Doppler access changed. Submit the secret request again.' });
+        .send({ error: `${source} access changed. Submit the secret request again.` });
+    }
+    if (
+      deps.mayRequestSources &&
+      !(await deps.mayRequestSources(userId, record.projectId, snapshot))
+    )
+      return reply
+        .code(403)
+        .send({ error: 'You do not have permission to request these secrets.' });
     const reopened = await deps.approvals.reopen(approvalId, id);
     if (!reopened)
       return reply

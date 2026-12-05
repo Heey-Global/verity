@@ -126,7 +126,7 @@ export function registerManagedDevServerRoutes(
     if (!m) return;
     return respond(reply, async () => {
       const { sessionId, serverId } = serverParams.parse(request.params);
-      return { logs: await m.logs(sessionId, serverId) };
+      return { logs: await m.logs(sessionId, serverId, viewerId(request)) };
     });
   });
   app.delete('/sessions/:sessionId/managed-dev-servers/:serverId', async (request, reply) => {
@@ -241,34 +241,58 @@ export function registerManagedDevServerAgentRoute(
       switch (body.action) {
         case 'list': {
           const servers = await m.view(body.sessionId);
+          if (servers.length === 0) return { servers: [] };
+          const running = (await deps.eventStore.listRunningTurns()).find(
+            ({ sessionId }) => sessionId === body.sessionId,
+          );
+          const person = running?.turnId
+            ? await deps.eventStore.runningTurnInitiator(body.sessionId, running.turnId)
+            : undefined;
+          const privateAliases = new Set(
+            await deps.eventStore.safeSecrets.hiddenPrivateNames(
+              binding.projectId,
+              person?.userId === binding.userId ? binding.userId : null,
+            ),
+          );
           return {
             servers: servers.map((server) => ({
               name: server.name,
               command: server.command,
               workdir: server.workdir,
-              secretBindings: server.secretBindings,
+              secretBindings: server.secretBindings.filter(
+                ({ secretAlias }) => !privateAliases.has(secretAlias),
+              ),
               status: describeForAgent(server),
             })),
           };
         }
         case 'add': {
-          const created = await m.add(body.sessionId, {
-            name,
-            command: body.command ?? '',
-            workdir: body.workdir,
-            secretBindings: body.secretBindings,
-          });
+          const created = await m.add(
+            body.sessionId,
+            {
+              name,
+              command: body.command ?? '',
+              workdir: body.workdir,
+              secretBindings: body.secretBindings,
+            },
+            binding.userId,
+          );
           return {
             message: `Added ${created.name}.${created.secretBindings?.length ? ' Review and approve its command, directory and secret mappings in Preview first.' : ''} Start it with: verity-dev-server start "${created.name}"`,
           };
         }
         case 'update': {
-          const updated = await m.update(body.sessionId, name, {
-            name: body.newName,
-            command: body.command,
-            workdir: body.workdir,
-            secretBindings: body.secretBindings,
-          });
+          const updated = await m.update(
+            body.sessionId,
+            name,
+            {
+              name: body.newName,
+              command: body.command,
+              workdir: body.workdir,
+              secretBindings: body.secretBindings,
+            },
+            binding.userId,
+          );
           return {
             message: `Updated ${updated.name}. A running instance keeps its old configuration until restarted. Review and approve changes to the command, directory or secret mappings in Preview.`,
           };
@@ -277,9 +301,17 @@ export function registerManagedDevServerAgentRoute(
           await m.remove(body.sessionId, name);
           return { message: `Removed ${name}.` };
         case 'start':
-          return { server: describeForAgent(await m.start(body.sessionId, name, 'agent')) };
+          return {
+            server: describeForAgent(
+              await m.start(body.sessionId, name, 'agent', { person: binding.userId }),
+            ),
+          };
         case 'restart':
-          return { server: describeForAgent(await m.restart(body.sessionId, name, 'agent')) };
+          return {
+            server: describeForAgent(
+              await m.restart(body.sessionId, name, 'agent', binding.userId),
+            ),
+          };
         case 'stop':
           return { server: describeForAgent(await m.stop(body.sessionId, name)) };
         case 'status': {
@@ -290,7 +322,7 @@ export function registerManagedDevServerAgentRoute(
           };
         }
         case 'logs':
-          return { logs: await m.logs(body.sessionId, name) };
+          return { logs: await m.logs(body.sessionId, name, binding.userId) };
       }
     });
   });

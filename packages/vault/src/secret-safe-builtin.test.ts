@@ -15,6 +15,7 @@ import {
   importSafeSecret,
   readSafeImportKey,
   releaseSecretValue,
+  resealSafeSecret,
   secretHttpSocketPath,
   startSecretHttpServer,
   useSecretHttp,
@@ -95,7 +96,7 @@ describe('Safe built-in storage', () => {
   // key must not claim them, or the Server would send work that can only fail.
   it('offers built-in operations only with a usable master key', async () => {
     const without = await start(undefined);
-    for (const operation of ['builtin', 'public-key', 'import'] as const) {
+    for (const operation of ['builtin', 'public-key', 'import', 'reseal'] as const) {
       await expect(assertSecretSafeOperation(without, operation)).rejects.toBeInstanceOf(
         SecretSafeOutdatedError,
       );
@@ -105,7 +106,14 @@ describe('Safe built-in storage', () => {
     );
     await server?.close();
     const socketPath = await start(keyring);
-    for (const operation of ['use-http', 'release', 'builtin', 'public-key', 'import'] as const) {
+    for (const operation of [
+      'use-http',
+      'release',
+      'builtin',
+      'public-key',
+      'import',
+      'reseal',
+    ] as const) {
       await expect(assertSecretSafeOperation(socketPath, operation)).resolves.toBeUndefined();
     }
   });
@@ -160,6 +168,72 @@ describe('Safe built-in storage', () => {
     });
     expect(second.ownerKey).toEqual(first.ownerKey);
     expect(second.sealed.keyId).toBe(first.ownerKey.keyId);
+  });
+
+  it('reseals from project to person and back without changing the value', async () => {
+    const socketPath = await start(keyring);
+    const original = await stored(socketPath, 'mc-live-key');
+    const person = { kind: 'person', personId: 'user_1' } as const;
+    const personal = await resealSafeSecret({
+      socketPath,
+      secret: original.secret,
+      ownerKey: original.ownerKey,
+      nextOwner: person,
+    });
+    const personalSecret = { ...original.secret, owner: person, version: 2, ...personal.sealed };
+    expect(personal.ownerKey.keyId).not.toBe(original.ownerKey.keyId);
+    expect(personal.sealed.ciphertext).not.toBe(original.secret.ciphertext);
+
+    await expect(
+      resealSafeSecret({
+        socketPath,
+        secret: { ...personalSecret, version: 1 },
+        ownerKey: personal.ownerKey,
+        nextOwner: original.secret.owner,
+        nextOwnerKey: original.ownerKey,
+      }),
+    ).rejects.toBeInstanceOf(SafeKeyringError);
+
+    const restored = await resealSafeSecret({
+      socketPath,
+      secret: personalSecret,
+      ownerKey: personal.ownerKey,
+      nextOwner: original.secret.owner,
+      nextOwnerKey: original.ownerKey,
+    });
+    expect(restored.ownerKey).toEqual(original.ownerKey);
+    const released = await releaseSecretValue({
+      socketPath,
+      projectId: 'shop',
+      source: {
+        ...forRelease(original),
+        secret: { ...original.secret, version: 3, ...restored.sealed },
+      },
+    });
+    expect(Buffer.from(released).toString()).toBe('mc-live-key');
+  });
+
+  it('reuses the existing project key for a new version and refuses a different project', async () => {
+    const socketPath = await start(keyring);
+    const source = await stored(socketPath, 'mc-live-key');
+    const options = { socketPath, secret: source.secret, ownerKey: source.ownerKey };
+    const next = await resealSafeSecret({ ...options, nextOwner: source.secret.owner });
+    expect(next.ownerKey).toEqual(source.ownerKey);
+    const released = await releaseSecretValue({
+      socketPath,
+      projectId: source.secret.projectId,
+      source: {
+        ...forRelease(source),
+        secret: { ...source.secret, version: source.secret.version + 1, ...next.sealed },
+      },
+    });
+    expect(Buffer.from(released).toString()).toBe('mc-live-key');
+    await expect(
+      resealSafeSecret({
+        ...options,
+        nextOwner: { kind: 'project', projectId: 'another-project' },
+      }),
+    ).rejects.toBeInstanceOf(SafeKeyringError);
   });
 
   it('refuses an import the Server redirected to another secret', async () => {

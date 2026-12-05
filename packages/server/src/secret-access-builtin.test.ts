@@ -23,8 +23,13 @@ vi.mock('@verity/vault', async (original) => {
 import { SecretSafeOutdatedError } from '@verity/vault';
 
 import type { ProjectBuiltinSecret, ProjectDopplerBinding } from './doppler-secret-reference.js';
-import { createBuiltinSecretReader } from './project-secret-sources.js';
+import { assertBuiltinSnapshotUsage, createBuiltinSecretReader } from './project-secret-sources.js';
 import { createSecretAccess, type BuiltinSecretReader } from './secret-access.js';
+import { referencedSnapshot } from './brokered-http-tool.js';
+import {
+  createManagedDevServerSecretResolver,
+  managedDevServerProviderSnapshot,
+} from './managed-dev-server-secrets.js';
 import { createInMemorySecretAuditLog } from './secret-audit-log.js';
 
 const doppler: ProjectDopplerBinding = {
@@ -180,8 +185,19 @@ describe('the check when a built-in secret is read for use', () => {
     createdAt: new Date(0),
     updatedAt: new Date(0),
   } as NonNullable<Row>;
-  function reader(options: { row?: Row; canCode?: boolean; personless?: 'refused' } = {}) {
-    const hasProjectPermission = vi.fn(async () => options.canCode ?? true);
+  function reader(
+    options: {
+      row?: Row;
+      canCode?: boolean;
+      canExecute?: boolean;
+      turnUserId?: string | null;
+      shared?: boolean;
+    } = {},
+  ) {
+    const hasProjectPermission = vi.fn(
+      async (_user: string, _project: string, permission: string) =>
+        permission === 'code' ? (options.canCode ?? true) : (options.canExecute ?? true),
+    );
     const store = {
       safeSecrets: {
         get: async () => ('row' in options ? options.row : row),
@@ -189,12 +205,22 @@ describe('the check when a built-in secret is read for use', () => {
       },
       hasProjectPermission,
       // Work without a person is allowed only where the project says so.
-      projectSandboxes: { get: async () => undefined },
-      projectTeam: { listMembers: async () => [{ userId: 'user-1' }, { userId: 'user-2' }] },
+      projectSandboxes: { projectDefault: async () => ({ userId: 'user-1' }) },
+      projectTeam: {
+        listMembers: async () =>
+          options.shared === false
+            ? [{ userId: 'user-1' }]
+            : [{ userId: 'user-1' }, { userId: 'user-2' }],
+      },
     } as unknown as Parameters<typeof createBuiltinSecretReader>[0];
     return {
+      store,
       read: createBuiltinSecretReader(store, async (who) =>
-        'userId' in who ? who.userId : 'user-1',
+        'userId' in who
+          ? who.userId
+          : options.turnUserId === undefined
+            ? 'user-1'
+            : options.turnUserId,
       ),
       hasProjectPermission,
     };
@@ -210,8 +236,12 @@ describe('the check when a built-in secret is read for use', () => {
   it.each([
     ['deleted', { row: undefined }, 'was deleted after approval'],
     ['replaced', { row: { ...row, version: 4 } }, 'changed after approval'],
-    ['kept for one person', { row: { ...row, usage: 'owner' as const } }, 'single person'],
-    ['used by someone without Code', { canCode: false }, 'can work with code'],
+    [
+      'kept for one person',
+      { row: { ...row, usage: 'owner' as const } },
+      'unavailable to this person',
+    ],
+    ['used by someone without Code', { canCode: false }, 'unavailable to this person'],
   ])('refuses a secret that was %s', async (_case, options, message) => {
     await expect(reader(options).read(input)).rejects.toThrow(message);
   });
@@ -223,8 +253,105 @@ describe('the check when a built-in secret is read for use', () => {
     async (options) => {
       const { read } = reader(options);
       await expect(read({ ...input, person: { userId: null } })).rejects.toThrow(
-        'needs the person this work is done for',
+        'needs a person in this shared project',
       );
     },
   );
+  const personal = {
+    ...row,
+    owner: { kind: 'person' as const, personId: 'user-1' },
+    usage: 'owner' as const,
+  };
+
+  it('requires Code before consent for a request with both Doppler and built-in secrets', async () => {
+    const snapshot = referencedSnapshot([doppler, builtin], ['API_TOKEN', 'acme/prd/DB_URL']);
+    const everyone = { ...row, usage: 'everyone' as const };
+    const executor = reader({ row: everyone, canCode: false });
+    await expect(
+      assertBuiltinSnapshotUsage(executor.store, 'p1', snapshot, 'user-1'),
+    ).rejects.toThrow('needs Code for this mixed-source request');
+    const coder = reader({ row: everyone });
+    await expect(assertBuiltinSnapshotUsage(coder.store, 'p1', snapshot, 'user-1')).resolves.toBe(
+      'code',
+    );
+  });
+
+  it('rechecks mixed-source rights at the shared managed launch before releasing any value', async () => {
+    const sources = [doppler, builtin];
+    const bindings = [
+      { env: 'TOKEN', secretAlias: 'API_TOKEN' },
+      { env: 'DATABASE', secretAlias: 'acme/prd/DB_URL' },
+    ];
+    const authority = managedDevServerProviderSnapshot(sources, bindings).authority;
+    const { store } = reader({ row: { ...row, usage: 'everyone' }, canCode: false });
+    const release = vi.fn<ReturnType<typeof setup>['access']['release']>();
+    const launch = createManagedDevServerSecretResolver({
+      getProjectBindings: async () => sources,
+      secretAccess: { release, recordUse: undefined },
+      authorizeBuiltinSnapshot: (projectId, snapshot, caller) =>
+        assertBuiltinSnapshotUsage(
+          store,
+          projectId,
+          snapshot,
+          'userId' in caller ? caller.userId : null,
+        ),
+    });
+    await expect(launch('p1', bindings, authority, 'user-1')).rejects.toThrow(
+      'No server was started',
+    );
+    expect(release).not.toHaveBeenCalled();
+  });
+
+  it('only serves project-owned secrets to personless work in an unshared project', async () => {
+    const work = { ...input, person: { userId: null } };
+    await expect(reader({ row, shared: false }).read(work)).resolves.toEqual(stored);
+    await expect(reader({ row: personal, shared: false }).read(work)).rejects.toThrow(
+      'unavailable to this person',
+    );
+  });
+
+  it.each([
+    {
+      rule: 'everyone',
+      row: { ...row, usage: 'everyone' as const },
+      rights: { canCode: false },
+      denied: { canExecute: false },
+    },
+    { rule: 'code', row, rights: {}, denied: { canCode: false } },
+    { rule: 'owner', row: personal, rights: { canCode: false }, denied: { turnUserId: 'user-2' } },
+  ])('enforces $rule before consent and across web, CLI and dev-server delivery', async (entry) => {
+    const snapshot = referencedSnapshot([builtin], ['API_TOKEN']);
+    const bindings = [{ env: 'TOKEN', secretAlias: 'API_TOKEN' }];
+    const authority = managedDevServerProviderSnapshot([builtin], bindings).authority;
+    for (const [rights, userId, allowed] of [
+      [entry.rights, 'user-1', true],
+      [entry.denied, entry.rule === 'owner' ? 'user-2' : 'user-1', false],
+      [{}, null, false],
+    ] as const) {
+      const { read, store } = reader({ row: entry.row, ...rights, turnUserId: userId });
+      const { access } = setup(read);
+      const devServer = createManagedDevServerSecretResolver({
+        getProjectBindings: async () => [builtin],
+        secretAccess: access,
+      });
+      const checks = [
+        () => assertBuiltinSnapshotUsage(store, 'p1', snapshot, userId),
+        () =>
+          access.useHttp({
+            request,
+            projectId: 'p1',
+            ...person,
+            bindings: [builtin],
+            consumeApproval: async () => true,
+          }),
+        () => access.release([builtin], { projectId: 'p1', person, reference: 'API_TOKEN' }),
+        () => devServer('p1', bindings, authority, userId),
+      ];
+      safe.releaseSecretValue.mockImplementation(async () => Buffer.from('value'));
+      for (const check of checks) {
+        if (allowed) await check();
+        else await expect(check()).rejects.toThrow();
+      }
+    }
+  });
 });

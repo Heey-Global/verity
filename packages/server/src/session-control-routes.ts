@@ -26,8 +26,7 @@ export interface SessionControlRouteDeps {
   >;
   cancelMeetingJobs: (sessionId: string) => boolean;
   permissionResolved?: (sessionId: string, toolUseId: string) => void;
-  /** Whether the requester may allow this prompt: secret and network prompts need
-   *  Code (ADR 0023 §1). Denying stays with execute. Absent → no restriction. */
+  /** Whether the requester may allow this prompt. Denying stays with execute. */
   mayAllowPermission?:
     | ((request: FastifyRequest, sessionId: string, toolUseId: string) => Promise<boolean>)
     | undefined;
@@ -82,8 +81,7 @@ export function registerSessionControlRoutes(
     ) {
       reply.code(403);
       return {
-        error:
-          'You cannot allow this. Secret use and network access need permission to work with code, and changing a network folder needs Read & write in it.',
+        error: 'You do not have permission for one or more requested secrets or resources.',
       };
     }
     const decision =
