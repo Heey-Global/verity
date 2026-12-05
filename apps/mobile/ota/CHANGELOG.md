@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.99.7](https://github.com/Heey-Global/verity/compare/mobile-v1.99.6...mobile-v1.99.7) (2026-12-05)
+
+
+### Features
+
+* **accounts:** share one OpenCode provider key with selected members ([#3298](https://github.com/Heey-Global/verity/issues/3298)) ([f5f4945](https://github.com/Heey-Global/verity/commit/f5f49450d45ce5c83514ce62c7f615e6c3e40e2a))
+* **accounts:** show when an AI account's sign-in expired ([#3282](https://github.com/Heey-Global/verity/issues/3282)) ([7c74e77](https://github.com/Heey-Global/verity/commit/7c74e77229653d1043b03d350ea46d67803105ac))
+* **self-update:** back up before a PostgreSQL major upgrade and compare row content ([#3304](https://github.com/Heey-Global/verity/issues/3304)) ([c3bad8b](https://github.com/Heey-Global/verity/commit/c3bad8b9a08d371de8d8d85d9cd408f673724fcf))
+* **self-update:** show the database and guide PostgreSQL major upgrades in the app ([#3297](https://github.com/Heey-Global/verity/issues/3297)) ([c83b383](https://github.com/Heey-Global/verity/commit/c83b383413cf3f4874cf94df090403a80bb8fafe))
+* **server:** let agents use secrets stored in Verity ([#3306](https://github.com/Heey-Global/verity/issues/3306)) ([0b1bfd0](https://github.com/Heey-Global/verity/commit/0b1bfd07aa75d2c868075098b247428a90606890))
+
+
+### Bug Fixes
+
+* **deps:** lift the minimatch override to the patched 11.0.10 ([#3311](https://github.com/Heey-Global/verity/issues/3311)) ([e2220df](https://github.com/Heey-Global/verity/commit/e2220df83110b33ec80baab0ea1e09643d5aa1e2))
+* **deps:** update agent clis ([#3293](https://github.com/Heey-Global/verity/issues/3293)) ([5ed83e5](https://github.com/Heey-Global/verity/commit/5ed83e549184596d66bd11ff1b9e455bf5f20f81))
+* **deps:** update dependency @fastify/websocket to v11.3.8 ([#3291](https://github.com/Heey-Global/verity/issues/3291)) ([556a5c8](https://github.com/Heey-Global/verity/commit/556a5c863b717b9d23f20f8dd7db51f2687dd22e))
+* **mobile:** restore settings row dividers ([#3283](https://github.com/Heey-Global/verity/issues/3283)) ([598e367](https://github.com/Heey-Global/verity/commit/598e36743bde32fb11d0f74aacb423362d54ea97))
+
 ## [1.99.6](https://github.com/Heey-Global/verity/compare/mobile-v1.99.5...mobile-v1.99.6) (2026-12-04)
 
 
