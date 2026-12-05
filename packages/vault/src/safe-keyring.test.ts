@@ -33,21 +33,32 @@ describe('master key file', () => {
   });
 
   it('is created once, private to the Safe, and kept across starts', async () => {
-    const path = join(dir, 'state', 'safe-master.key');
+    const path = join(dir, 'safe-master.key');
     const first = await loadSafeKeyring(path);
+    expect(first.created).toBe(true);
     expect((await stat(path)).mode & 0o777).toBe(0o600);
     expect((await readFile(path)).length).toBe(32);
     const second = await loadSafeKeyring(path);
-    expect(second.masterKeyId).toBe(first.masterKeyId);
-    expect(second.importKey).toEqual(first.importKey);
+    expect(second.created).toBe(false);
+    expect(second.keyring.masterKeyId).toBe(first.keyring.masterKeyId);
+    expect(second.keyring.importKey).toEqual(first.keyring.importKey);
+  });
+
+  // Without its volume the Safe must not keep a key on the container's file system:
+  // values imported under it would be lost with the next restart.
+  it('does not create a missing state directory', async () => {
+    await expect(loadSafeKeyring(join(dir, 'missing', 'safe-master.key'))).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
   });
 
   // Two gateway starts racing for the first key must not each keep a different one:
   // values sealed under the loser's key would be unreadable after the next restart.
   it('settles a race between first starts on one key', async () => {
     const path = join(dir, 'safe-master.key');
-    const keyrings = await Promise.all(Array.from({ length: 4 }, () => loadSafeKeyring(path)));
-    expect(new Set(keyrings.map((keyring) => keyring.masterKeyId)).size).toBe(1);
+    const loads = await Promise.all(Array.from({ length: 4 }, () => loadSafeKeyring(path)));
+    expect(new Set(loads.map((load) => load.keyring.masterKeyId)).size).toBe(1);
+    expect(loads.filter((load) => load.created)).toHaveLength(1);
   });
 
   // Replacing a damaged key would make every built-in secret unreadable without a word.

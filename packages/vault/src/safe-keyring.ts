@@ -10,7 +10,7 @@ import {
   timingSafeEqual,
   type KeyObject,
 } from 'node:crypto';
-import { link, mkdir, open, readFile, unlink } from 'node:fs/promises';
+import { link, open, readFile, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import {
   SAFE_SECRET_VALUE_MAX_BYTES,
@@ -82,21 +82,26 @@ export class SafeKeyringError extends Error {
 /**
  * Reads the master key at `path`, creating it on first start. A new key is written to a
  * temporary file and linked into place, so a crash never leaves a short key behind and
- * two starts racing for the first key end up sharing one.
+ * two starts racing for the first key end up sharing one. `created` tells the caller to
+ * say so: a key created on a volume that already held built-in secrets cannot open them.
+ *
+ * The directory must exist. Creating it here would put the key on the container's own
+ * file system when the state volume is missing, and lose it with the next restart.
  */
-export async function loadSafeKeyring(path: string): Promise<SafeKeyring> {
-  const master = await loadOrCreateMasterKey(path);
+export async function loadSafeKeyring(
+  path: string,
+): Promise<{ keyring: SafeKeyring; created: boolean }> {
+  const { key, created } = await loadOrCreateMasterKey(path);
   try {
-    return createSafeKeyring(master);
+    return { keyring: createSafeKeyring(key), created };
   } finally {
-    master.fill(0);
+    key.fill(0);
   }
 }
 
-async function loadOrCreateMasterKey(path: string): Promise<Buffer> {
+async function loadOrCreateMasterKey(path: string): Promise<{ key: Buffer; created: boolean }> {
   const existing = await readMasterKey(path);
-  if (existing !== undefined) return existing;
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  if (existing !== undefined) return { key: existing, created: false };
   const temporary = join(dirname(path), `.safe-master-${randomBytes(8).toString('hex')}`);
   const key = randomBytes(KEY_BYTES);
   let kept = false;
@@ -114,7 +119,7 @@ async function loadOrCreateMasterKey(path: string): Promise<Buffer> {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
       const winner = await readMasterKey(path);
       if (winner === undefined) throw new SafeKeyringError();
-      return winner;
+      return { key: winner, created: false };
     }
     // Without this a crash could drop the new entry after values were already sealed
     // under the key, and the next start would create another one.
@@ -125,7 +130,7 @@ async function loadOrCreateMasterKey(path: string): Promise<Buffer> {
       await directory.close();
     }
     kept = true;
-    return key;
+    return { key, created: true };
   } finally {
     if (!kept) key.fill(0);
     await unlink(temporary).catch(() => undefined);

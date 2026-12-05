@@ -790,8 +790,12 @@ export async function importSafeSecret(options: {
   ) {
     throw new SafeKeyringError();
   }
-  const { ownerKey, keyId, nonce, ciphertext } = frame.data;
-  return { ownerKey, sealed: { keyId, nonce, ciphertext } };
+  const { keyId, nonce, ciphertext } = frame.data;
+  // Keep the caller's stored key rather than a copy the Safe sent back.
+  return {
+    ownerKey: options.ownerKey ?? frame.data.ownerKey,
+    sealed: { keyId, nonce, ciphertext },
+  };
 }
 
 function connect(socketPath: string): Promise<Socket> {

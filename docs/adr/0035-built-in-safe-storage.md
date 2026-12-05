@@ -87,7 +87,9 @@ source either way.
   own state volume (`VERITY_SAFE_MASTER_KEY_PATH`, by default
   `/var/lib/verity-agent-gateway/safe-master.key`), readable only by the Safe
   process. The Server never receives it. A damaged key is never replaced;
-  the Safe then offers no built-in operations and says so in its log. It is separate from the spill key the Server supplies for the
+  the Safe then offers no built-in operations and says so in its log. It does
+  not create a missing state directory, and it logs every key it creates, so
+  a missing or emptied volume does not pass unnoticed. It is separate from the spill key the Server supplies for the
   provider credential spill.
 - **Owner keys.** Each key owner has its own 256-bit data key: a project for
   `everyone` and `code` secrets, the owning person for `owner` secrets. The Safe wraps

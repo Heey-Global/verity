@@ -449,7 +449,13 @@ export async function startAgentGatewayRuntime(options: {
     let keyring: SafeKeyring | undefined;
     if (options.safeMasterKeyPath !== undefined) {
       try {
-        keyring = await loadSafeKeyring(options.safeMasterKeyPath);
+        const loaded = await loadSafeKeyring(options.safeMasterKeyPath);
+        keyring = loaded.keyring;
+        if (loaded.created) {
+          console.warn(
+            `verity-agent-gateway: created a new Safe master key at ${options.safeMasterKeyPath}; built-in secrets stored under an earlier key cannot be opened with it`,
+          );
+        }
       } catch (error) {
         // The code (EACCES, EROFS, …) tells a permission problem from a damaged key; the
         // message is left out, as it could name more of the file system than needed.
