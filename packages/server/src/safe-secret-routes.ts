@@ -26,6 +26,7 @@ import {
 import { z } from 'zod';
 
 import type { BrokeredHttpProjectBinding } from './brokered-http-tool.js';
+import { dopplerBindingsOf, type ProjectDopplerBinding } from './doppler-secret-reference.js';
 import { DopplerSecretResolutionError } from './doppler-secret-resolver.js';
 import type { SafeStorageClient } from './secret-access.js';
 import type { SecretAuditLog } from './secret-audit-log.js';
@@ -84,7 +85,7 @@ export function createDefaultDopplerNames(options: {
     userId: string,
     projectId: string,
     connectionId: string,
-    scope: Pick<BrokeredHttpProjectBinding, 'dopplerProject' | 'dopplerConfig'>,
+    scope: Pick<ProjectDopplerBinding, 'dopplerProject' | 'dopplerConfig'>,
   ): Promise<Uint8Array>;
   listNames(input: {
     dopplerProject: string;
@@ -93,7 +94,7 @@ export function createDefaultDopplerNames(options: {
   }): Promise<string[]>;
 }): SafeSecretRouteDeps['defaultDopplerNames'] {
   return async (projectId, userId) => {
-    const binding = (await options.getProjectBindings(projectId)).find(
+    const binding = dopplerBindingsOf(await options.getProjectBindings(projectId)).find(
       (candidate) => candidate.isDefault,
     );
     if (binding === undefined) return [];

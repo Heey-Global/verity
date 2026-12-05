@@ -345,6 +345,8 @@ describe('trusted CLI tool auditing', () => {
         person: { sessionId: 'session-1', turnId: 'turn-1' },
         references: ['APP_STORE_CONNECT_PRIVATE_KEY'],
         delivery: 'cli',
+        // The sources it was resolved against, so built-in secrets are recorded too.
+        sources: expect.any(Array),
       },
     ]);
   });

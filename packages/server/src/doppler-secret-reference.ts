@@ -12,12 +12,46 @@ export interface ProjectDopplerBinding {
   readonly isDefault: boolean;
 }
 
-/** A secret reference resolved to the binding that holds it. */
-export interface ResolvedSecretReference {
-  readonly binding: ProjectDopplerBinding;
-  /** The secret's name inside that binding's config. */
+/** Source ids of built-in secrets start with this; Doppler binding ids never do. */
+export const BUILTIN_SOURCE_PREFIX = 'safe-secret:';
+
+/**
+ * A secret stored in Verity's Secret Safe (ADR 0035), as a source an agent's reference
+ * can resolve to. `usable` is false for a secret whose usage rule agents cannot meet
+ * yet: it still claims its name, so the reference never falls through to Doppler.
+ */
+export interface ProjectBuiltinSecret {
+  readonly storage: 'builtin';
+  /** `safe-secret:<secretId>`, the id approvals are bound to. */
+  readonly id: string;
+  readonly secretId: string;
   readonly name: string;
+  readonly version: number;
+  readonly usable: boolean;
 }
+
+/** Where a project's secrets come from: its Doppler bindings and its built-in secrets. */
+export type ProjectSecretSource = ProjectDopplerBinding | ProjectBuiltinSecret;
+
+export function isBuiltinSource(source: ProjectSecretSource): source is ProjectBuiltinSecret {
+  return 'storage' in source && source.storage === 'builtin';
+}
+
+export function dopplerBindingsOf(
+  sources: readonly ProjectSecretSource[],
+): ProjectDopplerBinding[] {
+  return sources.filter((source): source is ProjectDopplerBinding => !isBuiltinSource(source));
+}
+
+/** A secret reference resolved to the binding or built-in secret that holds it. */
+export type ResolvedSecretReference =
+  | {
+      readonly binding: ProjectDopplerBinding;
+      readonly builtin?: undefined;
+      /** The secret's name inside that binding's config. */
+      readonly name: string;
+    }
+  | { readonly builtin: ProjectBuiltinSecret; readonly binding?: undefined; readonly name: string };
 
 function bindingLabel(binding: Pick<ProjectDopplerBinding, 'dopplerProject' | 'dopplerConfig'>) {
   return `${binding.dopplerProject}/${binding.dopplerConfig}`;
@@ -36,15 +70,17 @@ function unresolvable(message: string): DopplerSecretResolutionError {
 }
 
 /**
- * `NAME` names the default binding, `project/config/NAME` the binding of exactly
- * that Doppler project and config. A binding that is gone — removed from the
- * project or with its connection deleted — is named in the error, together with
- * what is connected, so the agent can correct the reference.
+ * `NAME` names the project's built-in secret of that name and, only when there is
+ * none, the default Doppler binding (ADR 0035). `project/config/NAME` always names
+ * the binding of exactly that Doppler project and config. A binding that is gone —
+ * removed from the project or with its connection deleted — is named in the error,
+ * together with what is connected, so the agent can correct the reference.
  */
 export function resolveSecretReference(
-  bindings: readonly ProjectDopplerBinding[],
+  sources: readonly ProjectSecretSource[],
   reference: string,
 ): ResolvedSecretReference {
+  const bindings = dopplerBindingsOf(sources);
   const match = BROKERED_SECRET_REFERENCE.exec(reference);
   if (match === null) throw unresolvable('A secret reference is not valid.');
   const [, project, config, name] = match as unknown as [
@@ -54,6 +90,16 @@ export function resolveSecretReference(
     string,
   ];
   if (project === undefined || config === undefined) {
+    const builtin = sources.find(
+      (source): source is ProjectBuiltinSecret => isBuiltinSource(source) && source.name === name,
+    );
+    if (builtin !== undefined) {
+      if (!builtin.usable)
+        throw unresolvable(
+          `Secret \`${name}\` is stored in Verity for a single person; agents cannot use it.`,
+        );
+      return { builtin, name };
+    }
     const binding = bindings.find((candidate) => candidate.isDefault);
     if (binding === undefined) throw unresolvable('This project has no Doppler binding.');
     return { binding, name };
@@ -74,6 +120,15 @@ export function resolveSecretReference(
   return { binding, name };
 }
 
+/** A built-in secret an approval is bound to: the secret and the version it approved. */
+export interface ApprovedBuiltinSecret {
+  readonly bindingId: string;
+  readonly storage: 'builtin';
+  readonly secretId: string;
+  readonly name: string;
+  readonly version: number;
+}
+
 /** The identity an approval is bound to: connection, project and config. */
 export interface ApprovedDopplerBinding {
   readonly bindingId: string;
@@ -90,17 +145,32 @@ export interface ApprovedDopplerBinding {
  * any other binding of the project does not.
  */
 export function referencedBindings(
-  bindings: readonly ProjectDopplerBinding[],
+  sources: readonly ProjectSecretSource[],
   references: readonly string[],
-): ApprovedDopplerBinding[] {
-  const byKey = new Map<string, ApprovedDopplerBinding>();
+): (ApprovedDopplerBinding | ApprovedBuiltinSecret)[] {
+  const byKey = new Map<string, ApprovedDopplerBinding | ApprovedBuiltinSecret>();
   const resolved = references.map((reference) => ({
     reference,
-    ...resolveSecretReference(bindings, reference),
+    ...resolveSecretReference(sources, reference),
   }));
-  for (const { reference, binding } of resolved) {
+  for (const { reference, binding, builtin } of resolved) {
+    if (builtin !== undefined) {
+      byKey.set(`${BUILTIN_SOURCE_PREFIX}\0${builtin.secretId}`, {
+        bindingId: builtin.id,
+        storage: 'builtin',
+        secretId: builtin.secretId,
+        name: builtin.name,
+        version: builtin.version,
+      });
+      continue;
+    }
     const key = `${binding.connectionId}\0${binding.dopplerProject}\0${binding.dopplerConfig}`;
-    const usesDefault = !reference.includes('/') || byKey.get(key)?.includesBareReference;
+    const previous = byKey.get(key);
+    const usesDefault =
+      !reference.includes('/') ||
+      (previous !== undefined && 'includesBareReference' in previous
+        ? previous.includesBareReference
+        : false);
     byKey.set(key, {
       bindingId: binding.id,
       connectionId: binding.connectionId,
@@ -116,18 +186,30 @@ export function referencedBindings(
 }
 
 /**
- * The names the agent may use, per binding: bare in the default, in full elsewhere.
- * Names are the input, values never are.
+ * The names the agent may use: built-in secrets first, then per binding, bare in the
+ * default and in full elsewhere. A default-binding name a built-in secret shadows is
+ * listed once, since the bare name resolves to the built-in one. Names are the input,
+ * values never are.
  */
 export function secretReferenceNames(
   entries: readonly { binding: ProjectDopplerBinding; names: readonly string[] }[],
+  builtins: readonly ProjectBuiltinSecret[] = [],
 ): string[] {
   const out: string[] = [];
+  const seen = new Set<string>();
+  for (const builtin of builtins) {
+    if (!builtin.usable || seen.has(builtin.name)) continue;
+    seen.add(builtin.name);
+    out.push(builtin.name);
+  }
   for (const { binding, names } of [...entries].sort(
     (a, b) => Number(b.binding.isDefault) - Number(a.binding.isDefault),
   )) {
     for (const name of names) {
-      out.push(binding.isDefault ? name : `${bindingLabel(binding)}/${name}`);
+      const reference = binding.isDefault ? name : `${bindingLabel(binding)}/${name}`;
+      if (seen.has(reference)) continue;
+      seen.add(reference);
+      out.push(reference);
     }
   }
   return out;

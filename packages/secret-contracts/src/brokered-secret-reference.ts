@@ -1,6 +1,7 @@
 /**
- * A secret reference (ADR 0031): `NAME` in the project's default Doppler binding,
- * or `project/config/NAME` in the binding of that Doppler project and config. The
+ * A secret reference (ADR 0031): `NAME` for the project's built-in secret of that name
+ * (ADR 0035) or, when it has none, in its default Doppler binding, or
+ * `project/config/NAME` in the binding of that Doppler project and config. The
  * default may be written in full as well. Names follow Doppler's classic rules and
  * never contain `/`, so the two forms cannot be confused.
  */

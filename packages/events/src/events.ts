@@ -331,6 +331,9 @@ const parentToolId = z.string().min(1).optional();
 export const secretApprovalSourceSchema = z.object({
   project: z.string(),
   config: z.string(),
+  /** Secrets stored in Verity are among the sources (ADR 0035); with no Doppler
+   *  binding among them, project and config are empty. */
+  builtin: z.literal(true).optional(),
 });
 
 export const agentEventSchema = z.discriminatedUnion('t', [

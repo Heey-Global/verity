@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { listProjectSecretSources } from './project-secret-sources.js';
 import type { EventStore } from '@verity/store';
 import { AGENT_SKILL_MANIFEST_HASH } from '@verity/events';
 import {
@@ -143,7 +144,7 @@ export function createEmbeddedConductorBindings(ctx: {
             brokeredGrantBindingApplies(bindingId, await brokeredGrantBindingIds(input.projectId))
           : brokeredDopplerSnapshotApplies(
               approved,
-              await eventStore.projectDopplerBindings.list(input.projectId),
+              await listProjectSecretSources(eventStore, input.projectId),
             );
       return bindingId === undefined || !applies
         ? false

@@ -4,7 +4,7 @@ import type { PermissionDecision, PermissionRequest } from '@verity/adapter-clau
 export interface DetachedPermission extends PermissionRequest {
   brokeredGrantBindingId?: string;
   createdAt?: number;
-  secretSource?: { project: string; config: string };
+  secretSource?: { project: string; config: string; builtin?: true | undefined };
 }
 
 type DecisionNotice = Extract<AgentEvent, { t: 'notice' }>;
