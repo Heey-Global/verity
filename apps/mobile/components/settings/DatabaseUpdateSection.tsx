@@ -34,9 +34,14 @@ const PREPARATION_FAILURES = {
   'backup-interrupted':
     'Verity restarted during the backup, so nothing was changed. Start the upgrade again.',
   'upgrade-refused': 'The upgrade is no longer offered. Nothing was changed.',
+  'updater-busy':
+    'Another update was running, so nothing was changed. Start the upgrade again once it is done.',
   'updater-unavailable':
     'The update service could not be reached. Nothing was changed. Start the upgrade again.',
 } as const;
+
+/** Outlives the screen: leaving Settings and coming back must not reopen it either. */
+const dismissedBackups: { current: string | null } = { current: null };
 
 const OFFLINE =
   'Verity will be offline while it copies and checks your data. This takes a few minutes or longer for large databases.';
@@ -147,7 +152,7 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
 
   // A backup left with "Back to Verity" keeps running; it is not brought back over the
   // app on the next read, only once its upgrade takes Verity offline.
-  const dismissed = useRef<string | null>(null);
+  const dismissed = dismissedBackups;
   const finished = useCallback(() => {
     setTracking((current) => {
       if (current !== undefined && current.updateId === null)
@@ -215,7 +220,9 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
             />
           ) : null}
           {error ? <HintBox title="Upgrade not started" message={error} /> : null}
+          {/* The error above already says why a start just failed. */}
           {preparation?.state === 'failed' &&
+          error === undefined &&
           preparation.toMajor === offer?.toMajor &&
           tracking === undefined ? (
             <HintBox

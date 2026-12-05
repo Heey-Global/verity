@@ -48,7 +48,12 @@ export function registerServerPostgresRoutes(
         throw new Error('deployment is not managed');
       return controller.requestPostgresUpgrade(input);
     },
-    refused: (error) => error instanceof UpdaterRequestError && error.status === 409,
+    classify: (error) =>
+      !(error instanceof UpdaterRequestError && error.status === 409)
+        ? 'updater-unavailable'
+        : error.code === 'operation-in-progress'
+          ? 'updater-busy'
+          : 'upgrade-refused',
     onError: (error) => app.log.warn({ err: error }, 'PostgreSQL upgrade preparation failed'),
   });
 

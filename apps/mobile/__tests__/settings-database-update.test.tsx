@@ -397,6 +397,11 @@ describe('the backup before an upgrade', () => {
     await waitFor(() => expect(screen.queryByText('Creating backup')).toBeNull());
     await waitFor(() => expect(getServerDatabase.mock.calls.length).toBeGreaterThan(2));
     await expect(screen.findByText('Creating backup', {}, { timeout: 1500 })).rejects.toThrow();
+    // Leaving Settings and coming back mounts the screen anew; it stays closed.
+    screen.unmount();
+    render(<ServerUpdateScreen />);
+    expect(await screen.findByText('PostgreSQL 19 available')).toBeTruthy();
+    await expect(screen.findByText('Creating backup', {}, { timeout: 1500 })).rejects.toThrow();
   });
 
   it('says on the card when a backup left in the background failed', async () => {

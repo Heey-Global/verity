@@ -18,7 +18,11 @@ import type { UpdateOperation } from './self-update/update-operation.js';
 export type PreparationBackup = 'captured' | 'skipped' | 'unavailable';
 /** Closed codes: a device learns what happened, not the destination's error text. */
 export type PreparationFailure =
-  'backup-failed' | 'backup-interrupted' | 'upgrade-refused' | 'updater-unavailable';
+  | 'backup-failed'
+  | 'backup-interrupted'
+  | 'upgrade-refused'
+  | 'updater-busy'
+  | 'updater-unavailable';
 
 export interface PostgresUpgradePreparationView {
   readonly idempotencyKey: string;
@@ -40,7 +44,13 @@ const recordSchema = z
     state: z.enum(['backing-up', 'handing-over', 'failed', 'handed-over']),
     backup: z.enum(['captured', 'skipped', 'unavailable']).nullable(),
     failure: z
-      .enum(['backup-failed', 'backup-interrupted', 'upgrade-refused', 'updater-unavailable'])
+      .enum([
+        'backup-failed',
+        'backup-interrupted',
+        'upgrade-refused',
+        'updater-busy',
+        'updater-unavailable',
+      ])
       .nullable(),
     updateId: z.string().max(128).nullable(),
     updatedAt: z.string().max(64),
@@ -61,8 +71,9 @@ export interface PostgresUpgradePreparationOptions {
     readonly idempotencyKey: string;
     readonly toMajor: number;
   }) => Promise<UpdateOperation>;
-  /** Classifies a hand-over error: a refusal by the Updater, or an Updater that is away. */
-  readonly refused: (error: unknown) => boolean;
+  /** Why the Updater did not take the request: refused, busy with another operation,
+   *  or not reachable. */
+  readonly classify: (error: unknown) => 'upgrade-refused' | 'updater-busy' | 'updater-unavailable';
   readonly onError?: (error: unknown) => void;
   readonly now?: () => number;
 }
@@ -194,7 +205,7 @@ export class PostgresUpgradePreparation {
     try {
       operation = await this.handOver(input);
     } catch (error) {
-      const failure = this.options.refused(error) ? 'upgrade-refused' : 'updater-unavailable';
+      const failure = this.options.classify(error);
       await this.persist(this.record(input, 'failed', backup, failure, null));
       throw error;
     }

@@ -36,7 +36,13 @@ const preparationSchema = z.object({
   state: z.enum(['backing-up', 'failed', 'handed-over']),
   backup: z.enum(['captured', 'skipped', 'unavailable']).nullable(),
   failure: z
-    .enum(['backup-failed', 'backup-interrupted', 'upgrade-refused', 'updater-unavailable'])
+    .enum([
+      'backup-failed',
+      'backup-interrupted',
+      'upgrade-refused',
+      'updater-busy',
+      'updater-unavailable',
+    ])
     .nullable(),
   updateId: z.string().nullable(),
   updatedAt: z.string(),

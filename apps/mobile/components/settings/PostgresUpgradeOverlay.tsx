@@ -167,7 +167,7 @@ export function PostgresUpgradeOverlay({
     >
       <MaintenanceView
         upgrade={upgrade}
-        step={progress.kind === 'running' ? progress.step : 2}
+        step={progress.kind === 'running' ? progress.step : UPGRADE_STEPS.length - 1}
         failed={failed}
         onBack={onFinished}
         onTryAgain={onTryAgain}

@@ -482,29 +482,35 @@ export class BackupService {
     if (this.closed) throw new Error('Backup service is closed');
     const limit = AbortSignal.timeout(PRE_UPDATE_TIMEOUT_MS);
     const combined = AbortSignal.any(signal ? [limit, signal] : [limit]);
-    for (let busy = this.active; busy !== undefined; busy = this.active) {
-      await settledUnlessAborted(busy, combined);
-    }
-    combined.throwIfAborted();
-    await this.run(async () => {
-      this.preUpdateCapturing = true;
-      try {
-        // No abort check after this: a snapshot that committed as the limit ran out is
-        // still a snapshot, and reporting it failed would push toward an unbacked upgrade.
-        await this.capture(combined, 'pre-update');
-      } finally {
-        this.preUpdateCapturing = false;
+    // Reported as capturing from the request on, also while it waits for a scheduled run.
+    this.preUpdateCapturing = true;
+    try {
+      // No await between the last check of `active` and `run`, which claims it.
+      for (let busy = this.active; busy !== undefined; busy = this.active) {
+        await settledUnlessAborted(busy, combined);
       }
-      // A committed snapshot is a committed snapshot: it settles staleness and failure
-      // alerts exactly as a scheduled one does.
-      const finished = await this.state.update((current) => ({
-        ...current,
-        schedule: { ...current.schedule, lastSuccess: Date.now(), failures: 0 },
-      }));
-      // Retention keeps the last two pre-update snapshots; a failure here does not undo
-      // the snapshot just written, and the alert reports it.
-      if (!finished.schedule.paused) await this.maintain().catch(this.options.onError);
-    });
+      combined.throwIfAborted();
+      await this.run(async () => {
+        try {
+          // No abort check after this: a snapshot that committed as the limit ran out is
+          // still a snapshot, and reporting it failed would push toward an unbacked upgrade.
+          await this.capture(combined, 'pre-update');
+        } finally {
+          this.preUpdateCapturing = false;
+        }
+        // A committed snapshot is a committed snapshot: it settles staleness and failure
+        // alerts exactly as a scheduled one does.
+        const finished = await this.state.update((current) => ({
+          ...current,
+          schedule: { ...current.schedule, lastSuccess: Date.now(), failures: 0 },
+        }));
+        // Retention keeps the last two pre-update snapshots; a failure here does not undo
+        // the snapshot just written, and the alert reports it.
+        if (!finished.schedule.paused) await this.maintain().catch(this.options.onError);
+      });
+    } finally {
+      this.preUpdateCapturing = false;
+    }
   }
   async startProbe(recoveryKey: string): Promise<ProbeJob> {
     if (this.closed || !this.probes) throw new Error('Restore probe unavailable');

@@ -315,6 +315,26 @@ describe('the pre-update backup', () => {
     expect(backup.service.capturePreUpdate).not.toHaveBeenCalled();
   });
 
+  it('tells a busy Updater from one that refused the upgrade', async () => {
+    const backup = backupService();
+    const app = routes(
+      {
+        requestPostgresUpgrade: () =>
+          Promise.reject(new UpdaterRequestError(409, 'operation-in-progress')),
+      },
+      true,
+      { backup: backup.service },
+    );
+    await upgrade(app, body);
+    backup.finish();
+    await vi.waitFor(async () =>
+      expect((await preparationOf(app)).preparation).toMatchObject({
+        state: 'failed',
+        failure: 'updater-busy',
+      }),
+    );
+  });
+
   it('answers with a started upgrade even when its record cannot be written', async () => {
     const root = await mkdtemp(join(tmpdir(), 'pg-preparation-'));
     try {

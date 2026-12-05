@@ -667,7 +667,7 @@ operation exists yet, so a failed snapshot leaves nothing to undo.
 - `GET /server/postgres` reports whether a snapshot would be taken (`backup`)
   and the latest attempt (`preparation`): backing up, handed over, or failed
   with a closed code (`backup-failed`, `backup-interrupted`, `upgrade-refused`,
-  `updater-unavailable`). A Server restart during the snapshot reads as
+  `updater-busy`, `updater-unavailable`). A Server restart during the snapshot reads as
   `backup-interrupted`.
 - A failed snapshot stops the upgrade. The app then offers to repeat the
   request with `withoutBackup`; the Server accepts that flag from a paired
