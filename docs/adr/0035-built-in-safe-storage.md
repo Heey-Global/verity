@@ -122,14 +122,16 @@ envelope names it `X25519-HKDF-SHA256-AES256GCM`:
 The binding (`safeImportBinding`) names the project, secret ID, name, owner,
 version and import key ID. The app picks a new secret's ID and uses version 1;
 a replacement uses the current version plus one. The Server checks that the
-binding matches the request and the person's rights before forwarding it. The
+binding matches the request and the person's rights before forwarding it; a
+person owner must be the requesting member, who chooses "Only me". The
 Safe accepts only the binding it decrypts with, so the Server cannot redirect
 a value to another secret or replay it as a later version. Values are at most
 64 KiB.
 
 The app uses `@noble/curves`, `@noble/hashes` and `@noble/ciphers`, which
 are pure JavaScript and independently audited. It pins the import key's
-fingerprint per Verity instance on first use. If the fingerprint changes, the
+fingerprint per Verity instance on first use: the SHA-256 of the raw public
+key, which the app computes itself; the Server sends only the key. If the fingerprint changes, the
 app blocks saving and explains that this follows a reinstall without backup or
 tampering with the server.
 

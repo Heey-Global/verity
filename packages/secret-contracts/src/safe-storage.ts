@@ -139,14 +139,15 @@ export function safeSecretAad(binding: SafeSecretBinding): string {
   })}`;
 }
 
-/** The Safe's public import key, as the app pins it per instance. */
+/**
+ * The Safe's public import key. It carries no fingerprint on purpose: the app pins the
+ * SHA-256 it computes over the decoded key, never a value the Server could send along.
+ */
 export const safeImportKeySchema = z
   .object({
     keyId: secretContractIdSchema,
     /** Raw X25519 public key, standard base64. */
     publicKey: x25519PublicKeySchema,
-    /** SHA-256 of the raw public key, lowercase hex. */
-    fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
   })
   .strict();
 export type SafeImportKey = z.infer<typeof safeImportKeySchema>;

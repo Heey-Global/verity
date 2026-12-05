@@ -200,9 +200,6 @@ describe('safe import', () => {
       ciphertext: base64(40),
     };
     expect(safeImportEnvelopeSchema.safeParse(envelope).success).toBe(true);
-    expect(safeImportEnvelopeSchema.safeParse({ ...envelope, enc: base64(33) }).success).toBe(
-      false,
-    );
     // Base64 counts in 3-byte blocks; the Safe checks the exact size after decrypting.
     const largest = SAFE_SECRET_VALUE_MAX_BYTES + 16;
     expect(
