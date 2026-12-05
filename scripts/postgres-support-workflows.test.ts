@@ -40,18 +40,34 @@ describe('the CI Server image and its PostgreSQL pins', () => {
       ),
     );
     expect(scripts).toContain('.github/scripts/postgres-upgrade-smoke.mjs');
+    // Run the workflow's own classification rather than searching its text: in a
+    // shell `case` the first matching pattern wins, so a broader glob earlier in the
+    // list would decide, whatever an arm further down says.
     const detect =
       steps(workflow, 'resolve-check-plan').find((step) => step.id === 'detect')?.run ?? '';
+    const lines = detect.split('\n');
+    const starts = lines.flatMap((line, index) =>
+      line.trim() === 'case "$file" in' ? [index] : [],
+    );
+    // The last top-level `case "$file"` is the per-file classification of the changed list.
+    const start = starts.at(-1) ?? -1;
+    expect(start).toBeGreaterThan(-1);
+    const indent = /^\s*/.exec(lines[start]!)![0];
+    const end = lines.findIndex((line, index) => index > start && line === `${indent}esac`);
+    expect(end).toBeGreaterThan(start);
+    const classify = lines.slice(start, end + 1).join('\n');
     for (const script of scripts) {
-      const arm = detect
-        .split(';;')
-        .find((candidate) =>
-          candidate
-            .split('\n')
-            .some((line) => /^\s*[^#\s][^#=$]*\)\s*$/.test(line) && line.includes(script)),
-        );
-      expect(arm, `${script} starts no job`).toBeDefined();
-      expect(arm, script).toMatch(/server_image=true/);
+      const verdict = execFileSync(
+        'bash',
+        [
+          '-c',
+          `file="$1"\nserver_image=false\n${classify}\nprintf %s "$server_image"`,
+          'classify',
+          script,
+        ],
+        { encoding: 'utf8' },
+      );
+      expect(verdict, script).toBe('true');
     }
   });
 
