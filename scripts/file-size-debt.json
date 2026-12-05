@@ -5,7 +5,7 @@
   "apps/mobile/app/session/[id].tsx": 7550,
   "apps/mobile/components/project/StaticPreviewSheet.tsx": 2530,
   "apps/mobile/lib/remoteControlTransport.test.ts": 1848,
-  "apps/mobile/tests/live-meeting-screen.test.tsx": 2856,
+  "apps/mobile/tests/live-meeting-screen.test.tsx": 2853,
   "packages/mobile/src/api.test.ts": 5241,
   "packages/mobile/src/api.ts": 6677,
   "packages/mobile/src/models/session.test.ts": 3723,

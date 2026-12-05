@@ -2514,17 +2514,11 @@ it('keeps manual meeting link entry in a keyboard-aware form', async () => {
   } as never);
   await render(<MeetingScreen />);
   await fireEvent.press(await screen.findByText('Online meeting'));
-  await waitFor(() => expect(screen.getByLabelText('Online meeting link')).toBeOnTheScreen());
-  const form = screen.getByTestId('keyboard-aware-meeting-form');
-  expect(within(form).getByLabelText('Online meeting link')).toBeOnTheScreen();
+  const form = await screen.findByTestId('keyboard-aware-meeting-form');
+  const link = within(form).getByLabelText('Online meeting link');
   expect(form.props.bottomOffset).toBe(KEYBOARD_BOTTOM_OFFSET);
-  await fireEvent.changeText(
-    screen.getByLabelText('Online meeting link'),
-    'https://meet.google.com/abc-defg-hij',
-  );
-  expect(screen.getByLabelText('Online meeting link').props.value).toBe(
-    'https://meet.google.com/abc-defg-hij',
-  );
+  await fireEvent.changeText(link, 'https://meet.google.com/abc-defg-hij');
+  expect(link.props.value).toBe('https://meet.google.com/abc-defg-hij');
 });
 
 it('does not join a later in-person selection after switching to online', async () => {
