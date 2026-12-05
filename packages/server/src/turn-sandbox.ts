@@ -1,3 +1,4 @@
+import { openCodeProviderFor } from './opencode-access.js';
 import type { EventStore } from '@verity/store';
 import { personlessWorkAllowed, PERSONLESS_TURN_REFUSAL } from './personless-credential.js';
 import { originalSandboxUser, projectDefaultSandboxUser } from './project-sandbox.js';
@@ -57,7 +58,10 @@ function personalLoginMissing(provider: TurnProvider): string {
  * sandboxes apart but not the turns inside one.
  */
 export async function personalTurnRefusal(
-  store: Pick<EventStore, 'userProviderConnections' | 'projectSandboxes' | 'projectTeam'>,
+  store: Pick<
+    EventStore,
+    'userProviderConnections' | 'sharedOpenCode' | 'projectSandboxes' | 'projectTeam'
+  >,
   sandbox: TurnSandbox,
   provider: TurnProvider | undefined,
 ): Promise<string | undefined> {
@@ -67,7 +71,11 @@ export async function personalTurnRefusal(
       : PERSONLESS_TURN_REFUSAL;
   if (sandbox.projectDefault) return undefined;
   if (provider === undefined) return personalLoginMissing('claude');
-  const own = await store.userProviderConnections.get(sandbox.userId, provider);
+  // OpenCode: their own key, or the shared access granted to them (ADR 0023 §3b).
+  const own =
+    provider === 'opencode'
+      ? await openCodeProviderFor(store, sandbox.userId)
+      : await store.userProviderConnections.get(sandbox.userId, provider);
   return own === undefined ? personalLoginMissing(provider) : undefined;
 }
 
@@ -83,6 +91,8 @@ export type TurnAccount =
       /** The account the session named; absent for the person's default (or,
        *  in the project's original sandbox, the instance login). */
       connectionId?: string;
+      /** The shared OpenCode access serves the turn (ADR 0023 §3b): its id. */
+      sharedOpenCode?: string;
     };
 
 /**
@@ -96,14 +106,22 @@ export type TurnAccount =
  * the gateway serves a named account only when it is its owner's.
  */
 export async function resolveTurnAccount(
-  store: Pick<EventStore, 'userProviderConnections' | 'projectSandboxes' | 'projectTeam'>,
+  store: Pick<
+    EventStore,
+    'userProviderConnections' | 'sharedOpenCode' | 'projectSandboxes' | 'projectTeam'
+  >,
   sandbox: TurnSandbox,
   provider: TurnProvider | undefined,
   sessionId: string | undefined,
 ): Promise<TurnAccount> {
   const unchosen = async (): Promise<TurnAccount> => {
     const refusal = await personalTurnRefusal(store, sandbox, provider);
-    return refusal === undefined ? {} : { refusal };
+    if (refusal !== undefined) return { refusal };
+    // The gateway serves a sandbox's person, so the original sandbox's owner
+    // uses the shared access too when it is theirs.
+    if (provider !== 'opencode' || sandbox.personlessIn !== undefined) return {};
+    const access = await openCodeProviderFor(store, sandbox.userId);
+    return access?.source === 'shared' ? { sharedOpenCode: access.id } : {};
   };
   if (
     sandbox.personlessIn !== undefined ||
@@ -145,7 +163,10 @@ export const NO_PERSONAL_MODEL =
  * fail later, or fall back to a model someone else's account serves.
  */
 export async function personModelRefusal(
-  store: Pick<EventStore, 'userProviderConnections' | 'projectSandboxes' | 'projectTeam'>,
+  store: Pick<
+    EventStore,
+    'userProviderConnections' | 'sharedOpenCode' | 'projectSandboxes' | 'projectTeam'
+  >,
   projectId: string,
   viewer: string,
   model: string,

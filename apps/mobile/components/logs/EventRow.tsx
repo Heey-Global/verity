@@ -18,6 +18,11 @@ const EVENT_TITLES: Record<string, string> = {
   'account.managed.removed': 'Managed AI account removed',
   'account.managed.sign_in_expired': 'Managed AI account sign-in expired',
   'account.managed.offered': 'Managed AI account offered with an invitation',
+  'account.shared.saved': 'Shared OpenCode access saved',
+  'account.shared.removed': 'Shared OpenCode access removed',
+  'account.shared.granted': 'Shared OpenCode access granted',
+  'account.shared.revoked': 'Shared OpenCode access revoked',
+  'account.shared.all_members': 'Shared OpenCode access changed for all members',
 };
 export function EventRow({
   message,

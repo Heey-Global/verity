@@ -75,6 +75,8 @@ export interface AuditRecorder {
     projectId: string;
     initiator: AuditInitiator;
   }): Promise<void>;
+  /** The shared OpenCode access was changed (ADR 0023 §3b). */
+  sharedOpenCode(event: SharedOpenCodeAuditEvent & { initiator: AuditInitiator }): Promise<void>;
   /** True while this process is running the operation; an unfinished operation that
    *  is not active here ended without a recorded result. */
   isActive(operationId: string): boolean;
@@ -90,6 +92,12 @@ interface Gap {
 }
 
 type Draft = Omit<AuditEventInput, 'server'>;
+
+/** A change of the shared OpenCode access, by what changed. */
+export type SharedOpenCodeAuditEvent =
+  | { action: 'saved' | 'removed'; accessId: string }
+  | { action: 'granted' | 'revoked'; accessId: string; userId: string }
+  | { action: 'all_members'; accessId: string; allMembers: boolean };
 
 export function createAuditRecorder(
   log: AuditLog,
@@ -325,6 +333,34 @@ export function createAuditRecorder(
         },
         'best-effort',
       );
+    },
+
+    async sharedOpenCode(event) {
+      const { initiator, ...change } = event;
+      const common = (by: AuditInitiator) => ({
+        operationId: randomUUID(),
+        streamId: AUDIT_INSTALLATION_STREAM,
+        initiator: by,
+      });
+      const input: Draft =
+        change.action === 'granted' || change.action === 'revoked'
+          ? {
+              kind: `account.shared.${change.action}`,
+              payload: { accessId: change.accessId, userId: change.userId },
+              ...common(initiator),
+            }
+          : change.action === 'all_members'
+            ? {
+                kind: 'account.shared.all_members',
+                payload: { accessId: change.accessId, allMembers: change.allMembers },
+                ...common(initiator),
+              }
+            : {
+                kind: `account.shared.${change.action}`,
+                payload: { accessId: change.accessId },
+                ...common(initiator),
+              };
+      await write(input, 'best-effort');
     },
 
     async managedAccountOffered(event) {

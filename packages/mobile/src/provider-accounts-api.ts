@@ -44,6 +44,50 @@ const managedProviderAccountsSchema = z.object({
 });
 export type ManagedProviderAccounts = z.infer<typeof managedProviderAccountsSchema>;
 
+/** The shared OpenCode access as its administrator sees it (ADR 0023 §3b). */
+export const sharedOpenCodeAccessSchema = z.object({
+  id: z.string(),
+  label: z.string().nullable(),
+  baseUrl: z.string(),
+  models: z.array(z.string()),
+  /** Serves every active member, granted one by one or not. */
+  allMembers: z.boolean(),
+  /** The people granted it one by one. */
+  grantees: z.array(z.string()),
+  updatedAt: z.string(),
+});
+export type SharedOpenCodeAccess = z.infer<typeof sharedOpenCodeAccessSchema>;
+
+const sharedOpenCodeSchema = z.object({
+  access: sharedOpenCodeAccessSchema.nullable(),
+  /** Whom it can serve: every active person but the instance owner. */
+  people: z.array(z.object({ id: z.string(), name: z.string().nullable() })),
+});
+export type SharedOpenCode = z.infer<typeof sharedOpenCodeSchema>;
+
+const sharedOpenCodeUsageSchema = z.object({
+  days: z.number(),
+  tokens: z.number(),
+  people: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string().nullable(),
+      tokens: z.number(),
+      turns: z.number(),
+      models: z.array(
+        z.object({
+          model: z.string(),
+          tokens: z.number(),
+          inputTokens: z.number(),
+          outputTokens: z.number(),
+          turns: z.number(),
+        }),
+      ),
+    }),
+  ),
+});
+export type SharedOpenCodeUsage = z.infer<typeof sharedOpenCodeUsageSchema>;
+
 /** Which account a sign-in is for: another one, or one to sign in again. */
 export type AccountSignIn = 'add' | { connectionId: string };
 
@@ -127,6 +171,42 @@ export function providerAccountsClient(request: Request) {
 
     removeManaged: async (connectionId: string): Promise<void> => {
       await request(`/managed-provider-accounts/${account(connectionId)}`, { method: 'DELETE' });
+    },
+
+    /** The shared OpenCode access, if there is one, and the people it can serve. */
+    getSharedOpenCode: async (): Promise<SharedOpenCode> => {
+      const res = await request('/shared-opencode', { method: 'GET' });
+      return sharedOpenCodeSchema.parse(await res.json());
+    },
+
+    /** Creates the access or changes it; without `apiKey` the stored key stays.
+     *  The server checks address and key by listing the provider's models. */
+    saveSharedOpenCode: async (input: {
+      baseUrl: string;
+      apiKey?: string;
+      label?: string | null;
+    }): Promise<{ models: string[] }> => {
+      const res = await request('/shared-opencode', json('PUT', input));
+      return z.object({ models: z.array(z.string()) }).parse(await res.json());
+    },
+
+    removeSharedOpenCode: async (): Promise<void> => {
+      await request('/shared-opencode', { method: 'DELETE' });
+    },
+
+    setSharedOpenCodeAllMembers: async (allMembers: boolean): Promise<void> => {
+      await request('/shared-opencode/all-members', json('PUT', { allMembers }));
+    },
+
+    /** Grants or revokes one person; a revoked person's turns lose it at once. */
+    setSharedOpenCodeGrant: async (userId: string, granted: boolean): Promise<void> => {
+      await request(`/shared-opencode/grants/${account(userId)}`, json('PUT', { granted }));
+    },
+
+    /** Tokens per person and model over the last 7 or 30 days. */
+    sharedOpenCodeUsage: async (days: 7 | 30): Promise<SharedOpenCodeUsage> => {
+      const res = await request(`/shared-opencode/usage?days=${days}`, { method: 'GET' });
+      return sharedOpenCodeUsageSchema.parse(await res.json());
     },
   };
 }

@@ -9,9 +9,10 @@ import { z } from 'zod';
 import './fastify-augmentation.js';
 import type { administratorProviderConnections } from './administrator-provider-connections.js';
 import type { AgentLoginService } from './agent-login.js';
+import { openCodeProviderFor } from './opencode-access.js';
 import { viewerId } from './view-state-routes.js';
 
-type Store = Pick<EventStore, 'userProviderConnections'>;
+type Store = Pick<EventStore, 'userProviderConnections' | 'sharedOpenCode'>;
 
 const loginProvider = z.object({ provider: z.enum(['claude', 'codex']) }).strict();
 const anyProvider = z.object({ provider: z.enum(['claude', 'codex', 'opencode']) }).strict();
@@ -80,6 +81,11 @@ export function registerProviderConnectionRoutes(
     const instance = ownsInstance ? await deps.administratorAccounts.status() : [];
     const models = (value: string | null) =>
       value === null ? [] : value.split('\n').filter(Boolean);
+    // The shared OpenCode access, when it serves them: their own key wins
+    // (ADR 0023 §3b). It is managed for them like an assigned account.
+    const shared = await openCodeProviderFor(deps.store, userId);
+    const sharedAccess =
+      shared?.source === 'shared' ? await deps.store.sharedOpenCode.status() : undefined;
     return {
       // The instance logins first: they are the administrator's default unless
       // they chose one of their own accounts.
@@ -107,6 +113,22 @@ export function registerProviderConnectionRoutes(
           // Instance logins carry none: the administrator's own controls show theirs.
           signIn: connection.signIn,
         })),
+        ...(sharedAccess === undefined
+          ? []
+          : [
+              {
+                id: sharedAccess.id,
+                provider: 'opencode' as const,
+                baseUrl: sharedAccess.baseUrl,
+                models: models(sharedAccess.models),
+                updatedAt: sharedAccess.updatedAt.toISOString(),
+                label: sharedAccess.label,
+                managed: true,
+                shared: true,
+                isDefault: true,
+                signIn: 'ok' as const,
+              },
+            ]),
       ],
       // The administrator's turns fall back to the instance login, which was theirs.
       usesInstanceLogins: ownsInstance,

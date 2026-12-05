@@ -93,6 +93,7 @@ describe('managed AI accounts', () => {
           ],
           people,
         }),
+        getSharedOpenCode: jest.fn().mockResolvedValue({ access: null, people }),
       },
     } as unknown as VerityClient;
     render(<ManagedAiAccountsView client={client} />);

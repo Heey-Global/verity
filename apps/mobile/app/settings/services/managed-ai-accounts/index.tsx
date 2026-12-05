@@ -1,7 +1,13 @@
 // Settings › Connectors › Managed AI accounts: the Claude and Codex accounts the
 // administrator signed in to hand to team members, one person each (ADR 0023
-// §3a). No credential reaches this screen.
-import type { AgentLoginProvider, ManagedProviderAccounts, VerityClient } from '@verity/mobile';
+// §3a), and the OpenCode access shared with several (§3b). No credential
+// reaches this screen.
+import type {
+  AgentLoginProvider,
+  ManagedProviderAccounts,
+  SharedOpenCode,
+  VerityClient,
+} from '@verity/mobile';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { useUnistyles } from 'react-native-unistyles';
@@ -35,13 +41,14 @@ function ManagedAiAccountsContent() {
   );
 }
 
-function ProviderMark({ provider }: { provider: AgentLoginProvider }) {
+function ProviderMark({ provider }: { provider: AgentLoginProvider | 'opencode' }) {
   const { theme } = useUnistyles();
   return <AgentProviderIcon provider={provider} color={theme.colors.action} size={18} />;
 }
 
 export function ManagedAiAccountsView({ client }: { client: VerityClient }) {
   const [list, setList] = useState<ManagedProviderAccounts | null>(null);
+  const [shared, setShared] = useState<SharedOpenCode | null>(null);
   const [error, setError] = useState<string | undefined>();
   const [choosing, setChoosing] = useState(false);
 
@@ -53,6 +60,11 @@ export function ManagedAiAccountsView({ client }: { client: VerityClient }) {
       .catch((caught: unknown) =>
         setError(caught instanceof Error ? caught.message : 'Could not load the accounts'),
       );
+    client.providerAccounts
+      .getSharedOpenCode()
+      .then(setShared)
+      // An older server has no shared access; the managed accounts still show.
+      .catch(() => setShared(null));
   }, [client]);
   useFocusEffect(load);
 
@@ -63,6 +75,17 @@ export function ManagedAiAccountsView({ client }: { client: VerityClient }) {
       params: { provider, account: 'add', managed: '1' },
     });
   };
+  const openShared = () => {
+    setChoosing(false);
+    router.push('/settings/services/managed-ai-accounts/shared-opencode');
+  };
+  const sharedAccess = shared?.access ?? null;
+  const sharedMembers =
+    sharedAccess === null
+      ? 0
+      : sharedAccess.allMembers
+        ? (shared?.people.length ?? 0)
+        : sharedAccess.grantees.length;
   const open = (id: string) =>
     router.push({ pathname: '/settings/services/managed-ai-accounts/[id]', params: { id } });
 
@@ -77,8 +100,7 @@ export function ManagedAiAccountsView({ client }: { client: VerityClient }) {
       footer={<Button label="Add account" onPress={() => setChoosing(true)} fullWidth />}
     >
       <Text variant="bodySmall" tone="muted">
-        Accounts you sign in and hand to team members. Each belongs to one person at a time; members
-        can still add their own.
+        Accounts you sign in and hand to team members. Members can still add their own.
       </Text>
       {assigned.length > 0 ? (
         <>
@@ -126,6 +148,20 @@ export function ManagedAiAccountsView({ client }: { client: VerityClient }) {
           </Group>
         </>
       ) : null}
+      {sharedAccess !== null ? (
+        <>
+          <SectionHeader title="Shared" />
+          <Group>
+            <Row
+              leading={{ element: <ProviderMark provider="opencode" /> }}
+              title="OpenCode"
+              subtitle={sharedMembers === 1 ? '1 member' : `${sharedMembers} members`}
+              navigates
+              onPress={openShared}
+            />
+          </Group>
+        </>
+      ) : null}
       <Sheet visible={choosing} title="Add account" onClose={() => setChoosing(false)}>
         <Group>
           <Row
@@ -142,6 +178,15 @@ export function ManagedAiAccountsView({ client }: { client: VerityClient }) {
             navigates
             onPress={() => signIn('codex')}
           />
+          {shared !== null && sharedAccess === null ? (
+            <Row
+              leading={{ element: <ProviderMark provider="opencode" /> }}
+              title="OpenCode"
+              subtitle="A provider key shared with the members you choose"
+              navigates
+              onPress={openShared}
+            />
+          ) : null}
         </Group>
       </Sheet>
     </SettingsScaffold>

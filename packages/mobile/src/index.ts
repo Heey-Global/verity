@@ -667,6 +667,9 @@ export {
   type ManagedProviderAccount,
   type ManagedProviderAccounts,
   type RateLimitAccount,
+  type SharedOpenCode,
+  type SharedOpenCodeAccess,
+  type SharedOpenCodeUsage,
   type SignInState,
 } from './provider-accounts-api.js';
 export {

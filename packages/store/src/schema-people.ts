@@ -61,6 +61,45 @@ interface ProviderConnectionsTable {
   updated_at: ColumnType<Date, string | undefined, string | undefined>;
 }
 
+/** The one OpenCode provider key an administrator shares (ADR 0023 §3b). */
+interface SharedOpenCodeAccessTable {
+  id: string;
+  singleton: ColumnType<boolean, boolean | undefined, never>;
+  label: ColumnType<string | null, string | null | undefined, string | null>;
+  /** Encrypted at rest. */
+  credential: string;
+  base_url: string;
+  models: ColumnType<string | null, string | null | undefined, string | null>;
+  /** Serves every active member, not only the granted ones. */
+  all_members: ColumnType<boolean, boolean | undefined, boolean>;
+  managed_by: ColumnType<string | null, string | null | undefined, string | null>;
+  created_at: ColumnType<Date, string | undefined, never>;
+  updated_at: ColumnType<Date, string | undefined, string | undefined>;
+}
+
+interface SharedOpenCodeGrantsTable {
+  access_id: string;
+  user_id: string;
+  created_at: ColumnType<Date, string | undefined, never>;
+}
+
+type TokenCount = ColumnType<string | number | bigint, number | undefined, number>;
+
+/** One OpenCode turn the shared access served, and its tokens once it finished. */
+interface SharedOpenCodeTurnsTable {
+  id: string;
+  access_id: string;
+  user_id: string;
+  session_id: string;
+  model: string;
+  started_at: ColumnType<Date, string | undefined, never>;
+  finished_at: ColumnType<Date | null, string | null | undefined, string | null>;
+  input_tokens: TokenCount;
+  output_tokens: TokenCount;
+  cache_read_tokens: TokenCount;
+  cache_creation_tokens: TokenCount;
+}
+
 interface UserProviderDefaultsTable {
   user_id: string;
   provider: 'claude' | 'codex' | 'opencode';
@@ -202,6 +241,9 @@ export interface PeopleDatabase {
   project_sandboxes: ProjectSandboxesTable;
   provider_connections: ProviderConnectionsTable;
   user_provider_defaults: UserProviderDefaultsTable;
+  shared_opencode_access: SharedOpenCodeAccessTable;
+  shared_opencode_grants: SharedOpenCodeGrantsTable;
+  shared_opencode_turns: SharedOpenCodeTurnsTable;
   user_project_preferences: UserProjectPreferencesTable;
   session_user_models: SessionUserModelsTable;
   session_creators: SessionCreatorsTable;

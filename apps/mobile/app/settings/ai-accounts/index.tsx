@@ -54,11 +54,9 @@ type Connection = ProviderConnections['connections'][number];
 function accountSubtitle(connection: Connection, several: boolean): string | undefined {
   if (connection.id === undefined)
     return connection.provider === 'opencode' ? (connection.baseUrl ?? undefined) : undefined;
-  const whose = connection.managed
-    ? 'Managed'
-    : connection.provider === 'opencode'
-      ? (connection.baseUrl ?? undefined)
-      : 'Personal';
+  // The same two words for every provider: the shared OpenCode access is
+  // managed for them like an assigned account (ADR 0023 §3b).
+  const whose = connection.managed ? 'Managed' : 'Personal';
   if (connection.signIn !== 'expired') return whose;
   const marked =
     several && connection.isDefault && whose !== undefined ? `${whose} · Default` : whose;
@@ -129,6 +127,8 @@ export function AiAccountsView({ client }: { client: VerityClient }) {
               own.length === 0 ||
               (provider !== 'opencode' &&
                 (own.some((c) => c.id !== undefined) || accounts.namesAccounts === true));
+            // Served by the shared access: their own provider would take its place.
+            const sharedOnly = own.length > 0 && own.every((c) => c.shared);
             return (
               <View key={provider}>
                 <SectionHeader title={title} />
@@ -166,6 +166,15 @@ export function AiAccountsView({ client }: { client: VerityClient }) {
                           onPress={() => connect(provider, own.length > 0)}
                         />
                       }
+                    />
+                  ) : null}
+                  {sharedOnly ? (
+                    <Row
+                      leading={{ icon: 'plus', quiet: true }}
+                      title="Use your own provider"
+                      subtitle="Your own key takes precedence"
+                      navigates
+                      onPress={() => connect(provider, false)}
                     />
                   ) : null}
                 </Group>

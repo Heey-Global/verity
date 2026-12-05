@@ -1,0 +1,254 @@
+import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react-native';
+jest.mock('expo-router', () => require('./support/settingsHarness').expoRouterMock());
+import type { VerityClient } from '@verity/mobile';
+
+import { AiAccountsView } from '../app/settings/ai-accounts';
+import { ManagedAiAccountsView } from '../app/settings/services/managed-ai-accounts';
+import { SharedOpenCodeView } from '../app/settings/services/managed-ai-accounts/shared-opencode';
+import { SharedOpenCodeUsageView } from '../app/settings/services/managed-ai-accounts/shared-opencode-usage';
+import { EngineSwitcherSheet } from '../components/session/SessionSwitchers';
+import { useSessionAccounts } from '../hooks/useSessionAccounts';
+import { mockPush, resetSettingsHarness } from './support/settingsHarness';
+
+// The shared OpenCode access (ADR 0023 §3b): the administrator shares one
+// provider key; members see it as a managed account, labelled like Claude and
+// Codex, and their own key takes its place.
+
+afterEach(() => {
+  resetSettingsHarness();
+  jest.clearAllMocks();
+});
+
+const people = [
+  { id: 'alex', name: 'Alex Morgan' },
+  { id: 'sam', name: 'Sam Rivera' },
+  { id: 'kim', name: null },
+];
+const access = (patch: Record<string, unknown> = {}) => ({
+  id: 'shared-1',
+  label: null,
+  baseUrl: 'https://openrouter.ai/api/v1',
+  models: ['openrouter/deepseek-v3.2', 'openrouter/gemini-3-flash'],
+  allMembers: false,
+  grantees: ['alex', 'sam'],
+  updatedAt: '2026-12-05T10:00:00.000Z',
+  ...patch,
+});
+const sharedConnection = {
+  id: 'shared-1',
+  provider: 'opencode',
+  baseUrl: 'https://openrouter.ai/api/v1',
+  models: ['openrouter/deepseek-v3.2'],
+  updatedAt: '2026-12-05',
+  label: null,
+  managed: true,
+  shared: true,
+  isDefault: true,
+  signIn: 'ok',
+};
+
+describe('the administrator', () => {
+  it('lists the shared access last, after the accounts given to one person', async () => {
+    const client = {
+      providerAccounts: {
+        listManaged: jest.fn().mockResolvedValue({ accounts: [], people }),
+        getSharedOpenCode: jest.fn().mockResolvedValue({ access: access(), people }),
+      },
+    } as unknown as VerityClient;
+    render(<ManagedAiAccountsView client={client} />);
+    fireEvent.press(await screen.findByLabelText('OpenCode, 2 members'));
+    expect(mockPush).toHaveBeenCalledWith('/settings/services/managed-ai-accounts/shared-opencode');
+    // All members counts everyone it can serve, not the people granted one by one.
+    (client.providerAccounts.getSharedOpenCode as jest.Mock).mockResolvedValue({
+      access: access({ allMembers: true }),
+      people,
+    });
+    render(<ManagedAiAccountsView client={client} />);
+    expect(await screen.findByLabelText('OpenCode, 3 members')).toBeOnTheScreen();
+  });
+
+  it('offers to share OpenCode when nothing is shared yet', async () => {
+    const client = {
+      providerAccounts: {
+        listManaged: jest.fn().mockResolvedValue({ accounts: [], people }),
+        getSharedOpenCode: jest.fn().mockResolvedValue({ access: null, people }),
+      },
+    } as unknown as VerityClient;
+    render(<ManagedAiAccountsView client={client} />);
+    await waitFor(() => expect(client.providerAccounts.getSharedOpenCode).toHaveBeenCalled());
+    expect(screen.queryByText('Shared')).toBeNull();
+    fireEvent.press(screen.getByText('Add account'));
+    const [, , openCode] = await screen.findAllByRole('button', {
+      name: /^(Claude|Codex|OpenCode),/,
+    });
+    expect(openCode).toBeDefined();
+    fireEvent.press(openCode!);
+    expect(mockPush).toHaveBeenCalledWith('/settings/services/managed-ai-accounts/shared-opencode');
+  });
+
+  it('shares a new key, then grants and revokes people one by one', async () => {
+    const api = {
+      getSharedOpenCode: jest.fn().mockResolvedValue({ access: null, people }),
+      saveSharedOpenCode: jest.fn().mockResolvedValue({ models: [] }),
+      setSharedOpenCodeGrant: jest.fn().mockResolvedValue(undefined),
+      setSharedOpenCodeAllMembers: jest.fn().mockResolvedValue(undefined),
+    };
+    render(<SharedOpenCodeView client={{ providerAccounts: api } as unknown as VerityClient} />);
+    fireEvent.changeText(
+      await screen.findByLabelText('Provider address'),
+      'https://openrouter.ai/api/v1',
+    );
+    fireEvent.changeText(screen.getByLabelText('API key'), 'sk-or');
+    api.getSharedOpenCode.mockResolvedValue({ access: access(), people });
+    fireEvent.press(screen.getByText('Share'));
+    await waitFor(() =>
+      expect(api.saveSharedOpenCode).toHaveBeenCalledWith({
+        baseUrl: 'https://openrouter.ai/api/v1',
+        apiKey: 'sk-or',
+        label: null,
+      }),
+    );
+    expect(await screen.findByText('openrouter.ai')).toBeOnTheScreen();
+    expect(screen.getByText('deepseek-v3.2, gemini-3-flash')).toBeOnTheScreen();
+    expect(screen.getByText('Alex Morgan, Sam Rivera')).toBeOnTheScreen();
+
+    fireEvent.press(screen.getByText('Selected members'));
+    fireEvent.press(await screen.findByLabelText('Sam Rivera'));
+    await waitFor(() => expect(api.setSharedOpenCodeGrant).toHaveBeenCalledWith('sam', false));
+    fireEvent.press(screen.getByLabelText('Unnamed member'));
+    await waitFor(() => expect(api.setSharedOpenCodeGrant).toHaveBeenCalledWith('kim', true));
+    fireEvent.press(screen.getByLabelText('All members'));
+    await waitFor(() => expect(api.setSharedOpenCodeAllMembers).toHaveBeenCalledWith(true));
+  });
+
+  it('keeps the stored key when the address changes without a new one', async () => {
+    const api = {
+      getSharedOpenCode: jest.fn().mockResolvedValue({ access: access(), people }),
+      saveSharedOpenCode: jest.fn().mockResolvedValue({ models: [] }),
+    };
+    render(<SharedOpenCodeView client={{ providerAccounts: api } as unknown as VerityClient} />);
+    fireEvent.press(await screen.findByText('openrouter.ai'));
+    fireEvent.changeText(screen.getByLabelText('Provider address'), 'https://other.example/v1');
+    fireEvent.press(screen.getByText('Save'));
+    await waitFor(() =>
+      expect(api.saveSharedOpenCode).toHaveBeenCalledWith({
+        baseUrl: 'https://other.example/v1',
+        label: null,
+      }),
+    );
+  });
+
+  it('reads tokens per person and model, for 7 or 30 days', async () => {
+    const usage = (days: number) => ({
+      days,
+      tokens: 1_240_000,
+      people: [
+        {
+          id: 'alex',
+          name: 'Alex Morgan',
+          tokens: 840_000,
+          turns: 4,
+          models: [
+            {
+              model: 'openrouter/deepseek-v3.2',
+              tokens: 600_000,
+              inputTokens: 1,
+              outputTokens: 1,
+              turns: 3,
+            },
+            {
+              model: 'openrouter/gemini-3-flash',
+              tokens: 240_000,
+              inputTokens: 1,
+              outputTokens: 1,
+              turns: 1,
+            },
+          ],
+        },
+      ],
+    });
+    const api = { sharedOpenCodeUsage: jest.fn(async (days: number) => usage(days)) };
+    render(
+      <SharedOpenCodeUsageView client={{ providerAccounts: api } as unknown as VerityClient} />,
+    );
+    expect(await screen.findByText('1,240,000')).toBeOnTheScreen();
+    expect(screen.getByText('Alex Morgan · 840,000 tokens')).toBeOnTheScreen();
+    expect(screen.getByText('600,000')).toBeOnTheScreen();
+    expect(api.sharedOpenCodeUsage).toHaveBeenLastCalledWith(7);
+    fireEvent.press(screen.getByText('30 days'));
+    await waitFor(() => expect(api.sharedOpenCodeUsage).toHaveBeenLastCalledWith(30));
+  });
+});
+
+describe('a member', () => {
+  it('sees the shared access as Managed and can use a provider of their own instead', async () => {
+    const client = {
+      listProviderConnections: jest.fn().mockResolvedValue({
+        connections: [
+          { id: 'c1', provider: 'claude', baseUrl: null, models: [], updatedAt: '2026-11-13' },
+          sharedConnection,
+        ],
+        usesInstanceLogins: false,
+      }),
+    } as unknown as VerityClient;
+    render(<AiAccountsView client={client} />);
+    expect(await screen.findByLabelText('Claude, Personal, Connected')).toBeOnTheScreen();
+    expect(screen.getByLabelText('openrouter.ai, Managed, Connected')).toBeOnTheScreen();
+    fireEvent.press(screen.getByLabelText('Use your own provider, Your own key takes precedence'));
+    expect(mockPush).toHaveBeenCalledWith('/settings/ai-accounts/opencode');
+  });
+
+  it('reads whose OpenCode it is beside its heading in the model picker', async () => {
+    const client = {
+      listProviderConnections: jest.fn().mockResolvedValue({
+        connections: [
+          {
+            id: 'c1',
+            provider: 'claude',
+            baseUrl: null,
+            models: [],
+            updatedAt: '2026-11-13',
+            label: null,
+            managed: false,
+            isDefault: true,
+          },
+          sharedConnection,
+        ],
+        usesInstanceLogins: false,
+      }),
+      listProviderLimits: jest.fn().mockResolvedValue([]),
+    } as unknown as VerityClient;
+    const { result } = renderHook(() =>
+      useSessionAccounts({
+        client,
+        model: 'verity/openrouter/deepseek-v3.2',
+        chosen: undefined,
+        refresh: true,
+        notice: null,
+        switchModel: jest.fn(),
+      }),
+    );
+    await waitFor(() => expect(result.current.picker).toBeDefined());
+    const models = ['claude-sonnet-5-5', 'codex/gpt-5', 'openrouter/deepseek-v3.2'];
+    render(
+      <EngineSwitcherSheet
+        loading={false}
+        error={undefined}
+        models={models}
+        modelOrder={models}
+        moreModels={[]}
+        selected={models[2]}
+        busy={false}
+        rateLimitNotice={null}
+        accounts={result.current.picker}
+        onPick={jest.fn()}
+        onClose={jest.fn()}
+      />,
+    );
+    // Claude and Codex first, OpenCode last.
+    const headings = screen
+      .getAllByText(/^(Claude|Codex|OpenCode)( ·|$)/)
+      .map((node) => node.props.children);
+    expect(headings).toEqual(['Claude', 'Codex', 'OpenCode · openrouter.ai · Managed']);
+  });
+});

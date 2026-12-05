@@ -42,7 +42,8 @@ function atLimit(limits: readonly ProviderLimitSummary[], id: string, nowSeconds
 }
 
 export interface SessionAccountChoice {
-  /** The picker's account groups; absent with fewer than two accounts. */
+  /** The picker's account groups, with fewer than two accounts none; absent
+   *  when there is nothing to show beside the headings either. */
   picker: EngineAccounts | undefined;
   /** Whether picking `account` would change the account the turns run on. */
   changes: (account: string | undefined) => boolean;
@@ -132,11 +133,28 @@ export function useSessionAccounts({
       (account !== current || (account === defaultId && pinned !== undefined)),
     [current, defaultId, pinned],
   );
+  // OpenCode is one provider per person; its heading says whose it is, as
+  // their own or the shared access the administrator manages (ADR 0023 §3b).
+  const openCode = connections.find((c) => c.provider === 'opencode' && c.id !== undefined);
+  const sources =
+    openCode === undefined
+      ? undefined
+      : {
+          OpenCode: `${accountDisplayName(openCode, 'OpenCode', false)} · ${
+            openCode.managed ? 'Managed' : 'Personal'
+          }`,
+        };
   if (own.length < 2 || model === undefined)
-    return { picker: undefined, changes, limitAction: undefined, switchTo };
+    return {
+      picker: sources === undefined ? undefined : { engine, items: [], sources },
+      changes,
+      limitAction: undefined,
+      switchTo,
+    };
 
   const picker: EngineAccounts = {
     engine,
+    ...(sources === undefined ? {} : { sources }),
     items: own.map((connection) => ({
       id: connection.id!,
       label: accountName(connection, engine),

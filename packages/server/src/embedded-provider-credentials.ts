@@ -1,6 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { SealedError } from '@verity/store';
 import { createPersonalProviderCredentials } from './personal-provider-credentials.js';
+import { openCodeAccessByPerson } from './opencode-access.js';
 import { sandboxPersonTag } from './sandbox-identity.js';
 import {
   materializeOpenCodeSettings,
@@ -39,7 +40,7 @@ export function createEmbeddedPersonalProviderCredentials({
   // provider reaches their running sandbox (the directory bind sees the swap).
   personalProviderCredentials.onChanged(() => {
     void (async () => {
-      const connections = await store.userProviderConnections.listByProvider('opencode');
+      const connections = await openCodeAccessByPerson(store);
       const written = new Set<string>();
       for (const connection of connections) {
         const tag = sandboxPersonTag(connection.userId);

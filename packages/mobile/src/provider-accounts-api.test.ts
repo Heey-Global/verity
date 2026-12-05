@@ -235,4 +235,88 @@ describe('provider accounts', () => {
       'ok',
     ]);
   });
+
+  // The shared OpenCode access (ADR 0023 §3b): the key goes up only when it is
+  // replaced, and never comes back.
+  it('manages the shared OpenCode access and reads its usage', async () => {
+    const access = {
+      id: ACCOUNT,
+      label: null,
+      baseUrl: 'https://openrouter.ai/api/v1',
+      models: ['or/a'],
+      allMembers: false,
+      grantees: ['lena'],
+      updatedAt: '2026-12-05T00:00:00.000Z',
+    };
+    const usage = {
+      days: 7,
+      tokens: 3,
+      people: [
+        {
+          id: 'lena',
+          name: null,
+          tokens: 3,
+          turns: 1,
+          models: [{ model: 'or/a', tokens: 3, inputTokens: 2, outputTokens: 1, turns: 1 }],
+        },
+      ],
+    };
+    const { client, calls } = clientAnswering(
+      { access, people: [{ id: 'lena', name: 'Lena' }] },
+      { id: ACCOUNT, baseUrl: access.baseUrl, models: ['or/a'] },
+      undefined,
+      undefined,
+      usage,
+    );
+    await expect(client.providerAccounts.getSharedOpenCode()).resolves.toMatchObject({ access });
+    await expect(
+      client.providerAccounts.saveSharedOpenCode({ baseUrl: access.baseUrl }),
+    ).resolves.toEqual({ models: ['or/a'] });
+    await client.providerAccounts.setSharedOpenCodeAllMembers(true);
+    await client.providerAccounts.setSharedOpenCodeGrant('lena', false);
+    await expect(client.providerAccounts.sharedOpenCodeUsage(7)).resolves.toEqual(usage);
+    expect(calls.map(({ url, method, body }) => [method, url, body])).toEqual([
+      ['GET', '/shared-opencode', undefined],
+      ['PUT', '/shared-opencode', { baseUrl: access.baseUrl }],
+      ['PUT', '/shared-opencode/all-members', { allMembers: true }],
+      ['PUT', '/shared-opencode/grants/lena', { granted: false }],
+      ['GET', '/shared-opencode/usage?days=7', undefined],
+    ]);
+  });
+
+  it('marks the shared OpenCode access among the accounts, and no other', async () => {
+    const { client } = clientAnswering({
+      connections: [
+        {
+          id: ACCOUNT,
+          provider: 'opencode',
+          baseUrl: 'https://openrouter.ai/api/v1',
+          models: [],
+          updatedAt: '2026-12-05T00:00:00.000Z',
+          label: null,
+          managed: true,
+          shared: true,
+          isDefault: true,
+          signIn: 'ok',
+        },
+        {
+          id: 'c2',
+          provider: 'claude',
+          baseUrl: null,
+          models: [],
+          updatedAt: '2026-12-05T00:00:00.000Z',
+          label: null,
+          managed: false,
+          isDefault: true,
+          signIn: 'ok',
+        },
+      ],
+      usesInstanceLogins: false,
+    });
+    const listed = await client.listProviderConnections();
+    expect(listed.connections.map((c) => [c.provider, c.managed, c.shared])).toEqual([
+      ['opencode', true, true],
+      ['claude', false, false],
+    ]);
+  });
 });
