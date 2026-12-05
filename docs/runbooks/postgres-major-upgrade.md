@@ -29,8 +29,10 @@ when other updates stay held after an upgrade.
 5. **Release.** Once the Server runs against the new major, the old cluster is
    moved aside and kept. From here on the upgrade is kept.
 
-Until the release, any failure puts the old major back onto its untouched
-cluster. Nothing is lost, because nothing has written to the new cluster yet.
+Verity stays in maintenance from the transfer until the release: devices cannot
+reach it, and the new Server is only being checked. Until the release, any
+failure puts the old major back onto its untouched cluster. Nothing is lost,
+because nothing has written to the new cluster yet.
 
 ## Where to look
 
@@ -54,6 +56,9 @@ docker volume ls --format '{{.Name}}' | grep -E 'verity-db|verity-managed-deploy
 DB_VOLUME=verity_verity-db                              # as listed above
 STATE_VOLUME=verity_verity-managed-deployment           # as listed above
 ```
+
+Exactly one Updater should be listed; with more than one, use the container of
+the running Updater for `UPDATER`.
 
 The image tag names the major the container runs, for example
 `postgres:19-alpine@sha256:…` for PostgreSQL 19. Exactly one such container
@@ -148,7 +153,9 @@ set_phase() {
     const record = JSON.parse(fs.readFileSync(file, "utf8"));
     record.phase = process.argv[1];
     record.updatedAt = new Date().toISOString();
-    fs.writeFileSync(file + ".tmp", JSON.stringify(record, null, 2) + "\n", { mode: 0o600 });
+    const { uid, gid, mode } = fs.statSync(file);
+    fs.writeFileSync(file + ".tmp", JSON.stringify(record, null, 2) + "\n", { mode: mode & 0o777 });
+    fs.chownSync(file + ".tmp", uid, gid);
     fs.renameSync(file + ".tmp", file);
     console.log(fs.readFileSync(file, "utf8"));' "$1"
 }
@@ -163,6 +170,7 @@ a leftover staging copy, and mark the record as put back:
 ```sh
 docker run --rm -u 0:0 -v "$DB_VOLUME":/data --entrypoint sh "$IMAGE" -c "
   cd /data
+  [ ! -e .verity-failed-$TO-$ID ] || { echo '.verity-failed-$TO-$ID exists already; stop'; exit 1; }
   [ ! -d $TO ] || mv $TO .verity-failed-$TO-$ID
   rm -rf .verity-upgrade-$TO
   ls -A"
@@ -177,6 +185,7 @@ remove a leftover staging copy, and mark the record as released:
 ```sh
 docker run --rm -u 0:0 -v "$DB_VOLUME":/data --entrypoint sh "$IMAGE" -c "
   cd /data
+  [ ! -e .verity-previous-$FROM-$ID ] || { echo '.verity-previous-$FROM-$ID exists already; stop'; exit 1; }
   [ ! -d $FROM ] || mv $FROM .verity-previous-$FROM-$ID
   rm -rf .verity-upgrade-$TO
   ls -A"
