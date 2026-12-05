@@ -133,6 +133,14 @@ describe('the progress of an upgrade the device started', () => {
     });
   });
 
+  it('reads a completed operation that never started the copy as nothing touched', () => {
+    expect(progress(operation('completed', 'completed'), record('requested'))).toEqual({
+      kind: 'failed',
+      reason: null,
+      outcome: 'untouched',
+    });
+  });
+
   // "Your data is unchanged" would be a claim about a revert that never finished.
   it('does not call an operation that ended mid-upgrade put back', () => {
     expect(progress(operation('rolled-back', 'rolled-back'), record('reverting', 'x'))).toEqual({

@@ -189,6 +189,9 @@ export function describeUpgradeProgress(input: {
     };
   // Only without a record (an Updater that cannot report one) is completion the outcome.
   if (own?.state === 'completed' && upgrade === null) return { kind: 'done' };
+  // Completed without the copy ever starting: the Updater ran it as a plain redeploy.
+  if (own?.state === 'completed' && upgrade?.phase === 'requested')
+    return { kind: 'failed', reason: null, outcome: 'untouched' };
   if (!reachable) return { kind: 'running', step: 1 };
   if (own?.state === 'completed') return { kind: 'running', step: 2, settling: true };
   if (own === null || DOWNLOAD_PHASES.includes(own.phase)) return { kind: 'running', step: 0 };
