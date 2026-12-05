@@ -48,6 +48,8 @@ const OFFLINE =
 
 /** A refusal is an answer the user can act on; anything else is a failed start. */
 function startFailure(cause: unknown): string {
+  if (cause instanceof VerityApiError && cause.message === 'backup-unavailable')
+    return 'Backups were turned off or paused in the meantime, so nothing was changed. Start the upgrade again to continue without a backup.';
   return cause instanceof VerityApiError && cause.status === 409
     ? 'Another update is running, or this upgrade is no longer offered. Try again later.'
     : 'Could not start the upgrade.';
@@ -133,11 +135,16 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
     setConfirming(true);
   };
 
-  const start = async (fromMajor: number, toMajor: number) => {
+  const start = async (fromMajor: number, toMajor: number, backup: boolean | undefined) => {
     setError(undefined);
     const idempotencyKey = requestKey.current;
     try {
-      const { operation } = await client.requestPostgresUpgrade({ idempotencyKey, toMajor });
+      const { operation } = await client.requestPostgresUpgrade({
+        idempotencyKey,
+        toMajor,
+        // Holds the Server to the backup the sheet promised.
+        ...(backup === true ? { withoutBackup: false } : {}),
+      });
       requestKey.current = '';
       setConfirming(false);
       setTracking({ idempotencyKey, updateId: operation?.updateId ?? null, fromMajor, toMajor });
@@ -259,7 +266,7 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
               : `No backup will be created. Backups are either off or paused. ${OFFLINE}`
           }
           confirmLabel={database.backup ? 'Start upgrade' : 'Upgrade without backup'}
-          onConfirm={() => start(running.major, offer.toMajor)}
+          onConfirm={() => start(running.major, offer.toMajor, database.backup)}
           onCancel={() => setConfirming(false)}
         />
       ) : null}

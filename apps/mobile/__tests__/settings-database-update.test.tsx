@@ -331,6 +331,10 @@ describe('the backup before an upgrade', () => {
     expect(await screen.findByText(/Verity creates a fresh encrypted backup first/)).toBeTruthy();
     fireEvent.press(screen.getByText('Start upgrade'));
     expect(await screen.findByText('Creating backup')).toBeTruthy();
+    // The sheet promised a backup; the Server is held to it.
+    expect(requestPostgresUpgrade).toHaveBeenCalledWith(
+      expect.objectContaining({ withoutBackup: false }),
+    );
     const key = (requestPostgresUpgrade.mock.calls[0]![0] as { idempotencyKey: string })
       .idempotencyKey;
     return { client, requestPostgresUpgrade, key };

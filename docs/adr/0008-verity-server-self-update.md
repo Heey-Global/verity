@@ -673,7 +673,10 @@ operation exists yet, so a failed snapshot leaves nothing to undo.
   request with `withoutBackup`; the Server accepts that flag from a paired
   device at any time, and the record keeps the upgrade as unbacked (`skipped`).
   With backups not set up or paused the upgrade goes ahead after the app has
-  warned, recorded as `unavailable`.
+  warned, recorded as `unavailable`. The app sends `withoutBackup: false` when it
+  told the user a backup comes first; if backups were paused since, the Server
+  refuses with `backup-unavailable` instead of going ahead. A backup state the
+  Server cannot read fails the request rather than starting an unbacked upgrade.
 
 Ordinary Server updates are unchanged; the Updater-side gate of Amendment 3 is
 still open for them.

@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { join } from 'node:path';
 import {
   PostgresUpgradePreparation,
+  BackupUnavailableError,
   PreparationInProgressError,
 } from './postgres-upgrade-preparation.js';
 import { z } from 'zod';
@@ -122,6 +123,8 @@ export function registerServerPostgresRoutes(
     } catch (error) {
       if (error instanceof PreparationInProgressError)
         return reply.code(409).send({ error: 'operation-in-progress' });
+      if (error instanceof BackupUnavailableError)
+        return reply.code(409).send({ error: 'backup-unavailable' });
       // `not-offered` and `operation-in-progress` are closed codes with no internal detail.
       if (error instanceof UpdaterRequestError && error.status === 409)
         return reply.code(409).send({ error: error.code });

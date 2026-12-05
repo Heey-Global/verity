@@ -314,6 +314,42 @@ describe('the pre-update backup', () => {
     });
   });
 
+  it('starts nothing when it cannot tell whether a backup would be taken', async () => {
+    const requestPostgresUpgrade = vi.fn(async () => operation);
+    const capturePreUpdate = vi.fn(async () => undefined);
+    const app = routes({ requestPostgresUpgrade }, true, {
+      backup: {
+        takesPreUpdateSnapshots: () => Promise.reject(new Error('state unreadable')),
+        capturePreUpdate,
+      },
+    });
+    expect((await upgrade(app, body)).statusCode).toBe(503);
+    expect(capturePreUpdate).not.toHaveBeenCalled();
+    expect(requestPostgresUpgrade).not.toHaveBeenCalled();
+  });
+
+  it('refuses to go on unbacked when the device promised a backup', async () => {
+    const requestPostgresUpgrade = vi.fn(async () => operation);
+    const app = routes({ requestPostgresUpgrade }, true, { backup: backupService(false).service });
+    const response = await upgrade(app, { ...body, withoutBackup: false });
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toEqual({ error: 'backup-unavailable' });
+    expect(requestPostgresUpgrade).not.toHaveBeenCalled();
+  });
+
+  it('calls a backup stopped by the Server shutting down interrupted, not failed', async () => {
+    const backup = backupService();
+    const app = routes({}, true, { backup: backup.service });
+    await upgrade(app, body);
+    backup.finish(new DOMException('This operation was aborted', 'AbortError'));
+    await vi.waitFor(async () =>
+      expect((await preparationOf(app)).preparation).toMatchObject({
+        state: 'failed',
+        failure: 'backup-interrupted',
+      }),
+    );
+  });
+
   it('takes no snapshot while backups are paused or not set up', async () => {
     const backup = backupService(false);
     const requestPostgresUpgrade = vi.fn(async () => operation);
@@ -443,7 +479,8 @@ describe('the pre-update backup', () => {
       });
       expect((await upgrade(retried, body)).json()).toMatchObject({
         operation,
-        preparation: { state: 'handed-over', backup: 'captured' },
+        // Its snapshot is hours old by now: the upgrade no longer counts as backed.
+        preparation: { state: 'handed-over', backup: 'skipped' },
       });
       expect(backup.service.capturePreUpdate).not.toHaveBeenCalled();
       await writeFile(

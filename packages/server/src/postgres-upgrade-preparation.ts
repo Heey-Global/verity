@@ -81,6 +81,14 @@ export interface PostgresUpgradePreparationOptions {
 /** How long a snapshot taken before a failed hand-over still backs a retry. */
 const FRESH_SNAPSHOT_MS = 60 * 60 * 1000;
 
+/** The device confirmed an upgrade with a backup, and backups are off or paused now. */
+export class BackupUnavailableError extends Error {
+  constructor() {
+    super('backups are off or paused');
+    this.name = 'BackupUnavailableError';
+  }
+}
+
 export class PreparationInProgressError extends Error {
   constructor() {
     super('another PostgreSQL upgrade is being prepared');
@@ -107,7 +115,7 @@ export class PostgresUpgradePreparation {
     this.now = options.now ?? Date.now;
   }
 
-  /** Whether a request would be preceded by a snapshot. */
+  /** Whether a request would be preceded by a snapshot; for display, so it never throws. */
   async takesBackup(): Promise<boolean> {
     return (await this.options.backup?.takesPreUpdateSnapshots().catch(() => false)) ?? false;
   }
@@ -187,20 +195,24 @@ export class PostgresUpgradePreparation {
     let backup: PreparationBackup;
     // Cut off while handing over, the Updater may already run it: ask again, the key
     // makes that safe, and never take a second snapshot of a database it may be quiescing.
-    if (joined?.state === 'handed-over' || joined?.state === 'handing-over')
-      backup = joined.backup ?? 'unavailable';
-    // A snapshot just taken for this key stays on record: only the hand-over failed. An
-    // older one is missing too much to call the upgrade backed.
-    else if (input.withoutBackup === true)
+    // A snapshot just taken for this key stays on record when only the hand-over
+    // failed; an older one is missing too much to call the upgrade backed.
+    const fresh =
+      joined?.backup === 'captured' &&
+      this.now() - Date.parse(joined.updatedAt) <= FRESH_SNAPSHOT_MS;
+    if (joined?.state === 'handed-over') backup = joined.backup ?? 'unavailable';
+    else if (joined?.state === 'handing-over')
       backup =
-        joined?.backup === 'captured' &&
-        this.now() - Date.parse(joined.updatedAt) <= FRESH_SNAPSHOT_MS
-          ? 'captured'
-          : 'skipped';
-    else if (await this.takesBackup()) {
+        joined.backup === 'captured' && !fresh ? 'skipped' : (joined.backup ?? 'unavailable');
+    else if (input.withoutBackup === true) backup = fresh ? 'captured' : 'skipped';
+    // Fails closed: a backup state that cannot be read never turns into an unbacked upgrade.
+    else if (await this.options.backup?.takesPreUpdateSnapshots()) {
       await this.capture(input);
       return { operation: null, preparation: await this.status() };
-    } else backup = 'unavailable';
+    }
+    // The device promised a backup, and none would be taken: its user did not agree to that.
+    else if (input.withoutBackup === false) throw new BackupUnavailableError();
+    else backup = 'unavailable';
     this.preparing = input.idempotencyKey;
     let operation: UpdateOperation;
     try {
@@ -260,7 +272,19 @@ export class PostgresUpgradePreparation {
         await this.options.backup!.capturePreUpdate();
       } catch (error) {
         this.options.onError?.(error);
-        await this.persist(this.record(input, 'failed', null, 'backup-failed', null));
+        // Stopped by the Server shutting down, not by the destination.
+        const interrupted =
+          error instanceof Error &&
+          (error.name === 'AbortError' || error.message === 'Backup service is closed');
+        await this.persist(
+          this.record(
+            input,
+            'failed',
+            null,
+            interrupted ? 'backup-interrupted' : 'backup-failed',
+            null,
+          ),
+        );
         return;
       }
       await this.askUpdater(input, 'captured').catch((error: unknown) =>

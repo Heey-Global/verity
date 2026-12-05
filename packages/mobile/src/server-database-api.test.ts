@@ -60,7 +60,9 @@ describe('the Database card', () => {
     const older: Record<string, unknown> = { ...database };
     delete older['backup'];
     delete older['preparation'];
-    expect(serverDatabaseSchema.parse(older)).toMatchObject({ backup: false, preparation: null });
+    const parsed = serverDatabaseSchema.parse(older);
+    expect(parsed.backup).toBeUndefined();
+    expect(parsed.preparation).toBeNull();
   });
 
   it('says fixes arrive with Server updates, since there is no separate install', () => {

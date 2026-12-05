@@ -56,9 +56,9 @@ export const serverDatabaseSchema = z.object({
   support: z.enum(['supported', 'ending', 'unsupported']).nullable(),
   offer: z.object({ toMajor: major }).nullable(),
   upgrade: postgresUpgradeSchema.nullable(),
-  // A Server from before the pre-update backup takes none; the device warns as for one
-  // without backups set up.
-  backup: z.boolean().default(false),
+  // Absent on a Server from before the pre-update backup: it takes none, and the device
+  // warns as for one without backups set up.
+  backup: z.boolean().optional(),
   preparation: preparationSchema.nullable().default(null),
 });
 export type ServerDatabase = z.infer<typeof serverDatabaseSchema>;
@@ -103,7 +103,9 @@ export function serverDatabaseClient(
     requestPostgresUpgrade: async (input: {
       idempotencyKey: string;
       toMajor: number;
-      /** After a failed snapshot: go on without one, recorded as unbacked. */
+      /** `true` after a failed snapshot: go on without one, recorded as unbacked.
+       *  `false`: the user was told a backup comes first, so the Server must not go
+       *  ahead without one. */
       withoutBackup?: boolean;
     }): Promise<{
       operation: ServerUpdateOperation | null;
@@ -113,8 +115,9 @@ export function serverDatabaseClient(
       const res = await request('/server/postgres/upgrade', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        // Sent only when set: a Server from before the backup refuses unknown fields.
-        body: JSON.stringify(withoutBackup === true ? { ...rest, withoutBackup } : rest),
+        // Sent only when set, which happens only against a Server that reports `backup`:
+        // one from before the backup refuses unknown fields.
+        body: JSON.stringify(withoutBackup === undefined ? rest : { ...rest, withoutBackup }),
       });
       const body = acceptedUpgradeSchema.parse(await res.json());
       return {
