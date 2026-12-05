@@ -30929,7 +30929,7 @@ var SessionWriter = class {
    * didn't land. */
   async persist(sessionId2, event) {
     const { seq: seq2, ts } = await this.store.appendEvent(sessionId2, event);
-    this.hooks.bus?.publish(sessionId2, { seq: seq2, ts, event });
+    this.hooks.bus?.publish(sessionId2, { seq: seq2, ts, event }, this.hooks.turnId);
   }
   async write(event) {
     let justBound = false;
@@ -31740,10 +31740,7 @@ async function runAcpTurn(opts, profile) {
   const startupRecoveryDeadline = Date.now() + 16 * 6e4;
   let stopped = false;
   let wakeRetry;
-  const writer = new SessionWriter(opts.store, {
-    ...opts.bus !== void 0 ? { bus: opts.bus } : {},
-    ...opts.onSession !== void 0 ? { onSession: opts.onSession } : {}
-  }, opts.storeSessionId);
+  const writer = new SessionWriter(opts.store, { bus: opts.bus, onSession: opts.onSession, turnId: opts.turnId }, opts.storeSessionId);
   const metaNamespace = profile.adapter?.metaNamespace;
   const adapter = new AcpEventAdapter(profile.adapter ?? {});
   let sessionId2 = opts.resumeSessionId;
