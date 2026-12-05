@@ -450,9 +450,12 @@ export async function startAgentGatewayRuntime(options: {
     if (options.safeMasterKeyPath !== undefined) {
       try {
         keyring = await loadSafeKeyring(options.safeMasterKeyPath);
-      } catch {
+      } catch (error) {
+        // The code (EACCES, EROFS, …) tells a permission problem from a damaged key; the
+        // message is left out, as it could name more of the file system than needed.
+        const code = (error as NodeJS.ErrnoException).code ?? 'damaged or unusable key';
         console.error(
-          `verity-agent-gateway: built-in secrets are unavailable; the Safe master key at ${options.safeMasterKeyPath} could not be read or created`,
+          `verity-agent-gateway: built-in secrets are unavailable; the Safe master key at ${options.safeMasterKeyPath} could not be read or created (${code})`,
         );
       }
     }

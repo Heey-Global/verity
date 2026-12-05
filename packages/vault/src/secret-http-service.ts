@@ -417,7 +417,13 @@ interface ConnectionContext {
   keyring: SafeKeyring | undefined;
 }
 
-/** One value from its source: opened here for a built-in secret, fetched from Doppler otherwise. */
+/**
+ * One value from its source: opened here for a built-in secret, fetched from Doppler
+ * otherwise. A built-in secret's project may differ from the request's: a secret made
+ * available in further projects is used there (ADR 0035). Which projects may use it is
+ * the Server's decision, as membership and approvals are; the Safe only guarantees that
+ * the ciphertext opens as the secret it was stored as.
+ */
 function resolveSource(
   context: ConnectionContext,
   source: SecretReleaseSource,
