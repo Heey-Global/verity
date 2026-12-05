@@ -25,7 +25,7 @@ const doppler: ProjectDopplerBinding = {
   dopplerConfig: 'prd',
   isDefault: true,
 };
-const [apiKey] = builtinSecretSources([
+const [storedSecret] = builtinSecretSources([
   {
     id: 'sec_1',
     name: 'API_KEY',
@@ -34,27 +34,27 @@ const [apiKey] = builtinSecretSources([
     usage: 'code',
   },
 ]) as [ProjectBuiltinSecret];
-const rotated: ProjectBuiltinSecret = { ...apiKey, version: 2 };
+const rotated: ProjectBuiltinSecret = { ...storedSecret, version: 2 };
 
 describe('resolving a reference against built-in secrets (ADR 0035)', () => {
   it('prefers a built-in secret for a bare name and leaves the full form to Doppler', () => {
-    expect(resolveSecretReference([doppler, apiKey], 'API_KEY')).toEqual({
-      builtin: apiKey,
+    expect(resolveSecretReference([doppler, storedSecret], 'API_KEY')).toEqual({
+      builtin: storedSecret,
       name: 'API_KEY',
     });
-    expect(resolveSecretReference([doppler, apiKey], 'OTHER')).toEqual({
+    expect(resolveSecretReference([doppler, storedSecret], 'OTHER')).toEqual({
       binding: doppler,
       name: 'OTHER',
     });
-    expect(resolveSecretReference([doppler, apiKey], 'portal/prd/API_KEY')).toEqual({
+    expect(resolveSecretReference([doppler, storedSecret], 'portal/prd/API_KEY')).toEqual({
       binding: doppler,
       name: 'API_KEY',
     });
   });
 
   it('resolves built-in secrets in a project without any Doppler binding', () => {
-    expect(resolveSecretReference([apiKey], 'API_KEY').builtin).toBe(apiKey);
-    expect(() => resolveSecretReference([apiKey], 'OTHER')).toThrow(
+    expect(resolveSecretReference([storedSecret], 'API_KEY').builtin).toBe(storedSecret);
+    expect(() => resolveSecretReference([storedSecret], 'OTHER')).toThrow(
       'This project has no Doppler binding.',
     );
   });
@@ -99,7 +99,7 @@ describe('resolving a reference against built-in secrets (ADR 0035)', () => {
           { binding: doppler, names: ['API_KEY', 'DB_URL'] },
           { binding: { ...doppler, id: 'b2', dopplerConfig: 'stg', isDefault: false }, names: [] },
         ],
-        [apiKey],
+        [storedSecret],
       ),
     ).toEqual(['API_KEY', 'DB_URL']);
   });
@@ -107,7 +107,7 @@ describe('resolving a reference against built-in secrets (ADR 0035)', () => {
 
 describe('approvals bound to a built-in secret version', () => {
   it('binds the secret id and version, and survives a round trip through storage', () => {
-    const snapshot = referencedSnapshot([doppler, apiKey], ['API_KEY', 'DB_URL']);
+    const snapshot = referencedSnapshot([doppler, storedSecret], ['API_KEY', 'DB_URL']);
     expect(snapshot.bindings).toContainEqual({
       bindingId: 'safe-secret:sec_1',
       storage: 'builtin',
@@ -121,8 +121,8 @@ describe('approvals bound to a built-in secret version', () => {
   // A grant for one value must not carry over to the next: the person approved the
   // value they knew to be stored, not whatever replaces it later.
   it('ends exact approvals and standing grants when the value is replaced', () => {
-    const approved = referencedSnapshot([apiKey], ['API_KEY']);
-    expect(brokeredDopplerSnapshotApplies(approved, [apiKey])).toBe(true);
+    const approved = referencedSnapshot([storedSecret], ['API_KEY']);
+    expect(brokeredDopplerSnapshotApplies(approved, [storedSecret])).toBe(true);
     expect(brokeredDopplerSnapshotApplies(approved, [rotated])).toBe(false);
     expect(brokeredDopplerSnapshotApplies(approved, [])).toBe(false);
     expect(() =>
@@ -131,36 +131,36 @@ describe('approvals bound to a built-in secret version', () => {
 
     const grantId = brokeredDopplerBindingId(approved);
     expect(grantId).toBe('safe-secret:sec_1@v1');
-    expect(brokeredGrantBindingApplies(grantId, currentDopplerGrantBindingIds([apiKey]))).toBe(
-      true,
-    );
+    expect(
+      brokeredGrantBindingApplies(grantId, currentDopplerGrantBindingIds([storedSecret])),
+    ).toBe(true);
     expect(brokeredGrantBindingApplies(grantId, currentDopplerGrantBindingIds([rotated]))).toBe(
       false,
     );
   });
 
   it('keeps a mixed grant only while both of its sources are unchanged', () => {
-    const approved = referencedSnapshot([doppler, apiKey], ['API_KEY', 'DB_URL']);
+    const approved = referencedSnapshot([doppler, storedSecret], ['API_KEY', 'DB_URL']);
     const grantId = brokeredDopplerBindingId(approved);
     expect(
-      brokeredGrantBindingApplies(grantId, currentDopplerGrantBindingIds([doppler, apiKey])),
+      brokeredGrantBindingApplies(grantId, currentDopplerGrantBindingIds([doppler, storedSecret])),
     ).toBe(true);
     expect(
       brokeredGrantBindingApplies(grantId, currentDopplerGrantBindingIds([doppler, rotated])),
     ).toBe(false);
-    expect(brokeredGrantBindingApplies(grantId, currentDopplerGrantBindingIds([apiKey]))).toBe(
-      false,
-    );
+    expect(
+      brokeredGrantBindingApplies(grantId, currentDopplerGrantBindingIds([storedSecret])),
+    ).toBe(false);
   });
 
   it('tells the approval card which sources the secrets come from', () => {
-    expect(brokeredSecretSource(referencedSnapshot([apiKey], ['API_KEY']))).toEqual({
+    expect(brokeredSecretSource(referencedSnapshot([storedSecret], ['API_KEY']))).toEqual({
       project: '',
       config: '',
       builtin: true,
     });
     expect(
-      brokeredSecretSource(referencedSnapshot([doppler, apiKey], ['API_KEY', 'DB_URL'])),
+      brokeredSecretSource(referencedSnapshot([doppler, storedSecret], ['API_KEY', 'DB_URL'])),
     ).toEqual({ project: 'portal', config: 'prd', builtin: true });
     // Doppler alone reads exactly as before built-in secrets existed.
     expect(brokeredSecretSource(referencedSnapshot([doppler], ['DB_URL']))).toEqual({
@@ -170,7 +170,7 @@ describe('approvals bound to a built-in secret version', () => {
   });
 
   it('refuses a stored snapshot whose id does not name its secret', () => {
-    const snapshot = referencedSnapshot([apiKey], ['API_KEY']);
+    const snapshot = referencedSnapshot([storedSecret], ['API_KEY']);
     const forged = JSON.stringify({
       bindings: [{ ...snapshot.bindings[0], bindingId: 'safe-secret:sec_9' }],
     });

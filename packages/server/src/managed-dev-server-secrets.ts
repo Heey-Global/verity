@@ -27,7 +27,7 @@ function displayText(text: string, limit: number): string {
 
 /** How a built-in secret appears among a managed server's sources. The shape stays the
  *  Doppler one, so apps that predate built-in secrets still show it legibly. */
-export const BUILTIN_SOURCE_CONNECTION_ID = 'verity-safe';
+const BUILTIN_SOURCE_CONNECTION_ID = 'verity-safe';
 const BUILTIN_SOURCE_LABEL = 'Stored in Verity';
 
 /** The snapshot shown during approval and checked again against the actual secret sources.

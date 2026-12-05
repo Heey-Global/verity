@@ -55,7 +55,7 @@ function isBuiltinEntry<Entry extends SnapshotEntry | EntryIdentity>(
 }
 
 /** The grant id of one built-in secret version. */
-export function builtinGrantId(secret: { secretId: string; version: number }): string {
+function builtinGrantId(secret: { secretId: string; version: number }): string {
   return `${BUILTIN_SOURCE_PREFIX}${secret.secretId}@v${String(secret.version)}`;
 }
 

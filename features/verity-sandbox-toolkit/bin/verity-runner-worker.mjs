@@ -23531,7 +23531,10 @@ var permissionDenialSchema = import_zod.z.object({
 var parentToolId = import_zod.z.string().min(1).optional();
 var secretApprovalSourceSchema = import_zod.z.object({
   project: import_zod.z.string(),
-  config: import_zod.z.string()
+  config: import_zod.z.string(),
+  /** Secrets stored in Verity are among the sources (ADR 0035); with no Doppler
+   *  binding among them, project and config are empty. */
+  builtin: import_zod.z.literal(true).optional()
 });
 var agentEventSchema = import_zod.z.discriminatedUnion("t", [
   import_zod.z.object({
