@@ -113,6 +113,16 @@ describe('the Database group', () => {
     expect(screen.queryByText(/^Install/)).toBeNull();
   });
 
+  // The app updates most often and on its own, so it leads; the database
+  // depends on the server and follows it.
+  it('comes last, after the app and the server', async () => {
+    open({ getServerDatabase: jest.fn().mockResolvedValue(on18) });
+    await screen.findByText('Version 18.7');
+    const groups = ['App', 'Server', 'Database'];
+    const headers = screen.getAllByRole('header').map((header) => header.props.children);
+    expect(headers.filter((title) => groups.includes(title))).toEqual(groups);
+  });
+
   it('names the version a host that is behind receives with the next Server update', async () => {
     open({
       getServerDatabase: jest.fn().mockResolvedValue({

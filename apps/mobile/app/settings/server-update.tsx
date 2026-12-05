@@ -1,5 +1,6 @@
-// Updates: Verity's server replacing itself, and the app's own updates. Reached
-// from the overview banner, the update push, and the Settings index.
+// Updates: the app's own updates first, then Verity's server replacing itself
+// and its database. Reached from the overview banner, the update push, and the
+// Settings index.
 import { type VerityClient } from '@verity/mobile';
 import { router, useLocalSearchParams, type Href } from 'expo-router';
 import { useMemo } from 'react';
@@ -27,6 +28,7 @@ export default function ServerUpdateScreen() {
     // The app's own updates do not depend on a server, so they stay reachable.
     return (
       <SettingsScaffold title="Updates" detail>
+        <AppGroup />
         <SettingsGroup title="Server">
           <Card stacked>
             <CardHead
@@ -35,7 +37,6 @@ export default function ServerUpdateScreen() {
             />
           </Card>
         </SettingsGroup>
-        <AppGroup />
       </SettingsScaffold>
     );
   }
@@ -71,11 +72,11 @@ function ServerUpdateView({ client }: { client: VerityClient }) {
         />
       }
     >
+      <AppGroup />
       <SettingsGroup title="Server">
         <ServerUpdateSection client={client} />
       </SettingsGroup>
       <DatabaseUpdateSection client={client} />
-      <AppGroup />
     </SettingsScaffold>
   );
 }
