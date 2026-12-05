@@ -104,7 +104,7 @@ describe('installed claude-agent-acp MCP gateway integration', () => {
         },
         mcpGateway: { url, token },
       });
-      expect(result.exitCode).toBe(0);
+      expect(result.exitCode, result.stderr).toBe(0);
       expect(await ctx.store.getEvents('verity-claude-e2e')).toContainEqual(
         expect.objectContaining({ t: 'text', delta: 'Claude ACP gateway reached' }),
       );
