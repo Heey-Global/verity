@@ -254,3 +254,45 @@ describe('MCP gateway audit events (ADR 0014 D3)', () => {
     ).toThrow(/macKeyId/);
   });
 });
+
+describe('secret_used with built-in secrets (ADR 0035)', () => {
+  const used = (usage: Record<string, unknown>) => ({
+    projectId: 'p1',
+    kind: 'secret_used',
+    aliases: [],
+    providerBindings: [],
+    usage,
+    recordedAt: '2026-12-05T00:00:00.000Z',
+  });
+
+  it('names each built-in secret with its version, and only references the use names', () => {
+    const usage = {
+      references: ['API_KEY', 'portal/prd/DB_URL'],
+      delivery: 'cli',
+      builtinSecrets: [{ reference: 'API_KEY', secretId: 'sec_1', version: 2 }],
+    };
+    expect(secretAuditEventInputSchema.parse(used(usage)).usage).toEqual(usage);
+    // A built-in entry for a reference the use never named would attribute a release
+    // to a secret that was not part of it.
+    expect(() =>
+      secretAuditEventInputSchema.parse(
+        used({ ...usage, builtinSecrets: [{ reference: 'OTHER', secretId: 'sec_1', version: 2 }] }),
+      ),
+    ).toThrow();
+    expect(() =>
+      secretAuditEventInputSchema.parse(
+        used({
+          ...usage,
+          builtinSecrets: [{ reference: 'API_KEY', secretId: 'sec_1', version: 0 }],
+        }),
+      ),
+    ).toThrow();
+  });
+
+  // Events recorded before built-in secrets carry no such field; parsing must not add
+  // one, or their hash would change and the chain would read as tampered.
+  it('leaves a Doppler-only use exactly as it was', () => {
+    const usage = { references: ['DB_URL'], delivery: 'dev-server' };
+    expect(secretAuditEventInputSchema.parse(used(usage)).usage).toStrictEqual(usage);
+  });
+});

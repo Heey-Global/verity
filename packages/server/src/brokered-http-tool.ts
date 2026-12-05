@@ -10,18 +10,19 @@ import {
   brokeredDopplerSnapshot,
   type BrokeredDopplerBinding,
 } from './brokered-doppler-binding.js';
-import { referencedBindings, type ProjectDopplerBinding } from './doppler-secret-reference.js';
+import { referencedBindings, type ProjectSecretSource } from './doppler-secret-reference.js';
 import {
   restrictedHttpJsonRequestSchema,
   type RestrictedHttpJsonTransport,
 } from './restricted-http-json-connector.js';
 
-/** One of the project's Doppler bindings (ADR 0031). */
-export type BrokeredHttpProjectBinding = ProjectDopplerBinding;
+/** One of the project's secret sources: a Doppler binding (ADR 0031) or a built-in
+ *  secret (ADR 0035). */
+export type BrokeredHttpProjectBinding = ProjectSecretSource;
 
-/** The bindings a call's references read from, as its approval is bound to them. */
+/** The sources a call's references read from, as its approval is bound to them. */
 export function referencedSnapshot(
-  bindings: readonly ProjectDopplerBinding[],
+  bindings: readonly ProjectSecretSource[],
   references: readonly string[],
 ): BrokeredDopplerBinding {
   return brokeredDopplerSnapshot(referencedBindings(bindings, references));
@@ -76,7 +77,7 @@ function boundRelayResult(result: BrokeredHttpToolResult): BrokeredHttpToolResul
 
 export function createBrokeredHttpTool(options: {
   requireApprovalBinding?: boolean;
-  getProjectBindings: (projectId: string) => Promise<readonly ProjectDopplerBinding[]>;
+  getProjectBindings: (projectId: string) => Promise<readonly ProjectSecretSource[]>;
   secretAccess: Pick<SecretAccess, 'useHttp' | 'recordUse'>;
   consumeApproval: (input: {
     projectId: string;
@@ -130,6 +131,7 @@ export function createBrokeredHttpTool(options: {
             references,
             delivery: 'http',
             targetHost: new URL(request.url).hostname,
+            sources: bindings,
           });
           assertBrokeredDopplerBinding(await current(), binding);
         }

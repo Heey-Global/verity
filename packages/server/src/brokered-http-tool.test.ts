@@ -103,6 +103,8 @@ describe('brokered HTTP tool integration', () => {
         references: ['API_TOKEN'],
         delivery: 'http',
         targetHost: 'api.example.com',
+        // The sources it was resolved against, so built-in secrets are recorded too.
+        sources: expect.any(Array),
       },
     ]);
   });

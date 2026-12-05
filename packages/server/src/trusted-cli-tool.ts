@@ -163,6 +163,7 @@ export function createTrustedCliTool(options: {
           person: { sessionId, turnId },
           references,
           delivery: 'cli',
+          sources: bindings,
         });
         if (options.secretAccess.recordUse !== undefined)
           assertBrokeredDopplerBinding(await current(), binding);

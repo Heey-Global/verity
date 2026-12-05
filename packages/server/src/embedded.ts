@@ -1,4 +1,5 @@
 import { createEmbeddedConductor } from './embedded-conductor.js';
+import { listProjectSecretSources } from './project-secret-sources.js';
 import { createEmbeddedAudit, createEmbeddedAuditBindings } from './embedded-audit.js';
 import { createEmbeddedProjectRuntimeBindings } from './embedded-project-runtime.js';
 import {
@@ -893,7 +894,7 @@ export async function buildEmbeddedServer(
       sandboxRunning: (name) => isManagedSandboxRunning(projectDocker, name),
       providerSnapshot: async (projectId, bindings) =>
         devServerSecrets.managedDevServerProviderSnapshot(
-          await eventStore.projectDopplerBindings.list(projectId),
+          await listProjectSecretSources(eventStore, projectId),
           bindings,
         ),
       resolveSecrets: devServerSecrets.createManagedDevServerSecretResolver({

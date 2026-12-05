@@ -46,7 +46,7 @@ const SHARED = { baseUrl: 'https://shared.example/v1', models: 'or/a\nor/b' };
 
 async function shareWith(...people: string[]): Promise<string> {
   const { id } = await db.store.sharedOpenCode.save(ADMIN, { ...SHARED, credential: 'sk-shared' });
-  for (const person of people) await db.store.sharedOpenCode.setGrant(person, true);
+  for (const person of people) await db.store.sharedOpenCode.setGrant(id, person, true);
   return id;
 }
 
@@ -73,12 +73,12 @@ it("serves a person's own key first, else the shared access granted to them, els
   });
   // The instance owner keeps the instance OpenCode; the shared access is never
   // theirs by fallback, not even with All members.
-  await db.store.sharedOpenCode.setAllMembers(true);
+  await db.store.sharedOpenCode.setAllMembers(id, true);
   expect(await openCodeAccessFor(db.store, ADMIN)).toBeUndefined();
   expect(await openCodeAccessFor(db.store, 'gone')).toBeUndefined();
-  await db.store.sharedOpenCode.setAllMembers(false);
+  await db.store.sharedOpenCode.setAllMembers(id, false);
 
-  await db.store.sharedOpenCode.setGrant('lena', false);
+  await db.store.sharedOpenCode.setGrant(id, 'lena', false);
   expect(await openCodeAccessFor(db.store, 'lena')).toBeUndefined();
   expect(await openCodeProviderFor(db.store, 'lena')).toBeUndefined();
 });
@@ -87,7 +87,7 @@ it("serves a person's own key first, else the shared access granted to them, els
 // revoked person must drop out on the next projection, and a person with a key
 // of their own must keep it rather than be moved to the shared one.
 it("projects the shared key for granted people without their own, and drops a revoked person's", async () => {
-  await shareWith('lena', 'mia');
+  const id = await shareWith('lena', 'mia');
   await db.store.userProviderConnections.set('mia', 'opencode', {
     credential: 'sk-mia',
     baseUrl: 'https://own.example/v1',
@@ -100,9 +100,9 @@ it("projects the shared key for granted people without their own, and drops a re
   expect(await opencodeOf('mia')).toEqual({ baseUrl: 'https://own.example/v1', apiKey: 'sk-mia' });
   expect(await opencodeOf(ADMIN)).toBeUndefined();
 
-  await db.store.sharedOpenCode.setGrant('lena', false);
+  await db.store.sharedOpenCode.setGrant(id, 'lena', false);
   expect(await opencodeOf('lena')).toBeUndefined();
-  await db.store.sharedOpenCode.setAllMembers(true);
+  await db.store.sharedOpenCode.setAllMembers(id, true);
   expect(await opencodeOf('lena')).toEqual({ baseUrl: SHARED.baseUrl, apiKey: 'sk-shared' });
   expect(await opencodeOf('gone')).toBeUndefined();
 
@@ -131,7 +131,7 @@ it('lets a granted person start OpenCode turns, attributed to the shared access'
   expect(await resolveTurnAccount(db.store, sandbox('lena'), 'opencode', 's1')).toEqual({});
 });
 
-function harness() {
+function harness(beforeWrite?: () => Promise<void>) {
   const bus = new InMemoryEventBus();
   let seq = 0;
   const audited: SharedOpenCodeAuditEvent[] = [];
@@ -167,6 +167,7 @@ function harness() {
     {
       persist: async (userId, provider, write) => {
         persisted.push([userId, provider]);
+        await beforeWrite?.();
         await write();
       },
       listOpenCodeModels,
@@ -302,6 +303,38 @@ it('lets only an administrator set up, grant, revoke and remove the access, audi
     { action: 'removed', accessId: id },
   ]);
 });
+
+it.each([
+  { path: '/shared-opencode/all-members', payload: { allMembers: true }, replacementGrantees: [] },
+  { path: '/shared-opencode/grants/lena', payload: { granted: true }, replacementGrantees: [] },
+  {
+    path: '/shared-opencode/grants/lena',
+    payload: { granted: false },
+    replacementGrantees: ['lena'],
+  },
+])(
+  'rejects a queued permission change after the access is replaced ($payload)',
+  async ({ path, payload, replacementGrantees }) => {
+    const originalId = await shareWith('lena');
+    let replacementId: string | undefined;
+    const { app, audited } = harness(async () => {
+      await db.store.sharedOpenCode.remove();
+      replacementId = await shareWith(...replacementGrantees);
+    });
+    try {
+      expect((await as(app, ADMIN, 'PUT', path, payload)).statusCode).toBe(409);
+      expect(replacementId).not.toBe(originalId);
+      expect(await db.store.sharedOpenCode.status()).toMatchObject({
+        id: replacementId,
+        allMembers: false,
+        grantees: replacementGrantees,
+      });
+      expect(audited).toEqual([]);
+    } finally {
+      await app.close();
+    }
+  },
+);
 
 it("adds each finished turn's tokens to the person who ran it", async () => {
   const { app, result } = harness();

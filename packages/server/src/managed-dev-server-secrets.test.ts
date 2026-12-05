@@ -153,6 +153,8 @@ describe('managed dev server secret auditing', () => {
         person: { userId: 'lena' },
         references: ['ATTENDEE_API_KEY', 'EXPO_TOKEN'],
         delivery: 'dev-server',
+        // The sources it was resolved against, so built-in secrets are recorded too.
+        sources: expect.any(Array),
       },
     ]);
     // A server started without its audit record would be an unattributed secret use.

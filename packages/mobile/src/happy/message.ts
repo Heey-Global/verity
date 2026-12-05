@@ -168,7 +168,7 @@ export interface PendingPermission {
    * them on `acp`. Server-derived; absent on prompts from a server that predates it.
    */
   grantChannel?: BrokeredGrantChannel;
-  secretSource?: { project: string; config: string } | undefined;
+  secretSource?: { project: string; config: string; builtin?: true | undefined } | undefined;
 }
 
 export type Message =

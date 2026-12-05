@@ -1,0 +1,230 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const safe = vi.hoisted(() => ({
+  operations: new Set(['use-http', 'release', 'builtin']),
+  useSecretHttp: vi.fn(),
+  releaseSecretValue: vi.fn(),
+}));
+vi.mock('@verity/vault', async (original) => {
+  const vault = await original<typeof import('@verity/vault')>();
+  return {
+    ...vault,
+    assertSecretSafeOperation: async (
+      _socket: string,
+      operation: import('@verity/vault').SecretSafeOperation,
+    ) => {
+      if (!safe.operations.has(operation)) throw new vault.SecretSafeOutdatedError(operation);
+    },
+    useSecretHttp: safe.useSecretHttp,
+    releaseSecretValue: safe.releaseSecretValue,
+  };
+});
+
+import { SecretSafeOutdatedError } from '@verity/vault';
+
+import type { ProjectBuiltinSecret, ProjectDopplerBinding } from './doppler-secret-reference.js';
+import { createBuiltinSecretReader } from './project-secret-sources.js';
+import { createSecretAccess, type BuiltinSecretReader } from './secret-access.js';
+import { createInMemorySecretAuditLog } from './secret-audit-log.js';
+
+const doppler: ProjectDopplerBinding = {
+  id: 'b1',
+  connectionId: 'conn-1',
+  dopplerProject: 'acme',
+  dopplerConfig: 'prd',
+  isDefault: true,
+};
+const builtin: ProjectBuiltinSecret = {
+  storage: 'builtin',
+  id: 'safe-secret:sec_1',
+  secretId: 'sec_1',
+  name: 'API_TOKEN',
+  version: 3,
+  usable: true,
+};
+const stored = {
+  secret: {
+    id: 'sec_1',
+    projectId: 'p1',
+    name: 'API_TOKEN',
+    owner: { kind: 'project' as const, projectId: 'p1' },
+    version: 3,
+    keyId: 'key_1',
+    nonce: 'AAAAAAAAAAAAAAAAAAAAAA==',
+    ciphertext: 'Y2lwaGVydGV4dA==',
+  },
+  ownerKey: { keyId: 'key_1', wrapped: 'd3JhcHBlZA==' },
+};
+const person = { sessionId: 's1', turnId: 't1' };
+
+function setup(readBuiltin: BuiltinSecretReader | undefined = async () => stored) {
+  const dopplerToken = vi.fn(async () => Buffer.from('dp.st.token'));
+  const audit = createInMemorySecretAuditLog();
+  const access = createSecretAccess(
+    dopplerToken,
+    async () => 'user-1',
+    audit,
+    '/run/safe.sock',
+    readBuiltin,
+  );
+  return { access, dopplerToken, audit };
+}
+
+const request = {
+  method: 'GET',
+  url: 'https://api.example.com/v1/items',
+  secretAlias: 'API_TOKEN',
+  auth: { header: 'authorization', scheme: 'Bearer' },
+} as const;
+
+beforeEach(() => {
+  safe.operations = new Set(['use-http', 'release', 'builtin']);
+  safe.useSecretHttp.mockReset().mockResolvedValue({ status: 200, body: null });
+  safe.releaseSecretValue.mockReset().mockResolvedValue(Buffer.from('value'));
+});
+
+describe('built-in secrets through the Safe (ADR 0035)', () => {
+  // The Server holds only ciphertext; a Doppler token decrypted for a built-in secret
+  // would be a credential exposed for nothing.
+  it('hands the stored ciphertext to the Safe for a web request, never a Doppler token', async () => {
+    const { access, dopplerToken } = setup();
+    await access.useHttp({
+      request,
+      projectId: 'p1',
+      ...person,
+      bindings: [doppler, builtin],
+      consumeApproval: async () => true,
+    });
+    expect(dopplerToken).not.toHaveBeenCalled();
+    expect(safe.useSecretHttp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        secrets: [{ reference: 'API_TOKEN', storage: 'builtin', ...stored }],
+      }),
+    );
+  });
+
+  it('releases a built-in value for the trusted CLI and records its version', async () => {
+    const { access, dopplerToken, audit } = setup();
+    const value = await access.release([doppler, builtin], {
+      projectId: 'p1',
+      reference: 'API_TOKEN',
+      person,
+    });
+    expect(Buffer.from(value).toString()).toBe('value');
+    expect(dopplerToken).not.toHaveBeenCalled();
+    expect(safe.releaseSecretValue).toHaveBeenCalledWith(
+      expect.objectContaining({ source: { storage: 'builtin', ...stored } }),
+    );
+
+    await access.recordUse?.({
+      projectId: 'p1',
+      person,
+      references: ['API_TOKEN', 'acme/prd/DB_URL'],
+      delivery: 'cli',
+      sources: [doppler, builtin],
+    });
+    const [event] = await audit.query({ projectId: 'p1' });
+    expect(event?.usage).toEqual({
+      references: ['API_TOKEN', 'acme/prd/DB_URL'],
+      delivery: 'cli',
+      builtinSecrets: [{ reference: 'API_TOKEN', secretId: 'sec_1', version: 3 }],
+    });
+  });
+
+  // A gateway without its master key cannot open the value. Asking anyway would turn a
+  // configuration problem into a confusing refusal from the Safe.
+  it('fails as an outdated Safe before reading anything when the Safe cannot open built-in secrets', async () => {
+    safe.operations.delete('builtin');
+    const readBuiltin = vi.fn(async () => stored);
+    const { access } = setup(readBuiltin);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await expect(
+      access.release([builtin], { projectId: 'p1', reference: 'API_TOKEN', person }),
+    ).rejects.toBeInstanceOf(SecretSafeOutdatedError);
+    await expect(
+      access.useHttp({
+        request,
+        projectId: 'p1',
+        ...person,
+        bindings: [builtin],
+        consumeApproval: async () => true,
+      }),
+    ).rejects.toBeInstanceOf(SecretSafeOutdatedError);
+    expect(readBuiltin).not.toHaveBeenCalled();
+    expect(safe.releaseSecretValue).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it('refuses a built-in secret when no reader is wired', async () => {
+    const local = createSecretAccess(
+      async () => Buffer.from('t'),
+      async () => null,
+      createInMemorySecretAuditLog(),
+      '/run/safe.sock',
+    );
+    await expect(
+      local.release([builtin], { projectId: 'p1', reference: 'API_TOKEN', person }),
+    ).rejects.toThrow('Secret `API_TOKEN` stored in Verity needs the Secret Safe service.');
+  });
+});
+
+describe('the check when a built-in secret is read for use', () => {
+  type Row = Awaited<
+    ReturnType<Parameters<typeof createBuiltinSecretReader>[0]['safeSecrets']['get']>
+  >;
+  const row = {
+    ...stored.secret,
+    usage: 'code',
+    createdBy: 'user-1',
+    updatedBy: 'user-1',
+    createdAt: new Date(0),
+    updatedAt: new Date(0),
+  } as NonNullable<Row>;
+  function reader(options: { row?: Row; canCode?: boolean; personless?: 'refused' } = {}) {
+    const hasProjectPermission = vi.fn(async () => options.canCode ?? true);
+    const store = {
+      safeSecrets: {
+        get: async () => ('row' in options ? options.row : row),
+        ownerKeyById: async () => stored.ownerKey,
+      },
+      hasProjectPermission,
+      // Work without a person is allowed only where the project says so.
+      projectSandboxes: { get: async () => undefined },
+      projectTeam: { listMembers: async () => [{ userId: 'user-1' }, { userId: 'user-2' }] },
+    } as unknown as Parameters<typeof createBuiltinSecretReader>[0];
+    return {
+      read: createBuiltinSecretReader(store, async (who) =>
+        'userId' in who ? who.userId : 'user-1',
+      ),
+      hasProjectPermission,
+    };
+  }
+  const input = { projectId: 'p1', secretId: 'sec_1', name: 'API_TOKEN', version: 3, person };
+
+  it('returns the approved version for a person who can work with code', async () => {
+    const { read, hasProjectPermission } = reader();
+    await expect(read(input)).resolves.toEqual(stored);
+    expect(hasProjectPermission).toHaveBeenCalledWith('user-1', 'p1', 'code');
+  });
+
+  it.each([
+    ['deleted', { row: undefined }, 'was deleted after approval'],
+    ['replaced', { row: { ...row, version: 4 } }, 'changed after approval'],
+    ['kept for one person', { row: { ...row, usage: 'owner' as const } }, 'single person'],
+    ['used by someone without Code', { canCode: false }, 'can work with code'],
+  ])('refuses a secret that was %s', async (_case, options, message) => {
+    await expect(reader(options).read(input)).rejects.toThrow(message);
+  });
+
+  // Doppler never serves work without a person in a shared project (ADR 0023 §3); a
+  // rule that asks for no right must not become the way around that.
+  it.each([{ row }, { row: { ...row, usage: 'everyone' as const } }])(
+    'refuses work without a person where the project does not allow it (%#)',
+    async (options) => {
+      const { read } = reader(options);
+      await expect(read({ ...input, person: { userId: null } })).rejects.toThrow(
+        'needs the person this work is done for',
+      );
+    },
+  );
+});

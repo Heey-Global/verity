@@ -105,3 +105,22 @@ it('carries both displayed sources and the captured authority into approval', as
     alert.mockRestore();
   }
 });
+
+// The Server keeps the Doppler shape for built-in secrets so older apps can show them;
+// read naively, this app would call a secret stored in Verity a Doppler config.
+it('names a secret stored in Verity as such, next to a Doppler source', () => {
+  const current = server();
+  current.providerSnapshot = {
+    provider: 'doppler',
+    project: 'demo',
+    config: 'staging',
+    sources: [
+      { project: 'Verity', config: 'ATTENDEE_API_KEY', connectionId: 'verity-safe' },
+      { project: 'demo', config: 'staging', connectionId: 'conn-1', connectionLabel: 'Team' },
+    ],
+  };
+  const description = managedServerSecretDescription(managedServerApproval(current));
+  expect(description).toContain('ATTENDEE_API_KEY · Stored in Verity');
+  expect(description).toContain('Doppler · demo / staging · Team (conn-1)');
+  expect(description).not.toContain('Doppler · Verity');
+});

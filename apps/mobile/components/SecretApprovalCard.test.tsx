@@ -14,7 +14,7 @@ const request = {
   secretSource: { project: 'example', config: 'stg' },
 };
 
-it('shows all allowed choices alongside the exact request details', () => {
+it('shows all allowed choices with the exact request one tap away', () => {
   const allow = jest.fn();
   const deny = jest.fn();
   render(
@@ -25,14 +25,21 @@ it('shows all allowed choices alongside the exact request details', () => {
   );
 
   expect(screen.getByText('staging.example.com')).toBeTruthy();
-  expect(screen.getByText('Doppler · example / stg')).toBeTruthy();
-  expect(screen.getByText('Verity does not pass the secret value to the agent.')).toBeTruthy();
+  expect(screen.getByText('From Doppler · example, stg')).toBeTruthy();
+  expect(
+    screen.getByText(
+      'Verity signs in to staging.example.com for the agent. The agent sees the answer, never the secret.',
+    ),
+  ).toBeTruthy();
   fireEvent.press(screen.getByRole('button', { name: 'Allow once' }));
   fireEvent.press(screen.getByRole('button', { name: 'Allow this session' }));
   fireEvent.press(screen.getByRole('button', { name: 'Allow in project for 30 days' }));
   fireEvent.press(screen.getByRole('button', { name: 'Deny' }));
   expect(allow.mock.calls).toEqual([[], ['session'], ['project']]);
   expect(deny).toHaveBeenCalledTimes(1);
+  // The exact request stays one tap away before the decision.
+  expect(screen.queryByText('GET staging.example.com/health')).toBeNull();
+  fireEvent.press(screen.getByRole('button', { name: 'Show technical details' }));
   expect(screen.getByText('GET staging.example.com/health')).toBeTruthy();
 });
 
@@ -41,13 +48,13 @@ it('renders the answered card with the original binding and without approval con
 
   expect(screen.getByText('Allowed once')).toBeTruthy();
   expect(screen.getByText('HEALTH_TOKEN')).toBeTruthy();
-  expect(screen.getByText('Doppler · example / stg')).toBeTruthy();
-  expect(screen.queryByText('Verity does not pass the secret value to the agent.')).toBeNull();
+  expect(screen.getByText('From Doppler · example, stg')).toBeTruthy();
+  expect(screen.queryByText(/The agent sees the answer/)).toBeNull();
   expect(screen.queryByRole('button', { name: 'Allow once' })).toBeNull();
-  expect(screen.getByRole('button', { name: 'View request' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Show technical details' })).toBeTruthy();
 });
 
-it('shows the full command and injection warning before approval', () => {
+it('shows the full command and the plaintext hint before approval', () => {
   render(
     <SecretApprovalCard
       request={{
@@ -61,10 +68,90 @@ it('shows the full command and injection warning before approval', () => {
     />,
   );
 
-  expect(screen.getByText('"gh" "api" "rate_limit"')).toBeTruthy();
+  expect(screen.getByText('gh api rate_limit')).toBeTruthy();
   expect(screen.getByText('GITHUB_TOKEN')).toBeTruthy();
+  // Renamed in the environment, so the mapping is spelled out.
   expect(screen.getByText('GITHUB_TOKEN as GH_TOKEN')).toBeTruthy();
-  expect(screen.getByText('The command can read and share the full secret.')).toBeTruthy();
+  expect(screen.getByText('The program gets the secret itself, not just the result.')).toBeTruthy();
+  fireEvent.press(screen.getByRole('button', { name: 'Show technical details' }));
+  expect(screen.getByText('"gh" "api" "rate_limit"')).toBeTruthy();
+});
+
+// Plain words would hide where one argument ends: `rm "a b"` must not read as `rm a b`.
+it('keeps quotes when an argument could blur into the next', () => {
+  render(
+    <SecretApprovalCard
+      request={{
+        tool: 'verity_secret_run',
+        input: {
+          command: ['deploy', 'release notes'],
+          secrets: [{ secretAlias: 'API_KEY', env: 'API_KEY' }],
+        },
+      }}
+    />,
+  );
+
+  expect(screen.getByText('"deploy" "release notes"')).toBeTruthy();
+  render(
+    <SecretApprovalCard
+      request={{
+        tool: 'verity_secret_run',
+        input: {
+          command: ['deploy', 'release\u3164notes'],
+          secrets: [{ secretAlias: 'API_KEY', env: 'API_KEY' }],
+        },
+      }}
+    />,
+  );
+  expect(screen.getByText('"deploy" "release\u3164notes"')).toBeTruthy();
+});
+
+// The command is the line the person approves; a reordering control in an argument
+// must not make it read as a different command.
+it('spells out reordering controls in a quoted command', () => {
+  render(
+    <SecretApprovalCard
+      request={{
+        tool: 'verity_secret_run',
+        input: {
+          command: ['deploy', 'safe\u202Etxt.sh'],
+          secrets: [{ secretAlias: 'API_KEY', env: 'API_KEY' }],
+        },
+      }}
+    />,
+  );
+
+  expect(screen.queryByText(/\u202E/)).toBeNull();
+  expect(screen.getByText(/deploy/).props.children).toContain('U+202E');
+  // Same name in the environment: an "API_KEY as API_KEY" line would say nothing.
+  expect(screen.queryByText('API_KEY as API_KEY')).toBeNull();
+});
+
+it.each([
+  [{ project: '', config: '', builtin: true as const }, 'Stored in Verity'],
+  [
+    { project: 'events', config: 'prd', builtin: true as const },
+    'Stored in Verity and from Doppler · events, prd',
+  ],
+  [{ project: 'a/dev, b/prd', config: '' }, 'From Doppler · a/dev, b/prd'],
+])('names where the secret comes from before the decision (%j)', (secretSource, label) => {
+  render(
+    <SecretApprovalCard
+      request={{ ...request, secretSource }}
+      actions={{ allow: jest.fn(), deny: jest.fn(), deciding: false, disabled: false }}
+    />,
+  );
+
+  expect(screen.getByText(label)).toBeTruthy();
+});
+
+// Doppler used to be the only source, so an unknown one read as Doppler. With secrets
+// stored in Verity that guess can be wrong; an unknown source is left unnamed.
+it('does not guess a source it was not told', () => {
+  const { secretSource: _omitted, ...withoutSource } = request;
+  render(<SecretApprovalCard request={withoutSource} />);
+
+  expect(screen.queryByText(/Doppler|Stored in Verity/)).toBeNull();
 });
 
 it.each([undefined, 'once'] as const)(
@@ -73,15 +160,15 @@ it.each([undefined, 'once'] as const)(
     render(<SecretApprovalCard request={request} decision={decision} />);
 
     const { bodySmall, footnote, subtitle } = darkTheme.typography;
-    expect(screen.getByText('HTTP request')).toHaveStyle({ fontSize: bodySmall.fontSize });
+    expect(screen.getByText('Web request')).toHaveStyle({ fontSize: bodySmall.fontSize });
     expect(screen.getByText('HEALTH_TOKEN')).toHaveStyle({ fontSize: bodySmall.fontSize });
-    expect(screen.getByText('Doppler · example / stg')).toHaveStyle({
+    expect(screen.getByText('From Doppler · example, stg')).toHaveStyle({
       fontSize: footnote.fontSize,
     });
-    if (decision) {
-      expect(screen.getByText('View request')).toHaveStyle({ fontSize: subtitle.fontSize });
-      fireEvent.press(screen.getByRole('button', { name: 'View request' }));
-    }
+    expect(screen.getByText('Show technical details')).toHaveStyle({
+      fontSize: subtitle.fontSize,
+    });
+    fireEvent.press(screen.getByRole('button', { name: 'Show technical details' }));
     expect(screen.getByText('GET staging.example.com/health')).toHaveStyle({
       fontSize: subtitle.fontSize,
     });
@@ -99,6 +186,7 @@ it('keeps the decision buttons outside the scrolling request body', () => {
     />,
   );
 
+  fireEvent.press(screen.getByRole('button', { name: 'Show technical details' }));
   const body = screen.getByTestId('secret-approval-body');
   expect(within(body).getByText('GET staging.example.com/health')).toBeTruthy();
   expect(within(body).queryByRole('button', { name: 'Allow once' })).toBeNull();
@@ -138,7 +226,7 @@ it('never shortens the secret, its source or the destination', () => {
     />,
   );
 
-  for (const text of [alias, 'Doppler · example-project / stg_mobile_release', host]) {
+  for (const text of [alias, 'From Doppler · example-project, stg_mobile_release', host]) {
     expect(screen.getByText(text).props.numberOfLines).toBeUndefined();
   }
 });
@@ -162,5 +250,7 @@ it('spells out line breaks inside a command binding instead of drawing extra lin
 
   const alias = screen.getByText('TOKEN<U+000A>Doppler · other / prd');
   expect(alias.props.numberOfLines).toBeUndefined();
-  expect(screen.getByText('release-tool-with-a-long-name').props.numberOfLines).toBeUndefined();
+  expect(
+    screen.getByText('/usr/local/bin/release-tool-with-a-long-name publish').props.numberOfLines,
+  ).toBeUndefined();
 });
