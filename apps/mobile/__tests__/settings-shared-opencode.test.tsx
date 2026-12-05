@@ -128,11 +128,34 @@ describe('the administrator', () => {
     };
     render(<SharedOpenCodeView client={{ providerAccounts: api } as unknown as VerityClient} />);
     fireEvent.press(await screen.findByText('openrouter.ai'));
+    fireEvent.changeText(screen.getByLabelText('Provider address'), 'https://openrouter.ai/api/v2');
+    fireEvent.press(screen.getByText('Save'));
+    await waitFor(() =>
+      expect(api.saveSharedOpenCode).toHaveBeenCalledWith({
+        baseUrl: 'https://openrouter.ai/api/v2',
+        label: null,
+      }),
+    );
+  });
+
+  // The stored key is never sent to another host: a new host needs its key.
+  it('asks for the key again when the address moves to another host', async () => {
+    const api = {
+      getSharedOpenCode: jest.fn().mockResolvedValue({ access: access(), people }),
+      saveSharedOpenCode: jest.fn().mockResolvedValue({ models: [] }),
+    };
+    render(<SharedOpenCodeView client={{ providerAccounts: api } as unknown as VerityClient} />);
+    fireEvent.press(await screen.findByText('openrouter.ai'));
+    expect(screen.getByLabelText('New API key (optional)')).toBeOnTheScreen();
     fireEvent.changeText(screen.getByLabelText('Provider address'), 'https://other.example/v1');
+    fireEvent.press(screen.getByText('Save'));
+    expect(api.saveSharedOpenCode).not.toHaveBeenCalled();
+    fireEvent.changeText(screen.getByLabelText('API key'), 'sk-other');
     fireEvent.press(screen.getByText('Save'));
     await waitFor(() =>
       expect(api.saveSharedOpenCode).toHaveBeenCalledWith({
         baseUrl: 'https://other.example/v1',
+        apiKey: 'sk-other',
         label: null,
       }),
     );

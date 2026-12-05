@@ -123,3 +123,21 @@ it('sums tokens per person and model, each result to its own turn', async () => 
     { userId: 'max', model: 'a/b', turns: 1, ...tokens(7) },
   ]);
 });
+
+// A turn on another provider or the person's own key closes the open shared
+// turn, so its tokens are never charged to the shared access.
+it('closes an open shared turn when another turn starts in the session', async () => {
+  const { id } = await shared.save(ADMIN, { ...access, credential: 'sk-1' });
+  await shared.recordTurn({ accessId: id, userId: 'lena', sessionId: 's1', model: 'a/b' });
+  await shared.closeOpenTurns('s1');
+  expect(
+    await shared.finishTurn('s1', {
+      inputTokens: 500,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheCreationTokens: 0,
+    }),
+  ).toBe(false);
+  const [row] = await shared.usage(new Date(0));
+  expect(row).toMatchObject({ userId: 'lena', turns: 1, inputTokens: 0 });
+});

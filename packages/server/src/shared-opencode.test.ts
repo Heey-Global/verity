@@ -156,7 +156,10 @@ function harness() {
         },
         audit: {
           recorder: {
-            sharedOpenCode: async ({ initiator, ...event }: SharedOpenCodeAuditEvent & object) => {
+            sharedOpenCode: async ({
+              initiator,
+              ...event
+            }: SharedOpenCodeAuditEvent & { initiator: unknown }) => {
               expect(initiator).toEqual({ kind: 'user', userId: ADMIN });
               audited.push(event);
             },
@@ -179,7 +182,7 @@ function harness() {
         usage: { inputTokens, outputTokens, cacheReadTokens: 0, cacheCreationTokens: 0 },
       },
     });
-  return { app, audited, persisted, result };
+  return { app, audited, persisted, result, listOpenCodeModels };
 }
 
 const as = (
@@ -191,7 +194,7 @@ const as = (
 ) => app.inject({ method, url, headers: { 'x-test-user': user }, ...(payload ? { payload } : {}) });
 
 it('lets only an administrator set up, grant, revoke and remove the access, audited each time', async () => {
-  const { app, audited, persisted } = harness();
+  const { app, audited, persisted, listOpenCodeModels } = harness();
   expect((await as(app, 'lena', 'GET', '/shared-opencode')).statusCode).toBe(403);
   expect(
     (await as(app, 'lena', 'PUT', '/shared-opencode', { baseUrl: SHARED.baseUrl, apiKey: 'sk-x' }))
@@ -239,12 +242,23 @@ it('lets only an administrator set up, grant, revoke and remove the access, audi
   expect(listed.people.map((person) => person.id)).toEqual(['lena', 'mia']);
   expect(JSON.stringify(listed)).not.toContain('sk-shared');
 
-  // A changed address keeps the stored key when none is sent.
+  // The stored key only goes to the host it was given for: a path change keeps
+  // it, another host must bring its own, or the key could be sent anywhere.
   expect(
-    (await as(app, ADMIN, 'PUT', '/shared-opencode', { baseUrl: 'https://other.example/v1' }))
+    (await as(app, ADMIN, 'PUT', '/shared-opencode', { baseUrl: 'https://shared.example/v2' }))
       .statusCode,
   ).toBe(200);
-  expect((await db.store.sharedOpenCode.credential())?.apiKey).toBe('sk-shared');
+  expect(
+    (await as(app, ADMIN, 'PUT', '/shared-opencode', { baseUrl: 'https://attacker.example/v1' }))
+      .statusCode,
+  ).toBe(400);
+  expect(listOpenCodeModels).not.toHaveBeenCalledWith('https://attacker.example/v1', 'sk-shared');
+  expect(await db.store.sharedOpenCode.credential()).toMatchObject({
+    apiKey: 'sk-shared',
+    baseUrl: 'https://shared.example/v2',
+  });
+  // A malformed change is refused, not an internal error.
+  expect((await grant('lena', 'yes' as never)).statusCode).toBe(400);
 
   expect((await as(app, ADMIN, 'DELETE', '/shared-opencode')).statusCode).toBe(204);
   expect((await as(app, ADMIN, 'DELETE', '/shared-opencode')).statusCode).toBe(404);

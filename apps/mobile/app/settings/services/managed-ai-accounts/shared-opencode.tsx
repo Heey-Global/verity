@@ -53,6 +53,10 @@ function SharedOpenCodeContent() {
   );
 }
 
+/** Scheme, host and port of an address: where its key is sent. */
+const origin = (url: string) =>
+  /^[a-z][a-z0-9+.-]*:\/\/[^/?#]+/iu.exec(url)?.[0].toLowerCase() ?? url;
+
 /** The provider address without its scheme, as a row's second line. */
 const shortUrl = (url: string) => url.replace(/^[a-z][a-z0-9+.-]*:\/\//iu, '');
 
@@ -100,8 +104,10 @@ export function SharedOpenCodeView({ client }: { client: VerityClient }) {
     setEditing(true);
   };
   const form = editing || (state !== null && access === null);
-  // A new access needs a key; a changed one keeps its key unless a new one is given.
-  const ready = baseUrl.trim() !== '' && (access !== null || apiKey.trim() !== '');
+  // A new access needs a key, and so does a new address: the stored key only
+  // ever goes to the host it was given for.
+  const needsKey = access === null || origin(baseUrl.trim()) !== origin(access.baseUrl);
+  const ready = baseUrl.trim() !== '' && (!needsKey || apiKey.trim() !== '');
   const save = () =>
     run(
       () =>
@@ -163,7 +169,7 @@ export function SharedOpenCodeView({ client }: { client: VerityClient }) {
             literal
           />
           <TextField
-            label={access === null ? 'API key' : 'New API key (optional)'}
+            label={needsKey ? 'API key' : 'New API key (optional)'}
             value={apiKey}
             onChangeText={setApiKey}
             secret

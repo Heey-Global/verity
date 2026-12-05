@@ -246,22 +246,38 @@ export class SharedOpenCodeStore {
     model: string;
   }): Promise<void> {
     // A turn of this session still open never got its result (a restart, a
-    // cancelled turn); it is closed with what it has so tokens are never added to it.
+    // cancelled turn); it is closed with what it has so tokens are never added
+    // to it. In one transaction, so two starts never leave two turns open.
+    await this.db.transaction().execute(async (tx) => {
+      await tx
+        .updateTable('shared_opencode_turns')
+        .set({ finished_at: sql`now()` })
+        .where('session_id', '=', turn.sessionId)
+        .where('finished_at', 'is', null)
+        .execute();
+      await tx
+        .insertInto('shared_opencode_turns')
+        .values({
+          id: randomUUID(),
+          access_id: turn.accessId,
+          user_id: turn.userId,
+          session_id: turn.sessionId,
+          model: turn.model,
+        })
+        .execute();
+    });
+  }
+
+  /**
+   * Close the session's open shared turn without tokens: a turn the shared
+   * access does not serve is starting, and its result must not be counted here.
+   */
+  async closeOpenTurns(sessionId: string): Promise<void> {
     await this.db
       .updateTable('shared_opencode_turns')
       .set({ finished_at: sql`now()` })
-      .where('session_id', '=', turn.sessionId)
+      .where('session_id', '=', sessionId)
       .where('finished_at', 'is', null)
-      .execute();
-    await this.db
-      .insertInto('shared_opencode_turns')
-      .values({
-        id: randomUUID(),
-        access_id: turn.accessId,
-        user_id: turn.userId,
-        session_id: turn.sessionId,
-        model: turn.model,
-      })
       .execute();
   }
 

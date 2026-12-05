@@ -85,7 +85,8 @@ export function ManagedAiAccountsView({ client }: { client: VerityClient }) {
       ? 0
       : sharedAccess.allMembers
         ? (shared?.people.length ?? 0)
-        : sharedAccess.grantees.length;
+        : (shared?.people.filter((person) => sharedAccess.grantees.includes(person.id)).length ??
+          0);
   const open = (id: string) =>
     router.push({ pathname: '/settings/services/managed-ai-accounts/[id]', params: { id } });
 

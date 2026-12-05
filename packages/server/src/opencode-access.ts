@@ -1,4 +1,4 @@
-import type { EventStore } from '@verity/store';
+import { SealedError, type EventStore } from '@verity/store';
 import { legacyAdministratorId } from './view-state-routes.js';
 
 type Store = Pick<EventStore, 'userProviderConnections' | 'sharedOpenCode'>;
@@ -26,8 +26,9 @@ export async function openCodeProviderFor(
   store: Store,
   userId: string,
 ): Promise<OpenCodeProvider | undefined> {
+  // OpenCode is one account per person; their oldest, as everywhere here.
   const own = (await store.userProviderConnections.status(userId)).find(
-    (connection) => connection.provider === 'opencode' && connection.isDefault,
+    (connection) => connection.provider === 'opencode',
   );
   if (own !== undefined)
     return { source: 'own', id: own.id, baseUrl: own.baseUrl, models: own.models };
@@ -49,7 +50,7 @@ export async function openCodeAccessFor(
   store: Store,
   userId: string,
 ): Promise<OpenCodeAccess | undefined> {
-  const own = await store.userProviderConnections.get(userId, 'opencode');
+  const [own] = await store.userProviderConnections.connectionsOf(userId, 'opencode');
   if (own !== undefined)
     return {
       source: 'own',
@@ -60,8 +61,23 @@ export async function openCodeAccessFor(
     };
   if (userId === legacyAdministratorId || !(await store.sharedOpenCode.isGranted(userId)))
     return undefined;
-  const shared = await store.sharedOpenCode.credential();
+  const shared = await sharedCredential(store);
   return shared === undefined ? undefined : { source: 'shared', ...shared };
+}
+
+/**
+ * The shared key, or none when it cannot be read (a key from before a key
+ * rotation): granted people then have no OpenCode rather than every turn and
+ * projection failing. A sealed store still says so.
+ */
+async function sharedCredential(store: Store) {
+  try {
+    return await store.sharedOpenCode.credential();
+  } catch (error) {
+    if (error instanceof SealedError) throw error;
+    console.warn(`verity: the shared OpenCode key cannot be read: ${String(error)}`);
+    return undefined;
+  }
 }
 
 /**
@@ -88,7 +104,7 @@ export async function openCodeAccessByPerson(
     });
   }
   const granted = await store.sharedOpenCode.grantedUserIds();
-  const shared = granted.length === 0 ? undefined : await store.sharedOpenCode.credential();
+  const shared = granted.length === 0 ? undefined : await sharedCredential(store);
   if (shared === undefined) return result;
   for (const userId of granted) {
     if (seen.has(userId) || userId === legacyAdministratorId) continue;

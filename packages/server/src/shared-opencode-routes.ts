@@ -28,6 +28,15 @@ const usageQuery = z.object({ days: z.enum(['7', '30']).default('7') }).strict()
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** Scheme, host and port: where a key is sent. */
+const origin = (url: string): string => {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return url;
+  }
+};
+
 /**
  * The shared OpenCode access (ADR 0023 §3b): one upstream key the administrator
  * provides to selected people or every member, and its use per person. Unlisted
@@ -115,8 +124,15 @@ export function installSharedOpenCode(
     unsealed();
     const input = saveBody.safeParse(request.body);
     if (!input.success) return reply.code(400).send({ error: 'invalid OpenCode access' });
-    const apiKey = input.data.apiKey ?? (await shared().credential())?.apiKey;
-    if (apiKey === undefined) return reply.code(400).send({ error: 'an API key is required' });
+    // The stored key only ever goes to the host it was given for: a new
+    // address needs its key again, or an address change could send it anywhere.
+    const stored = input.data.apiKey === undefined ? await shared().credential() : undefined;
+    if (
+      input.data.apiKey === undefined &&
+      (stored === undefined || origin(stored.baseUrl) !== origin(input.data.baseUrl))
+    )
+      return reply.code(400).send({ error: 'enter the API key for this address' });
+    const apiKey = input.data.apiKey ?? stored!.apiKey;
     let models: string[];
     try {
       models = await services.listOpenCodeModels(input.data.baseUrl, apiKey);
@@ -154,7 +170,9 @@ export function installSharedOpenCode(
   app.put('/shared-opencode/all-members', async (request, reply) => {
     const userId = viewerId(request);
     if (!(await administrator(userId))) return reply.code(403).send({ error: 'forbidden' });
-    const { allMembers } = allMembersBody.parse(request.body);
+    const body = allMembersBody.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'invalid change' });
+    const { allMembers } = body.data;
     const access = await shared().status();
     if (access === undefined) return reply.code(404).send({ error: 'no shared access' });
     let changed = false;
@@ -168,8 +186,11 @@ export function installSharedOpenCode(
   app.put('/shared-opencode/grants/:userId', async (request, reply) => {
     const userId = viewerId(request);
     if (!(await administrator(userId))) return reply.code(403).send({ error: 'forbidden' });
-    const { userId: person } = grantParams.parse(request.params);
-    const { granted } = grantBody.parse(request.body);
+    const params = grantParams.safeParse(request.params);
+    const body = grantBody.safeParse(request.body);
+    if (!params.success || !body.success) return reply.code(400).send({ error: 'invalid grant' });
+    const person = params.data.userId;
+    const { granted } = body.data;
     if (granted && (person === legacyAdministratorId || !(await store.isActiveLocalUser(person))))
       return reply.code(400).send({ error: 'this person cannot be given the shared access' });
     const access = await shared().status();
@@ -193,7 +214,9 @@ export function installSharedOpenCode(
     reply.header('cache-control', 'no-store');
     if (!(await administrator(viewerId(request))))
       return reply.code(403).send({ error: 'forbidden' });
-    const { days } = usageQuery.parse(request.query ?? {});
+    const query = usageQuery.safeParse(request.query ?? {});
+    if (!query.success) return reply.code(400).send({ error: 'days must be 7 or 30' });
+    const { days } = query.data;
     const rows = await shared().usage(new Date(Date.now() - Number(days) * DAY_MS));
     const names = await store.userProfiles.displayNames([...new Set(rows.map((r) => r.userId))]);
     const people = new Map<
