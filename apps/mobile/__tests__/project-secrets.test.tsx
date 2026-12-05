@@ -196,6 +196,7 @@ it('names someone else’s “Only me” secret as theirs, without a rule to cha
   expect(await screen.findByText('Only the person who chose “Only me”')).toBeTruthy();
   expect(screen.queryByText('Only you')).toBeNull();
   expect(screen.queryByText('Replace value')).toBeNull();
+  expect(screen.queryByText('Use in other projects')).toBeNull();
   // Managers may still delete it.
   expect(screen.getByText('Delete secret')).toBeTruthy();
 });

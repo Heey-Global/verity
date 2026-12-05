@@ -15,7 +15,7 @@ import {
 } from '../../../../components/settings/SettingsChrome';
 import { Row } from '../../../../components/ui';
 import { createVerityClient } from '../../../../lib/client';
-import { safeSecretErrorMessage, usageLabel } from '../../../../lib/safeSecrets';
+import { safeSecretErrorMessage, secretUsageText } from '../../../../lib/safeSecrets';
 import { projectIdParam } from '../../../../lib/useProjectDetail';
 
 export default function SecretProjectsScreen() {
@@ -93,7 +93,7 @@ export function SecretProjectsView({
       <SettingsGroup
         title={secret?.name ?? 'Secret'}
         description={`Projects where you can manage are listed. There, the same rule applies: ${
-          secret === undefined ? '' : usageLabel[secret.usage]
+          secret === undefined ? '' : secretUsageText(secret)
         }. Turning a project off ends the approvals given for the secret there.`}
       >
         <SettingsListPanel>
@@ -108,7 +108,10 @@ export function SecretProjectsView({
                 key={project.id}
                 label={projectTitle(project)}
                 value={sharedWith.includes(project.id)}
-                disabled={busy !== null || secret === undefined}
+                // Ending a share needs Manage on one side; this side is the secret's own.
+                disabled={
+                  busy !== null || secret === undefined || project.viewer?.canManage !== true
+                }
                 onValueChange={(on) => void toggle(project.id, on)}
               />
             ))

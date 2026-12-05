@@ -207,7 +207,8 @@ export function ProjectSecretView({
           onSelect={(usage) => void changeUsage(usage)}
         />
       )}
-      {fromElsewhere ? null : (
+      {/* Only the owner shares an "Only me" secret (ADR 0035). */}
+      {fromElsewhere || ownersOnly ? null : (
         <SettingsGroup title="Projects">
           <SettingsListPanel>
             <SettingsNavRow

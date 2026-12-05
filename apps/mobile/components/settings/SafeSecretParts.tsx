@@ -132,6 +132,7 @@ export function SecretValueSheet({
     setValue('');
     setUsage('code');
     setError(undefined);
+    setKeyChanged(false);
     safeKeyChanged(client, projectId)
       .then((changed) => {
         if (active) setKeyChanged(changed);
