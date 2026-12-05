@@ -45,7 +45,7 @@ const managedProviderAccountsSchema = z.object({
 export type ManagedProviderAccounts = z.infer<typeof managedProviderAccountsSchema>;
 
 /** The shared OpenCode access as its administrator sees it (ADR 0023 §3b). */
-export const sharedOpenCodeAccessSchema = z.object({
+const sharedOpenCodeAccessSchema = z.object({
   id: z.string(),
   label: z.string().nullable(),
   baseUrl: z.string(),
