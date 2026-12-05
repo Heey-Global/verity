@@ -110,6 +110,12 @@ export const restrictSafeSecretDeletionMigration: Migration = {
       throw new Error(
         '0263_restrict_safe_secret_deletion cannot be reverted while rule changes are recorded',
       );
+    const privateAliases = await sql`select 1 from safe_secret_id_reservations
+      where private_name is not null limit 1`.execute(db);
+    if (privateAliases.rows.length > 0)
+      throw new Error(
+        '0263_restrict_safe_secret_deletion cannot be reverted while private aliases are reserved',
+      );
     await sql`drop table safe_secret_id_reservations`.execute(db);
     await sql`alter table safe_secrets drop constraint safe_secrets_key_id_fkey,
       add constraint safe_secrets_key_id_fkey

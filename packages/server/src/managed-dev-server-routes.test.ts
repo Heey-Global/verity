@@ -89,9 +89,10 @@ function agentApp(
     eventStore: {
       listRunningTurns: async () => [],
       safeSecrets: {
-        retiredPrivateNames: async () => retired,
-        list: async () =>
-          hiddenAliases.map((name) => ({ name, owner: { kind: 'person', personId: owner } })),
+        hiddenPrivateNames: async (_projectId: string, personId: string | null) => [
+          ...retired,
+          ...(personId === owner ? [] : hiddenAliases),
+        ],
       },
       getSession: async (id: string) =>
         id === 's1' ? { projectId: 'p1' } : id === 'foreign' ? { projectId: 'p2' } : undefined,

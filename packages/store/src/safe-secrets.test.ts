@@ -328,6 +328,13 @@ it('reverts 0261 only while no secret change is recorded', async () => {
       }),
     );
     await sql`delete from secret_audit_events where sequence = 1`.execute(raw.db);
+    const rollbackWithPrivateAlias = await migrator.migrateTo('0262_shared_opencode_turn_identity');
+    expect(rollbackWithPrivateAlias.error).toEqual(
+      expect.objectContaining({
+        message: expect.stringContaining('while private aliases are reserved'),
+      }),
+    );
+    await raw.db.deleteFrom('safe_secret_id_reservations').where('id', '=', personal.id).execute();
     const blocked = await migrator.migrateTo('0260_shared_opencode_access');
     expect(blocked.error).toEqual(
       expect.objectContaining({ message: expect.stringContaining('cannot be reverted') }),

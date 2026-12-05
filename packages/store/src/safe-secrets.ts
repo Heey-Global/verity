@@ -232,26 +232,36 @@ export class SafeSecretStore {
     return row === undefined ? undefined : toRow(row);
   }
 
-  /** Private aliases can linger in managed-server mappings after deletion. */
-  async retiredPrivateNames(projectId: string): Promise<string[]> {
-    const rows = await this.db
-      .selectFrom('safe_secret_id_reservations as reservation')
-      .select('private_name')
+  /** Use one snapshot for active personal aliases and deleted aliases still in mappings. */
+  async hiddenPrivateNames(projectId: string, personId: string | null): Promise<string[]> {
+    let active = this.db
+      .selectFrom('safe_secrets')
+      .select('name')
       .where('project_id', '=', projectId)
-      .where('private_name', 'is not', null)
-      .where((eb) =>
-        eb.not(
-          eb.exists(
-            eb
-              .selectFrom('safe_secrets')
-              .select('id')
-              .whereRef('safe_secrets.project_id', '=', 'reservation.project_id')
-              .whereRef('safe_secrets.name', '=', 'reservation.private_name'),
-          ),
-        ),
+      .where('owner_kind', '=', 'person');
+    if (personId !== null) active = active.where('owner_id', '!=', personId);
+    const rows = await active
+      .unionAll((eb) =>
+        eb
+          .selectFrom('safe_secret_id_reservations as reservation')
+          .select('private_name as name')
+          .where('project_id', '=', projectId)
+          .where('private_name', 'is not', null)
+          .where((eb) =>
+            eb.not(
+              eb.exists(
+                eb
+                  .selectFrom('safe_secrets')
+                  .select('id')
+                  .whereRef('safe_secrets.project_id', '=', 'reservation.project_id')
+                  .whereRef('safe_secrets.name', '=', 'reservation.private_name'),
+              ),
+            ),
+          )
+          .$narrowType<{ name: string }>(),
       )
       .execute();
-    return rows.flatMap(({ private_name }) => (private_name === null ? [] : [private_name]));
+    return rows.map(({ name }) => name);
   }
 
   /** The owner's data key, or undefined before its first secret. */
