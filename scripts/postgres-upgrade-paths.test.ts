@@ -74,11 +74,14 @@ describe('a further PostgreSQL upgrade path', () => {
   });
 
   it('is not offered across two majors or from the new one', async () => {
-    expect(await offeredPostgresUpgrade(docker, server, last.major - 1, next.major)).toHaveProperty(
-      'refused',
+    const none = (from: number, to: number) => ({
+      refused: `this release offers no upgrade from PostgreSQL ${String(from)} to ${String(to)}`,
+    });
+    expect(await offeredPostgresUpgrade(docker, server, last.major - 1, next.major)).toEqual(
+      none(last.major - 1, next.major),
     );
-    expect(await offeredPostgresUpgrade(docker, server, next.major, next.major + 1)).toHaveProperty(
-      'refused',
+    expect(await offeredPostgresUpgrade(docker, server, next.major, next.major + 1)).toEqual(
+      none(next.major, next.major + 1),
     );
   });
 });
