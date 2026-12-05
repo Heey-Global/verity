@@ -439,7 +439,7 @@ const FINGERPRINT_QUERY = `with items(x) as (
   where c.relkind in ('r', 'p', 'v', 'm') and a.attnum > 0 and not a.attisdropped
     and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_(toast|temp)'
   union all
-  select 'constraint:' || n.nspname || '.' || co.conname || ':' || co.contype
+  select 'constraint:' || n.nspname || '.' || co.conname || ':' || co.contype::text
   from pg_constraint co join pg_namespace n on n.oid = co.connamespace
   where n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_(toast|temp)'
   union all
