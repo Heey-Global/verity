@@ -652,12 +652,25 @@ export class SafeSecretStore {
     });
   }
 
+  /** The projects of the person's "Only me" secrets that are shared into this project. */
+  async sharedOwnedByPersonFrom(tx: Tx, projectId: string, personId: string): Promise<string[]> {
+    const rows = await tx
+      .selectFrom('safe_secret_shares')
+      .innerJoin('safe_secrets', 'safe_secrets.id', 'safe_secret_shares.secret_id')
+      .select('safe_secrets.project_id')
+      .distinct()
+      .where('safe_secret_shares.project_id', '=', projectId)
+      .where('safe_secrets.owner_kind', '=', 'person')
+      .where('safe_secrets.owner_id', '=', personId)
+      .execute();
+    return rows.map(({ project_id }) => project_id);
+  }
+
   /**
    * Called by member removal like {@link deleteOwnedByPerson}: the person's "Only me"
    * secrets from other projects stop being available in the project they leave. Only
-   * that project is locked. Records in the home projects' audit chains are ordered by the
-   * audit log's own per-project lock; a concurrent share cannot hold that lock while
-   * waiting for this project, because it locks both projects before it records.
+   * that project is locked; the caller takes the audit chain locks of every project it
+   * records in first, in ID order (see {@link sharedOwnedByPersonFrom}).
    */
   async unshareOwnedByPerson(
     tx: Tx,

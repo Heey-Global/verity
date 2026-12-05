@@ -105,6 +105,21 @@ function buildEvent(
 }
 
 /**
+ * Takes the per-project append locks in ID order. A transaction that appends to several
+ * chains without holding their project locks takes them all here first, so two such
+ * transactions cannot each hold one chain while waiting for the other's.
+ */
+export async function lockSecretAuditChains(
+  exec: SecretAuditTxn,
+  projectIds: readonly string[],
+): Promise<void> {
+  for (const projectId of [...new Set(projectIds)].sort())
+    await sql`select pg_advisory_xact_lock(hashtext(${`verity.secret-audit:${projectId}`}))`.execute(
+      exec,
+    );
+}
+
+/**
  * Append one event on the given executor (a db handle or an open transaction). Serializes appends
  * per project with an advisory lock so the sequence and hash chain stay strictly monotonic; the lock
  * releases when the enclosing transaction commits or rolls back. Callers that pass a shared
@@ -114,9 +129,7 @@ async function appendEventWithin(
   exec: SecretAuditTxn,
   input: SecretAuditEventInput,
 ): Promise<SecretAuditEvent> {
-  await sql`select pg_advisory_xact_lock(hashtext(${`verity.secret-audit:${input.projectId}`}))`.execute(
-    exec,
-  );
+  await lockSecretAuditChains(exec, [input.projectId]);
   const previous = await exec
     .selectFrom('secret_audit_events')
     .select(['sequence', 'event_hash'])

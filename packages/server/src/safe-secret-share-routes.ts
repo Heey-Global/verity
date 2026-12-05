@@ -15,6 +15,7 @@ import { z } from 'zod';
 
 import { revokeSharedSecretGrants } from './brokered-http-grants.js';
 import { recordSafeSecretChange, type SafeSecretRouteContext } from './safe-secret-routes.js';
+import { lockSecretAuditChains } from './secret-audit-log.js';
 import { viewerId } from './view-state-routes.js';
 
 const projectId = z.string().min(1).max(200);
@@ -56,6 +57,10 @@ export function memberSecretCleanup(
   audit: SafeSecretRouteContext['audit'] | undefined,
 ) {
   return async (tx: Kysely<Database>, projectId: string, userId: string, actorId: string) => {
+    // Records go to the home projects' chains too; take every chain lock up front, in
+    // order, so concurrent removals from two projects cannot wait on each other.
+    const homes = await store.safeSecrets.sharedOwnedByPersonFrom(tx, projectId, userId);
+    await lockSecretAuditChains(tx, [projectId, ...homes]);
     await store.safeSecrets.deleteOwnedByPerson(
       tx,
       projectId,
