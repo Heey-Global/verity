@@ -451,5 +451,13 @@ describe('createDefaultDopplerNames', () => {
       listNames: async () => [],
     });
     await expect(broken('p1', 'lena')).rejects.toThrow('database unavailable');
+    const faulty = createDefaultDopplerNames({
+      getProjectBindings: async () => [binding],
+      credentialFor: async () => Buffer.from('dp.st.token'),
+      listNames: async () => {
+        throw new TypeError('lister bug');
+      },
+    });
+    await expect(faulty('p1', 'lena')).rejects.toThrow('lister bug');
   });
 });

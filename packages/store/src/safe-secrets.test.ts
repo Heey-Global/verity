@@ -1,4 +1,8 @@
+import { sql } from 'kysely';
+import { Migrator } from 'kysely/migration';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+
+import { migrationProvider } from './migrations.js';
 
 import {
   DuplicateSafeSecretError,
@@ -8,7 +12,7 @@ import {
   SafeSecretProjectGoneError,
   SafeSecretStore,
 } from './safe-secrets.js';
-import { createTestDb, truncateAll, type TestDb } from './testing.js';
+import { createRawDb, createTestDb, truncateAll, type TestDb } from './testing.js';
 
 let ctx: TestDb;
 let secrets: SafeSecretStore;
@@ -251,4 +255,35 @@ describe('SafeSecretStore', () => {
     ).rejects.toThrow();
     expect(await secrets.list('p1')).toEqual([]);
   });
+});
+
+// A recorded change sits inside a project's hash chain; reverting the kind would delete
+// it and break every later link, which reads as tampering. Without one, 0260 reverts.
+it('reverts 0260 only while no secret change is recorded', async () => {
+  const raw = createRawDb();
+  try {
+    const migrator = new Migrator({ db: raw.db, provider: migrationProvider });
+    const latest = await migrator.migrateToLatest();
+    if (latest.error) throw new Error('Migration failed', { cause: latest.error });
+    const recordChange = () =>
+      sql`insert into secret_audit_events
+        (project_id, sequence, kind, event_json, prev_hash, event_hash, recorded_at)
+        values ('p1', 0, 'secret_changed', '{}', ${'0'.repeat(64)}, ${'1'.repeat(64)}, now())`.execute(
+        raw.db,
+      );
+    await recordChange();
+    const blocked = await migrator.migrateTo('0259_provider_sign_in_state');
+    expect(blocked.error).toEqual(
+      expect.objectContaining({ message: expect.stringContaining('cannot be reverted') }),
+    );
+    await sql`delete from secret_audit_events`.execute(raw.db);
+    const reverted = await migrator.migrateTo('0259_provider_sign_in_state');
+    if (reverted.error) throw new Error('Downgrade failed', { cause: reverted.error });
+    await expect(recordChange()).rejects.toThrow();
+    const again = await migrator.migrateToLatest();
+    if (again.error) throw new Error('Migration failed', { cause: again.error });
+    await recordChange();
+  } finally {
+    await raw.close();
+  }
 });

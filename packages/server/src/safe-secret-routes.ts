@@ -107,9 +107,10 @@ export function createDefaultDopplerNames(options: {
     }
     try {
       return await options.listNames({ ...scope, token });
-    } catch {
+    } catch (error) {
       // The lister reports a refused token and an unreachable Doppler alike.
-      return undefined;
+      if (error instanceof DopplerSecretResolutionError) return undefined;
+      throw error;
     } finally {
       token.fill(0);
     }
@@ -270,7 +271,10 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
         reply.code(201);
         return view(created);
       } catch (error) {
-        if (error instanceof SafeOwnerKeyChangedError && attempt === 0) continue;
+        if (error instanceof SafeOwnerKeyChangedError) {
+          if (attempt === 0) continue;
+          return refuse(reply, 409, 'secret_changed', 'Save the secret again.');
+        }
         if (error instanceof DuplicateSafeSecretError) return nameTaken();
         // The app chose the ID and bound the value to it; it encrypts again under a new one.
         if (error instanceof SafeSecretIdTakenError)
