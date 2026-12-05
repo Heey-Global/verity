@@ -42,8 +42,12 @@ function secretSourceLabel(source: Request['secretSource']): string | undefined 
 
 /** Plain words read better than quoted tokens. Quotes stay whenever a token could blur
  *  where one argument ends and the next begins, so the approved command stays exact. */
+// Printable ASCII only: blank-looking characters elsewhere (U+3164, U+2800, U+200B)
+// would let one argument read as several.
+const PLAIN_TOKEN = /^[A-Za-z0-9._,:=@+%/-]+$/;
+
 function readableCommand(summary: TrustedCliSummary): string {
-  return summary.command.every((token) => /^[^\s"'\\]+$/u.test(token))
+  return summary.command.every((token) => PLAIN_TOKEN.test(token))
     ? spellOutValue(summary.command.join(' '))
     : spellOutValue(trustedCliCommandLine(summary));
 }

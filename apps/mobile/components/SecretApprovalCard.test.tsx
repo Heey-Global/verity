@@ -92,6 +92,18 @@ it('keeps quotes when an argument could blur into the next', () => {
   );
 
   expect(screen.getByText('"deploy" "release notes"')).toBeTruthy();
+  render(
+    <SecretApprovalCard
+      request={{
+        tool: 'verity_secret_run',
+        input: {
+          command: ['deploy', 'release\u3164notes'],
+          secrets: [{ secretAlias: 'API_KEY', env: 'API_KEY' }],
+        },
+      }}
+    />,
+  );
+  expect(screen.getByText('"deploy" "release\u3164notes"')).toBeTruthy();
 });
 
 // The command is the line the person approves; a reordering control in an argument
