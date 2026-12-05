@@ -654,7 +654,10 @@ export class SafeSecretStore {
 
   /**
    * Called by member removal like {@link deleteOwnedByPerson}: the person's "Only me"
-   * secrets from other projects stop being available in the project they leave.
+   * secrets from other projects stop being available in the project they leave. Only
+   * that project is locked. Records in the home projects' audit chains are ordered by the
+   * audit log's own per-project lock; a concurrent share cannot hold that lock while
+   * waiting for this project, because it locks both projects before it records.
    */
   async unshareOwnedByPerson(
     tx: Tx,

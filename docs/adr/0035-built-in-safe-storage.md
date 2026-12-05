@@ -77,7 +77,9 @@ Sharing fails when the target project already has a built-in secret of that
 name or its default Doppler binding has one, the same check as when adding.
 Only the owner shares an "Only me" secret, and a shared secret switches to
 "Only me" only after its shares end. The secret stays managed in its own
-project; the target lists it as shared from there. Managers of either project
+project; the target lists it as shared from there, and the secret's project
+lists the projects it is shared into so that its managers can end a share
+without rights in the target. Managers of either project
 can end a share. Ending it ends the standing approvals and saved dev-server
 approvals given for the secret in that project, and sharing again does not
 revive them. Both projects' audit chains record a share and its end. A member
