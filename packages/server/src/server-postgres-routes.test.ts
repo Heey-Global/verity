@@ -317,6 +317,36 @@ describe('the pre-update backup', () => {
     });
   });
 
+  it('keeps a newer request prepared when an older attempt finishes late', async () => {
+    const dataRoot = await mkdtemp(join(tmpdir(), 'pg-preparation-'));
+    try {
+      let finishFirst!: (error: Error) => void;
+      const capturePreUpdate = vi
+        .fn<() => Promise<void>>()
+        .mockImplementationOnce(() => new Promise((_resolve, reject) => (finishFirst = reject)))
+        // The newer request's snapshot is still running when the older attempt ends.
+        .mockImplementation(() => new Promise(() => undefined));
+      const app = routes({}, true, {
+        backup: { takesPreUpdateSnapshots: async () => true, capturePreUpdate },
+        dataRoot,
+      });
+      await upgrade(app, body);
+      finishFirst(new Error('destination full'));
+      // The failure is visible at once; its record is still being written to disk.
+      await vi.waitFor(async () =>
+        expect((await preparationOf(app)).preparation).toMatchObject({ failure: 'backup-failed' }),
+      );
+      await upgrade(app, { ...body, idempotencyKey: 'pg-upgrade-2' });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect((await preparationOf(app)).preparation).toMatchObject({
+        idempotencyKey: 'pg-upgrade-2',
+        state: 'backing-up',
+      });
+    } finally {
+      await rm(dataRoot, { recursive: true, force: true });
+    }
+  });
+
   it('refuses a second upgrade while one is being backed up', async () => {
     const backup = backupService();
     const app = routes({}, true, { backup: backup.service });

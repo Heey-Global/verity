@@ -120,7 +120,7 @@ export function PostgresUpgradeOverlay({
       cancelled = true;
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [client, upgrade.idempotencyKey, updateId]);
+  }, [client, upgrade.idempotencyKey, upgrade.toMajor, updateId]);
 
   useEffect(() => {
     if (updateId === null) return;

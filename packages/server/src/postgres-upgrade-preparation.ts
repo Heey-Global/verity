@@ -120,6 +120,7 @@ export class PostgresUpgradePreparation {
   /** The key this process is preparing, from the snapshot through the hand-over; a
    *  record still `backing-up` otherwise was left by a Server that stopped mid-backup. */
   private preparing: string | null = null;
+  private attempts = 0;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly now: () => number;
 
@@ -236,12 +237,17 @@ export class PostgresUpgradePreparation {
     // The device promised a backup, and none would be taken: its user did not agree to that.
     else if (input.withoutBackup === false) throw new BackupUnavailableError();
     else backup = 'unavailable';
-    this.preparing = input.idempotencyKey;
+    const release = this.claim(input.idempotencyKey);
     let operation: UpdateOperation;
     try {
-      operation = await this.askUpdater(input, backup, backup === 'captured' ? capturedAt : null);
+      operation = await this.askUpdater(
+        input,
+        backup,
+        backup === 'captured' ? capturedAt : null,
+        release,
+      );
     } finally {
-      this.preparing = null;
+      release();
     }
     const record = this.record(input, 'handed-over', backup, null, operation.updateId);
     return { operation, preparation: this.viewOf(record) };
@@ -255,6 +261,7 @@ export class PostgresUpgradePreparation {
     input: PreparationRequest,
     backup: PreparationBackup,
     capturedAt: string | null,
+    release: () => void,
   ): Promise<UpdateOperation> {
     await this.persist(this.record(input, 'handing-over', backup, null, null, capturedAt));
     let operation: UpdateOperation;
@@ -264,11 +271,11 @@ export class PostgresUpgradePreparation {
       const failure = this.options.classify(error);
       // Released as the outcome becomes visible, so a device acting on it at once (going
       // on without a backup) is not told this key is still being prepared.
-      this.preparing = null;
+      release();
       await this.persist(this.record(input, 'failed', backup, failure, null, capturedAt));
       throw error;
     }
-    this.preparing = null;
+    release();
     await this.persist(
       this.record(input, 'handed-over', backup, null, operation.updateId, capturedAt),
     );
@@ -293,7 +300,7 @@ export class PostgresUpgradePreparation {
   private async capture(input: PreparationRequest): Promise<void> {
     // Claimed before the record exists: a status read in between must not take it for
     // a backup that a restart cut off.
-    this.preparing = input.idempotencyKey;
+    const release = this.claim(input.idempotencyKey);
     // Like every other step: an unwritable data directory does not stop the upgrade,
     // the record then lives in this process only.
     await this.persist(this.record(input, 'backing-up', null, null, null));
@@ -306,7 +313,7 @@ export class PostgresUpgradePreparation {
         const interrupted =
           error instanceof Error &&
           (error.name === 'AbortError' || error.message === 'Backup service is closed');
-        this.preparing = null;
+        release();
         await this.persist(
           this.record(
             input,
@@ -319,15 +326,26 @@ export class PostgresUpgradePreparation {
         return;
       }
       const capturedAt = new Date(this.now()).toISOString();
-      await this.askUpdater(input, 'captured', capturedAt).catch((error: unknown) =>
+      await this.askUpdater(input, 'captured', capturedAt, release).catch((error: unknown) =>
         this.options.onError?.(error),
       );
     };
     void settle()
       .catch((error: unknown) => this.options.onError?.(error))
-      .finally(() => {
-        this.preparing = null;
-      });
+      .finally(release);
+  }
+
+  /**
+   * Take the one preparation slot. The release frees it only while this attempt still
+   * holds it: an attempt released early, as its outcome became visible, must not later
+   * free a slot that a newer request has taken since.
+   */
+  private claim(key: string): () => void {
+    const attempt = ++this.attempts;
+    this.preparing = key;
+    return () => {
+      if (this.attempts === attempt) this.preparing = null;
+    };
   }
 
   private record(

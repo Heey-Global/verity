@@ -113,7 +113,10 @@ export function registerServerPostgresRoutes(
       upgrade: upgrade ?? null,
       // Whether starting the offer takes a snapshot first; the device warns when not.
       backup: await preparation.takesBackup(),
-      preparation: await preparation.status(upgrade).catch(() => null),
+      preparation: await preparation.status(upgrade).catch((error: unknown) => {
+        app.log.warn({ err: error }, 'PostgreSQL upgrade preparation is unreadable');
+        return null;
+      }),
     };
   });
 
