@@ -598,6 +598,12 @@ export class ManagedDevServerManager {
             await this.startEntry(context, entry, 'operator', true, person);
             return;
           }
+          const required = await this.authorizeRequestedSecrets(
+            project.id,
+            entry.secretBindings,
+            () => Promise.resolve(person),
+          );
+          if (required) this.assertOwnApproval(entry, 'operator', person);
           const updated = await this.servers.updateInstance(instance.id, { localAccess: true });
           if (updated?.state === 'running') await this.publish(project, updated);
           return;
@@ -1033,8 +1039,10 @@ export class ManagedDevServerManager {
     try {
       if (secretBindings.length > 0) {
         const queued = instance.detail === WAKING_DETAIL;
-        const approval = () =>
-          approvedManagedRunAuthority(this.options.store, instance, queued, runAs);
+        const approval = async () =>
+          by === 'recovery' && !(await managedRunProviderCurrent(this.options.store, instance))
+            ? undefined
+            : approvedManagedRunAuthority(this.options.store, instance, queued, runAs);
         const approvedAuthority = await approval();
         if (
           approvedAuthority === undefined ||

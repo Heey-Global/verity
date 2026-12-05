@@ -295,6 +295,24 @@ it('reverts 0261 only while no secret change is recorded', async () => {
     await expect(new SafeSecretStore(raw.db).create(newSecret())).rejects.toBeInstanceOf(
       SafeSecretIdTakenError,
     );
+    const personId = '00000000-0000-4000-8000-000000000001';
+    const store = new SafeSecretStore(raw.db);
+    const personal = await store.create(
+      newSecret({
+        id: 'personal',
+        usage: 'owner',
+        owner: { kind: 'person', personId },
+        ownerKey: { keyId: 'personal-key', wrapped: 'wrapped-personal-key' },
+        sealed: sealed('personal-key'),
+      }),
+    );
+    const rollback = await migrator.migrateTo('0262_shared_opencode_turn_identity');
+    expect(rollback.error).toEqual(
+      expect.objectContaining({
+        message: expect.stringContaining('while personal secrets exist'),
+      }),
+    );
+    await store.delete({ projectId: 'p1', id: personal.id, expectedVersion: personal.version });
     const blocked = await migrator.migrateTo('0260_shared_opencode_access');
     expect(blocked.error).toEqual(
       expect.objectContaining({ message: expect.stringContaining('cannot be reverted') }),

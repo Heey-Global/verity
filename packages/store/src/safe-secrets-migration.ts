@@ -95,6 +95,12 @@ export const restrictSafeSecretDeletionMigration: Migration = {
       foreign key (key_id) references safe_owner_keys(key_id) on delete no action`.execute(db);
   },
   async down(db: Kysely<unknown>): Promise<void> {
+    const personal =
+      await sql`select 1 from safe_secrets where owner_kind = 'person' limit 1`.execute(db);
+    if (personal.rows.length > 0)
+      throw new Error(
+        '0263_restrict_safe_secret_deletion cannot be reverted while personal secrets exist',
+      );
     await sql`drop table safe_secret_id_reservations`.execute(db);
     await sql`alter table safe_secrets drop constraint safe_secrets_key_id_fkey,
       add constraint safe_secrets_key_id_fkey

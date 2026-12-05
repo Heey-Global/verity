@@ -321,6 +321,9 @@ describe('project team routes', () => {
       requiredSecretPermission: undefined,
     });
     expect(await managedRunProviderCurrent(ctx.store, running)).toBe(false);
+    await setRights(true);
+    expect(await managedRunProviderCurrent(ctx.store, running)).toBe(false);
+    await setRights(false);
     await managed.approve(runningServer.id, {
       ...runningServer.seen,
       approvedBy: 'reader',

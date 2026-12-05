@@ -1,3 +1,4 @@
+import { originalSandboxUser } from './project-sandbox.js';
 import type { DopplerPerson } from './doppler-credential.js';
 import type { SecretAccess } from './secret-access.js';
 import { DopplerSecretResolutionError } from './doppler-secret-resolver.js';
@@ -184,8 +185,15 @@ export async function managedRunProviderCurrent(
     return false;
   }
   try {
-    await assertBuiltinSnapshotUsage(store, instance.projectId, snapshot, instance.lastRunUserId);
-    return true;
+    const required = await assertBuiltinSnapshotUsage(
+      store,
+      instance.projectId,
+      snapshot,
+      instance.lastRunUserId,
+    );
+    if (!required) return true;
+    const runner = instance.lastRunUserId ?? (await originalSandboxUser(store, instance.projectId));
+    return (await store.managedDevServers.get(instance.serverId))?.approvedBy === runner;
   } catch (error) {
     return error instanceof DopplerSecretResolutionError ? false : undefined;
   }
@@ -270,8 +278,7 @@ export async function approvedManagedRunAuthority(
   person: string | null,
 ): Promise<string | undefined> {
   const approval = await store.managedDevServers.approvedProviderAuthority(instance.serverId);
-  if (!queued) return approval;
-  if (approval !== instance.lastRunProviderAuthority) return undefined;
+  if (queued && approval !== instance.lastRunProviderAuthority) return undefined;
   return person === null ||
     (await store.managedDevServers.get(instance.serverId))?.approvedBy === person
     ? approval
