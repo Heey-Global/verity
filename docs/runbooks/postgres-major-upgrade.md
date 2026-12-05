@@ -243,7 +243,7 @@ stopped while you leave the volume as it is and ask for help in the project's
 issue tracker:
 
 ```sh
-docker ps --filter name=verity-managed-server --format '{{.Names}}'
+docker ps --filter 'name=^verity-managed-server(-g[0-9]+)?$' --format '{{.Names}}'
 docker stop <name from the list>
 ```
 
@@ -270,9 +270,10 @@ directories in the listing, and set `ID` to the first eight characters of the
 `updateId` if the damaged file still shows it, or else to today's date
 (`ID=$(date +%Y%m%d)`). Then move the damaged record aside.
 
-### Afterwards, in every case
+### Afterwards, once the database is settled
 
-Start the Updater again and check that the app shows the database version you
+Skip this while you wait for help with the Server stopped: the Updater would
+start the Server again. Otherwise start the Updater again and check that the app shows the database version you
 expect and that other updates are offered again:
 
 ```sh
