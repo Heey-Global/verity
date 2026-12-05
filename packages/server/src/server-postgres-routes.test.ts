@@ -398,6 +398,32 @@ describe('the pre-update backup', () => {
       // An Updater record that cannot be read settles nothing yet.
       const unread = routes({ readPostgresUpgrade: async () => undefined }, true, { dataRoot });
       expect((await preparationOf(unread)).preparation).toMatchObject({ state: 'backing-up' });
+      // Asked again with the same key, it hands over at once instead of taking a second
+      // snapshot of a database the Updater may already be quiescing.
+      const backup = backupService();
+      const requestPostgresUpgrade = vi.fn(async () => operation);
+      const retried = routes({ requestPostgresUpgrade }, true, {
+        backup: backup.service,
+        dataRoot,
+      });
+      expect((await upgrade(retried, body)).json()).toMatchObject({
+        operation,
+        preparation: { state: 'handed-over', backup: 'captured' },
+      });
+      expect(backup.service.capturePreUpdate).not.toHaveBeenCalled();
+      await writeFile(
+        join(dataRoot, 'postgres-upgrade-preparation.json'),
+        JSON.stringify({
+          format: 1,
+          idempotencyKey: body.idempotencyKey,
+          toMajor: 19,
+          state: 'handing-over',
+          backup: 'captured',
+          failure: null,
+          updateId: null,
+          updatedAt: '2026-12-05T07:59:00.000Z',
+        }),
+      );
       // No record since: the request never arrived, and nothing changed.
       const lost = routes({}, true, { dataRoot });
       expect((await preparationOf(lost)).preparation).toMatchObject({

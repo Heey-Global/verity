@@ -41,15 +41,14 @@ describe.skipIf(!adminUrl)('PostgreSQL upgrade fingerprint', () => {
     return name;
   };
   const fingerprint = async (name: string, timeZone: string): Promise<string> => {
-    // A server whose own defaults differ must not change the result: the check pins them.
+    // Other defaults first, then the check's own options exactly as `PGOPTIONS` carries
+    // them: the later setting wins, so differing defaults must not change the result.
     const client = new pg.Client({
       connectionString: urlOf(name),
-      options: `-c TimeZone=${timeZone} -c DateStyle=SQL,DMY -c extra_float_digits=0`,
+      options: `-c TimeZone=${timeZone} -c DateStyle=SQL,DMY -c extra_float_digits=0 ${POSTGRES_UPGRADE_FINGERPRINT.options}`,
     });
     await client.connect();
     try {
-      for (const option of POSTGRES_UPGRADE_FINGERPRINT.options.matchAll(/-c (\w+)=(\S+)/g))
-        await client.query(`select set_config($1, $2, false)`, [option[1], option[2]]);
       const result = await client.query<{ line: string }>(
         `select line from (${POSTGRES_UPGRADE_FINGERPRINT.query}) as fingerprint(line)`,
       );

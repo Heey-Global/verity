@@ -186,7 +186,10 @@ export class PostgresUpgradePreparation {
     // answers the same key with the same operation.
     const joined = current?.idempotencyKey === input.idempotencyKey ? current : null;
     let backup: PreparationBackup;
-    if (joined?.state === 'handed-over') backup = joined.backup ?? 'unavailable';
+    // Cut off while handing over, the Updater may already run it: ask again, the key
+    // makes that safe, and never take a second snapshot of a database it may be quiescing.
+    if (joined?.state === 'handed-over' || joined?.state === 'handing-over')
+      backup = joined.backup ?? 'unavailable';
     // A snapshot already taken for this key stays on record: only the hand-over failed.
     else if (input.withoutBackup === true)
       backup = joined?.backup === 'captured' ? 'captured' : 'skipped';
@@ -245,9 +248,12 @@ export class PostgresUpgradePreparation {
     // Claimed before the record exists: a status read in between must not take it for
     // a backup that a restart cut off.
     this.preparing = input.idempotencyKey;
+    const previous = this.memory;
     try {
       await this.write(this.record(input, 'backing-up', null, null, null));
     } catch (error) {
+      // Nothing started: the record must not read as a backup a restart cut off.
+      this.memory = previous;
       this.preparing = null;
       throw error;
     }
