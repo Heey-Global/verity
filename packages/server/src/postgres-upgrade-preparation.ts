@@ -100,6 +100,10 @@ export class PostgresUpgradePreparation {
   async status(): Promise<PostgresUpgradePreparationView | null> {
     const record = await this.read();
     if (record === null) return null;
+    return this.viewOf(record);
+  }
+
+  private viewOf(record: PreparationRecord): PostgresUpgradePreparationView {
     const view: PostgresUpgradePreparationView = {
       idempotencyKey: record.idempotencyKey,
       toMajor: record.toMajor,
@@ -147,12 +151,26 @@ export class PostgresUpgradePreparation {
       await this.capture(input);
       return { operation: null, preparation: await this.status() };
     } else backup = 'unavailable';
-    const operation = await this.options.handOver({
-      idempotencyKey: input.idempotencyKey,
-      toMajor: input.toMajor,
-    });
-    await this.write(this.record(input, 'handed-over', backup, null, operation.updateId));
-    return { operation, preparation: await this.status() };
+    const operation = await this.handOver(input);
+    // The Updater has it now; a record that cannot be written must not turn a started
+    // upgrade into a failed request.
+    const record = this.record(input, 'handed-over', backup, null, operation.updateId);
+    await this.persist(record);
+    return { operation, preparation: this.viewOf(record) };
+  }
+
+  /** Only the Updater's own fields: it refuses anything else. */
+  private handOver(input: PreparationRequest): Promise<UpdateOperation> {
+    return this.options.handOver({ idempotencyKey: input.idempotencyKey, toMajor: input.toMajor });
+  }
+
+  /** Writes the record; a failure is logged, and the in-memory copy still answers. */
+  private async persist(record: PreparationRecord): Promise<void> {
+    try {
+      await this.write(record);
+    } catch (error) {
+      this.options.onError?.(error);
+    }
   }
 
   /** Recorded before it starts, then run on its own: a snapshot takes minutes. */
@@ -171,17 +189,19 @@ export class PostgresUpgradePreparation {
         await this.options.backup!.capturePreUpdate();
       } catch (error) {
         this.options.onError?.(error);
-        await this.write(this.record(input, 'failed', null, 'backup-failed', null));
+        await this.persist(this.record(input, 'failed', null, 'backup-failed', null));
         return;
       }
+      let operation: UpdateOperation;
       try {
-        const operation = await this.options.handOver(input);
-        await this.write(this.record(input, 'handed-over', 'captured', null, operation.updateId));
+        operation = await this.handOver(input);
       } catch (error) {
         this.options.onError?.(error);
         const failure = this.options.refused(error) ? 'upgrade-refused' : 'updater-unavailable';
-        await this.write(this.record(input, 'failed', 'captured', failure, null));
+        await this.persist(this.record(input, 'failed', 'captured', failure, null));
+        return;
       }
+      await this.persist(this.record(input, 'handed-over', 'captured', null, operation.updateId));
     };
     void settle()
       .catch((error: unknown) => this.options.onError?.(error))
@@ -210,14 +230,17 @@ export class PostgresUpgradePreparation {
   }
 
   private async read(): Promise<PreparationRecord | null> {
+    // What this process wrote last is newest, even when writing it failed; the file
+    // speaks only for a Server that ran before this one.
     const file = this.options.file;
-    if (file === undefined) return this.memory;
+    if (file === undefined || this.memory !== null) return this.memory;
     let text: string;
     try {
       text = await readFile(file, 'utf8');
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-      throw error;
+      // Like a damaged record: it only ever described an earlier attempt.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.options.onError?.(error);
+      return null;
     }
     let json: unknown;
     try {

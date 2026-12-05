@@ -80,7 +80,17 @@ export function PostgresUpgradeOverlay({
         // before anything changes, so the database is untouched either way.
         setProgress({ kind: 'failed', reason: null, outcome: 'untouched' });
       else {
-        setProgress({ kind: 'running', step: 0 });
+        // The backup leaves Verity online. Offline here means the Server handed over
+        // between two reads and the transfer has begun; it reports the operation again
+        // once Verity is back.
+        const offline =
+          database === undefined &&
+          !(await client.getServerUpdates().then(
+            () => true,
+            () => false,
+          ));
+        if (cancelled) return;
+        setProgress({ kind: 'running', step: offline ? 2 : 0 });
         timer = setTimeout(() => void poll(), UPGRADE_POLL_MS);
       }
     };

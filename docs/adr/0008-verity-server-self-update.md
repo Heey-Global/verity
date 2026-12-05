@@ -609,7 +609,11 @@ A release offers a major upgrade only for a path listed in the catalog's
   sequences, roles, settings, extensions and functions. A table's content is the
   sum of every row's hash, so row order does not matter and no table is held in
   memory. The check pins the output settings (time zone, date, interval, float,
-  `bytea` and money formats), so both majors render every value identically. The volume must have room for a second
+  `bytea` and money formats), so both majors render every value identically.
+  It reads every row of both clusters inside the maintenance window, so it gets
+  the copy's time limit and lengthens the window roughly by two full scans. Paths
+  start at PostgreSQL 18, after the last change to default float output (12); a
+  future change in how a type renders would refuse the upgrade, never pass it. The volume must have room for a second
   cluster. A cluster holding databases other than the Server's and `postgres`
   is refused; the default `postgres` database is not carried over. The switch
   copies `pg_hba.conf`, `pg_ident.conf` and `postgresql.auto.conf`, because

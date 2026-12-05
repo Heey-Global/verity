@@ -1,5 +1,5 @@
 import Fastify, { type FastifyInstance } from 'fastify';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -309,6 +309,32 @@ describe('the pre-update backup', () => {
       preparation: { backup: 'unavailable' },
     });
     expect(backup.service.capturePreUpdate).not.toHaveBeenCalled();
+  });
+
+  it('answers with a started upgrade even when its record cannot be written', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'pg-preparation-'));
+    try {
+      // A file where the data directory should be: every write of the record fails.
+      const dataRoot = join(root, 'not-a-directory');
+      await writeFile(dataRoot, '');
+      const requestPostgresUpgrade = vi.fn(async () => operation);
+      const app = routes({ requestPostgresUpgrade }, true, { dataRoot });
+      const response = await upgrade(app, body);
+      expect(response.statusCode).toBe(202);
+      expect(response.json()).toMatchObject({ operation, preparation: { state: 'handed-over' } });
+      expect((await preparationOf(app)).preparation).toMatchObject({ state: 'handed-over' });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('hands the Updater only the fields it accepts', async () => {
+    const backup = backupService();
+    const requestPostgresUpgrade = vi.fn(async () => operation);
+    const app = routes({ requestPostgresUpgrade }, true, { backup: backup.service });
+    await upgrade(app, { ...body, withoutBackup: false });
+    backup.finish();
+    await vi.waitFor(() => expect(requestPostgresUpgrade).toHaveBeenCalledWith(body));
   });
 
   it('ends a snapshot that a Server restart cut off', async () => {

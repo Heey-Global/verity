@@ -27,6 +27,18 @@ const TAGS = {
   unknown: { intent: 'unknown', label: 'Unknown' },
 } as const;
 
+/** Why a started upgrade never reached the Updater; nothing was changed in each case. */
+const PREPARATION_FAILURES = {
+  'backup-failed':
+    'The backup failed, so nothing was changed. Start the upgrade again to retry the backup or to continue without one.',
+  'backup-interrupted':
+    'Verity restarted during the backup, so nothing was changed. Start the upgrade again.',
+  'upgrade-refused':
+    'The backup was created, but the upgrade is no longer offered. Nothing was changed.',
+  'updater-unavailable':
+    'The backup was created, but the update service could not be reached. Nothing was changed. Start the upgrade again.',
+} as const;
+
 const OFFLINE =
   'Verity will be offline while it copies and checks your data. This takes a few minutes or longer for large databases.';
 
@@ -183,6 +195,7 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
   const running = database.running;
   const offer = database.offer;
   const last = database.upgrade;
+  const preparation = database.preparation;
   const tag = TAGS[card.tag];
   return (
     <SettingsGroup title="Database">
@@ -203,6 +216,12 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
             />
           ) : null}
           {error ? <HintBox title="Upgrade not started" message={error} /> : null}
+          {preparation?.state === 'failed' && offer !== null && tracking === undefined ? (
+            <HintBox
+              title={`The upgrade to PostgreSQL ${String(preparation.toMajor)} did not start`}
+              message={PREPARATION_FAILURES[preparation.failure ?? 'updater-unavailable']}
+            />
+          ) : null}
           {last?.phase === 'reverted' && running?.major === last.fromMajor ? (
             <HintBox
               title={`The upgrade to PostgreSQL ${String(last.toMajor)} did not finish`}

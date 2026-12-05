@@ -399,6 +399,27 @@ describe('the backup before an upgrade', () => {
     await expect(screen.findByText('Creating backup', {}, { timeout: 1500 })).rejects.toThrow();
   });
 
+  it('says on the card when a backup left in the background failed', async () => {
+    const getServerDatabase = jest.fn().mockResolvedValue(on18);
+    const { key } = await startWithBackup(getServerDatabase);
+    getServerDatabase.mockResolvedValue({
+      ...on18,
+      preparation: preparation({ idempotencyKey: key, state: 'failed', failure: 'backup-failed' }),
+    });
+    fireEvent.press(screen.getByText('Back to Verity'));
+    expect(await screen.findByText('The upgrade to PostgreSQL 19 did not start')).toBeTruthy();
+    expect(screen.getByText(/The backup failed, so nothing was changed/)).toBeTruthy();
+  });
+
+  it('reads Verity going offline during the backup as the transfer', async () => {
+    const getServerDatabase = jest.fn().mockResolvedValue(on18);
+    const { client } = await startWithBackup(getServerDatabase);
+    getServerDatabase.mockRejectedValue(new Error('503'));
+    (client.getServerUpdates as jest.Mock).mockRejectedValue(new Error('503'));
+    expect(await screen.findByText('Upgrading database', {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.getByLabelText('Phase 3 of 4: Transfer data')).toBeTruthy();
+  });
+
   it('warns before an upgrade that takes no backup', async () => {
     const requestPostgresUpgrade = jest
       .fn()
