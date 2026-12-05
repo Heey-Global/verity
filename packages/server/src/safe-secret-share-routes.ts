@@ -28,7 +28,7 @@ function refuse(reply: FastifyReply, status: number, code: string, error: string
 }
 
 /** Both projects' audit chains record a share and its end, each naming the other. */
-export function recordShare(
+function recordShare(
   ctx: Pick<SafeSecretRouteContext, 'audit'> | undefined,
   userId: string,
   action: 'shared' | 'unshared',

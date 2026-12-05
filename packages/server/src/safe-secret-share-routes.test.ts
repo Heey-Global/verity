@@ -1,4 +1,5 @@
 import Fastify, { type FastifyInstance } from 'fastify';
+import rateLimit from '@fastify/rate-limit';
 import { EventStore, createSecretCipher } from '@verity/store';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import { verifySecretAuditChain, type SafeImportEnvelope } from '@verity/secret-contracts';
@@ -92,6 +93,8 @@ const safe: SafeStorageClient = {
 
 async function server(deps: Partial<SafeSecretRouteDeps> = {}): Promise<FastifyInstance> {
   const app = Fastify();
+  // As in the Server: every route sits behind the rate limiter.
+  await app.register(rateLimit, { max: 100, timeWindow: 60_000 });
   app.decorateRequest('localUserId', null);
   app.addHook('onRequest', async (request) => {
     request.localUserId = String(request.headers['x-test-user']);
