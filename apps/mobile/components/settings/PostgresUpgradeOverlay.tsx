@@ -151,8 +151,9 @@ export function PostgresUpgradeOverlay({
           upgrade={upgrade}
           onCancel={onFinished}
           onWithoutBackup={async () => {
-            setProgress({ kind: 'running', step: 1 });
+            // The new operation moves the screen on; until then the button shows it waits.
             await onWithoutBackup();
+            setProgress({ kind: 'running', step: 1 });
           }}
         />
       </Modal>

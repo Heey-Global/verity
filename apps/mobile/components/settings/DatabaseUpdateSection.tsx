@@ -216,7 +216,9 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
             />
           ) : null}
           {error ? <HintBox title="Upgrade not started" message={error} /> : null}
-          {preparation?.state === 'failed' && offer !== null && tracking === undefined ? (
+          {preparation?.state === 'failed' &&
+          preparation.toMajor === offer?.toMajor &&
+          tracking === undefined ? (
             <HintBox
               title={`The upgrade to PostgreSQL ${String(preparation.toMajor)} did not start`}
               message={PREPARATION_FAILURES[preparation.failure ?? 'updater-unavailable']}

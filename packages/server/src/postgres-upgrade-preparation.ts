@@ -146,7 +146,9 @@ export class PostgresUpgradePreparation {
     const joined = current?.idempotencyKey === input.idempotencyKey ? current : null;
     let backup: PreparationBackup;
     if (joined?.state === 'handed-over') backup = joined.backup ?? 'unavailable';
-    else if (input.withoutBackup === true) backup = 'skipped';
+    // A snapshot already taken for this key stays on record: only the hand-over failed.
+    else if (input.withoutBackup === true)
+      backup = joined?.backup === 'captured' ? 'captured' : 'skipped';
     else if (await this.takesBackup()) {
       await this.capture(input);
       return { operation: null, preparation: await this.status() };

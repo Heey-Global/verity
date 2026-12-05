@@ -283,11 +283,11 @@ describe('the pre-update backup', () => {
 
   it('records a refusal that arrives after the snapshot', async () => {
     const backup = backupService();
-    const app = routes(
-      { requestPostgresUpgrade: () => Promise.reject(new UpdaterRequestError(409, 'not-offered')) },
-      true,
-      { backup: backup.service },
-    );
+    const requestPostgresUpgrade = vi
+      .fn<() => Promise<UpdateOperation>>()
+      .mockRejectedValueOnce(new UpdaterRequestError(409, 'not-offered'))
+      .mockResolvedValue(operation);
+    const app = routes({ requestPostgresUpgrade }, true, { backup: backup.service });
     await upgrade(app, body);
     backup.finish();
     await vi.waitFor(async () =>
@@ -297,6 +297,10 @@ describe('the pre-update backup', () => {
         failure: 'upgrade-refused',
       }),
     );
+    // Going on after that is still backed: the snapshot was taken, only the hand-over failed.
+    expect((await upgrade(app, { ...body, withoutBackup: true })).json()).toMatchObject({
+      preparation: { state: 'handed-over', backup: 'captured' },
+    });
   });
 
   it('takes no snapshot while backups are paused or not set up', async () => {
