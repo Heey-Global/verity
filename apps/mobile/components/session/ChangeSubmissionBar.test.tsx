@@ -1,5 +1,5 @@
 import type { ChangeSubmissionState, VerityClient } from '@verity/mobile';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
 import { ChangeSubmissionBar } from './ChangeSubmissionBar';
 
@@ -42,7 +42,11 @@ it('asks the agent for a pull request when a member with Code opens one', async 
   const { api } = client([
     { submission: { status: 'waiting', submittedBy: mara, submittedAt: 1 }, viewerCanCode: true },
   ]);
-  const onOpenPullRequest = jest.fn(async () => true);
+  let finish!: (sent: boolean) => void;
+  const sending = new Promise<boolean>((resolve) => {
+    finish = resolve;
+  });
+  const onOpenPullRequest = jest.fn(() => sending);
   await render(
     <ChangeSubmissionBar
       client={api}
@@ -103,7 +107,11 @@ it('asks the agent once for two quick taps', async () => {
   const { api } = client([
     { submission: { status: 'waiting', submittedBy: mara, submittedAt: 1 }, viewerCanCode: true },
   ]);
-  const onOpenPullRequest = jest.fn(async () => true);
+  let finish!: (sent: boolean) => void;
+  const sending = new Promise<boolean>((resolve) => {
+    finish = resolve;
+  });
+  const onOpenPullRequest = jest.fn(() => sending);
   await render(
     <ChangeSubmissionBar
       client={api}
@@ -119,4 +127,5 @@ it('asks the agent once for two quick taps', async () => {
   await fireEvent.press(button);
   await waitFor(() => expect(onOpenPullRequest).toHaveBeenCalled());
   expect(onOpenPullRequest).toHaveBeenCalledTimes(1);
+  await act(() => finish(true));
 });

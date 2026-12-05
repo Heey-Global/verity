@@ -10,7 +10,7 @@ const source = readFileSync(join(__dirname, '../app/session/[id].tsx'), 'utf8');
 const start = source.indexOf('      {historyError && !hidesHistoryError ?');
 const end = source.indexOf('      {streamError && !hidesStreamError ?', start);
 if (start < 0 || end < 0) throw new Error('session history actions moved; update the markers');
-const compiled = ts.transpileModule(`const element = <>${source.slice(start, end)}</>;`, {
+const compiled = ts.transpileModule(`const element = <>${source.slice(start, end).trim()}</>;`, {
   compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const build = new Function(

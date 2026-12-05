@@ -116,7 +116,7 @@ describe('the Database group', () => {
   // The app updates most often and on its own, so it leads; the database
   // depends on the server and follows it.
   it('comes last, after the app and the server', async () => {
-    open({ getServerDatabase: jest.fn().mockResolvedValue(on18) });
+    await open({ getServerDatabase: jest.fn().mockResolvedValue(on18) });
     await screen.findByText('Version 18.7');
     const groups = ['App', 'Server', 'Database'];
     const headers = screen.getAllByRole('header').map((header) => header.props.children);

@@ -151,7 +151,7 @@ describe('useSessionIssueLink', () => {
   it('removes the link from the chip menu', async () => {
     const { client, refresh, openMenu } = await harness({ issue: branchIssue });
     expect(screen.getByRole('button', { name: 'Issue 123. Tap for issue actions.' })).toBeTruthy();
-    openMenu();
+    await openMenu();
     expect(screen.getByText('Open on GitHub')).toBeTruthy();
     expect(screen.getByText('Choose another issue')).toBeTruthy();
     await fireEvent.press(screen.getByText('Remove issue link'));
@@ -192,7 +192,7 @@ describe('useSessionIssueLink', () => {
   it('keeps the picker open with the reason when linking fails', async () => {
     const { client, openMenu } = await harness({ issue: branchIssue });
     client.setSessionIssueLink.mockRejectedValueOnce(new Error('issue #131 is closed'));
-    openMenu();
+    await openMenu();
     await fireEvent.press(screen.getByText('Choose another issue'));
     await fireEvent.press(await screen.findByRole('radio', { name: /^Update sign-in help text/ }));
     await fireEvent.press(screen.getByRole('button', { name: 'Link issue' }));
@@ -212,12 +212,12 @@ describe('useSessionIssueLink', () => {
 
   it('follows the list again once it moved on, also back to the issue that was removed', async () => {
     const { openMenu, relist } = await harness({ issue: branchIssue });
-    openMenu();
+    await openMenu();
     await fireEvent.press(screen.getByText('Remove issue link'));
     await waitFor(() => expect(screen.queryByText('#123')).toBeNull());
     // The list catches up with the removal, then another device links #123 again.
-    relist(null);
-    relist(branchIssue);
+    await relist(null);
+    await relist(branchIssue);
     expect(screen.getByRole('button', { name: 'Issue 123. Tap for issue actions.' })).toBeTruthy();
   });
 });

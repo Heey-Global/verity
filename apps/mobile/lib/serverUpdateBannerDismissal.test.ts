@@ -46,9 +46,21 @@ describe('server update banner dismissal', () => {
   });
 
   it('keeps the banner hidden until storage has answered, then shows it', async () => {
-    const { result } = await renderHook(() => useServerUpdateBannerDismissal('http://a', '4.54.0'));
-    expect(result.current.dismissed).toBe(true);
-    await waitFor(() => expect(result.current.dismissed).toBe(false));
+    let resolveRead!: (value: string | null) => void;
+    const pendingRead = new Promise<string | null>((resolve) => {
+      resolveRead = resolve;
+    });
+    const getItem = jest.spyOn(AsyncStorage, 'getItem').mockImplementationOnce(() => pendingRead);
+    try {
+      const { result } = await renderHook(() =>
+        useServerUpdateBannerDismissal('http://a', '4.54.0'),
+      );
+      expect(result.current.dismissed).toBe(true);
+      await act(() => resolveRead(null));
+      expect(result.current.dismissed).toBe(false);
+    } finally {
+      getItem.mockRestore();
+    }
   });
 });
 
