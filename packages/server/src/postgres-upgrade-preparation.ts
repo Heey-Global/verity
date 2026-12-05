@@ -115,7 +115,11 @@ export class PostgresUpgradePreparation {
    *   written since says it did.
    */
   async status(
-    latest?: { readonly updateId: string; readonly updatedAt: string } | null,
+    latest?: {
+      readonly updateId: string;
+      readonly toMajor: number;
+      readonly updatedAt: string;
+    } | null,
   ): Promise<PostgresUpgradePreparationView | null> {
     const record = await this.read();
     if (record === null) return null;
@@ -126,7 +130,10 @@ export class PostgresUpgradePreparation {
       this.preparing !== record.idempotencyKey &&
       latest !== undefined
     ) {
-      const taken = latest != null && Date.parse(latest.updatedAt) >= Date.parse(record.updatedAt);
+      const taken =
+        latest != null &&
+        latest.toMajor === record.toMajor &&
+        Date.parse(latest.updatedAt) >= Date.parse(record.updatedAt);
       return this.viewOf(
         taken
           ? { ...record, state: 'handed-over', updateId: latest.updateId }
