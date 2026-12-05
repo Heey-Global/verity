@@ -91,7 +91,9 @@ export function PostgresUpgradeOverlay({
         next.kind === 'unknown' &&
         ran != null &&
         ran.toMajor === upgrade.toMajor &&
-        Date.parse(ran.updatedAt) >= watchedSince - CLOCK_SKEW_MS
+        Date.parse(ran.updatedAt) >= watchedSince - CLOCK_SKEW_MS &&
+        // An attempt put back just before this one started is not this one.
+        !(ran.phase === 'reverted' && Date.parse(ran.updatedAt) < watchedSince)
       ) {
         setHandedOver(ran.updateId);
         return;

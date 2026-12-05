@@ -461,6 +461,29 @@ describe('the backup before an upgrade', () => {
     ).toBeTruthy();
   });
 
+  it('does not take an attempt put back just before for this one', async () => {
+    jest.useFakeTimers();
+    try {
+      const getServerDatabase = jest.fn().mockResolvedValue(on18);
+      await startWithBackup(getServerDatabase);
+      getServerDatabase.mockResolvedValue({
+        ...on18,
+        preparation: null,
+        upgrade: {
+          ...upgrade('reverted', 'copy differs'),
+          updatedAt: new Date(Date.now() - 60_000).toISOString(),
+        },
+      });
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3_000);
+      });
+      expect(screen.getByText('Creating backup')).toBeTruthy();
+      expect(screen.queryByText('copy differs')).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('warns before an upgrade that takes no backup', async () => {
     const requestPostgresUpgrade = jest
       .fn()
