@@ -1,0 +1,177 @@
+import { describe, expect, it } from 'vitest';
+import {
+  BROKERED_SECRET_REFERENCE,
+  SAFE_SECRET_VALUE_MAX_BYTES,
+  safeImportBindingText,
+  safeImportBindingSchema,
+  safeImportEnvelopeSchema,
+  safeSecretAad,
+  safeSecretNameSchema,
+  safeSecretRecordSchema,
+  type SafeImportBinding,
+  type SafeSecretBinding,
+} from './index.js';
+
+/** Valid standard base64 of `bytes` zero bytes. */
+const base64 = (bytes: number) =>
+  'A'.repeat(Math.floor(bytes / 3) * 4) + ['', 'AA==', 'AAA='][bytes % 3];
+
+const record = {
+  id: 'sec_1',
+  projectId: 'shop',
+  name: 'STRIPE_SECRET_KEY',
+  usage: 'code',
+  owner: { kind: 'project', projectId: 'shop' },
+  createdBy: 'anna',
+  sharedWith: ['website'],
+  version: 1,
+  keyId: 'dek_shop_1',
+  nonce: base64(12),
+  ciphertext: base64(48),
+  createdAt: '2026-12-05T10:00:00.000Z',
+  updatedAt: '2026-12-05T10:00:00.000Z',
+  updatedBy: 'anna',
+};
+
+describe('safeSecretRecordSchema', () => {
+  it('accepts a project secret and an owner secret encrypted for its creator', () => {
+    expect(safeSecretRecordSchema.safeParse(record).success).toBe(true);
+    expect(
+      safeSecretRecordSchema.safeParse({
+        ...record,
+        usage: 'owner',
+        owner: { kind: 'person', personId: 'anna' },
+      }).success,
+    ).toBe(true);
+  });
+
+  // A record whose key owner does not follow its rule means a rule change skipped the
+  // re-encryption: an "Only me" value would still open with the project's key.
+  it.each([
+    ['owner rule under the project key', { usage: 'owner' }],
+    ['project rule under a person key', { owner: { kind: 'person', personId: 'anna' } }],
+    [
+      'owner rule under another person',
+      { usage: 'owner', owner: { kind: 'person', personId: 'max' } },
+    ],
+    ['another project key', { owner: { kind: 'project', projectId: 'website' } }],
+  ])('rejects %s', (_label, change) => {
+    expect(safeSecretRecordSchema.safeParse({ ...record, ...change }).success).toBe(false);
+  });
+
+  it('rejects sharing with the own project or twice with one project', () => {
+    expect(safeSecretRecordSchema.safeParse({ ...record, sharedWith: ['shop'] }).success).toBe(
+      false,
+    );
+    expect(
+      safeSecretRecordSchema.safeParse({ ...record, sharedWith: ['website', 'website'] }).success,
+    ).toBe(false);
+  });
+
+  it('has no field that could hold a plaintext value', () => {
+    expect(safeSecretRecordSchema.safeParse({ ...record, value: 'sk_live' }).success).toBe(false);
+  });
+});
+
+describe('safeSecretNameSchema', () => {
+  // Agents reach a built-in secret by the plain `NAME` reference of ADR 0031. A name the
+  // store accepts but the reference grammar reads differently could never be used.
+  it.each(['A', 'API_KEY', 'X9_Y', 'A'.repeat(128)])('%s is a plain reference', (name) => {
+    expect(safeSecretNameSchema.safeParse(name).success).toBe(true);
+    const match = BROKERED_SECRET_REFERENCE.exec(name);
+    expect(match?.slice(1)).toEqual([undefined, undefined, name]);
+  });
+
+  it.each(['', 'api_key', '1KEY', 'shop/prd/KEY', 'A-B', 'A'.repeat(129)])('rejects %j', (name) => {
+    expect(safeSecretNameSchema.safeParse(name).success).toBe(false);
+  });
+});
+
+describe('safeSecretAad', () => {
+  const binding: SafeSecretBinding = {
+    id: 'sec_1',
+    name: 'API_KEY',
+    owner: { kind: 'project', projectId: 'shop' },
+    version: 2,
+    keyId: 'dek_1',
+  };
+  const changes: Record<keyof SafeSecretBinding, Partial<SafeSecretBinding>> = {
+    id: { id: 'sec_2' },
+    name: { name: 'OTHER_KEY' },
+    owner: { owner: { kind: 'person', personId: 'shop' } },
+    version: { version: 3 },
+    keyId: { keyId: 'dek_2' },
+  };
+
+  // Each bound field must change the bytes; a field left out lets ciphertext move there.
+  it.each(Object.keys(changes) as (keyof SafeSecretBinding)[])('binds %s', (field) => {
+    expect(safeSecretAad({ ...binding, ...changes[field] })).not.toEqual(safeSecretAad(binding));
+  });
+
+  it('does not depend on property order', () => {
+    const reordered = Object.fromEntries(Object.entries(binding).reverse()) as SafeSecretBinding;
+    expect(safeSecretAad(reordered)).toEqual(safeSecretAad(binding));
+  });
+});
+
+describe('safe import', () => {
+  const binding: SafeImportBinding = {
+    projectId: 'shop',
+    secretId: 'sec_1',
+    name: 'API_KEY',
+    owner: { kind: 'project', projectId: 'shop' },
+    version: 1,
+    importKeyId: 'imp_1',
+  };
+
+  it('binds every field the app and the Safe agree on', () => {
+    expect(safeImportBindingSchema.safeParse(binding).success).toBe(true);
+    for (const field of Object.keys(safeImportBindingSchema.shape)) {
+      const changed = {
+        ...binding,
+        [field]:
+          field === 'owner'
+            ? { kind: 'person', personId: 'anna' }
+            : field === 'version'
+              ? 2
+              : field === 'name'
+                ? 'OTHER'
+                : 'other',
+      };
+      expect(safeImportBindingText(changed), field).not.toEqual(safeImportBindingText(binding));
+    }
+  });
+
+  it('accepts only a 32-byte ephemeral key and bounded ciphertext', () => {
+    for (const bytes of [31, 33]) {
+      expect(
+        safeImportEnvelopeSchema.safeParse({
+          version: 1,
+          suite: 'X25519-HKDF-SHA256-AES256GCM',
+          enc: base64(bytes),
+          ciphertext: base64(40),
+        }).success,
+        `${bytes} bytes`,
+      ).toBe(false);
+    }
+    const envelope = {
+      version: 1,
+      suite: 'X25519-HKDF-SHA256-AES256GCM',
+      enc: base64(32),
+      ciphertext: base64(40),
+    };
+    expect(safeImportEnvelopeSchema.safeParse(envelope).success).toBe(true);
+    expect(safeImportEnvelopeSchema.safeParse({ ...envelope, enc: base64(33) }).success).toBe(
+      false,
+    );
+    // Base64 counts in 3-byte blocks; the Safe checks the exact size after decrypting.
+    const largest = SAFE_SECRET_VALUE_MAX_BYTES + 16;
+    expect(
+      safeImportEnvelopeSchema.safeParse({ ...envelope, ciphertext: base64(largest) }).success,
+    ).toBe(true);
+    expect(
+      safeImportEnvelopeSchema.safeParse({ ...envelope, ciphertext: base64(largest + 3) }).success,
+    ).toBe(false);
+    expect(safeImportEnvelopeSchema.safeParse({ ...envelope, suite: 'P256' }).success).toBe(false);
+  });
+});

@@ -1,0 +1,177 @@
+import { z } from 'zod';
+import {
+  base64Schema,
+  canonicalJson,
+  isoUtcTimestampSchema,
+  positiveVersionSchema,
+  secretContractIdSchema,
+} from './common.js';
+
+/**
+ * Built-in Safe storage (ADR 0035). These schemas describe what the Server stores and
+ * forwards; none of them carries a secret value in plaintext.
+ */
+
+/** Where a project secret's value lives. */
+export const secretStorageSchema = z.enum(['builtin', 'doppler']);
+export type SecretStorage = z.infer<typeof secretStorageSchema>;
+
+/** A built-in secret's name: the classic form of ADR 0031, never containing `/`. */
+export const safeSecretNameSchema = z
+  .string()
+  .max(128)
+  .regex(/^[A-Z][A-Z0-9_]*$/);
+
+/**
+ * Who may use a secret, evaluated at the moment of use against the person's current
+ * rights in the project where the agent runs: anyone who can work with the agent,
+ * members with Code, or only the person who created it.
+ */
+export const safeSecretUsageSchema = z.enum(['everyone', 'code', 'owner']);
+export type SafeSecretUsage = z.infer<typeof safeSecretUsageSchema>;
+
+/** Whose data key encrypts a value: the project's, or one person's for `owner` secrets. */
+export const safeKeyOwnerSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('project'), projectId: secretContractIdSchema }).strict(),
+  z.object({ kind: z.literal('person'), personId: secretContractIdSchema }).strict(),
+]);
+export type SafeKeyOwner = z.infer<typeof safeKeyOwnerSchema>;
+
+/** The largest value the Safe stores. */
+export const SAFE_SECRET_VALUE_MAX_BYTES = 64 * 1024;
+/** AES-GCM adds a 16-byte tag; base64 bounds this to within one 3-byte block. */
+const CIPHERTEXT_MAX_BASE64 = Math.ceil((SAFE_SECRET_VALUE_MAX_BYTES + 16) / 3) * 4;
+/** Standard base64 of exactly `bytes` bytes; a length check alone admits neighbours. */
+function exactBase64(bytes: number) {
+  const rest = bytes % 3;
+  const body = `[A-Za-z0-9+/]{${Math.floor(bytes / 3) * 4 + rest}}`;
+  const tail = rest === 0 ? '' : rest === 1 ? '[AQgw]==' : '[AEIMQUYcgkosw048]=';
+  return z.string().regex(new RegExp(`^${body}${tail}$`));
+}
+const nonceSchema = exactBase64(12);
+const x25519PublicKeySchema = exactBase64(32);
+
+/** A stored built-in secret: metadata and the value's ciphertext under its owner's data key. */
+export const safeSecretRecordSchema = z
+  .object({
+    id: secretContractIdSchema,
+    /** The project the secret was created in; shares point back to it. */
+    projectId: secretContractIdSchema,
+    name: safeSecretNameSchema,
+    usage: safeSecretUsageSchema,
+    owner: safeKeyOwnerSchema,
+    createdBy: secretContractIdSchema,
+    /** Further projects the secret is available in, by "Use in other projects". */
+    sharedWith: z.array(secretContractIdSchema).max(64),
+    version: positiveVersionSchema,
+    /** The data key that encrypted this version. */
+    keyId: secretContractIdSchema,
+    nonce: nonceSchema,
+    ciphertext: base64Schema.min(1).max(CIPHERTEXT_MAX_BASE64),
+    createdAt: isoUtcTimestampSchema,
+    updatedAt: isoUtcTimestampSchema,
+    updatedBy: secretContractIdSchema,
+  })
+  .strict()
+  .superRefine((record, ctx) => {
+    // The key owner follows the rule: an `owner` secret is encrypted for its creator,
+    // every other secret for its project. A mismatch would let a rule change skip the
+    // re-encryption that moves the value to the right key.
+    const expected: SafeKeyOwner =
+      record.usage === 'owner'
+        ? { kind: 'person', personId: record.createdBy }
+        : { kind: 'project', projectId: record.projectId };
+    if (canonicalJson(record.owner) !== canonicalJson(expected)) {
+      ctx.addIssue({ code: 'custom', path: ['owner'], message: 'owner does not match usage' });
+    }
+    if (new Set(record.sharedWith).size !== record.sharedWith.length) {
+      ctx.addIssue({ code: 'custom', path: ['sharedWith'], message: 'duplicate project' });
+    }
+    if (record.sharedWith.includes(record.projectId)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['sharedWith'],
+        message: 'a secret is not shared with its own project',
+      });
+    }
+  });
+export type SafeSecretRecord = z.infer<typeof safeSecretRecordSchema>;
+
+/** The fields a value's ciphertext is bound to. */
+export interface SafeSecretBinding {
+  id: string;
+  name: string;
+  owner: SafeKeyOwner;
+  version: number;
+  keyId: string;
+}
+
+/**
+ * Authenticated data of a stored value, encoded as UTF-8 by the Safe. Ciphertext copied to another secret, owner or
+ * version, or re-labelled with another data key, fails to decrypt.
+ */
+export function safeSecretAad(binding: SafeSecretBinding): string {
+  return `verity-safe-secret/v1\n${canonicalJson({
+    id: binding.id,
+    keyId: binding.keyId,
+    name: binding.name,
+    owner: binding.owner,
+    version: binding.version,
+  })}`;
+}
+
+/** The Safe's public import key, as the app pins it per instance. */
+export const safeImportKeySchema = z
+  .object({
+    keyId: secretContractIdSchema,
+    /** Raw X25519 public key, standard base64. */
+    publicKey: x25519PublicKeySchema,
+    /** SHA-256 of the raw public key, lowercase hex. */
+    fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  })
+  .strict();
+export type SafeImportKey = z.infer<typeof safeImportKeySchema>;
+
+/** What an imported value is for. The app and the Safe both bind it. */
+export const safeImportBindingSchema = z
+  .object({
+    projectId: secretContractIdSchema,
+    secretId: secretContractIdSchema,
+    name: safeSecretNameSchema,
+    owner: safeKeyOwnerSchema,
+    /** 1 for a new secret, the current version plus one for a replacement. */
+    version: positiveVersionSchema,
+    importKeyId: secretContractIdSchema,
+  })
+  .strict();
+export type SafeImportBinding = z.infer<typeof safeImportBindingSchema>;
+
+export const SAFE_IMPORT_SUITE = 'X25519-HKDF-SHA256-AES256GCM' as const;
+export const SAFE_IMPORT_LABEL = 'verity-safe-import/v1' as const;
+
+/** A value encrypted on the device for the Safe's import key (ADR 0035). */
+export const safeImportEnvelopeSchema = z
+  .object({
+    version: z.literal(1),
+    suite: z.literal(SAFE_IMPORT_SUITE),
+    /** The device's ephemeral X25519 public key. */
+    enc: x25519PublicKeySchema,
+    ciphertext: base64Schema.min(1).max(CIPHERTEXT_MAX_BASE64),
+  })
+  .strict();
+export type SafeImportEnvelope = z.infer<typeof safeImportEnvelopeSchema>;
+
+/**
+ * The text both sides bind an import to, encoded as UTF-8: the HKDF info is the label,
+ * a newline and this text; the AES-GCM authenticated data is this text alone.
+ */
+export function safeImportBindingText(binding: SafeImportBinding): string {
+  return canonicalJson({
+    importKeyId: binding.importKeyId,
+    name: binding.name,
+    owner: binding.owner,
+    projectId: binding.projectId,
+    secretId: binding.secretId,
+    version: binding.version,
+  });
+}
