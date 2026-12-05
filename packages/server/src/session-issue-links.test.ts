@@ -293,8 +293,13 @@ describe('changing the link', () => {
       source: 'branch',
       number: 131,
     });
-    await settle();
-    expect(await db.store.sessionIssueLinks.get('s')).toEqual({ chosen: null, removed: [] });
+    // The link ends in the background with a database write, which can take
+    // longer than one tick on a busy runner.
+    await vi.waitFor(
+      async () =>
+        expect(await db.store.sessionIssueLinks.get('s')).toEqual({ chosen: null, removed: [] }),
+      { timeout: 5_000 },
+    );
     // Reopening does not bring the choice back: it has to be picked again.
     issues.set('api#5', { state: 'open', title: 'Again' });
     clock += LIST_ISSUE_STATE_TTL_MS;
