@@ -313,7 +313,8 @@ export async function approvedManagedRunAuthority(
   person: string | null,
 ): Promise<string | undefined> {
   const approval = await store.managedDevServers.approvedProviderAuthority(instance.serverId);
-  if (queued && approval !== instance.lastRunProviderAuthority) return undefined;
+  if (!queued) return approval;
+  if (approval !== instance.lastRunProviderAuthority) return undefined;
   return person === null ||
     (await store.managedDevServers.get(instance.serverId))?.approvedBy === person
     ? approval

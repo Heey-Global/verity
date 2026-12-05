@@ -294,6 +294,7 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
           usage,
           owner,
           createdBy: userId,
+          checkManage: true,
           ownerKey: imported.ownerKey,
           sealed: imported.sealed,
           record: recorder(userId, { action: 'created' }),
@@ -312,6 +313,8 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
         if (error instanceof SafeSecretProjectGoneError)
           return reply.code(404).send({ error: 'project not found' });
         if (error instanceof SafeSecretOwnerNotMemberError) return ownerNotMember(reply, error);
+        if (error instanceof SafeSecretManageRequiredError)
+          return refuse(reply, 403, 'secret_manage_required', error.message);
         throw error;
       }
     }
@@ -369,6 +372,7 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
           id: current.id,
           expectedVersion: current.version,
           updatedBy: userId,
+          checkManage: true,
           sealed: imported.sealed,
           record: recorder(userId, { action: 'replaced' }),
         }),
@@ -378,6 +382,8 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
         return changed();
       if (error instanceof SafeSecretProjectGoneError)
         return reply.code(404).send({ error: 'project not found' });
+      if (error instanceof SafeSecretManageRequiredError)
+        return refuse(reply, 403, 'secret_manage_required', error.message);
       throw error;
     }
   });
@@ -478,6 +484,7 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
         projectId,
         id: params.data.secretId,
         expectedVersion: input.data.version,
+        managedBy: userId,
         record: recorder(userId, { action: 'deleted' }),
       });
     } catch (error) {
@@ -490,6 +497,8 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
         );
       if (error instanceof SafeSecretProjectGoneError)
         return reply.code(404).send({ error: 'project not found' });
+      if (error instanceof SafeSecretManageRequiredError)
+        return refuse(reply, 403, 'secret_manage_required', error.message);
       throw error;
     }
     return reply.code(204).send();

@@ -497,6 +497,14 @@ export class ManagedDevServerStore {
     avoid?: ReadonlySet<number> | undefined;
   }): Promise<ManagedDevServerInstanceRecord> {
     return this.db.transaction().execute(async (tx) => {
+      // Use the member-removal lock order when serializing sandbox-port allocation.
+      await tx
+        .selectFrom('projects')
+        .innerJoin('managed_dev_servers', 'managed_dev_servers.project_id', 'projects.id')
+        .select('projects.id')
+        .where('managed_dev_servers.id', '=', input.serverId)
+        .forNoKeyUpdate('projects')
+        .executeTakeFirst();
       const server = await tx
         .selectFrom('managed_dev_servers')
         .select(['id', 'project_id'])
@@ -519,13 +527,6 @@ export class ManagedDevServerStore {
         .where('session_id', '=', input.sessionId)
         .executeTakeFirst();
       if (existing) return instanceRecord(existing);
-      // Serialize sandbox-port allocation within the project.
-      await tx
-        .selectFrom('projects')
-        .select('id')
-        .where('id', '=', server.project_id)
-        .forUpdate()
-        .executeTakeFirst();
       const used = new Set(
         (
           await tx

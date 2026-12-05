@@ -259,6 +259,7 @@ export class SafeSecretStore {
     usage: SafeSecretUsageRule;
     owner: SafeKeyOwnerRef;
     createdBy: string;
+    checkManage?: boolean;
     ownerKey: SafeOwnerKeyRecord;
     sealed: SafeSealedValue;
     record?: SafeSecretChangeRecorder;
@@ -266,6 +267,7 @@ export class SafeSecretStore {
     if (input.sealed.keyId !== input.ownerKey.keyId) throw new SafeOwnerKeyChangedError();
     return this.db.transaction().execute(async (tx) => {
       if (!(await lockProject(tx, input.projectId))) throw new SafeSecretProjectGoneError();
+      if (input.checkManage) await requireManage(tx, input.projectId, input.createdBy);
       await requireOwnerMembership(tx, input.projectId, input.owner);
       // A deleted identity must never match its old approvals or in-flight writes.
       const reserved = await tx
@@ -322,6 +324,7 @@ export class SafeSecretStore {
     id: string;
     expectedVersion: number;
     updatedBy: string;
+    checkManage?: boolean;
     sealed: SafeSealedValue;
     record?: SafeSecretChangeRecorder;
   }): Promise<SafeSecretRow> {
@@ -350,6 +353,7 @@ export class SafeSecretStore {
       id: string;
       expectedVersion: number;
       updatedBy: string;
+      checkManage?: boolean;
       sealed: SafeSealedValue;
       record?: SafeSecretChangeRecorder;
     },
@@ -357,6 +361,7 @@ export class SafeSecretStore {
   ): Promise<SafeSecretRow> {
     return this.db.transaction().execute(async (tx) => {
       if (!(await lockProject(tx, input.projectId))) throw new SafeSecretProjectGoneError();
+      if (rule || input.checkManage) await requireManage(tx, input.projectId, input.updatedBy);
       const current = await tx
         .selectFrom('safe_secrets')
         .select(SECRET_COLUMNS)
@@ -368,7 +373,6 @@ export class SafeSecretStore {
         throw new SafeSecretChangedError();
       const owner = rule?.owner ?? toRow(current).owner;
       if (rule !== undefined) {
-        await requireManage(tx, input.projectId, input.updatedBy);
         await requireOwnerMembership(tx, input.projectId, rule.owner);
         await keepOwnerKey(tx, rule.owner, rule.ownerKey);
       }
@@ -405,10 +409,12 @@ export class SafeSecretStore {
     projectId: string;
     id: string;
     expectedVersion: number;
+    managedBy?: string;
     record?: SafeSecretChangeRecorder;
   }): Promise<SafeSecretRow> {
     return this.db.transaction().execute(async (tx) => {
       if (!(await lockProject(tx, input.projectId))) throw new SafeSecretProjectGoneError();
+      if (input.managedBy !== undefined) await requireManage(tx, input.projectId, input.managedBy);
       const row = await tx
         .deleteFrom('safe_secrets')
         .where('project_id', '=', input.projectId)

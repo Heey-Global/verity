@@ -46,6 +46,11 @@ beforeEach(async () => {
       containerName: `dev-acme-${id}`,
       state: 'active',
     });
+  await addManagerMember();
+  await ctx.db
+    .insertInto('users')
+    .values({ id: 'admin', role: 'administrator', status: 'active' })
+    .execute();
 });
 
 async function addManagerMember() {
@@ -269,12 +274,13 @@ describe('secrets stored in Verity', () => {
     expect(doppler.statusCode).toBe(409);
     expect(doppler.json()).toMatchObject({ code: 'secret_name_in_doppler' });
     // Another project's secret has the ID: the app saves again, and learns nothing more.
-    await call(app, 'manager', 'POST', '/projects/p2/safe-secrets', {
+    const elsewhere = await call(app, 'admin', 'POST', '/projects/p2/safe-secrets', {
       id: 'secret-p2',
       name: 'ELSEWHERE',
       importKeyId: 'imp_1',
       envelope,
     });
+    expect(elsewhere.statusCode).toBe(201);
     const clash = await add(app, 'FRESH', 'secret-p2');
     expect(clash.statusCode).toBe(409);
     expect(clash.json()).toEqual({ code: 'secret_id_taken', error: 'Save the secret again.' });
@@ -318,7 +324,6 @@ describe('secrets stored in Verity', () => {
   });
 
   it("leaves an Only me secret's value to its owner", async () => {
-    await addManagerMember();
     await store.safeSecrets.create({
       id: 'secret-1',
       projectId: 'p1',
@@ -346,7 +351,6 @@ describe('secrets stored in Verity', () => {
   });
 
   it('creates an Only me secret under the key of the member who chose the rule', async () => {
-    await addManagerMember();
     const { safe, imports } = fakeSafe();
     const app = await server({ safe });
     const response = await call(app, 'manager', 'POST', '/projects/p1/safe-secrets', {
@@ -367,8 +371,50 @@ describe('secrets stored in Verity', () => {
     expect(removed.statusCode).toBe(204);
   });
 
+  it.each(['create', 'replace'])(
+    'refuses to %s when Manage is lost during import',
+    async (action) => {
+      const { safe } = fakeSafe();
+      let revoke = false;
+      const app = await server({
+        safe: {
+          ...safe,
+          importValue: async (input) => {
+            if (revoke)
+              await store.projectTeam.setMemberRights('p1', 'manager', {
+                canExecute: true,
+                canCode: true,
+                canManage: false,
+              });
+            return safe.importValue(input);
+          },
+        },
+      });
+      if (action === 'replace') expect((await add(app, 'TOKEN', 'secret-1')).statusCode).toBe(201);
+      revoke = true;
+      const changed =
+        action === 'create'
+          ? await call(app, 'manager', 'POST', '/projects/p1/safe-secrets', {
+              id: 'secret-1',
+              name: 'TOKEN',
+              usage: 'everyone',
+              importKeyId: 'imp_1',
+              envelope,
+            })
+          : await call(app, 'manager', 'PUT', '/projects/p1/safe-secrets/secret-1/value', {
+              version: 2,
+              importKeyId: 'imp_1',
+              envelope,
+            });
+      expect(changed.statusCode).toBe(403);
+      expect(changed.json()).toMatchObject({ code: 'secret_manage_required' });
+      const row = await store.safeSecrets.get('p1', 'secret-1');
+      if (action === 'create') expect(row).toBeUndefined();
+      else expect(row).toMatchObject({ version: 1, usage: 'code' });
+    },
+  );
+
   it('refuses to commit a rule change when Manage is lost during resealing', async () => {
-    await addManagerMember();
     const { safe } = fakeSafe();
     const app = await server({
       safe: {
@@ -398,7 +444,6 @@ describe('secrets stored in Verity', () => {
   });
 
   it('reseals every changed rule at the next version and records both rules', async () => {
-    await addManagerMember();
     const { safe, reseals } = fakeSafe();
     const app = await server({ safe });
     await add(app, 'TOKEN', 'secret-1');
