@@ -227,38 +227,52 @@ export class SharedOpenCodeStore {
     return removed?.id;
   }
 
-  /** Returns whether it changed; false as well when there is no access. */
-  async setAllMembers(allMembers: boolean): Promise<boolean> {
-    const result = await this.db
-      .updateTable('shared_opencode_access')
-      .set({ all_members: allMembers, updated_at: sql`now()` })
-      .where('all_members', '<>', allMembers)
-      .executeTakeFirst();
-    return result.numUpdatedRows > 0n;
+  /** Apply a permission edit only while the intended access still exists. */
+  private editPermissions(accessId: string, write: (tx: Kysely<Database>) => Promise<boolean>) {
+    return this.db.transaction().execute(async (tx) => {
+      const access = await tx
+        .selectFrom('shared_opencode_access')
+        .select('id')
+        .where('id', '=', accessId)
+        .forUpdate()
+        .executeTakeFirst();
+      if (access === undefined) {
+        throw new SharedOpenCodeConflict('The shared OpenCode access changed. Reload and retry.');
+      }
+      return write(tx);
+    });
   }
 
-  /** Grant or revoke one person. Returns whether it changed; false as well without an access. */
-  async setGrant(userId: string, granted: boolean): Promise<boolean> {
-    const access = await this.db
-      .selectFrom('shared_opencode_access')
-      .select('id')
-      .executeTakeFirst();
-    if (access === undefined) return false;
-    if (!granted) {
-      const result = await this.db
-        .deleteFrom('shared_opencode_grants')
-        .where('access_id', '=', access.id)
-        .where('user_id', '=', userId)
+  async setAllMembers(accessId: string, allMembers: boolean): Promise<boolean> {
+    return this.editPermissions(accessId, async (tx) => {
+      const result = await tx
+        .updateTable('shared_opencode_access')
+        .set({ all_members: allMembers, updated_at: sql`now()` })
+        .where('id', '=', accessId)
+        .where('all_members', '<>', allMembers)
         .executeTakeFirst();
-      return result.numDeletedRows > 0n;
-    }
-    const inserted = await this.db
-      .insertInto('shared_opencode_grants')
-      .values({ access_id: access.id, user_id: userId })
-      .onConflict((conflict) => conflict.columns(['access_id', 'user_id']).doNothing())
-      .returning('user_id')
-      .executeTakeFirst();
-    return inserted !== undefined;
+      return result.numUpdatedRows > 0n;
+    });
+  }
+
+  async setGrant(accessId: string, userId: string, granted: boolean): Promise<boolean> {
+    return this.editPermissions(accessId, async (tx) => {
+      if (!granted) {
+        const result = await tx
+          .deleteFrom('shared_opencode_grants')
+          .where('access_id', '=', accessId)
+          .where('user_id', '=', userId)
+          .executeTakeFirst();
+        return result.numDeletedRows > 0n;
+      }
+      const inserted = await tx
+        .insertInto('shared_opencode_grants')
+        .values({ access_id: accessId, user_id: userId })
+        .onConflict((conflict) => conflict.columns(['access_id', 'user_id']).doNothing())
+        .returning('user_id')
+        .executeTakeFirst();
+      return inserted !== undefined;
+    });
   }
 
   /**

@@ -78,6 +78,19 @@ export function installSharedOpenCode(
   const change = (userId: string, write: () => Promise<void>) =>
     services.persist(userId, 'opencode', write, null);
 
+  const changePermissions = async (userId: string, write: () => Promise<boolean>) => {
+    let changed = false;
+    try {
+      await change(userId, async () => {
+        changed = await write();
+      });
+      return changed;
+    } catch (error) {
+      if (!(error instanceof SharedOpenCodeConflict)) throw error;
+      return undefined;
+    }
+  };
+
   // A finished turn's tokens go to the shared turn it opened, if it did.
   const unsubscribe = deps.bus.subscribeAll((sessionId, { event }, turnId) => {
     if (event.t !== 'result' || turnId === undefined) return;
@@ -190,10 +203,13 @@ export function installSharedOpenCode(
     const { allMembers } = body.data;
     const access = await shared().status();
     if (access === undefined) return reply.code(404).send({ error: 'no shared access' });
-    let changed = false;
-    await change(userId, async () => {
-      changed = await shared().setAllMembers(allMembers);
-    });
+    const changed = await changePermissions(userId, () =>
+      shared().setAllMembers(access.id, allMembers),
+    );
+    if (changed === undefined)
+      return reply
+        .code(409)
+        .send({ error: 'the shared OpenCode access changed; reload and retry' });
     if (changed) await audit(userId, { action: 'all_members', accessId: access.id, allMembers });
     return reply.code(204).send();
   });
@@ -210,10 +226,13 @@ export function installSharedOpenCode(
       return reply.code(400).send({ error: 'this person cannot be given the shared access' });
     const access = await shared().status();
     if (access === undefined) return reply.code(404).send({ error: 'no shared access' });
-    let changed = false;
-    await change(userId, async () => {
-      changed = await shared().setGrant(person, granted);
-    });
+    const changed = await changePermissions(userId, () =>
+      shared().setGrant(access.id, person, granted),
+    );
+    if (changed === undefined)
+      return reply
+        .code(409)
+        .send({ error: 'the shared OpenCode access changed; reload and retry' });
     if (changed)
       await audit(userId, {
         action: granted ? 'granted' : 'revoked',
