@@ -32,7 +32,7 @@ Each secret records a **usage rule**, not a list of people:
 | --- | --- | --- |
 | Everyone in the project | `everyone` | anyone who can work with the agent in the project |
 | Members with Code (default) | `code` | members with the Code right |
-| Only me | `owner` | the person who created it, in their own turns |
+| Only me | `owner` | the person who chose this rule, in their own turns |
 
 "Use" means an agent may use the secret in that person's turn after the
 person approves it on the approval card. Nobody sees the value after saving.
@@ -48,8 +48,9 @@ that the command can read and share the full value. Members who can only read
 never use secrets.
 
 Members with Manage add, replace and delete secrets and change their rule.
-Only the owner changes the rule of an `owner` secret or replaces its value;
-another member with Manage may still delete it. The rule choice is offered
+An `owner` secret belongs to the member who chose "Only me", whether they
+created it or switched it later. Only that member changes its rule again or
+replaces its value; another member with Manage may still delete it. The rule choice is offered
 when adding a secret only if the project has other members; the detail page
 always shows it. The invitation screen states how many secrets the invited
 person could use with the chosen rights.
@@ -61,7 +62,7 @@ which replaces explicit groups. Sharing needs Manage in the secret's project
 and in the target project. The secret keeps its name and rule. The rule is
 evaluated against the person's rights in the project where it is used.
 Sharing fails when the target project already has a built-in secret of that
-name. Ending a share ends the standing approvals given for the secret in that
+name or its default Doppler binding has one, the same check as when adding. Ending a share ends the standing approvals given for the secret in that
 project. Deleting the secret or its project ends every share.
 
 ### References
@@ -85,7 +86,7 @@ source either way.
   receives it. It is separate from the spill key the Server supplies for the
   provider credential spill.
 - **Owner keys.** Each key owner has its own 256-bit data key: a project for
-  `everyone` and `code` secrets, a person for `owner` secrets. The Safe wraps
+  `everyone` and `code` secrets, the owning person for `owner` secrets. The Safe wraps
   data keys with the master key (AES-256-GCM, bound to the owner and key ID).
   The Server stores only wrapped keys, so they are part of every backup.
 - **Values.** The Safe encrypts each value with its owner's data key

@@ -25,7 +25,7 @@ export const safeSecretNameSchema = z
 /**
  * Who may use a secret, evaluated at the moment of use against the person's current
  * rights in the project where the agent runs: anyone who can work with the agent,
- * members with Code, or only the person who created it.
+ * members with Code, or only the person who chose this rule.
  */
 export const safeSecretUsageSchema = z.enum(['everyone', 'code', 'owner']);
 export type SafeSecretUsage = z.infer<typeof safeSecretUsageSchema>;
@@ -49,6 +49,13 @@ function exactBase64(bytes: number) {
   return z.string().regex(new RegExp(`^${body}${tail}$`));
 }
 const nonceSchema = exactBase64(12);
+/** At least a one-byte value and its tag. */
+const ciphertextSchema = base64Schema
+  .max(CIPHERTEXT_MAX_BASE64)
+  .refine(
+    (value) => (value.length / 4) * 3 - (value.match(/=+$/)?.[0].length ?? 0) >= 17,
+    'ciphertext shorter than a value and its tag',
+  );
 const x25519PublicKeySchema = exactBase64(32);
 
 /** A stored built-in secret: metadata and the value's ciphertext under its owner's data key. */
@@ -60,6 +67,7 @@ export const safeSecretRecordSchema = z
     name: safeSecretNameSchema,
     usage: safeSecretUsageSchema,
     owner: safeKeyOwnerSchema,
+    /** History only; an `owner` secret belongs to `owner.personId`, who chose the rule. */
     createdBy: secretContractIdSchema,
     /** Further projects the secret is available in, by "Use in other projects". */
     sharedWith: z.array(secretContractIdSchema).max(64),
@@ -67,21 +75,21 @@ export const safeSecretRecordSchema = z
     /** The data key that encrypted this version. */
     keyId: secretContractIdSchema,
     nonce: nonceSchema,
-    ciphertext: base64Schema.min(1).max(CIPHERTEXT_MAX_BASE64),
+    ciphertext: ciphertextSchema,
     createdAt: isoUtcTimestampSchema,
     updatedAt: isoUtcTimestampSchema,
     updatedBy: secretContractIdSchema,
   })
   .strict()
   .superRefine((record, ctx) => {
-    // The key owner follows the rule: an `owner` secret is encrypted for its creator,
-    // every other secret for its project. A mismatch would let a rule change skip the
-    // re-encryption that moves the value to the right key.
-    const expected: SafeKeyOwner =
+    // The key owner follows the rule: an `owner` secret is encrypted for the person who
+    // chose "Only me", every other secret for its project. A mismatch would let a rule
+    // change skip the re-encryption that moves the value to the right key.
+    const owned =
       record.usage === 'owner'
-        ? { kind: 'person', personId: record.createdBy }
-        : { kind: 'project', projectId: record.projectId };
-    if (canonicalJson(record.owner) !== canonicalJson(expected)) {
+        ? record.owner.kind === 'person'
+        : record.owner.kind === 'project' && record.owner.projectId === record.projectId;
+    if (!owned) {
       ctx.addIssue({ code: 'custom', path: ['owner'], message: 'owner does not match usage' });
     }
     if (new Set(record.sharedWith).size !== record.sharedWith.length) {
@@ -156,7 +164,7 @@ export const safeImportEnvelopeSchema = z
     suite: z.literal(SAFE_IMPORT_SUITE),
     /** The device's ephemeral X25519 public key. */
     enc: x25519PublicKeySchema,
-    ciphertext: base64Schema.min(1).max(CIPHERTEXT_MAX_BASE64),
+    ciphertext: ciphertextSchema,
   })
   .strict();
 export type SafeImportEnvelope = z.infer<typeof safeImportEnvelopeSchema>;

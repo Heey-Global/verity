@@ -34,13 +34,15 @@ const record = {
 };
 
 describe('safeSecretRecordSchema', () => {
-  it('accepts a project secret and an owner secret encrypted for its creator', () => {
+  it('accepts a project secret and an owner secret encrypted for the person who chose it', () => {
     expect(safeSecretRecordSchema.safeParse(record).success).toBe(true);
+    // Max, not the creator Anna, switched it to "Only me"; the history stays Anna's.
     expect(
       safeSecretRecordSchema.safeParse({
         ...record,
         usage: 'owner',
-        owner: { kind: 'person', personId: 'anna' },
+        owner: { kind: 'person', personId: 'max' },
+        updatedBy: 'max',
       }).success,
     ).toBe(true);
   });
@@ -50,10 +52,6 @@ describe('safeSecretRecordSchema', () => {
   it.each([
     ['owner rule under the project key', { usage: 'owner' }],
     ['project rule under a person key', { owner: { kind: 'person', personId: 'anna' } }],
-    [
-      'owner rule under another person',
-      { usage: 'owner', owner: { kind: 'person', personId: 'max' } },
-    ],
     ['another project key', { owner: { kind: 'project', projectId: 'website' } }],
   ])('rejects %s', (_label, change) => {
     expect(safeSecretRecordSchema.safeParse({ ...record, ...change }).success).toBe(false);
@@ -66,6 +64,15 @@ describe('safeSecretRecordSchema', () => {
     expect(
       safeSecretRecordSchema.safeParse({ ...record, sharedWith: ['website', 'website'] }).success,
     ).toBe(false);
+  });
+
+  it('rejects ciphertext shorter than one byte and its tag', () => {
+    expect(safeSecretRecordSchema.safeParse({ ...record, ciphertext: base64(16) }).success).toBe(
+      false,
+    );
+    expect(safeSecretRecordSchema.safeParse({ ...record, ciphertext: base64(17) }).success).toBe(
+      true,
+    );
   });
 
   it('has no field that could hold a plaintext value', () => {
