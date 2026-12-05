@@ -142,6 +142,11 @@ docker exec "$PG" psql -U verity -d verity -tAc 'show server_version'   # if it 
 Settle by the major the container runs, whatever the phase says. Never move or
 delete the directory of that major.
 
+The commands below change the phase only when the directories were moved; if
+one of them stops with a message, the record stays as it was. A target that
+exists already while its source is gone is a cleanup that finished earlier, and
+is not an error.
+
 To change the phase, use this helper. It edits the record with the Updater's own
 runtime, so the file's formatting does not matter, and prints the result:
 
@@ -169,12 +174,14 @@ a leftover staging copy, and mark the record as put back:
 
 ```sh
 docker run --rm -u 0:0 -v "$DB_VOLUME":/data --entrypoint sh "$IMAGE" -c "
+  set -e
   cd /data
-  [ ! -e .verity-failed-$TO-$ID ] || { echo '.verity-failed-$TO-$ID exists already; stop'; exit 1; }
-  [ ! -d $TO ] || mv $TO .verity-failed-$TO-$ID
+  if [ -d $TO ]; then
+    [ ! -e .verity-failed-$TO-$ID ] || { echo '.verity-failed-$TO-$ID exists already; stop and look'; exit 1; }
+    mv $TO .verity-failed-$TO-$ID
+  fi
   rm -rf .verity-upgrade-$TO
-  ls -A"
-set_phase reverted
+  ls -A" && set_phase reverted
 ```
 
 ### The container runs the new major
@@ -184,12 +191,14 @@ remove a leftover staging copy, and mark the record as released:
 
 ```sh
 docker run --rm -u 0:0 -v "$DB_VOLUME":/data --entrypoint sh "$IMAGE" -c "
+  set -e
   cd /data
-  [ ! -e .verity-previous-$FROM-$ID ] || { echo '.verity-previous-$FROM-$ID exists already; stop'; exit 1; }
-  [ ! -d $FROM ] || mv $FROM .verity-previous-$FROM-$ID
+  if [ -d $FROM ]; then
+    [ ! -e .verity-previous-$FROM-$ID ] || { echo '.verity-previous-$FROM-$ID exists already; stop and look'; exit 1; }
+    mv $FROM .verity-previous-$FROM-$ID
+  fi
   rm -rf .verity-upgrade-$TO
-  ls -A"
-set_phase released
+  ls -A" && set_phase released
 ```
 
 The Server may have written to the new major already, so going back to the old
