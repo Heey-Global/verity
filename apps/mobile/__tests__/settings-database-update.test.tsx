@@ -221,4 +221,39 @@ describe('reopening the app', () => {
       screen.findByText(/Upgrading database|Upgrade did not finish/, {}, { timeout: 1500 }),
     ).rejects.toThrow();
   });
+
+  // An interrupted revert leaves the record mid-upgrade after its operation ended.
+  it('shows an unfinished upgrade on the card instead of covering the app', async () => {
+    open({
+      getServerDatabase: jest
+        .fn()
+        .mockResolvedValue({ ...on18, offer: null, upgrade: upgrade('reverting') }),
+      getServerUpdates: jest
+        .fn()
+        .mockResolvedValue(updates(operation('rolled-back', 'rolled-back'))),
+    });
+    expect(await screen.findByText('The upgrade to PostgreSQL 19 stopped unfinished')).toBeTruthy();
+    await expect(
+      screen.findByText(/Upgrading database|Upgrade did not finish/, {}, { timeout: 1500 }),
+    ).rejects.toThrow();
+  });
+});
+
+describe('trying again', () => {
+  it('says so when the release no longer offers the upgrade', async () => {
+    const getServerDatabase = jest
+      .fn()
+      .mockResolvedValueOnce(on18)
+      .mockResolvedValue({ ...on18, offer: null, upgrade: upgrade('reverted', 'copy differs') });
+    open({
+      getServerDatabase,
+      getServerUpdates: jest.fn().mockResolvedValue(updates(operation('completed', 'completed'))),
+      requestPostgresUpgrade: jest.fn().mockResolvedValue(operation('requested', 'preparing')),
+    });
+    fireEvent.press(await screen.findByText('Upgrade'));
+    fireEvent.press(await screen.findByText('Start upgrade'));
+    fireEvent.press(await screen.findByText('Try again'));
+    expect(await screen.findByText('This upgrade is not offered right now.')).toBeTruthy();
+    expect(screen.queryByText('Upgrade to PostgreSQL 19?')).toBeNull();
+  });
 });

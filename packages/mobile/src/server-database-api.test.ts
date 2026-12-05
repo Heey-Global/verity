@@ -114,7 +114,7 @@ describe('the progress of an upgrade the device started', () => {
   it('reports a put-back upgrade with its reason even though the operation completed', () => {
     expect(
       progress(operation('completed', 'completed'), record('reverted', 'copy differs')),
-    ).toEqual({ kind: 'failed', reason: 'copy differs', putBack: true });
+    ).toEqual({ kind: 'failed', reason: 'copy differs', outcome: 'put-back' });
   });
 
   it('keeps waiting while the record settles after the operation completed', () => {
@@ -128,7 +128,16 @@ describe('the progress of an upgrade the device started', () => {
     expect(progress(operation('failed', 'failed'), record('requested'))).toEqual({
       kind: 'failed',
       reason: null,
-      putBack: false,
+      outcome: 'untouched',
+    });
+  });
+
+  // "Your data is unchanged" would be a claim about a revert that never finished.
+  it('does not call an operation that ended mid-upgrade put back', () => {
+    expect(progress(operation('rolled-back', 'rolled-back'), record('reverting', 'x'))).toEqual({
+      kind: 'failed',
+      reason: 'x',
+      outcome: 'unsettled',
     });
   });
 

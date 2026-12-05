@@ -113,6 +113,20 @@ export function describeDatabaseCard(database: ServerDatabase): {
   };
 }
 
+/** The record phases in which the data volume is mid-upgrade (the Updater's
+ *  `UNSETTLED_PHASES`); only the Updater's own work moves a record out of them. */
+const UNSETTLED_UPGRADE_PHASES: ReadonlySet<string> = new Set([
+  'staging',
+  'staged',
+  'switching',
+  'switched',
+  'releasing',
+  'reverting',
+]);
+export function isUnsettledUpgrade(phase: PostgresUpgrade['phase']): boolean {
+  return UNSETTLED_UPGRADE_PHASES.has(phase);
+}
+
 export const UPGRADE_STEPS = ['Download', 'Transfer data', 'Restart'] as const;
 const DOWNLOAD_PHASES: readonly string[] = [
   'requested',
@@ -127,7 +141,14 @@ const TRANSFER_PHASES: readonly string[] = ['quiescing-old', 'handing-off-key'];
 export type UpgradeProgress =
   | { readonly kind: 'running'; readonly step: 0 | 1 | 2 }
   | { readonly kind: 'done' }
-  | { readonly kind: 'failed'; readonly reason: string | null; readonly putBack: boolean };
+  | {
+      readonly kind: 'failed';
+      readonly reason: string | null;
+      /** `put-back`: the old major serves its untouched data again. `untouched`: the
+       *  operation ended before the window. `unsettled`: it ended mid-upgrade, and the
+       *  operations guide's manual settling applies. */
+      readonly outcome: 'put-back' | 'untouched' | 'unsettled';
+    };
 
 /**
  * Where an upgrade the device started stands. While Verity is offline the device learns
@@ -146,11 +167,20 @@ export function describeUpgradeProgress(input: {
   // back, because the Server image is the same on both sides.
   if (upgrade?.phase === 'released') return { kind: 'done' };
   if (upgrade?.phase === 'reverted')
-    return { kind: 'failed', reason: upgrade.failure, putBack: true };
+    return { kind: 'failed', reason: upgrade.failure, outcome: 'put-back' };
   const own = operation?.updateId === input.updateId ? operation : null;
   if (own?.state === 'failed' || own?.state === 'rolled-back')
-    // Preparation failures end before the window: nothing was touched.
-    return { kind: 'failed', reason: null, putBack: own.state === 'rolled-back' };
+    return {
+      kind: 'failed',
+      reason: upgrade?.failure ?? null,
+      // A record still mid-upgrade has not been put back, whatever the operation says.
+      outcome:
+        upgrade !== null && isUnsettledUpgrade(upgrade.phase)
+          ? 'unsettled'
+          : own.state === 'rolled-back'
+            ? 'put-back'
+            : 'untouched',
+    };
   // Only without a record (an Updater that cannot report one) is completion the outcome.
   if (own?.state === 'completed' && upgrade === null) return { kind: 'done' };
   if (!reachable) return { kind: 'running', step: 1 };

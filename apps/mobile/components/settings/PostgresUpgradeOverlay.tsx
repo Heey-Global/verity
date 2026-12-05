@@ -134,9 +134,11 @@ export function MaintenanceView({
         <Text style={styles.lead}>
           {!failed
             ? `PostgreSQL ${String(upgrade.fromMajor)} → ${String(upgrade.toMajor)}`
-            : failed.putBack
+            : failed.outcome === 'put-back'
               ? `Verity is running on PostgreSQL ${String(upgrade.fromMajor)} again. Your data is unchanged.`
-              : `Verity kept running on PostgreSQL ${String(upgrade.fromMajor)}. Nothing was changed.`}
+              : failed.outcome === 'untouched'
+                ? `Verity kept running on PostgreSQL ${String(upgrade.fromMajor)}. Nothing was changed.`
+                : 'The upgrade stopped before it was settled. The server administrator has to settle the database as the operations guide describes.'}
         </Text>
         {failed ? (
           reason !== null ? (
@@ -173,7 +175,9 @@ export function MaintenanceView({
         {failed ? (
           <>
             <Button label="Back to Verity" onPress={onBack} fullWidth />
-            <Button label="Try again" variant="secondary" onPress={onTryAgain} fullWidth />
+            {failed.outcome === 'unsettled' ? null : (
+              <Button label="Try again" variant="secondary" onPress={onTryAgain} fullWidth />
+            )}
           </>
         ) : (
           <Text variant="footnote" tone="muted" style={styles.centered}>

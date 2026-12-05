@@ -6,6 +6,7 @@
 import {
   VerityApiError,
   describeDatabaseCard,
+  isUnsettledUpgrade,
   type ServerDatabase,
   type VerityClient,
 } from '@verity/mobile';
@@ -25,9 +26,6 @@ const TAGS = {
   unknown: { intent: 'unknown', label: 'Unknown' },
 } as const;
 
-/** Phases in which the record says the volume is mid-upgrade. */
-const UNSETTLED = ['staging', 'staged', 'switching', 'switched', 'releasing', 'reverting'];
-
 export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
   const [database, setDatabase] = useState<ServerDatabase | null | undefined>(undefined);
   const [confirming, setConfirming] = useState(false);
@@ -37,9 +35,15 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
   const load = useCallback(
     () =>
       client.getServerDatabase().then(
-        (next) => setDatabase(next),
+        (next) => {
+          setDatabase(next);
+          return next;
+        },
         // No Updater, or one too old to report the database: nothing to show.
-        () => setDatabase(null),
+        () => {
+          setDatabase(null);
+          return null;
+        },
       ),
     [client],
   );
@@ -49,22 +53,13 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
     }, [load]),
   );
 
-  // Reopened during an upgrade: show its maintenance screen again. A record left in
-  // `requested` by a failed preparation is only live while its operation still runs.
+  // Reopened during an upgrade: show its maintenance screen again, but only while its
+  // operation runs. A record can outlive it in `requested` (a failed preparation) or
+  // mid-upgrade (an interrupted revert); reopening then would cover the app for good.
   useEffect(() => {
     const upgrade = database?.upgrade;
     if (tracking !== undefined || upgrade == null) return;
-    const track = () =>
-      setTracking({
-        updateId: upgrade.updateId,
-        fromMajor: upgrade.fromMajor,
-        toMajor: upgrade.toMajor,
-      });
-    if (UNSETTLED.includes(upgrade.phase)) {
-      track();
-      return;
-    }
-    if (upgrade.phase !== 'requested') return;
+    if (upgrade.phase !== 'requested' && !isUnsettledUpgrade(upgrade.phase)) return;
     let cancelled = false;
     void client.getServerUpdates().then(
       (status) => {
@@ -74,7 +69,11 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
           operation?.updateId === upgrade.updateId &&
           !['completed', 'failed', 'rolled-back'].includes(operation.state)
         )
-          track();
+          setTracking({
+            updateId: upgrade.updateId,
+            fromMajor: upgrade.fromMajor,
+            toMajor: upgrade.toMajor,
+          });
       },
       () => undefined,
     );
@@ -124,8 +123,12 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
       upgrade={tracking}
       onFinished={finished}
       onTryAgain={() => {
-        finished();
-        confirm();
+        setTracking(undefined);
+        void load().then((next) => {
+          // The release may have withdrawn the offer since; say so rather than nothing.
+          if (next?.offer?.toMajor === tracking.toMajor) confirm();
+          else setError('This upgrade is not offered right now.');
+        });
       }}
     />
   ) : null;
@@ -147,6 +150,13 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
           <Text variant="bodySmall" tone="muted">
             {card.note}
           </Text>
+          {last && isUnsettledUpgrade(last.phase) && tracking === undefined ? (
+            <HintBox
+              title={`The upgrade to PostgreSQL ${String(last.toMajor)} stopped unfinished`}
+              message="Other updates are held until the server administrator settles the database as the operations guide describes."
+            />
+          ) : null}
+          {error ? <HintBox title="Upgrade not started" message={error} /> : null}
           {last?.phase === 'reverted' && running?.major === last.fromMajor ? (
             <HintBox
               title={`The upgrade to PostgreSQL ${String(last.toMajor)} did not finish`}
@@ -162,7 +172,6 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
             <Text variant="bodySmall" tone="muted">
               {`Optional. Verity copies your data to PostgreSQL ${String(offer.toMajor)} and checks it before switching. PostgreSQL ${String(running.major)} stays on the server as a fallback.`}
             </Text>
-            {error ? <HintBox title="Upgrade not started" message={error} /> : null}
             <Button label="Upgrade" variant="secondary" onPress={confirm} fullWidth />
           </View>
         ) : null}
