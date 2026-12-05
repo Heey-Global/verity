@@ -65,7 +65,11 @@ function view(
   };
 }
 
-function agentApp(manager: Partial<ManagedDevServerManager>, internal = true) {
+function agentApp(
+  manager: Partial<ManagedDevServerManager>,
+  internal = true,
+  hiddenAliases: string[] = [],
+) {
   const app = Fastify();
   apps.push(app);
   if (internal) {
@@ -81,6 +85,10 @@ function agentApp(manager: Partial<ManagedDevServerManager>, internal = true) {
       resolve: async (token: string) => (token === 'good' ? binding : undefined),
     } as unknown as GhTokenCapabilityRegistry,
     eventStore: {
+      safeSecrets: {
+        list: async () =>
+          hiddenAliases.map((name) => ({ name, owner: { kind: 'person', personId: 'other' } })),
+      },
       getSession: async (id: string) =>
         id === 's1' ? { projectId: 'p1' } : id === 'foreign' ? { projectId: 'p2' } : undefined,
     } as unknown as EventStore,
@@ -123,6 +131,29 @@ describe('verity-dev-server broker route', () => {
     });
     expect(response.statusCode).toBe(404);
     expect(start).not.toHaveBeenCalled();
+  });
+
+  it('omits another person’s private secret mappings from the agent list', async () => {
+    const current = view({ state: 'running' });
+    const app = agentApp(
+      {
+        view: async () => [
+          {
+            ...current,
+            secretBindings: [
+              { env: 'PERSONAL', secretAlias: 'PRIVATE_TOKEN' },
+              { env: 'TEAM', secretAlias: 'TEAM_TOKEN' },
+            ],
+          },
+        ],
+      },
+      true,
+      ['PRIVATE_TOKEN'],
+    );
+    const result = await post(app, { action: 'list', sessionId: 's1' });
+    expect(result.statusCode).toBe(200);
+    expect(result.body).not.toContain('PRIVATE_TOKEN');
+    expect(result.body).toContain('TEAM_TOKEN');
   });
 
   it('starts as the agent, never as the operator', async () => {

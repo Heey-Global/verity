@@ -207,6 +207,8 @@ export function configureDetachedSecretApprovals(input: {
           (!(await matchesCurrentSnapshot(record)) || !(await mayApprove(record, actorId))))
       )
         return false;
+      // The durable continuation runs as the person who answered the card, and only
+      // a turn of that person can redeem the receipt.
       return (
         (await approvals.decide(id, sessionId, decision.behavior === 'allow', actorId, scope)) !==
         undefined

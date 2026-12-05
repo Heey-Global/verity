@@ -241,12 +241,23 @@ export function registerManagedDevServerAgentRoute(
       switch (body.action) {
         case 'list': {
           const servers = await m.view(body.sessionId);
+          if (servers.length === 0) return { servers: [] };
+          const privateAliases = new Set(
+            (await deps.eventStore.safeSecrets.list(binding.projectId))
+              .filter(
+                (secret) =>
+                  secret.owner.kind === 'person' && secret.owner.personId !== binding.userId,
+              )
+              .map(({ name }) => name),
+          );
           return {
             servers: servers.map((server) => ({
               name: server.name,
               command: server.command,
               workdir: server.workdir,
-              secretBindings: server.secretBindings,
+              secretBindings: server.secretBindings.filter(
+                ({ secretAlias }) => !privateAliases.has(secretAlias),
+              ),
               status: describeForAgent(server),
             })),
           };

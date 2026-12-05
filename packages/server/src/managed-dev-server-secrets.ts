@@ -1,6 +1,7 @@
 import type { DopplerPerson } from './doppler-credential.js';
 import type { SecretAccess } from './secret-access.js';
-import { listProjectSecretSources } from './project-secret-sources.js';
+import { DopplerSecretResolutionError } from './doppler-secret-resolver.js';
+import { assertBuiltinSnapshotUsage, listProjectSecretSources } from './project-secret-sources.js';
 import { PreviewShareConflictError } from './preview-network-policy.js';
 import { createHash } from 'node:crypto';
 import type { ManagedServerProviderSnapshot } from '@verity/events';
@@ -149,9 +150,12 @@ export function createManagedDevServerSecretResolver(options: {
   };
 }
 
+type ManagedRunStore = Pick<EventStore, 'projectDopplerBindings' | 'managedDevServers'> &
+  Parameters<typeof assertBuiltinSnapshotUsage>[0];
+
 /** A running process may expose only the authority used to resolve its own secrets. */
 export async function managedRunProviderCurrent(
-  store: Pick<EventStore, 'projectDopplerBindings' | 'safeSecrets' | 'managedDevServers'>,
+  store: ManagedRunStore,
   instance: ManagedDevServerInstanceRecord,
 ): Promise<boolean | undefined> {
   if (instance.lastRunSecretBindings.length === 0) return true;
@@ -165,13 +169,25 @@ export async function managedRunProviderCurrent(
   } catch {
     return undefined;
   }
+  let snapshot;
   try {
-    return (
-      authority ===
+    if (
+      authority !==
       managedDevServerProviderSnapshot(bindings, instance.lastRunSecretBindings).authority
+    )
+      return false;
+    snapshot = referencedSnapshot(
+      bindings,
+      instance.lastRunSecretBindings.map(({ secretAlias }) => secretAlias),
     );
   } catch {
     return false;
+  }
+  try {
+    await assertBuiltinSnapshotUsage(store, instance.projectId, snapshot, instance.lastRunUserId);
+    return true;
+  } catch (error) {
+    return error instanceof DopplerSecretResolutionError ? false : undefined;
   }
 }
 
@@ -196,7 +212,7 @@ export async function managedPreviewInstance(
 }
 
 export async function managedRunApproved(
-  store: Pick<EventStore, 'projectDopplerBindings' | 'safeSecrets' | 'managedDevServers'>,
+  store: ManagedRunStore,
   instance: ManagedDevServerInstanceRecord,
 ): Promise<boolean> {
   return !!(

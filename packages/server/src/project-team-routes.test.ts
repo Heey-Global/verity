@@ -3,6 +3,10 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { createIsolatedTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import {
+  managedDevServerProviderSnapshot,
+  managedRunProviderCurrent,
+} from './managed-dev-server-secrets.js';
 import { createEmbeddedBrokeredHttp } from './embedded-brokered-http.js';
 import { createBrokeredHttpGrantStore } from './brokered-http-grants.js';
 import { brokeredDopplerBindingId } from './brokered-doppler-binding.js';
@@ -264,7 +268,8 @@ describe('project team routes', () => {
         ...config,
       });
       const seen = {
-        providerAuthority: 'test-authority',
+        providerAuthority: managedDevServerProviderSnapshot(sources, config.secretBindings)
+          .authority,
         command: server.command,
         workdir: server.workdir,
         secretBindings: config.secretBindings,
@@ -282,6 +287,25 @@ describe('project team routes', () => {
       await grants.grant(input);
       expect(await grants.check(input)).toBe(true);
     }
+    await ctx.store.createSession({
+      sessionId: 'running',
+      projectId: 'p1',
+      model: 'm',
+      worktree: '/clone/running',
+    });
+    const runningServer = servers[0]!;
+    const instance = await managed.ensureInstance({
+      serverId: runningServer.id,
+      sessionId: 'running',
+      sandboxPorts: [41000],
+    });
+    const running = {
+      ...instance,
+      lastRunUserId: 'reader',
+      lastRunProviderAuthority: runningServer.seen.providerAuthority!,
+      lastRunSecretBindings: runningServer.seen.secretBindings!,
+    };
+    expect(await managedRunProviderCurrent(ctx.store, running)).toBe(true);
     await setRights(false);
     await expect(grants.grant(inputs[0]!)).rejects.toThrow('Secret access changed');
     await expect(grants.grant(inputs[4]!)).rejects.toThrow('Secret access changed');
@@ -291,6 +315,17 @@ describe('project team routes', () => {
         Promise.resolve('reader'),
       ),
     ).rejects.toThrow('needs Code');
+    await managed.approve(runningServer.id, {
+      ...runningServer.seen,
+      approvedBy: ADMIN,
+      requiredSecretPermission: undefined,
+    });
+    expect(await managedRunProviderCurrent(ctx.store, running)).toBe(false);
+    await managed.approve(runningServer.id, {
+      ...runningServer.seen,
+      approvedBy: 'reader',
+      requiredSecretPermission: undefined,
+    });
     await setRights(true);
     expect(await Promise.all(inputs.map((input) => grants.check(input)))).toEqual([
       false,

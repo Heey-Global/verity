@@ -65,7 +65,10 @@ export const safeSecretsMigration: Migration = {
   },
 };
 
-/** A person or a data key cannot disappear while personal values still depend on it. */
+/**
+ * The preceding release only created project-owned Code secrets through the Safe routes.
+ * Protect the new personal keys from automatic deletion when their account is removed.
+ */
 export const restrictSafeSecretDeletionMigration: Migration = {
   async up(db: Kysely<unknown>): Promise<void> {
     await sql`alter table safe_owner_keys drop constraint safe_owner_keys_person_id_fkey,
