@@ -83,4 +83,9 @@ describe('iOS watch inbox launch', () => {
       generate(template.replace('return super.application', 'return startup')),
     ).rejects.toThrow('AppDelegate launch changed');
   });
+
+  it('rejects incremental prebuild over the SDK 57 delegate', async () => {
+    const previousDelegate = template.replace(', ExpoReactNativeFactoryProvider', '');
+    await expect(generate(previousDelegate)).rejects.toThrow('clean iOS prebuild');
+  });
 });

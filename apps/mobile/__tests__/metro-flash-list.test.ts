@@ -1,6 +1,9 @@
 import path from 'node:path';
 jest.mock('expo/metro-config', () => ({
-  getDefaultConfig: () => ({ resolver: { assetExts: [] }, transformer: {} }),
+  getDefaultConfig: () => ({
+    resolver: { assetExts: [], blockList: [/example-upstream/] },
+    transformer: {},
+  }),
 }));
 // Exercise the resolver used by the export: a correct helper that Metro never
 // selects would leave all layout tests green while shipping the original bug.
@@ -35,4 +38,16 @@ it.each(['ios', 'android'])('keeps %s measurement unchanged', (platform) => {
       platform,
     ).filePath,
   ).toBe('upstream');
+});
+
+it('extends the upstream exclusions for worktrees with either path separator', () => {
+  const blockList = config.resolver.blockList as RegExp[];
+  const workspace = path.resolve(appRoot, '../..');
+  for (const worktree of ['.verity-sessions/example', '.wt-example']) {
+    const source = `${workspace}/${worktree}/apps/mobile/app.tsx`;
+    const windows = source.replaceAll('/', '\\');
+    expect(blockList.some((rule) => rule.test(source))).toBe(true);
+    expect(blockList.some((rule) => rule.test(windows))).toBe(true);
+  }
+  expect(blockList.some((rule) => rule.test('/path/example-upstream/file.js'))).toBe(true);
 });

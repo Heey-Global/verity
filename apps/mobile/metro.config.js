@@ -17,12 +17,13 @@ config.resolver.nodeModulesPaths = [
 ];
 
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const workspaceRootPattern = escapeRegExp(workspaceRoot);
+const separator = String.raw`[/\\]`;
+const workspaceRootPattern = workspaceRoot.split(path.sep).map(escapeRegExp).join(separator);
 const upstreamBlockList = config.resolver.blockList;
 config.resolver.blockList = [
   ...[upstreamBlockList].flat().filter(Boolean),
-  new RegExp(`${workspaceRootPattern}/\\.verity-sessions/.*`),
-  new RegExp(`${workspaceRootPattern}/\\.wt-[^/]+/.*`),
+  new RegExp(`${workspaceRootPattern}${separator}\\.verity-sessions${separator}.*`),
+  new RegExp(`${workspaceRootPattern}${separator}\\.wt-[^/\\\\]+${separator}.*`),
 ];
 
 // Resolve the @verity/* workspace packages from their TypeScript SOURCE rather

@@ -10,6 +10,9 @@ module.exports = function withWatchInbox(config) {
     if (language !== 'swift' || contents.split(launchCall).length !== 2) {
       throw new Error('Expo AppDelegate launch changed; recheck WatchConnectivity activation');
     }
+    if (!contents.includes('class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider')) {
+      throw new Error('SDK 58 requires a clean iOS prebuild to install the Expo scene delegate');
+    }
     if (!contents.includes(activateInbox)) {
       mod.modResults.contents = contents.replace(launchCall, `${activateInbox}\n${launchCall}`);
     }

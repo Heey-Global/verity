@@ -248,7 +248,9 @@ jobs:
           scene_delegate = app_delegate.with_name("SceneDelegate.swift").read_text()
           assert "class SceneDelegate: ExpoAppSceneDelegate" in scene_delegate
           launch = app_delegate.read_text()
-          assert launch.count("VerityWatchInbox.shared.activate()") == 1
+          callback = launch.split("didFinishLaunchingWithOptions launchOptions:", 1)[1]
+          callback = callback.split("return super.application", 1)[0]
+          assert [line.strip() for line in callback.splitlines()].count("VerityWatchInbox.shared.activate()") == 1
           PYTHON
 
       # Compile before simulator probes so native errors surface without

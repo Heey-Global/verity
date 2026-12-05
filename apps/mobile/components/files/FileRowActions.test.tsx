@@ -1,20 +1,9 @@
-jest.mock('../ui/SwipeActions', () => {
-  const actual = jest.requireActual<typeof import('../ui/SwipeActions')>('../ui/SwipeActions');
-  const { View } = require('react-native');
-  return {
-    ...actual,
-    SwipeActionLane: (props: Parameters<typeof actual.SwipeActionLane>[0]) => (
-      <View testID="swipe-lane" actions={props.actions}>
-        <actual.SwipeActionLane {...props} />
-      </View>
-    ),
-  };
-});
 import { getNativeHost } from '../../__tests__/support/nativeHosts';
 import { useEffect, useState } from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { AccessibilityInfo, Platform, Pressable, Text, TextInput } from 'react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
+import { AccessibilityInfo, Platform, Pressable, StyleSheet, Text, TextInput } from 'react-native';
 
+import { lightTheme } from '../../theme/tokens';
 import { bindFileRowShortcuts, FileRowActions } from './FileRowActions';
 
 jest.mock('react-native-gesture-handler/ReanimatedSwipeable', () => {
@@ -70,21 +59,21 @@ it('reveals its actions in the session row lanes, Delete outermost', async () =>
   // the shared lane keeps file rows looking like session rows.
   const rename = jest.fn();
   const remove = jest.fn();
-  const view = await render(
+  await render(
     <FileRowActions label="notes" onRename={rename} onDelete={remove}>
       {row}
     </FileRowActions>,
   );
-  await act(async () => {});
-  const actions = view.getByTestId('swipe-lane').props.actions as Array<{
-    label: string;
-    tone: string;
-  }>;
-  expect(actions.map(({ label, tone }) => [label, tone])).toEqual([
-    ['Rename', 'action'],
-    ['Delete', 'destructive'],
-  ]);
-  await fireEvent.press(screen.getByRole('button', { name: 'Rename' }));
+  const swipe = within(screen.getByTestId('file-swipeable'));
+  const actions = swipe.getAllByRole('button', { name: /^(Rename|Delete)$/ });
+  expect(actions.map((button) => button.props.accessibilityLabel)).toEqual(['Rename', 'Delete']);
+  expect(
+    actions.map((button) => {
+      const label = within(button).getByText(button.props.accessibilityLabel);
+      return StyleSheet.flatten(label.props.style).color;
+    }),
+  ).toEqual([lightTheme.colors.action, lightTheme.colors.attention]);
+  await fireEvent.press(actions[0]!);
   expect(rename).toHaveBeenCalledTimes(1);
   expect(remove).not.toHaveBeenCalled();
 });

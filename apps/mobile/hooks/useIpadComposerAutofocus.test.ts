@@ -11,13 +11,21 @@ const mockNavigation = {
   }),
 };
 
-jest.mock('expo-router', () => ({ useNavigation: () => mockNavigation }));
+let mockFocused = true;
+jest.mock('expo-router', () => ({
+  useNavigation: () => mockNavigation,
+  useFocusEffect: (effect: () => (() => void) | undefined) => {
+    const React = jest.requireActual<typeof import('react')>('react');
+    React.useEffect(() => (mockFocused ? effect() : undefined), [effect, mockFocused]);
+  },
+}));
 jest.mock('../hardwareKeyboard', () => ({
   hardwareKeyboardDetection: () => 'unknown',
   shouldPreserveComposerFocus: () => true,
 }));
 
 beforeEach(() => {
+  mockFocused = true;
   jest.useFakeTimers();
   jest.clearAllMocks();
 });
@@ -61,4 +69,19 @@ it('cancels a pending embedded-pane fallback when it unmounts', async () => {
   await hook.unmount();
   await act(() => jest.advanceTimersByTime(350));
   expect(focus).not.toHaveBeenCalled();
+});
+
+it('cancels focus attempts when another route covers the mounted session', async () => {
+  const cancel = jest.fn();
+  const focus = jest.fn(() => cancel);
+  const probing = { current: false };
+  const hook = await renderHook(() => useIpadComposerAutofocus(true, false, focus, probing));
+  await act(() => mockTransition({ data: { closing: false } }));
+  mockFocused = false;
+  await hook.rerender(undefined);
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(mockRemove).toHaveBeenCalledTimes(1);
+  expect(probing.current).toBe(false);
+  await act(() => jest.advanceTimersByTime(350));
+  expect(focus).toHaveBeenCalledTimes(1);
 });

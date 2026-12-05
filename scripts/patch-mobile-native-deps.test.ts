@@ -365,7 +365,7 @@ describe('mobile native dependency patches', () => {
    * that does nothing. Read from the lockfile rather than an install, so it fails
    * in the `test` job on the commit that bumps the dependency.
    */
-  it('fails once a patched dependency is upgraded past the fix', () => {
+  it('requires rechecking patches when a locked dependency changes', () => {
     const lock = JSON.parse(readFileSync(join(repoRoot, 'package-lock.json'), 'utf8')) as {
       packages: Record<string, { version?: string }>;
     };
@@ -379,13 +379,17 @@ describe('mobile native dependency patches', () => {
         `${patch.package} is patched but not in the lockfile`,
       ).toBeGreaterThan(0);
       for (const version of versions) {
-        expect(
-          patch.fixedFrom === null
-            ? version !== patch.supportedVersion
-            : isFixedUpstream(version, patch.fixedFrom),
-          `${patch.package}@${version} carries the upstream fix from ${patch.fixedFrom} — ` +
-            'delete its entry in NATIVE_PATCHES, and the patch step with it if it was the last',
-        ).toBe(false);
+        if (patch.fixedFrom === null) {
+          expect(
+            version,
+            `${patch.package}@${version}: inspect the installed ${patch.file} before updating the patch`,
+          ).toBe(patch.supportedVersion);
+        } else {
+          expect(
+            isFixedUpstream(version, patch.fixedFrom),
+            `${patch.package}@${version} carries the upstream fix from ${patch.fixedFrom} — retire the patch`,
+          ).toBe(false);
+        }
       }
     }
   });
