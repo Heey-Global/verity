@@ -188,6 +188,34 @@ async function expectData(stack, image, expectedMajor) {
   );
 }
 
+/**
+ * Docker that replaces the next worker of `role` with one failing as `script` says, once.
+ * Workers are named `verity-managed-postgres-<role>-g<generation>`.
+ */
+function injecting(role, replace) {
+  let armed = true;
+  return {
+    ...docker,
+    createContainer: (spec) => {
+      if (!armed || !spec.name.includes(`-${role}-g`)) return docker.createContainer(spec);
+      armed = false;
+      return docker.createContainer({
+        ...spec,
+        entrypoint: ['sh', '-c'],
+        command: [replace(spec)],
+      });
+    },
+  };
+}
+const failing = (role) => injecting(role, () => `echo injected ${role} failure; exit 3`);
+
+/** The old major serves its untouched data, and nothing of the attempt is left visible. */
+async function expectPutBack(stack) {
+  assert.equal((await readPostgresUpgrade(stack.root)).phase, 'reverted');
+  assert.equal(await stack.serving(), from);
+  await expectData(stack, from, fromMajor);
+}
+
 async function scenario(title, body) {
   console.log(`${title}:`);
   await body();
@@ -250,6 +278,92 @@ try {
     await expectData(stack, from, fromMajor);
     assert.equal(await stack.listing(), String(fromMajor));
   });
+  // The content check: counts and structure stay equal, one value differs. Before the
+  // content sum this copy would have been switched in with the changed value.
+  await scenario('a copy with one changed value is refused and put back', async () => {
+    const stack = await deployment();
+    const tampering = injecting('upgrade-transfer', (spec) =>
+      spec.command
+        .at(-1)
+        .replace(
+          'echo transferred',
+          `psql -X -q -w -v ON_ERROR_STOP=1 -h "$NEW" -d "$OLDDB" -c "update items set name = 'changed' where id = 1"\necho transferred`,
+        ),
+    );
+    await assert.rejects(
+      runPostgresMajorUpgrade({ ...(await stack.options()), docker: tampering }),
+      /does not match the original/,
+    );
+    await expectPutBack(stack);
+    assert.equal(await stack.sql(from, `select name from items where id = 1`), 'item-1');
+    assert.equal(await stack.listing(), String(fromMajor));
+  });
+
+  await scenario('a failed switch puts the old major back', async () => {
+    const stack = await deployment();
+    await assert.rejects(
+      runPostgresMajorUpgrade({ ...(await stack.options()), docker: failing('upgrade-switch') }),
+      /exited 3/,
+    );
+    await expectPutBack(stack);
+  });
+
+  // Once the release has started, the old cluster may have moved: the upgrade is finished,
+  // never undone, and a repeat completes it.
+  await scenario('a failed release is completed by the next attempt', async () => {
+    const stack = await deployment();
+    await runPostgresMajorUpgrade(await stack.options());
+    await assert.rejects(
+      releasePostgresMajorUpgrade({
+        ...(await stack.options()),
+        docker: failing('upgrade-release'),
+      }),
+      /exited 3/,
+    );
+    assert.equal((await readPostgresUpgrade(stack.root)).phase, 'releasing');
+    // A rollback arriving now finishes the release instead of looking for the old cluster.
+    await revertPostgresMajorUpgrade(await stack.options());
+    assert.equal((await readPostgresUpgrade(stack.root)).phase, 'released');
+    assert.equal(await stack.serving(), to);
+    await expectData(stack, to, toMajor);
+  });
+
+  // The old major comes back first; moving the new cluster aside is cleanup. When that
+  // cleanup fails, the record stays unsettled (other updates are held) until a repeat.
+  await scenario('a put-back whose cleanup fails is settled by the next attempt', async () => {
+    const stack = await deployment();
+    await runPostgresMajorUpgrade(await stack.options());
+    await revertPostgresMajorUpgrade({
+      ...(await stack.options()),
+      docker: failing('upgrade-revert'),
+    });
+    assert.equal((await readPostgresUpgrade(stack.root)).phase, 'reverting');
+    assert.equal(await stack.serving(), from);
+    await expectData(stack, from, fromMajor);
+    await revertPostgresMajorUpgrade(await stack.options());
+    await expectPutBack(stack);
+    assert.equal(
+      await stack.listing(),
+      `.verity-failed-${String(toMajor)}-${stack.updateId.slice(0, 8)} ${String(fromMajor)}`,
+    );
+  });
+
+  // A put-back that cannot even check the old cluster stops and is repeated as a whole.
+  await scenario('a put-back that could not start is completed by the next attempt', async () => {
+    const stack = await deployment();
+    await runPostgresMajorUpgrade(await stack.options());
+    await assert.rejects(
+      revertPostgresMajorUpgrade({
+        ...(await stack.options()),
+        docker: injecting('upgrade-revert-check', () => 'echo injected worker failure; exit 2'),
+      }),
+      /exited 2/,
+    );
+    assert.equal((await readPostgresUpgrade(stack.root)).phase, 'reverting');
+    await revertPostgresMajorUpgrade(await stack.options());
+    await expectPutBack(stack);
+  });
+
   console.log('PostgreSQL major upgrade smoke passed.');
 } finally {
   // Best effort, each on its own: a cleanup failure must neither hide the scenario's

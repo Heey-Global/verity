@@ -15,7 +15,11 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 
-import { PostgresUpgradeOverlay, type TrackedUpgrade } from './PostgresUpgradeOverlay';
+import {
+  PostgresUpgradeOverlay,
+  openPostgresUpgradeGuide,
+  type TrackedUpgrade,
+} from './PostgresUpgradeOverlay';
 import { SettingsGroup } from './SettingsChrome';
 import { settingsStyles } from './settingsStyles';
 import { Button, Card, CardHead, ConfirmSheet, HintBox, StatusTag, Text } from '../ui';
@@ -221,7 +225,14 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
             <HintBox
               title={`The upgrade to PostgreSQL ${String(last.toMajor)} stopped unfinished`}
               message="Other updates are held until the server administrator settles the database as the operations guide describes."
-            />
+            >
+              <Button
+                label="Operations guide"
+                variant="text"
+                size="compact"
+                onPress={openPostgresUpgradeGuide}
+              />
+            </HintBox>
           ) : null}
           {error ? <HintBox title="Upgrade not started" message={error} /> : null}
           {preparation?.state === 'backing-up' && tracking === undefined ? (

@@ -13,7 +13,8 @@ import {
 } from '@verity/mobile';
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useState } from 'react';
-import { Image, Modal, View } from 'react-native';
+import { DOCS_BASE_URL } from '@verity/events';
+import { Image, Linking, Modal, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
@@ -29,6 +30,12 @@ const SETTLE_POLLS = 20;
 /** Device and server clocks may disagree a little; a record this much older still counts,
  *  while an earlier attempt's record is older than that. */
 const CLOCK_SKEW_MS = 30_000;
+
+/** The guide for settling an upgrade by hand, in this repository's docs. */
+export const POSTGRES_UPGRADE_GUIDE_PATH = 'docs/runbooks/postgres-major-upgrade.md';
+export function openPostgresUpgradeGuide(): void {
+  void Linking.openURL(`${DOCS_BASE_URL}${POSTGRES_UPGRADE_GUIDE_PATH}`).catch(() => undefined);
+}
 
 export interface TrackedUpgrade {
   /** The request's key, which names the Server's pre-update backup. */
@@ -284,7 +291,14 @@ function MaintenanceView({
         {failed ? (
           <>
             <Button label="Back to Verity" onPress={onBack} fullWidth />
-            {failed.outcome === 'unsettled' ? null : (
+            {failed.outcome === 'unsettled' ? (
+              <Button
+                label="Operations guide"
+                variant="secondary"
+                onPress={openPostgresUpgradeGuide}
+                fullWidth
+              />
+            ) : (
               <Button label="Try again" variant="secondary" onPress={onTryAgain} fullWidth />
             )}
           </>

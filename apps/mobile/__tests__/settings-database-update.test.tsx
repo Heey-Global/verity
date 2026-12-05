@@ -14,7 +14,13 @@ jest.mock('../components/settings/ServerUpdateSection', () => ({
   ServerUpdateSection: () => null,
 }));
 
+import { DOCS_BASE_URL } from '@verity/events';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { Linking } from 'react-native';
+
 import ServerUpdateScreen from '../app/settings/server-update';
+import { POSTGRES_UPGRADE_GUIDE_PATH } from '../components/settings/PostgresUpgradeOverlay';
 import {
   makeClient,
   mockCreateVerityClient,
@@ -247,6 +253,7 @@ describe('an upgrade whose record does not settle', () => {
     expect(await screen.findByText('Upgrade did not finish')).toBeTruthy();
     expect(screen.getByText(/has to settle the database/)).toBeTruthy();
     expect(screen.queryByText('Try again')).toBeNull();
+    expect(screen.getByText('Operations guide')).toBeTruthy();
   });
 });
 
@@ -287,6 +294,9 @@ describe('reopening the app', () => {
         .mockResolvedValue(updates(operation('rolled-back', 'rolled-back'))),
     });
     expect(await screen.findByText('The upgrade to PostgreSQL 19 stopped unfinished')).toBeTruthy();
+    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+    fireEvent.press(screen.getByText('Operations guide'));
+    expect(openURL).toHaveBeenCalledWith(`${DOCS_BASE_URL}${POSTGRES_UPGRADE_GUIDE_PATH}`);
     await expect(
       screen.findByText(/Upgrading database|Upgrade did not finish/, {}, { timeout: 1500 }),
     ).rejects.toThrow();
@@ -537,5 +547,13 @@ describe('a backup whose record disappears', () => {
       });
     expect(await screen.findByText('Upgrade did not finish')).toBeTruthy();
     expect(screen.getByText(/Nothing was changed/)).toBeTruthy();
+  });
+});
+
+describe('the operations guide', () => {
+  // The app sends administrators there when an upgrade needs settling by hand; a moved or
+  // renamed guide would leave them on a 404 exactly when they need it.
+  it('exists where the app links to it', () => {
+    expect(existsSync(join(__dirname, '..', '..', '..', POSTGRES_UPGRADE_GUIDE_PATH))).toBe(true);
   });
 });
