@@ -22,20 +22,19 @@ const database: ServerDatabase = {
 const operation = (
   phase: ServerUpdateOperation['phase'],
   state: ServerUpdateOperation['state'],
-): ServerUpdateOperation =>
-  ({
-    updateId: ID,
-    state,
-    phase,
-    step: 1,
-    totalSteps: 16,
-    generation: 3,
-    previousDigest: SERVER,
-    targetDigest: SERVER,
-    failureCode: null,
-    startedAt: '2026-12-05T08:00:00.000Z',
-    updatedAt: '2026-12-05T08:00:00.000Z',
-  }) as ServerUpdateOperation;
+): ServerUpdateOperation => ({
+  updateId: ID,
+  state,
+  phase,
+  step: 1,
+  totalSteps: 16,
+  generation: 3,
+  previousDigest: SERVER,
+  targetDigest: SERVER,
+  failureCode: null,
+  startedAt: '2026-12-05T08:00:00.000Z',
+  updatedAt: '2026-12-05T08:00:00.000Z',
+});
 const record = (
   phase: PostgresUpgrade['phase'],
   failure: string | null = null,
@@ -116,6 +115,13 @@ describe('the progress of an upgrade the device started', () => {
     expect(
       progress(operation('completed', 'completed'), record('reverted', 'copy differs')),
     ).toEqual({ kind: 'failed', reason: 'copy differs', putBack: true });
+  });
+
+  it('keeps waiting while the record settles after the operation completed', () => {
+    expect(progress(operation('completed', 'completed'), record('reverting'))).toEqual({
+      kind: 'running',
+      step: 2,
+    });
   });
 
   it('reports a failure before the window as nothing touched', () => {

@@ -3,7 +3,7 @@ jest.mock('../lib/liveConnection', () => ({ subscribeLiveRefresh: () => () => un
 // The Database group of the Updates screen and the maintenance screen of a PostgreSQL
 // major upgrade. Verity is offline for part of the upgrade, so the screen has to read an
 // unreachable server as progress, and a record that outlives its operation as the result.
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import type { ServerDatabase, ServerUpdateOperation } from '@verity/mobile';
 
 jest.mock('expo-clipboard', () => require('./support/settingsHarness').clipboardMock());
@@ -18,6 +18,7 @@ import ServerUpdateScreen from '../app/settings/server-update';
 import {
   makeClient,
   mockCreateVerityClient,
+  refocus,
   resetSettingsHarness,
 } from './support/settingsHarness';
 
@@ -174,6 +175,27 @@ describe('a major upgrade started from the app', () => {
   });
 });
 
+describe('the maintenance window', () => {
+  // Every status read fails while the gateway is in maintenance, refocus included.
+  it('keeps the maintenance screen when the database status cannot be read', async () => {
+    const getServerDatabase = jest
+      .fn()
+      .mockResolvedValueOnce(on18)
+      .mockRejectedValue(new Error('503'));
+    open({
+      getServerDatabase,
+      getServerUpdates: jest.fn().mockRejectedValue(new Error('503')),
+      requestPostgresUpgrade: jest.fn().mockResolvedValue(operation('requested', 'preparing')),
+    });
+    fireEvent.press(await screen.findByText('Upgrade'));
+    fireEvent.press(await screen.findByText('Start upgrade'));
+    expect(await screen.findByText('Upgrading database')).toBeTruthy();
+    await act(async () => refocus());
+    await waitFor(() => expect(screen.queryByText('PostgreSQL 19 available')).toBeNull());
+    expect(screen.getByText('Upgrading database')).toBeTruthy();
+  });
+});
+
 describe('reopening the app', () => {
   it('shows the maintenance screen of an upgrade still in progress', async () => {
     open({
@@ -195,6 +217,8 @@ describe('reopening the app', () => {
     expect(await screen.findByText('PostgreSQL 19 available')).toBeTruthy();
     await waitFor(() => expect(getServerUpdates).toHaveBeenCalled());
     // Neither screen of the maintenance overlay: it would cover the app on every visit.
-    await expect(screen.findByText(/Upgrading database|Upgrade did not finish/)).rejects.toThrow();
+    await expect(
+      screen.findByText(/Upgrading database|Upgrade did not finish/, {}, { timeout: 1500 }),
+    ).rejects.toThrow();
   });
 });

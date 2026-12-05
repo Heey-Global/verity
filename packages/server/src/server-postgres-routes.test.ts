@@ -49,7 +49,9 @@ const operation: UpdateOperation = {
 const apps: FastifyInstance[] = [];
 afterEach(async () => Promise.all(apps.splice(0).map((app) => app.close())));
 
-function routes(controller: Partial<ServerUpdateController> | undefined, paired = true) {
+type Overrides = { [K in keyof ServerUpdateController]?: ServerUpdateController[K] | undefined };
+
+function routes(controller: Overrides | undefined, paired = true) {
   const app = Fastify();
   apps.push(app);
   registerServerPostgresRoutes(app, {
@@ -57,14 +59,14 @@ function routes(controller: Partial<ServerUpdateController> | undefined, paired 
     serverUpdateController:
       controller === undefined
         ? undefined
-        : {
+        : ({
             readOperation: async () => null,
             requestUpdate: async () => operation,
             readPostgres: async () => on18,
             readPostgresUpgrade: async () => null,
             requestPostgresUpgrade: async () => operation,
             ...controller,
-          },
+          } as ServerUpdateController),
   });
   return app;
 }

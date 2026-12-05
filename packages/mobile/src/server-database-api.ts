@@ -142,6 +142,8 @@ export function describeUpgradeProgress(input: {
 }): UpgradeProgress {
   const { operation, reachable } = input;
   const upgrade = input.upgrade?.updateId === input.updateId ? input.upgrade : null;
+  // The record decides: the operation completes whether the upgrade was kept or put
+  // back, because the Server image is the same on both sides.
   if (upgrade?.phase === 'released') return { kind: 'done' };
   if (upgrade?.phase === 'reverted')
     return { kind: 'failed', reason: upgrade.failure, putBack: true };
@@ -149,8 +151,10 @@ export function describeUpgradeProgress(input: {
   if (own?.state === 'failed' || own?.state === 'rolled-back')
     // Preparation failures end before the window: nothing was touched.
     return { kind: 'failed', reason: null, putBack: own.state === 'rolled-back' };
-  if (own?.state === 'completed') return { kind: 'done' };
+  // Only without a record (an Updater that cannot report one) is completion the outcome.
+  if (own?.state === 'completed' && upgrade === null) return { kind: 'done' };
   if (!reachable) return { kind: 'running', step: 1 };
+  if (own?.state === 'completed') return { kind: 'running', step: 2 };
   if (own === null || DOWNLOAD_PHASES.includes(own.phase)) return { kind: 'running', step: 0 };
   if (TRANSFER_PHASES.includes(own.phase)) return { kind: 'running', step: 1 };
   return { kind: 'running', step: 2 };

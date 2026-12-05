@@ -10,7 +10,7 @@ import {
   type VerityClient,
 } from '@verity/mobile';
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 
 import { PostgresUpgradeOverlay, type TrackedUpgrade } from './PostgresUpgradeOverlay';
@@ -85,11 +85,18 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, database]);
 
+  // One key per confirmation: a repeated tap joins the operation it already started.
+  const requestKey = useRef('');
+  const confirm = () => {
+    requestKey.current = `postgres-upgrade-${String(Date.now())}`;
+    setConfirming(true);
+  };
+
   const start = async (fromMajor: number, toMajor: number) => {
     setError(undefined);
     try {
       const operation = await client.requestPostgresUpgrade({
-        idempotencyKey: `postgres-upgrade-${String(toMajor)}-${String(Date.now())}`,
+        idempotencyKey: requestKey.current,
         toMajor,
       });
       setConfirming(false);
@@ -110,9 +117,20 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
     void load();
   }, [load]);
 
-  if (!database) return null;
-  const card = describeDatabaseCard(database);
-  if (card === null) return null;
+  // Independent of the card: the status read fails for the whole maintenance window.
+  const overlay = tracking ? (
+    <PostgresUpgradeOverlay
+      client={client}
+      upgrade={tracking}
+      onFinished={finished}
+      onTryAgain={() => {
+        finished();
+        confirm();
+      }}
+    />
+  ) : null;
+  const card = database ? describeDatabaseCard(database) : null;
+  if (!database || card === null) return overlay;
   const running = database.running;
   const offer = database.offer;
   const last = database.upgrade;
@@ -145,12 +163,7 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
               {`Optional. Verity copies your data to PostgreSQL ${String(offer.toMajor)} and checks it before switching. PostgreSQL ${String(running.major)} stays on the server as a fallback.`}
             </Text>
             {error ? <HintBox title="Upgrade not started" message={error} /> : null}
-            <Button
-              label="Upgrade"
-              variant="secondary"
-              onPress={() => setConfirming(true)}
-              fullWidth
-            />
+            <Button label="Upgrade" variant="secondary" onPress={confirm} fullWidth />
           </View>
         ) : null}
       </Card>
@@ -164,17 +177,7 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
           onCancel={() => setConfirming(false)}
         />
       ) : null}
-      {tracking ? (
-        <PostgresUpgradeOverlay
-          client={client}
-          upgrade={tracking}
-          onFinished={finished}
-          onTryAgain={() => {
-            finished();
-            setConfirming(true);
-          }}
-        />
-      ) : null}
+      {overlay}
     </SettingsGroup>
   );
 }

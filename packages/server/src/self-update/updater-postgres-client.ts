@@ -51,8 +51,9 @@ export function parsePostgresUpgradeView(value: unknown): PostgresUpgradeView | 
     typeof phase !== 'string' ||
     !POSTGRES_UPGRADE_PHASES.has(phase) ||
     (failure !== null && (typeof failure !== 'string' || failure.length > 2048)) ||
-    typeof updatedAt !== 'string' ||
-    Number.isNaN(Date.parse(updatedAt))
+    // As loose as the record's own parser: a record the Updater acts on must never
+    // turn into a Server that cannot report the database at all.
+    typeof updatedAt !== 'string'
   )
     return null;
   return {
