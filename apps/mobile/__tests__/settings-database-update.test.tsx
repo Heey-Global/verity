@@ -196,6 +196,35 @@ describe('the maintenance window', () => {
   });
 });
 
+describe('an upgrade whose record does not settle', () => {
+  afterEach(() => jest.useRealTimers());
+
+  // Without a bound the screen would cover the app until it is killed, while a fresh
+  // launch shows the same server state on the card.
+  it('stops waiting and says the database needs settling', async () => {
+    jest.useFakeTimers();
+    const getServerDatabase = jest
+      .fn()
+      .mockResolvedValueOnce(on18)
+      .mockResolvedValue({ ...on18, offer: null, upgrade: upgrade('reverting', 'docker gone') });
+    open({
+      getServerDatabase,
+      getServerUpdates: jest.fn().mockResolvedValue(updates(operation('completed', 'completed'))),
+      requestPostgresUpgrade: jest.fn().mockResolvedValue(operation('requested', 'preparing')),
+    });
+    fireEvent.press(await screen.findByText('Upgrade'));
+    fireEvent.press(await screen.findByText('Start upgrade'));
+    expect(await screen.findByText('Upgrading database')).toBeTruthy();
+    for (let poll = 0; poll < 20; poll += 1)
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3_000);
+      });
+    expect(await screen.findByText('Upgrade did not finish')).toBeTruthy();
+    expect(screen.getByText(/has to settle the database/)).toBeTruthy();
+    expect(screen.queryByText('Try again')).toBeNull();
+  });
+});
+
 describe('reopening the app', () => {
   it('shows the maintenance screen of an upgrade still in progress', async () => {
     open({

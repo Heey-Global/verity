@@ -139,7 +139,13 @@ const DOWNLOAD_PHASES: readonly string[] = [
 const TRANSFER_PHASES: readonly string[] = ['quiescing-old', 'handing-off-key'];
 
 export type UpgradeProgress =
-  | { readonly kind: 'running'; readonly step: 0 | 1 | 2 }
+  | {
+      readonly kind: 'running';
+      readonly step: 0 | 1 | 2;
+      /** The operation ended but the record is still mid-upgrade: either it is about to
+       *  settle, or a revert was interrupted. The caller decides how long to wait. */
+      readonly settling?: true;
+    }
   | { readonly kind: 'done' }
   | {
       readonly kind: 'failed';
@@ -184,7 +190,7 @@ export function describeUpgradeProgress(input: {
   // Only without a record (an Updater that cannot report one) is completion the outcome.
   if (own?.state === 'completed' && upgrade === null) return { kind: 'done' };
   if (!reachable) return { kind: 'running', step: 1 };
-  if (own?.state === 'completed') return { kind: 'running', step: 2 };
+  if (own?.state === 'completed') return { kind: 'running', step: 2, settling: true };
   if (own === null || DOWNLOAD_PHASES.includes(own.phase)) return { kind: 'running', step: 0 };
   if (TRANSFER_PHASES.includes(own.phase)) return { kind: 'running', step: 1 };
   return { kind: 'running', step: 2 };

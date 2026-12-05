@@ -121,6 +121,7 @@ describe('the progress of an upgrade the device started', () => {
     expect(progress(operation('completed', 'completed'), record('reverting'))).toEqual({
       kind: 'running',
       step: 2,
+      settling: true,
     });
   });
 

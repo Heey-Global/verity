@@ -22,6 +22,9 @@ import { BrandTile, Button, PhaseBar, Text } from '../ui';
 const VERITY_MARK = require('../../assets/brand/verity-v-mark.png') as number;
 const VERITY_MARK_RATIO = 240 / 168;
 export const UPGRADE_POLL_MS = 3_000;
+/** How many reads an ended operation may leave its record mid-upgrade before the screen
+ *  stops waiting and says what the Database card says on the next visit. */
+const SETTLE_POLLS = 20;
 
 export interface TrackedUpgrade {
   readonly updateId: string;
@@ -46,8 +49,10 @@ export function PostgresUpgradeOverlay({
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let settling = 0;
     const poll = async () => {
       let next: UpgradeProgress;
+      let reason: string | null = null;
       try {
         const [status, database] = await Promise.all([
           client.getServerUpdates(),
@@ -59,6 +64,7 @@ export function PostgresUpgradeOverlay({
           upgrade: database.upgrade,
           reachable: true,
         });
+        reason = database.upgrade?.failure ?? null;
       } catch {
         // The gateway answers 503 for the whole window; that is the transfer.
         next = describeUpgradeProgress({
@@ -69,6 +75,8 @@ export function PostgresUpgradeOverlay({
         });
       }
       if (cancelled) return;
+      settling = next.kind === 'running' && next.settling ? settling + 1 : 0;
+      if (settling >= SETTLE_POLLS) next = { kind: 'failed', reason, outcome: 'unsettled' };
       setProgress(next);
       if (next.kind === 'running') timer = setTimeout(() => void poll(), UPGRADE_POLL_MS);
     };
