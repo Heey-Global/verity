@@ -237,14 +237,17 @@ If the new major runs and the phase is `reverting`, or the Server does **not**
 work against it in `switching` or `switched`, do not move anything. The old
 cluster is untouched. While the operation lasts, Verity stays in maintenance and
 nothing writes to the new cluster; restarting the Updater lets its rollback put
-the old major back. Once the operation has ended, Verity would write to the new
-cluster, and a later switch back would lose those changes. So keep the Server
-stopped while you leave the volume as it is and ask for help in the project's
-issue tracker:
+the old major back. Only once the operation has ended: Verity would then write
+to the new cluster, and a later switch back would lose those changes. So stop
+the Server and keep it stopped while you leave the volume as it is and ask for
+help in the project's issue tracker. The Updater is stopped already; also take
+away the Server's own restart policy, then check that no Server runs:
 
 ```sh
 docker ps --filter 'name=^verity-managed-server(-g[0-9]+)?$' --format '{{.Names}}'
-docker stop <name from the list>
+SERVER=<name from the list>
+docker update --restart=no "$SERVER" && docker stop "$SERVER"
+docker ps --filter 'name=^verity-managed-server' --format '{{.Names}}'   # must print nothing
 ```
 
 In this case, restore the backup only when the old cluster can no longer be used.
@@ -273,8 +276,9 @@ directories in the listing, and set `ID` to the first eight characters of the
 ### Afterwards, once the database is settled
 
 Skip this while you wait for help with the Server stopped: the Updater would
-start the Server again. Otherwise start the Updater again and check that the app shows the database version you
-expect and that other updates are offered again:
+start the Server again. Otherwise start the Updater again and check that the
+app shows the database version you expect and that other updates are offered
+again:
 
 ```sh
 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.managed.yml \
