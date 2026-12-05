@@ -31,7 +31,7 @@ Each secret records a **usage rule**, not a list of people:
 | Rule | Value | May use the secret |
 | --- | --- | --- |
 | Everyone in the project | `everyone` | anyone who can work with the agent in the project |
-| Members with Code (default) | `code` | members with the Code right |
+| Everyone who can work with code (default) | `code` | members with the Code right |
 | Only me | `owner` | the person who chose this rule, in their own turns |
 
 "Use" means an agent may use the secret in that person's turn after the
