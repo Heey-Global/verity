@@ -4,7 +4,7 @@ jest.mock('../lib/liveConnection', () => ({ subscribeLiveRefresh: () => () => un
 // major upgrade. Verity is offline for part of the upgrade, so the screen has to read an
 // unreachable server as progress, and a record that outlives its operation as the result.
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import type { ServerDatabase, ServerUpdateOperation } from '@verity/mobile';
+import { VerityApiError, type ServerDatabase, type ServerUpdateOperation } from '@verity/mobile';
 
 jest.mock('expo-clipboard', () => require('./support/settingsHarness').clipboardMock());
 jest.mock('expo-router', () => require('./support/settingsHarness').expoRouterMock());
@@ -444,6 +444,21 @@ describe('the backup before an upgrade', () => {
     );
     expect(await screen.findByText('Upgrading database', {}, { timeout: 5000 })).toBeTruthy();
     expect(screen.queryByText('Upgrade did not finish')).toBeNull();
+  });
+
+  it('says so when backups were paused after the sheet promised one', async () => {
+    open({
+      getServerDatabase: jest.fn().mockResolvedValue(on18),
+      getServerUpdates: jest.fn().mockResolvedValue(updates(null)),
+      requestPostgresUpgrade: jest
+        .fn()
+        .mockRejectedValue(new VerityApiError(409, 'backup-unavailable')),
+    });
+    fireEvent.press(await screen.findByText('Upgrade'));
+    fireEvent.press(await screen.findByText('Start upgrade'));
+    expect(
+      await screen.findByText(/Backups were turned off or paused in the meantime/),
+    ).toBeTruthy();
   });
 
   it('warns before an upgrade that takes no backup', async () => {

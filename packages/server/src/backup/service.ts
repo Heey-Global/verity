@@ -481,7 +481,8 @@ export class BackupService {
   async capturePreUpdate(signal?: AbortSignal): Promise<void> {
     if (this.closed) throw new Error('Backup service is closed');
     const limit = AbortSignal.timeout(PRE_UPDATE_TIMEOUT_MS);
-    const combined = AbortSignal.any(signal ? [limit, signal] : [limit]);
+    // The Server shutting down ends the wait too, not only the capture.
+    const combined = AbortSignal.any([limit, this.shutdown.signal, ...(signal ? [signal] : [])]);
     // Reported as capturing from the request on, also while it waits for a scheduled run.
     this.preUpdateCapturing = true;
     try {
