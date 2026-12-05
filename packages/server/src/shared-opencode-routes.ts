@@ -79,10 +79,10 @@ export function installSharedOpenCode(
     services.persist(userId, 'opencode', write, null);
 
   // A finished turn's tokens go to the shared turn it opened, if it did.
-  const unsubscribe = deps.bus.subscribeAll((sessionId, { event }) => {
-    if (event.t !== 'result') return;
+  const unsubscribe = deps.bus.subscribeAll((sessionId, { event }, turnId) => {
+    if (event.t !== 'result' || turnId === undefined) return;
     void shared()
-      .finishTurn(sessionId, event.usage)
+      .finishTurn(turnId, sessionId, event.usage)
       .catch((error: unknown) => {
         if (error instanceof SealedError) return;
         console.warn(`verity: shared OpenCode tokens not recorded: ${String(error)}`);

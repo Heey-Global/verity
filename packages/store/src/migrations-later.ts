@@ -21,7 +21,10 @@ import { providerSignInStateMigration } from './provider-sign-in-state-migration
 import { safeSecretsMigration } from './safe-secrets-migration.js';
 import { installSecretAuditEventConstraints } from './secret-audit-constraints.js';
 import { qaMetricsMigration } from './qa-metrics-migration.js';
-import { sharedOpenCodeAccessMigration } from './shared-opencode-access-migration.js';
+import {
+  sharedOpenCodeAccessMigration,
+  sharedOpenCodeTurnIdentityMigration,
+} from './shared-opencode-access-migration.js';
 import { sessionProcessReportsMigration } from './session-process-reports-migration.js';
 import { sessionEventStatsDeleteMigration } from './session-event-stats-delete-migration.js';
 import { sql, type Kysely } from 'kysely';
@@ -796,3 +799,4 @@ migrations['0258_invitation_managed_account'] = invitationManagedAccountMigratio
 migrations['0259_provider_sign_in_state'] = providerSignInStateMigration;
 migrations['0260_shared_opencode_access'] = sharedOpenCodeAccessMigration;
 migrations['0261_safe_secrets'] = safeSecretsMigration;
+migrations['0262_shared_opencode_turn_identity'] = sharedOpenCodeTurnIdentityMigration;

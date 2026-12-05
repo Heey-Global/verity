@@ -34,7 +34,10 @@ function fixture() {
   const store = {
     getProject: vi.fn(async () => project),
     getProjectSettings: vi.fn(async () => undefined),
-    sharedOpenCode: { closeOpenTurns: vi.fn().mockResolvedValue(undefined) },
+    sharedOpenCode: {
+      recordTurn: vi.fn().mockResolvedValue(undefined),
+      discardUnlaunchedTurn: vi.fn().mockResolvedValue(undefined),
+    },
   };
   const runtime: Context['runtime'] = {
     log: { warn: vi.fn() } as unknown as Context['runtime']['log'],
@@ -150,6 +153,29 @@ describe('embedded session backend', () => {
     f.session.projectId = null;
     await expect(f.resolve()).rejects.toThrow('dedicated control-plane runner');
     expect(f.context.synchronizeAgentGatewayForTurn).not.toHaveBeenCalled();
+  });
+
+  it('records shared usage only at dispatch, under the runner turn identity', async () => {
+    const f = fixture();
+    f.session.model = 'verity/or/a';
+    vi.mocked(resolveTurnAccount).mockResolvedValue({ sharedOpenCode: 'shared' });
+    const backend = await createEmbeddedSessionBackend(f.context)(
+      f.session,
+      { ...selected, runnerSupervisorBackend: 'opencode-acp' },
+      f.preparation,
+    );
+    expect(f.store.sharedOpenCode.recordTurn).not.toHaveBeenCalled();
+    expect(backend?.beforeTurnDispatch).toBeDefined();
+    const discard = await backend?.beforeTurnDispatch?.('runner-turn');
+    expect(f.store.sharedOpenCode.recordTurn).toHaveBeenCalledWith({
+      accessId: 'shared',
+      userId: 'person',
+      sessionId: 'session',
+      model: 'or/a',
+      turnId: 'runner-turn',
+    });
+    await discard?.();
+    expect(f.store.sharedOpenCode.discardUnlaunchedTurn).toHaveBeenCalledWith('runner-turn');
   });
 
   it('refuses missing personal credentials before preparing a sandbox', async () => {

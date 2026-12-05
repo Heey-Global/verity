@@ -1,7 +1,7 @@
 import type { AgentEvent } from '@verity/events';
 import type { SequencedEvent } from '@verity/store';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InMemoryEventBus } from './bus.js';
 import { SessionWriter, type IngestHooks } from './ingest.js';
 
@@ -61,6 +61,19 @@ function textDeltas(events: { t: string; delta?: string }[]): (string | undefine
 }
 
 describe('SessionWriter (turn ingestion)', () => {
+  it('publishes the runner turn identity to result observers', async () => {
+    const bus = new InMemoryEventBus();
+    const observed = vi.fn();
+    bus.subscribeAll(observed);
+    const result = resultEvent();
+    await ingest([sessionEvent(), result], { bus, turnId: 'runner-id' });
+    expect(observed).toHaveBeenCalledWith(
+      's1',
+      expect.objectContaining({ event: result }),
+      'runner-id',
+    );
+  });
+
   it('persists the session and its events', async () => {
     const id = await ingest([sessionEvent(), textEvent('hi'), resultEvent()]);
     expect(id).toBe('s1');

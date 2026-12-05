@@ -29,6 +29,7 @@ export interface DockerExecBackendOptions {
   spawner?: Spawner | undefined;
   /** Backend to execute inside the container. Defaults to Claude. */
   backend?: Backend | undefined;
+  beforeTurnDispatch?: Backend['beforeTurnDispatch'];
   /** Explicit environment variables to project into the container process. */
   containerEnv?: Record<string, string> | undefined;
 }
@@ -84,10 +85,12 @@ export class DockerExecBackend implements Backend {
   private readonly backend: Backend;
   private readonly spawner: Spawner;
   readonly runnerSupervisorBackend: Backend['runnerSupervisorBackend'];
+  readonly beforeTurnDispatch: Backend['beforeTurnDispatch'];
 
   constructor(private readonly opts: DockerExecBackendOptions) {
     this.backend = opts.backend ?? new AcpClaudeBackend();
     this.runnerSupervisorBackend = this.backend.runnerSupervisorBackend;
+    this.beforeTurnDispatch = opts.beforeTurnDispatch;
     const baseSpawner = opts.spawner ?? nodeSpawner;
     this.spawner = (command, args, spawnOpts): SpawnedProcess => {
       const cwd = containerPathFor(

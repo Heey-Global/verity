@@ -1,3 +1,4 @@
+import { InMemoryEventBus } from '@verity/session';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
@@ -131,7 +132,8 @@ it('lets a granted person start OpenCode turns, attributed to the shared access'
 });
 
 function harness() {
-  let onEvent: ((sessionId: string, entry: { event: unknown }) => void) | undefined;
+  const bus = new InMemoryEventBus();
+  let seq = 0;
   const audited: SharedOpenCodeAuditEvent[] = [];
   const persisted: Array<[string, string]> = [];
   const listOpenCodeModels = vi.fn(async (_baseUrl: string, apiKey: string) => {
@@ -148,12 +150,7 @@ function harness() {
     {
       deps: {
         eventStore: db.store,
-        bus: {
-          subscribeAll: (listener: typeof onEvent) => {
-            onEvent = listener;
-            return () => undefined;
-          },
-        },
+        bus,
         audit: {
           recorder: {
             sharedOpenCode: async ({
@@ -175,13 +172,20 @@ function harness() {
       listOpenCodeModels,
     },
   );
-  const result = (sessionId: string, inputTokens: number, outputTokens: number) =>
-    onEvent?.(sessionId, {
-      event: {
-        t: 'result',
-        usage: { inputTokens, outputTokens, cacheReadTokens: 0, cacheCreationTokens: 0 },
+  const result = (turnId: string | undefined, inputTokens: number, outputTokens: number) =>
+    bus.publish(
+      's1',
+      {
+        seq: ++seq,
+        ts: Date.now(),
+        event: {
+          t: 'result',
+          usage: { inputTokens, outputTokens, cacheReadTokens: 0, cacheCreationTokens: 0 },
+          stopReason: 'end_turn',
+        },
       },
-    });
+      turnId,
+    );
   return { app, audited, persisted, result, listOpenCodeModels };
 }
 
@@ -303,21 +307,24 @@ it("adds each finished turn's tokens to the person who ran it", async () => {
   const { app, result } = harness();
   const id = await shareWith('lena', 'mia');
   await db.store.sharedOpenCode.recordTurn({
+    turnId: 'first',
     accessId: id,
     userId: 'lena',
     sessionId: 's1',
     model: 'or/a',
   });
-  result('s1', 100, 20);
   await db.store.sharedOpenCode.recordTurn({
+    turnId: 'second',
     accessId: id,
     userId: 'mia',
-    sessionId: 's2',
+    sessionId: 's1',
     model: 'or/b',
   });
-  result('s2', 1000, 200);
-  // A session the shared access did not serve adds nothing.
-  result('s3', 5, 5);
+  // Another provider and older producers without an id cannot settle either turn.
+  result('untracked', 9, 9);
+  result(undefined, 9, 9);
+  result('first', 100, 20);
+  result('second', 1000, 200);
 
   await vi.waitFor(async () => {
     const usage = (await as(app, ADMIN, 'GET', '/shared-opencode/usage?days=30')).json<{

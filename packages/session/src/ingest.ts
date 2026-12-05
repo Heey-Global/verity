@@ -44,6 +44,7 @@ export interface IngestHooks {
   onSession?: ((sessionId: string) => void | Promise<void>) | undefined;
   /** Fan-out seam: each event is published here AFTER it durably persists. */
   bus?: EventBus | undefined;
+  turnId?: string | undefined;
 }
 
 /**
@@ -86,7 +87,7 @@ export class SessionWriter {
    * didn't land. */
   private async persist(sessionId: string, event: AgentEvent): Promise<void> {
     const { seq, ts } = await this.store.appendEvent(sessionId, event);
-    this.hooks.bus?.publish(sessionId, { seq, ts, event });
+    this.hooks.bus?.publish(sessionId, { seq, ts, event }, this.hooks.turnId);
   }
 
   async write(event: AgentEvent): Promise<void> {

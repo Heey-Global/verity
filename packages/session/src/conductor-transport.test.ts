@@ -119,6 +119,34 @@ afterEach(async () => {
 });
 
 describe('Conductor over the runner transport (ADR 0006 Stage 2.2-prep)', () => {
+  it('discards launch bookkeeping when Stop arrives during registration', async () => {
+    await ctx.store.createSession({ sessionId: SESSION_ID, worktree: WORKTREE, model: 'm' });
+    let releaseRegistration!: () => void;
+    const registration = new Promise<void>((resolve) => {
+      releaseRegistration = resolve;
+    });
+    const discard = vi.fn().mockResolvedValue(undefined);
+    const beforeTurnDispatch = vi.fn(async () => {
+      await registration;
+      return discard;
+    });
+    const run = vi.fn<Backend['run']>();
+    const conductor = new Conductor({
+      store: ctx.store,
+      backend: { run, beforeTurnDispatch },
+      worktreeExists: async () => true,
+    });
+    await conductor.dispatchTurn('s1', 'one');
+    await vi.waitFor(() => expect(beforeTurnDispatch).toHaveBeenCalledOnce());
+    try {
+      await expect(conductor.stopSession('s1')).resolves.toMatchObject({ cancelled: true });
+    } finally {
+      releaseRegistration();
+    }
+    await vi.waitFor(() => expect(discard).toHaveBeenCalledOnce());
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it('drives a full turn through the file+socket transport: persist-in-order, bus fan-out, steer, permission, settle', async () => {
     await ctx.store.createSession({ sessionId: SESSION_ID, worktree: WORKTREE, model: 'm' });
     const fb = scriptedBackend();
