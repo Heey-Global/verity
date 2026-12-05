@@ -105,6 +105,13 @@ export const safeSecretRecordSchema = z
   });
 export type SafeSecretRecord = z.infer<typeof safeSecretRecordSchema>;
 
+/** Only the owner's own fields, so a caller's extra properties never change the bytes. */
+function ownerFields(owner: SafeKeyOwner): SafeKeyOwner {
+  return owner.kind === 'project'
+    ? { kind: 'project', projectId: owner.projectId }
+    : { kind: 'person', personId: owner.personId };
+}
+
 /** The fields a value's ciphertext is bound to. */
 export interface SafeSecretBinding {
   id: string;
@@ -126,7 +133,7 @@ export function safeSecretAad(binding: SafeSecretBinding): string {
     id: binding.id,
     keyId: binding.keyId,
     name: binding.name,
-    owner: binding.owner,
+    owner: ownerFields(binding.owner),
     projectId: binding.projectId,
     version: binding.version,
   })}`;
@@ -188,7 +195,7 @@ export function safeImportBindingText(binding: SafeImportBinding): string {
   return canonicalJson({
     importKeyId: binding.importKeyId,
     name: binding.name,
-    owner: binding.owner,
+    owner: ownerFields(binding.owner),
     projectId: binding.projectId,
     secretId: binding.secretId,
     version: binding.version,

@@ -119,6 +119,14 @@ describe('safeSecretAad', () => {
     expect(safeSecretAad({ ...binding, ...changes[field] })).not.toEqual(safeSecretAad(binding));
   });
 
+  // The Safe writes values with these bytes; a change makes every stored value unreadable.
+  it('keeps its fixed encoding, without extra owner properties', () => {
+    const owner = { kind: 'person' as const, personId: 'anna', note: 'from a row' };
+    expect(safeSecretAad({ ...binding, owner })).toBe(
+      'verity-safe-secret/v1\n{"id":"sec_1","keyId":"dek_1","name":"API_KEY","owner":{"kind":"person","personId":"anna"},"projectId":"shop","version":2}',
+    );
+  });
+
   it('does not depend on property order', () => {
     const reordered = Object.fromEntries(Object.entries(binding).reverse()) as SafeSecretBinding;
     expect(safeSecretAad(reordered)).toEqual(safeSecretAad(binding));
