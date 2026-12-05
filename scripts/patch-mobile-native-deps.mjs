@@ -51,7 +51,43 @@ const MOBILE_WORKSPACE = 'apps/mobile';
  */
 
 /** @type {NativePatch[]} */
-export const NATIVE_PATCHES = [];
+export const NATIVE_PATCHES = [
+  {
+    package: 'expo-web-browser',
+    file: 'ios/WebAuthSession.swift',
+    fixedFrom: null,
+    supportedVersion: '58.1.0',
+    reference: 'expo/expo#28219',
+    why: 'preserve an attached auth anchor when the selected foreground scene has no windows',
+    requires: ['authSession?.presentationContextProvider = presentationContextProvider'],
+    before: [
+      'import AuthenticationServices',
+      '',
+      'private class PresentationContextProvider: NSObject, ASWebAuthenticationPresentationContextProviding {',
+      '  func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {',
+      '    #if os(iOS)',
+      '    return SceneGeometry.keyWindow() ?? ASPresentationAnchor()',
+    ].join('\n'),
+    after: [
+      'import AuthenticationServices',
+      '#if os(iOS)',
+      'import UIKit',
+      '#endif',
+      '',
+      'private class PresentationContextProvider: NSObject, ASWebAuthenticationPresentationContextProviding {',
+      '  func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {',
+      '    #if os(iOS)',
+      '    if let window = SceneGeometry.keyWindow() { return window }',
+      '    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }',
+      '    let foreground = scenes.filter {',
+      '      $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive',
+      '    }',
+      '    let foregroundWindows = foreground.flatMap { $0.windows }',
+      '    let windows = foregroundWindows.isEmpty ? scenes.flatMap { $0.windows } : foregroundWindows',
+      '    return windows.first { $0.isKeyWindow } ?? windows.first ?? ASPresentationAnchor()',
+    ].join('\n'),
+  },
+];
 
 /**
  * Whether `version` already carries the upstream fix, by semver ordering: a

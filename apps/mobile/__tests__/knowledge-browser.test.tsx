@@ -209,6 +209,11 @@ it('asks before back or the swipe discards an edit on a phone', async () => {
   // Discard sends the held back again; it must leave, not ask once more.
   await act(async () => await fireEvent.press(screen.getByRole('button', { name: 'Discard' })));
   expect(mockRemoved).toHaveBeenCalledTimes(2);
+  expect(screen.queryByLabelText('Content')).toBeNull();
+  await fireEvent.press(screen.getByText('Edit'));
+  await fireEvent.changeText(screen.getByLabelText('Content'), 'A new unsaved edit');
+  await act(() => expect(attemptBack()).toBe(true));
+  expect(mockRemoved).toHaveBeenCalledTimes(2);
 });
 
 it('never lands a late save of one project’s file in another project’s view', async () => {

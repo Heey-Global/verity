@@ -234,7 +234,11 @@ describe('Row', () => {
     while (container.queryAll((node) => node.props.accessibilityLabel === 'Answer').length === 0) {
       container = container.parent!;
     }
-    await fireEvent(row, 'pressIn');
+    await fireEvent(row, 'responderGrant', {
+      currentTarget: { measure: jest.fn() },
+      nativeEvent: { pageX: 0, pageY: 0, target: 0 },
+      persist: jest.fn(),
+    });
     expect(StyleSheet.flatten(container.props.style)).toMatchObject({
       backgroundColor: lightTheme.colors.surfaceAlt,
     });

@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
+import { getPermissionsAsync } from 'expo-media-library/legacy';
 import type { GmailSessionConnection } from '@verity/mobile';
 import { AppState, Linking, Platform } from 'react-native';
 
@@ -178,9 +179,20 @@ it('hides the previous thumbnails while rechecking photo access on reopen', asyn
   const view = await renderMenu();
   await screen.findAllByLabelText(/^Select recent image/);
   await view.rerender(<AttachMenu visible={false} {...view.props} />);
-  mockLibrary.permission.status = 'denied';
+  let resolvePermission!: () => void;
+  jest.mocked(getPermissionsAsync).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolvePermission = () =>
+          resolve({
+            ...mockLibrary.permission,
+            status: 'denied',
+          } as Awaited<ReturnType<typeof getPermissionsAsync>>);
+      }),
+  );
   await view.rerender(<AttachMenu visible {...view.props} />);
   expect(screen.queryAllByLabelText(/^Select recent image/)).toHaveLength(0);
+  await act(() => resolvePermission());
   await screen.findByLabelText('Allow photo access');
 });
 

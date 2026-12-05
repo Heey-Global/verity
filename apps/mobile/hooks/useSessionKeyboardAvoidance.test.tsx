@@ -323,7 +323,7 @@ describe('session keyboard avoidance', () => {
     const { result } = await renderHook(useSessionKeyboardAvoidance);
     await act(() => advanceFrame());
     expect(result.current.enabled).toBe(true);
-    jest.spyOn(TextInput.State, 'currentlyFocusedInput').mockReturnValue(noFocusedInput);
+    visible = false;
     await act(() => finishTransition());
     expect(result.current.enabled).toBe(false);
   });

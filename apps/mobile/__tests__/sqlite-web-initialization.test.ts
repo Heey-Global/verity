@@ -19,8 +19,9 @@ function fixture(source: string) {
     module: ts.ModuleKind.None,
   });
   let release!: () => void;
+  const persistentVfs = {};
   const persistent = new Promise<object>((resolve) => {
-    release = () => resolve({});
+    release = () => resolve(persistentVfs);
   });
   const createPersistentVfs = jest.fn(() => persistent);
   const initialize = runInNewContext(
@@ -34,18 +35,23 @@ function fixture(source: string) {
   `,
     { AccessHandlePoolVFS: { create: createPersistentVfs } },
   ) as () => Promise<unknown>;
-  return { initialize, release, createPersistentVfs };
+  return { initialize, release, createPersistentVfs, persistentVfs };
 }
 
 it('waits for persistent VFS initialization when another database opens concurrently', async () => {
-  const { initialize, release, createPersistentVfs } = fixture(original);
+  const { initialize, release, createPersistentVfs, persistentVfs } = fixture(original);
   const first = initialize();
   await Promise.resolve();
   await Promise.resolve();
-  const second = initialize();
+  const secondSettled = jest.fn();
+  const second = initialize().then(secondSettled);
+  await Promise.resolve();
   await Promise.resolve();
   expect(createPersistentVfs).toHaveBeenCalledTimes(1);
+  expect(secondSettled).not.toHaveBeenCalled();
   release();
-  await expect(Promise.all([first, second])).resolves.toHaveLength(2);
-  expect(await first).toBe(await second);
+  const initialized = await first;
+  await second;
+  expect(initialized).toEqual(expect.objectContaining({ vfs: persistentVfs }));
+  expect(secondSettled).toHaveBeenCalledWith(initialized);
 });

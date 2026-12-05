@@ -231,6 +231,26 @@ jobs:
           fi
           npx expo prebuild --platform ios --no-install --clean
 
+      - name: Verify the generated iOS scene and Watch Inbox
+        if: needs.changes.outputs.compile == 'true'
+        working-directory: apps/mobile
+        run: |
+          python3 - <<'PYTHON'
+          import plistlib
+          from pathlib import Path
+
+          app_delegate, = Path("ios").glob("*/AppDelegate.swift")
+          with app_delegate.with_name("Info.plist").open("rb") as file:
+              plist = plistlib.load(file)
+          configurations = plist["UIApplicationSceneManifest"]["UISceneConfigurations"]
+          application_scene, = configurations["UIWindowSceneSessionRoleApplication"]
+          assert application_scene["UISceneDelegateClassName"] == "$(PRODUCT_MODULE_NAME).SceneDelegate"
+          scene_delegate = app_delegate.with_name("SceneDelegate.swift").read_text()
+          assert "class SceneDelegate: ExpoAppSceneDelegate" in scene_delegate
+          launch = app_delegate.read_text()
+          assert launch.count("VerityWatchInbox.shared.activate()") == 1
+          PYTHON
+
       # Compile before simulator probes so native errors surface without
       # waiting for several device boots and network smoke tests.
       - name: Configure native compiler cache

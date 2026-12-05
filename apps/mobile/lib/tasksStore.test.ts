@@ -39,6 +39,15 @@ jest.mock('./browserSession', () => ({
   subscribeBrowserSession: () => () => undefined,
 }));
 jest.mock('expo-crypto', () => ({ randomUUID: () => '11111111-1111-4111-8111-111111111111' }));
+function holdNextCacheRead() {
+  let release!: () => void;
+  const read = new Promise<null>((resolve) => {
+    release = () => resolve(null);
+  });
+  jest.mocked(Storage.getItem).mockImplementationOnce(() => read);
+  return release;
+}
+
 it('hides the previous credential cache immediately and keeps its outbox isolated', async () => {
   await Storage.clear();
   jest.mocked(subscribeLiveRefresh).mockClear();
@@ -61,11 +70,13 @@ it('hides the previous credential cache immediately and keeps its outbox isolate
   expect(subscribeLiveRefresh).not.toHaveBeenCalled();
   expect(mockClient.listTasks).not.toHaveBeenCalled();
   const calls = mockClient.saveTask.mock.calls.length;
+  const release = holdNextCacheRead();
   await act(() => {
     mockCredential = 'second';
     for (const listener of mockListeners) listener();
   });
   expect(result.current.tasks).toHaveLength(0);
+  await act(() => release());
   await waitFor(() => expect(result.current.pending).toHaveLength(0));
   expect(mockClient.saveTask).toHaveBeenCalledTimes(calls);
   await act(() => {
@@ -85,11 +96,13 @@ it('does not restore another server cache with the same credential identifier', 
   });
   const { result } = await renderHook(() => useTasks());
   await waitFor(() => expect(result.current.tasks[0]?.title).toBe('Private capture'));
+  const release = holdNextCacheRead();
   await act(() => {
     mockUrl = 'https://other.test';
     for (const listener of mockListeners) listener();
   });
   expect(result.current.tasks).toHaveLength(0);
+  await act(() => release());
   await waitFor(() => expect(result.current.pending).toHaveLength(0));
   stop();
 });

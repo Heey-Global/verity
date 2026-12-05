@@ -176,6 +176,11 @@ describe('useBranches with the shared overview store', () => {
       );
     await waitFor(() => expect(getBranches).toHaveBeenCalledTimes(2));
     await act(() => finish());
+    await act(() =>
+      mockSinks
+        .get('project:p1')!
+        .event({ t: 'pr.status', sessionId: 's1', rev: 4, pr: pr(43, 'success') }),
+    );
     await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(getBranches).toHaveBeenCalledTimes(2);
     await unmount();

@@ -8,9 +8,16 @@ export function scanResourceMock() {
       const reload = React.useCallback(() => setVersion((value) => value + 1), []);
       React.useEffect(() => {
         let active = true;
-        void load().then((result) => {
-          if (active) setData(result);
-        });
+        void load().then(
+          (result) => {
+            if (!active) return;
+            setData(result);
+            setError(undefined);
+          },
+          (failure: unknown) => {
+            if (active) setError(failure instanceof Error ? failure.message : String(failure));
+          },
+        );
         return () => {
           active = false;
         };

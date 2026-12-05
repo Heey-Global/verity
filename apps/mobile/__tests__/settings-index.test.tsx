@@ -143,7 +143,7 @@ describe('settings index — destinations', () => {
       expect(rows.map((row) => row.props.title)).toEqual(expectedRows[index]);
       // Rows inside a fragment render, but the list can miss the dividers between them.
       const dividers = group
-        .queryAll((node) => node.props.style !== undefined)
+        .queryAll((node) => node.type === 'View')
         .filter((view) => StyleSheet.flatten(view.props.style)?.height === 1);
       expect(dividers).toHaveLength(rows.length - 1);
     });

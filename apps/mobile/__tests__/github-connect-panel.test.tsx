@@ -88,8 +88,10 @@ describe('GitHub settings authorization panel', () => {
     await render(<GithubPanel />);
 
     const connect = screen.getByLabelText('Connect to GitHub');
-    await fireEvent.press(connect);
-    await fireEvent.press(connect);
+    await act(async () => {
+      await fireEvent.press(connect);
+      await fireEvent.press(connect);
+    });
 
     expect(screen.getByText('Opening GitHub…')).toBeOnTheScreen();
     expect(prepareGithubManifest).toHaveBeenCalledTimes(1);

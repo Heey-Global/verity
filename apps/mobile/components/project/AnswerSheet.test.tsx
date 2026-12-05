@@ -33,6 +33,7 @@ it('shows the maximum short answers as small answer buttons', async () => {
     />,
   );
   expect(screen.getAllByRole('button')).toHaveLength(INLINE_ANSWERS);
+  expect(Button).toHaveBeenCalledTimes(INLINE_ANSWERS);
   for (const [props] of jest.mocked(Button).mock.calls) {
     expect(props).toMatchObject({ size: 'small', variant: 'answer' });
   }

@@ -45,10 +45,7 @@ import { liveMeetingSTT } from '../lib/liveMeetingSTT';
 jest.mock('react-native-keyboard-controller', () => ({
   ...require('react-native-keyboard-controller/jest'),
   KeyboardAwareScrollView: (props: object) =>
-    require('react').createElement(require('react-native').ScrollView, {
-      ...props,
-      testID: 'keyboard-aware-meeting-form',
-    }),
+    require('react').createElement('KeyboardAwareScrollView', props),
 }));
 
 jest.mock('expo-router', () => ({
@@ -2514,9 +2511,10 @@ it('keeps manual meeting link entry in a keyboard-aware form', async () => {
   } as never);
   await render(<MeetingScreen />);
   await fireEvent.press(await screen.findByText('Online meeting'));
-  const form = await screen.findByTestId('keyboard-aware-meeting-form');
-  const link = within(form).getByLabelText('Online meeting link');
+  await screen.findByLabelText('Online meeting link');
+  const form = screen.container.queryAll((node) => node.type === 'KeyboardAwareScrollView')[0]!;
   expect(form.props.bottomOffset).toBe(KEYBOARD_BOTTOM_OFFSET);
+  const link = within(form).getByLabelText('Online meeting link');
   await fireEvent.changeText(link, 'https://meet.google.com/abc-defg-hij');
   expect(link.props.value).toBe('https://meet.google.com/abc-defg-hij');
 });
@@ -2802,16 +2800,18 @@ describe('online meeting joining', () => {
     expect((await screen.findAllByLabelText('Meeting actions')).length).toBeGreaterThan(0);
   });
 
-  // Each tap used to send another stop request while the bot was leaving.
   it('ends an online meeting once however often End is tapped', async () => {
-    const client = serve('joined');
+    const stop = Promise.withResolvers<void>();
+    const client = serve('joined', null, { stopOnlineMeeting: jest.fn(() => stop.promise) });
     jest.mocked(listMeetings).mockResolvedValue([online({ transcript: 'Hello' })]);
     await render(<MeetingScreen />);
     const end = await screen.findByLabelText('End meeting');
-    await act(async () => await fireEvent.press(end));
-    await act(async () => await fireEvent.press(screen.getByLabelText('End meeting')));
+    const pending = fireEvent.press(end);
+    await screen.findAllByText('Ending…');
+    await fireEvent.press(screen.getByLabelText('End meeting'));
     expect(client.stopOnlineMeeting).toHaveBeenCalledTimes(1);
-    expect(screen.getAllByText('Ending…').length).toBeGreaterThan(0);
+    await act(() => stop.resolve());
+    await pending;
   });
 
   it('keeps End available and says so when ending fails', async () => {
