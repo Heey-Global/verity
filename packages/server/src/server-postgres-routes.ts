@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import {
   PostgresUpgradePreparation,
   BackupUnavailableError,
+  NotOfferedError,
   PreparationInProgressError,
 } from './postgres-upgrade-preparation.js';
 import { z } from 'zod';
@@ -56,6 +57,11 @@ export function registerServerPostgresRoutes(
           ? 'updater-busy'
           : 'upgrade-refused',
     onError: (error) => app.log.warn({ err: error }, 'PostgreSQL upgrade preparation failed'),
+    offered: async (toMajor) => {
+      const controller = deps.serverUpdateController;
+      if (controller?.readPostgres === undefined) return false;
+      return (await controller.readPostgres()).upgradeTo === toMajor;
+    },
   });
 
   app.get('/server/postgres', async (_request, reply) => {
@@ -125,6 +131,7 @@ export function registerServerPostgresRoutes(
         return reply.code(409).send({ error: 'operation-in-progress' });
       if (error instanceof BackupUnavailableError)
         return reply.code(409).send({ error: 'backup-unavailable' });
+      if (error instanceof NotOfferedError) return reply.code(409).send({ error: 'not-offered' });
       // `not-offered` and `operation-in-progress` are closed codes with no internal detail.
       if (error instanceof UpdaterRequestError && error.status === 409)
         return reply.code(409).send({ error: error.code });

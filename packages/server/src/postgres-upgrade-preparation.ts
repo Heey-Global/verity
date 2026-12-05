@@ -77,6 +77,8 @@ export interface PostgresUpgradePreparationOptions {
    *  or not reachable. */
   readonly classify: (error: unknown) => 'upgrade-refused' | 'updater-busy' | 'updater-unavailable';
   readonly onError?: (error: unknown) => void;
+  /** Whether the installed release offers this target major now. */
+  readonly offered?: (toMajor: number) => Promise<boolean>;
   readonly now?: () => number;
 }
 
@@ -88,6 +90,14 @@ export class BackupUnavailableError extends Error {
   constructor() {
     super('backups are off or paused');
     this.name = 'BackupUnavailableError';
+  }
+}
+
+/** The release does not offer an upgrade to the requested major. */
+export class NotOfferedError extends Error {
+  constructor() {
+    super('this upgrade is not offered');
+    this.name = 'NotOfferedError';
   }
 }
 
@@ -202,12 +212,24 @@ export class PostgresUpgradePreparation {
     const capturedAt = joined?.backup === 'captured' ? (joined.capturedAt ?? null) : null;
     const fresh = capturedAt !== null && this.now() - Date.parse(capturedAt) <= FRESH_SNAPSHOT_MS;
     if (joined?.state === 'handed-over') backup = joined.backup ?? 'unavailable';
+    else if (
+      joined?.state === 'handing-over' &&
+      joined.backup === 'captured' &&
+      !fresh &&
+      input.withoutBackup === false
+    )
+      // Its snapshot is too old to count, and this device promised its user a backup.
+      throw new BackupUnavailableError();
     else if (joined?.state === 'handing-over')
       backup =
         joined.backup === 'captured' && !fresh ? 'skipped' : (joined.backup ?? 'unavailable');
     else if (input.withoutBackup === true) backup = fresh ? 'captured' : 'skipped';
     // Fails closed: a backup state that cannot be read never turns into an unbacked upgrade.
     else if (await this.options.backup?.takesPreUpdateSnapshots()) {
+      // Checked before the snapshot, not by the Updater an hour later: a capture for a
+      // major that is not offered would only push a useful pre-update snapshot out.
+      if (this.options.offered !== undefined && !(await this.options.offered(input.toMajor)))
+        throw new NotOfferedError();
       await this.capture(input);
       return { operation: null, preparation: await this.status() };
     }

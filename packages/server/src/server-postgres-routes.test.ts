@@ -328,6 +328,17 @@ describe('the pre-update backup', () => {
     expect(requestPostgresUpgrade).not.toHaveBeenCalled();
   });
 
+  it('takes no snapshot for a major the release does not offer', async () => {
+    const backup = backupService();
+    const app = routes({ readPostgres: async () => ({ ...on18, upgradeTo: null }) }, true, {
+      backup: backup.service,
+    });
+    const response = await upgrade(app, body);
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toEqual({ error: 'not-offered' });
+    expect(backup.service.capturePreUpdate).not.toHaveBeenCalled();
+  });
+
   it('refuses to go on unbacked when the device promised a backup', async () => {
     const requestPostgresUpgrade = vi.fn(async () => operation);
     const app = routes({ requestPostgresUpgrade }, true, { backup: backupService(false).service });
@@ -511,6 +522,27 @@ describe('the pre-update backup', () => {
         preparation: { state: 'handed-over', backup: 'skipped' },
       });
       expect(backup.service.capturePreUpdate).not.toHaveBeenCalled();
+      // A device that promised its user a backup is not handed an unbacked one.
+      await writeFile(
+        join(dataRoot, 'postgres-upgrade-preparation.json'),
+        JSON.stringify({
+          format: 1,
+          idempotencyKey: 'pg-upgrade-3',
+          toMajor: 19,
+          state: 'handing-over',
+          backup: 'captured',
+          failure: null,
+          updateId: null,
+          updatedAt: '2026-12-05T07:59:00.000Z',
+        }),
+      );
+      const promised = routes({ requestPostgresUpgrade }, true, { dataRoot });
+      const refused = await upgrade(promised, {
+        ...body,
+        idempotencyKey: 'pg-upgrade-3',
+        withoutBackup: false,
+      });
+      expect(refused.json()).toEqual({ error: 'backup-unavailable' });
       await writeFile(
         join(dataRoot, 'postgres-upgrade-preparation.json'),
         JSON.stringify({
