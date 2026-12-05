@@ -119,6 +119,15 @@ const payloads = {
       invitationId: z.string().uuid(),
     })
     .strict(),
+  /** The shared OpenCode access (ADR 0023 §3b): ids and the grant only, never
+   *  its address, label or key. `userId` names the person granted or revoked. */
+  'account.shared.saved': z.object({ accessId: z.string().uuid() }).strict(),
+  'account.shared.removed': z.object({ accessId: z.string().uuid() }).strict(),
+  'account.shared.granted': z.object({ accessId: z.string().uuid(), userId }).strict(),
+  'account.shared.revoked': z.object({ accessId: z.string().uuid(), userId }).strict(),
+  'account.shared.all_members': z
+    .object({ accessId: z.string().uuid(), allMembers: z.boolean() })
+    .strict(),
   /** Best-effort writes of this process that failed; counted on the process clock. */
   'audit.write_gap': z
     .object({
@@ -145,6 +154,11 @@ const DOMAINS: Record<AuditEventKind, AuditDomain> = {
   'account.managed.removed': 'accounts',
   'account.managed.sign_in_expired': 'accounts',
   'account.managed.offered': 'accounts',
+  'account.shared.saved': 'accounts',
+  'account.shared.removed': 'accounts',
+  'account.shared.granted': 'accounts',
+  'account.shared.revoked': 'accounts',
+  'account.shared.all_members': 'accounts',
   'audit.write_gap': 'integrity',
 };
 export type AuditDomain = 'builds' | 'images' | 'resources' | 'accounts' | 'integrity';

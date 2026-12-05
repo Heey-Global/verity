@@ -286,6 +286,9 @@ export interface EngineAccounts {
   /** The engine whose models are grouped by account ("Claude"). */
   engine: string;
   items: EngineAccount[];
+  /** Whose an engine's single account is, beside its heading: OpenCode's
+   *  provider and "Managed" or "Personal" ("OpenRouter · Managed"). */
+  sources?: Readonly<Record<string, string>>;
 }
 
 // The engine/model picker for a RUNNING session (#switch-engine): a bottom sheet of
@@ -387,7 +390,16 @@ export function EngineSwitcherSheet({
               account: account as EngineAccount | undefined,
               models: group.models,
             }))
-          : [{ key: group.engine, label: group.engine, account: undefined, models: group.models }],
+          : [
+              {
+                key: group.engine,
+                label: [group.engine, accounts?.sources?.[group.engine]]
+                  .filter(Boolean)
+                  .join(' · '),
+                account: undefined,
+                models: group.models,
+              },
+            ],
       )
       .map((entry, index) => (
         <View key={entry.key}>

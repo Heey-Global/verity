@@ -18,4 +18,22 @@ describe('accountDisplayName', () => {
     // An older server sends no label at all; it reads as having none.
     expect(accountDisplayName({ id: '3f2a9c1e' }, 'Claude', false)).toBe('Claude');
   });
+
+  // Own or shared, an OpenCode provider reads as itself, not as "OpenCode":
+  // the shared access and a person's own key must be told apart everywhere.
+  it('calls an OpenCode provider after its host', () => {
+    const shared = { id: 'a', label: null, baseUrl: 'https://openrouter.ai/api/v1' };
+    expect(accountDisplayName(shared, 'OpenCode', false)).toBe('openrouter.ai');
+    expect(
+      accountDisplayName(
+        { ...shared, baseUrl: 'https://api.example.com:8443/v1' },
+        'OpenCode',
+        false,
+      ),
+    ).toBe('example.com');
+    expect(accountDisplayName({ ...shared, label: 'Team key' }, 'OpenCode', false)).toBe(
+      'Team key',
+    );
+    expect(accountDisplayName({ ...shared, baseUrl: null }, 'OpenCode', false)).toBe('OpenCode');
+  });
 });

@@ -219,6 +219,21 @@ export function createEmbeddedSessionBackend(
     }
     const dockerBaseUrl = config.dockerBaseUrl;
     const hostCloneRoot = config.hostCloneRoot;
+    // Whose use of the shared OpenCode access this turn is; its tokens follow
+    // with the result (ADR 0023 §3b). Never a reason to refuse the turn.
+    // Any other turn closes an open shared one, so its result is not counted there.
+    await (
+      turnAccount.sharedOpenCode === undefined
+        ? store.sharedOpenCode.closeOpenTurns(preparation.sessionId)
+        : store.sharedOpenCode.recordTurn({
+            accessId: turnAccount.sharedOpenCode,
+            userId: turnSandbox.userId,
+            sessionId: preparation.sessionId,
+            model: (session.model ?? '').replace(/^verity\//u, ''),
+          })
+    ).catch((error: unknown) => {
+      console.warn(`verity: shared OpenCode turn not recorded: ${String(error)}`);
+    });
     return serializeProjectTurnPreparation(
       project.id,
       preparation.sessionId,

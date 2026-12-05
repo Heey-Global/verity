@@ -1,3 +1,4 @@
+import { openCodeProviderFor } from './opencode-access.js';
 import {
   devcontainerContentHash,
   devcontainerBuildInputsConfined,
@@ -6134,9 +6135,7 @@ export class ProvisionerImpl implements Provisioner {
         ? undefined
         : {
             personTag: sandboxPersonTag(sandbox.identity.userId),
-            connection: (
-              await this.opts.store.userProviderConnections.status(sandbox.identity.userId)
-            ).find((connection) => connection.provider === 'opencode'),
+            connection: await openCodeProviderFor(this.opts.store, sandbox.identity.userId),
           },
     );
     const gitEnv = gitSettingsEnv(veritySettings);

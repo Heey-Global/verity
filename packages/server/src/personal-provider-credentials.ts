@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { EventStore, ProviderConnectionKind } from '@verity/store';
 import type { AgentGatewayAccount, AgentGatewayPerson, CodexCredentialUpdate } from '@verity/vault';
+import { openCodeAccessByPerson } from './opencode-access.js';
 import type { SignInRecorder } from './provider-sign-in-recorder.js';
 import {
   ClaudeOAuthResolutionError,
@@ -8,7 +9,7 @@ import {
   type ClaudeOAuthTokenProvider,
 } from './claudeUsage.js';
 
-type Store = Pick<EventStore, 'userProviderConnections' | 'isActiveLocalUser'>;
+type Store = Pick<EventStore, 'userProviderConnections' | 'sharedOpenCode' | 'isActiveLocalUser'>;
 
 const digest = (value: string): string => createHash('sha256').update(value).digest('hex');
 
@@ -247,12 +248,13 @@ export function createPersonalProviderCredentials(options: {
           person(connection.userId).codex = { ...login, connectionId: connection.id };
         else account(connection.userId, { connectionId: connection.id, codex: login });
       }
-      // OpenCode is one account per person: their default.
-      for (const connection of await connections.listByProvider('opencode')) {
-        const baseUrl = connection.baseUrl?.trim();
-        const apiKey = connection.credential.trim();
-        if (!connection.isDefault || !baseUrl || apiKey.length === 0) continue;
-        person(connection.userId).opencode = { baseUrl, apiKey };
+      // OpenCode is one provider per person: their own key, else the shared
+      // access granted to them (ADR 0023 §3b).
+      for (const access of await openCodeAccessByPerson(options.store)) {
+        const baseUrl = access.baseUrl?.trim();
+        const apiKey = access.apiKey.trim();
+        if (!baseUrl || apiKey.length === 0) continue;
+        person(access.userId).opencode = { baseUrl, apiKey };
       }
       // Accounts no longer projected drop their refreshers.
       const live = new Set(claudeConnections.map((c) => c.id));

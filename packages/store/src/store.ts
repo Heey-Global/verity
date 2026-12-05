@@ -130,6 +130,7 @@ import { ProjectDopplerBindingStore } from './project-doppler-bindings.js';
 import { ProjectSandboxStore } from './project-sandboxes.js';
 import { SessionMoveStore } from './session-moves.js';
 import { UserProviderConnectionStore } from './user-provider-connections.js';
+import { SharedOpenCodeStore } from './shared-opencode-access.js';
 import { ProjectRepositoryStore } from './project-repositories.js';
 import { ViewStateStore } from './view-state.js';
 import { AssistantStore } from './assistant.js';
@@ -585,6 +586,10 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
 
   get userProviderConnections(): UserProviderConnectionStore {
     return new UserProviderConnectionStore(this.db, this.cipher);
+  }
+
+  get sharedOpenCode(): SharedOpenCodeStore {
+    return new SharedOpenCodeStore(this.db, this.cipher);
   }
 
   private readonly projectAccess = new ProjectAccessStore(() => this.db);

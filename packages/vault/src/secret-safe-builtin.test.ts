@@ -1,0 +1,218 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import type { SafeImportBinding } from '@verity/secret-contracts';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { DopplerSecretResolutionError } from './doppler-secret-download.js';
+import { RestrictedHttpJsonRejectedError } from './restricted-http-json-connector.js';
+import { sealForSafe } from './safe-import-test-seal.js';
+import { SafeKeyringError, createSafeKeyring, type SafeKeyring } from './safe-keyring.js';
+import {
+  SecretSafeOutdatedError,
+  assertSecretSafeOperation,
+  importSafeSecret,
+  readSafeImportKey,
+  releaseSecretValue,
+  secretHttpSocketPath,
+  startSecretHttpServer,
+  useSecretHttp,
+  type BuiltinSecretSource,
+  type SecretHttpServer,
+} from './secret-http-service.js';
+
+let root: string | undefined;
+let server: SecretHttpServer | undefined;
+afterEach(async () => {
+  await server?.close();
+  server = undefined;
+  if (root !== undefined) await rm(root, { recursive: true, force: true });
+  root = undefined;
+});
+
+const upstream: { headers: Record<string, string>[] } = { headers: [] };
+
+async function start(keyring: SafeKeyring | undefined): Promise<string> {
+  if (root !== undefined) await rm(root, { recursive: true, force: true });
+  root = await mkdtemp(join(tmpdir(), 'vsb-'));
+  const socketPath = secretHttpSocketPath(join(root, 'control.sock'));
+  upstream.headers = [];
+  server = await startSecretHttpServer({
+    socketPath,
+    keyring,
+    // Built-in sources must never reach Doppler.
+    resolveSecret: () => Promise.reject(new Error('Doppler was asked for a built-in secret')),
+    transport: async (input) => {
+      await input.authorizeRequest();
+      upstream.headers.push(input.headers);
+      return { status: 200, body: '{"ok":true}' };
+    },
+  });
+  return socketPath;
+}
+
+const keyring = createSafeKeyring(new Uint8Array(32).fill(1));
+const binding: SafeImportBinding = {
+  projectId: 'shop',
+  secretId: 'sec_1',
+  name: 'MAILCHIMP_API_KEY',
+  owner: { kind: 'project', projectId: 'shop' },
+  version: 1,
+  importKeyId: keyring.importKey.keyId,
+};
+
+/** Imports `value` as the app and the Server would, and returns the stored source. */
+async function stored(socketPath: string, value: string): Promise<BuiltinSecretSource> {
+  const key = await readSafeImportKey({ socketPath });
+  const { ownerKey, sealed } = await importSafeSecret({
+    socketPath,
+    binding,
+    envelope: sealForSafe(key.publicKey, binding, Buffer.from(value)),
+  });
+  return {
+    reference: binding.name,
+    storage: 'builtin',
+    secret: {
+      id: binding.secretId,
+      projectId: binding.projectId,
+      name: binding.name,
+      owner: binding.owner,
+      version: binding.version,
+      ...sealed,
+    },
+    ownerKey,
+  };
+}
+
+/** The same source as `release` takes it, without the request's reference. */
+function forRelease(source: BuiltinSecretSource) {
+  return { storage: source.storage, secret: source.secret, ownerKey: source.ownerKey };
+}
+
+describe('Safe built-in storage', () => {
+  // A Server checks these before it sends anything built-in; a Safe without its master
+  // key must not claim them, or the Server would send work that can only fail.
+  it('offers built-in operations only with a usable master key', async () => {
+    const without = await start(undefined);
+    for (const operation of ['builtin', 'public-key', 'import'] as const) {
+      await expect(assertSecretSafeOperation(without, operation)).rejects.toBeInstanceOf(
+        SecretSafeOutdatedError,
+      );
+    }
+    await expect(readSafeImportKey({ socketPath: without })).rejects.toBeInstanceOf(
+      SecretSafeOutdatedError,
+    );
+    await server?.close();
+    const socketPath = await start(keyring);
+    for (const operation of ['use-http', 'release', 'builtin', 'public-key', 'import'] as const) {
+      await expect(assertSecretSafeOperation(socketPath, operation)).resolves.toBeUndefined();
+    }
+  });
+
+  it('hands out only the public half of the import key', async () => {
+    const socketPath = await start(keyring);
+    expect(await readSafeImportKey({ socketPath })).toEqual(keyring.importKey);
+  });
+
+  it('stores an imported value that release and brokered HTTP can use', async () => {
+    const socketPath = await start(keyring);
+    const source = await stored(socketPath, 'mc-live-key');
+    // The stored ciphertext is not the value.
+    expect(Buffer.from(source.secret.ciphertext, 'base64').toString()).not.toContain('mc-live');
+
+    const released = await releaseSecretValue({
+      socketPath,
+      projectId: 'shop',
+      source: forRelease(source),
+    });
+    expect(Buffer.from(released).toString()).toBe('mc-live-key');
+
+    const result = await useSecretHttp({
+      socketPath,
+      projectId: 'shop',
+      request: {
+        method: 'GET',
+        url: 'https://api.example.com/v1/lists',
+        secretAlias: binding.name,
+        auth: { header: 'authorization', scheme: 'Bearer' },
+      },
+      secrets: [source],
+      authorize: async () => true,
+    });
+    expect(result.status).toBe(200);
+    expect(upstream.headers[0]?.['authorization']).toBe('Bearer mc-live-key');
+  });
+
+  // Every secret of an owner shares one data key; a second import must not create another.
+  it('keeps the owner key it is given', async () => {
+    const socketPath = await start(keyring);
+    const first = await stored(socketPath, 'one');
+    const second = await importSafeSecret({
+      socketPath,
+      binding: { ...binding, secretId: 'sec_2' },
+      envelope: sealForSafe(
+        keyring.importKey.publicKey,
+        { ...binding, secretId: 'sec_2' },
+        Buffer.from('two'),
+      ),
+      ownerKey: first.ownerKey,
+    });
+    expect(second.ownerKey).toEqual(first.ownerKey);
+    expect(second.sealed.keyId).toBe(first.ownerKey.keyId);
+  });
+
+  it('refuses an import the Server redirected to another secret', async () => {
+    const socketPath = await start(keyring);
+    await expect(
+      importSafeSecret({
+        socketPath,
+        binding: { ...binding, secretId: 'sec_other' },
+        envelope: sealForSafe(keyring.importKey.publicKey, binding, Buffer.from('v')),
+      }),
+    ).rejects.toBeInstanceOf(SafeKeyringError);
+  });
+
+  // A ciphertext moved onto another secret's record must not be used, and the approval
+  // must stay unspent: the value was never available.
+  it('refuses a stored value moved to another secret before asking for approval', async () => {
+    const socketPath = await start(keyring);
+    const source = await stored(socketPath, 'mc-live-key');
+    let asked = false;
+    await expect(
+      useSecretHttp({
+        socketPath,
+        projectId: 'shop',
+        request: {
+          method: 'GET',
+          url: 'https://api.example.com/v1/lists',
+          secretAlias: 'OTHER_KEY',
+          auth: { header: 'authorization', scheme: 'Bearer' },
+        },
+        secrets: [
+          {
+            ...source,
+            reference: 'OTHER_KEY',
+            secret: { ...source.secret, id: 'sec_other', name: 'OTHER_KEY' },
+          },
+        ],
+        authorize: async () => {
+          asked = true;
+          return true;
+        },
+      }),
+    ).rejects.toBeInstanceOf(RestrictedHttpJsonRejectedError);
+    expect(asked).toBe(false);
+    expect(upstream.headers).toEqual([]);
+  });
+
+  it('refuses built-in sources on a Safe without its master key', async () => {
+    const socketPath = await start(keyring);
+    const source = forRelease(await stored(socketPath, 'v'));
+    await server?.close();
+    const without = await start(undefined);
+    await expect(
+      releaseSecretValue({ socketPath: without, projectId: 'shop', source }),
+    ).rejects.toBeInstanceOf(DopplerSecretResolutionError);
+  });
+});

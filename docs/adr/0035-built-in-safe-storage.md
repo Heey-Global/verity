@@ -1,0 +1,202 @@
+# ADR 0035 — Built-in Safe storage
+
+- Status: accepted
+- Date: 2026-12-05
+- Implements: step 3 of [ADR 0034](0034-secret-safe-service.md)
+- Amends: [ADR 0023](0023-multi-user-projects-and-turn-identity.md) (who may
+  approve secret use), [ADR 0034](0034-secret-safe-service.md) (ownership
+  scopes)
+
+## Context
+
+ADR 0034 made the Safe a separate service that reads Doppler values and uses
+them inside its own process. Projects without Doppler had no place for a
+secret, and teams asked for keys their non-coding members can use, such as a
+newsletter or social media token. ADR 0034 named four ownership scopes
+(system, project, personal and shared groups). A usability review of the first
+screens showed that four separate places were hard to understand. People did
+not know where a personal or a group secret would live.
+
+## Decision
+
+### One place per project, one rule per secret
+
+Secrets are stored in the Safe ("Stored in Verity") and managed under
+Project settings › Connectors › Secrets, next to the project's Doppler
+bindings. There are no separate app areas for personal, group or system
+secrets.
+
+Each secret records a **usage rule**, not a list of people:
+
+| Rule | Value | May use the secret |
+| --- | --- | --- |
+| Everyone in the project | `everyone` | anyone who can work with the agent in the project |
+| Everyone who can work with code (default) | `code` | members with the Code right |
+| Only me | `owner` | the person who chose this rule, in their own turns |
+
+"Use" means an agent may use the secret in that person's turn after the
+person approves it on the approval card. Nobody sees the value after saving.
+The rule is evaluated at the moment of use against the person's current
+rights in the project where the agent runs. Members who join later are covered
+without changes to the secret. A member who loses the right or leaves loses
+access, and their standing approvals end. An `owner` secret is deleted when its
+owner leaves the project it was created in.
+
+This amends ADR 0023: a person permitted by the rule may approve both web
+requests and commands, even without Code. The command card keeps its warning
+that the command can read and share the full value. Members who can only read
+never use secrets.
+
+Members with Manage add, replace and delete secrets and change their rule.
+An `owner` secret belongs to the member who chose "Only me", whether they
+created it or switched it later. Only that member changes its rule again or
+replaces its value; another member with Manage may still delete it. The rule choice is offered
+when adding a secret only if the project has other members; the detail page
+always shows it. The invitation screen states how many secrets the invited
+person could use with the chosen rights.
+
+### Use in other projects
+
+A secret can be made available in further projects from its detail page,
+which replaces explicit groups. Sharing needs Manage in the secret's project
+and in the target project, and a secret reaches at most 64 further projects.
+The secret keeps its name and rule. The rule is
+evaluated against the person's rights in the project where it is used.
+Sharing fails when the target project already has a built-in secret of that
+name or its default Doppler binding has one, the same check as when adding.
+Ending a share ends the standing approvals given for the secret in that
+project. Deleting the secret or its project ends every share.
+
+### References
+
+The agent-facing reference grammar of ADR 0031 does not change. `NAME`
+resolves to a built-in secret of the project, including one shared into it,
+and otherwise to the project's default Doppler binding.
+`project/config/NAME` always reaches the named Doppler binding.
+
+Names follow the same classic form as Doppler (`[A-Z][A-Z0-9_]*`, at most 128
+characters). A project's built-in names, its own and shared ones, are unique.
+Adding a built-in secret whose name exists in the default Doppler binding is
+refused. If Doppler gains the name later, the built-in secret wins for `NAME`,
+the full Doppler form still reaches Doppler, and the approval card names the
+source either way.
+
+### Keys
+
+- **Master key.** On first start the Safe creates a 256-bit master key on its
+  own state volume (`VERITY_SAFE_MASTER_KEY_PATH`, by default
+  `/var/lib/verity-agent-gateway/safe-master.key`), readable only by the Safe
+  process. The Server never receives it. A damaged key is never replaced;
+  the Safe then offers no built-in operations and says so in its log. It does
+  not create a missing state directory, and it logs every key it creates, so
+  a missing or emptied volume does not pass unnoticed. It is separate from the spill key the Server supplies for the
+  provider credential spill.
+- **Owner keys.** Each key owner has its own 256-bit data key: a project for
+  `everyone` and `code` secrets, the owning person for `owner` secrets. The Safe wraps
+  data keys with the master key (AES-256-GCM, bound to the owner and key ID).
+  The Server stores only wrapped keys, so they are part of every backup.
+- **Values.** The Safe encrypts each value with its owner's data key
+  (AES-256-GCM, random 96-bit nonce). The authenticated data binds the
+  secret's ID, project, name, owner, version and data key ID
+  (`safeSecretAad` in `@verity/secret-contracts`). Ciphertext moved to
+  another secret, project, owner or version fails to decrypt. Changing a rule
+  between `owner` and a project rule re-encrypts the value inside the Safe
+  under the new owner's key.
+- **Import key.** The Safe derives an X25519 key pair from the master key
+  (HKDF-SHA256, a fixed label and a generation number). It survives a restore
+  with the master key, so the app's pinned fingerprint stays valid. The
+  generation stays 1 in this step; the import key changes only with a new
+  master key. X25519 cannot sign, so a later rotation needs a separate
+  signing key derived from the same master key, which the app pins as well,
+  to tell it from tampering.
+
+### Value transfer from the app
+
+The app encrypts a new value for the Safe's import key; the Server forwards
+only ciphertext. The scheme is modelled on HPKE base mode but is not
+RFC 9180 compatible; the steps below and `safeImportKdfInfo` define it. The
+envelope names it `X25519-HKDF-SHA256-AES256GCM`:
+
+1. The app creates a fresh ephemeral X25519 key pair for every envelope, a
+   retry included, because the nonce is derived from it. It computes the
+   shared secret with the Safe's import public key. The Safe rejects an all-zero shared
+   secret.
+2. HKDF-SHA256 derives 44 bytes from the shared secret. The salt is the raw
+   ephemeral public key followed by the raw import public key (`enc ‖ pkR`,
+   32 bytes each). The info is the label `verity-safe-import/v1`, a newline and
+   the canonical binding (`safeImportKdfInfo`). The first 32 bytes are the key,
+   the next 12 the nonce.
+3. AES-256-GCM encrypts the value with the canonical binding as authenticated
+   data. The envelope's `ciphertext` is the encrypted value followed by the
+   16-byte tag.
+
+The binding (`safeImportBinding`) names the project, secret ID, name, owner,
+version and import key ID. The app picks a new secret's ID and uses version 1;
+a replacement uses the current version plus one. The Server checks that the
+binding matches the request and the person's rights before forwarding it; a
+person owner must be the requesting member, who chooses "Only me". The
+Safe accepts only the binding it decrypts with, so the Server cannot redirect
+a value to another secret or replay it as a later version. Values are at most
+64 KiB.
+
+The app uses `@noble/curves`, `@noble/hashes` and `@noble/ciphers`, which
+are pure JavaScript and independently audited. It pins the import key's
+fingerprint per Verity instance on first use: the SHA-256 of the raw public
+key, which the app computes itself; the Server sends only the key. If the fingerprint changes, the
+app blocks saving and explains that this follows a reinstall without backup or
+tampering with the server.
+
+### Backup and restore
+
+The Safe encrypts its master key for the backup recipient of ADR 0025 when
+backup is set up and whenever the recipient or master key changes. The Safe
+reads the recipient's public key from read-only host state, not from the
+Server, so a compromised Server cannot direct the escrow to its own key. The
+Server stores the escrow record, which places it in every snapshot.
+
+On restore, the host decrypts the escrow with the recovery key and writes the
+master key to the Safe's state volume before the Safe starts. Without an
+escrow record, restore warns beforehand that built-in secrets cannot be
+recovered. The secrets screen shows a warning while no backup is set up.
+
+### Deferred
+
+System secrets (values only fixed Verity operations use) are deferred because
+nothing in this step uses them. Owner keys keep room for a system owner.
+
+## Security boundary
+
+- The Server owns membership and the usage rule. A compromised Server can deny
+  use, approve use for an agent it controls, or restore an older stored
+  ciphertext of a secret, but it cannot read a value.
+- The import scheme does not authenticate the sender. The import key is
+  public, so a compromised Server can store a value of its own choosing, for
+  example a token for an account it controls, or replay a person's earlier
+  import to bring back a deleted secret. The binding only stops it from
+  redirecting a value a person sent to another secret or version. Signing imports with a
+  device-held key belongs to the per-use device approval of ADR 0034 step 5.
+- The Server holds no key that opens built-in values. Root on the shared host
+  can still read the Safe's volume and memory, as ADR 0034 notes.
+- The import key's first fingerprint comes through the Server (trust on first
+  use). An instance whose Server is already compromised at first contact is
+  not protected by pinning.
+- Commands receive plaintext and can copy it. Web requests and signing keep
+  the value inside the Safe.
+
+## Rollout
+
+Delivered in separate pull requests: contracts and this ADR; Safe keys and
+the `public-key` and `import` operations with built-in sources for `use-http`
+and `release`; Server storage, routes, rule checks and resolution; sharing
+into other projects; app screens with encryption and fingerprint pinning;
+escrow and restore. A security review of gateway key storage, control-channel
+authentication, bound fields and the audit chain is added to this ADR when the
+work is complete.
+
+## References
+
+- [ADR 0011 — Pragmatic Secret Brokerage](0011-pragmatic-secret-brokerage.md)
+- [ADR 0023 — Multi-user projects and turn identity](0023-multi-user-projects-and-turn-identity.md)
+- [ADR 0025 — Encrypted backup and installer recovery](0025-encrypted-backup-and-installer-recovery.md)
+- [ADR 0031 — Multiple Doppler connections](0031-multiple-doppler-connections.md)
+- [ADR 0034 — Secret Safe service](0034-secret-safe-service.md)

@@ -61,6 +61,7 @@ describe('for the administrator', () => {
           accounts: [managed('a1', 'Max 20x', 'expired'), managed('a2', 'Team', 'ok')],
           people,
         }),
+        getSharedOpenCode: jest.fn().mockResolvedValue({ access: null, people }),
       },
     } as unknown as VerityClient;
     render(<ManagedAiAccountsView client={client} />);

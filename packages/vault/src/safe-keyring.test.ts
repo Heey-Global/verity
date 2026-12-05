@@ -1,0 +1,181 @@
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { SafeImportBinding } from '@verity/secret-contracts';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import {
+  SafeKeyringError,
+  createSafeKeyring,
+  loadSafeKeyring,
+  type SafeValueIdentity,
+} from './safe-keyring.js';
+import { sealForSafe } from './safe-import-test-seal.js';
+
+const master = new Uint8Array(32).fill(1);
+const projectOwner = { kind: 'project', projectId: 'shop' } as const;
+const identity: SafeValueIdentity = {
+  id: 'sec_1',
+  projectId: 'shop',
+  name: 'API_KEY',
+  owner: projectOwner,
+  version: 1,
+};
+const text = (value: Uint8Array) => Buffer.from(value).toString('utf8');
+
+describe('master key file', () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'safe-keyring-'));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('is created once, private to the Safe, and kept across starts', async () => {
+    const path = join(dir, 'safe-master.key');
+    const first = await loadSafeKeyring(path);
+    expect(first.created).toBe(true);
+    expect((await stat(path)).mode & 0o777).toBe(0o600);
+    expect((await readFile(path)).length).toBe(32);
+    const second = await loadSafeKeyring(path);
+    expect(second.created).toBe(false);
+    expect(second.keyring.masterKeyId).toBe(first.keyring.masterKeyId);
+    expect(second.keyring.importKey).toEqual(first.keyring.importKey);
+  });
+
+  // Without its volume the Safe must not keep a key on the container's file system:
+  // values imported under it would be lost with the next restart.
+  it('does not create a missing state directory', async () => {
+    await expect(loadSafeKeyring(join(dir, 'missing', 'safe-master.key'))).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
+  });
+
+  // Two gateway starts racing for the first key must not each keep a different one:
+  // values sealed under the loser's key would be unreadable after the next restart.
+  it('settles a race between first starts on one key', async () => {
+    const path = join(dir, 'safe-master.key');
+    const loads = await Promise.all(Array.from({ length: 4 }, () => loadSafeKeyring(path)));
+    expect(new Set(loads.map((load) => load.keyring.masterKeyId)).size).toBe(1);
+    expect(loads.filter((load) => load.created)).toHaveLength(1);
+  });
+
+  // Replacing a damaged key would make every built-in secret unreadable without a word.
+  it('refuses a damaged key instead of replacing it', async () => {
+    const path = join(dir, 'safe-master.key');
+    await writeFile(path, Buffer.alloc(31, 7));
+    await expect(loadSafeKeyring(path)).rejects.toBeInstanceOf(SafeKeyringError);
+    expect((await readFile(path)).length).toBe(31);
+  });
+});
+
+describe('import key', () => {
+  // Apps pin this key per instance. A change in its derivation would make every app
+  // report a changed key after an update, the warning reserved for tampering.
+  it('keeps its derivation from the master key', () => {
+    const keyring = createSafeKeyring(master);
+    expect(keyring.masterKeyId).toBe('msk_7790500203aa99e9');
+    expect(keyring.importKey).toEqual({
+      keyId: 'imp_8d745821792d6ca2',
+      publicKey: 'nFrrThfee8BYSRTQRh6RLZcMo12eDwlN1ldMLt0ITDI=',
+    });
+  });
+});
+
+describe('stored values', () => {
+  const keyring = createSafeKeyring(master);
+  const ownerKey = keyring.createOwnerKey(projectOwner);
+  const sealed = keyring.sealValue(Buffer.from('sk_live_1'), identity, ownerKey);
+
+  it('opens what it sealed', () => {
+    expect(text(keyring.openValue({ ...identity, ...sealed }, ownerKey))).toBe('sk_live_1');
+  });
+
+  const moved: Record<string, Partial<SafeValueIdentity>> = {
+    'another secret': { id: 'sec_2' },
+    'another project': { projectId: 'website' },
+    'another name': { name: 'OTHER_KEY' },
+    'another version': { version: 2 },
+  };
+  it.each(Object.entries(moved))('refuses ciphertext moved to %s', (_label, change) => {
+    expect(() => keyring.openValue({ ...identity, ...sealed, ...change }, ownerKey)).toThrow(
+      SafeKeyringError,
+    );
+  });
+
+  it("refuses another owner's key, even with this record's key ID", () => {
+    const person = { kind: 'person', personId: 'anna' } as const;
+    const personKey = keyring.createOwnerKey(person);
+    expect(() =>
+      keyring.openValue({ ...identity, ...sealed }, { ...personKey, keyId: sealed.keyId }),
+    ).toThrow(SafeKeyringError);
+    // The owner key itself is bound to its owner: relabelling the record does not help.
+    expect(() => keyring.openValue({ ...identity, ...sealed, owner: person }, ownerKey)).toThrow(
+      SafeKeyringError,
+    );
+  });
+
+  it('refuses an owner key wrapped by another master key', () => {
+    const other = createSafeKeyring(new Uint8Array(32).fill(2));
+    expect(() => other.openValue({ ...identity, ...sealed }, ownerKey)).toThrow(SafeKeyringError);
+  });
+
+  it('refuses an empty or oversized value', () => {
+    expect(() => keyring.sealValue(new Uint8Array(0), identity, ownerKey)).toThrow(
+      SafeKeyringError,
+    );
+    expect(() => keyring.sealValue(new Uint8Array(64 * 1024 + 1), identity, ownerKey)).toThrow(
+      SafeKeyringError,
+    );
+  });
+});
+
+describe('imports', () => {
+  const keyring = createSafeKeyring(master);
+  const binding: SafeImportBinding = {
+    projectId: 'shop',
+    secretId: 'sec_1',
+    name: 'API_KEY',
+    owner: projectOwner,
+    version: 1,
+    importKeyId: keyring.importKey.keyId,
+  };
+
+  it('opens a value the app sealed for the import key', () => {
+    const envelope = sealForSafe(keyring.importKey.publicKey, binding, Buffer.from('sk_live_2'));
+    expect(text(keyring.openImport(binding, envelope))).toBe('sk_live_2');
+  });
+
+  // The Server forwards the binding; one it changed must not decrypt.
+  it.each([
+    ['secret', { secretId: 'sec_2' }],
+    ['project', { projectId: 'website', owner: { kind: 'project', projectId: 'website' } }],
+    ['name', { name: 'OTHER_KEY' }],
+    ['version', { version: 2 }],
+    ['owner', { owner: { kind: 'person', personId: 'anna' } }],
+  ] as const)('refuses an import redirected to another %s', (_label, change) => {
+    const envelope = sealForSafe(keyring.importKey.publicKey, binding, Buffer.from('v'));
+    expect(() => keyring.openImport({ ...binding, ...change }, envelope)).toThrow(SafeKeyringError);
+  });
+
+  it('refuses an import for another import key', () => {
+    const envelope = sealForSafe(keyring.importKey.publicKey, binding, Buffer.from('v'));
+    expect(() => keyring.openImport({ ...binding, importKeyId: 'imp_other' }, envelope)).toThrow(
+      SafeKeyringError,
+    );
+  });
+
+  // A low-order point gives an all-zero shared secret that anyone can compute.
+  it('refuses a low-order ephemeral key', () => {
+    const envelope = sealForSafe(keyring.importKey.publicKey, binding, Buffer.from('v'));
+    expect(() =>
+      keyring.openImport(binding, { ...envelope, enc: Buffer.alloc(32).toString('base64') }),
+    ).toThrow(SafeKeyringError);
+  });
+
+  it('refuses an empty value', () => {
+    const envelope = sealForSafe(keyring.importKey.publicKey, binding, new Uint8Array(0));
+    expect(() => keyring.openImport(binding, envelope)).toThrow(SafeKeyringError);
+  });
+});
