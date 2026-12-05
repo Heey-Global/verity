@@ -209,8 +209,11 @@ docker run --rm -u 0:0 -v "$DB_VOLUME":/data --entrypoint sh "$IMAGE" -c "
 
 ### The container runs the new major
 
-If the Server works against the new major, keep it. Move the old cluster aside,
-remove a leftover staging copy, and mark the record as released:
+With phase `switching`, `switched` or `releasing`, and the Server working
+against the new major, keep it. Move the old cluster aside, remove a leftover
+staging copy, and mark the record as released. With phase `reverting` the
+Updater had already rejected the new major: do not keep it by hand, and follow
+the paragraph after this one.
 
 ```sh
 docker run --rm -u 0:0 -v "$DB_VOLUME":/data --entrypoint sh "$IMAGE" -c "
@@ -229,8 +232,8 @@ The Server may have written to the new major already, so going back to the old
 cluster would lose those changes. To go back anyway, restore the pre-update
 backup instead (below).
 
-If the new major runs but the Server does **not** work against it, and the
-phase is `switching`, `switched` or `reverting`, do not move anything. Verity stayed in
+If the new major runs and the phase is `reverting`, or the Server does **not**
+work against it in `switching` or `switched`, do not move anything. Verity stayed in
 maintenance, so the old cluster is untouched and nothing was written to the
 new one. While the operation has not ended, restarting the Updater lets its
 rollback put the old major back. Once it has ended, leave the volume as it is
@@ -255,8 +258,10 @@ directories in the listing, and set `ID` to the first eight characters of the
 `updateId` if the damaged file still shows it, or else to today's date
 (`ID=$(date +%Y%m%d)`). Then move the damaged record aside.
 
-**Afterwards**, start the Updater again and check that the app shows the
-database version you expect:
+### Afterwards, in every case
+
+Start the Updater again and check that the app shows the database version you
+expect and that other updates are offered again:
 
 ```sh
 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.managed.yml \
@@ -276,8 +281,12 @@ docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.managed.yml
 
 ```sh
 # The exact name from the directory listing, for example .verity-previous-18-0b6f1d6e
-docker run --rm -u 0:0 -v "$DB_VOLUME":/data --entrypoint rm "$IMAGE" \
-  -rf "/data/<name from the listing>"
+NAME='<name from the listing>'
+case "$NAME" in
+  .verity-previous-*|.verity-failed-*|.verity-upgrade-*)
+    docker run --rm -u 0:0 -v "$DB_VOLUME":/data --entrypoint rm "$IMAGE" -rf "/data/$NAME" ;;
+  *) echo "$NAME is not a retained cluster; nothing deleted" ;;
+esac
 ```
 
 ## Restore the pre-update backup
