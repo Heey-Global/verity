@@ -228,17 +228,17 @@ docker run --rm -u 0:0 -v "$DB_VOLUME":/data --entrypoint sh "$IMAGE" -c "
   ls -A" && set_phase released
 ```
 
-The Server may have written to the new major already, so going back to the old
-cluster would lose those changes. To go back anyway, restore the pre-update
+Once the operation has ended, Verity serves again against whichever major runs,
+so the new major may already hold changes; going back to the old cluster would
+lose them. To go back anyway, restore the pre-update
 backup instead (below).
 
 If the new major runs and the phase is `reverting`, or the Server does **not**
-work against it in `switching` or `switched`, do not move anything. Verity stayed in
-maintenance, so the old cluster is untouched and nothing was written to the
-new one. While the operation has not ended, restarting the Updater lets its
-rollback put the old major back. Once it has ended, leave the volume as it is
-and ask for help in the project's issue tracker; nothing is lost by waiting.
-Restore the backup only when the old cluster can no longer be used.
+work against it in `switching` or `switched`, do not move anything. The old
+cluster is untouched. While the operation lasts, Verity stays in maintenance and
+nothing writes to the new cluster; restarting the Updater lets its rollback put
+the old major back. Once the operation has ended, leave the volume as it is and
+ask for help in the project's issue tracker. Restore the backup only when the old cluster can no longer be used.
 
 ### The record cannot be read
 
@@ -283,6 +283,7 @@ docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.managed.yml
 # The exact name from the directory listing, for example .verity-previous-18-0b6f1d6e
 NAME='<name from the listing>'
 case "$NAME" in
+  */*) echo "$NAME is not a name from the listing; nothing deleted" ;;
   .verity-previous-*|.verity-failed-*|.verity-upgrade-*)
     docker run --rm -u 0:0 -v "$DB_VOLUME":/data --entrypoint rm "$IMAGE" -rf "/data/$NAME" ;;
   *) echo "$NAME is not a retained cluster; nothing deleted" ;;
