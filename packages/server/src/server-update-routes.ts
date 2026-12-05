@@ -16,6 +16,9 @@ import {
 } from './self-update/update-attempt.js';
 import { isTerminalOperationState, type UpdateOperation } from './self-update/update-operation.js';
 import { UpdaterRequestError } from './self-update/updater-status.js';
+import type { ControlPlanePostgresState } from './self-update/postgres-image.js';
+import type { PostgresUpgradeView } from './self-update/updater-postgres.js';
+import { registerServerPostgresRoutes } from './server-postgres-routes.js';
 
 /**
  * Narrow view of the privileged Updater the Server is allowed to drive: read the
@@ -32,6 +35,14 @@ export interface ServerUpdateController {
   readAttempt?(): Promise<UpdateAttempt | null | undefined>;
   /** Resume the named unfinished operation now. Absent → no retry is offered. */
   retryUpdate?(updateId: string): Promise<UpdateOperation>;
+  /** The Updater's PostgreSQL status. Absent → the deployment has no database to show. */
+  readPostgres?(): Promise<ControlPlanePostgresState>;
+  /** The latest major upgrade; `undefined` when the Updater predates the route. */
+  readPostgresUpgrade?(): Promise<PostgresUpgradeView | null | undefined>;
+  requestPostgresUpgrade?(input: {
+    readonly idempotencyKey: string;
+    readonly toMajor: number;
+  }): Promise<UpdateOperation>;
   requestUpdate(input: {
     readonly idempotencyKey: string;
     readonly targetDigest: string;
@@ -119,6 +130,7 @@ export function registerServerUpdateRoutes(
   // Read-only compatibility surface this build advertises (ADR 0008 slice 1).
   // The global bearer gate protects it like any other authenticated route.
   app.get('/server/compat', () => SERVER_COMPAT);
+  registerServerPostgresRoutes(app, deps);
   const serverVersion = deps.serverVersion ?? runtimeServerVersion();
   const now = deps.now ?? Date.now;
 

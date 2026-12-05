@@ -6,6 +6,7 @@ import {
   readPostgresUpgrade,
   UNSETTLED_PHASES,
   writePostgresUpgrade,
+  type PostgresUpgradeRecord,
 } from './postgres-major-upgrade.js';
 import { clearUpdateAttempt } from './update-attempt.js';
 import {
@@ -181,7 +182,24 @@ export async function acceptPostgresUpgrade(
   return { operation: projectUpdateOperation(journal), accepted: journal };
 }
 
-/** `GET /v1/postgres` and `POST /v1/postgres/upgrade`. */
+/** What a device may learn about the latest major upgrade: no image references. */
+export interface PostgresUpgradeView {
+  readonly updateId: string;
+  readonly fromMajor: number;
+  readonly toMajor: number;
+  readonly phase: PostgresUpgradeRecord['phase'];
+  readonly failure: string | null;
+  readonly updatedAt: string;
+}
+
+function viewOf(record: PostgresUpgradeRecord): PostgresUpgradeView {
+  const { updateId, fromMajor, toMajor, phase, updatedAt } = record;
+  // The reason quotes Docker and PostgreSQL errors, which may name the pinned images.
+  const failure = record.failure?.replace(/@sha256:[a-f0-9]{64}/g, '') ?? null;
+  return { updateId, fromMajor, toMajor, phase, failure, updatedAt };
+}
+
+/** `GET /v1/postgres`, `GET /v1/postgres/upgrade` and `POST /v1/postgres/upgrade`. */
 export async function servePostgresRequest(
   method: string | undefined,
   path: string,
@@ -197,6 +215,18 @@ export async function servePostgresRequest(
     const unknown = UNKNOWN_POSTGRES_STATE;
     const state = await (options.postgres?.() ?? Promise.resolve(unknown)).catch(() => unknown);
     res.writeHead(200).end(JSON.stringify(state));
+    return;
+  }
+  if (method === 'GET' && path === '/v1/postgres/upgrade') {
+    // The record outlives its operation, so a device that reconnects after the window
+    // can still tell a kept upgrade from one that was put back, and why.
+    try {
+      const record = await readPostgresUpgrade(options.managedRoot);
+      res.writeHead(200).end(JSON.stringify({ upgrade: record ? viewOf(record) : null }));
+    } catch {
+      // A damaged record is not "no upgrade"; the operations guide covers settling it.
+      res.writeHead(503).end(JSON.stringify({ error: 'unavailable' }));
+    }
     return;
   }
   if (method !== 'POST' || path !== '/v1/postgres/upgrade') {

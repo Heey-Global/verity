@@ -571,6 +571,16 @@ export {
 export { secretStatusSchema, type SecretStatus } from './secret-status.js';
 export { hostResourcesSchema, usedPercent, type HostResources } from './host-resources-api.js';
 export {
+  describeDatabaseCard,
+  describeUpgradeProgress,
+  isEndedOperation,
+  isUnsettledUpgrade,
+  UPGRADE_STEPS,
+  type PostgresUpgrade,
+  type ServerDatabase,
+  type UpgradeProgress,
+} from './server-database-api.js';
+export {
   providerConnectionsSchema,
   type ProviderConnection,
   type ProviderConnectionKind,

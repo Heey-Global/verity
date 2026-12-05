@@ -46,8 +46,7 @@ import {
   type UpdateOperation,
 } from './update-operation.js';
 import { generationOperationId } from './docker-update-preparation.js';
-import { UNKNOWN_POSTGRES_STATE, type ControlPlanePostgresState } from './postgres-image.js';
-import { parseControlPlanePostgresState } from './postgres-state.js';
+import type { ControlPlanePostgresState } from './postgres-image.js';
 import { servePostgresRequest, type UpdaterPostgresOptions } from './updater-postgres.js';
 import { FORWARD_UPDATE_RECOVERY_VERSION } from './compat.js';
 import {
@@ -869,6 +868,7 @@ export const UPDATER_CONTROL_ROUTES = [
   'POST /v1/standby',
   'GET /v1/agent-seed',
   'GET /v1/postgres',
+  'GET /v1/postgres/upgrade',
   'POST /v1/postgres/upgrade',
 ] as const;
 
@@ -1178,13 +1178,13 @@ export const UPDATER_REQUEST_TIMEOUT_MS = 2_000;
  */
 const UPDATER_UPDATE_REQUEST_TIMEOUT_MS = 15_000;
 
-interface UpdaterCallOptions {
+export interface UpdaterCallOptions {
   readonly socketPath: string;
   readonly token: string;
   readonly timeoutMs?: number;
 }
 
-function call(
+export function call(
   options: UpdaterCallOptions,
   route: { readonly method: 'GET' | 'POST'; readonly path: string; readonly body?: unknown },
 ): Promise<{ readonly status: number; readonly value: unknown }> {
@@ -1230,7 +1230,7 @@ function call(
   });
 }
 
-function errorCode(value: unknown): UpdaterErrorCode {
+export function errorCode(value: unknown): UpdaterErrorCode {
   const code =
     typeof value === 'object' && value !== null ? (value as Record<string, unknown>).error : null;
   return (UPDATER_ERROR_CODES as readonly unknown[]).includes(code)
@@ -1315,26 +1315,6 @@ export async function readUpdaterAgentSeed(options: UpdaterCallOptions): Promise
       publishedAt: fields.publishedAt,
     },
   };
-}
-
-/**
- * What the Updater knows about the control-plane PostgreSQL image (ADR 0008 D14).
- *
- * Never throws, and that has to include the transport: this is reporting, a
- * Server that cannot learn one advisory fact still has to serve, and a socket
- * that is not there, a request that times out, and a body that is not JSON are
- * all the same answer — the Updater cannot tell us. An Updater too old to know
- * the route answers 404 and lands in the same all-null shape, which is honest
- * and is different from telling us the digests match.
- */
-export async function readUpdaterPostgres(
-  options: UpdaterCallOptions,
-): Promise<ControlPlanePostgresState> {
-  const { status, value } = await call(options, {
-    method: 'GET',
-    path: '/v1/postgres',
-  }).catch(() => ({ status: 0, value: undefined }));
-  return status === 200 ? parseControlPlanePostgresState(value) : UNKNOWN_POSTGRES_STATE;
 }
 
 function parseOperationEnvelope(value: unknown): UpdateOperation | null | undefined {

@@ -1,0 +1,288 @@
+jest.mock('../lib/liveConnection', () => ({ subscribeLiveRefresh: () => () => undefined }));
+
+// The Database group of the Updates screen and the maintenance screen of a PostgreSQL
+// major upgrade. Verity is offline for part of the upgrade, so the screen has to read an
+// unreachable server as progress, and a record that outlives its operation as the result.
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import type { ServerDatabase, ServerUpdateOperation } from '@verity/mobile';
+
+jest.mock('expo-clipboard', () => require('./support/settingsHarness').clipboardMock());
+jest.mock('expo-router', () => require('./support/settingsHarness').expoRouterMock());
+jest.mock('../lib/client', () => require('./support/settingsHarness').clientMock());
+jest.mock('../components/settings/AppUpdateSection', () => ({ AppUpdateSection: () => null }));
+jest.mock('../components/settings/ServerUpdateSection', () => ({
+  ServerUpdateSection: () => null,
+}));
+
+import ServerUpdateScreen from '../app/settings/server-update';
+import {
+  makeClient,
+  mockCreateVerityClient,
+  refocus,
+  resetSettingsHarness,
+} from './support/settingsHarness';
+
+const ID = '0b6f1d6e-7f3a-4c55-9a51-2f1a3c4d5e6f';
+const SERVER = `ghcr.io/heey-global/verity/verity-server@sha256:${'a'.repeat(64)}`;
+const on18: ServerDatabase = {
+  running: { major: 18, version: '18.7' },
+  maintainedVersion: '18.7',
+  upToDate: true,
+  support: 'supported',
+  offer: { toMajor: 19 },
+  upgrade: null,
+};
+const operation = (
+  phase: ServerUpdateOperation['phase'],
+  state: ServerUpdateOperation['state'],
+): ServerUpdateOperation =>
+  ({
+    updateId: ID,
+    state,
+    phase,
+    step: 1,
+    totalSteps: 16,
+    generation: 3,
+    previousDigest: SERVER,
+    targetDigest: SERVER,
+    failureCode: null,
+    startedAt: '2026-12-05T08:00:00.000Z',
+    updatedAt: '2026-12-05T08:00:00.000Z',
+  }) as ServerUpdateOperation;
+const upgrade = (phase: string, failure: string | null = null) => ({
+  updateId: ID,
+  fromMajor: 18,
+  toMajor: 19,
+  phase,
+  failure,
+  updatedAt: '2026-12-05T08:00:00.000Z',
+});
+const updates = (op: ServerUpdateOperation | null) => ({
+  state: 'up-to-date',
+  operation: op,
+});
+
+afterEach(() => {
+  resetSettingsHarness();
+  jest.restoreAllMocks();
+});
+
+function open(overrides: Parameters<typeof makeClient>[1]) {
+  const client = makeClient('unlocked', overrides);
+  mockCreateVerityClient.mockReturnValue(client);
+  render(<ServerUpdateScreen />);
+  return client;
+}
+
+describe('the Database group', () => {
+  it('is absent on a server without an Updater', async () => {
+    const client = open({});
+    await waitFor(() => expect(client.getServerDatabase).toHaveBeenCalled());
+    expect(screen.queryByText('PostgreSQL')).toBeNull();
+  });
+
+  // Patch releases come with Server updates; a separate install button would do nothing.
+  it('shows the running version and offers only the major upgrade', async () => {
+    open({ getServerDatabase: jest.fn().mockResolvedValue(on18) });
+    expect(await screen.findByText('Version 18.7')).toBeTruthy();
+    expect(
+      screen.getByText('Security fixes are installed with Verity Server updates.'),
+    ).toBeTruthy();
+    expect(screen.getByText('PostgreSQL 19 available')).toBeTruthy();
+    expect(screen.queryByText(/^Install/)).toBeNull();
+  });
+
+  it('names the version a host that is behind receives with the next Server update', async () => {
+    open({
+      getServerDatabase: jest.fn().mockResolvedValue({
+        ...on18,
+        running: { major: 18, version: '18.6' },
+        upToDate: false,
+        offer: null,
+      }),
+    });
+    expect(
+      await screen.findByText('18.7 is installed with the next Verity Server update.'),
+    ).toBeTruthy();
+    expect(screen.queryByText('Upgrade')).toBeNull();
+  });
+});
+
+describe('a major upgrade started from the app', () => {
+  it('asks first, then reads an unreachable Verity as the transfer', async () => {
+    const requestPostgresUpgrade = jest.fn().mockResolvedValue(operation('requested', 'preparing'));
+    const client = open({
+      getServerDatabase: jest.fn().mockResolvedValue(on18),
+      getServerUpdates: jest.fn().mockResolvedValue(updates(null)),
+      requestPostgresUpgrade,
+    });
+    fireEvent.press(await screen.findByText('Upgrade'));
+    expect(await screen.findByText('Upgrade to PostgreSQL 19?')).toBeTruthy();
+    expect(requestPostgresUpgrade).not.toHaveBeenCalled();
+    // From here on the gateway answers 503 for the whole window.
+    (client.getServerUpdates as jest.Mock).mockRejectedValue(new Error('503'));
+    fireEvent.press(screen.getByText('Start upgrade'));
+    expect(await screen.findByText('Upgrading database')).toBeTruthy();
+    expect(requestPostgresUpgrade).toHaveBeenCalledWith(expect.objectContaining({ toMajor: 19 }));
+    expect(screen.getByText('PostgreSQL 18 → 19')).toBeTruthy();
+    expect(screen.getByLabelText('Phase 2 of 3: Transfer data')).toBeTruthy();
+  });
+
+  // The operation completes either way: the Server image is the same on both sides.
+  it('reports a put-back upgrade with its reason, though the operation completed', async () => {
+    const getServerDatabase = jest
+      .fn()
+      .mockResolvedValueOnce(on18)
+      .mockResolvedValue({ ...on18, upgrade: upgrade('reverted', 'the copy differs') });
+    open({
+      getServerDatabase,
+      getServerUpdates: jest.fn().mockResolvedValue(updates(operation('completed', 'completed'))),
+      requestPostgresUpgrade: jest.fn().mockResolvedValue(operation('requested', 'preparing')),
+    });
+    fireEvent.press(await screen.findByText('Upgrade'));
+    fireEvent.press(await screen.findByText('Start upgrade'));
+    expect(await screen.findByText('Upgrade did not finish')).toBeTruthy();
+    expect(
+      screen.getByText('Verity is running on PostgreSQL 18 again. Your data is unchanged.'),
+    ).toBeTruthy();
+    expect(screen.getByText('the copy differs')).toBeTruthy();
+    fireEvent.press(screen.getByText('Back to Verity'));
+    await waitFor(() => expect(screen.queryByText('Upgrade did not finish')).toBeNull());
+    // The card keeps the reason after the maintenance screen is gone.
+    expect(await screen.findByText('The upgrade to PostgreSQL 19 did not finish')).toBeTruthy();
+  });
+
+  it('closes the maintenance screen once the upgrade was kept', async () => {
+    const getServerDatabase = jest
+      .fn()
+      .mockResolvedValueOnce(on18)
+      .mockResolvedValue({
+        ...on18,
+        running: { major: 19, version: '19.0' },
+        maintainedVersion: '19.0',
+        offer: null,
+        upgrade: upgrade('released'),
+      });
+    open({
+      getServerDatabase,
+      getServerUpdates: jest.fn().mockResolvedValue(updates(operation('completed', 'completed'))),
+      requestPostgresUpgrade: jest.fn().mockResolvedValue(operation('requested', 'preparing')),
+    });
+    fireEvent.press(await screen.findByText('Upgrade'));
+    fireEvent.press(await screen.findByText('Start upgrade'));
+    expect(await screen.findByText('Version 19.0')).toBeTruthy();
+    expect(screen.queryByText('Upgrading database')).toBeNull();
+  });
+});
+
+describe('the maintenance window', () => {
+  // Every status read fails while the gateway is in maintenance, refocus included.
+  it('keeps the maintenance screen when the database status cannot be read', async () => {
+    const getServerDatabase = jest
+      .fn()
+      .mockResolvedValueOnce(on18)
+      .mockRejectedValue(new Error('503'));
+    open({
+      getServerDatabase,
+      getServerUpdates: jest.fn().mockRejectedValue(new Error('503')),
+      requestPostgresUpgrade: jest.fn().mockResolvedValue(operation('requested', 'preparing')),
+    });
+    fireEvent.press(await screen.findByText('Upgrade'));
+    fireEvent.press(await screen.findByText('Start upgrade'));
+    expect(await screen.findByText('Upgrading database')).toBeTruthy();
+    await act(async () => refocus());
+    await waitFor(() => expect(screen.queryByText('PostgreSQL 19 available')).toBeNull());
+    expect(screen.getByText('Upgrading database')).toBeTruthy();
+  });
+});
+
+describe('an upgrade whose record does not settle', () => {
+  afterEach(() => jest.useRealTimers());
+
+  // Without a bound the screen would cover the app until it is killed, while a fresh
+  // launch shows the same server state on the card.
+  it('stops waiting and says the database needs settling', async () => {
+    jest.useFakeTimers();
+    const getServerDatabase = jest
+      .fn()
+      .mockResolvedValueOnce(on18)
+      .mockResolvedValue({ ...on18, offer: null, upgrade: upgrade('reverting', 'docker gone') });
+    open({
+      getServerDatabase,
+      getServerUpdates: jest.fn().mockResolvedValue(updates(operation('completed', 'completed'))),
+      requestPostgresUpgrade: jest.fn().mockResolvedValue(operation('requested', 'preparing')),
+    });
+    fireEvent.press(await screen.findByText('Upgrade'));
+    fireEvent.press(await screen.findByText('Start upgrade'));
+    expect(await screen.findByText('Upgrading database')).toBeTruthy();
+    for (let poll = 0; poll < 20; poll += 1)
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3_000);
+      });
+    expect(await screen.findByText('Upgrade did not finish')).toBeTruthy();
+    expect(screen.getByText(/has to settle the database/)).toBeTruthy();
+    expect(screen.queryByText('Try again')).toBeNull();
+  });
+});
+
+describe('reopening the app', () => {
+  it('shows the maintenance screen of an upgrade still in progress', async () => {
+    open({
+      getServerDatabase: jest.fn().mockResolvedValue({ ...on18, upgrade: upgrade('switched') }),
+      getServerUpdates: jest
+        .fn()
+        .mockResolvedValue(updates(operation('checking-candidate', 'activating'))),
+    });
+    expect(await screen.findByText('Upgrading database')).toBeTruthy();
+  });
+
+  // A failed preparation leaves the record at `requested` for good.
+  it('does not resurrect an upgrade whose preparation failed', async () => {
+    const getServerUpdates = jest.fn().mockResolvedValue(updates(operation('failed', 'failed')));
+    open({
+      getServerDatabase: jest.fn().mockResolvedValue({ ...on18, upgrade: upgrade('requested') }),
+      getServerUpdates,
+    });
+    expect(await screen.findByText('PostgreSQL 19 available')).toBeTruthy();
+    await waitFor(() => expect(getServerUpdates).toHaveBeenCalled());
+    // Neither screen of the maintenance overlay: it would cover the app on every visit.
+    await expect(
+      screen.findByText(/Upgrading database|Upgrade did not finish/, {}, { timeout: 1500 }),
+    ).rejects.toThrow();
+  });
+
+  // An interrupted revert leaves the record mid-upgrade after its operation ended.
+  it('shows an unfinished upgrade on the card instead of covering the app', async () => {
+    open({
+      getServerDatabase: jest
+        .fn()
+        .mockResolvedValue({ ...on18, offer: null, upgrade: upgrade('reverting') }),
+      getServerUpdates: jest
+        .fn()
+        .mockResolvedValue(updates(operation('rolled-back', 'rolled-back'))),
+    });
+    expect(await screen.findByText('The upgrade to PostgreSQL 19 stopped unfinished')).toBeTruthy();
+    await expect(
+      screen.findByText(/Upgrading database|Upgrade did not finish/, {}, { timeout: 1500 }),
+    ).rejects.toThrow();
+  });
+});
+
+describe('trying again', () => {
+  it('says so when the release no longer offers the upgrade', async () => {
+    const getServerDatabase = jest
+      .fn()
+      .mockResolvedValueOnce(on18)
+      .mockResolvedValue({ ...on18, offer: null, upgrade: upgrade('reverted', 'copy differs') });
+    open({
+      getServerDatabase,
+      getServerUpdates: jest.fn().mockResolvedValue(updates(operation('completed', 'completed'))),
+      requestPostgresUpgrade: jest.fn().mockResolvedValue(operation('requested', 'preparing')),
+    });
+    fireEvent.press(await screen.findByText('Upgrade'));
+    fireEvent.press(await screen.findByText('Start upgrade'));
+    fireEvent.press(await screen.findByText('Try again'));
+    expect(await screen.findByText('This upgrade is not offered right now.')).toBeTruthy();
+    expect(screen.queryByText('Upgrade to PostgreSQL 19?')).toBeNull();
+  });
+});

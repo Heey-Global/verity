@@ -63,7 +63,7 @@ type PostgresUpgradePhase =
   | 'reverting'
   | 'reverted';
 
-const PHASES: ReadonlySet<string> = new Set<PostgresUpgradePhase>([
+export const POSTGRES_UPGRADE_PHASES: ReadonlySet<string> = new Set<PostgresUpgradePhase>([
   'requested',
   'staging',
   'staged',
@@ -121,7 +121,7 @@ function parsePostgresUpgradeRecord(value: unknown): PostgresUpgradeRecord | und
     typeof record.toImage !== 'string' ||
     !IMAGE.test(record.toImage) ||
     typeof record.phase !== 'string' ||
-    !PHASES.has(record.phase) ||
+    !POSTGRES_UPGRADE_PHASES.has(record.phase) ||
     typeof record.updatedAt !== 'string' ||
     !(
       record.failure === null ||

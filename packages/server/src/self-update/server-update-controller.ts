@@ -22,6 +22,11 @@ import {
   type UpdaterHandoffMessage,
   type UpdaterHandoffState,
 } from './updater-status.js';
+import {
+  readUpdaterPostgres,
+  readUpdaterPostgresUpgrade,
+  requestUpdaterPostgresUpgrade,
+} from './updater-postgres-client.js';
 import { compareAgentSeed, type AgentSeedProvenance } from './agent-seed-stamp.js';
 import type { KeyHandoffEnvelope } from './secret-key-handoff.js';
 import type { StandbyDirective, StandbyDirectiveState } from './standby-directive.js';
@@ -98,6 +103,15 @@ export async function createServerUpdateController(
         if (error instanceof UpdaterRequestError && error.status === 404) return undefined;
         throw error;
       }
+    },
+    async readPostgres() {
+      return readUpdaterPostgres(await channel());
+    },
+    async readPostgresUpgrade() {
+      return readUpdaterPostgresUpgrade(await channel());
+    },
+    async requestPostgresUpgrade(input) {
+      return requestUpdaterPostgresUpgrade({ ...(await channel()), ...input });
     },
     async retryUpdate(updateId) {
       return requestUpdaterRetry({ ...(await channel()), updateId });

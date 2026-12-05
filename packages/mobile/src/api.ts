@@ -46,6 +46,7 @@ import {
 export * from './doppler-api.js';
 import { secretStatusSchema, type SecretStatus } from './secret-status.js';
 import { hostResourcesClient } from './host-resources-api.js';
+import { serverDatabaseClient } from './server-database-api.js';
 export * from './people-api.js';
 export * from './project-qa-api.js';
 export * from './session-workspace-api.js';
@@ -2390,6 +2391,14 @@ export type LiveMeetingInsight = z.infer<typeof liveMeetingInsightSchema>;
 export class VerityClient {
   readonly secretApprovals: ReturnType<typeof createSecretApprovalsClient>;
   private readonly send = (path: string, init: TransportRequestInit) => this.request(path, init);
+  private readonly database = serverDatabaseClient(
+    this.send,
+    (body) => serverUpdateAcceptedSchema.parse(body).operation,
+  );
+  readonly getServerUpdateChannel = this.database.getServerUpdateChannel;
+  readonly setServerUpdateChannel = this.database.setServerUpdateChannel;
+  readonly getServerDatabase = this.database.getServerDatabase;
+  readonly requestPostgresUpgrade = this.database.requestPostgresUpgrade;
   private readonly uploadSend = (path: string, init: TransportRequestInit) =>
     this.request(path, init, this.uploadFetchImpl);
   readonly sessionCollaboration = createSessionCollaborationClient(this.send);
@@ -3642,20 +3651,6 @@ export class VerityClient {
   }
 
   /** Availability of an official server release plus the live update operation. */
-  async getServerUpdateChannel(): Promise<'stable' | 'staging'> {
-    const res = await this.request('/server/update-channel', { method: 'GET' });
-    return z.object({ channel: z.enum(['stable', 'staging']) }).parse(await res.json()).channel;
-  }
-
-  async setServerUpdateChannel(channel: 'stable' | 'staging'): Promise<'stable' | 'staging'> {
-    const res = await this.request('/server/update-channel', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ channel }),
-    });
-    return z.object({ channel: z.enum(['stable', 'staging']) }).parse(await res.json()).channel;
-  }
-
   async getServerUpdates(): Promise<ServerUpdateStatus> {
     const res = await this.request('/server/updates', { method: 'GET' });
     const body: unknown = await res.json();

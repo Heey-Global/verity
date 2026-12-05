@@ -156,6 +156,8 @@ describe('a managed deployment refuses project networks', () => {
       // was built with (ADR 0008 D14). Two image references, read and answered;
       // it attaches nothing to anything either.
       'GET /v1/postgres',
+      // Reads the persisted upgrade outcome without changing the deployment.
+      'GET /v1/postgres/upgrade',
       // Requests a guided major upgrade: an update operation to the installed
       // Server. Its staging server and client workers are created on the
       // deployment's own network, as the database probes are; no project network
