@@ -70,9 +70,19 @@ export function PostgresUpgradeOverlay({
     let unknown = 0;
     const poll = async () => {
       const database = await client.getServerDatabase().catch(() => undefined);
+      // The backup leaves Verity online. Offline here means the Server handed over
+      // between two reads and the transfer has begun; it reports the operation again
+      // once Verity is back, so this is never counted as a missing record.
+      const offline =
+        database === undefined &&
+        !(await client.getServerUpdates().then(
+          () => true,
+          () => false,
+        ));
       if (cancelled) return;
       const next = describePreparation(upgrade.idempotencyKey, database?.preparation);
-      unknown = next.kind === 'unknown' ? unknown + 1 : 0;
+      // A status that keeps failing while Verity answers counts like a missing record.
+      unknown = next.kind === 'unknown' || (database === undefined && !offline) ? unknown + 1 : 0;
       if (next.kind === 'handed-over') setHandedOver(next.updateId);
       else if (next.kind === 'backup-failed') setProgress({ kind: 'backup-failed' });
       else if (next.kind === 'not-started' || unknown >= SETTLE_POLLS)
@@ -80,16 +90,6 @@ export function PostgresUpgradeOverlay({
         // before anything changes, so the database is untouched either way.
         setProgress({ kind: 'failed', reason: null, outcome: 'untouched' });
       else {
-        // The backup leaves Verity online. Offline here means the Server handed over
-        // between two reads and the transfer has begun; it reports the operation again
-        // once Verity is back.
-        const offline =
-          database === undefined &&
-          !(await client.getServerUpdates().then(
-            () => true,
-            () => false,
-          ));
-        if (cancelled) return;
         setProgress({ kind: 'running', step: offline ? 2 : 0 });
         timer = setTimeout(() => void poll(), UPGRADE_POLL_MS);
       }

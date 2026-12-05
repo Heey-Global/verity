@@ -119,7 +119,13 @@ export class PostgresUpgradePreparation {
   ): Promise<PostgresUpgradePreparationView | null> {
     const record = await this.read();
     if (record === null) return null;
-    if (record.state === 'handing-over' && this.preparing !== record.idempotencyKey) {
+    // Unreadable (`undefined`) settles nothing: only a record known to be absent says
+    // the request never arrived.
+    if (
+      record.state === 'handing-over' &&
+      this.preparing !== record.idempotencyKey &&
+      latest !== undefined
+    ) {
       const taken = latest != null && Date.parse(latest.updatedAt) >= Date.parse(record.updatedAt);
       return this.viewOf(
         taken

@@ -2,7 +2,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import type { AuthTokenRegistry } from './auth.js';
 import {
   UNKNOWN_POSTGRES_STATE,
@@ -13,7 +13,8 @@ import type { PostgresUpgradeView } from './self-update/updater-postgres.js';
 import { UpdaterRequestError } from './self-update/updater-status.js';
 import type { PreUpdateBackup } from './postgres-upgrade-preparation.js';
 import { registerServerPostgresRoutes } from './server-postgres-routes.js';
-import type { ServerUpdateController } from './server-update-routes.js';
+import type { ServerDeps } from './server-deps.js';
+import type { ServerUpdateController, ServerUpdateRouteDeps } from './server-update-routes.js';
 
 const SERVER = `ghcr.io/heey-global/verity/verity-server@sha256:${'a'.repeat(64)}`;
 const on18: ControlPlanePostgresState = {
@@ -200,6 +201,16 @@ describe('POST /server/postgres/upgrade', () => {
 });
 
 describe('the pre-update backup', () => {
+  // The Server hands its whole dependency object to these routes. A rename on either
+  // side would leave them without the backup service or the data root, silently: every
+  // upgrade would then go ahead unbacked and its record would not survive the restart.
+  it('is fed by the Server dependencies under the same names', () => {
+    expectTypeOf<NonNullable<ServerDeps['backup']>>().toMatchTypeOf<
+      NonNullable<ServerUpdateRouteDeps['backup']>
+    >();
+    expectTypeOf<ServerDeps['dataRoot']>().toEqualTypeOf<ServerUpdateRouteDeps['dataRoot']>();
+  });
+
   const upgrade = (app: FastifyInstance, payload: object) =>
     app.inject({ method: 'POST', url: '/server/postgres/upgrade', payload });
   const body = { idempotencyKey: 'pg-upgrade-1', toMajor: 19 };
@@ -384,6 +395,9 @@ describe('the pre-update backup', () => {
         backup: 'captured',
         updateId: reverted.updateId,
       });
+      // An Updater record that cannot be read settles nothing yet.
+      const unread = routes({ readPostgresUpgrade: async () => undefined }, true, { dataRoot });
+      expect((await preparationOf(unread)).preparation).toMatchObject({ state: 'backing-up' });
       // No record since: the request never arrived, and nothing changed.
       const lost = routes({}, true, { dataRoot });
       expect((await preparationOf(lost)).preparation).toMatchObject({
