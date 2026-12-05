@@ -1,15 +1,23 @@
 {
   "schema": 1,
-  "version": "1.99.4",
+  "version": "1.99.7",
   "runtime": "1.99.0",
   "channel": "production",
-  "commit": "84c97885c147b7a08e78a1feabe3c06640932014",
-  "tag": "mobile-v1.99.4",
-  "branch": "staging-mobile-v1.99.4-84c97885c147b7a08e78a1feabe3c06640932014",
-  "baseline": "mobile-v1.99.3",
-  "group": "a9a5f81e-05a5-4be1-ba1b-2f88cea22036",
+  "commit": "fd5729019cfdb15a8d093d23100f8a241f5dc5b4",
+  "tag": "mobile-v1.99.7",
+  "branch": "staging-mobile-v1.99.7-fd5729019cfdb15a8d093d23100f8a241f5dc5b4",
+  "baseline": "mobile-v1.99.4",
+  "group": "9e81e63b-e0aa-466a-b835-f304270ca1f8",
   "notes": [
-    "several AI accounts per person, chosen per session (#3248)",
-    "show the Claude sign-in link again and reap stalled login processes (#3247)"
+    "let agents use secrets stored in Verity (#3306)",
+    "back up before a PostgreSQL major upgrade and compare row content (#3304)",
+    "share one OpenCode provider key with selected members (#3298)",
+    "show the database and guide PostgreSQL major upgrades in the app (#3297)",
+    "restore settings row dividers (#3283)",
+    "show when an AI account's sign-in expired (#3282)",
+    "tell unnamed AI accounts apart and return a session to the default (#3276)",
+    "keep a person's chosen AI account across switches (#3268)",
+    "manage several and managed AI accounts in the app (#3263)",
+    "managed AI accounts assigned by an administrator, and given with invitations (#3253)"
   ]
 }
