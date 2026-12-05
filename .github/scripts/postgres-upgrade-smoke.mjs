@@ -189,7 +189,7 @@ async function expectData(stack, image, expectedMajor) {
 }
 
 /**
- * Docker that replaces the next worker of `role` with one failing as `script` says, once.
+ * Docker that replaces the next worker of `role` with the shell script `replace` returns, once.
  * Workers are named `verity-managed-postgres-<role>-g<generation>`.
  */
 function injecting(role, replace) {

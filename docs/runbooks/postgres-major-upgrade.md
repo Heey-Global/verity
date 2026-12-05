@@ -39,16 +39,27 @@ project, usually `verity`, so a volume declared as `verity-db` is listed as
 `verity_verity-db`. Use the names your installation shows.
 
 ```sh
-# The database container and the image it runs
-PG=$(docker ps --filter label=com.docker.compose.service=postgres --format '{{.Names}}')
-docker inspect -f '{{.Config.Image}}' "$PG"
+# The database container, running or not, and the image it is configured with
+docker ps -a --filter label=com.docker.compose.service=postgres \
+  --format '{{.Names}}  {{.Status}}  {{.Image}}'
+PG=<name from the list>
+IMAGE=$(docker inspect -f '{{.Config.Image}}' "$PG")    # also a shell for the helpers below
+
+# The Updater, whose image runs the record edits below
+UPDATER=$(docker ps -a --filter label=com.docker.compose.service=verity-updater --format '{{.Names}}')
+UPDATER_IMAGE=$(docker inspect -f '{{.Config.Image}}' "$UPDATER")
 
 # The volumes this guide needs
 docker volume ls --format '{{.Name}}' | grep -E 'verity-db|verity-managed-deployment'
 DB_VOLUME=verity_verity-db                              # as listed above
 STATE_VOLUME=verity_verity-managed-deployment           # as listed above
-IMAGE=$(docker inspect -f '{{.Config.Image}}' "$PG")    # a shell for the helpers below
 ```
+
+The image tag names the major the container runs, for example
+`postgres:19-alpine@sha256:…` for PostgreSQL 19. Exactly one such container
+should exist. If there is none, or more than one, stop here and restart the
+Updater as described below; do not move any data directory while it is unclear
+which cluster the database uses.
 
 **The upgrade record.** The Updater keeps one record of the latest upgrade,
 `postgres-upgrade.json`, in its state volume:
@@ -112,44 +123,64 @@ shows the outcome. Settle by hand only when the operation has ended and the
 record is still unsettled, which the app reports as "stopped unfinished".
 
 **Before changing anything by hand**, stop the Updater so that nothing reads or
-writes the record meanwhile, and note what is serving:
+writes the record meanwhile. Then take the majors and the id from the record, and
+find out which major the database container runs:
 
 ```sh
 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.managed.yml \
   --profile managed stop verity-updater
-docker exec "$PG" psql -U verity -d verity -tAc 'show server_version'
+FROM=18 TO=19 ID=<first eight characters of updateId>   # from the record
+docker inspect -f '{{.Config.Image}}' "$PG"             # postgres:<major>-alpine@…
+docker exec "$PG" psql -U verity -d verity -tAc 'show server_version'   # if it runs
 ```
 
-Never move or delete the directory of the major that is serving.
+Settle by the major the container runs, whatever the phase says. Never move or
+delete the directory of that major.
 
-### The old major serves (`staging`, `staged`, `switching` or `reverting`)
-
-The upgrade did not take. Move any new cluster aside, remove a leftover staging
-copy, and mark the record as put back. Replace `19` and `<id>` with the values
-from the record:
+To change the phase, use this helper. It edits the record with the Updater's own
+runtime, so the file's formatting does not matter, and prints the result:
 
 ```sh
-docker run --rm -u 0:0 -v "$DB_VOLUME":/data --entrypoint sh "$IMAGE" -c '
-  cd /data
-  [ ! -d 19 ] || mv 19 .verity-failed-19-<id>
-  rm -rf .verity-upgrade-19'
-docker run --rm -u 0:0 -v "$STATE_VOLUME":/state --entrypoint sh "$IMAGE" -c \
-  "sed -i 's/\"phase\": \"[a-z]*\"/\"phase\": \"reverted\"/' /state/postgres-upgrade.json"
+set_phase() {
+  docker run --rm -u 0:0 -v "$STATE_VOLUME":/state --entrypoint node "$UPDATER_IMAGE" -e '
+    const fs = require("node:fs");
+    const file = "/state/postgres-upgrade.json";
+    const record = JSON.parse(fs.readFileSync(file, "utf8"));
+    record.phase = process.argv[1];
+    record.updatedAt = new Date().toISOString();
+    fs.writeFileSync(file + ".tmp", JSON.stringify(record, null, 2) + "\n", { mode: 0o600 });
+    fs.renameSync(file + ".tmp", file);
+    console.log(fs.readFileSync(file, "utf8"));' "$1"
+}
 ```
 
-### The new major serves (`switching`, `switched`, `releasing` or `reverting`)
+### The container runs the old major
 
-If the Server works against the new major, keep it. Move the old cluster aside
-and mark the record as released. Replace `18` and `<id>` with the values from the
-record:
+This covers every phase from `requested` to `reverting` in which the old major
+still or again serves: the upgrade did not take. Move a new cluster aside, remove
+a leftover staging copy, and mark the record as put back:
 
 ```sh
-docker run --rm -u 0:0 -v "$DB_VOLUME":/data --entrypoint sh "$IMAGE" -c '
+docker run --rm -u 0:0 -v "$DB_VOLUME":/data --entrypoint sh "$IMAGE" -c "
   cd /data
-  [ ! -d 18 ] || mv 18 .verity-previous-18-<id>
-  rm -rf .verity-upgrade-19'
-docker run --rm -u 0:0 -v "$STATE_VOLUME":/state --entrypoint sh "$IMAGE" -c \
-  "sed -i 's/\"phase\": \"[a-z]*\"/\"phase\": \"released\"/' /state/postgres-upgrade.json"
+  [ ! -d $TO ] || mv $TO .verity-failed-$TO-$ID
+  rm -rf .verity-upgrade-$TO
+  ls -A"
+set_phase reverted
+```
+
+### The container runs the new major
+
+If the Server works against the new major, keep it. Move the old cluster aside,
+remove a leftover staging copy, and mark the record as released:
+
+```sh
+docker run --rm -u 0:0 -v "$DB_VOLUME":/data --entrypoint sh "$IMAGE" -c "
+  cd /data
+  [ ! -d $FROM ] || mv $FROM .verity-previous-$FROM-$ID
+  rm -rf .verity-upgrade-$TO
+  ls -A"
+set_phase released
 ```
 
 The Server may have written to the new major already, so going back to the old
@@ -167,8 +198,9 @@ docker run --rm -u 0:0 -v "$STATE_VOLUME":/state --entrypoint sh "$IMAGE" -c \
   'mv /state/postgres-upgrade.json /state/postgres-upgrade.json.damaged'
 ```
 
-With two cluster directories, find out which one serves as above and settle as
-described there, then move the damaged record aside.
+With two cluster directories, find out which major the container runs and move
+the directories as described for that case, leaving out `set_phase`, which needs
+a readable record. Then move the damaged record aside.
 
 **Afterwards**, start the Updater again and check that the app shows the
 database version you expect:
@@ -191,7 +223,7 @@ docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.managed.yml
 
 ```sh
 docker run --rm -u 0:0 -v "$DB_VOLUME":/data --entrypoint rm "$IMAGE" \
-  -rf /data/.verity-previous-18-<id>
+  -rf "/data/.verity-previous-$FROM-$ID"
 ```
 
 ## Restore the pre-update backup

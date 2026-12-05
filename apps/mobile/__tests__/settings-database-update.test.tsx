@@ -14,7 +14,7 @@ jest.mock('../components/settings/ServerUpdateSection', () => ({
   ServerUpdateSection: () => null,
 }));
 
-import { DOCS_BASE_URL } from '@verity/events';
+import { APP_HELP_TOPICS, DOCS_BASE_URL } from '@verity/events';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { Linking } from 'react-native';
@@ -297,6 +297,7 @@ describe('reopening the app', () => {
     const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
     fireEvent.press(screen.getByText('Operations guide'));
     expect(openURL).toHaveBeenCalledWith(`${DOCS_BASE_URL}${POSTGRES_UPGRADE_GUIDE_PATH}`);
+    openURL.mockRestore();
     await expect(
       screen.findByText(/Upgrading database|Upgrade did not finish/, {}, { timeout: 1500 }),
     ).rejects.toThrow();
@@ -553,7 +554,9 @@ describe('a backup whose record disappears', () => {
 describe('the operations guide', () => {
   // The app sends administrators there when an upgrade needs settling by hand; a moved or
   // renamed guide would leave them on a 404 exactly when they need it.
-  it('exists where the app links to it', () => {
+  it('exists where the app links to it, under the same convention as other help links', () => {
+    expect(POSTGRES_UPGRADE_GUIDE_PATH).toMatch(/^docs\/.+\.md$/);
+    expect(APP_HELP_TOPICS.some((topic) => topic.docsPath?.startsWith('docs/'))).toBe(true);
     expect(existsSync(join(__dirname, '..', '..', '..', POSTGRES_UPGRADE_GUIDE_PATH))).toBe(true);
   });
 });
