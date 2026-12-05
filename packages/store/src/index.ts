@@ -371,8 +371,11 @@ export {
 } from './doppler-binding-identity.js';
 export { LEGACY_DOPPLER_CONNECTION_ID } from './doppler-connections-migration.js';
 export {
+  SharedOpenCodeConflict,
+  SharedOpenCodeDecryptionError,
   SharedOpenCodeStore,
   type SharedOpenCodeCredential,
+  type SharedOpenCodeCredentialUpdate,
   type SharedOpenCodeInput,
   type SharedOpenCodeStatus,
   type SharedOpenCodeTokens,

@@ -1,4 +1,4 @@
-import { SealedError, type EventStore } from '@verity/store';
+import { SharedOpenCodeDecryptionError, type EventStore } from '@verity/store';
 import { legacyAdministratorId } from './view-state-routes.js';
 
 type Store = Pick<EventStore, 'userProviderConnections' | 'sharedOpenCode'>;
@@ -15,7 +15,14 @@ export interface OpenCodeAccess {
 }
 
 /** {@link OpenCodeAccess} without the key, read without decrypting anything. */
-export type OpenCodeProvider = Omit<OpenCodeAccess, 'apiKey'>;
+export type OpenCodeProvider =
+  | (Omit<OpenCodeAccess, 'apiKey' | 'source'> & { source: 'own' })
+  | (Omit<OpenCodeAccess, 'apiKey' | 'source' | 'baseUrl'> & {
+      source: 'shared';
+      baseUrl: string;
+      label: string | null;
+      updatedAt: Date;
+    });
 
 /**
  * Which OpenCode provider serves a person, as {@link openCodeAccessFor} decides,
@@ -32,12 +39,9 @@ export async function openCodeProviderFor(
   );
   if (own !== undefined)
     return { source: 'own', id: own.id, baseUrl: own.baseUrl, models: own.models };
-  if (userId === legacyAdministratorId || !(await store.sharedOpenCode.isGranted(userId)))
-    return undefined;
-  const shared = await store.sharedOpenCode.status();
-  return shared === undefined
-    ? undefined
-    : { source: 'shared', id: shared.id, baseUrl: shared.baseUrl, models: shared.models };
+  if (userId === legacyAdministratorId) return undefined;
+  const shared = await store.sharedOpenCode.providerFor(userId);
+  return shared === undefined ? undefined : { source: 'shared', ...shared };
 }
 
 /**
@@ -59,22 +63,17 @@ export async function openCodeAccessFor(
       apiKey: own.credential,
       models: own.models,
     };
-  if (userId === legacyAdministratorId || !(await store.sharedOpenCode.isGranted(userId)))
-    return undefined;
-  const shared = await sharedCredential(store);
+  if (userId === legacyAdministratorId) return undefined;
+  const shared = await readSharedCredential(() => store.sharedOpenCode.credentialFor(userId));
   return shared === undefined ? undefined : { source: 'shared', ...shared };
 }
 
-/**
- * The shared key, or none when it cannot be read (a key from before a key
- * rotation): granted people then have no OpenCode rather than every turn and
- * projection failing. A sealed store still says so.
- */
-async function sharedCredential(store: Store) {
+/** A credential encrypted with an old key cannot serve requests. A sealed store still says so. */
+async function readSharedCredential<T>(read: () => Promise<T>): Promise<T | undefined> {
   try {
-    return await store.sharedOpenCode.credential();
+    return await read();
   } catch (error) {
-    if (error instanceof SealedError) throw error;
+    if (!(error instanceof SharedOpenCodeDecryptionError)) throw error;
     console.warn(`verity: the shared OpenCode key cannot be read: ${String(error)}`);
     return undefined;
   }
@@ -103,12 +102,11 @@ export async function openCodeAccessByPerson(
       models: own.models,
     });
   }
-  const granted = await store.sharedOpenCode.grantedUserIds();
-  const shared = granted.length === 0 ? undefined : await sharedCredential(store);
+  const shared = await readSharedCredential(() => store.sharedOpenCode.credentialWithGrants());
   if (shared === undefined) return result;
-  for (const userId of granted) {
+  for (const userId of shared.userIds) {
     if (seen.has(userId) || userId === legacyAdministratorId) continue;
-    result.push({ userId, source: 'shared', ...shared });
+    result.push({ userId, source: 'shared', ...shared.credential });
   }
   return result;
 }

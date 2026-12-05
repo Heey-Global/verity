@@ -193,6 +193,32 @@ const as = (
   payload?: object,
 ) => app.inject({ method, url, headers: { 'x-test-user': user }, ...(payload ? { payload } : {}) });
 
+it.each([SHARED.baseUrl, 'https://replacement.example/v1'])(
+  'rejects a keyless edit when the validated credential is replaced at %s',
+  async (baseUrl) => {
+    const { app, listOpenCodeModels, audited } = harness();
+    const replacement = { ...SHARED, baseUrl };
+    try {
+      await db.store.sharedOpenCode.save(ADMIN, { ...SHARED, credential: 'sk-original' });
+      listOpenCodeModels.mockImplementationOnce(async () => {
+        await db.store.sharedOpenCode.save(ADMIN, { ...replacement, credential: 'sk-replacement' });
+        return ['old/model'];
+      });
+
+      const response = await as(app, ADMIN, 'PUT', '/shared-opencode', { baseUrl: SHARED.baseUrl });
+      expect(response.statusCode).toBe(409);
+      expect(await db.store.sharedOpenCode.credential()).toMatchObject({
+        baseUrl: replacement.baseUrl,
+        apiKey: 'sk-replacement',
+        models: replacement.models,
+      });
+      expect(audited).toEqual([]);
+    } finally {
+      await app.close();
+    }
+  },
+);
+
 it('lets only an administrator set up, grant, revoke and remove the access, audited each time', async () => {
   const { app, audited, persisted, listOpenCodeModels } = harness();
   expect((await as(app, 'lena', 'GET', '/shared-opencode')).statusCode).toBe(403);

@@ -1,5 +1,10 @@
 import type { FastifyInstance } from 'fastify';
-import { SealedError, type ProviderConnectionKind } from '@verity/store';
+import {
+  SealedError,
+  SharedOpenCodeConflict,
+  type ProviderConnectionKind,
+  type SharedOpenCodeCredentialUpdate,
+} from '@verity/store';
 import { z } from 'zod';
 import './fastify-augmentation.js';
 import type { SharedOpenCodeAuditEvent } from './audit-recorder.js';
@@ -126,13 +131,18 @@ export function installSharedOpenCode(
     if (!input.success) return reply.code(400).send({ error: 'invalid OpenCode access' });
     // The stored key only ever goes to the host it was given for: a new
     // address needs its key again, or an address change could send it anywhere.
-    const stored = input.data.apiKey === undefined ? await shared().credential() : undefined;
-    if (
-      input.data.apiKey === undefined &&
-      (stored === undefined || origin(stored.baseUrl) !== origin(input.data.baseUrl))
-    )
-      return reply.code(400).send({ error: 'enter the API key for this address' });
-    const apiKey = input.data.apiKey ?? stored!.apiKey;
+    let credentials: SharedOpenCodeCredentialUpdate;
+    let apiKey: string;
+    if (input.data.apiKey === undefined) {
+      const stored = await shared().credential();
+      if (stored === undefined || origin(stored.baseUrl) !== origin(input.data.baseUrl))
+        return reply.code(400).send({ error: 'enter the API key for this address' });
+      credentials = { expectedCredential: stored };
+      apiKey = stored.apiKey;
+    } else {
+      credentials = { credential: input.data.apiKey };
+      apiKey = input.data.apiKey;
+    }
     let models: string[];
     try {
       models = await services.listOpenCodeModels(input.data.baseUrl, apiKey);
@@ -142,14 +152,19 @@ export function installSharedOpenCode(
         .send({ error: 'this address and key did not answer with a model list' });
     }
     let saved: { id: string } | undefined;
-    await change(userId, async () => {
-      saved = await shared().save(userId, {
-        baseUrl: input.data.baseUrl,
-        ...(input.data.apiKey === undefined ? {} : { credential: input.data.apiKey }),
-        ...(input.data.label === undefined ? {} : { label: input.data.label }),
-        models: models.join('\n'),
+    try {
+      await change(userId, async () => {
+        saved = await shared().save(userId, {
+          baseUrl: input.data.baseUrl,
+          ...credentials,
+          ...(input.data.label === undefined ? {} : { label: input.data.label }),
+          models: models.join('\n'),
+        });
       });
-    });
+    } catch (error) {
+      if (!(error instanceof SharedOpenCodeConflict)) throw error;
+      return reply.code(409).send({ error: error.message });
+    }
     if (saved === undefined) throw new Error('the shared OpenCode access was not saved');
     await audit(userId, { action: 'saved', accessId: saved.id });
     return { id: saved.id, baseUrl: input.data.baseUrl, models };

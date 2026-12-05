@@ -71,7 +71,10 @@ function harness() {
   registerProviderConnectionRoutes(app, {
     store: {
       isActiveAdministrator: async (id: string) => id === 'admin' || id === legacyAdministratorId,
-      sharedOpenCode: { grantedUserIds: async () => [], isGranted: async () => false },
+      sharedOpenCode: {
+        credentialWithGrants: async () => undefined,
+        providerFor: async () => undefined,
+      },
       userProviderConnections: {
         status: async (userId: string) =>
           [...stored.entries()]
