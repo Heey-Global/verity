@@ -219,21 +219,6 @@ export function createEmbeddedSessionBackend(
     }
     const dockerBaseUrl = config.dockerBaseUrl;
     const hostCloneRoot = config.hostCloneRoot;
-    // Whose use of the shared OpenCode access this turn is; its tokens follow
-    // with the result (ADR 0023 §3b). Never a reason to refuse the turn.
-    // Any other turn closes an open shared one, so its result is not counted there.
-    await (
-      turnAccount.sharedOpenCode === undefined
-        ? store.sharedOpenCode.closeOpenTurns(preparation.sessionId)
-        : store.sharedOpenCode.recordTurn({
-            accessId: turnAccount.sharedOpenCode,
-            userId: turnSandbox.userId,
-            sessionId: preparation.sessionId,
-            model: (session.model ?? '').replace(/^verity\//u, ''),
-          })
-    ).catch((error: unknown) => {
-      console.warn(`verity: shared OpenCode turn not recorded: ${String(error)}`);
-    });
     return serializeProjectTurnPreparation(
       project.id,
       preparation.sessionId,
@@ -356,7 +341,30 @@ export function createEmbeddedSessionBackend(
         // route the turn would run on whatever login the agent finds instead.
         if (turnAccount.connectionId !== undefined && isClaudeSession && !egressRouted)
           throw new Error(SESSION_ACCOUNT_UNAVAILABLE);
+        const accessId = turnAccount.sharedOpenCode;
         return new DockerExecBackend({
+          beforeTurnDispatch:
+            accessId === undefined
+              ? undefined
+              : async (turnId) => {
+                  const shared = store.sharedOpenCode;
+                  try {
+                    await shared.recordTurn({
+                      turnId,
+                      accessId,
+                      userId: turnSandbox.userId,
+                      sessionId: preparation.sessionId,
+                      model: (session.model ?? '').replace(/^verity\//u, ''),
+                    });
+                    return () =>
+                      shared.discardUnlaunchedTurn(turnId).catch((error: unknown) => {
+                        runtime.log.warn({ err: error }, 'Could not discard shared OpenCode turn');
+                      });
+                  } catch (error) {
+                    runtime.log.warn({ err: error }, 'Could not record shared OpenCode turn');
+                    return undefined;
+                  }
+                },
           containerName: sandbox.containerName,
           hostProjectRoot: projectClonePath(hostCloneRoot, project),
           dockerBaseUrl,

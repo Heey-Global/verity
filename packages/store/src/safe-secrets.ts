@@ -1,0 +1,393 @@
+import type { Kysely } from 'kysely';
+import type { Database } from './schema.js';
+
+/** Whose data key encrypts a value (ADR 0035). */
+export type SafeKeyOwnerRef =
+  { kind: 'project'; projectId: string } | { kind: 'person'; personId: string };
+
+/** A data key as the Safe wrapped it under its master key. */
+export interface SafeOwnerKeyRecord {
+  keyId: string;
+  wrapped: string;
+}
+
+/** A value as the Safe sealed it under an owner's data key. */
+export interface SafeSealedValue {
+  keyId: string;
+  nonce: string;
+  ciphertext: string;
+}
+
+export type SafeSecretUsageRule = 'everyone' | 'code' | 'owner';
+
+/** A stored built-in secret: metadata and the current version's ciphertext. */
+export interface SafeSecretRow extends SafeSealedValue {
+  id: string;
+  projectId: string;
+  name: string;
+  usage: SafeSecretUsageRule;
+  owner: SafeKeyOwnerRef;
+  createdBy: string;
+  version: number;
+  createdAt: Date;
+  updatedAt: Date;
+  updatedBy: string;
+}
+
+/** The project already has a built-in secret of that name. */
+export class DuplicateSafeSecretError extends Error {
+  constructor(name: string) {
+    super(`A secret named ${name} already exists in this project`);
+    this.name = 'DuplicateSafeSecretError';
+  }
+}
+
+/**
+ * Another secret, possibly in another project, has the ID the app chose. The app picks
+ * a new one; the message names no project, so it reveals nothing about where.
+ */
+export class SafeSecretIdTakenError extends Error {
+  constructor() {
+    super('This secret ID is already in use');
+    this.name = 'SafeSecretIdTakenError';
+  }
+}
+
+/**
+ * The owner's stored data key is not the one the value was sealed under: another import
+ * created the owner's first key at the same time. The value can be imported again with
+ * the stored key.
+ */
+export class SafeOwnerKeyChangedError extends Error {
+  constructor() {
+    super("The owner's data key changed while the secret was being saved");
+    this.name = 'SafeOwnerKeyChangedError';
+  }
+}
+
+/** The secret changed or was deleted since the caller read it. */
+export class SafeSecretChangedError extends Error {
+  constructor() {
+    super('The secret changed since it was opened. Open it again before saving.');
+    this.name = 'SafeSecretChangedError';
+  }
+}
+
+type Tx = Kysely<Database>;
+
+/**
+ * Runs inside the change's transaction, after the change: a failure rolls the change
+ * back, so a change is never stored without its audit record.
+ */
+export type SafeSecretChangeRecorder = (
+  tx: Kysely<Database>,
+  secret: SafeSecretRow,
+) => Promise<void>;
+
+/** The primary key, as opposed to the per-project name, made the insert fail. */
+function isIdViolation(error: unknown): boolean {
+  const { constraint, message } = error as { constraint?: unknown; message?: unknown };
+  return constraint === 'safe_secrets_pkey' || String(message).includes('safe_secrets_pkey');
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    ((error as { code?: unknown }).code === '23505' ||
+      /unique|duplicate key/iu.test(String((error as { message?: unknown }).message)))
+  );
+}
+
+const SECRET_COLUMNS = [
+  'id',
+  'project_id',
+  'name',
+  'usage',
+  'owner_kind',
+  'owner_id',
+  'created_by',
+  'version',
+  'key_id',
+  'nonce',
+  'ciphertext',
+  'created_at',
+  'updated_at',
+  'updated_by',
+] as const;
+
+type SecretRowData = {
+  id: string;
+  project_id: string;
+  name: string;
+  usage: SafeSecretUsageRule;
+  owner_kind: 'project' | 'person';
+  owner_id: string;
+  created_by: string;
+  version: number;
+  key_id: string;
+  nonce: string;
+  ciphertext: string;
+  created_at: Date;
+  updated_at: Date;
+  updated_by: string;
+};
+
+function toRow(row: SecretRowData): SafeSecretRow {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    name: row.name,
+    usage: row.usage,
+    owner:
+      row.owner_kind === 'project'
+        ? { kind: 'project', projectId: row.owner_id }
+        : { kind: 'person', personId: row.owner_id },
+    createdBy: row.created_by,
+    version: row.version,
+    keyId: row.key_id,
+    nonce: row.nonce,
+    ciphertext: row.ciphertext,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    updatedBy: row.updated_by,
+  };
+}
+
+function ownerId(owner: SafeKeyOwnerRef): string {
+  return owner.kind === 'project' ? owner.projectId : owner.personId;
+}
+
+/** Serializes writes in one project with each other and with the project's deletion. */
+async function lockProject(tx: Tx, projectId: string): Promise<boolean> {
+  const rows = await tx
+    .selectFrom('projects')
+    .select('id')
+    .where('id', '=', projectId)
+    .forNoKeyUpdate()
+    .execute();
+  return rows.length > 0;
+}
+
+/** The project no longer exists. */
+export class SafeSecretProjectGoneError extends Error {
+  constructor() {
+    super('project not found');
+    this.name = 'SafeSecretProjectGoneError';
+  }
+}
+
+/**
+ * Built-in secrets (ADR 0035). The store keeps what the Safe returned and never sees a
+ * value: ciphertext under an owner's data key, and that key wrapped by the Safe's master
+ * key. Names are unique per project; whether a name collides with the project's default
+ * Doppler binding is the caller's check, because only Doppler knows that binding's names.
+ */
+export class SafeSecretStore {
+  constructor(private readonly db: Kysely<Database>) {}
+
+  async list(projectId: string): Promise<SafeSecretRow[]> {
+    const rows = await this.db
+      .selectFrom('safe_secrets')
+      .select(SECRET_COLUMNS)
+      .where('project_id', '=', projectId)
+      .orderBy('name')
+      .execute();
+    return rows.map(toRow);
+  }
+
+  async get(projectId: string, id: string): Promise<SafeSecretRow | undefined> {
+    const row = await this.db
+      .selectFrom('safe_secrets')
+      .select(SECRET_COLUMNS)
+      .where('project_id', '=', projectId)
+      .where('id', '=', id)
+      .executeTakeFirst();
+    return row === undefined ? undefined : toRow(row);
+  }
+
+  async getByName(projectId: string, name: string): Promise<SafeSecretRow | undefined> {
+    const row = await this.db
+      .selectFrom('safe_secrets')
+      .select(SECRET_COLUMNS)
+      .where('project_id', '=', projectId)
+      .where('name', '=', name)
+      .executeTakeFirst();
+    return row === undefined ? undefined : toRow(row);
+  }
+
+  /** The owner's data key, or undefined before its first secret. */
+  async ownerKey(owner: SafeKeyOwnerRef): Promise<SafeOwnerKeyRecord | undefined> {
+    return ownerKeyIn(this.db, owner);
+  }
+
+  /** The data key with this ID; a stored value names the key it was sealed under. */
+  async ownerKeyById(keyId: string): Promise<SafeOwnerKeyRecord | undefined> {
+    const row = await this.db
+      .selectFrom('safe_owner_keys')
+      .select(['key_id', 'wrapped'])
+      .where('key_id', '=', keyId)
+      .executeTakeFirst();
+    return row === undefined ? undefined : { keyId: row.key_id, wrapped: row.wrapped };
+  }
+
+  /**
+   * Stores a new secret at version 1. `ownerKey` is the key the value was sealed under:
+   * the owner's stored key, or a new one the Safe created for the owner's first secret,
+   * which is stored with it. A different stored key means another first import won.
+   */
+  async create(input: {
+    id: string;
+    projectId: string;
+    name: string;
+    usage: SafeSecretUsageRule;
+    owner: SafeKeyOwnerRef;
+    createdBy: string;
+    ownerKey: SafeOwnerKeyRecord;
+    sealed: SafeSealedValue;
+    record?: SafeSecretChangeRecorder;
+  }): Promise<SafeSecretRow> {
+    if (input.sealed.keyId !== input.ownerKey.keyId) throw new SafeOwnerKeyChangedError();
+    return this.db.transaction().execute(async (tx) => {
+      if (!(await lockProject(tx, input.projectId))) throw new SafeSecretProjectGoneError();
+      await keepOwnerKey(tx, input.owner, input.ownerKey);
+      const now = new Date().toISOString();
+      let created: SafeSecretRow;
+      try {
+        const row = await tx
+          .insertInto('safe_secrets')
+          .values({
+            id: input.id,
+            project_id: input.projectId,
+            name: input.name,
+            usage: input.usage,
+            owner_kind: input.owner.kind,
+            owner_id: ownerId(input.owner),
+            created_by: input.createdBy,
+            version: 1,
+            key_id: input.sealed.keyId,
+            nonce: input.sealed.nonce,
+            ciphertext: input.sealed.ciphertext,
+            created_at: now,
+            updated_at: now,
+            updated_by: input.createdBy,
+          })
+          .returning(SECRET_COLUMNS)
+          .executeTakeFirstOrThrow();
+        created = toRow(row);
+      } catch (error) {
+        if (isUniqueViolation(error))
+          throw isIdViolation(error)
+            ? new SafeSecretIdTakenError()
+            : new DuplicateSafeSecretError(input.name);
+        throw error;
+      }
+      await input.record?.(tx, created);
+      return created;
+    });
+  }
+
+  /**
+   * Replaces the value with the next version. Succeeds only while the secret is still at
+   * `expectedVersion` and its owner's key is the one the value was sealed under, so a
+   * concurrent change is refused rather than overwritten.
+   */
+  async replace(input: {
+    projectId: string;
+    id: string;
+    expectedVersion: number;
+    updatedBy: string;
+    sealed: SafeSealedValue;
+    record?: SafeSecretChangeRecorder;
+  }): Promise<SafeSecretRow> {
+    return this.db.transaction().execute(async (tx) => {
+      if (!(await lockProject(tx, input.projectId))) throw new SafeSecretProjectGoneError();
+      const current = await tx
+        .selectFrom('safe_secrets')
+        .select(SECRET_COLUMNS)
+        .where('project_id', '=', input.projectId)
+        .where('id', '=', input.id)
+        .forUpdate()
+        .executeTakeFirst();
+      if (current === undefined || current.version !== input.expectedVersion)
+        throw new SafeSecretChangedError();
+      const key = await ownerKeyIn(tx, toRow(current).owner);
+      if (key === undefined || key.keyId !== input.sealed.keyId)
+        throw new SafeOwnerKeyChangedError();
+      const row = await tx
+        .updateTable('safe_secrets')
+        .set({
+          version: input.expectedVersion + 1,
+          key_id: input.sealed.keyId,
+          nonce: input.sealed.nonce,
+          ciphertext: input.sealed.ciphertext,
+          updated_at: new Date().toISOString(),
+          updated_by: input.updatedBy,
+        })
+        .where('id', '=', input.id)
+        .returning(SECRET_COLUMNS)
+        .executeTakeFirstOrThrow();
+      const replaced = toRow(row);
+      await input.record?.(tx, replaced);
+      return replaced;
+    });
+  }
+
+  /**
+   * Deletes the secret, or refuses with {@link SafeSecretChangedError} when it is gone or
+   * no longer at `expectedVersion`, so a value replaced meanwhile is not deleted unseen.
+   */
+  async delete(input: {
+    projectId: string;
+    id: string;
+    expectedVersion: number;
+    record?: SafeSecretChangeRecorder;
+  }): Promise<SafeSecretRow> {
+    return this.db.transaction().execute(async (tx) => {
+      if (!(await lockProject(tx, input.projectId))) throw new SafeSecretProjectGoneError();
+      const row = await tx
+        .deleteFrom('safe_secrets')
+        .where('project_id', '=', input.projectId)
+        .where('id', '=', input.id)
+        .where('version', '=', input.expectedVersion)
+        .returning(SECRET_COLUMNS)
+        .executeTakeFirst();
+      if (row === undefined) throw new SafeSecretChangedError();
+      const deleted = toRow(row);
+      await input.record?.(tx, deleted);
+      return deleted;
+    });
+  }
+}
+
+async function ownerKeyIn(db: Tx, owner: SafeKeyOwnerRef): Promise<SafeOwnerKeyRecord | undefined> {
+  const row = await db
+    .selectFrom('safe_owner_keys')
+    .select(['key_id', 'wrapped'])
+    .where(owner.kind === 'project' ? 'project_id' : 'person_id', '=', ownerId(owner))
+    .executeTakeFirst();
+  return row === undefined ? undefined : { keyId: row.key_id, wrapped: row.wrapped };
+}
+
+/** Stores the owner's first key, or checks that the given key is the stored one. */
+async function keepOwnerKey(tx: Tx, owner: SafeKeyOwnerRef, key: SafeOwnerKeyRecord) {
+  const stored = await ownerKeyIn(tx, owner);
+  if (stored !== undefined) {
+    if (stored.keyId !== key.keyId || stored.wrapped !== key.wrapped)
+      throw new SafeOwnerKeyChangedError();
+    return;
+  }
+  const inserted = await tx
+    .insertInto('safe_owner_keys')
+    .values({
+      key_id: key.keyId,
+      project_id: owner.kind === 'project' ? owner.projectId : null,
+      person_id: owner.kind === 'person' ? owner.personId : null,
+      wrapped: key.wrapped,
+    })
+    // A concurrent first key for the same owner, committed after this read.
+    .onConflict((conflict) => conflict.doNothing())
+    .returning('key_id')
+    .executeTakeFirst();
+  if (inserted === undefined) throw new SafeOwnerKeyChangedError();
+}

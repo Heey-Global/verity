@@ -1,7 +1,8 @@
 import type { Database, EventStore } from '@verity/store';
 import type { Kysely } from 'kysely';
 import type { createStoreDopplerCredentials, DopplerPerson } from './doppler-credential.js';
-import { createSecretAccess } from './secret-access.js';
+import { createSafeStorageClient, createSecretAccess, listSecretNames } from './secret-access.js';
+import { createDefaultDopplerNames, type SafeSecretRouteDeps } from './safe-secret-routes.js';
 import { createPostgresSecretAuditLog } from './secret-audit-log.js';
 import { createBrokeredHttpConsumptionStore } from './brokered-http-consumption.js';
 import { createBrokeredHttpGrantStore } from './brokered-http-grants.js';
@@ -58,14 +59,26 @@ export function createEmbeddedBrokeredHttp(
       return undefined;
     }
   };
+  const safeSocketPath =
+    config.agentGatewayControlSocket === undefined
+      ? undefined
+      : secretHttpSocketPath(config.agentGatewayControlSocket);
+  const secretAudit = createPostgresSecretAuditLog(db);
   const secretAccess = createSecretAccess(
     dopplerCredentialFor,
     dopplerPersonId,
-    createPostgresSecretAuditLog(db),
-    config.agentGatewayControlSocket === undefined
-      ? undefined
-      : secretHttpSocketPath(config.agentGatewayControlSocket),
+    secretAudit,
+    safeSocketPath,
   );
+  const safeSecrets: SafeSecretRouteDeps = {
+    safe: createSafeStorageClient(safeSocketPath),
+    defaultDopplerNames: createDefaultDopplerNames({
+      getProjectBindings: getBrokeredProjectBindings,
+      credentialFor: dopplerCredentialFor,
+      listNames: listSecretNames,
+    }),
+    audit: secretAudit,
+  };
   const brokeredHttpTool = createBrokeredHttpTool({
     requireApprovalBinding: true,
     getProjectBindings: getBrokeredProjectBindings,
@@ -81,5 +94,13 @@ export function createEmbeddedBrokeredHttp(
     brokeredGrantBindingIdFor,
     secretAccess,
     brokeredHttpTool,
+    /** What the control plane serves from these: standing grants and built-in secrets. */
+    serverDeps: {
+      listBrokeredGrants: async (projectId: string) =>
+        brokeredHttpGrants.list(projectId, await brokeredGrantBindingIds(projectId)),
+      revokeBrokeredGrant: (projectId: string, grantId: string) =>
+        brokeredHttpGrants.revoke(projectId, grantId),
+      safeSecrets,
+    },
   };
 }

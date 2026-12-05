@@ -95,6 +95,7 @@ function buildEvent(
     ...(input.actorHash !== undefined ? { actorHash: input.actorHash } : {}),
     ...(input.gateway !== undefined ? { gateway: withoutUndefined(input.gateway) } : {}),
     ...(input.usage !== undefined ? { usage: withoutUndefined(input.usage) } : {}),
+    ...(input.change !== undefined ? { change: input.change } : {}),
     recordedAt: input.recordedAt,
     prevHash,
   };

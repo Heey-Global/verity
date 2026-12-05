@@ -74,7 +74,10 @@ describe('embedded provider credentials', () => {
     const store = {
       isActiveLocalUser: vi.fn(async () => true),
       userProviderConnections: { listByProvider },
-      sharedOpenCode: { grantedUserIds: async () => [], isGranted: async () => false },
+      sharedOpenCode: {
+        credentialWithGrants: async () => undefined,
+        providerFor: async () => undefined,
+      },
     } as unknown as Parameters<typeof createEmbeddedPersonalProviderCredentials>[0]['store'];
     const credentials = createEmbeddedPersonalProviderCredentials({
       store,

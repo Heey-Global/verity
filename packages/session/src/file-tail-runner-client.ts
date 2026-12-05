@@ -380,11 +380,15 @@ export class FileTailRunnerClient implements RunnerClient {
         // claimed frame — a replayed duplicate is suppressed here and reaches a
         // reconnecting client through backlog replay instead (D4).
         if (accepted && outcome.seq !== undefined && outcome.ts !== undefined) {
-          this.deps.bus.publish(ctx.sessionId, {
-            seq: outcome.seq,
-            ts: outcome.ts,
-            event: frame.event,
-          });
+          this.deps.bus.publish(
+            ctx.sessionId,
+            {
+              seq: outcome.seq,
+              ts: outcome.ts,
+              event: frame.event,
+            },
+            frame.turnId,
+          );
         }
         return;
       }

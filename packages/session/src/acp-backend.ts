@@ -627,10 +627,7 @@ export async function runAcpTurn(
   let wakeRetry: (() => void) | undefined;
   const writer = new SessionWriter(
     opts.store,
-    {
-      ...(opts.bus !== undefined ? { bus: opts.bus } : {}),
-      ...(opts.onSession !== undefined ? { onSession: opts.onSession } : {}),
-    },
+    { bus: opts.bus, onSession: opts.onSession, turnId: opts.turnId },
     opts.storeSessionId,
   );
   const metaNamespace = profile.adapter?.metaNamespace;

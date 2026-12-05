@@ -1,0 +1,38 @@
+import type { ColumnType } from 'kysely';
+
+// Built-in Safe storage (ADR 0035), part of `Database` in schema.ts. Nothing here
+// opens a value: values are ciphertext under a data key that only the Safe unwraps.
+
+/** One data key per owner, wrapped by the Safe's master key. */
+interface SafeOwnerKeysTable {
+  key_id: string;
+  /** Set for a project's key; exactly one of the two owner columns is. */
+  project_id: string | null;
+  /** Set for a person's key, used by "Only me" secrets. */
+  person_id: string | null;
+  wrapped: string;
+  created_at: ColumnType<Date, string | undefined, never>;
+}
+
+/** A built-in secret's metadata and the current version's ciphertext. */
+interface SafeSecretsTable {
+  id: string;
+  project_id: string;
+  name: string;
+  usage: 'everyone' | 'code' | 'owner';
+  owner_kind: 'project' | 'person';
+  owner_id: string;
+  created_by: string;
+  version: number;
+  key_id: string;
+  nonce: string;
+  ciphertext: string;
+  created_at: ColumnType<Date, string | undefined, never>;
+  updated_at: ColumnType<Date, string | undefined, string>;
+  updated_by: string;
+}
+
+export interface SafeSecretsDatabase {
+  safe_owner_keys: SafeOwnerKeysTable;
+  safe_secrets: SafeSecretsTable;
+}

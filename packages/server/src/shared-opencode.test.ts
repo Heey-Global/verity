@@ -1,3 +1,4 @@
+import { InMemoryEventBus } from '@verity/session';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
@@ -131,7 +132,8 @@ it('lets a granted person start OpenCode turns, attributed to the shared access'
 });
 
 function harness() {
-  let onEvent: ((sessionId: string, entry: { event: unknown }) => void) | undefined;
+  const bus = new InMemoryEventBus();
+  let seq = 0;
   const audited: SharedOpenCodeAuditEvent[] = [];
   const persisted: Array<[string, string]> = [];
   const listOpenCodeModels = vi.fn(async (_baseUrl: string, apiKey: string) => {
@@ -148,12 +150,7 @@ function harness() {
     {
       deps: {
         eventStore: db.store,
-        bus: {
-          subscribeAll: (listener: typeof onEvent) => {
-            onEvent = listener;
-            return () => undefined;
-          },
-        },
+        bus,
         audit: {
           recorder: {
             sharedOpenCode: async ({
@@ -175,13 +172,20 @@ function harness() {
       listOpenCodeModels,
     },
   );
-  const result = (sessionId: string, inputTokens: number, outputTokens: number) =>
-    onEvent?.(sessionId, {
-      event: {
-        t: 'result',
-        usage: { inputTokens, outputTokens, cacheReadTokens: 0, cacheCreationTokens: 0 },
+  const result = (turnId: string | undefined, inputTokens: number, outputTokens: number) =>
+    bus.publish(
+      's1',
+      {
+        seq: ++seq,
+        ts: Date.now(),
+        event: {
+          t: 'result',
+          usage: { inputTokens, outputTokens, cacheReadTokens: 0, cacheCreationTokens: 0 },
+          stopReason: 'end_turn',
+        },
       },
-    });
+      turnId,
+    );
   return { app, audited, persisted, result, listOpenCodeModels };
 }
 
@@ -192,6 +196,32 @@ const as = (
   url: string,
   payload?: object,
 ) => app.inject({ method, url, headers: { 'x-test-user': user }, ...(payload ? { payload } : {}) });
+
+it.each([SHARED.baseUrl, 'https://replacement.example/v1'])(
+  'rejects a keyless edit when the validated credential is replaced at %s',
+  async (baseUrl) => {
+    const { app, listOpenCodeModels, audited } = harness();
+    const replacement = { ...SHARED, baseUrl };
+    try {
+      await db.store.sharedOpenCode.save(ADMIN, { ...SHARED, credential: 'sk-original' });
+      listOpenCodeModels.mockImplementationOnce(async () => {
+        await db.store.sharedOpenCode.save(ADMIN, { ...replacement, credential: 'sk-replacement' });
+        return ['old/model'];
+      });
+
+      const response = await as(app, ADMIN, 'PUT', '/shared-opencode', { baseUrl: SHARED.baseUrl });
+      expect(response.statusCode).toBe(409);
+      expect(await db.store.sharedOpenCode.credential()).toMatchObject({
+        baseUrl: replacement.baseUrl,
+        apiKey: 'sk-replacement',
+        models: replacement.models,
+      });
+      expect(audited).toEqual([]);
+    } finally {
+      await app.close();
+    }
+  },
+);
 
 it('lets only an administrator set up, grant, revoke and remove the access, audited each time', async () => {
   const { app, audited, persisted, listOpenCodeModels } = harness();
@@ -277,21 +307,24 @@ it("adds each finished turn's tokens to the person who ran it", async () => {
   const { app, result } = harness();
   const id = await shareWith('lena', 'mia');
   await db.store.sharedOpenCode.recordTurn({
+    turnId: 'first',
     accessId: id,
     userId: 'lena',
     sessionId: 's1',
     model: 'or/a',
   });
-  result('s1', 100, 20);
   await db.store.sharedOpenCode.recordTurn({
+    turnId: 'second',
     accessId: id,
     userId: 'mia',
-    sessionId: 's2',
+    sessionId: 's1',
     model: 'or/b',
   });
-  result('s2', 1000, 200);
-  // A session the shared access did not serve adds nothing.
-  result('s3', 5, 5);
+  // Another provider and older producers without an id cannot settle either turn.
+  result('untracked', 9, 9);
+  result(undefined, 9, 9);
+  result('first', 100, 20);
+  result('second', 1000, 200);
 
   await vi.waitFor(async () => {
     const usage = (await as(app, ADMIN, 'GET', '/shared-opencode/usage?days=30')).json<{

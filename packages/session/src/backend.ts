@@ -136,6 +136,8 @@ export interface Backend {
   /** Native runner-supervisor protocol supported by this backend, if any. */
   readonly runnerSupervisorBackend?: RunnerSupervisorBackend | undefined;
   run(opts: RunTurnOptions): Promise<RunResult>;
+  /** Bookkeeping before launch, with optional cleanup if the turn is cancelled before dispatch. */
+  beforeTurnDispatch?: ((turnId: string) => Promise<(() => Promise<void>) | undefined>) | undefined;
   closeSession?(sessionId: string): void;
   /** Optional stateless one-shot model query (see {@link QueryInput}). A backend
    * that omits it simply can't be used for meta tasks — the caller falls back. */

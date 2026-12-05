@@ -365,14 +365,31 @@ export {
   type ProjectDopplerBindingRecord,
 } from './project-doppler-bindings.js';
 export {
+  DuplicateSafeSecretError,
+  SafeOwnerKeyChangedError,
+  SafeSecretChangedError,
+  SafeSecretIdTakenError,
+  SafeSecretProjectGoneError,
+  SafeSecretStore,
+  type SafeKeyOwnerRef,
+  type SafeOwnerKeyRecord,
+  type SafeSealedValue,
+  type SafeSecretChangeRecorder,
+  type SafeSecretRow,
+  type SafeSecretUsageRule,
+} from './safe-secrets.js';
+export {
   dopplerBindingGrantId,
   legacyDopplerBindingGrantId,
   type DopplerBindingIdentity,
 } from './doppler-binding-identity.js';
 export { LEGACY_DOPPLER_CONNECTION_ID } from './doppler-connections-migration.js';
 export {
+  SharedOpenCodeConflict,
+  SharedOpenCodeDecryptionError,
   SharedOpenCodeStore,
   type SharedOpenCodeCredential,
+  type SharedOpenCodeCredentialUpdate,
   type SharedOpenCodeInput,
   type SharedOpenCodeStatus,
   type SharedOpenCodeTokens,

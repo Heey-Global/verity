@@ -1,14 +1,23 @@
 import { createHash } from 'node:crypto';
-import { brokeredHttpRequestAliases } from '@verity/secret-contracts';
+import {
+  brokeredHttpRequestAliases,
+  type SafeImportBinding,
+  type SafeImportEnvelope,
+  type SafeImportKey,
+} from '@verity/secret-contracts';
 import {
   assertSecretSafeOperation,
+  importSafeSecret,
+  readSafeImportKey,
   releaseSecretValue,
   restrictedHttpRequestHash,
   SecretSafeOutdatedError,
   SecretSafeUnavailableError,
   useSecretHttp,
+  type SealedValue,
   type SecretHttpSource,
   type SecretSafeOperation,
+  type WrappedOwnerKey,
 } from '@verity/vault';
 import type { BrokeredHttpProjectBinding } from './brokered-http-tool.js';
 import type { createStoreDopplerCredentials, DopplerPerson } from './doppler-credential.js';
@@ -251,6 +260,46 @@ function reportSafeFailure(error: unknown, socketPath: string, operation: Secret
         `gateway container from the same release as the Server to ${SAFE_OPERATION_PURPOSE[operation]}`,
     );
   }
+}
+
+/** What the Server asks of the Safe to store a built-in secret (ADR 0035). */
+export interface SafeStorageClient {
+  /** The Safe's public import key, which the app encrypts new values for. */
+  importKey(): Promise<SafeImportKey>;
+  /** Seals a value the app encrypted; `ownerKey` is the owner's stored data key, if any. */
+  importValue(input: {
+    binding: SafeImportBinding;
+    envelope: SafeImportEnvelope;
+    ownerKey?: WrappedOwnerKey | undefined;
+  }): Promise<{ ownerKey: WrappedOwnerKey; sealed: SealedValue }>;
+}
+
+/**
+ * The Safe's storage operations, each checked against the Safe's `status` first, so a
+ * gateway without its master key fails as outdated, with the operator hint, rather than
+ * as a refused import.
+ */
+export function createSafeStorageClient(socketPath: string | undefined): SafeStorageClient {
+  return {
+    importKey: async () => {
+      const path = await requireSafe(socketPath, 'public-key');
+      try {
+        return await readSafeImportKey({ socketPath: path });
+      } catch (error) {
+        reportSafeFailure(error, path, 'public-key');
+        throw error;
+      }
+    },
+    importValue: async (input) => {
+      const path = await requireSafe(socketPath, 'import');
+      try {
+        return await importSafeSecret({ socketPath: path, ...input });
+      } catch (error) {
+        reportSafeFailure(error, path, 'import');
+        throw error;
+      }
+    },
+  };
 }
 
 /** Upper bound of one delegated call: Doppler retries, DNS, approval and the upstream. */

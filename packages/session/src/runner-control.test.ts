@@ -5,7 +5,7 @@ import { join, relative } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createConnection, createServer, type Server, type Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PermissionDecision, PermissionRequest } from '@verity/adapter-claude';
 import type { AgentEvent } from '@verity/events';
 import type { RunnerFrameIngest, RunnerFrameIngestResult, SequencedEvent } from '@verity/store';
@@ -940,6 +940,9 @@ describe('control socket end-to-end through RunnerServer + FileTailRunnerClient'
     const bus = new InMemoryEventBus();
     const published: SequencedEvent[] = [];
     bus.subscribe(SESSION_ID, (e) => published.push(e));
+    const turnId = randomUUID();
+    const observed = vi.fn();
+    bus.subscribeAll(observed);
 
     const client = new FileTailRunnerClient(fb.backend, {
       store,
@@ -950,7 +953,7 @@ describe('control socket end-to-end through RunnerServer + FileTailRunnerClient'
     });
 
     const permSeen: PermissionRequest[] = [];
-    const opts = { store, worktree: WORKTREE, cwd: WORKTREE } as unknown as RunTurnOptions;
+    const opts = { store, worktree: WORKTREE, cwd: WORKTREE, turnId } as unknown as RunTurnOptions;
     const turn = client.startTurn(opts, {
       onPermissionRequest: (r) => permSeen.push(r),
     });
@@ -966,6 +969,7 @@ describe('control socket end-to-end through RunnerServer + FileTailRunnerClient'
       { seq: 1, ts: 1001, event: EVENT_ONE },
       { seq: 2, ts: 1002, event: PERMISSION_EVENT },
     ]);
+    expect(observed).toHaveBeenCalledWith(SESSION_ID, published[0], turnId);
 
     // Control crossed the REAL socket: steer awaits the reply, answerPermission reaches
     // the backend. Wait until the socket client has connected so control routes.

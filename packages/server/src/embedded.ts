@@ -304,6 +304,7 @@ export async function buildEmbeddedServer(
     brokeredGrantBindingIdFor,
     secretAccess,
     brokeredHttpTool,
+    serverDeps: brokeredServerDeps,
   } = createEmbeddedBrokeredHttp(db, eventStore, dopplerCredentialFor, dopplerPersonId, config);
   const { trustedCliOutput, trustedCliTool } = createEmbeddedTrustedCli(db, secretCipher, {
     getBrokeredProjectBindings,
@@ -1188,9 +1189,7 @@ export async function buildEmbeddedServer(
     ...(config.https !== undefined ? { https: config.https } : {}),
     ...(config.devicePairing !== undefined ? { devicePairing: config.devicePairing } : {}),
     pushEnabled: config.pushEnabled === true,
-    listBrokeredGrants: async (projectId) =>
-      brokeredHttpGrants.list(projectId, await brokeredGrantBindingIds(projectId)),
-    revokeBrokeredGrant: (projectId, grantId) => brokeredHttpGrants.revoke(projectId, grantId),
+    ...brokeredServerDeps,
     runtimeDiagnostics: createEmbeddedRuntimeDiagnostics({
       config,
       db,

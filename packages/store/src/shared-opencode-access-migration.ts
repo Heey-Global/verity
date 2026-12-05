@@ -58,3 +58,21 @@ export const sharedOpenCodeAccessMigration: Migration = {
     await sql`drop table shared_opencode_access`.execute(db);
   },
 };
+
+export const sharedOpenCodeTurnIdentityMigration = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    // Legacy open rows have bookkeeping IDs unrelated to their runner attempts.
+    // Preserve their historical counts without guessing which result was theirs.
+    await sql`update shared_opencode_turns set finished_at = started_at where finished_at is null`.execute(
+      db,
+    );
+    await sql`drop index shared_opencode_turns_open`.execute(db);
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`update shared_opencode_turns set finished_at = now() where finished_at is null`.execute(
+      db,
+    );
+    await sql`create unique index shared_opencode_turns_open on shared_opencode_turns (session_id)
+      where finished_at is null`.execute(db);
+  },
+};
