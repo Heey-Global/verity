@@ -38,6 +38,13 @@ jest.mock('../lib/sharedTaskContext', () => ({
   useTaskContext: () => ({ projects: [], sessions: [], projectsScope: null }),
 }));
 jest.mock('../lib/voiceShortcut', () => ({ dispatchVerityShortcut: jest.fn() }));
+// The shared pulse normally runs for the app's lifetime. RN's Jest native
+// animation shim completes each iteration on a real timer.
+jest.mock('../lib/pulse', () => {
+  const { Animated } = jest.requireActual<typeof import('react-native')>('react-native');
+  const opacity = new Animated.Value(1);
+  return { useSyncedPulse: () => opacity };
+});
 
 import type { RepositoryIssues, Task, VerityClient } from '@verity/mobile';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';

@@ -50,9 +50,10 @@ function client(): VerityClient {
 
 describe('the session’s AI accounts', () => {
   it('groups the model’s provider by account, the default chosen when none was picked', async () => {
+    const api = client();
     const { result } = await renderHook(() =>
       useSessionAccounts({
-        client: client(),
+        client: api,
         model: 'claude-opus-5-5',
         chosen: undefined,
         refresh: true,
@@ -110,9 +111,10 @@ describe('the session’s AI accounts', () => {
   // default, and the app would offer no way back to following it.
   it('follows the default again when the default is picked', async () => {
     const switchModel = jest.fn();
+    const api = client();
     const { result } = await renderHook(() =>
       useSessionAccounts({
-        client: client(),
+        client: api,
         model: 'claude-opus-5-5',
         chosen: 'pro',
         refresh: true,
@@ -135,9 +137,10 @@ describe('the session’s AI accounts', () => {
   // still find its way back to following the default.
   it('lets a session pinned to the default by id follow the default again', async () => {
     const switchModel = jest.fn();
+    const api = client();
     const { result } = await renderHook(() =>
       useSessionAccounts({
-        client: client(),
+        client: api,
         model: 'claude-opus-5-5',
         chosen: 'max20',
         refresh: true,
@@ -189,9 +192,10 @@ describe('the session’s AI accounts', () => {
   // offering either would only move the person onto another refusal.
   it('offers another account with room when the one in use reached its limit', async () => {
     const switchTo = jest.fn();
+    const api = client();
     const { result } = await renderHook(() =>
       useSessionAccounts({
-        client: client(),
+        client: api,
         model: 'claude-opus-5-5',
         chosen: 'max20',
         refresh: false,
@@ -210,9 +214,10 @@ describe('the session’s AI accounts', () => {
   it('asks before the offer interrupts a running turn', async () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     const switchTo = jest.fn();
+    const api = client();
     const { result } = await renderHook(() =>
       useSessionAccounts({
-        client: client(),
+        client: api,
         model: 'claude-opus-5-5',
         chosen: 'max20',
         refresh: false,
