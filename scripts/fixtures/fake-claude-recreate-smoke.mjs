@@ -218,6 +218,7 @@ if (process.argv.includes('--input-format') && process.argv.includes('stream-jso
             request_id: frame.request_id,
             response: {
               commands: [],
+              settings_applied: true,
               agents: [],
               output_style: 'default',
               available_output_styles: ['default'],

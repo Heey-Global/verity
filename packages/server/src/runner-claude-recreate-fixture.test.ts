@@ -54,6 +54,19 @@ describe('Claude smoke fixture control handshake', () => {
         expect((await next()).type).toBe('system');
         send({
           type: 'control_request',
+          request_id: 'initialize',
+          request: { subtype: 'initialize', settings: { apiKeyHelper: '' } },
+        });
+        // New SDKs refuse to send prompts until initialize-delivered settings are acknowledged.
+        expect(await next()).toMatchObject({
+          type: 'control_response',
+          response: {
+            request_id: 'initialize',
+            response: { settings_applied: true },
+          },
+        });
+        send({
+          type: 'control_request',
           request_id: 'settings',
           request: { subtype: 'get_settings' },
         });
