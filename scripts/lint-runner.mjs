@@ -8,8 +8,8 @@ const MiB = 1024 * 1024;
  * Workers run one at a time. packages/server/src/embedded.ts alone exceeds 512 MiB even
  * in lite mode, which left any change to it unlintable before a push; it fits in 1 GiB. */
 export const LOCAL_HEAP_CAP_MIB = 1024;
-/** A CI job owns its runner. The server's type graph alone needs about 330 MiB, and
- * linting server.ts peaks near 510 MiB, so the local cap fails CI by a few MiB. */
+/** A CI job owns its runner. The server's type graph alone needs about 330 MiB, and CI
+ * lints groups of up to 192 files sharing one type program (see CI_GROUP_MIN_HEAP_MIB). */
 export const CI_HEAP_CAP_MIB = 2048;
 // Sandboxes recycle a worker after a few files so its type graph never grows
 // large; large suites need their own worker even when a group has few files.

@@ -186,7 +186,8 @@ it('keeps heap limits below the ceiling and available room', () => {
   expect(() => heapLimitMiB(ceiling, ceiling - 32 * MiB)).toThrow('Insufficient available memory');
   for (const missing of [0, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 60]) {
     expect(heapLimitMiB(missing)).toBeGreaterThan(0);
-    expect(heapLimitMiB(missing)).toBeLessThanOrEqual(LOCAL_HEAP_CAP_MIB);
+    // A literal, so raising the sandbox fallback stays a reviewed decision.
+    expect(heapLimitMiB(missing)).toBeLessThanOrEqual(1024);
   }
 });
 
