@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
+import { POSTGRES_SUPPORT_LABEL } from '../packages/server/src/self-update/postgres-support.js';
 import { offeredPostgresUpgrade } from '../packages/server/src/self-update/postgres-major-upgrade.js';
 import { CATALOG_FILE, labelValue, parseCatalog, upgradeLines } from './postgres-support.mjs';
 
@@ -36,11 +38,23 @@ describe('a further PostgreSQL upgrade path', () => {
     }),
   );
   const docker = {
-    inspectImageLabels: async () => ({ 'org.verity.postgres-support': labelValue(extended) }),
+    inspectImageLabels: async () => ({ [POSTGRES_SUPPORT_LABEL]: labelValue(extended) }),
   };
   const server = `ghcr.io/heey-global/verity/verity-server@sha256:${'a'.repeat(64)}`;
 
   it('is run by the CI upgrade smoke next to every shipped path', () => {
+    // CI loops over this list with one script; a hard-coded pair there would leave
+    // every further path untested however the list reads.
+    const workflow = parse(readFileSync('.github/workflows/ci.yml', 'utf8')) as {
+      jobs: Record<string, { steps?: Array<{ name?: string; run?: string }> }>;
+    };
+    const smoke = workflow.jobs['server-image']?.steps?.find((step) =>
+      step.run?.includes('.github/scripts/postgres-upgrade-smoke.mjs'),
+    )?.run;
+    expect(smoke).toContain('upgrades="$(node scripts/postgres-support.mjs upgrades)"');
+    expect(smoke).toMatch(
+      /while read -r from to; do[\s\S]*VERITY_CI_PG_FROM=\$from[\s\S]*done <<<"\$upgrades"/,
+    );
     expect(upgradeLines(extended).trim().split('\n')).toEqual([
       ...upgradeLines(parseCatalog(readFileSync(CATALOG_FILE, 'utf8')))
         .trim()
