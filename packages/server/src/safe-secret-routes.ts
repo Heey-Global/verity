@@ -15,6 +15,7 @@ import {
   SafeOwnerKeyChangedError,
   SafeSecretChangedError,
   SafeSecretIdTakenError,
+  SafeSecretManageRequiredError,
   SafeSecretOwnerNotMemberError,
   SafeSecretProjectGoneError,
   type EventStore,
@@ -456,6 +457,8 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
         if (error instanceof SafeSecretChangedError) return changed();
         if (error instanceof SafeSecretProjectGoneError)
           return reply.code(404).send({ error: 'project not found' });
+        if (error instanceof SafeSecretManageRequiredError)
+          return refuse(reply, 403, 'secret_manage_required', error.message);
         if (error instanceof SafeSecretOwnerNotMemberError) return ownerNotMember(reply, error);
         throw error;
       }

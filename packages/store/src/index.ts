@@ -369,6 +369,7 @@ export {
   SafeOwnerKeyChangedError,
   SafeSecretChangedError,
   SafeSecretIdTakenError,
+  SafeSecretManageRequiredError,
   SafeSecretOwnerNotMemberError,
   SafeSecretProjectGoneError,
   SafeSecretStore,

@@ -560,10 +560,7 @@ export class ManagedDevServerManager {
     return this.viewOf(sessionId, entry.id);
   }
 
-  /**
-   * The Local switch. On starts the server if needed and publishes it; off ends
-   * local access and, when no public link is left either, stops the server.
-   */
+  /** Switches local publishing and stops the server when its last access ends. */
   async setLocal(
     sessionId: string,
     idOrName: string,
@@ -572,10 +569,10 @@ export class ManagedDevServerManager {
   ): Promise<ManagedServerView> {
     const context = await this.context(sessionId);
     const { project } = context;
-    const entry = await this.entry(project.id, idOrName);
-    if (on && (!entry.approved || !(await managedProviderApproved(this.options, entry))))
-      throw new ManagedDevServerError('Review and approve the command first', 409);
-    await this.locked(project.id, async () => {
+    const entry = await this.locked(project.id, async () => {
+      const entry = await this.entry(project.id, idOrName);
+      if (on && (!entry.approved || !(await managedProviderApproved(this.options, entry))))
+        throw new ManagedDevServerError('Review and approve the command first', 409);
       const instance = (await this.servers.listInstances({ serverId: entry.id, sessionId }))[0];
       if (on) {
         // Reuse the process only while its command and authority still match.
@@ -595,7 +592,7 @@ export class ManagedDevServerManager {
             );
             await this.stopInstance(project, instance, null);
             await this.startEntry(context, entry, 'operator', true, person);
-            return;
+            return entry;
           }
           const required = await this.authorizeRequestedSecrets(
             project.id,
@@ -605,12 +602,12 @@ export class ManagedDevServerManager {
           if (required) this.assertOwnApproval(entry, 'operator', person);
           const updated = await this.servers.updateInstance(instance.id, { localAccess: true });
           if (updated?.state === 'running') await this.publish(project, updated);
-          return;
+          return entry;
         }
         await this.startEntry(context, entry, 'operator', true, person);
-        return;
+        return entry;
       }
-      if (!instance) return;
+      if (!instance) return entry;
       await this.servers.updateInstance(instance.id, { localAccess: false });
       if (!(await this.hasLivePublicLink(instance))) {
         // Persist stop intent before attempting edge cleanup: a Core restart
@@ -621,6 +618,7 @@ export class ManagedDevServerManager {
         this.refreshQuietly(project);
       }
       this.pendingLinkEnds.delete(instance.id);
+      return entry;
     });
     return this.viewOf(sessionId, entry.id);
   }
@@ -679,22 +677,22 @@ export class ManagedDevServerManager {
   ): Promise<ManagedServerView> {
     const context = await this.context(sessionId);
     const person = await this.personFor(sessionId, context.project.id, by, operator);
-    const entry = await this.entry(context.project.id, idOrName);
-    if (by !== 'recovery' && entry.secretBindings.length)
-      await this.authorizeRequestedSecrets(
-        context.project.id,
-        entry.secretBindings,
-        () => Promise.resolve(person),
-        by !== 'agent',
-      );
-    // Refuse before stopping: a restart that cannot start must not kill what runs.
-    if (
-      (by === 'operator' || entry.secretBindings.length > 0) &&
-      (!entry.approved || !(await managedProviderApproved(this.options, entry)))
-    )
-      throw new ManagedDevServerError('Review and approve the command first', 409);
-    this.assertOwnApproval(entry, by, person);
-    await this.locked(context.project.id, async () => {
+    const entry = await this.locked(context.project.id, async () => {
+      const entry = await this.entry(context.project.id, idOrName);
+      if (by !== 'recovery' && entry.secretBindings.length)
+        await this.authorizeRequestedSecrets(
+          context.project.id,
+          entry.secretBindings,
+          () => Promise.resolve(person),
+          by !== 'agent',
+        );
+      // Refuse before stopping: a restart that cannot start must not kill what runs.
+      if (
+        (by === 'operator' || entry.secretBindings.length > 0) &&
+        (!entry.approved || !(await managedProviderApproved(this.options, entry)))
+      )
+        throw new ManagedDevServerError('Review and approve the command first', 409);
+      this.assertOwnApproval(entry, by, person);
       const instance = (await this.servers.listInstances({ serverId: entry.id, sessionId }))[0];
       if (instance) await this.stopInstance(context.project, instance, null);
       // Restart keeps the switches; with both off it turns Local on.
@@ -703,6 +701,7 @@ export class ManagedDevServerManager {
           ? undefined
           : true;
       await this.startEntry(context, entry, by, by === 'operator' ? local : undefined, person);
+      return entry;
     });
     return this.viewOf(sessionId, entry.id);
   }

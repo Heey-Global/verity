@@ -177,6 +177,14 @@ async function lockProject(tx: Tx, projectId: string): Promise<boolean> {
   return rows.length > 0;
 }
 
+/** The actor lost permission while the Safe prepared the rule change. */
+export class SafeSecretManageRequiredError extends Error {
+  constructor() {
+    super('Managing this project is required to change a secret usage rule.');
+    this.name = 'SafeSecretManageRequiredError';
+  }
+}
+
 /** The project no longer exists. */
 export class SafeSecretProjectGoneError extends Error {
   constructor() {
@@ -360,6 +368,7 @@ export class SafeSecretStore {
         throw new SafeSecretChangedError();
       const owner = rule?.owner ?? toRow(current).owner;
       if (rule !== undefined) {
+        await requireManage(tx, input.projectId, input.updatedBy);
         await requireOwnerMembership(tx, input.projectId, rule.owner);
         await keepOwnerKey(tx, rule.owner, rule.ownerKey);
       }
@@ -433,6 +442,25 @@ export class SafeSecretStore {
 }
 
 /** The project lock serializes this check with member removal and its secret deletions. */
+async function requireManage(tx: Tx, projectId: string, userId: string): Promise<void> {
+  const user = await tx
+    .selectFrom('users')
+    .select(['role', 'status'])
+    .where('id', '=', userId)
+    .forShare()
+    .executeTakeFirst();
+  if (user?.status !== 'active') throw new SafeSecretManageRequiredError();
+  if (user.role === 'administrator') return;
+  const member = await tx
+    .selectFrom('project_memberships')
+    .select('can_manage')
+    .where('project_id', '=', projectId)
+    .where('user_id', '=', userId)
+    .forShare()
+    .executeTakeFirst();
+  if (!member?.can_manage) throw new SafeSecretManageRequiredError();
+}
+
 async function requireOwnerMembership(tx: Tx, projectId: string, owner: SafeKeyOwnerRef) {
   if (owner.kind !== 'person') return;
   const member = await tx

@@ -367,6 +367,36 @@ describe('secrets stored in Verity', () => {
     expect(removed.statusCode).toBe(204);
   });
 
+  it('refuses to commit a rule change when Manage is lost during resealing', async () => {
+    await addManagerMember();
+    const { safe } = fakeSafe();
+    const app = await server({
+      safe: {
+        ...safe,
+        reseal: async (input) => {
+          await store.projectTeam.setMemberRights('p1', 'manager', {
+            canExecute: true,
+            canCode: true,
+            canManage: false,
+          });
+          return safe.reseal(input);
+        },
+      },
+    });
+    expect((await add(app, 'TOKEN', 'secret-1')).statusCode).toBe(201);
+    const changed = await call(app, 'manager', 'PUT', '/projects/p1/safe-secrets/secret-1/usage', {
+      version: 1,
+      usage: 'everyone',
+    });
+    expect(changed.statusCode).toBe(403);
+    expect(changed.json()).toMatchObject({ code: 'secret_manage_required' });
+    expect(await store.safeSecrets.get('p1', 'secret-1')).toMatchObject({
+      usage: 'code',
+      version: 1,
+    });
+    expect(await createPostgresSecretAuditLog(ctx.db).query({ projectId: 'p1' })).toHaveLength(1);
+  });
+
   it('reseals every changed rule at the next version and records both rules', async () => {
     await addManagerMember();
     const { safe, reseals } = fakeSafe();
