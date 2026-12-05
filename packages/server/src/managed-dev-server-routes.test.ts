@@ -69,6 +69,7 @@ function agentApp(
   manager: Partial<ManagedDevServerManager>,
   internal = true,
   hiddenAliases: string[] = [],
+  owner = 'other',
 ) {
   const app = Fastify();
   apps.push(app);
@@ -85,9 +86,10 @@ function agentApp(
       resolve: async (token: string) => (token === 'good' ? binding : undefined),
     } as unknown as GhTokenCapabilityRegistry,
     eventStore: {
+      listRunningTurns: async () => [],
       safeSecrets: {
         list: async () =>
-          hiddenAliases.map((name) => ({ name, owner: { kind: 'person', personId: 'other' } })),
+          hiddenAliases.map((name) => ({ name, owner: { kind: 'person', personId: owner } })),
       },
       getSession: async (id: string) =>
         id === 's1' ? { projectId: 'p1' } : id === 'foreign' ? { projectId: 'p2' } : undefined,
@@ -133,28 +135,32 @@ describe('verity-dev-server broker route', () => {
     expect(start).not.toHaveBeenCalled();
   });
 
-  it('omits another person’s private secret mappings from the agent list', async () => {
-    const current = view({ state: 'running' });
-    const app = agentApp(
-      {
-        view: async () => [
-          {
-            ...current,
-            secretBindings: [
-              { env: 'PERSONAL', secretAlias: 'PRIVATE_TOKEN' },
-              { env: 'TEAM', secretAlias: 'TEAM_TOKEN' },
-            ],
-          },
-        ],
-      },
-      true,
-      ['PRIVATE_TOKEN'],
-    );
-    const result = await post(app, { action: 'list', sessionId: 's1' });
-    expect(result.statusCode).toBe(200);
-    expect(result.body).not.toContain('PRIVATE_TOKEN');
-    expect(result.body).toContain('TEAM_TOKEN');
-  });
+  it.each(['other', SANDBOX_USER])(
+    'omits private mappings from a personless agent list (owner %s)',
+    async (owner) => {
+      const current = view({ state: 'running' });
+      const app = agentApp(
+        {
+          view: async () => [
+            {
+              ...current,
+              secretBindings: [
+                { env: 'PERSONAL', secretAlias: 'PRIVATE_TOKEN' },
+                { env: 'TEAM', secretAlias: 'TEAM_TOKEN' },
+              ],
+            },
+          ],
+        },
+        true,
+        ['PRIVATE_TOKEN'],
+        owner,
+      );
+      const result = await post(app, { action: 'list', sessionId: 's1' });
+      expect(result.statusCode).toBe(200);
+      expect(result.body).not.toContain('PRIVATE_TOKEN');
+      expect(result.body).toContain('TEAM_TOKEN');
+    },
+  );
 
   it('starts as the agent, never as the operator', async () => {
     const start = vi.fn(async () => view({ state: 'starting' }));

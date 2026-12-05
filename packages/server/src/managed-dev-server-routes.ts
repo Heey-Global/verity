@@ -242,11 +242,19 @@ export function registerManagedDevServerAgentRoute(
         case 'list': {
           const servers = await m.view(body.sessionId);
           if (servers.length === 0) return { servers: [] };
+          const running = (await deps.eventStore.listRunningTurns()).find(
+            ({ sessionId }) => sessionId === body.sessionId,
+          );
+          const person = running?.turnId
+            ? await deps.eventStore.runningTurnInitiator(body.sessionId, running.turnId)
+            : undefined;
           const privateAliases = new Set(
             (await deps.eventStore.safeSecrets.list(binding.projectId))
               .filter(
                 (secret) =>
-                  secret.owner.kind === 'person' && secret.owner.personId !== binding.userId,
+                  secret.owner.kind === 'person' &&
+                  (secret.owner.personId !== binding.userId ||
+                    secret.owner.personId !== person?.userId),
               )
               .map(({ name }) => name),
           );

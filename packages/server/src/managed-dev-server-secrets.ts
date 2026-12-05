@@ -216,7 +216,11 @@ export class ManagedPreviewAuthorityError extends PreviewShareConflictError {}
 
 export async function managedPreviewInstance(
   store: EventStore,
-  input: { managedInstanceId?: string | null | undefined; sessionId?: string | null | undefined },
+  input: {
+    managedInstanceId?: string | null | undefined;
+    sessionId?: string | null | undefined;
+    requestedBy?: string;
+  },
 ) {
   if (!input.managedInstanceId) return undefined;
   const instance = await store.managedDevServers.getInstance(input.managedInstanceId);
@@ -229,6 +233,24 @@ export async function managedPreviewInstance(
     throw new ManagedPreviewAuthorityError(
       'Doppler access changed. Review and restart the managed server.',
     );
+  if (input.requestedBy !== undefined && instance.lastRunSecretBindings.length > 0) {
+    try {
+      const sources = await listProjectSecretSources(store, instance.projectId);
+      const references = instance.lastRunSecretBindings.map(({ secretAlias }) => secretAlias);
+      await assertBuiltinSnapshotUsage(
+        store,
+        instance.projectId,
+        referencedSnapshot(sources, references),
+        input.requestedBy,
+      );
+    } catch (error) {
+      if (error instanceof DopplerSecretResolutionError)
+        throw new ManagedPreviewAuthorityError(
+          'You cannot publish a preview that uses these secrets.',
+        );
+      throw error;
+    }
+  }
   return instance;
 }
 

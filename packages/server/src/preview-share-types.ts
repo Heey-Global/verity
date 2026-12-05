@@ -1,6 +1,7 @@
 import type { PublicPreviewShareRecord, PublicPreviewShareState } from '@verity/store';
 
 export interface CreatePreviewShareInput {
+  requestedBy?: string;
   managedInstanceId?: string | undefined;
   projectId?: string;
   sessionId?: string;

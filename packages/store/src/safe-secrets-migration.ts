@@ -95,11 +95,12 @@ export const restrictSafeSecretDeletionMigration: Migration = {
       foreign key (key_id) references safe_owner_keys(key_id) on delete no action`.execute(db);
   },
   async down(db: Kysely<unknown>): Promise<void> {
-    const personal =
-      await sql`select 1 from safe_secrets where owner_kind = 'person' limit 1`.execute(db);
-    if (personal.rows.length > 0)
+    const newRules = await sql`select 1 from safe_secrets where usage <> 'code' limit 1`.execute(
+      db,
+    );
+    if (newRules.rows.length > 0)
       throw new Error(
-        '0263_restrict_safe_secret_deletion cannot be reverted while personal secrets exist',
+        '0263_restrict_safe_secret_deletion cannot be reverted while secrets with non-Code rules exist',
       );
     const ruleChanges = await sql`select 1 from secret_audit_events
       where kind = 'secret_changed' and event_json::jsonb #>> '{change,action}' = 'rule_changed'

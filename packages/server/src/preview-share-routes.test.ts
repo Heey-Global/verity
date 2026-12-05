@@ -242,6 +242,7 @@ describe('public preview share route refusals', () => {
     expect(created.statusCode).toBe(201);
     expect(create).toHaveBeenCalledWith({
       sessionId: 's1',
+      requestedBy: '00000000-0000-4000-8000-000000000001',
       targetPort: 5173,
       pin: '123456',
       ttlSeconds: 3600,

@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import {
   managedDevServerProviderSnapshot,
+  managedPreviewInstance,
   managedRunProviderCurrent,
 } from './managed-dev-server-secrets.js';
 import { createEmbeddedBrokeredHttp } from './embedded-brokered-http.js';
@@ -306,6 +307,26 @@ describe('project team routes', () => {
       lastRunSecretBindings: runningServer.seen.secretBindings!,
     };
     expect(await managedRunProviderCurrent(ctx.store, running)).toBe(true);
+    const personalServer = servers[2]!;
+    const personalRun = await managed.ensureInstance({
+      serverId: personalServer.id,
+      sessionId: 'running',
+      sandboxPorts: [41001],
+    });
+    await managed.updateInstance(personalRun.id, {
+      state: 'running',
+      lastRunUserId: 'reader',
+      lastRunProviderAuthority: personalServer.seen.providerAuthority!,
+      lastRunSecretBindings: personalServer.seen.secretBindings!,
+    });
+    const target = { sessionId: 'running', managedInstanceId: personalRun.id };
+    await expect(
+      managedPreviewInstance(ctx.store, { ...target, requestedBy: ADMIN }),
+    ).rejects.toThrow('You cannot publish a preview that uses these secrets');
+    await expect(
+      managedPreviewInstance(ctx.store, { ...target, requestedBy: 'reader' }),
+    ).resolves.toMatchObject({ id: personalRun.id });
+
     await setRights(false);
     await expect(grants.grant(inputs[0]!)).rejects.toThrow('Secret access changed');
     await expect(grants.grant(inputs[4]!)).rejects.toThrow('Secret access changed');

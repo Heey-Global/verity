@@ -308,10 +308,18 @@ it('reverts 0261 only while no secret change is recorded', async () => {
     const rollback = await migrator.migrateTo('0262_shared_opencode_turn_identity');
     expect(rollback.error).toEqual(
       expect.objectContaining({
-        message: expect.stringContaining('while personal secrets exist'),
+        message: expect.stringContaining('while secrets with non-Code rules exist'),
       }),
     );
     await store.delete({ projectId: 'p1', id: personal.id, expectedVersion: personal.version });
+    const everyone = await store.create(newSecret({ id: 'everyone', usage: 'everyone' }));
+    const rollbackWithEveryone = await migrator.migrateTo('0262_shared_opencode_turn_identity');
+    expect(rollbackWithEveryone.error).toEqual(
+      expect.objectContaining({
+        message: expect.stringContaining('while secrets with non-Code rules exist'),
+      }),
+    );
+    await store.delete({ projectId: 'p1', id: everyone.id, expectedVersion: everyone.version });
     await recordChange('rule_changed', 1);
     const rollbackWithRuleChange = await migrator.migrateTo('0262_shared_opencode_turn_identity');
     expect(rollbackWithRuleChange.error).toEqual(
