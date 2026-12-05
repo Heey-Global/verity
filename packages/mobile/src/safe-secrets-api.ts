@@ -1,0 +1,236 @@
+import { gcm } from '@noble/ciphers/aes.js';
+import { x25519 } from '@noble/curves/ed25519.js';
+import { hkdf } from '@noble/hashes/hkdf.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { z } from 'zod';
+
+import type { TransportRequestInit } from './api.js';
+
+// Secrets stored in Verity (docs/adr/0035-built-in-safe-storage.md). The app encrypts
+// a value on the device for the Safe's import key; the Server forwards only the
+// envelope and never returns a value. `VerityClient` carries these calls as
+// `safeSecrets` (docs/adr/0029-module-boundaries-and-file-size.md).
+
+export type SafeSecretUsage = 'everyone' | 'code' | 'owner';
+
+export const safeSecretSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  usage: z.enum(['everyone', 'code', 'owner']),
+  /** Whose key encrypts it: the project's, or a person's for "Only me". */
+  owner: z.enum(['project', 'person']),
+  ownedByYou: z.boolean(),
+  version: z.number().int().positive(),
+  reference: z.string(),
+  createdBy: z.string(),
+  createdAt: z.string(),
+  updatedBy: z.string(),
+  updatedAt: z.string(),
+  /** The further projects the project's own secret is used in. */
+  sharedWith: z.array(z.string()).optional(),
+  /** Set when another project shares the secret into this one. */
+  sharedFrom: z.string().optional(),
+});
+export type SafeSecret = z.infer<typeof safeSecretSchema>;
+
+export const safeSecretListSchema = z.object({
+  viewerId: z.string(),
+  secrets: z.array(safeSecretSchema),
+});
+export type SafeSecretList = z.infer<typeof safeSecretListSchema>;
+
+export const safeImportKeySchema = z.object({ keyId: z.string(), publicKey: z.string() });
+export type SafeImportKey = z.infer<typeof safeImportKeySchema>;
+
+export type SafeKeyOwner =
+  { kind: 'project'; projectId: string } | { kind: 'person'; personId: string };
+
+/** What an imported value is for; the Safe accepts it only for exactly this. */
+export interface SafeImportBinding {
+  projectId: string;
+  secretId: string;
+  name: string;
+  owner: SafeKeyOwner;
+  version: number;
+  importKeyId: string;
+}
+
+export interface SafeImportEnvelope {
+  version: 1;
+  suite: 'X25519-HKDF-SHA256-AES256GCM';
+  enc: string;
+  ciphertext: string;
+}
+
+const SAFE_IMPORT_LABEL = 'verity-safe-import/v1';
+
+/** JSON with keys sorted at every level, as `canonicalJson` in `@verity/secret-contracts`. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (value !== null && typeof value === 'object')
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonical((value as Record<string, unknown>)[key])}`)
+      .join(',')}}`;
+  return JSON.stringify(value);
+}
+
+/** The binding both sides authenticate: `safeImportBindingText` in the contracts. */
+export function safeImportBindingText(binding: SafeImportBinding): string {
+  return canonical({
+    importKeyId: binding.importKeyId,
+    name: binding.name,
+    owner:
+      binding.owner.kind === 'project'
+        ? { kind: 'project', projectId: binding.owner.projectId }
+        : { kind: 'person', personId: binding.owner.personId },
+    projectId: binding.projectId,
+    secretId: binding.secretId,
+    version: binding.version,
+  });
+}
+
+const utf8 = (text: string) => new TextEncoder().encode(text);
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+function fromBase64(text: string): Uint8Array {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
+
+/**
+ * The fingerprint the app pins per Verity instance: SHA-256 over the raw public key it
+ * decoded itself, as lowercase hex. The Server never sends a fingerprint.
+ */
+export function safeImportKeyFingerprint(publicKey: string): string {
+  const raw = fromBase64(publicKey);
+  if (raw.length !== 32) throw new Error('The secret storage key has an unexpected length.');
+  return Array.from(sha256(raw), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Encrypts a value for the Safe's import key (ADR 0035, "Value transfer from the app"):
+ * a fresh X25519 key for every envelope, HKDF-SHA256 over the shared secret with salt
+ * `enc ‖ pkR` and the label and binding as info, then AES-256-GCM with the binding as
+ * authenticated data. `randomBytes` supplies the ephemeral key; it must be secure.
+ */
+export function sealForSafe(
+  importKey: SafeImportKey,
+  binding: SafeImportBinding,
+  value: string,
+  randomBytes: (length: number) => Uint8Array,
+): SafeImportEnvelope {
+  const recipient = fromBase64(importKey.publicKey);
+  if (recipient.length !== 32) throw new Error('The secret storage key has an unexpected length.');
+  const ephemeral = randomBytes(32);
+  if (ephemeral.length !== 32 || ephemeral.every((byte) => byte === 0))
+    throw new Error('This device could not create a random key.');
+  const enc = x25519.getPublicKey(ephemeral);
+  const shared = x25519.getSharedSecret(ephemeral, recipient);
+  const salt = new Uint8Array(64);
+  salt.set(enc, 0);
+  salt.set(recipient, 32);
+  const bindingText = safeImportBindingText(binding);
+  const okm = hkdf(sha256, shared, salt, utf8(`${SAFE_IMPORT_LABEL}\n${bindingText}`), 44);
+  const ciphertext = gcm(okm.subarray(0, 32), okm.subarray(32, 44), utf8(bindingText)).encrypt(
+    utf8(value),
+  );
+  ephemeral.fill(0);
+  shared.fill(0);
+  okm.fill(0);
+  return {
+    version: 1,
+    suite: 'X25519-HKDF-SHA256-AES256GCM',
+    enc: toBase64(enc),
+    ciphertext: toBase64(ciphertext),
+  };
+}
+
+type Request = (path: string, init: TransportRequestInit) => Promise<Response>;
+const json = (method: string, body: unknown): TransportRequestInit => ({
+  method,
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify(body),
+});
+const project = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
+const secret = (projectId: string, secretId: string) =>
+  `${project(projectId)}/safe-secrets/${encodeURIComponent(secretId)}`;
+
+/** The calls behind Project settings › Secrets, bound to the client's `request`. */
+export function safeSecretsClient(request: Request) {
+  return {
+    /** The project's own secrets and those shared into it; never a value. */
+    list: async (projectId: string): Promise<SafeSecretList> => {
+      const res = await request(`${project(projectId)}/safe-secrets`, { method: 'GET' });
+      return safeSecretListSchema.parse(await res.json());
+    },
+    /** The Safe's import key; the caller checks it against the pinned fingerprint. */
+    importKey: async (projectId: string): Promise<SafeImportKey> => {
+      const res = await request(`${project(projectId)}/safe-secrets/import-key`, {
+        method: 'GET',
+      });
+      return safeImportKeySchema.parse(await res.json());
+    },
+    create: async (
+      projectId: string,
+      input: {
+        id: string;
+        name: string;
+        usage: SafeSecretUsage;
+        importKeyId: string;
+        envelope: SafeImportEnvelope;
+      },
+    ): Promise<SafeSecret> => {
+      const res = await request(`${project(projectId)}/safe-secrets`, json('POST', input));
+      return safeSecretSchema.parse(await res.json());
+    },
+    /** `version` is the next one, which the envelope is bound to. */
+    replace: async (
+      projectId: string,
+      secretId: string,
+      input: { version: number; importKeyId: string; envelope: SafeImportEnvelope },
+    ): Promise<SafeSecret> => {
+      const res = await request(`${secret(projectId, secretId)}/value`, json('PUT', input));
+      return safeSecretSchema.parse(await res.json());
+    },
+    /** `version` is the one the person saw. */
+    changeUsage: async (
+      projectId: string,
+      secretId: string,
+      input: { version: number; usage: SafeSecretUsage },
+    ): Promise<SafeSecret> => {
+      const res = await request(`${secret(projectId, secretId)}/usage`, json('PUT', input));
+      return safeSecretSchema.parse(await res.json());
+    },
+    remove: async (projectId: string, secretId: string, version: number): Promise<void> => {
+      await request(secret(projectId, secretId), json('DELETE', { version }));
+    },
+    /** Makes the project's secret available in `targetProjectId` too. */
+    share: async (projectId: string, secretId: string, targetProjectId: string) => {
+      const res = await request(
+        `${secret(projectId, secretId)}/shares/${encodeURIComponent(targetProjectId)}`,
+        { method: 'PUT' },
+      );
+      return z.object({ sharedWith: z.array(z.string()) }).parse(await res.json());
+    },
+    unshare: async (projectId: string, secretId: string, targetProjectId: string) => {
+      await request(
+        `${secret(projectId, secretId)}/shares/${encodeURIComponent(targetProjectId)}`,
+        { method: 'DELETE' },
+      );
+    },
+    /** The target's side: stops using a secret another project shares into this one. */
+    leave: async (projectId: string, secretId: string) => {
+      await request(`${project(projectId)}/shared-safe-secrets/${encodeURIComponent(secretId)}`, {
+        method: 'DELETE',
+      });
+    },
+  };
+}

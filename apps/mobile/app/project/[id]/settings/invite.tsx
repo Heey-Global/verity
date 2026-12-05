@@ -7,6 +7,7 @@ import type {
   ManagedProviderAccount,
   NetworkShareAccessMode,
   ProjectNetworkShareFolder,
+  SafeSecret,
   TeamRights,
   VerityClient,
 } from '@verity/mobile';
@@ -25,6 +26,7 @@ import { TeamRightsGroup } from '../../../../components/settings/TeamRightsGroup
 import { Button, Group, Row, SectionHeader, Text, TextField } from '../../../../components/ui';
 import { createVerityClient } from '../../../../lib/client';
 import { managedAccountTitle } from '../../../../lib/managedAccounts';
+import { usableSecretCount } from '../../../../lib/safeSecrets';
 import { projectIdParam, useProjectDetail } from '../../../../lib/useProjectDetail';
 
 export default function InviteScreen() {
@@ -85,6 +87,23 @@ export function InviteView({
       current = false;
     };
   }, [client, projectId]);
+  /** The project's secrets stored in Verity, for the line under the rights (ADR 0035). */
+  const [secrets, setSecrets] = useState<SafeSecret[]>([]);
+  useEffect(() => {
+    let current = true;
+    Promise.resolve()
+      .then(() => client.safeSecrets.list(projectId))
+      .then((list) => {
+        if (current) setSecrets(list.secrets);
+      })
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [client, projectId]);
+  // "Only me" secrets are never counted: they stay their owner's.
+  const usableSecrets = usableSecretCount(secrets, { canExecute, canCode: canCode ?? false });
+  const named = inviteeName.trim();
   /** Free managed accounts; only an administrator gets any, and only they can give one. */
   const [freeAccounts, setFreeAccounts] = useState<ManagedProviderAccount[]>([]);
   const [managedAccount, setManagedAccount] = useState<string | null>(null);
@@ -160,6 +179,13 @@ export function InviteView({
       />
       <SectionHeader title="Rights in the project" />
       <TeamRightsGroup rights={rights} onChange={setRights} code={code} />
+      {secrets.length > 0 ? (
+        <Text variant="bodySmall" tone="muted">
+          {usableSecrets === 0
+            ? `With these rights, ${named === '' ? 'their' : `${named}’s`} agents cannot use this project's secrets.`
+            : `With these rights, ${named === '' ? 'their' : `${named}’s`} agents can use ${usableSecrets} ${usableSecrets === 1 ? 'secret' : 'secrets'} of this project after approval. ${named === '' ? 'They never see' : `${named} never sees`} the values.`}
+        </Text>
+      ) : null}
       {folders.length > 0 ? (
         <>
           <SectionHeader title="Network folders" />

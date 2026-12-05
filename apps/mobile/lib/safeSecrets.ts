@@ -1,0 +1,179 @@
+// Saving a secret stored in Verity (docs/adr/0035-built-in-safe-storage.md): the
+// value is encrypted on this device for the Safe's import key, whose fingerprint
+// this device pins per Verity instance on first use.
+import {
+  safeImportKeyFingerprint,
+  sealForSafe,
+  VerityApiError,
+  type SafeImportBinding,
+  type SafeImportKey,
+  type SafeSecret,
+  type SafeSecretUsage,
+  type VerityClient,
+} from '@verity/mobile';
+import { CryptoDigestAlgorithm, digestStringAsync, getRandomBytes, randomUUID } from 'expo-crypto';
+import * as SecureStore from 'expo-secure-store';
+
+import { getServerProfile } from './serverProfile';
+
+/** The Safe presents a different import key than this device pinned. */
+export class SafeKeyChangedError extends Error {
+  constructor() {
+    super("This server's secret storage presents a different key than before.");
+    this.name = 'SafeKeyChangedError';
+  }
+}
+
+/** One pin per Verity instance: its server ID, or its address before pairing knew one. */
+async function pinStorageKey(client: VerityClient): Promise<string> {
+  const instance = getServerProfile()?.serverId ?? client.liveBaseUrl();
+  const hash = await digestStringAsync(CryptoDigestAlgorithm.SHA256, instance);
+  return `verity.safeKeyPin.v1.${hash}`;
+}
+
+/** Whether saving is blocked because the key changed; checked before the sheet opens. */
+export async function safeKeyChanged(client: VerityClient, projectId: string): Promise<boolean> {
+  try {
+    await pinnedImportKey(client, projectId);
+    return false;
+  } catch (error) {
+    if (error instanceof SafeKeyChangedError) return true;
+    throw error;
+  }
+}
+
+/**
+ * The Safe's import key, checked against the fingerprint this device computed the first
+ * time. The Server only sends the key, so it cannot send a matching fingerprint along.
+ */
+async function pinnedImportKey(client: VerityClient, projectId: string): Promise<SafeImportKey> {
+  const key = await client.safeSecrets.importKey(projectId);
+  const fingerprint = safeImportKeyFingerprint(key.publicKey);
+  const storageKey = await pinStorageKey(client);
+  const pinned = await SecureStore.getItemAsync(storageKey);
+  if (pinned === null) await SecureStore.setItemAsync(storageKey, fingerprint);
+  else if (pinned !== fingerprint) throw new SafeKeyChangedError();
+  return key;
+}
+
+function ownerFor(
+  usage: SafeSecretUsage,
+  projectId: string,
+  viewerId: string,
+): SafeImportBinding['owner'] {
+  return usage === 'owner'
+    ? { kind: 'person', personId: viewerId }
+    : { kind: 'project', projectId };
+}
+
+/** Stores a new secret. The app picks its ID, which the value is bound to. */
+export async function createSafeSecret(
+  client: VerityClient,
+  input: {
+    projectId: string;
+    viewerId: string;
+    name: string;
+    value: string;
+    usage: SafeSecretUsage;
+  },
+): Promise<SafeSecret> {
+  for (let attempt = 0; ; attempt += 1) {
+    const key = await pinnedImportKey(client, input.projectId);
+    const id = randomUUID();
+    const envelope = sealForSafe(
+      key,
+      {
+        projectId: input.projectId,
+        secretId: id,
+        name: input.name,
+        owner: ownerFor(input.usage, input.projectId, input.viewerId),
+        version: 1,
+        importKeyId: key.keyId,
+      },
+      input.value,
+      getRandomBytes,
+    );
+    try {
+      return await client.safeSecrets.create(input.projectId, {
+        id,
+        name: input.name,
+        usage: input.usage,
+        importKeyId: key.keyId,
+        envelope,
+      });
+    } catch (error) {
+      // A taken ID or a first data key saved concurrently: encrypt again once.
+      const retry =
+        error instanceof VerityApiError &&
+        (error.code === 'secret_id_taken' || error.code === 'secret_changed');
+      if (!retry || attempt > 0) throw error;
+    }
+  }
+}
+
+/** Replaces the value with the next version, bound to the secret as it was opened. */
+export async function replaceSafeSecretValue(
+  client: VerityClient,
+  input: { projectId: string; viewerId: string; secret: SafeSecret; value: string },
+): Promise<SafeSecret> {
+  const key = await pinnedImportKey(client, input.projectId);
+  const version = input.secret.version + 1;
+  const envelope = sealForSafe(
+    key,
+    {
+      projectId: input.projectId,
+      secretId: input.secret.id,
+      name: input.secret.name,
+      owner:
+        input.secret.owner === 'person'
+          ? { kind: 'person', personId: input.viewerId }
+          : { kind: 'project', projectId: input.projectId },
+      version,
+      importKeyId: key.keyId,
+    },
+    input.value,
+    getRandomBytes,
+  );
+  return client.safeSecrets.replace(input.projectId, input.secret.id, {
+    version,
+    importKeyId: key.keyId,
+    envelope,
+  });
+}
+
+export const usageLabel: Record<SafeSecretUsage, string> = {
+  everyone: 'Everyone in the project',
+  code: 'Everyone who can work with code',
+  owner: 'Only you',
+};
+
+/** How many secrets of the list people with these rights could use after approval. */
+export function usableSecretCount(
+  secrets: readonly Pick<SafeSecret, 'usage'>[],
+  rights: { canExecute: boolean; canCode: boolean },
+): number {
+  return secrets.filter(
+    ({ usage }) =>
+      (usage === 'everyone' && rights.canExecute) || (usage === 'code' && rights.canCode),
+  ).length;
+}
+
+/** The person-facing message for a refused save, from the Server's stable codes. */
+export function safeSecretErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof SafeKeyChangedError) return error.message;
+  if (error instanceof VerityApiError) {
+    switch (error.code) {
+      case 'secret_name_taken':
+        return 'A secret with this name already exists in this project.';
+      case 'secret_name_in_doppler':
+        return "The project's default Doppler config already has this name. Choose another name.";
+      case 'secret_changed':
+        return 'The secret changed in the meantime. Open it again.';
+      case 'safe_unavailable':
+        return "Verity's secret storage is not available. Ask the administrator to check the server.";
+      default:
+        return error.message;
+    }
+  }
+  return error instanceof Error ? error.message : fallback;
+}

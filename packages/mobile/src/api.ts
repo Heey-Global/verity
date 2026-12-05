@@ -44,6 +44,7 @@ import {
   type DopplerValidateResult,
 } from './doppler-api.js';
 export * from './doppler-api.js';
+import { safeSecretsClient } from './safe-secrets-api.js';
 import { secretStatusSchema, type SecretStatus } from './secret-status.js';
 import { hostResourcesClient } from './host-resources-api.js';
 import { serverDatabaseClient } from './server-database-api.js';
@@ -2407,18 +2408,11 @@ export class VerityClient {
   readonly projectQA = projectQAClient((path, init) => this.request(path, init));
   readonly projectMcp = projectMcpClient(this.send);
   readonly doppler = dopplerClient((path, init) => this.request(path, init));
+  readonly safeSecrets = safeSecretsClient(this.send);
   readonly networkShares = networkSharesClient(this.send, this.uploadSend, () => this.baseUrl);
   readonly providerAccounts = providerAccountsClient(this.send);
   readonly getHostResources = hostResourcesClient((path, init) => this.request(path, init));
   readonly monitoring = serverMonitoringClient((path, init) => this.request(path, init));
-  readonly listDopplerConnections = this.doppler.listConnections;
-  readonly getDopplerConnectionUsage = this.doppler.connectionUsage;
-  readonly addDopplerConnection = this.doppler.addConnection;
-  readonly removeDopplerConnection = this.doppler.removeConnection;
-  readonly listProjectDopplerBindings = this.doppler.listBindings;
-  readonly addProjectDopplerBinding = this.doppler.addBinding;
-  readonly setDefaultProjectDopplerBinding = this.doppler.setDefaultBinding;
-  readonly removeProjectDopplerBinding = this.doppler.removeBinding;
   readonly changeSubmissions = changeSubmissionsClient((path, init) => this.request(path, init));
   readonly saveSessionToProject = this.changeSubmissions.saveToProject;
   readonly setSessionFavorite = sessionFavoriteClient((path, init) => this.request(path, init));

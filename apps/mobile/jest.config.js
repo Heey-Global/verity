@@ -37,6 +37,6 @@ module.exports = {
   // reanimated needs under jest — see the comments in jest.resolver.js.
   resolver: '<rootDir>/jest.resolver.js',
   transformIgnorePatterns: [
-    'node_modules/(?!((jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|@unimodules/.*|unimodules|sentry-expo|native-base|react-native-svg|react-native-unistyles|react-native-nitro-modules|react-native-edge-to-edge|@shopify/flash-list|react-native-safe-area-context|react-native-gesture-handler|react-native-reanimated|react-native-worklets|react-native-keyboard-controller|react-native-screens|react-native-uitextview))',
+    'node_modules/(?!((jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|@unimodules/.*|unimodules|sentry-expo|native-base|react-native-svg|react-native-unistyles|react-native-nitro-modules|react-native-edge-to-edge|@shopify/flash-list|react-native-safe-area-context|react-native-gesture-handler|react-native-reanimated|react-native-worklets|react-native-keyboard-controller|react-native-screens|react-native-uitextview|@noble/.*))',
   ],
 };

@@ -37,6 +37,8 @@ export function useProjectConnections(client: VerityClient, projectId: string) {
   const [driveFolderNames, setDriveFolderNames] = useState<string[] | null>(null);
   /** The project's MCP servers the person's own turns may call; null until read. */
   const [mcpServers, setMcpServers] = useState<ProjectMcpServer[] | null>(null);
+  /** How many secrets stored in Verity the person sees; null without the Safe or Code. */
+  const [secretCount, setSecretCount] = useState<number | null>(null);
   useFocusEffect(
     useCallback(() => {
       let active = true;
@@ -56,6 +58,7 @@ export function useProjectConnections(client: VerityClient, projectId: string) {
         Promise.resolve().then(() => client.networkShares.listConnections()),
         Promise.resolve().then(() => client.networkShares.listProjectFolders(projectId)),
         Promise.resolve().then(() => client.projectMcp.listServers(projectId)),
+        Promise.resolve().then(() => client.safeSecrets.list(projectId)),
       ]).then((results) => {
         if (!active) return;
         const [
@@ -74,7 +77,11 @@ export function useProjectConnections(client: VerityClient, projectId: string) {
           shareConnections,
           sharedFolders,
           ownMcpServers,
+          safeSecrets,
         ] = results;
+        setSecretCount(
+          safeSecrets.status === 'fulfilled' ? safeSecrets.value.secrets.length : null,
+        );
         setMcpServers(ownMcpServers.status === 'fulfilled' ? ownMcpServers.value : null);
         setShareFolders(sharedFolders.status === 'fulfilled' ? sharedFolders.value : null);
         setDopplerBindings(dopplerBound.status === 'fulfilled' ? dopplerBound.value : null);
@@ -132,6 +139,7 @@ export function useProjectConnections(client: VerityClient, projectId: string) {
     shareFolders,
     forgeConnections,
     mcpServers,
+    secretCount,
     refresh: useCallback(() => setConnectionRefresh((value) => value + 1), []),
   };
 }

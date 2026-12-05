@@ -405,3 +405,34 @@ it('explains a link that cannot come instead of preparing it, and still revokes'
   fireEvent.press(await screen.findByText('Revoke'));
   await waitFor(() => expect(revoke).toHaveBeenCalledWith('p1', invitation.id));
 });
+
+it('tells how many of the project’s secrets the chosen rights let the invitee’s agents use', async () => {
+  const usage = (value: string) => ({ usage: value });
+  const client = {
+    getProject: jest.fn().mockResolvedValue({
+      project: { id: 'p1', name: 'verity' },
+      viewer: { canExecute: true, canCode: true, canManage: true },
+    }),
+    networkShares: { listProjectFolders: jest.fn().mockResolvedValue([]) },
+    safeSecrets: {
+      list: jest.fn().mockResolvedValue({
+        viewerId: 'u-holger',
+        secrets: [usage('everyone'), usage('code'), usage('owner')],
+      }),
+    },
+  } as unknown as VerityClient;
+  render(<InviteView client={client} projectId="p1" code />);
+  fireEvent.changeText(screen.getByLabelText('Who are you inviting?'), 'Mia');
+  // Edit alone reaches the "everyone" secret; "Only me" never counts.
+  expect(
+    await screen.findByText(
+      'With these rights, Mia’s agents can use 1 secret of this project after approval. Mia never sees the values.',
+    ),
+  ).toBeOnTheScreen();
+  fireEvent.press(await screen.findByText('Can work with code'));
+  expect(
+    await screen.findByText(
+      'With these rights, Mia’s agents can use 2 secrets of this project after approval. Mia never sees the values.',
+    ),
+  ).toBeOnTheScreen();
+});
