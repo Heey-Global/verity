@@ -37,7 +37,7 @@ export function managedServerSecretDescription(seen: ReturnType<typeof managedSe
       const identity = workplaceSlug ? `workplace ${clean(workplaceSlug)}` : clean(connectionId);
       // A built-in secret (ADR 0035) is listed under its name; the Server marks it with
       // this connection id and keeps the Doppler shape for older apps.
-      if (connectionId === BUILTIN_SOURCE_CONNECTION_ID)
+      if (connectionId === BUILTIN_SOURCE_CONNECTION_ID && project === 'Verity')
         return `${clean(config)} · Stored in Verity`;
       return `Doppler · ${clean(project)} / ${clean(config)} · ${name} (${identity})`;
     }) ??

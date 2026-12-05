@@ -67,16 +67,15 @@ export function createBuiltinSecretReader(
       throw builtinSecretUnavailable(row.name, 'changed after approval; submit it again');
     if (row.owner.kind !== 'project' || !AGENT_USAGE_RULES.has(row.usage))
       throw builtinSecretUnavailable(row.name, 'is kept for a single person');
-    if (row.usage === 'code') {
-      let userId: string;
-      try {
-        userId = await personForCredential(store, projectId, await personId(person));
-      } catch {
-        throw builtinSecretUnavailable(row.name, 'needs a person who can work with code');
-      }
-      if (!(await store.hasProjectPermission(userId, projectId, 'code')))
-        throw builtinSecretUnavailable(row.name, 'needs a person who can work with code');
+    // Every rule needs a person; work without one only where the project allows it.
+    let userId: string;
+    try {
+      userId = await personForCredential(store, projectId, await personId(person));
+    } catch {
+      throw builtinSecretUnavailable(row.name, 'needs the person this work is done for');
     }
+    if (row.usage === 'code' && !(await store.hasProjectPermission(userId, projectId, 'code')))
+      throw builtinSecretUnavailable(row.name, 'needs a person who can work with code');
     const ownerKey = await store.safeSecrets.ownerKeyById(row.keyId);
     if (ownerKey === undefined) throw builtinSecretUnavailable(row.name, 'has no readable key');
     return {

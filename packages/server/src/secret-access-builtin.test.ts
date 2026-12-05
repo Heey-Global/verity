@@ -216,10 +216,15 @@ describe('the check when a built-in secret is read for use', () => {
     await expect(reader(options).read(input)).rejects.toThrow(message);
   });
 
-  it('refuses work without a person where the project does not allow it', async () => {
-    const { read } = reader();
-    await expect(read({ ...input, person: { userId: null } })).rejects.toThrow(
-      'can work with code',
-    );
-  });
+  // Doppler never serves work without a person in a shared project (ADR 0023 §3); a
+  // rule that asks for no right must not become the way around that.
+  it.each([{ row }, { row: { ...row, usage: 'everyone' as const } }])(
+    'refuses work without a person where the project does not allow it (%#)',
+    async (options) => {
+      const { read } = reader(options);
+      await expect(read({ ...input, person: { userId: null } })).rejects.toThrow(
+        'needs the person this work is done for',
+      );
+    },
+  );
 });
