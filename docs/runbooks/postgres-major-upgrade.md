@@ -135,6 +135,7 @@ find out which major the database container runs:
 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.managed.yml \
   --profile managed stop verity-updater
 FROM=18 TO=19 ID=<first eight characters of updateId>   # from the record
+: "${FROM:?}" "${TO:?}" "${ID:?}"                        # all three must be set
 docker inspect -f '{{.Config.Image}}' "$PG"             # postgres:<major>-alpine@…
 docker exec "$PG" psql -U verity -d verity -tAc 'show server_version'   # if it runs
 ```

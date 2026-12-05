@@ -282,14 +282,16 @@ try {
   // content sum this copy would have been switched in with the changed value.
   await scenario('a copy with one changed value is refused and put back', async () => {
     const stack = await deployment();
-    const tampering = injecting('upgrade-transfer', (spec) =>
-      spec.command
-        .at(-1)
-        .replace(
-          'echo transferred',
-          `psql -X -q -w -v ON_ERROR_STOP=1 -h "$NEW" -d "$OLDDB" -c "update items set name = 'changed' where id = 1"\necho transferred`,
-        ),
-    );
+    const tampering = injecting('upgrade-transfer', (spec) => {
+      const script = spec.command.at(-1);
+      const tampered = script.replace(
+        'echo transferred',
+        `psql -X -q -w -v ON_ERROR_STOP=1 -h "$NEW" -d "$OLDDB" -c "update items set name = 'changed' where id = 1"\necho transferred`,
+      );
+      // A reworded transfer script would make this a copy without the change.
+      assert.notEqual(tampered, script, 'the transfer script no longer ends with its marker');
+      return tampered;
+    });
     await assert.rejects(
       runPostgresMajorUpgrade({ ...(await stack.options()), docker: tampering }),
       /does not match the original/,
