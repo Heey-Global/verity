@@ -28,8 +28,8 @@ import { maintainedImage, readPostgresTargets, upgradeFrom } from './postgres-su
  * 1. `stage`   — a staging server of the target major initialises
  *                `.verity-upgrade-<to>/docker`, receives `pg_dumpall --globals-only`
  *                and `pg_dump --create` of the old cluster, and must then match the old
- *                cluster's fingerprint (tables and row counts, columns, constraints,
- *                indexes, sequences, roles, settings, extensions, functions).
+ *                cluster's fingerprint (tables with row counts and content, columns,
+ *                constraints, indexes, sequences, roles, settings, extensions, functions).
  * 2. `switch`  — the staging directory becomes `<to>/` and the database container is
  *                recreated on the target image with that image's `PGDATA`.
  * 3. `release` — once the Server is activated against the new major, the old directory
@@ -427,10 +427,19 @@ export const POSTGRES_UPGRADE_SCRIPTS = {
   root: DATA_ROOT,
 } as const;
 
-/** One fingerprint line for a cluster; equal lines mean the same logical content. */
+/**
+ * One fingerprint line for a cluster; equal lines mean the same logical content.
+ *
+ * Each table contributes its row count and a content sum: the first 60 bits of every
+ * row's md5, added up. A sum is independent of row order, which a dump and restore does
+ * not keep, and PostgreSQL folds it row by row, so no table is ever held in memory.
+ * Counts and structure alone would pass a copy in which a single value changed.
+ */
 const FINGERPRINT_QUERY = `with items(x) as (
   select 'table:' || n.nspname || '.' || c.relname || '=' ||
-    (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', n.nspname, c.relname), false, true, '')))[1]::text
+    (xpath('/row/c/text()', query_to_xml(format(
+      'select count(*) || '':'' || coalesce(sum((''x'' || left(md5(t::text), 15))::bit(60)::bigint), 0) as c from %I.%I t',
+      n.nspname, c.relname), false, true, '')))[1]::text
   from pg_class c join pg_namespace n on n.oid = c.relnamespace
   where c.relkind in ('r', 'p') and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_(toast|temp)'
   union all
@@ -664,6 +673,19 @@ function client(
   );
 }
 
+/**
+ * The row text the content sum hashes depends on session settings; pinned, so both
+ * majors render every value identically instead of following the server's defaults.
+ */
+const FINGERPRINT_OPTIONS =
+  'PGOPTIONS=-c TimeZone=UTC -c DateStyle=ISO,YMD -c IntervalStyle=postgres -c extra_float_digits=3 -c bytea_output=hex -c lc_monetary=C';
+
+/** The comparison the staging check runs, for tests against a real PostgreSQL. */
+export const POSTGRES_UPGRADE_FINGERPRINT = {
+  query: FINGERPRINT_QUERY,
+  options: FINGERPRINT_OPTIONS.slice('PGOPTIONS='.length),
+} as const;
+
 async function fingerprint(
   context: Context,
   role: string,
@@ -675,7 +697,7 @@ async function fingerprint(
     role,
     image,
     ['psql', '-X', '-w', '-h', host, '-d', context.address.database, '-tAc', FINGERPRINT_QUERY],
-    [],
+    [FINGERPRINT_OPTIONS],
     QUERY_TIMEOUT_MS,
   );
   const match = /fingerprint:[0-9]+:[0-9a-f]{32}/.exec(output);

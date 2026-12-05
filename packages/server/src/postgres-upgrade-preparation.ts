@@ -1,0 +1,233 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, open, readFile, rename } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { z } from 'zod';
+import type { UpdateOperation } from './self-update/update-operation.js';
+
+/**
+ * The Server's half of a PostgreSQL major upgrade (ADR 0008 D14, ADR 0025): a fresh
+ * `pre-update` snapshot first, while Verity still serves normally, and only then the
+ * request to the Updater. A failed snapshot stops here, before anything changed; the
+ * administrator may repeat the request explicitly without one, which is recorded.
+ *
+ * The record is a file beside the Server's data because it has to outlive the upgrade's
+ * own restart: afterwards it still says whether that upgrade was backed.
+ */
+
+/** The snapshot that preceded the hand-over, or why there was none. */
+export type PreparationBackup = 'captured' | 'skipped' | 'unavailable';
+/** Closed codes: a device learns what happened, not the destination's error text. */
+export type PreparationFailure =
+  'backup-failed' | 'backup-interrupted' | 'upgrade-refused' | 'updater-unavailable';
+
+export interface PostgresUpgradePreparationView {
+  readonly idempotencyKey: string;
+  readonly toMajor: number;
+  readonly state: 'backing-up' | 'failed' | 'handed-over';
+  readonly backup: PreparationBackup | null;
+  readonly failure: PreparationFailure | null;
+  /** The Updater's operation, once it accepted the request. */
+  readonly updateId: string | null;
+  readonly updatedAt: string;
+}
+
+const recordSchema = z
+  .object({
+    format: z.literal(1),
+    idempotencyKey: z.string().max(128),
+    toMajor: z.number().int(),
+    state: z.enum(['backing-up', 'failed', 'handed-over']),
+    backup: z.enum(['captured', 'skipped', 'unavailable']).nullable(),
+    failure: z
+      .enum(['backup-failed', 'backup-interrupted', 'upgrade-refused', 'updater-unavailable'])
+      .nullable(),
+    updateId: z.string().max(128).nullable(),
+    updatedAt: z.string().max(64),
+  })
+  .strict();
+type PreparationRecord = z.infer<typeof recordSchema>;
+
+export interface PreUpdateBackup {
+  takesPreUpdateSnapshots(): Promise<boolean>;
+  capturePreUpdate(signal?: AbortSignal): Promise<void>;
+}
+
+export interface PostgresUpgradePreparationOptions {
+  /** Where the record lives; without one it is kept in memory only. */
+  readonly file?: string | undefined;
+  readonly backup?: PreUpdateBackup | undefined;
+  readonly handOver: (input: {
+    readonly idempotencyKey: string;
+    readonly toMajor: number;
+  }) => Promise<UpdateOperation>;
+  /** Classifies a hand-over error: a refusal by the Updater, or an Updater that is away. */
+  readonly refused: (error: unknown) => boolean;
+  readonly onError?: (error: unknown) => void;
+  readonly now?: () => number;
+}
+
+export class PreparationInProgressError extends Error {
+  constructor() {
+    super('another PostgreSQL upgrade is being prepared');
+    this.name = 'PreparationInProgressError';
+  }
+}
+
+export interface PreparationRequest {
+  readonly idempotencyKey: string;
+  readonly toMajor: number;
+  /** The administrator chose to go on without a snapshot. */
+  readonly withoutBackup?: boolean | undefined;
+}
+
+export class PostgresUpgradePreparation {
+  private memory: PreparationRecord | null = null;
+  /** The key this process is preparing, from the snapshot through the hand-over; a
+   *  record still `backing-up` otherwise was left by a Server that stopped mid-backup. */
+  private preparing: string | null = null;
+  private queue: Promise<unknown> = Promise.resolve();
+  private readonly now: () => number;
+
+  constructor(private readonly options: PostgresUpgradePreparationOptions) {
+    this.now = options.now ?? Date.now;
+  }
+
+  /** Whether a request would be preceded by a snapshot. */
+  async takesBackup(): Promise<boolean> {
+    return (await this.options.backup?.takesPreUpdateSnapshots().catch(() => false)) ?? false;
+  }
+
+  async status(): Promise<PostgresUpgradePreparationView | null> {
+    const record = await this.read();
+    if (record === null) return null;
+    const { format: _format, ...view } = record;
+    if (record.state === 'backing-up' && this.preparing !== record.idempotencyKey)
+      return { ...view, state: 'failed', failure: 'backup-interrupted' };
+    return view;
+  }
+
+  /**
+   * Start or join the upgrade named by the key. Resolves with the Updater's operation
+   * once it has the request, or with `null` while the snapshot is still being taken.
+   * Requests run one at a time, so two devices cannot both start a snapshot.
+   */
+  request(input: PreparationRequest): Promise<{
+    operation: UpdateOperation | null;
+    preparation: PostgresUpgradePreparationView | null;
+  }> {
+    const work = this.queue.then(() => this.accept(input));
+    this.queue = work.catch(() => undefined);
+    return work;
+  }
+
+  private async accept(input: PreparationRequest): Promise<{
+    operation: UpdateOperation | null;
+    preparation: PostgresUpgradePreparationView | null;
+  }> {
+    if (this.preparing !== null) {
+      if (this.preparing !== input.idempotencyKey) throw new PreparationInProgressError();
+      return { operation: null, preparation: await this.status() };
+    }
+    const current = await this.read();
+    // A repeated request for an upgrade already handed over joins it: the Updater
+    // answers the same key with the same operation.
+    const joined = current?.idempotencyKey === input.idempotencyKey ? current : null;
+    let backup: PreparationBackup;
+    if (joined?.state === 'handed-over') backup = joined.backup ?? 'unavailable';
+    else if (input.withoutBackup === true) backup = 'skipped';
+    else if (await this.takesBackup()) {
+      await this.capture(input);
+      return { operation: null, preparation: await this.status() };
+    } else backup = 'unavailable';
+    const operation = await this.options.handOver({
+      idempotencyKey: input.idempotencyKey,
+      toMajor: input.toMajor,
+    });
+    await this.write(this.record(input, 'handed-over', backup, null, operation.updateId));
+    return { operation, preparation: await this.status() };
+  }
+
+  /** Recorded before it starts, then run on its own: a snapshot takes minutes. */
+  private async capture(input: PreparationRequest): Promise<void> {
+    await this.write(this.record(input, 'backing-up', null, null, null));
+    this.preparing = input.idempotencyKey;
+    const settle = async (): Promise<void> => {
+      try {
+        await this.options.backup!.capturePreUpdate();
+      } catch (error) {
+        this.options.onError?.(error);
+        await this.write(this.record(input, 'failed', null, 'backup-failed', null));
+        return;
+      }
+      try {
+        const operation = await this.options.handOver(input);
+        await this.write(this.record(input, 'handed-over', 'captured', null, operation.updateId));
+      } catch (error) {
+        this.options.onError?.(error);
+        const failure = this.options.refused(error) ? 'upgrade-refused' : 'updater-unavailable';
+        await this.write(this.record(input, 'failed', 'captured', failure, null));
+      }
+    };
+    void settle()
+      .catch((error: unknown) => this.options.onError?.(error))
+      .finally(() => {
+        this.preparing = null;
+      });
+  }
+
+  private record(
+    input: PreparationRequest,
+    state: PreparationRecord['state'],
+    backup: PreparationBackup | null,
+    failure: PreparationFailure | null,
+    updateId: string | null,
+  ): PreparationRecord {
+    return {
+      format: 1,
+      idempotencyKey: input.idempotencyKey,
+      toMajor: input.toMajor,
+      state,
+      backup,
+      failure,
+      updateId,
+      updatedAt: new Date(this.now()).toISOString(),
+    };
+  }
+
+  private async read(): Promise<PreparationRecord | null> {
+    const file = this.options.file;
+    if (file === undefined) return this.memory;
+    let text: string;
+    try {
+      text = await readFile(file, 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw error;
+    }
+    let json: unknown;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      return null;
+    }
+    const parsed = recordSchema.safeParse(json);
+    // A damaged record only ever described an earlier attempt; it never blocks a new one.
+    return parsed.success ? parsed.data : null;
+  }
+
+  private async write(record: PreparationRecord): Promise<void> {
+    this.memory = record;
+    const file = this.options.file;
+    if (file === undefined) return;
+    await mkdir(dirname(file), { recursive: true });
+    const temp = `${file}.${randomUUID()}.tmp`;
+    const handle = await open(temp, 'wx', 0o600);
+    try {
+      await handle.writeFile(JSON.stringify(record));
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await rename(temp, file);
+  }
+}

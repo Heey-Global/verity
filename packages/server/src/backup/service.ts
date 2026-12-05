@@ -9,6 +9,7 @@ import { lstat, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PoolClient } from 'pg';
 import { captureInstallation } from './capture.js';
+import type { BackupKind } from './format.js';
 import { BackupDestination, BackupSpaceError } from './destination.js';
 import { readCaptureInventory, UNASSIGNED_BACKUP_SCOPE } from './inventory.js';
 import { requestBackupIdentity } from './identity-request.js';
@@ -33,6 +34,24 @@ import { retireBackupIdentity } from './identity-request.js';
 import { BackupStateStore, type BackupState } from './state.js';
 import { BackupProbeJobs, probeVerificationAlerts, type ProbeJob } from './probe-jobs.js';
 import { createProbeExecution, type ProbeRuntimeOptions } from './probe-runtime.js';
+
+/** ADR 0025: the pre-update snapshot gets one hour, against six for a scheduled run. */
+const PRE_UPDATE_TIMEOUT_MS = 60 * 60 * 1000;
+
+/** Rejects once `signal` aborts; never resolves otherwise. */
+function abortion(signal: AbortSignal): Promise<never> {
+  return new Promise((_resolve, reject) => {
+    const fail = (): void => {
+      try {
+        signal.throwIfAborted();
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    };
+    if (signal.aborted) fail();
+    else signal.addEventListener('abort', fail, { once: true });
+  });
+}
 
 interface BackupServiceStore extends BackupRevocationOutboxStore {
   setBackupJournaling(enabled: boolean): Promise<void>;
@@ -69,6 +88,7 @@ export class BackupService {
   private active: Promise<unknown> | undefined;
   private timer: ReturnType<typeof setInterval> | undefined;
   private closed = false;
+  private preUpdateCapturing = false;
   private healthActive: Promise<void> | undefined;
   private readonly unsubscribeRevocations: () => void;
   private revocationActive: Promise<void> | undefined;
@@ -93,27 +113,28 @@ export class BackupService {
       capture: async (signal) => {
         await this.capture(signal);
       },
-      maintain: async () => {
-        const current = await this.configured();
-        try {
-          await maintainBackupGenerations(
-            this.state.root,
-            this.destination,
-            current,
-            Date.now(),
-            async () => !(await this.configured()).schedule.paused,
-          );
-          await this.alerts.maintenanceFailed(false);
-        } catch (error) {
-          await this.alerts.maintenanceFailed(true);
-          throw error;
-        }
-      },
+      maintain: () => this.maintain(),
       syncRevocations: () => this.syncRevocations(),
     });
     this.unsubscribeRevocations = options.store.subscribeBackupRevocations(() =>
       this.syncRevocations(),
     );
+  }
+  private async maintain(): Promise<void> {
+    const current = await this.configured();
+    try {
+      await maintainBackupGenerations(
+        this.state.root,
+        this.destination,
+        current,
+        Date.now(),
+        async () => !(await this.configured()).schedule.paused,
+      );
+      await this.alerts.maintenanceFailed(false);
+    } catch (error) {
+      await this.alerts.maintenanceFailed(true);
+      throw error;
+    }
   }
   private syncRevocations(): Promise<void> {
     if (this.closed) return Promise.resolve();
@@ -408,7 +429,7 @@ export class BackupService {
       signal,
     });
   }
-  private async capture(signal: AbortSignal): Promise<void> {
+  private async capture(signal: AbortSignal, kind: BackupKind = 'scheduled'): Promise<void> {
     await this.resumeReplacement();
     const current = await this.configured();
     const combined = AbortSignal.any([signal, this.shutdown.signal]);
@@ -422,7 +443,7 @@ export class BackupService {
       release: this.options.release,
       schema: this.options.schema,
       architecture: this.options.architecture,
-      kind: 'scheduled',
+      kind,
       onEstimate: (bytes) => this.alerts.estimate(bytes),
       connect: this.options.connect,
       repository: this.repository(current),
@@ -435,6 +456,46 @@ export class BackupService {
           path,
         ),
       signal: combined,
+    });
+  }
+  /** Whether an update would be preceded by a snapshot: backups are set up and running. */
+  async takesPreUpdateSnapshots(): Promise<boolean> {
+    const current = await this.state.load();
+    return current !== undefined && !current.schedule.paused;
+  }
+  /**
+   * Capture one `pre-update` snapshot now (ADR 0025), resolving once it is committed.
+   *
+   * A scheduled capture, probe or setup step that is already running is waited for, never
+   * run beside: both hold the repository lock, and the second would only fail. The wait
+   * counts against the same one-hour limit, so a stuck scheduled run cannot hold an
+   * update for its own six hours.
+   */
+  async capturePreUpdate(signal?: AbortSignal): Promise<void> {
+    if (this.closed) throw new Error('Backup service is closed');
+    const limit = AbortSignal.timeout(PRE_UPDATE_TIMEOUT_MS);
+    const combined = AbortSignal.any(signal ? [limit, signal] : [limit]);
+    for (let busy = this.active; busy !== undefined; busy = this.active) {
+      await Promise.race([busy.catch(() => undefined), abortion(combined)]);
+    }
+    combined.throwIfAborted();
+    await this.run(async () => {
+      this.preUpdateCapturing = true;
+      try {
+        await this.capture(combined, 'pre-update');
+        combined.throwIfAborted();
+      } finally {
+        this.preUpdateCapturing = false;
+      }
+      // A committed snapshot is a committed snapshot: it settles staleness and failure
+      // alerts exactly as a scheduled one does.
+      const finished = await this.state.update((current) => ({
+        ...current,
+        schedule: { ...current.schedule, lastSuccess: Date.now(), failures: 0 },
+      }));
+      // Retention keeps the last two pre-update snapshots; a failure here does not undo
+      // the snapshot just written, and the alert reports it.
+      if (!finished.schedule.paused) await this.maintain().catch(this.options.onError);
     });
   }
   async startProbe(recoveryKey: string): Promise<ProbeJob> {
@@ -488,7 +549,7 @@ export class BackupService {
           paused: current.schedule.paused,
           intervalMs: current.schedule.intervalMs,
           lastSuccess: current.schedule.lastSuccess,
-          capturing: this.scheduler.capturing,
+          capturing: this.scheduler.capturing || this.preUpdateCapturing,
           keyGeneration: current.keyGeneration,
           lastProbe: current.lastProbe,
           probe: this.probes?.status() ?? null,

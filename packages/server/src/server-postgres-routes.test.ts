@@ -1,4 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AuthTokenRegistry } from './auth.js';
 import {
@@ -8,6 +11,7 @@ import {
 import type { UpdateOperation } from './self-update/update-operation.js';
 import type { PostgresUpgradeView } from './self-update/updater-postgres.js';
 import { UpdaterRequestError } from './self-update/updater-status.js';
+import type { PreUpdateBackup } from './postgres-upgrade-preparation.js';
 import { registerServerPostgresRoutes } from './server-postgres-routes.js';
 import type { ServerUpdateController } from './server-update-routes.js';
 
@@ -51,10 +55,16 @@ afterEach(async () => Promise.all(apps.splice(0).map((app) => app.close())));
 
 type Overrides = { [K in keyof ServerUpdateController]?: ServerUpdateController[K] | undefined };
 
-function routes(controller: Overrides | undefined, paired = true) {
+function routes(
+  controller: Overrides | undefined,
+  paired = true,
+  extra: { backup?: PreUpdateBackup; dataRoot?: string } = {},
+) {
   const app = Fastify();
   apps.push(app);
   registerServerPostgresRoutes(app, {
+    ...(extra.backup === undefined ? {} : { backup: { service: extra.backup } }),
+    ...(extra.dataRoot === undefined ? {} : { dataRoot: extra.dataRoot }),
     authRegistry: { isEnabled: () => paired } as unknown as AuthTokenRegistry,
     serverUpdateController:
       controller === undefined
@@ -85,6 +95,8 @@ describe('GET /server/postgres', () => {
       support: 'supported',
       offer: { toMajor: 19 },
       upgrade: null,
+      backup: false,
+      preparation: null,
     });
     expect(response.body).not.toContain('sha256');
   });
@@ -147,7 +159,11 @@ describe('POST /server/postgres/upgrade', () => {
     const requestPostgresUpgrade = vi.fn(async () => operation);
     const response = await upgrade(routes({ requestPostgresUpgrade }), body);
     expect(response.statusCode).toBe(202);
-    expect(response.json()).toEqual({ operation });
+    expect(response.json()).toMatchObject({
+      operation,
+      // Backups are not set up here: the upgrade goes ahead, recorded as unbacked.
+      preparation: { state: 'handed-over', backup: 'unavailable', updateId: operation.updateId },
+    });
     expect(requestPostgresUpgrade).toHaveBeenCalledWith(body);
   });
 
@@ -180,5 +196,138 @@ describe('POST /server/postgres/upgrade', () => {
     });
     expect((await upgrade(app, body)).statusCode).toBe(503);
     expect((await upgrade(routes(undefined), body)).statusCode).toBe(503);
+  });
+});
+
+describe('the pre-update backup', () => {
+  const upgrade = (app: FastifyInstance, payload: object) =>
+    app.inject({ method: 'POST', url: '/server/postgres/upgrade', payload });
+  const body = { idempotencyKey: 'pg-upgrade-1', toMajor: 19 };
+  const preparationOf = async (app: FastifyInstance) =>
+    (await status(app)).json<{ backup: boolean; preparation: Record<string, unknown> | null }>();
+
+  /** A backup service whose snapshot finishes when the test says so. */
+  function backupService(enabled = true) {
+    let finish!: (error?: Error) => void;
+    const capturePreUpdate = vi.fn(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          finish = (error) => (error ? reject(error) : resolve());
+        }),
+    );
+    return {
+      service: { takesPreUpdateSnapshots: async () => enabled, capturePreUpdate },
+      finish: (error?: Error) => finish(error),
+    };
+  }
+
+  it('takes the snapshot before the Updater hears of the upgrade', async () => {
+    const backup = backupService();
+    const requestPostgresUpgrade = vi.fn(async () => operation);
+    const app = routes({ requestPostgresUpgrade }, true, { backup: backup.service });
+    expect((await preparationOf(app)).backup).toBe(true);
+    const accepted = await upgrade(app, body);
+    expect(accepted.statusCode).toBe(202);
+    expect(accepted.json()).toMatchObject({
+      operation: null,
+      preparation: { state: 'backing-up', backup: null },
+    });
+    // A repeated tap joins the snapshot already running instead of starting another.
+    expect((await upgrade(app, body)).json()).toMatchObject({ operation: null });
+    expect(backup.service.capturePreUpdate).toHaveBeenCalledOnce();
+    expect(requestPostgresUpgrade).not.toHaveBeenCalled();
+    backup.finish();
+    await vi.waitFor(async () =>
+      expect((await preparationOf(app)).preparation).toMatchObject({
+        state: 'handed-over',
+        backup: 'captured',
+        updateId: operation.updateId,
+      }),
+    );
+    expect(requestPostgresUpgrade).toHaveBeenCalledWith(body);
+  });
+
+  it('stops on a failed snapshot and goes on only when asked to, recorded as unbacked', async () => {
+    const backup = backupService();
+    const requestPostgresUpgrade = vi.fn(async () => operation);
+    const app = routes({ requestPostgresUpgrade }, true, { backup: backup.service });
+    await upgrade(app, body);
+    backup.finish(new Error('/run/verity-backups is full'));
+    await vi.waitFor(async () =>
+      expect((await preparationOf(app)).preparation).toMatchObject({
+        state: 'failed',
+        failure: 'backup-failed',
+      }),
+    );
+    // The reason is a closed code; the destination's own error stays on the Server.
+    expect((await status(app)).body).not.toContain('verity-backups');
+    expect(requestPostgresUpgrade).not.toHaveBeenCalled();
+    const unbacked = await upgrade(app, { ...body, withoutBackup: true });
+    expect(unbacked.statusCode).toBe(202);
+    expect(unbacked.json()).toMatchObject({
+      operation,
+      preparation: { state: 'handed-over', backup: 'skipped' },
+    });
+    expect(backup.service.capturePreUpdate).toHaveBeenCalledOnce();
+  });
+
+  it('refuses a second upgrade while one is being backed up', async () => {
+    const backup = backupService();
+    const app = routes({}, true, { backup: backup.service });
+    await upgrade(app, body);
+    const second = await upgrade(app, { ...body, idempotencyKey: 'pg-upgrade-2' });
+    expect(second.statusCode).toBe(409);
+    expect(second.json()).toEqual({ error: 'operation-in-progress' });
+    backup.finish();
+  });
+
+  it('records a refusal that arrives after the snapshot', async () => {
+    const backup = backupService();
+    const app = routes(
+      { requestPostgresUpgrade: () => Promise.reject(new UpdaterRequestError(409, 'not-offered')) },
+      true,
+      { backup: backup.service },
+    );
+    await upgrade(app, body);
+    backup.finish();
+    await vi.waitFor(async () =>
+      expect((await preparationOf(app)).preparation).toMatchObject({
+        state: 'failed',
+        backup: 'captured',
+        failure: 'upgrade-refused',
+      }),
+    );
+  });
+
+  it('takes no snapshot while backups are paused or not set up', async () => {
+    const backup = backupService(false);
+    const requestPostgresUpgrade = vi.fn(async () => operation);
+    const app = routes({ requestPostgresUpgrade }, true, { backup: backup.service });
+    expect((await preparationOf(app)).backup).toBe(false);
+    expect((await upgrade(app, body)).json()).toMatchObject({
+      operation,
+      preparation: { backup: 'unavailable' },
+    });
+    expect(backup.service.capturePreUpdate).not.toHaveBeenCalled();
+  });
+
+  it('ends a snapshot that a Server restart cut off', async () => {
+    const dataRoot = await mkdtemp(join(tmpdir(), 'pg-preparation-'));
+    try {
+      const backup = backupService();
+      const before = routes({}, true, { backup: backup.service, dataRoot });
+      await upgrade(before, body);
+      // A new Server process on the same data: nobody is taking that snapshot any more.
+      const after = routes({}, true, { backup: backupService().service, dataRoot });
+      expect((await preparationOf(after)).preparation).toMatchObject({
+        idempotencyKey: body.idempotencyKey,
+        state: 'failed',
+        failure: 'backup-interrupted',
+      });
+      // Stops the stand-in for the Server that went away.
+      backup.finish(new Error('stopped'));
+    } finally {
+      await rm(dataRoot, { recursive: true, force: true });
+    }
   });
 });

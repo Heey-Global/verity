@@ -23,6 +23,7 @@ import {
 } from './support/settingsHarness';
 
 const ID = '0b6f1d6e-7f3a-4c55-9a51-2f1a3c4d5e6f';
+const KEY = 'postgres-upgrade-1';
 const SERVER = `ghcr.io/heey-global/verity/verity-server@sha256:${'a'.repeat(64)}`;
 const on18: ServerDatabase = {
   running: { major: 18, version: '18.7' },
@@ -31,6 +32,8 @@ const on18: ServerDatabase = {
   support: 'supported',
   offer: { toMajor: 19 },
   upgrade: null,
+  backup: true,
+  preparation: null,
 };
 const operation = (
   phase: ServerUpdateOperation['phase'],
@@ -56,6 +59,18 @@ const upgrade = (phase: string, failure: string | null = null) => ({
   phase,
   failure,
   updatedAt: '2026-12-05T08:00:00.000Z',
+});
+/** What the Server answers once the Updater has the request. */
+const accepted = (op: ServerUpdateOperation) => ({ operation: op, preparation: null });
+const preparation = (change: Partial<NonNullable<ServerDatabase['preparation']>> = {}) => ({
+  idempotencyKey: KEY,
+  toMajor: 19,
+  state: 'backing-up' as const,
+  backup: null,
+  failure: null,
+  updateId: null,
+  updatedAt: '2026-12-05T08:00:00.000Z',
+  ...change,
 });
 const updates = (op: ServerUpdateOperation | null) => ({
   state: 'up-to-date',
@@ -110,7 +125,9 @@ describe('the Database group', () => {
 
 describe('a major upgrade started from the app', () => {
   it('asks first, then reads an unreachable Verity as the transfer', async () => {
-    const requestPostgresUpgrade = jest.fn().mockResolvedValue(operation('requested', 'preparing'));
+    const requestPostgresUpgrade = jest
+      .fn()
+      .mockResolvedValue(accepted(operation('requested', 'preparing')));
     const client = open({
       getServerDatabase: jest.fn().mockResolvedValue(on18),
       getServerUpdates: jest.fn().mockResolvedValue(updates(null)),
@@ -125,7 +142,7 @@ describe('a major upgrade started from the app', () => {
     expect(await screen.findByText('Upgrading database')).toBeTruthy();
     expect(requestPostgresUpgrade).toHaveBeenCalledWith(expect.objectContaining({ toMajor: 19 }));
     expect(screen.getByText('PostgreSQL 18 → 19')).toBeTruthy();
-    expect(screen.getByLabelText('Phase 2 of 3: Transfer data')).toBeTruthy();
+    expect(screen.getByLabelText('Phase 3 of 4: Transfer data')).toBeTruthy();
   });
 
   // The operation completes either way: the Server image is the same on both sides.
@@ -137,7 +154,9 @@ describe('a major upgrade started from the app', () => {
     open({
       getServerDatabase,
       getServerUpdates: jest.fn().mockResolvedValue(updates(operation('completed', 'completed'))),
-      requestPostgresUpgrade: jest.fn().mockResolvedValue(operation('requested', 'preparing')),
+      requestPostgresUpgrade: jest
+        .fn()
+        .mockResolvedValue(accepted(operation('requested', 'preparing'))),
     });
     fireEvent.press(await screen.findByText('Upgrade'));
     fireEvent.press(await screen.findByText('Start upgrade'));
@@ -166,7 +185,9 @@ describe('a major upgrade started from the app', () => {
     open({
       getServerDatabase,
       getServerUpdates: jest.fn().mockResolvedValue(updates(operation('completed', 'completed'))),
-      requestPostgresUpgrade: jest.fn().mockResolvedValue(operation('requested', 'preparing')),
+      requestPostgresUpgrade: jest
+        .fn()
+        .mockResolvedValue(accepted(operation('requested', 'preparing'))),
     });
     fireEvent.press(await screen.findByText('Upgrade'));
     fireEvent.press(await screen.findByText('Start upgrade'));
@@ -185,7 +206,9 @@ describe('the maintenance window', () => {
     open({
       getServerDatabase,
       getServerUpdates: jest.fn().mockRejectedValue(new Error('503')),
-      requestPostgresUpgrade: jest.fn().mockResolvedValue(operation('requested', 'preparing')),
+      requestPostgresUpgrade: jest
+        .fn()
+        .mockResolvedValue(accepted(operation('requested', 'preparing'))),
     });
     fireEvent.press(await screen.findByText('Upgrade'));
     fireEvent.press(await screen.findByText('Start upgrade'));
@@ -210,7 +233,9 @@ describe('an upgrade whose record does not settle', () => {
     open({
       getServerDatabase,
       getServerUpdates: jest.fn().mockResolvedValue(updates(operation('completed', 'completed'))),
-      requestPostgresUpgrade: jest.fn().mockResolvedValue(operation('requested', 'preparing')),
+      requestPostgresUpgrade: jest
+        .fn()
+        .mockResolvedValue(accepted(operation('requested', 'preparing'))),
     });
     fireEvent.press(await screen.findByText('Upgrade'));
     fireEvent.press(await screen.findByText('Start upgrade'));
@@ -277,12 +302,114 @@ describe('trying again', () => {
     open({
       getServerDatabase,
       getServerUpdates: jest.fn().mockResolvedValue(updates(operation('completed', 'completed'))),
-      requestPostgresUpgrade: jest.fn().mockResolvedValue(operation('requested', 'preparing')),
+      requestPostgresUpgrade: jest
+        .fn()
+        .mockResolvedValue(accepted(operation('requested', 'preparing'))),
     });
     fireEvent.press(await screen.findByText('Upgrade'));
     fireEvent.press(await screen.findByText('Start upgrade'));
     fireEvent.press(await screen.findByText('Try again'));
     expect(await screen.findByText('This upgrade is not offered right now.')).toBeTruthy();
     expect(screen.queryByText('Upgrade to PostgreSQL 19?')).toBeNull();
+  });
+});
+
+describe('the backup before an upgrade', () => {
+  /** Starts the upgrade from the card; the Server answers while it takes the backup. */
+  async function startWithBackup(getServerDatabase: jest.Mock) {
+    const requestPostgresUpgrade = jest
+      .fn()
+      .mockImplementation(({ idempotencyKey }) =>
+        Promise.resolve({ operation: null, preparation: preparation({ idempotencyKey }) }),
+      );
+    const client = open({
+      getServerDatabase,
+      getServerUpdates: jest.fn().mockResolvedValue(updates(null)),
+      requestPostgresUpgrade,
+    });
+    fireEvent.press(await screen.findByText('Upgrade'));
+    expect(await screen.findByText(/Verity creates a fresh encrypted backup first/)).toBeTruthy();
+    fireEvent.press(screen.getByText('Start upgrade'));
+    expect(await screen.findByText('Creating backup')).toBeTruthy();
+    const key = (requestPostgresUpgrade.mock.calls[0]![0] as { idempotencyKey: string })
+      .idempotencyKey;
+    return { client, requestPostgresUpgrade, key };
+  }
+
+  it('shows the backup as the first step while Verity stays online', async () => {
+    const getServerDatabase = jest.fn().mockResolvedValue(on18);
+    const { client, key } = await startWithBackup(getServerDatabase);
+    expect(screen.getByLabelText('Phase 1 of 4: Backup')).toBeTruthy();
+    expect(screen.getByText('Verity stays online while the encrypted backup runs.')).toBeTruthy();
+    // The Server hands over once the backup is committed; the operation takes it from there.
+    getServerDatabase.mockResolvedValue({
+      ...on18,
+      preparation: preparation({ idempotencyKey: key, state: 'handed-over', updateId: ID }),
+    });
+    (client.getServerUpdates as jest.Mock).mockResolvedValue(
+      updates(operation('pulling', 'preparing')),
+    );
+    expect(await screen.findByText('Upgrading database', {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.getByLabelText('Phase 2 of 4: Download')).toBeTruthy();
+  });
+
+  it('offers going on without a backup after it failed, and nothing else', async () => {
+    const getServerDatabase = jest.fn().mockResolvedValue(on18);
+    const { requestPostgresUpgrade, key } = await startWithBackup(getServerDatabase);
+    getServerDatabase.mockResolvedValue({
+      ...on18,
+      preparation: preparation({ idempotencyKey: key, state: 'failed', failure: 'backup-failed' }),
+    });
+    expect(await screen.findByText('Backup failed', {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.getByText(/Verity is still running on PostgreSQL 18/)).toBeTruthy();
+    requestPostgresUpgrade.mockResolvedValue(accepted(operation('requested', 'preparing')));
+    fireEvent.press(screen.getByText('Upgrade without backup'));
+    await waitFor(() =>
+      expect(requestPostgresUpgrade).toHaveBeenLastCalledWith({
+        idempotencyKey: key,
+        toMajor: 19,
+        withoutBackup: true,
+      }),
+    );
+    expect(await screen.findByText('Upgrading database')).toBeTruthy();
+  });
+
+  it('closes on Cancel after a failed backup without starting anything', async () => {
+    const getServerDatabase = jest.fn().mockResolvedValue(on18);
+    const { requestPostgresUpgrade, key } = await startWithBackup(getServerDatabase);
+    getServerDatabase.mockResolvedValue({
+      ...on18,
+      preparation: preparation({ idempotencyKey: key, state: 'failed', failure: 'backup-failed' }),
+    });
+    fireEvent.press(await screen.findByText('Cancel', {}, { timeout: 5000 }));
+    await waitFor(() => expect(screen.queryByText('Backup failed')).toBeNull());
+    expect(requestPostgresUpgrade).toHaveBeenCalledTimes(1);
+  });
+
+  it('warns before an upgrade that takes no backup', async () => {
+    const requestPostgresUpgrade = jest
+      .fn()
+      .mockResolvedValue(accepted(operation('requested', 'preparing')));
+    open({
+      getServerDatabase: jest.fn().mockResolvedValue({ ...on18, backup: false }),
+      getServerUpdates: jest.fn().mockResolvedValue(updates(null)),
+      requestPostgresUpgrade,
+    });
+    fireEvent.press(await screen.findByText('Upgrade'));
+    expect(
+      await screen.findByText(/No backup will be created. Backups are either off or paused./),
+    ).toBeTruthy();
+    fireEvent.press(screen.getByText('Upgrade without backup'));
+    await waitFor(() => expect(requestPostgresUpgrade).toHaveBeenCalled());
+    // The Server records it as unbacked by itself; the flag is for a failed backup only.
+    expect(requestPostgresUpgrade.mock.calls[0]![0]).not.toHaveProperty('withoutBackup');
+  });
+
+  it('shows a backup still running when the app is opened again', async () => {
+    open({
+      getServerDatabase: jest.fn().mockResolvedValue({ ...on18, preparation: preparation() }),
+      getServerUpdates: jest.fn().mockResolvedValue(updates(null)),
+    });
+    expect(await screen.findByText('Creating backup')).toBeTruthy();
   });
 });

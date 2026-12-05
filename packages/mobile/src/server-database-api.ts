@@ -29,6 +29,20 @@ const postgresUpgradeSchema = z.object({
 });
 export type PostgresUpgrade = z.infer<typeof postgresUpgradeSchema>;
 
+/** The Server's pre-update snapshot and hand-over to the Updater (ADR 0025). */
+const preparationSchema = z.object({
+  idempotencyKey: z.string(),
+  toMajor: major,
+  state: z.enum(['backing-up', 'failed', 'handed-over']),
+  backup: z.enum(['captured', 'skipped', 'unavailable']).nullable(),
+  failure: z
+    .enum(['backup-failed', 'backup-interrupted', 'upgrade-refused', 'updater-unavailable'])
+    .nullable(),
+  updateId: z.string().nullable(),
+  updatedAt: z.string(),
+});
+export type PostgresUpgradePreparation = z.infer<typeof preparationSchema>;
+
 export const serverDatabaseSchema = z.object({
   running: z.object({ major, version: z.string().nullable() }).nullable(),
   maintainedVersion: z.string().nullable(),
@@ -36,10 +50,18 @@ export const serverDatabaseSchema = z.object({
   support: z.enum(['supported', 'ending', 'unsupported']).nullable(),
   offer: z.object({ toMajor: major }).nullable(),
   upgrade: postgresUpgradeSchema.nullable(),
+  // A Server from before the pre-update backup takes none; the device warns as for one
+  // without backups set up.
+  backup: z.boolean().default(false),
+  preparation: preparationSchema.nullable().default(null),
 });
 export type ServerDatabase = z.infer<typeof serverDatabaseSchema>;
 
 type Request = (path: string, init: TransportRequestInit) => Promise<Response>;
+const acceptedUpgradeSchema = z.object({
+  operation: z.unknown().nullable(),
+  preparation: preparationSchema.nullable().optional(),
+});
 const channelSchema = z.object({ channel: z.enum(['stable', 'staging']) });
 
 /** The database calls and the update channel, bound to the client's `request`. */
@@ -69,18 +91,30 @@ export function serverDatabaseClient(
     },
     /**
      * Start the major upgrade the server offered. The key makes a retry or a double tap
-     * join the operation already accepted instead of starting a second one.
+     * join the operation already accepted instead of starting a second one. While the
+     * Server takes its pre-update snapshot there is no operation yet, only the preparation.
      */
     requestPostgresUpgrade: async (input: {
       idempotencyKey: string;
       toMajor: number;
-    }): Promise<ServerUpdateOperation> => {
+      /** After a failed snapshot: go on without one, recorded as unbacked. */
+      withoutBackup?: boolean;
+    }): Promise<{
+      operation: ServerUpdateOperation | null;
+      preparation: PostgresUpgradePreparation | null;
+    }> => {
+      const { withoutBackup, ...rest } = input;
       const res = await request('/server/postgres/upgrade', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(input),
+        // Sent only when set: a Server from before the backup refuses unknown fields.
+        body: JSON.stringify(withoutBackup === true ? { ...rest, withoutBackup } : rest),
       });
-      return accepted(await res.json());
+      const body = acceptedUpgradeSchema.parse(await res.json());
+      return {
+        operation: body.operation == null ? null : accepted({ operation: body.operation }),
+        preparation: body.preparation ?? null,
+      };
     },
   };
 }
@@ -132,7 +166,7 @@ export function isUnsettledUpgrade(phase: PostgresUpgrade['phase']): boolean {
   return UNSETTLED_UPGRADE_PHASES.has(phase);
 }
 
-export const UPGRADE_STEPS = ['Download', 'Transfer data', 'Restart'] as const;
+export const UPGRADE_STEPS = ['Backup', 'Download', 'Transfer data', 'Restart'] as const;
 const DOWNLOAD_PHASES: readonly string[] = [
   'requested',
   'pulling',
@@ -146,7 +180,7 @@ const TRANSFER_PHASES: readonly string[] = ['quiescing-old', 'handing-off-key'];
 export type UpgradeProgress =
   | {
       readonly kind: 'running';
-      readonly step: 0 | 1 | 2;
+      readonly step: 0 | 1 | 2 | 3;
       /** Nothing can move this on by itself any more: the operation ended with the record
        *  mid-upgrade, or Verity no longer reports the operation at all. Usually a moment
        *  before it settles; the caller decides how long to wait, then reports this. */
@@ -201,14 +235,42 @@ export function describeUpgradeProgress(input: {
   // Completed without the copy ever starting: the Updater ran it as a plain redeploy.
   if (own?.state === 'completed' && upgrade?.phase === 'requested')
     return { kind: 'failed', reason: null, outcome: 'untouched' };
-  if (!reachable) return { kind: 'running', step: 1 };
-  if (own?.state === 'completed') return { kind: 'running', step: 2, settling: 'unsettled' };
+  if (!reachable) return { kind: 'running', step: 2 };
+  if (own?.state === 'completed') return { kind: 'running', step: 3, settling: 'unsettled' };
   if (own === null)
     // Replaced or cleared: the record alone says whether the volume was touched.
     return upgrade !== null && isUnsettledUpgrade(upgrade.phase)
-      ? { kind: 'running', step: 2, settling: 'unsettled' }
-      : { kind: 'running', step: 0, settling: 'untouched' };
-  if (DOWNLOAD_PHASES.includes(own.phase)) return { kind: 'running', step: 0 };
-  if (TRANSFER_PHASES.includes(own.phase)) return { kind: 'running', step: 1 };
-  return { kind: 'running', step: 2 };
+      ? { kind: 'running', step: 3, settling: 'unsettled' }
+      : { kind: 'running', step: 1, settling: 'untouched' };
+  if (DOWNLOAD_PHASES.includes(own.phase)) return { kind: 'running', step: 1 };
+  if (TRANSFER_PHASES.includes(own.phase)) return { kind: 'running', step: 2 };
+  return { kind: 'running', step: 3 };
+}
+
+export type PreparationProgress =
+  | { readonly kind: 'backing-up' }
+  /** The Updater has the request; from here the operation tells the progress. */
+  | { readonly kind: 'handed-over'; readonly updateId: string }
+  /** Nothing changed; the administrator may go on without a snapshot. */
+  | { readonly kind: 'backup-failed' }
+  /** The Updater refused or could not be reached after the snapshot: nothing changed. */
+  | { readonly kind: 'not-started' };
+
+/**
+ * Where the Server's half of an upgrade stands, before the Updater has an operation for
+ * it. Verity stays online while the snapshot is taken, so an unanswered read is a
+ * passing hiccup, not the maintenance window.
+ */
+export function describePreparation(
+  idempotencyKey: string,
+  preparation: PostgresUpgradePreparation | null | undefined,
+): PreparationProgress {
+  if (preparation?.idempotencyKey !== idempotencyKey) return { kind: 'backing-up' };
+  if (preparation.state === 'handed-over' && preparation.updateId !== null)
+    return { kind: 'handed-over', updateId: preparation.updateId };
+  if (preparation.state === 'failed')
+    return preparation.failure === 'backup-failed' || preparation.failure === 'backup-interrupted'
+      ? { kind: 'backup-failed' }
+      : { kind: 'not-started' };
+  return { kind: 'backing-up' };
 }
