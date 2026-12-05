@@ -2,7 +2,7 @@ export function scanResourceMock() {
   return {
     useScanResource: (load: () => Promise<unknown>) => {
       const React = jest.requireActual<typeof import('react')>('react');
-      const [data, setData] = React.useState<unknown>();
+      const [snapshot, setSnapshot] = React.useState<{ load: typeof load; data: unknown }>();
       const [error, setError] = React.useState<string>();
       const [version, setVersion] = React.useState(0);
       const reload = React.useCallback(() => setVersion((value) => value + 1), []);
@@ -11,7 +11,7 @@ export function scanResourceMock() {
         void load().then(
           (result) => {
             if (!active) return;
-            setData(result);
+            setSnapshot({ load, data: result });
             setError(undefined);
           },
           (failure: unknown) => {
@@ -22,7 +22,7 @@ export function scanResourceMock() {
           active = false;
         };
       }, [load, version]);
-      return { data, error, setError, reload };
+      return { data: snapshot?.load === load ? snapshot.data : undefined, error, setError, reload };
     },
   };
 }

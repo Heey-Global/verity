@@ -44,7 +44,7 @@ it('offers automatic joining only for a watched calendar', async () => {
   expect(screen.getByText('No Calendar access')).toBeTruthy();
   expect(screen.queryByRole('switch', { name: /Join automatically/ })).toBeNull();
   methods.getCalendarWatch.mockResolvedValue(watch(true));
-  await fireEvent(screen.getByRole('switch', { name: /Watch for meetings/ }), 'valueChange', true);
+  await fireEvent.press(screen.getByRole('switch', { name: /Watch for meetings/ }));
   await waitFor(() =>
     expect(methods.setCalendarWatch).toHaveBeenCalledWith({
       accountId: 'work',
@@ -61,7 +61,7 @@ it('clears automatic joining when watching stops', async () => {
   const methods = client(watch(true, true));
   await render(<MeetingCalendarsScreen />);
   const toggle = await screen.findByRole('switch', { name: /Watch for meetings/ });
-  await fireEvent(toggle, 'valueChange', false);
+  await fireEvent.press(toggle);
   await waitFor(() =>
     expect(methods.setCalendarWatch).toHaveBeenCalledWith({
       accountId: 'work',
@@ -90,7 +90,7 @@ it('keeps the reason a change could not be saved', async () => {
   methods.setCalendarWatch.mockRejectedValueOnce(new Error('Calendar access was revoked.'));
   await render(<MeetingCalendarsScreen />);
   await screen.findByText('Work · you@company.com');
-  await fireEvent(screen.getByRole('switch', { name: /Watch for meetings/ }), 'valueChange', true);
+  await fireEvent.press(screen.getByRole('switch', { name: /Watch for meetings/ }));
   await waitFor(() => expect(methods.getCalendarWatch).toHaveBeenCalledTimes(2));
   expect(await screen.findByText(/Calendar access was revoked\./)).toBeTruthy();
 });

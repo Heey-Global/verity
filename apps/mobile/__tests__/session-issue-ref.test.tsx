@@ -61,6 +61,7 @@ describe('SessionIssueRef', () => {
       />,
     );
 
+    // The Jest render wrapper mounts a single GestureHandlerRootView.
     expect(screen.container.children).toEqual([expect.objectContaining({ children: [] })]);
   });
 

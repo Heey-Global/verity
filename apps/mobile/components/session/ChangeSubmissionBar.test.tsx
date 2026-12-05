@@ -78,6 +78,7 @@ it('stays hidden while the server cannot be read', async () => {
     />,
   );
   await waitFor(() => expect(read).toHaveBeenCalled());
+  // The Jest render wrapper mounts a single GestureHandlerRootView.
   expect(view.container.children).toEqual([expect.objectContaining({ children: [] })]);
 });
 

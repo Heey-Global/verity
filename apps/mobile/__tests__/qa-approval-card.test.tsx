@@ -34,6 +34,7 @@ it('stops asking a server that refuses the approvals to this person', async () =
       jest.advanceTimersByTime(10_000);
     });
     expect(qaApprovals).toHaveBeenCalledTimes(1);
+    // The Jest render wrapper mounts a single GestureHandlerRootView.
     expect(screen.container.children).toEqual([expect.objectContaining({ children: [] })]);
   } finally {
     jest.useRealTimers();

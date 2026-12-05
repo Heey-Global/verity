@@ -44,8 +44,7 @@ import { liveMeetingSTT } from '../lib/liveMeetingSTT';
 
 jest.mock('react-native-keyboard-controller', () => ({
   ...require('react-native-keyboard-controller/jest'),
-  KeyboardAwareScrollView: (props: object) =>
-    require('react').createElement('KeyboardAwareScrollView', props),
+  KeyboardAwareScrollView: (props: object) => require('react').createElement('KeyboardForm', props),
 }));
 
 jest.mock('expo-router', () => ({
@@ -2512,8 +2511,8 @@ it('keeps manual meeting link entry in a keyboard-aware form', async () => {
   await render(<MeetingScreen />);
   await fireEvent.press(await screen.findByText('Online meeting'));
   await screen.findByLabelText('Online meeting link');
-  const form = screen.container.queryAll((node) => node.type === 'KeyboardAwareScrollView')[0]!;
-  expect(form.props.bottomOffset).toBe(KEYBOARD_BOTTOM_OFFSET);
+  const form = screen.container.queryAll((node) => node.type === 'KeyboardForm')[0]!;
+  expect(form.props).toMatchObject({ bottomOffset: KEYBOARD_BOTTOM_OFFSET });
   const link = within(form).getByLabelText('Online meeting link');
   await fireEvent.changeText(link, 'https://meet.google.com/abc-defg-hij');
   expect(link.props.value).toBe('https://meet.google.com/abc-defg-hij');
@@ -2806,12 +2805,13 @@ describe('online meeting joining', () => {
     jest.mocked(listMeetings).mockResolvedValue([online({ transcript: 'Hello' })]);
     await render(<MeetingScreen />);
     const end = await screen.findByLabelText('End meeting');
-    const pending = fireEvent.press(end);
-    await screen.findAllByText('Ending…');
-    await fireEvent.press(screen.getByLabelText('End meeting'));
+    const click = end.props.onClick as (event: object) => void;
+    await act(() => {
+      click({});
+      click({});
+    });
     expect(client.stopOnlineMeeting).toHaveBeenCalledTimes(1);
     await act(() => stop.resolve());
-    await pending;
   });
 
   it('keeps End available and says so when ending fails', async () => {

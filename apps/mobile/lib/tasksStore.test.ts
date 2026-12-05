@@ -40,12 +40,14 @@ jest.mock('./browserSession', () => ({
 }));
 jest.mock('expo-crypto', () => ({ randomUUID: () => '11111111-1111-4111-8111-111111111111' }));
 function holdNextCacheRead() {
-  let release!: () => void;
-  const read = new Promise<null>((resolve) => {
-    release = () => resolve(null);
+  const readStoredValue = jest.mocked(Storage.getItem).getMockImplementation()!;
+  const gate = Promise.withResolvers<void>();
+  jest.mocked(Storage.getItem).mockImplementationOnce(async (key) => {
+    const value = await readStoredValue(key);
+    await gate.promise;
+    return value;
   });
-  jest.mocked(Storage.getItem).mockImplementationOnce(() => read);
-  return release;
+  return () => gate.resolve();
 }
 
 it('hides the previous credential cache immediately and keeps its outbox isolated', async () => {
@@ -77,6 +79,7 @@ it('hides the previous credential cache immediately and keeps its outbox isolate
   });
   expect(result.current.tasks).toHaveLength(0);
   await act(() => release());
+  expect(result.current.tasks).toHaveLength(0);
   await waitFor(() => expect(result.current.pending).toHaveLength(0));
   expect(mockClient.saveTask).toHaveBeenCalledTimes(calls);
   await act(() => {
@@ -103,6 +106,7 @@ it('does not restore another server cache with the same credential identifier', 
   });
   expect(result.current.tasks).toHaveLength(0);
   await act(() => release());
+  expect(result.current.tasks).toHaveLength(0);
   await waitFor(() => expect(result.current.pending).toHaveLength(0));
   stop();
 });

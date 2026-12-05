@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -317,31 +318,26 @@ describe('mobile native dependency patches', () => {
 
   it('executes a patch through a symlinked CLI entry point', () => {
     const root = makeRoot();
-    const target = installCopy(
-      root,
-      reanimated,
-      '4.3.1',
-      `${reanimated.requires.join('\n')}\n${reanimated.before}\n`,
+    const targets = patches.map((patch) =>
+      installCopy(
+        root,
+        patch,
+        patch.supportedVersion ?? '0.0.0',
+        `${patch.requires.join('\n')}\n${patch.before}\n`,
+      ),
     );
+    expect(targets.length).toBeGreaterThan(0);
     mkdirSync(join(root, 'scripts'));
     const script = join(root, 'scripts', 'patch-mobile-native-deps.mjs');
-    const source = readFileSync(join(repoRoot, 'scripts', 'patch-mobile-native-deps.mjs'), 'utf8');
-    const patchesStart = source.indexOf('export const NATIVE_PATCHES = ');
-    const patchesEnd = source.indexOf(';\n', patchesStart);
-    expect(patchesStart).toBeGreaterThanOrEqual(0);
-    expect(patchesEnd).toBeGreaterThan(patchesStart);
-    writeFileSync(
-      script,
-      source.slice(0, patchesStart) +
-        `export const NATIVE_PATCHES = ${JSON.stringify([reanimated])}` +
-        source.slice(patchesEnd),
-    );
+    copyFileSync(join(repoRoot, 'scripts', 'patch-mobile-native-deps.mjs'), script);
     const entry = join(root, 'entry.mjs');
     symlinkSync(script, entry);
 
     const output = execFileSync(process.execPath, [entry], { encoding: 'utf8' });
     expect(output).toContain('patched:');
-    expect(readFileSync(target, 'utf8')).toContain(reanimated.after);
+    targets.forEach((target, index) => {
+      expect(readFileSync(target, 'utf8')).toContain(patches[index]!.after);
+    });
   });
 
   it('refuses to guess at a version it cannot parse', () => {

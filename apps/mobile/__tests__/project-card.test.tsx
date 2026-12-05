@@ -6,7 +6,7 @@
 // and a group without one shows its sessions in place.
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 jest.mock('../components/useProjectReorder', () => ({
-  PROJECT_PICKUP_DELAY_MS: 260,
+  ...jest.requireActual('../components/useProjectReorder'),
   // Dragging is the classic list's machinery and has its own suite.
   useProjectRowDrag: jest.fn(() => ({
     slotRef: undefined,

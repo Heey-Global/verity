@@ -61,7 +61,7 @@ it('switches QA on for every coding project and lists each project with its stat
   await render(<RepairsScreen />);
   const toggle = await screen.findByRole('switch', { name: 'QA in coding projects' });
   await act(async () => {
-    await fireEvent(toggle, 'valueChange', true);
+    await fireEvent.press(toggle);
   });
   await waitFor(() => expect(settings).toHaveBeenCalledWith(true));
   settings.mockResolvedValue({ enabled: true, health: 'pending', brakeAt: null });
@@ -137,11 +137,7 @@ it('changes a project’s mode and switches its QA off', async () => {
   });
   expect(setMode).toHaveBeenCalledWith('p', 'monitor');
   await act(async () => {
-    await fireEvent(
-      screen.getByRole('switch', { name: 'QA for this project' }),
-      'valueChange',
-      false,
-    );
+    await fireEvent.press(screen.getByRole('switch', { name: 'QA for this project' }));
   });
   expect(setMode).toHaveBeenCalledWith('p', 'off');
 });
@@ -156,7 +152,7 @@ it('lets a project opt out while QA is off in system settings', async () => {
   const toggle = await screen.findByRole('switch', { name: 'QA for this project' });
   expect(toggle).not.toBeDisabled();
   await act(async () => {
-    await fireEvent(toggle, 'valueChange', false);
+    await fireEvent.press(toggle);
   });
   expect(setMode).toHaveBeenCalledWith('p', 'off');
 });

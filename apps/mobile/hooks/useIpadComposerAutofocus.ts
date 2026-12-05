@@ -1,0 +1,38 @@
+import { useEffect, type RefObject } from 'react';
+import { useNavigation, type NativeStackNavigationProp } from 'expo-router';
+import { hardwareKeyboardDetection, shouldPreserveComposerFocus } from '../hardwareKeyboard';
+
+export function useIpadComposerAutofocus(
+  enabled: boolean,
+  embedded: boolean | undefined,
+  focusComposer: () => () => void,
+  probing: RefObject<boolean>,
+) {
+  const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
+  useEffect(() => {
+    if (!enabled || !shouldPreserveComposerFocus()) return;
+    let cancelFocus: (() => void) | undefined;
+    const focus = () => {
+      cancelFocus?.();
+      if (!shouldPreserveComposerFocus()) return;
+      probing.current = hardwareKeyboardDetection() === 'unknown';
+      cancelFocus = focusComposer();
+    };
+    // Inline panes have no opening transition. The timeout also covers a stack
+    // route mounted without an animation.
+    const fallback = setTimeout(focus, 350);
+    const removeTransitionListener = embedded
+      ? undefined
+      : navigation.addListener('transitionEnd', ({ data }) => {
+          clearTimeout(fallback);
+          if (data.closing) cancelFocus?.();
+          else focus();
+        });
+    return () => {
+      clearTimeout(fallback);
+      removeTransitionListener?.();
+      cancelFocus?.();
+      probing.current = false;
+    };
+  }, [enabled, embedded, focusComposer, navigation, probing]);
+}

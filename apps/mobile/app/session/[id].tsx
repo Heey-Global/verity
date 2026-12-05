@@ -258,11 +258,7 @@ import {
   MAX_ATTACHMENTS_PER_TURN,
 } from '../../components/composer/Composer';
 import { WorkingDot } from '../../components/WorkingDot';
-import {
-  hardwareKeyboardDetection,
-  isExternalKeyboardHeight,
-  shouldPreserveComposerFocus,
-} from '../../hardwareKeyboard';
+import { isExternalKeyboardHeight, shouldPreserveComposerFocus } from '../../hardwareKeyboard';
 import { type Bookmarks, useBookmarks } from '../../hooks/useBookmarks';
 import { useSessionPreviewReads } from '../../hooks/useSessionPreviewReads';
 import { type BranchPullRequest, type UseBranches, useBranches } from '../../hooks/useBranches';
@@ -279,6 +275,7 @@ import {
   useAttachmentImageSource,
   usePinnedImageSource,
 } from '../../hooks/useAttachmentImageSource';
+import { useIpadComposerAutofocus } from '../../hooks/useIpadComposerAutofocus';
 import { useSessionKeyboardAvoidance } from '../../hooks/useSessionKeyboardAvoidance';
 import { useTranscriptNavigation } from '../../hooks/useTranscriptNavigation';
 import { TranscriptRow } from '../../components/TranscriptRow';
@@ -3588,27 +3585,7 @@ export const SessionChat = memo(function SessionChat({
     }, [focusComposer, sessionId]),
   );
 
-  // Composer autofocus on iPad with a hardware keyboard (#98): drop the operator
-  // straight into the input (blinking cursor, ready to type) when a session opens, so
-  // they don't have to tap the field first. "Unknown" gets one probe attempt because
-  // iOS may never emit a keyboard-show event for an attached hardware keyboard; if that
-  // probe opens a full software keyboard, the keyboard listener above dismisses it and
-  // the global detector records `software` so future opens stay hands-off.
-  useEffect(() => {
-    if (Platform.OS !== 'ios' || !Platform.isPad || !shouldPreserveComposerFocus()) return;
-    probingAutofocusRef.current = hardwareKeyboardDetection() === 'unknown';
-    // UIKit can ignore focus during the opening animation. Give the native
-    // stack time to attach the input, then let focusComposer retry if needed.
-    let cancelFocus: (() => void) | undefined;
-    const timer = setTimeout(() => {
-      cancelFocus = focusComposer();
-    }, 350);
-    return () => {
-      clearTimeout(timer);
-      probingAutofocusRef.current = false;
-      cancelFocus?.();
-    };
-  }, [focusComposer]);
+  useIpadComposerAutofocus(isIpadFocusTarget, embedded, focusComposer, probingAutofocusRef);
 
   // Keep the cursor in the composer after a send on iPad with a hardware keyboard
   // (#98). `key={sendNonce}` remounts the field on each send (to shrink it back to one
