@@ -209,8 +209,11 @@ docker run --rm -u 0:0 -v "$DB_VOLUME":/data --entrypoint sh "$IMAGE" -c "
 
 ### The container runs the new major
 
-If the Server works against the new major, keep it. Move the old cluster aside,
-remove a leftover staging copy, and mark the record as released:
+With phase `switching`, `switched` or `releasing`, and the Server working
+against the new major, keep it. Move the old cluster aside, remove a leftover
+staging copy, and mark the record as released. With phase `reverting` the
+Updater had already rejected the new major: do not keep it by hand, and follow
+the paragraph after this one.
 
 ```sh
 docker run --rm -u 0:0 -v "$DB_VOLUME":/data --entrypoint sh "$IMAGE" -c "
@@ -225,17 +228,33 @@ docker run --rm -u 0:0 -v "$DB_VOLUME":/data --entrypoint sh "$IMAGE" -c "
   ls -A" && set_phase released
 ```
 
-The Server may have written to the new major already, so going back to the old
-cluster would lose those changes. To go back anyway, restore the pre-update
+Once the operation has ended, Verity serves again against whichever major runs,
+so the new major may already hold changes; going back to the old cluster would
+lose them. To go back anyway, restore the pre-update
 backup instead (below).
 
-If the new major runs but the Server does **not** work against it, and the
-phase is `switching`, `switched` or `reverting`, do not move anything. Verity stayed in
-maintenance, so the old cluster is untouched and nothing was written to the
-new one. While the operation has not ended, restarting the Updater lets its
-rollback put the old major back. Once it has ended, leave the volume as it is
-and ask for help in the project's issue tracker; nothing is lost by waiting.
-Restore the backup only when the old cluster can no longer be used.
+If the new major runs and the phase is `reverting`, or the Server does **not**
+work against it in `switching` or `switched`, do not move anything. The old
+cluster is untouched. While the operation lasts, Verity stays in maintenance and
+nothing writes to the new cluster; restarting the Updater lets its rollback put
+the old major back. Once the operation has ended, Verity would write to the new
+cluster, and a later switch back would lose those changes. Only in that case,
+stop the Server and keep it stopped while you leave the volume as it is and ask for
+help in the project's issue tracker. The Updater is stopped already; also take
+away the Server's own restart policy, then check that no Server runs:
+
+```sh
+# The Server is verity-managed-server or verity-managed-server-g<N>, running or not
+docker ps -a --filter name=verity-managed-server --format '{{.Names}}  {{.Status}}'
+SERVER=<the Server's name from the list>
+docker update --restart=no "$SERVER" && docker stop "$SERVER"
+docker ps --filter name=verity-managed-server --format '{{.Names}}'   # no Server may be left
+```
+
+In this case, restore the backup only when the old cluster can no longer be used.
+
+With phase `releasing` the upgrade is kept whether the Server works or not:
+never put it back, and ask for help if the Server does not work.
 
 ### The record cannot be read
 
@@ -255,8 +274,12 @@ directories in the listing, and set `ID` to the first eight characters of the
 `updateId` if the damaged file still shows it, or else to today's date
 (`ID=$(date +%Y%m%d)`). Then move the damaged record aside.
 
-**Afterwards**, start the Updater again and check that the app shows the
-database version you expect:
+### Afterwards, once the database is settled
+
+Skip this while you wait for help with the Server stopped: the Updater would
+start the Server again. Otherwise start the Updater again and check that the
+app shows the database version you expect and that other updates are offered
+again:
 
 ```sh
 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.managed.yml \
@@ -276,8 +299,13 @@ docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.managed.yml
 
 ```sh
 # The exact name from the directory listing, for example .verity-previous-18-0b6f1d6e
-docker run --rm -u 0:0 -v "$DB_VOLUME":/data --entrypoint rm "$IMAGE" \
-  -rf "/data/<name from the listing>"
+NAME='<name from the listing>'
+case "$NAME" in
+  */*) echo "$NAME is not a name from the listing; nothing deleted" ;;
+  .verity-previous-*|.verity-failed-*|.verity-upgrade-*)
+    docker run --rm -u 0:0 -v "$DB_VOLUME":/data --entrypoint rm "$IMAGE" -rf "/data/$NAME" ;;
+  *) echo "$NAME is not a retained cluster; nothing deleted" ;;
+esac
 ```
 
 ## Restore the pre-update backup
