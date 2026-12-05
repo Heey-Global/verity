@@ -9,6 +9,7 @@ import {
   readFile,
   rm,
   symlink,
+  utimes,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -198,6 +199,8 @@ it.each([false, true])(
   'retains a shared-inode edit after restoring read-only permissions (%s)',
   async (restoreReadOnly) => {
     const f = await fixture();
+    // Keep the write distinguishable from inventory creation on coarse clocks.
+    await utimes(join(f.central, '.verity-install.json'), 1, 1);
     const file = join(f.copy, 'package', 'file.js');
     await rm(file);
     await link(join(f.central, 'package', 'file.js'), file);
