@@ -19,7 +19,7 @@ import {
 } from '../../../../components/settings/SettingsChrome';
 import { Button, Row, useConfirm } from '../../../../components/ui';
 import { createVerityClient } from '../../../../lib/client';
-import { safeSecretErrorMessage, usageLabel } from '../../../../lib/safeSecrets';
+import { safeSecretErrorMessage, secretUsageText } from '../../../../lib/safeSecrets';
 import { projectIdParam } from '../../../../lib/useProjectDetail';
 
 export default function ProjectSecretScreen() {
@@ -182,7 +182,7 @@ export function ProjectSecretView({
         <SettingsListPanel>
           <Row
             leading={{ icon: 'clock' }}
-            title={`Saved ${savedOn(secret.updatedAt)}`}
+            title={`Changed ${savedOn(secret.updatedAt)}`}
             subtitle={`Version ${secret.version}`}
           />
           {fromElsewhere || ownersOnly ? null : (
@@ -194,16 +194,16 @@ export function ProjectSecretView({
           )}
         </SettingsListPanel>
       </SettingsGroup>
-      {fromElsewhere ? (
+      {fromElsewhere || ownersOnly ? (
         <SettingsGroup title="Who can use it">
           <SettingsListPanel>
-            <Row leading={{ icon: 'users' }} title={usageLabel[secret.usage]} />
+            <Row leading={{ icon: 'users' }} title={secretUsageText(secret)} />
           </SettingsListPanel>
         </SettingsGroup>
       ) : (
         <UsageChoice
           selected={secret.usage}
-          disabled={saving || ownersOnly}
+          disabled={saving}
           onSelect={(usage) => void changeUsage(usage)}
         />
       )}

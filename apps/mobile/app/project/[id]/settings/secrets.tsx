@@ -20,7 +20,7 @@ import {
 import { Button, HintBox, Row } from '../../../../components/ui';
 import { createVerityClient } from '../../../../lib/client';
 import { projectAccess } from '../../../../lib/projectAccess';
-import { usageLabel } from '../../../../lib/safeSecrets';
+import { secretUsageText } from '../../../../lib/safeSecrets';
 import { projectIdParam, useProjectDetail } from '../../../../lib/useProjectDetail';
 
 export default function ProjectSecretsScreen() {
@@ -152,7 +152,7 @@ export function ProjectSecretsView({
                   key={secret.id}
                   icon="key"
                   title={secret.name}
-                  subtitle={usageLabel[secret.usage]}
+                  subtitle={secretUsageText(secret)}
                   onPress={() => open(secret.id)}
                 />
               ) : (
@@ -160,7 +160,7 @@ export function ProjectSecretsView({
                   key={secret.id}
                   leading={{ icon: 'key' }}
                   title={secret.name}
-                  subtitle={usageLabel[secret.usage]}
+                  subtitle={secretUsageText(secret)}
                 />
               ),
             )
@@ -171,7 +171,7 @@ export function ProjectSecretsView({
         <SettingsGroup title="From other projects">
           <SettingsListPanel>
             {shared.map((secret) => {
-              const subtitle = `From ${projectName(secret.sharedFrom!)} · ${usageLabel[secret.usage]}`;
+              const subtitle = `From ${projectName(secret.sharedFrom!)} · ${secretUsageText(secret)}`;
               return manage ? (
                 <SettingsNavRow
                   key={secret.id}

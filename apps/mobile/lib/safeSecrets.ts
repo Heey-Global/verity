@@ -147,6 +147,13 @@ export const usageLabel: Record<SafeSecretUsage, string> = {
   owner: 'Only you',
 };
 
+/** A listed secret's rule as this person reads it: someone else's "Only me" is not theirs. */
+export function secretUsageText(secret: Pick<SafeSecret, 'usage' | 'ownedByYou'>): string {
+  return secret.usage === 'owner' && !secret.ownedByYou
+    ? 'Only the person who chose “Only me”'
+    : usageLabel[secret.usage];
+}
+
 /** How many secrets of the list people with these rights could use after approval. */
 export function usableSecretCount(
   secrets: readonly Pick<SafeSecret, 'usage'>[],

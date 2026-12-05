@@ -185,3 +185,17 @@ it('reports a delete the Server refused and keeps the secret', async () => {
   ).toBeTruthy();
   expect(mockRouter.back).not.toHaveBeenCalled();
 });
+
+it('names someone else’s “Only me” secret as theirs, without a rule to change', async () => {
+  const { client, safeSecrets } = fakeClient({ manage: true });
+  safeSecrets.list.mockResolvedValue({
+    viewerId: 'admin',
+    secrets: [secret({ id: 'npm', name: 'NPM_TOKEN', usage: 'owner', owner: 'person' })],
+  });
+  render(<ProjectSecretView client={client} projectId="shop" secretId="npm" />);
+  expect(await screen.findByText('Only the person who chose “Only me”')).toBeTruthy();
+  expect(screen.queryByText('Only you')).toBeNull();
+  expect(screen.queryByText('Replace value')).toBeNull();
+  // Managers may still delete it.
+  expect(screen.getByText('Delete secret')).toBeTruthy();
+});
