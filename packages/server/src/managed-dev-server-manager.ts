@@ -408,8 +408,11 @@ export class ManagedDevServerManager {
     sandboxUserId: string | undefined,
   ): Promise<void> {
     if (!bindings?.length || !this.options.authorizeBuiltinSecrets) return;
-    await this.authorizeRequestedSecrets(projectId, bindings, () =>
-      this.personFor(sessionId, projectId, 'agent', sandboxUserId),
+    await this.authorizeRequestedSecrets(
+      projectId,
+      bindings,
+      () => this.personFor(sessionId, projectId, 'agent', sandboxUserId),
+      false,
     );
   }
 
@@ -417,12 +420,18 @@ export class ManagedDevServerManager {
     projectId: string,
     bindings: readonly ManagedDevServerSecretBinding[],
     resolvePerson: () => Promise<string | null>,
+    describeRefusal = true,
   ): Promise<'execute' | 'code' | undefined> {
     try {
       return await this.options.authorizeBuiltinSecrets?.(projectId, bindings, resolvePerson);
     } catch (error) {
       if (error instanceof DopplerSecretResolutionError)
-        throw new ManagedDevServerError(error.message, 403);
+        throw new ManagedDevServerError(
+          describeRefusal
+            ? error.message
+            : 'You cannot use one or more secrets required by this server.',
+          403,
+        );
       throw error;
     }
   }
@@ -534,8 +543,11 @@ export class ManagedDevServerManager {
     const person = await this.personFor(sessionId, context.project.id, by, options.person);
     const entry = await this.entry(context.project.id, idOrName);
     if (by !== 'recovery' && entry.secretBindings.length)
-      await this.authorizeRequestedSecrets(context.project.id, entry.secretBindings, () =>
-        Promise.resolve(person),
+      await this.authorizeRequestedSecrets(
+        context.project.id,
+        entry.secretBindings,
+        () => Promise.resolve(person),
+        by !== 'agent',
       );
     if (by === 'operator' || entry.secretBindings.length > 0) {
       // Switching an entry on is the operator's own act and approves what runs,
@@ -578,6 +590,10 @@ export class ManagedDevServerManager {
             );
           }
           if (!authority || !this.ranApproved(entry, instance)) {
+            this.assertOwnApproval(entry, 'operator', person);
+            await this.authorizeRequestedSecrets(project.id, entry.secretBindings, () =>
+              Promise.resolve(person),
+            );
             await this.stopInstance(project, instance, null);
             await this.startEntry(context, entry, 'operator', true, person);
             return;
@@ -660,8 +676,11 @@ export class ManagedDevServerManager {
     const person = await this.personFor(sessionId, context.project.id, by, operator);
     const entry = await this.entry(context.project.id, idOrName);
     if (by !== 'recovery' && entry.secretBindings.length)
-      await this.authorizeRequestedSecrets(context.project.id, entry.secretBindings, () =>
-        Promise.resolve(person),
+      await this.authorizeRequestedSecrets(
+        context.project.id,
+        entry.secretBindings,
+        () => Promise.resolve(person),
+        by !== 'agent',
       );
     // Refuse before stopping: a restart that cannot start must not kill what runs.
     if (

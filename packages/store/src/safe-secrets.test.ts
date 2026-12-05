@@ -2,6 +2,7 @@ import { sql } from 'kysely';
 import { Migrator } from 'kysely/migration';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { EventStore } from './store.js';
 import { migrationProvider } from './migrations.js';
 
 import {
@@ -209,6 +210,7 @@ describe('SafeSecretStore', () => {
     ).rejects.toBeInstanceOf(SafeSecretChangedError);
     const deleted = await secrets.delete({ projectId: 'p1', id: 'secret-1', expectedVersion: 1 });
     expect(deleted.name).toBe('NEWSLETTER_TOKEN');
+    await expect(secrets.create(newSecret())).rejects.toBeInstanceOf(SafeSecretIdTakenError);
     expect(await secrets.list('p1')).toEqual([]);
   });
 
@@ -273,15 +275,26 @@ it('reverts 0261 only while no secret change is recorded', async () => {
     const previous = await migrator.migrateTo('0262_shared_opencode_turn_identity');
     if (previous.error)
       throw new Error('Migration to the previous release failed', { cause: previous.error });
-    const latest = await migrator.migrateToLatest();
-    if (latest.error) throw new Error('Migration failed', { cause: latest.error });
+    await new EventStore(raw.db).upsertProject({
+      id: 'p1',
+      owner: 'acme',
+      repo: 'app',
+      containerName: 'verity-app',
+      state: 'active',
+    });
+    const recorded = JSON.stringify({ change: { secretId: 'secret-1', action: 'deleted' } });
     const recordChange = () =>
       sql`insert into secret_audit_events
         (project_id, sequence, kind, event_json, prev_hash, event_hash, recorded_at)
-        values ('p1', 0, 'secret_changed', '{}', ${'0'.repeat(64)}, ${'1'.repeat(64)}, now())`.execute(
+        values ('p1', 0, 'secret_changed', ${recorded}, ${'0'.repeat(64)}, ${'1'.repeat(64)}, now())`.execute(
         raw.db,
       );
     await recordChange();
+    const latest = await migrator.migrateToLatest();
+    if (latest.error) throw new Error('Migration failed', { cause: latest.error });
+    await expect(new SafeSecretStore(raw.db).create(newSecret())).rejects.toBeInstanceOf(
+      SafeSecretIdTakenError,
+    );
     const blocked = await migrator.migrateTo('0260_shared_opencode_access');
     expect(blocked.error).toEqual(
       expect.objectContaining({ message: expect.stringContaining('cannot be reverted') }),

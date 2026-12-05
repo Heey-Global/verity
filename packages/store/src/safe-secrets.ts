@@ -259,6 +259,14 @@ export class SafeSecretStore {
     return this.db.transaction().execute(async (tx) => {
       if (!(await lockProject(tx, input.projectId))) throw new SafeSecretProjectGoneError();
       await requireOwnerMembership(tx, input.projectId, input.owner);
+      // A deleted identity must never match its old approvals or in-flight writes.
+      const reserved = await tx
+        .insertInto('safe_secret_id_reservations')
+        .values({ id: input.id, project_id: input.projectId })
+        .onConflict((conflict) => conflict.column('id').doNothing())
+        .returning('id')
+        .executeTakeFirst();
+      if (!reserved) throw new SafeSecretIdTakenError();
       await keepOwnerKey(tx, input.owner, input.ownerKey);
       const now = new Date().toISOString();
       let created: SafeSecretRow;

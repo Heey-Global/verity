@@ -71,6 +71,20 @@ export const safeSecretsMigration: Migration = {
  */
 export const restrictSafeSecretDeletionMigration: Migration = {
   async up(db: Kysely<unknown>): Promise<void> {
+    await sql`create table safe_secret_id_reservations (
+      id text primary key,
+      project_id text not null references projects(id) on delete cascade
+    )`.execute(db);
+    await sql`create index safe_secret_id_reservations_project
+      on safe_secret_id_reservations(project_id)`.execute(db);
+    await sql`insert into safe_secret_id_reservations (id, project_id)
+      select id, project_id from safe_secrets`.execute(db);
+    await sql`insert into safe_secret_id_reservations (id, project_id)
+      select event_json::jsonb #>> '{change,secretId}', e.project_id
+      from secret_audit_events e join projects p on p.id = e.project_id
+      where e.kind = 'secret_changed' and event_json::jsonb #>> '{change,secretId}' is not null
+      order by recorded_at desc
+      on conflict (id) do nothing`.execute(db);
     await sql`alter table safe_owner_keys drop constraint safe_owner_keys_person_id_fkey,
       add constraint safe_owner_keys_person_id_fkey
       foreign key (person_id) references users(id) on delete restrict`.execute(db);
@@ -81,6 +95,7 @@ export const restrictSafeSecretDeletionMigration: Migration = {
       foreign key (key_id) references safe_owner_keys(key_id) on delete no action`.execute(db);
   },
   async down(db: Kysely<unknown>): Promise<void> {
+    await sql`drop table safe_secret_id_reservations`.execute(db);
     await sql`alter table safe_secrets drop constraint safe_secrets_key_id_fkey,
       add constraint safe_secrets_key_id_fkey
       foreign key (key_id) references safe_owner_keys(key_id) on delete cascade`.execute(db);

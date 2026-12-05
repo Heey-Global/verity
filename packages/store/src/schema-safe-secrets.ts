@@ -35,4 +35,5 @@ interface SafeSecretsTable {
 export interface SafeSecretsDatabase {
   safe_owner_keys: SafeOwnerKeysTable;
   safe_secrets: SafeSecretsTable;
+  safe_secret_id_reservations: { id: string; project_id: string };
 }

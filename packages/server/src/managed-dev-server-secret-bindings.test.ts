@@ -270,7 +270,24 @@ describe('managed servers with secret bindings', () => {
       'different sandbox',
     );
     turnPerson = 'member';
-    await expect(manager.start('s1', entry.id, 'agent')).rejects.toMatchObject({ statusCode: 403 });
+    const hiddenRefusal = {
+      statusCode: 403,
+      message: 'You cannot use one or more secrets required by this server.',
+    };
+    await expect(manager.start('s1', entry.id, 'agent')).rejects.toMatchObject(hiddenRefusal);
+    await expect(manager.update('s1', entry.id, { command: 'node new.mjs' })).rejects.toMatchObject(
+      hiddenRefusal,
+    );
+    const instance = await ctx.store.managedDevServers.ensureInstance({
+      serverId: entry.id,
+      sessionId: 's1',
+      sandboxPorts: [41000],
+    });
+    await ctx.store.managedDevServers.updateInstance(instance.id, { state: 'running' });
+    await expect(manager.setLocal('s1', entry.id, true, 'member')).rejects.toMatchObject({
+      statusCode: 409,
+    });
+    expect(sandbox.stop).not.toHaveBeenCalled();
     expect(sandbox.started).toEqual([]);
     turnPerson = undefined;
     const dopplerConfig = {
