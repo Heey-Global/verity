@@ -59,7 +59,8 @@ person could use with the chosen rights.
 
 A secret can be made available in further projects from its detail page,
 which replaces explicit groups. Sharing needs Manage in the secret's project
-and in the target project. The secret keeps its name and rule. The rule is
+and in the target project, and a secret reaches at most 64 further projects.
+The secret keeps its name and rule. The rule is
 evaluated against the person's rights in the project where it is used.
 Sharing fails when the target project already has a built-in secret of that
 name or its default Doppler binding has one, the same check as when adding.
