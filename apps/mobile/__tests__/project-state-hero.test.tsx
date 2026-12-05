@@ -143,10 +143,11 @@ describe('the project page tile', () => {
   });
 
   // Without this the colour comparison above passes with every tile the same.
-  it('tells the states apart', () => {
-    const grounds = new Set(
-      CASES.map(async ([, lifecycle]) => (await cardColours(projectWith(lifecycle))).ground),
-    );
+  it('tells the states apart', async () => {
+    const grounds = new Set<unknown>();
+    for (const [, lifecycle] of CASES) {
+      grounds.add((await cardColours(projectWith(lifecycle))).ground);
+    }
     expect(grounds.size).toBe(
       new Set(CASES.map(([, l]) => projectCardState(projectWith(l)).state)).size,
     );

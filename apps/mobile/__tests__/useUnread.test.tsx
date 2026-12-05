@@ -125,13 +125,18 @@ describe('useUnread', () => {
   });
 
   it('rolls the dot back when the write fails', async () => {
-    const { client } = fakeClient(() => Promise.reject(new Error('offline')));
+    let rejectWrite!: (error: Error) => void;
+    const pendingWrite = new Promise((_, reject) => {
+      rejectWrite = reject;
+    });
+    const { client } = fakeClient(() => pendingWrite);
     const { result } = await renderHook(() => useUnread(client, [session('a', 10, 5)]));
 
     await act(() => result.current.markSeen('a', 10));
     expect(result.current.unread.has('a')).toBe(false); // optimistic clear
 
-    await waitFor(() => expect(result.current.unread.has('a')).toBe(true)); // rolled back
+    await act(() => rejectWrite(new Error('offline')));
+    expect(result.current.unread.has('a')).toBe(true); // rolled back
   });
 
   it('drops the override once the polled server mark catches up', async () => {

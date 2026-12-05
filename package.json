@@ -26,9 +26,6 @@
     "xcode@3.0.1": {
       "uuid": "14.0.3"
     },
-    "expo-router": {
-      "query-string": "$query-string"
-    },
     "@bacons/xcode": {
       "uuid": "14.0.3",
       "@expo/plist": {
@@ -90,7 +87,6 @@
     "pg-connection-string": "2.14.1",
     "playwright": "1.65.2",
     "prettier": "3.10.1",
-    "query-string": "file:vendor/expo-router-query-string",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.1",

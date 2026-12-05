@@ -35,6 +35,9 @@ jest.mock(
   }),
 );
 jest.mock('react-native-worklets', () => ({
+  UIRuntimeId: 1,
+  createShareable: (_runtime: number, value: unknown) => ({ value }),
+  scheduleOnUI: (work: () => void) => work(),
   createSerializable: (value: unknown) => value,
   serializableMappingCache: new WeakMap(),
 }));
