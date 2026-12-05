@@ -11,7 +11,7 @@ import { managedDevServerProviderSnapshot } from './managed-dev-server-secrets.j
 import { authorizePairedRoute } from './paired-route-policy.js';
 import { listProjectSecretSources } from './project-secret-sources.js';
 import { installSafeSecrets, type SafeSecretRouteDeps } from './safe-secret-routes.js';
-import { installSafeSecretShares } from './safe-secret-share-routes.js';
+import { installSafeSecretShares, memberSecretCleanup } from './safe-secret-share-routes.js';
 import type { SafeStorageClient } from './secret-access.js';
 import { createPostgresSecretAuditLog, secretAuditSha256Hex } from './secret-audit-log.js';
 
@@ -365,5 +365,55 @@ describe('use in other projects', () => {
       (await call(app, 'home', 'DELETE', '/projects/p1/safe-secrets/s-api_token-p1/shares/p2'))
         .statusCode,
     ).toBe(204);
+  });
+
+  it('ends a departing member\'s "Only me" shares into the project they leave', async () => {
+    const app = await server();
+    // "home" owns a personal secret in p1 and shares it into p2, where they also work.
+    RIGHTS.home!.p2 = 'manage';
+    try {
+      await ctx.db
+        .insertInto('project_memberships')
+        .values({
+          project_id: 'p2',
+          user_id: 'home',
+          can_read: true,
+          can_execute: true,
+          can_code: true,
+          can_manage: true,
+        })
+        .execute();
+      expect((await add(app, 'MY_TOKEN', { usage: 'owner', user: 'home' })).statusCode).toBe(201);
+      expect((await share(app, 'home', 's-my_token-p1')).statusCode).toBe(200);
+    } finally {
+      delete RIGHTS.home!.p2;
+    }
+    const sources = await listProjectSecretSources(store, 'p2');
+    const approvedBinding = referencedSnapshot(sources, ['MY_TOKEN']);
+    const grant = {
+      projectId: 'p2',
+      sessionId: 's2',
+      userId: 'home',
+      bindingId: brokeredDopplerBindingId(approvedBinding),
+      approvedBinding,
+      secretAlias: 'MY_TOKEN',
+      toolName: 'verity_http_request' as const,
+      target: 'example.com',
+      scope: 'project' as const,
+      channel: 'acp' as const,
+    };
+    const grants = createBrokeredHttpGrantStore(ctx.db);
+    await grants.grant(grant);
+    expect(await grants.check(grant)).toBe(true);
+
+    const cleanup = memberSecretCleanup(store, createPostgresSecretAuditLog(ctx.db));
+    await ctx.db.transaction().execute((tx) => cleanup(tx, 'p2', 'home', 'target'));
+    expect(await listProjectSecretSources(store, 'p2')).toEqual([]);
+    expect(await grants.check(grant)).toBe(false);
+    // The secret stays in its own project; both chains record the end and verify.
+    expect(await store.safeSecrets.get('p1', 's-my_token-p1')).toBeDefined();
+    const ended = { secretId: 's-my_token-p1', name: 'MY_TOKEN', version: 1, action: 'unshared' };
+    expect((await auditChanges('p1')).at(-1)).toEqual({ ...ended, sharedProjectId: 'p2' });
+    expect((await auditChanges('p2')).at(-1)).toEqual({ ...ended, sharedProjectId: 'p1' });
   });
 });

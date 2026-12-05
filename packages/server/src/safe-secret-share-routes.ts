@@ -6,8 +6,11 @@ import {
   SafeSecretManageRequiredError,
   SafeSecretProjectGoneError,
   SafeSecretShareRefusedError,
+  type Database,
+  type EventStore,
   type SafeSecretChangeRecorder,
 } from '@verity/store';
+import type { Kysely } from 'kysely';
 import { z } from 'zod';
 
 import { revokeSharedSecretGrants } from './brokered-http-grants.js';
@@ -40,6 +43,29 @@ export function recordShare(
       action,
       sharedProjectId: secret.projectId,
     })(tx, { ...secret, projectId: targetProjectId });
+  };
+}
+
+/**
+ * Runs in member removal's transaction: the person's "Only me" secrets of the project are
+ * deleted, and those shared into it from other projects stop being available there, with
+ * their records and approvals ending as when a manager ends the share.
+ */
+export function memberSecretCleanup(
+  store: Pick<EventStore, 'safeSecrets'>,
+  audit: SafeSecretRouteContext['audit'] | undefined,
+) {
+  return async (tx: Kysely<Database>, projectId: string, userId: string, actorId: string) => {
+    await store.safeSecrets.deleteOwnedByPerson(
+      tx,
+      projectId,
+      userId,
+      recordSafeSecretChange(audit, actorId, { action: 'deleted' }),
+    );
+    await store.safeSecrets.unshareOwnedByPerson(tx, projectId, userId, async (tx, secret) => {
+      await recordShare(audit && { audit }, actorId, 'unshared', projectId)(tx, secret);
+      await revokeSharedSecretGrants(tx, projectId, secret);
+    });
   };
 }
 
