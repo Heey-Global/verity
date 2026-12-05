@@ -1,0 +1,210 @@
+/**
+ * The maintenance screen of a PostgreSQL major upgrade (ADR 0008 D14). While the data is
+ * transferred Verity is offline, so this covers the app until the upgrade is kept or put
+ * back. Progress is read from the Server's update operation and the upgrade record; while
+ * Verity does not answer, the transfer is what is happening.
+ */
+import {
+  describeUpgradeProgress,
+  UPGRADE_STEPS,
+  type UpgradeProgress,
+  type VerityClient,
+} from '@verity/mobile';
+import * as Clipboard from 'expo-clipboard';
+import { useEffect, useState } from 'react';
+import { Image, Modal, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { StyleSheet, useUnistyles } from 'react-native-unistyles';
+
+import { Icon } from '../Icon';
+import { BrandTile, Button, PhaseBar, Text } from '../ui';
+
+const VERITY_MARK = require('../../assets/brand/verity-v-mark.png') as number;
+const VERITY_MARK_RATIO = 240 / 168;
+export const UPGRADE_POLL_MS = 3_000;
+
+export interface TrackedUpgrade {
+  readonly updateId: string;
+  readonly fromMajor: number;
+  readonly toMajor: number;
+}
+
+export function PostgresUpgradeOverlay({
+  client,
+  upgrade,
+  onFinished,
+  onTryAgain,
+}: {
+  client: VerityClient;
+  upgrade: TrackedUpgrade;
+  /** Kept or put back, and the user has seen it. */
+  onFinished: () => void;
+  onTryAgain: () => void;
+}) {
+  const [progress, setProgress] = useState<UpgradeProgress>({ kind: 'running', step: 0 });
+
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      let next: UpgradeProgress;
+      try {
+        const [status, database] = await Promise.all([
+          client.getServerUpdates(),
+          client.getServerDatabase(),
+        ]);
+        next = describeUpgradeProgress({
+          updateId: upgrade.updateId,
+          operation: status.operation,
+          upgrade: database.upgrade,
+          reachable: true,
+        });
+      } catch {
+        // The gateway answers 503 for the whole window; that is the transfer.
+        next = describeUpgradeProgress({
+          updateId: upgrade.updateId,
+          operation: undefined,
+          upgrade: undefined,
+          reachable: false,
+        });
+      }
+      if (cancelled) return;
+      setProgress(next);
+      if (next.kind === 'running') timer = setTimeout(() => void poll(), UPGRADE_POLL_MS);
+    };
+    void poll();
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [client, upgrade.updateId]);
+
+  // A kept upgrade needs no screen of its own: the Database card shows the new version.
+  useEffect(() => {
+    if (progress.kind === 'done') onFinished();
+  }, [progress.kind, onFinished]);
+
+  const failed = progress.kind === 'failed' ? progress : null;
+  return (
+    <Modal visible animationType="fade" onRequestClose={failed ? onFinished : () => undefined}>
+      <MaintenanceView
+        upgrade={upgrade}
+        step={progress.kind === 'running' ? progress.step : 2}
+        failed={failed}
+        onBack={onFinished}
+        onTryAgain={onTryAgain}
+      />
+    </Modal>
+  );
+}
+
+export function MaintenanceView({
+  upgrade,
+  step,
+  failed,
+  onBack,
+  onTryAgain,
+}: {
+  upgrade: TrackedUpgrade;
+  step: number;
+  failed: Extract<UpgradeProgress, { kind: 'failed' }> | null;
+  onBack: () => void;
+  onTryAgain: () => void;
+}) {
+  const { theme } = useUnistyles();
+  const insets = useSafeAreaInsets();
+  const [details, setDetails] = useState(true);
+  const [copied, setCopied] = useState(false);
+  const reason = failed?.reason ?? null;
+  return (
+    <View style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
+      <View style={styles.center} accessibilityLiveRegion="polite">
+        <View style={styles.tile}>
+          <BrandTile tone={failed ? 'attention' : 'signature'}>
+            {failed ? (
+              <Icon name="alert-circle" size={40} color={theme.colors.attention} />
+            ) : (
+              <Image source={VERITY_MARK} accessibilityIgnoresInvertColors style={styles.mark} />
+            )}
+          </BrandTile>
+        </View>
+        <Text style={styles.headline} accessibilityRole="header">
+          {failed ? 'Upgrade did not finish' : 'Upgrading database'}
+        </Text>
+        <Text style={styles.lead}>
+          {!failed
+            ? `PostgreSQL ${String(upgrade.fromMajor)} → ${String(upgrade.toMajor)}`
+            : failed.putBack
+              ? `Verity is running on PostgreSQL ${String(upgrade.fromMajor)} again. Your data is unchanged.`
+              : `Verity kept running on PostgreSQL ${String(upgrade.fromMajor)}. Nothing was changed.`}
+        </Text>
+        {failed ? (
+          reason !== null ? (
+            <View style={styles.details}>
+              <View style={styles.links}>
+                <Button
+                  label={details ? 'Hide details' : 'Details'}
+                  variant="text"
+                  size="compact"
+                  onPress={() => setDetails((value) => !value)}
+                />
+                <Button
+                  label={copied ? 'Copied' : 'Copy details'}
+                  icon="copy"
+                  variant="text"
+                  size="compact"
+                  onPress={() => void Clipboard.setStringAsync(reason).then(() => setCopied(true))}
+                />
+              </View>
+              {details ? (
+                <Text variant="bodySmall" tone="muted" selectable style={styles.centered}>
+                  {reason}
+                </Text>
+              ) : null}
+            </View>
+          ) : null
+        ) : (
+          <View style={styles.phases}>
+            <PhaseBar phases={UPGRADE_STEPS} current={step} />
+          </View>
+        )}
+      </View>
+      <View style={styles.footer}>
+        {failed ? (
+          <>
+            <Button label="Back to Verity" onPress={onBack} fullWidth />
+            <Button label="Try again" variant="secondary" onPress={onTryAgain} fullWidth />
+          </>
+        ) : (
+          <Text variant="footnote" tone="muted" style={styles.centered}>
+            Verity is offline until the upgrade is done. You can close the app.
+          </Text>
+        )}
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create((theme) => ({
+  root: {
+    flex: 1,
+    backgroundColor: theme.colors.background,
+    paddingHorizontal: theme.spacing.lg,
+  },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: theme.spacing.sm },
+  tile: { marginBottom: theme.spacing.md },
+  mark: { width: 40, height: 40 / VERITY_MARK_RATIO },
+  headline: { ...theme.typography.display, color: theme.colors.text, textAlign: 'center' },
+  lead: { ...theme.typography.body, color: theme.colors.textMuted, textAlign: 'center' },
+  // PhaseBar fills a wrapping row (as on the QA page).
+  phases: {
+    alignSelf: 'stretch',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    marginTop: theme.spacing.lg,
+  },
+  details: { alignSelf: 'stretch', gap: theme.spacing.sm, marginTop: theme.spacing.md },
+  links: { flexDirection: 'row', justifyContent: 'center', gap: theme.spacing.md },
+  footer: { gap: theme.spacing.sm, paddingVertical: theme.spacing.lg },
+  centered: { textAlign: 'center' },
+}));

@@ -1,0 +1,157 @@
+import { z } from 'zod';
+
+import type { ServerUpdateOperation, TransportRequestInit } from './api.js';
+
+// The control-plane database on the Updates screen (ADR 0008 D14): `GET /server/postgres`
+// and the guided major upgrade, plus the update channel, which shares the screen.
+// `VerityClient` carries these calls (docs/adr/0029-module-boundaries-and-file-size.md).
+
+const major = z.number().int().min(10).max(999);
+const UPGRADE_PHASES = [
+  'requested',
+  'staging',
+  'staged',
+  'switching',
+  'switched',
+  'releasing',
+  'released',
+  'reverting',
+  'reverted',
+] as const;
+
+export const postgresUpgradeSchema = z.object({
+  updateId: z.string(),
+  fromMajor: major,
+  toMajor: major,
+  phase: z.enum(UPGRADE_PHASES),
+  failure: z.string().nullable(),
+  updatedAt: z.string(),
+});
+export type PostgresUpgrade = z.infer<typeof postgresUpgradeSchema>;
+
+export const serverDatabaseSchema = z.object({
+  running: z.object({ major, version: z.string().nullable() }).nullable(),
+  maintainedVersion: z.string().nullable(),
+  upToDate: z.boolean().nullable(),
+  support: z.enum(['supported', 'ending', 'unsupported']).nullable(),
+  offer: z.object({ toMajor: major }).nullable(),
+  upgrade: postgresUpgradeSchema.nullable(),
+});
+export type ServerDatabase = z.infer<typeof serverDatabaseSchema>;
+
+type Request = (path: string, init: TransportRequestInit) => Promise<Response>;
+const channelSchema = z.object({ channel: z.enum(['stable', 'staging']) });
+
+/** The database calls and the update channel, bound to the client's `request`. */
+export function serverDatabaseClient(
+  request: Request,
+  accepted: (body: unknown) => ServerUpdateOperation,
+) {
+  return {
+    getServerUpdateChannel: async (): Promise<'stable' | 'staging'> => {
+      const res = await request('/server/update-channel', { method: 'GET' });
+      return channelSchema.parse(await res.json()).channel;
+    },
+    setServerUpdateChannel: async (
+      channel: 'stable' | 'staging',
+    ): Promise<'stable' | 'staging'> => {
+      const res = await request('/server/update-channel', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ channel }),
+      });
+      return channelSchema.parse(await res.json()).channel;
+    },
+    /** 503 on a deployment without an Updater: the caller shows no database section. */
+    getServerDatabase: async (): Promise<ServerDatabase> => {
+      const res = await request('/server/postgres', { method: 'GET' });
+      return serverDatabaseSchema.parse(await res.json());
+    },
+    /**
+     * Start the major upgrade the server offered. The key makes a retry or a double tap
+     * join the operation already accepted instead of starting a second one.
+     */
+    requestPostgresUpgrade: async (input: {
+      idempotencyKey: string;
+      toMajor: number;
+    }): Promise<ServerUpdateOperation> => {
+      const res = await request('/server/postgres/upgrade', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      return accepted(await res.json());
+    },
+  };
+}
+
+/** What the Database card says, derived in one place so screen and tests agree. */
+export function describeDatabaseCard(database: ServerDatabase): {
+  version: string;
+  tag: 'up-to-date' | 'pending' | 'unsupported' | 'unknown';
+  note: string;
+} | null {
+  const running = database.running;
+  if (running === null) return null;
+  const version = running.version ?? String(running.major);
+  if (database.support === 'unsupported')
+    return {
+      version,
+      tag: 'unsupported',
+      note: `This Verity release no longer maintains PostgreSQL ${running.major}.`,
+    };
+  if (database.upToDate === false && database.maintainedVersion !== null)
+    return {
+      version,
+      tag: 'pending',
+      note: `${database.maintainedVersion} is installed with the next Verity Server update.`,
+    };
+  return {
+    version,
+    tag: database.upToDate === true ? 'up-to-date' : 'unknown',
+    note: 'Security fixes are installed with Verity Server updates.',
+  };
+}
+
+export const UPGRADE_STEPS = ['Download', 'Transfer data', 'Restart'] as const;
+const DOWNLOAD_PHASES: readonly string[] = [
+  'requested',
+  'pulling',
+  'verifying-image',
+  'preflight',
+  'creating-standby',
+  'standby',
+];
+const TRANSFER_PHASES: readonly string[] = ['quiescing-old', 'handing-off-key'];
+
+export type UpgradeProgress =
+  | { readonly kind: 'running'; readonly step: 0 | 1 | 2 }
+  | { readonly kind: 'done' }
+  | { readonly kind: 'failed'; readonly reason: string | null; readonly putBack: boolean };
+
+/**
+ * Where an upgrade the device started stands. While Verity is offline the device learns
+ * nothing, and that is exactly the transfer; the record, which outlives the operation,
+ * settles the outcome once Verity answers again.
+ */
+export function describeUpgradeProgress(input: {
+  updateId: string;
+  operation: ServerUpdateOperation | null | undefined;
+  upgrade: PostgresUpgrade | null | undefined;
+  reachable: boolean;
+}): UpgradeProgress {
+  const { operation, reachable } = input;
+  const upgrade = input.upgrade?.updateId === input.updateId ? input.upgrade : null;
+  if (upgrade?.phase === 'released') return { kind: 'done' };
+  if (upgrade?.phase === 'reverted')
+    return { kind: 'failed', reason: upgrade.failure, putBack: true };
+  const own = operation?.updateId === input.updateId ? operation : null;
+  if (own?.state === 'failed' || own?.state === 'rolled-back')
+    // Preparation failures end before the window: nothing was touched.
+    return { kind: 'failed', reason: null, putBack: own.state === 'rolled-back' };
+  if (own?.state === 'completed') return { kind: 'done' };
+  if (!reachable) return { kind: 'running', step: 1 };
+  if (own === null || DOWNLOAD_PHASES.includes(own.phase)) return { kind: 'running', step: 0 };
+  if (TRANSFER_PHASES.includes(own.phase)) return { kind: 'running', step: 1 };
+  return { kind: 'running', step: 2 };
+}

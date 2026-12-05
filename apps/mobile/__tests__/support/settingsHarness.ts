@@ -281,6 +281,8 @@ export type ClientOverrides = {
   setServerUpdateChannel?: jest.Mock;
   requestServerUpdate?: jest.Mock;
   retryServerUpdate?: jest.Mock;
+  getServerDatabase?: jest.Mock;
+  requestPostgresUpgrade?: jest.Mock;
   listProjects?: jest.Mock;
   recreateProjectContainer?: jest.Mock;
   listModels?: jest.Mock;
@@ -350,6 +352,11 @@ export function makeClient(status: SecretStatus, opts: ClientOverrides = {}): Ve
       opts.getServerUpdates ??
       jest.fn().mockResolvedValue({ state: 'unsupported', reason: 'not managed', operation: null }),
     requestServerUpdate: opts.requestServerUpdate ?? jest.fn(notImplemented('requestServerUpdate')),
+    // No Updater, so no Database group, unless a test says otherwise.
+    getServerDatabase:
+      opts.getServerDatabase ?? jest.fn().mockRejectedValue(new Error('not managed')),
+    requestPostgresUpgrade:
+      opts.requestPostgresUpgrade ?? jest.fn(notImplemented('requestPostgresUpgrade')),
     retryServerUpdate: opts.retryServerUpdate ?? jest.fn(notImplemented('retryServerUpdate')),
     createHttpMcpConnection:
       opts.createHttpMcpConnection ?? jest.fn(notImplemented('createHttpMcpConnection')),

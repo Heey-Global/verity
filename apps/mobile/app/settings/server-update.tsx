@@ -5,6 +5,7 @@ import { router, useLocalSearchParams, type Href } from 'expo-router';
 import { useMemo } from 'react';
 
 import { ServerUpdateSection } from '../../components/settings/ServerUpdateSection';
+import { DatabaseUpdateSection } from '../../components/settings/DatabaseUpdateSection';
 import { AppUpdateSection } from '../../components/settings/AppUpdateSection';
 import { HeaderIconButton } from '../../components/files/FileSheetHeader';
 import { SettingsGroup, SettingsScaffold } from '../../components/settings/SettingsChrome';
@@ -73,6 +74,7 @@ function ServerUpdateView({ client }: { client: VerityClient }) {
       <SettingsGroup title="Server">
         <ServerUpdateSection client={client} />
       </SettingsGroup>
+      <DatabaseUpdateSection client={client} />
       <AppGroup />
     </SettingsScaffold>
   );

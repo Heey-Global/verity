@@ -347,10 +347,20 @@ The Updater never changes the major as part of a Server update, in either
 direction. A host whose major the installed release no longer supports is
 reported as blocked and keeps its current image.
 
+The app shows the running PostgreSQL version in the Database group of
+**Settings → Updates**. Patch releases of the running major have no button of
+their own: they are installed with the next Server update, and the group says
+which version that will be when the host is behind.
+
 A major upgrade is a separate operation, offered only for a path listed in
-`upgrades`. It runs as an update to the Server version already installed, so
-the usual maintenance window applies, and it takes longer the larger the
-database is. During the window it does the following:
+`upgrades`. A paired device starts it from the same group. The app then shows a
+maintenance screen until the upgrade is kept or put back, and the reason when it
+was put back. The Server exposes this as `GET /server/postgres` and
+`POST /server/postgres/upgrade`.
+
+The upgrade runs as an update to the Server version already installed, so the
+usual maintenance window applies, and it takes longer the larger the database
+is. During the window it does the following:
 
 1. Copies the database into a new cluster of the next major, in the same data
    volume.
