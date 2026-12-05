@@ -54,6 +54,8 @@ const recordSchema = z
       .nullable(),
     updateId: z.string().max(128).nullable(),
     updatedAt: z.string().max(64),
+    /** When the snapshot committed; retries must not move it. */
+    capturedAt: z.string().max(64).nullable().optional(),
   })
   .strict();
 type PreparationRecord = z.infer<typeof recordSchema>;
@@ -197,9 +199,8 @@ export class PostgresUpgradePreparation {
     // makes that safe, and never take a second snapshot of a database it may be quiescing.
     // A snapshot just taken for this key stays on record when only the hand-over
     // failed; an older one is missing too much to call the upgrade backed.
-    const fresh =
-      joined?.backup === 'captured' &&
-      this.now() - Date.parse(joined.updatedAt) <= FRESH_SNAPSHOT_MS;
+    const capturedAt = joined?.backup === 'captured' ? (joined.capturedAt ?? null) : null;
+    const fresh = capturedAt !== null && this.now() - Date.parse(capturedAt) <= FRESH_SNAPSHOT_MS;
     if (joined?.state === 'handed-over') backup = joined.backup ?? 'unavailable';
     else if (joined?.state === 'handing-over')
       backup =
@@ -216,7 +217,7 @@ export class PostgresUpgradePreparation {
     this.preparing = input.idempotencyKey;
     let operation: UpdateOperation;
     try {
-      operation = await this.askUpdater(input, backup);
+      operation = await this.askUpdater(input, backup, backup === 'captured' ? capturedAt : null);
     } finally {
       this.preparing = null;
     }
@@ -231,17 +232,20 @@ export class PostgresUpgradePreparation {
   private async askUpdater(
     input: PreparationRequest,
     backup: PreparationBackup,
+    capturedAt: string | null,
   ): Promise<UpdateOperation> {
-    await this.persist(this.record(input, 'handing-over', backup, null, null));
+    await this.persist(this.record(input, 'handing-over', backup, null, null, capturedAt));
     let operation: UpdateOperation;
     try {
       operation = await this.handOver(input);
     } catch (error) {
       const failure = this.options.classify(error);
-      await this.persist(this.record(input, 'failed', backup, failure, null));
+      await this.persist(this.record(input, 'failed', backup, failure, null, capturedAt));
       throw error;
     }
-    await this.persist(this.record(input, 'handed-over', backup, null, operation.updateId));
+    await this.persist(
+      this.record(input, 'handed-over', backup, null, operation.updateId, capturedAt),
+    );
     return operation;
   }
 
@@ -287,7 +291,8 @@ export class PostgresUpgradePreparation {
         );
         return;
       }
-      await this.askUpdater(input, 'captured').catch((error: unknown) =>
+      const capturedAt = new Date(this.now()).toISOString();
+      await this.askUpdater(input, 'captured', capturedAt).catch((error: unknown) =>
         this.options.onError?.(error),
       );
     };
@@ -304,6 +309,7 @@ export class PostgresUpgradePreparation {
     backup: PreparationBackup | null,
     failure: PreparationFailure | null,
     updateId: string | null,
+    capturedAt: string | null = null,
   ): PreparationRecord {
     return {
       format: 1,
@@ -314,6 +320,7 @@ export class PostgresUpgradePreparation {
       failure,
       updateId,
       updatedAt: new Date(this.now()).toISOString(),
+      capturedAt,
     };
   }
 

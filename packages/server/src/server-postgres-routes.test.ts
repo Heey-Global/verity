@@ -407,6 +407,34 @@ describe('the pre-update backup', () => {
     }
   });
 
+  it("measures a snapshot's age from the snapshot, not from the last retry", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-05T10:00:00Z'));
+      const backup = backupService();
+      const requestPostgresUpgrade = vi
+        .fn<() => Promise<UpdateOperation>>()
+        .mockRejectedValueOnce(new UpdaterRequestError(409, 'operation-in-progress'))
+        .mockRejectedValueOnce(new UpdaterRequestError(409, 'operation-in-progress'))
+        .mockResolvedValue(operation);
+      const app = routes({ requestPostgresUpgrade }, true, { backup: backup.service });
+      await upgrade(app, body);
+      backup.finish();
+      await vi.waitFor(async () =>
+        expect((await preparationOf(app)).preparation).toMatchObject({ failure: 'updater-busy' }),
+      );
+      // A retry within the hour fails again, which must not restart the hour.
+      vi.setSystemTime(new Date('2026-12-05T10:40:00Z'));
+      expect((await upgrade(app, { ...body, withoutBackup: true })).statusCode).toBe(409);
+      vi.setSystemTime(new Date('2026-12-05T11:10:00Z'));
+      expect((await upgrade(app, { ...body, withoutBackup: true })).json()).toMatchObject({
+        preparation: { state: 'handed-over', backup: 'skipped' },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('answers with a started upgrade even when its record cannot be written', async () => {
     const root = await mkdtemp(join(tmpdir(), 'pg-preparation-'));
     try {

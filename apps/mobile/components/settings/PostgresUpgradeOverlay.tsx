@@ -26,8 +26,9 @@ const UPGRADE_POLL_MS = 3_000;
 /** How many reads may show nothing that can still move the upgrade on before the screen
  *  stops waiting and says what the Database card says on the next visit. */
 const SETTLE_POLLS = 20;
-/** Device and server clocks may disagree; a record this much older still counts. */
-const CLOCK_SKEW_MS = 5 * 60_000;
+/** Device and server clocks may disagree a little; a record this much older still counts,
+ *  while an earlier attempt's record is older than that. */
+const CLOCK_SKEW_MS = 30_000;
 
 export interface TrackedUpgrade {
   /** The request's key, which names the Server's pre-update backup. */
@@ -91,9 +92,7 @@ export function PostgresUpgradeOverlay({
         next.kind === 'unknown' &&
         ran != null &&
         ran.toMajor === upgrade.toMajor &&
-        Date.parse(ran.updatedAt) >= watchedSince - CLOCK_SKEW_MS &&
-        // An attempt put back just before this one started is not this one.
-        !(ran.phase === 'reverted' && Date.parse(ran.updatedAt) < watchedSince)
+        Date.parse(ran.updatedAt) >= watchedSince - CLOCK_SKEW_MS
       ) {
         setHandedOver(ran.updateId);
         return;
