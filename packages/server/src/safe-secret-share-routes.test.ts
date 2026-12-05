@@ -9,7 +9,7 @@ import { createBrokeredHttpGrantStore } from './brokered-http-grants.js';
 import { referencedSnapshot } from './brokered-http-tool.js';
 import { managedDevServerProviderSnapshot } from './managed-dev-server-secrets.js';
 import { authorizePairedRoute } from './paired-route-policy.js';
-import { listProjectSecretSources } from './project-secret-sources.js';
+import { createBuiltinSecretReader, listProjectSecretSources } from './project-secret-sources.js';
 import { installSafeSecrets, type SafeSecretRouteDeps } from './safe-secret-routes.js';
 import { installSafeSecretShares, memberSecretCleanup } from './safe-secret-share-routes.js';
 import type { SafeStorageClient } from './secret-access.js';
@@ -290,6 +290,27 @@ describe('use in other projects', () => {
     expect(sources).toEqual([
       expect.objectContaining({ secretId: 's-api_token-p1', usable: true }),
     ]);
+
+    // The value is read in the target as the secret it was stored as, in its own project,
+    // which is what the Safe binds the ciphertext to.
+    const read = createBuiltinSecretReader(store, async (person) =>
+      'userId' in person ? person.userId : null,
+    );
+    const binding = { projectId: 'p2', secretId: 's-api_token-p1', name: 'API_TOKEN', version: 1 };
+    await expect(read({ ...binding, person: { userId: 'user2' } })).resolves.toMatchObject({
+      secret: {
+        id: 's-api_token-p1',
+        projectId: 'p1',
+        owner: { kind: 'project', projectId: 'p1' },
+      },
+    });
+    // Rights in the secret's own project do not count where it is used.
+    await expect(read({ ...binding, person: { userId: 'home' } })).rejects.toThrow(
+      /unavailable to this person/u,
+    );
+    await expect(
+      read({ ...binding, projectId: 'p3', person: { userId: 'other' } }),
+    ).rejects.toThrow(/deleted/u);
 
     // user2 has Execute only in p2, which the "everyone" rule allows there.
     const approvedBinding = referencedSnapshot(sources, ['API_TOKEN']);

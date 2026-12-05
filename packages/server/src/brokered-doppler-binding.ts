@@ -56,7 +56,12 @@ function isBuiltinEntry<Entry extends SnapshotEntry | EntryIdentity>(
 
 /** The grant id of one built-in secret version. */
 export function builtinGrantId(secret: { secretId: string; version: number }): string {
-  return `${BUILTIN_SOURCE_PREFIX}${secret.secretId}@v${String(secret.version)}`;
+  return `${builtinGrantIdPrefix(secret.secretId)}${String(secret.version)}`;
+}
+
+/** Every version's grant ID starts with this, followed by the version number. */
+export function builtinGrantIdPrefix(secretId: string): string {
+  return `${BUILTIN_SOURCE_PREFIX}${secretId}@v`;
 }
 
 export function brokeredDopplerSnapshot(

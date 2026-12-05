@@ -16,6 +16,7 @@ import {
   brokeredDopplerBindingId,
   brokeredGrantBindingMembers,
   builtinGrantId,
+  builtinGrantIdPrefix,
   brokeredGrantBindingApplies,
   brokeredDopplerSnapshotApplies,
   defaultDopplerGrantMember,
@@ -104,7 +105,7 @@ export async function revokeSharedSecretGrants(
     new Set([secret.name]),
     new Set([secret.name]),
   );
-  const prefix = builtinGrantId({ secretId: secret.id, version: 1 }).replace(/1$/u, '');
+  const prefix = builtinGrantIdPrefix(secret.id);
   const active = await tx
     .selectFrom('secret_provider_permissions')
     .select(['id', 'binding_id'])
