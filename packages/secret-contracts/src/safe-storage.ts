@@ -37,7 +37,8 @@ export const safeKeyOwnerSchema = z.discriminatedUnion('kind', [
 ]);
 export type SafeKeyOwner = z.infer<typeof safeKeyOwnerSchema>;
 
-/** The largest value the Safe stores. */
+/** The largest value the Safe stores. The schemas bound it to a base64 block; the Safe
+ *  checks the exact size after decrypting. */
 export const SAFE_SECRET_VALUE_MAX_BYTES = 64 * 1024;
 /** AES-GCM adds a 16-byte tag; base64 bounds this to within one 3-byte block. */
 const CIPHERTEXT_MAX_BASE64 = Math.ceil((SAFE_SECRET_VALUE_MAX_BYTES + 16) / 3) * 4;

@@ -111,8 +111,9 @@ only ciphertext. The scheme is modelled on HPKE base mode but is not
 RFC 9180 compatible; the steps below and `safeImportKdfInfo` define it. The
 envelope names it `X25519-HKDF-SHA256-AES256GCM`:
 
-1. The app creates an ephemeral X25519 key pair and computes the shared secret
-   with the Safe's import public key. The Safe rejects an all-zero shared
+1. The app creates a fresh ephemeral X25519 key pair for every envelope, a
+   retry included, because the nonce is derived from it. It computes the
+   shared secret with the Safe's import public key. The Safe rejects an all-zero shared
    secret.
 2. HKDF-SHA256 derives 44 bytes from the shared secret. The salt is the raw
    ephemeral public key followed by the raw import public key (`enc ‖ pkR`,
