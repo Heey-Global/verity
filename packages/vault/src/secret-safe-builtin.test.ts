@@ -99,6 +99,9 @@ describe('Safe built-in storage', () => {
         SecretSafeOutdatedError,
       );
     }
+    await expect(readSafeImportKey({ socketPath: without })).rejects.toBeInstanceOf(
+      SecretSafeOutdatedError,
+    );
     await server?.close();
     const socketPath = await start(keyring);
     for (const operation of ['use-http', 'release', 'builtin', 'public-key', 'import'] as const) {

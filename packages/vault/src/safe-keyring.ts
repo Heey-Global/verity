@@ -116,6 +116,14 @@ async function loadOrCreateMasterKey(path: string): Promise<Buffer> {
       if (winner === undefined) throw new SafeKeyringError();
       return winner;
     }
+    // Without this a crash could drop the new entry after values were already sealed
+    // under the key, and the next start would create another one.
+    const directory = await open(dirname(path), 'r');
+    try {
+      await directory.sync();
+    } finally {
+      await directory.close();
+    }
     return key;
   } finally {
     await unlink(temporary).catch(() => undefined);

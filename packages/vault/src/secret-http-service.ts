@@ -742,7 +742,7 @@ export async function readSafeImportKey(options: {
     },
   );
   const frame = publicKeyFrameSchema.safeParse(answer);
-  if (!frame.success) throw new SafeKeyringError();
+  if (!frame.success) throw new SecretSafeOutdatedError('public-key');
   return frame.data.key;
 }
 
@@ -773,6 +773,8 @@ export async function importSafeSecret(options: {
       failure: () => new SecretSafeUnavailableError(),
     },
   );
+  // A Safe without its master key cannot tell the import apart from any other frame it
+  // does not offer; the Server checks `status` first and reports that case itself.
   const frame = importedFrameSchema.safeParse(answer);
   // A Safe that kept a given owner key must hand back that very key.
   if (
