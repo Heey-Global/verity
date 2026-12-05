@@ -437,7 +437,7 @@ export const POSTGRES_UPGRADE_SCRIPTS = {
 const FINGERPRINT_QUERY = `with items(x) as (
   select 'table:' || n.nspname || '.' || c.relname || '=' ||
     (xpath('/row/c/text()', query_to_xml(format(
-      'select count(*) || '':'' || coalesce(sum((''x'' || left(md5(row(t.*)::text), 15))::bit(60)::bigint), 0) as c from %I.%I t',
+      'select count(*) || '':'' || coalesce(sum((''x'' || left(md5(row(t.*)::text), 15))::bit(60)::bigint), 0) as c from only %I.%I t',
       n.nspname, c.relname), false, true, '')))[1]::text
   from pg_class c join pg_namespace n on n.oid = c.relnamespace
   where c.relkind in ('r', 'p') and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_(toast|temp)'

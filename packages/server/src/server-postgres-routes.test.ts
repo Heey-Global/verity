@@ -383,6 +383,19 @@ describe('the pre-update backup', () => {
       expect(response.statusCode).toBe(202);
       expect(response.json()).toMatchObject({ operation, preparation: { state: 'handed-over' } });
       expect((await preparationOf(app)).preparation).toMatchObject({ state: 'handed-over' });
+      // With backups on, the snapshot still runs and hands over.
+      const backup = backupService();
+      const backed = routes({ requestPostgresUpgrade }, true, { backup: backup.service, dataRoot });
+      const started = await upgrade(backed, { ...body, idempotencyKey: 'pg-upgrade-2' });
+      expect(started.statusCode).toBe(202);
+      expect(started.json()).toMatchObject({ preparation: { state: 'backing-up' } });
+      backup.finish();
+      await vi.waitFor(async () =>
+        expect((await preparationOf(backed)).preparation).toMatchObject({
+          state: 'handed-over',
+          backup: 'captured',
+        }),
+      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }

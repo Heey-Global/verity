@@ -252,15 +252,9 @@ export class PostgresUpgradePreparation {
     // Claimed before the record exists: a status read in between must not take it for
     // a backup that a restart cut off.
     this.preparing = input.idempotencyKey;
-    const previous = this.memory;
-    try {
-      await this.write(this.record(input, 'backing-up', null, null, null));
-    } catch (error) {
-      // Nothing started: the record must not read as a backup a restart cut off.
-      this.memory = previous;
-      this.preparing = null;
-      throw error;
-    }
+    // Like every other step: an unwritable data directory does not stop the upgrade,
+    // the record then lives in this process only.
+    await this.persist(this.record(input, 'backing-up', null, null, null));
     const settle = async (): Promise<void> => {
       try {
         await this.options.backup!.capturePreUpdate();
