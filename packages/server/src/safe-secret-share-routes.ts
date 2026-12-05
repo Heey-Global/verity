@@ -103,6 +103,12 @@ export function installSafeSecretShares(app: FastifyInstance, ctx: SafeSecretRou
     if (!params.success) return reply.code(400).send({ error: 'invalid share' });
     const { id: homeId, secretId, targetId } = params.data;
     const userId = viewerId(request);
+    // Nothing about the target is read before the caller is known to manage it.
+    const managesTarget =
+      (await ctx.store.isActiveAdministrator(userId)) ||
+      (await ctx.store.hasProjectPermission(userId, targetId, 'manage'));
+    if (!managesTarget)
+      return refuse(reply, 403, 'secret_manage_required', 'Sharing needs Manage in both projects.');
     const secret = await ctx.store.safeSecrets.get(homeId, secretId);
     if (secret === undefined) return reply.code(404).send({ error: 'secret not found' });
     if ((await ctx.store.getProject(targetId)) === undefined)

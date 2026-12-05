@@ -73,7 +73,10 @@ export interface SafeSecretRouteDeps {
 }
 
 export interface SafeSecretRouteContext extends SafeSecretRouteDeps {
-  store: Pick<EventStore, 'getProject' | 'safeSecrets'>;
+  store: Pick<
+    EventStore,
+    'getProject' | 'safeSecrets' | 'hasProjectPermission' | 'isActiveAdministrator'
+  >;
 }
 
 /**

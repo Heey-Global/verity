@@ -212,6 +212,19 @@ describe('use in other projects', () => {
     const app = await server({ defaultDopplerNames: async () => dopplerNames });
     expect((await add(app, 'API_TOKEN')).statusCode).toBe(201);
     expect((await add(app, 'API_TOKEN', { project: 'p2' })).statusCode).toBe(201);
+    // A manager of the secret's project learns nothing about a target they do not manage.
+    let probed = false;
+    const probe = await server({
+      defaultDopplerNames: async () => {
+        probed = true;
+        return ['API_TOKEN'];
+      },
+    });
+    for (const target of ['p2', 'missing']) {
+      const response = await share(probe, 'home', 's-api_token-p1', target);
+      expect(response.statusCode).toBe(403);
+    }
+    expect(probed).toBe(false);
     const taken = await share(app, 'manager', 's-api_token-p1');
     expect(taken.statusCode).toBe(409);
     expect(taken.json()).toMatchObject({ code: 'secret_name_taken' });
