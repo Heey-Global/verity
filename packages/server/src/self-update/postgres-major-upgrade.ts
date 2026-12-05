@@ -318,7 +318,6 @@ export interface PostgresMajorUpgradeOptions {
 
 const DEFAULT_TRANSFER_TIMEOUT_MS = 6 * 60 * 60 * 1000;
 const DATA_TIMEOUT_MS = 30 * 60 * 1000;
-const QUERY_TIMEOUT_MS = 30 * 60 * 1000;
 
 /**
  * Check the old cluster, discard any earlier staging attempt and make sure the volume
@@ -438,7 +437,7 @@ export const POSTGRES_UPGRADE_SCRIPTS = {
 const FINGERPRINT_QUERY = `with items(x) as (
   select 'table:' || n.nspname || '.' || c.relname || '=' ||
     (xpath('/row/c/text()', query_to_xml(format(
-      'select count(*) || '':'' || coalesce(sum((''x'' || left(md5(t::text), 15))::bit(60)::bigint), 0) as c from %I.%I t',
+      'select count(*) || '':'' || coalesce(sum((''x'' || left(md5(row(t.*)::text), 15))::bit(60)::bigint), 0) as c from %I.%I t',
       n.nspname, c.relname), false, true, '')))[1]::text
   from pg_class c join pg_namespace n on n.oid = c.relnamespace
   where c.relkind in ('r', 'p') and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_(toast|temp)'
@@ -698,7 +697,8 @@ async function fingerprint(
     image,
     ['psql', '-X', '-w', '-h', host, '-d', context.address.database, '-tAc', FINGERPRINT_QUERY],
     [FINGERPRINT_OPTIONS],
-    QUERY_TIMEOUT_MS,
+    // It reads every row, as the copy did, so it gets the copy's time and not a query's.
+    context.options.transferTimeoutMs ?? DEFAULT_TRANSFER_TIMEOUT_MS,
   );
   const match = /fingerprint:[0-9]+:[0-9a-f]{32}/.exec(output);
   if (match === null) throw new Error(`the ${role} returned no fingerprint`);

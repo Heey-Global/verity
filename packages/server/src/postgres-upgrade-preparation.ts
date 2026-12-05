@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, rename } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from 'zod';
 import type { UpdateOperation } from './self-update/update-operation.js';
@@ -100,7 +100,15 @@ export class PostgresUpgradePreparation {
   async status(): Promise<PostgresUpgradePreparationView | null> {
     const record = await this.read();
     if (record === null) return null;
-    const { format: _format, ...view } = record;
+    const view: PostgresUpgradePreparationView = {
+      idempotencyKey: record.idempotencyKey,
+      toMajor: record.toMajor,
+      state: record.state,
+      backup: record.backup,
+      failure: record.failure,
+      updateId: record.updateId,
+      updatedAt: record.updatedAt,
+    };
     if (record.state === 'backing-up' && this.preparing !== record.idempotencyKey)
       return { ...view, state: 'failed', failure: 'backup-interrupted' };
     return view;
@@ -149,8 +157,15 @@ export class PostgresUpgradePreparation {
 
   /** Recorded before it starts, then run on its own: a snapshot takes minutes. */
   private async capture(input: PreparationRequest): Promise<void> {
-    await this.write(this.record(input, 'backing-up', null, null, null));
+    // Claimed before the record exists: a status read in between must not take it for
+    // a backup that a restart cut off.
     this.preparing = input.idempotencyKey;
+    try {
+      await this.write(this.record(input, 'backing-up', null, null, null));
+    } catch (error) {
+      this.preparing = null;
+      throw error;
+    }
     const settle = async (): Promise<void> => {
       try {
         await this.options.backup!.capturePreUpdate();
@@ -221,13 +236,18 @@ export class PostgresUpgradePreparation {
     if (file === undefined) return;
     await mkdir(dirname(file), { recursive: true });
     const temp = `${file}.${randomUUID()}.tmp`;
-    const handle = await open(temp, 'wx', 0o600);
     try {
-      await handle.writeFile(JSON.stringify(record));
-      await handle.sync();
-    } finally {
-      await handle.close();
+      const handle = await open(temp, 'wx', 0o600);
+      try {
+        await handle.writeFile(JSON.stringify(record));
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      await rename(temp, file);
+    } catch (error) {
+      await rm(temp, { force: true });
+      throw error;
     }
-    await rename(temp, file);
   }
 }

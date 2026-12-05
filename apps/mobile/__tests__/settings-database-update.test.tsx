@@ -413,3 +413,29 @@ describe('the backup before an upgrade', () => {
     expect(await screen.findByText('Creating backup')).toBeTruthy();
   });
 });
+
+describe('a backup whose record disappears', () => {
+  afterEach(() => jest.useRealTimers());
+
+  // Verity serves throughout the backup, so nothing else would ever end the wait.
+  it('stops waiting and says nothing was changed', async () => {
+    jest.useFakeTimers();
+    open({
+      getServerDatabase: jest.fn().mockResolvedValue(on18),
+      getServerUpdates: jest.fn().mockResolvedValue(updates(null)),
+      requestPostgresUpgrade: jest.fn().mockResolvedValue({
+        operation: null,
+        preparation: preparation(),
+      }),
+    });
+    fireEvent.press(await screen.findByText('Upgrade'));
+    fireEvent.press(await screen.findByText('Start upgrade'));
+    expect(await screen.findByText('Creating backup')).toBeTruthy();
+    for (let poll = 0; poll < 20; poll += 1)
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3_000);
+      });
+    expect(await screen.findByText('Upgrade did not finish')).toBeTruthy();
+    expect(screen.getByText(/Nothing was changed/)).toBeTruthy();
+  });
+});

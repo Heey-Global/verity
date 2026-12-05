@@ -53,7 +53,11 @@ export function PostgresUpgradeOverlay({
   /** After a failed backup: request the same upgrade again without one. */
   onWithoutBackup: () => Promise<void>;
 }) {
-  const [progress, setProgress] = useState<OverlayProgress>({ kind: 'running', step: 0 });
+  // An upgrade handed over without a backup starts at the download, not the backup.
+  const [progress, setProgress] = useState<OverlayProgress>({
+    kind: 'running',
+    step: upgrade.updateId === null ? 0 : 1,
+  });
   // Learned from the Server once it has handed the request to the Updater.
   const [handedOver, setHandedOver] = useState<string | null>(null);
   const updateId = upgrade.updateId ?? handedOver;
@@ -63,13 +67,17 @@ export function PostgresUpgradeOverlay({
     if (updateId !== null) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let unknown = 0;
     const poll = async () => {
       const database = await client.getServerDatabase().catch(() => undefined);
       if (cancelled) return;
       const next = describePreparation(upgrade.idempotencyKey, database?.preparation);
+      unknown = next.kind === 'unknown' ? unknown + 1 : 0;
       if (next.kind === 'handed-over') setHandedOver(next.updateId);
       else if (next.kind === 'backup-failed') setProgress({ kind: 'backup-failed' });
-      else if (next.kind === 'not-started')
+      else if (next.kind === 'not-started' || unknown >= SETTLE_POLLS)
+        // A record that never shows up again leaves nothing to wait for; the backup runs
+        // before anything changes, so the database is untouched either way.
         setProgress({ kind: 'failed', reason: null, outcome: 'untouched' });
       else {
         setProgress({ kind: 'running', step: 0 });
@@ -132,7 +140,7 @@ export function PostgresUpgradeOverlay({
           upgrade={upgrade}
           onCancel={onFinished}
           onWithoutBackup={async () => {
-            setProgress({ kind: 'running', step: 0 });
+            setProgress({ kind: 'running', step: 1 });
             await onWithoutBackup();
           }}
         />

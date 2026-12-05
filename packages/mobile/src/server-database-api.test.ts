@@ -241,6 +241,7 @@ describe('the pre-update backup of an upgrade the device started', () => {
         KEY,
         preparation({ idempotencyKey: 'other', state: 'failed', failure: 'backup-failed' }),
       ),
-    ).toEqual({ kind: 'backing-up' });
+    ).toEqual({ kind: 'unknown' });
+    expect(describePreparation(KEY, null)).toEqual({ kind: 'unknown' });
   });
 });

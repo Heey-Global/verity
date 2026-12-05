@@ -38,18 +38,25 @@ import { createProbeExecution, type ProbeRuntimeOptions } from './probe-runtime.
 /** ADR 0025: the pre-update snapshot gets one hour, against six for a scheduled run. */
 const PRE_UPDATE_TIMEOUT_MS = 60 * 60 * 1000;
 
-/** Rejects once `signal` aborts; never resolves otherwise. */
-function abortion(signal: AbortSignal): Promise<never> {
-  return new Promise((_resolve, reject) => {
-    const fail = (): void => {
+/** Resolves when `work` settles either way; rejects once `signal` aborts first. */
+function settledUnlessAborted(work: Promise<unknown>, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const abort = (): void => {
       try {
         signal.throwIfAborted();
       } catch (error) {
         reject(error instanceof Error ? error : new Error(String(error)));
       }
     };
-    if (signal.aborted) fail();
-    else signal.addEventListener('abort', fail, { once: true });
+    if (signal.aborted) return abort();
+    signal.addEventListener('abort', abort, { once: true });
+    // The listener goes with the wait, so repeated waits do not pile up on the signal.
+    void work
+      .catch(() => undefined)
+      .then(() => {
+        signal.removeEventListener('abort', abort);
+        resolve();
+      });
   });
 }
 
@@ -476,7 +483,7 @@ export class BackupService {
     const limit = AbortSignal.timeout(PRE_UPDATE_TIMEOUT_MS);
     const combined = AbortSignal.any(signal ? [limit, signal] : [limit]);
     for (let busy = this.active; busy !== undefined; busy = this.active) {
-      await Promise.race([busy.catch(() => undefined), abortion(combined)]);
+      await settledUnlessAborted(busy, combined);
     }
     combined.throwIfAborted();
     await this.run(async () => {

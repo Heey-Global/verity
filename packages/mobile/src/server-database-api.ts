@@ -254,7 +254,10 @@ export type PreparationProgress =
   /** Nothing changed; the administrator may go on without a snapshot. */
   | { readonly kind: 'backup-failed' }
   /** The Updater refused or could not be reached after the snapshot: nothing changed. */
-  | { readonly kind: 'not-started' };
+  | { readonly kind: 'not-started' }
+  /** The Server reports no preparation for this request, or another one; the caller
+   *  decides how long to wait before it gives up. */
+  | { readonly kind: 'unknown' };
 
 /**
  * Where the Server's half of an upgrade stands, before the Updater has an operation for
@@ -265,7 +268,9 @@ export function describePreparation(
   idempotencyKey: string,
   preparation: PostgresUpgradePreparation | null | undefined,
 ): PreparationProgress {
-  if (preparation?.idempotencyKey !== idempotencyKey) return { kind: 'backing-up' };
+  // Unreadable is a passing hiccup while Verity serves; missing or foreign is not.
+  if (preparation === undefined) return { kind: 'backing-up' };
+  if (preparation?.idempotencyKey !== idempotencyKey) return { kind: 'unknown' };
   if (preparation.state === 'handed-over' && preparation.updateId !== null)
     return { kind: 'handed-over', updateId: preparation.updateId };
   if (preparation.state === 'failed')
