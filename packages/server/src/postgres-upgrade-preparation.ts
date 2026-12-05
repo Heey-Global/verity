@@ -204,7 +204,11 @@ export class PostgresUpgradePreparation {
     const current = await this.read();
     // A repeated request for an upgrade already handed over joins it: the Updater
     // answers the same key with the same operation.
-    const joined = current?.idempotencyKey === input.idempotencyKey ? current : null;
+    // The same key for another major is a different request, not a retry of this one.
+    const joined =
+      current?.idempotencyKey === input.idempotencyKey && current.toMajor === input.toMajor
+        ? current
+        : null;
     let backup: PreparationBackup;
     // Cut off while handing over, the Updater may already run it: ask again, the key
     // makes that safe, and never take a second snapshot of a database it may be quiescing.

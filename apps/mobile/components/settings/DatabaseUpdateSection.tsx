@@ -224,6 +224,12 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
             />
           ) : null}
           {error ? <HintBox title="Upgrade not started" message={error} /> : null}
+          {preparation?.state === 'backing-up' && tracking === undefined ? (
+            <HintBox
+              title={`Backing up for PostgreSQL ${String(preparation.toMajor)}`}
+              message="Verity is creating the encrypted backup. The upgrade starts on its own once it is done."
+            />
+          ) : null}
           {/* The error above already says why a start just failed. */}
           {preparation?.state === 'failed' &&
           error === undefined &&
@@ -241,7 +247,7 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
             />
           ) : null}
         </View>
-        {offer !== null && running !== null ? (
+        {offer !== null && running !== null && preparation?.state !== 'backing-up' ? (
           <View style={settingsStyles.updateBlock}>
             <Text variant="title" accessibilityRole="header">
               {`PostgreSQL ${String(offer.toMajor)} available`}

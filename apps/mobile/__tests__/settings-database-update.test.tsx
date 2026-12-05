@@ -401,10 +401,12 @@ describe('the backup before an upgrade', () => {
     await waitFor(() => expect(screen.queryByText('Creating backup')).toBeNull());
     await waitFor(() => expect(getServerDatabase.mock.calls.length).toBeGreaterThan(2));
     await expect(screen.findByText('Creating backup', {}, { timeout: 1500 })).rejects.toThrow();
-    // Leaving Settings and coming back mounts the screen anew; it stays closed.
+    // Leaving Settings and coming back mounts the screen anew; it stays closed, and the
+    // card says the backup runs instead of offering a second start.
     screen.unmount();
     render(<ServerUpdateScreen />);
-    expect(await screen.findByText('PostgreSQL 19 available')).toBeTruthy();
+    expect(await screen.findByText('Backing up for PostgreSQL 19')).toBeTruthy();
+    expect(screen.queryByText('PostgreSQL 19 available')).toBeNull();
     await expect(screen.findByText('Creating backup', {}, { timeout: 1500 })).rejects.toThrow();
   });
 
