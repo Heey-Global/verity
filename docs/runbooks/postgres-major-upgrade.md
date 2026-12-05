@@ -271,7 +271,7 @@ docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.managed.yml
 
 ```sh
 docker run --rm -u 0:0 -v "$DB_VOLUME":/data --entrypoint rm "$IMAGE" \
-  -rf "/data/.verity-previous-$FROM-$ID"
+  -rf "/data/.verity-previous-${FROM:?}-${ID:?}"
 ```
 
 ## Restore the pre-update backup
