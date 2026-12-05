@@ -276,6 +276,32 @@ describe('the check when a built-in secret is read for use', () => {
     );
   });
 
+  it('rechecks mixed-source rights at the shared managed launch before releasing any value', async () => {
+    const sources = [doppler, builtin];
+    const bindings = [
+      { env: 'TOKEN', secretAlias: 'API_TOKEN' },
+      { env: 'DATABASE', secretAlias: 'acme/prd/DB_URL' },
+    ];
+    const authority = managedDevServerProviderSnapshot(sources, bindings).authority;
+    const { store } = reader({ row: { ...row, usage: 'everyone' }, canCode: false });
+    const release = vi.fn<ReturnType<typeof setup>['access']['release']>();
+    const launch = createManagedDevServerSecretResolver({
+      getProjectBindings: async () => sources,
+      secretAccess: { release, recordUse: undefined },
+      authorizeBuiltinSnapshot: (projectId, snapshot, caller) =>
+        assertBuiltinSnapshotUsage(
+          store,
+          projectId,
+          snapshot,
+          'userId' in caller ? caller.userId : null,
+        ),
+    });
+    await expect(launch('p1', bindings, authority, 'user-1')).rejects.toThrow(
+      'No server was started',
+    );
+    expect(release).not.toHaveBeenCalled();
+  });
+
   it('only serves project-owned secrets to personless work in an unshared project', async () => {
     const work = { ...input, person: { userId: null } };
     await expect(reader({ row, shared: false }).read(work)).resolves.toEqual(stored);

@@ -893,6 +893,7 @@ export async function buildEmbeddedServer(
           bindings,
         ),
       resolveSecrets: devServerSecrets.createManagedDevServerSecretResolver({
+        authorizeBuiltinSnapshot,
         getProjectBindings: getBrokeredProjectBindings,
         secretAccess,
       }),

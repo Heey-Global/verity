@@ -1,3 +1,4 @@
+import type { DopplerPerson } from './doppler-credential.js';
 import type { SecretAccess } from './secret-access.js';
 import { listProjectSecretSources } from './project-secret-sources.js';
 import { PreviewShareConflictError } from './preview-network-policy.js';
@@ -82,6 +83,11 @@ export function managedDevServerProviderSnapshot(
 export function createManagedDevServerSecretResolver(options: {
   getProjectBindings(projectId: string): Promise<readonly BrokeredHttpProjectBinding[]>;
   secretAccess: Pick<SecretAccess, 'release' | 'recordUse'>;
+  authorizeBuiltinSnapshot?: (
+    projectId: string,
+    snapshot: ReturnType<typeof referencedSnapshot>,
+    person: DopplerPerson,
+  ) => Promise<'execute' | 'code' | undefined>;
 }) {
   /** `startedBy` is the person whose Doppler connection resolves the secrets: who
    *  started the server, also when it is recovered later (ADR 0023 §3). */
@@ -97,6 +103,14 @@ export function createManagedDevServerSecretResolver(options: {
       const projectBindings = await options.getProjectBindings(projectId);
       const used = managedDevServerProviderSnapshot(projectBindings, normalized).authority;
       if (approvedAuthority !== used) throw new Error('provider binding changed');
+      await options.authorizeBuiltinSnapshot?.(
+        projectId,
+        referencedSnapshot(
+          projectBindings,
+          normalized.map(({ secretAlias }) => secretAlias),
+        ),
+        { userId: startedBy },
+      );
       const secrets: { env: string; value: string }[] = [];
       for (const entry of normalized) {
         const raw = await options.secretAccess.release(projectBindings, {
