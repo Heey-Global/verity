@@ -431,6 +431,21 @@ describe('the backup before an upgrade', () => {
     expect(screen.getByText('Back to Verity')).toBeTruthy();
   });
 
+  it('follows the Updater when the Server forgot its record across the restart', async () => {
+    const getServerDatabase = jest.fn().mockResolvedValue(on18);
+    const { client } = await startWithBackup(getServerDatabase);
+    getServerDatabase.mockResolvedValue({
+      ...on18,
+      preparation: null,
+      upgrade: { ...upgrade('staging'), updatedAt: new Date().toISOString() },
+    });
+    (client.getServerUpdates as jest.Mock).mockResolvedValue(
+      updates(operation('pulling', 'preparing')),
+    );
+    expect(await screen.findByText('Upgrading database', {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.queryByText('Upgrade did not finish')).toBeNull();
+  });
+
   it('warns before an upgrade that takes no backup', async () => {
     const requestPostgresUpgrade = jest
       .fn()

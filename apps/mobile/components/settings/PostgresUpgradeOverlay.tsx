@@ -26,6 +26,8 @@ const UPGRADE_POLL_MS = 3_000;
 /** How many reads may show nothing that can still move the upgrade on before the screen
  *  stops waiting and says what the Database card says on the next visit. */
 const SETTLE_POLLS = 20;
+/** Device and server clocks may disagree; a record this much older still counts. */
+const CLOCK_SKEW_MS = 5 * 60_000;
 
 export interface TrackedUpgrade {
   /** The request's key, which names the Server's pre-update backup. */
@@ -68,6 +70,7 @@ export function PostgresUpgradeOverlay({
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let unknown = 0;
+    const watchedSince = Date.now();
     const poll = async () => {
       const database = await client.getServerDatabase().catch(() => undefined);
       // The backup leaves Verity online. Offline here means the Server handed over
@@ -81,6 +84,18 @@ export function PostgresUpgradeOverlay({
         ));
       if (cancelled) return;
       const next = describePreparation(upgrade.idempotencyKey, database?.preparation);
+      // A Server that could keep its record only in memory forgets it with the upgrade's
+      // restart; the Updater's own record of an upgrade to this major since says it ran.
+      const ran = database?.upgrade;
+      if (
+        next.kind === 'unknown' &&
+        ran != null &&
+        ran.toMajor === upgrade.toMajor &&
+        Date.parse(ran.updatedAt) >= watchedSince - CLOCK_SKEW_MS
+      ) {
+        setHandedOver(ran.updateId);
+        return;
+      }
       // A status that keeps failing while Verity answers counts like a missing record.
       unknown = next.kind === 'unknown' || (database === undefined && !offline) ? unknown + 1 : 0;
       if (next.kind === 'handed-over') setHandedOver(next.updateId);

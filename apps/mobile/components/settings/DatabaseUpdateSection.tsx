@@ -258,9 +258,11 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
           visible={confirming}
           title={`Upgrade to PostgreSQL ${String(offer.toMajor)}?`}
           message={
-            database.backup
+            database.backup === true
               ? `Verity creates a fresh encrypted backup first. You can keep using Verity while it runs. ${OFFLINE}`
-              : `No backup will be created. Backups are either off or paused. ${OFFLINE}`
+              : database.backup === false
+                ? `No backup will be created. Backups are either off or paused. ${OFFLINE}`
+                : `No backup will be created. This Verity Server does not create one before the upgrade. ${OFFLINE}`
           }
           confirmLabel={database.backup ? 'Start upgrade' : 'Upgrade without backup'}
           onConfirm={() => start(running.major, offer.toMajor, database.backup)}
