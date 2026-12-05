@@ -48,7 +48,8 @@ export const sharedOpenCodeAccessMigration: Migration = {
     await sql`create index shared_opencode_turns_started on shared_opencode_turns (access_id, started_at)`.execute(
       db,
     );
-    await sql`create index shared_opencode_turns_open on shared_opencode_turns (session_id, started_at)
+    // At most one open turn per session: a result is never counted twice.
+    await sql`create unique index shared_opencode_turns_open on shared_opencode_turns (session_id)
       where finished_at is null`.execute(db);
   },
   async down(db: Kysely<unknown>): Promise<void> {

@@ -330,6 +330,8 @@ it("lists the shared access among a granted member's accounts as managed, never 
     expect.objectContaining({
       id,
       provider: 'opencode',
+      // Members learn where it goes, not its path, query or credentials.
+      baseUrl: 'https://shared.example',
       models: ['or/a', 'or/b'],
       managed: true,
       shared: true,

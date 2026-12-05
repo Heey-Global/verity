@@ -106,6 +106,19 @@ export class SharedOpenCodeStore {
     managedBy: string,
     input: SharedOpenCodeInput,
   ): Promise<{ id: string; created: boolean }> {
+    try {
+      return await this.saveOnce(managedBy, input);
+    } catch (error) {
+      // Two first saves raced; the singleton index let one in. Change that one.
+      if ((error as { code?: unknown }).code !== '23505') throw error;
+      return this.saveOnce(managedBy, input);
+    }
+  }
+
+  private async saveOnce(
+    managedBy: string,
+    input: SharedOpenCodeInput,
+  ): Promise<{ id: string; created: boolean }> {
     return this.db.transaction().execute(async (tx) => {
       const current = await tx
         .selectFrom('shared_opencode_access')
@@ -247,7 +260,8 @@ export class SharedOpenCodeStore {
   }): Promise<void> {
     // A turn of this session still open never got its result (a restart, a
     // cancelled turn); it is closed with what it has so tokens are never added
-    // to it. In one transaction, so two starts never leave two turns open.
+    // to it. A unique index keeps one open turn per session; a start that races
+    // another is refused rather than leaving two open.
     await this.db.transaction().execute(async (tx) => {
       await tx
         .updateTable('shared_opencode_turns')

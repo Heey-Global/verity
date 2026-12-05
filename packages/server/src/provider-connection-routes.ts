@@ -39,6 +39,15 @@ const openCodeBody = z
   })
   .strict();
 
+/** Scheme, host and port of an address, without its path, query or user. */
+const originOf = (url: string): string | null => {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+};
+
 /**
  * A person's own Claude, Codex and OpenCode accounts (ADR 0023 §3). Every route
  * acts for the signed-in person only: no user id is taken from the request, a
@@ -119,7 +128,8 @@ export function registerProviderConnectionRoutes(
               {
                 id: sharedAccess.id,
                 provider: 'opencode' as const,
-                baseUrl: sharedAccess.baseUrl,
+                // Only where it goes: a path or query can carry provider secrets.
+                baseUrl: originOf(sharedAccess.baseUrl),
                 models: models(sharedAccess.models),
                 updatedAt: sharedAccess.updatedAt.toISOString(),
                 label: sharedAccess.label,

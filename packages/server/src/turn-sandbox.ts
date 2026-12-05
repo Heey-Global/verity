@@ -117,9 +117,9 @@ export async function resolveTurnAccount(
   const unchosen = async (): Promise<TurnAccount> => {
     const refusal = await personalTurnRefusal(store, sandbox, provider);
     if (refusal !== undefined) return { refusal };
-    // The gateway serves a sandbox's person, so the original sandbox's owner
-    // uses the shared access too when it is theirs.
-    if (provider !== 'opencode' || sandbox.personlessIn !== undefined) return {};
+    // The original sandbox keeps the instance login it always had.
+    if (provider !== 'opencode' || sandbox.personlessIn !== undefined || sandbox.projectDefault)
+      return {};
     const access = await openCodeProviderFor(store, sandbox.userId);
     return access?.source === 'shared' ? { sharedOpenCode: access.id } : {};
   };
