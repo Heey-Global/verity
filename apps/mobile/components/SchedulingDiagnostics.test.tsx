@@ -28,10 +28,10 @@ it('keeps the child mounted when recording changes and collects nothing while of
   expect(exportGestureDiagnostics().events).toEqual([]);
   setGestureDiagnosticsEnabled(true);
   await screen.rerender(pane());
-  await act(async () => {
-    await Promise.resolve();
+  await act(() => {
+    jest.runAllTicks();
+    jest.runOnlyPendingTimers();
   });
-  await act(() => jest.runOnlyPendingTimers());
   expect(mount).toHaveBeenCalledTimes(1);
   const events = exportGestureDiagnostics().events;
   expect(events.map((event) => event.event)).toEqual(
@@ -48,7 +48,7 @@ it('keeps the child mounted when recording changes and collects nothing while of
   await screen.unmount();
 });
 
-it('cancels the pending timer probe when the boundary unmounts', async () => {
+it('cancels the pending probes when the boundary unmounts', async () => {
   setGestureDiagnosticsEnabled(true);
   const screen = await render(
     <SchedulingDiagnostics stage="sidebar">
@@ -56,12 +56,15 @@ it('cancels the pending timer probe when the boundary unmounts', async () => {
     </SchedulingDiagnostics>,
   );
   await screen.unmount();
-  await act(async () => {
-    await Promise.resolve();
+  await act(() => {
+    jest.runAllTicks();
+    jest.runOnlyPendingTimers();
   });
-  await act(() => jest.runOnlyPendingTimers());
   expect(exportGestureDiagnostics().events.map((event) => event.event)).not.toContain(
     'sidebar-timer',
+  );
+  expect(exportGestureDiagnostics().events.map((event) => event.event)).not.toContain(
+    'sidebar-microtask',
   );
 });
 
@@ -74,10 +77,10 @@ it('does not deliver pending probes into a restarted recording', async () => {
   );
   setGestureDiagnosticsEnabled(false);
   setGestureDiagnosticsEnabled(true);
-  await act(async () => {
-    await Promise.resolve();
+  await act(() => {
+    jest.runAllTicks();
+    jest.runOnlyPendingTimers();
   });
-  await act(() => jest.runOnlyPendingTimers());
   expect(exportGestureDiagnostics().events).toEqual([]);
   await screen.unmount();
 });

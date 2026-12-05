@@ -153,16 +153,13 @@ describe('useProjects project events', () => {
     await waitFor(() => expect(page.result.current.detail).toBeDefined());
     // Not on the overview while absent.
     expect(home.result.current.projects.map((project) => project.id)).toEqual(['p1']);
-    (client.listProjects as jest.Mock).mockResolvedValue([
-      starting,
-      { ...paused, state: 'container_starting' },
-    ]);
+    // Joining p9's already-open topic may request a resync. Keep that read
+    // pending so only the shared store can make p9 appear.
+    jest.mocked(client.listProjects).mockImplementation(() => new Promise(() => undefined));
     await act(() =>
       page.result.current.onProjectUpdated({ ...paused, state: 'container_starting' }),
     );
-    await waitFor(() =>
-      expect(home.result.current.projects.map((project) => project.id)).toEqual(['p1', 'p9']),
-    );
+    expect(home.result.current.projects.map((project) => project.id)).toEqual(['p1', 'p9']);
     await page.unmount();
     await home.unmount();
   });

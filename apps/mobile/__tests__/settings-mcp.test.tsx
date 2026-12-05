@@ -336,8 +336,10 @@ describe('settings/services/mcp/new — adding one', () => {
       'https://mcp.example.test/gmail',
     );
     const add = screen.getByLabelText('Add MCP connection');
-    await fireEvent.press(add);
-    await fireEvent.press(add);
+    await act(async () => {
+      await fireEvent.press(add);
+      await fireEvent.press(add);
+    });
 
     expect(createHttpMcpConnection).toHaveBeenCalledTimes(1);
     await act(async () => created.resolve());

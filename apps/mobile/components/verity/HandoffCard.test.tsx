@@ -202,8 +202,10 @@ it('sends one decision for a double tap', async () => {
     .mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
   const screen = await waiting();
   const button = screen.getByText('Hand over to verity');
-  await fireEvent.press(button);
-  await fireEvent.press(button);
+  await act(async () => {
+    await fireEvent.press(button);
+    await fireEvent.press(button);
+  });
   await act(async () => finish());
   expect(decideVerityApproval).toHaveBeenCalledTimes(1);
 });

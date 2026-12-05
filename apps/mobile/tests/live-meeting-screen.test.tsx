@@ -45,7 +45,10 @@ import { liveMeetingSTT } from '../lib/liveMeetingSTT';
 jest.mock('react-native-keyboard-controller', () => ({
   ...require('react-native-keyboard-controller/jest'),
   KeyboardAwareScrollView: (props: object) =>
-    require('react').createElement(require('react-native').ScrollView, props),
+    require('react').createElement(require('react-native').ScrollView, {
+      ...props,
+      testID: 'keyboard-aware-meeting-form',
+    }),
 }));
 
 jest.mock('expo-router', () => ({
@@ -2512,7 +2515,7 @@ it('keeps manual meeting link entry in a keyboard-aware form', async () => {
   await render(<MeetingScreen />);
   await fireEvent.press(await screen.findByText('Online meeting'));
   await waitFor(() => expect(screen.getByLabelText('Online meeting link')).toBeOnTheScreen());
-  const form = screen.container.queryAll((node) => node.props.bottomOffset !== undefined)[0]!;
+  const form = screen.getByTestId('keyboard-aware-meeting-form');
   expect(within(form).getByLabelText('Online meeting link')).toBeOnTheScreen();
   expect(form.props.bottomOffset).toBe(KEYBOARD_BOTTOM_OFFSET);
   await fireEvent.changeText(

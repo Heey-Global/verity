@@ -8,7 +8,7 @@ import {
   TextInput,
   useWindowDimensions,
 } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useNavigation, type NativeStackNavigationProp } from 'expo-router';
 import {
   KeyboardController,
   KeyboardControllerNative,
@@ -26,6 +26,7 @@ function hasFocusedKeyboard(
 }
 
 export function useSessionKeyboardAvoidance() {
+  const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
   const frameRef = useRef<ViewInstance>(null);
   const { height: windowHeight } = useWindowDimensions();
   const frameBottom = useSharedValue(windowHeight);
@@ -113,9 +114,11 @@ export function useSessionKeyboardAvoidance() {
         }
       });
       reconcile();
-      const transition = requestAnimationFrame(reconcile);
+      const frame = requestAnimationFrame(reconcile);
+      const removeTransitionListener = navigation.addListener('transitionEnd', reconcile);
       return () => {
-        cancelAnimationFrame(transition);
+        cancelAnimationFrame(frame);
+        removeTransitionListener();
         show.forEach((listener) => listener.remove());
         controllerShow.forEach((listener) => listener.remove());
         hide.remove();
@@ -123,7 +126,7 @@ export function useSessionKeyboardAvoidance() {
         appState.remove();
         setEnabled(false);
       };
-    }, []),
+    }, [navigation]),
   );
 
   // One worklet owns padding both while following the keyboard and while

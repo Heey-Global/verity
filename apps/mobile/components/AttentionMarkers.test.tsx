@@ -26,5 +26,7 @@ it('draws a still-settling PR in a different color than a mergeable one', async 
   };
   const ready = await glyphColor(true);
   expect(ready).toBeDefined();
-  expect(await glyphColor(null)).not.toBe(ready);
+  const settling = await glyphColor(null);
+  expect(settling).toBeDefined();
+  expect(settling).not.toBe(ready);
 });

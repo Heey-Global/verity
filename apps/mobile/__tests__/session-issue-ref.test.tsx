@@ -61,7 +61,7 @@ describe('SessionIssueRef', () => {
       />,
     );
 
-    expect(screen.root?.children ?? []).toHaveLength(0);
+    expect(screen.container.children).toEqual([expect.objectContaining({ children: [] })]);
   });
 
   it("shows the server's issue over the branch's: none once unlinked or closed", async () => {
@@ -71,7 +71,7 @@ describe('SessionIssueRef', () => {
         repo={{ owner: 'acme', repo: 'verity' }}
       />,
     );
-    expect(screen.root?.children ?? []).toHaveLength(0);
+    expect(screen.container.children).toEqual([expect.objectContaining({ children: [] })]);
   });
 
   it('links a hand-picked issue to its own repository', async () => {
@@ -99,6 +99,6 @@ describe('SessionIssueRef', () => {
         repo={{ owner: 'acme', repo: 'verity' }}
       />,
     );
-    expect(screen.root?.children ?? []).toHaveLength(0);
+    expect(screen.container.children).toEqual([expect.objectContaining({ children: [] })]);
   });
 });

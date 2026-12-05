@@ -1,4 +1,4 @@
-const { withAppDelegate } = require('@expo/config-plugins');
+const { withAppDelegate } = require('expo/config-plugins');
 
 const launchCall =
   '    return super.application(application, didFinishLaunchingWithOptions: launchOptions)';

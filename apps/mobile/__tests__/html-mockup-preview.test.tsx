@@ -23,6 +23,20 @@ function deferPreview() {
   return () => finish();
 }
 
+const mockPreviewStatus = jest.fn();
+jest.mock('../components/session/mockupPreviewDocument', () => {
+  const actual = jest.requireActual<typeof import('../components/session/mockupPreviewDocument')>(
+    '../components/session/mockupPreviewDocument',
+  );
+  return {
+    ...actual,
+    MockupPreviewStatus: (props: Parameters<typeof actual.MockupPreviewStatus>[0]) => {
+      mockPreviewStatus(props);
+      return <actual.MockupPreviewStatus {...props} />;
+    },
+  };
+});
+
 const mockEndpointListeners: (() => void)[] = [];
 jest.mock('../lib/client', () => ({
   createVerityClient: () => ({ getMockupPreviewDocument: mockGetDocument }),
@@ -113,10 +127,12 @@ describe('kept previews', () => {
     const first = await render(<HtmlMockupPreview sessionId="s1" attachment="kept" name="Kept" />);
     await screen.findByLabelText('Kept mockup');
     await first.unmount();
+    mockPreviewStatus.mockClear();
 
     await render(<HtmlMockupPreview sessionId="s1" attachment="kept" name="Kept" />);
     // Present on the first render: no "Loading mockup…" in between.
     expect(screen.getByLabelText('Kept mockup')).toBeOnTheScreen();
+    expect(mockPreviewStatus).not.toHaveBeenCalled();
     expect(screen.queryByText('Loading mockup…')).toBeNull();
     expect(mockGetDocument).toHaveBeenCalledTimes(1);
   });

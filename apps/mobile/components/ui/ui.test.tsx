@@ -199,12 +199,23 @@ describe('Row', () => {
       (StyleSheet.flatten(node.props.style) as { backgroundColor?: string } | undefined)
         ?.backgroundColor;
     expect(background(container)).toBeUndefined();
-    await fireEvent(row, 'pressIn');
-    expect(background(container)).toBe(pressedColor);
-    // A second tint on the button host would show a step in the surface.
-    expect(background(row)).toBeUndefined();
-    await fireEvent(row, 'pressOut');
-    expect(background(container)).toBeUndefined();
+    const touch = {
+      currentTarget: { measure: jest.fn() },
+      nativeEvent: { pageX: 0, pageY: 0, target: 0 },
+      persist: jest.fn(),
+    };
+    jest.useFakeTimers();
+    try {
+      await fireEvent(row, 'responderGrant', touch);
+      expect(background(container)).toBe(pressedColor);
+      // A second tint on the button host would show a step in the surface.
+      expect(background(row)).toBeUndefined();
+      await fireEvent(row, 'responderRelease', touch);
+      await act(() => jest.runOnlyPendingTimers());
+      expect(background(container)).toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   // A plain row keeps its active highlight while pressed; a wrapped one must

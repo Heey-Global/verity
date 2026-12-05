@@ -31,7 +31,7 @@ export function SchedulingDiagnostics({
           detail: { waitMs: Math.round((performance.now() - queuedAt) * 10) / 10 },
         });
     };
-    void Promise.resolve().then(() => record('microtask'));
+    queueMicrotask(() => record('microtask'));
     const timer = setTimeout(() => record('timer'), 0);
     return () => {
       cancelled = true;

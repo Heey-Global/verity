@@ -30,7 +30,7 @@ import { ProjectCard, projectCardFacts, projectCardLine } from '../components/pr
 import { projectGroups } from '../lib/projectGroups';
 import type { ProjectReorderController } from '../components/useProjectReorder';
 import type { SessionProjectGroup } from '../lib/projectGroups';
-import { useProjectRowDrag } from '../components/useProjectReorder';
+import { PROJECT_PICKUP_DELAY_MS, useProjectRowDrag } from '../components/useProjectReorder';
 
 const ZERO_USAGE = {
   inputTokens: 0,
@@ -224,7 +224,9 @@ describe('project card', () => {
   it('claims a hold for the drag so its release does not open the card', async () => {
     const onOpen = jest.fn();
     await renderCard(group([]), onOpen);
-    await userEvent.setup().longPress(screen.getByLabelText(/^website,/), { duration: 300 });
+    await userEvent
+      .setup()
+      .longPress(screen.getByLabelText(/^website,/), { duration: PROJECT_PICKUP_DELAY_MS });
     expect(onOpen).not.toHaveBeenCalled();
   });
 

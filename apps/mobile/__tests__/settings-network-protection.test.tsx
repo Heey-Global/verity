@@ -4,7 +4,6 @@ jest.mock('expo-router', () => require('./support/settingsHarness').expoRouterMo
 jest.mock('../lib/client', () => require('./support/settingsHarness').clientMock());
 
 import NetworkProtectionScreen from '../app/settings/network-protection';
-import { SettingsToggleRow } from '../components/settings/SettingsChrome';
 import { veritySettingsSnapshot } from '../lib/settingsStore';
 import {
   makeClient,

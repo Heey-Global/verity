@@ -30,7 +30,11 @@ let mockFocused = true;
 // The public RN declaration omits the null returned by TextInputState at runtime.
 const noFocusedInput = null as unknown as ReturnType<typeof TextInput.State.currentlyFocusedInput>;
 
+const mockAddTransitionListener = jest.fn();
+const mockNavigation = { addListener: mockAddTransitionListener };
+
 jest.mock('expo-router', () => ({
+  useNavigation: () => mockNavigation,
   useFocusEffect: (callback: () => (() => void) | void) => {
     const React = require('react');
     React.useEffect(() => (mockFocused ? callback() : undefined), [callback, mockFocused]);
@@ -44,6 +48,8 @@ describe('session keyboard avoidance', () => {
   let controllerEvents: Record<string, () => void>;
   let resume: (state: AppStateStatus) => void;
   let finishTransition: () => void;
+  let advanceFrame: () => void;
+  let removeTransitionListener: jest.Mock;
   let removals: Array<jest.Mock | jest.SpiedFunction<() => void>>;
   let cancelTransition: jest.Mock;
 
@@ -76,6 +82,12 @@ describe('session keyboard avoidance', () => {
     });
     removals = [];
     cancelTransition = jest.fn();
+    removeTransitionListener = jest.fn();
+    mockAddTransitionListener.mockImplementation((event: string, handler: () => void) => {
+      expect(event).toBe('transitionEnd');
+      finishTransition = handler;
+      return removeTransitionListener;
+    });
     jest.spyOn(KeyboardController, 'isVisible').mockImplementation(() => controllerVisible);
     jest.spyOn(Keyboard, 'isVisible').mockImplementation(() => visible);
     jest
@@ -101,7 +113,7 @@ describe('session keyboard avoidance', () => {
       return { remove };
     });
     jest.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((callback) => {
-      finishTransition = () => callback(0);
+      advanceFrame = () => callback(0);
       return 123;
     });
     jest.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(cancelTransition);
@@ -309,7 +321,9 @@ describe('session keyboard avoidance', () => {
   it('reconciles a dismissal during navigation without a hide event', async () => {
     visible = true;
     const { result } = await renderHook(useSessionKeyboardAvoidance);
-    visible = false;
+    await act(() => advanceFrame());
+    expect(result.current.enabled).toBe(true);
+    jest.spyOn(TextInput.State, 'currentlyFocusedInput').mockReturnValue(noFocusedInput);
     await act(() => finishTransition());
     expect(result.current.enabled).toBe(false);
   });
@@ -347,6 +361,7 @@ describe('session keyboard avoidance', () => {
     const { unmount } = await renderHook(useSessionKeyboardAvoidance);
     await unmount();
     expect(cancelTransition).toHaveBeenCalledTimes(1);
+    expect(removeTransitionListener).toHaveBeenCalledTimes(1);
     expect(removals).toHaveLength(Platform.OS === 'ios' ? 7 : 6);
     for (const remove of removals) expect(remove).toHaveBeenCalledTimes(1);
   });

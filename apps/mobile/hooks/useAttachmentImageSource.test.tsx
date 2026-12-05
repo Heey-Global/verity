@@ -80,8 +80,22 @@ describe('content-addressed images over a pinned connection', () => {
   });
 
   it('shares one download between views showing the image at once', async () => {
+    let finish!: () => void;
+    mockDownload.mockImplementationOnce(
+      ({ destination }: { destination: string }) =>
+        new Promise((resolve) => {
+          finish = () => {
+            mockFiles.add(destination);
+            resolve(destination);
+          };
+        }),
+    );
     const one = await renderHook(() => useAttachmentImageSource(image));
     const two = await renderHook(() => useAttachmentImageSource(image));
+    expect(mockDownload).toHaveBeenCalledTimes(1);
+    expect(one.result.current).toBeUndefined();
+    expect(two.result.current).toBeUndefined();
+    finish();
     await waitFor(() => expect(one.result.current?.uri).toBeDefined());
     await waitFor(() => expect(two.result.current?.uri).toBe(one.result.current?.uri));
     expect(mockDownload).toHaveBeenCalledTimes(1);

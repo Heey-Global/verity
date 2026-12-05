@@ -22,6 +22,7 @@ function fixture(source: string) {
   const persistent = new Promise<object>((resolve) => {
     release = () => resolve({});
   });
+  const createPersistentVfs = jest.fn(() => persistent);
   const initialize = runInNewContext(
     `
     let _wasmModule = null, _vfs = null, _vfsMemory = null;
@@ -31,17 +32,19 @@ function fixture(source: string) {
     ${compiled}
     maybeInitAsync;
   `,
-    { AccessHandlePoolVFS: { create: () => persistent } },
+    { AccessHandlePoolVFS: { create: createPersistentVfs } },
   ) as () => Promise<unknown>;
-  return { initialize, release };
+  return { initialize, release, createPersistentVfs };
 }
 
 it('waits for persistent VFS initialization when another database opens concurrently', async () => {
-  const { initialize, release } = fixture(original);
+  const { initialize, release, createPersistentVfs } = fixture(original);
   const first = initialize();
   await Promise.resolve();
   await Promise.resolve();
   const second = initialize();
+  await Promise.resolve();
+  expect(createPersistentVfs).toHaveBeenCalledTimes(1);
   release();
   await expect(Promise.all([first, second])).resolves.toHaveLength(2);
   expect(await first).toBe(await second);

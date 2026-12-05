@@ -42,11 +42,7 @@ it('asks the agent for a pull request when a member with Code opens one', async 
   const { api } = client([
     { submission: { status: 'waiting', submittedBy: mara, submittedAt: 1 }, viewerCanCode: true },
   ]);
-  let finish!: (sent: boolean) => void;
-  const sending = new Promise<boolean>((resolve) => {
-    finish = resolve;
-  });
-  const onOpenPullRequest = jest.fn(() => sending);
+  const onOpenPullRequest = jest.fn(async () => true);
   await render(
     <ChangeSubmissionBar
       client={api}
@@ -82,7 +78,7 @@ it('stays hidden while the server cannot be read', async () => {
     />,
   );
   await waitFor(() => expect(read).toHaveBeenCalled());
-  expect(view.root?.children ?? []).toHaveLength(0);
+  expect(view.container.children).toEqual([expect.objectContaining({ children: [] })]);
 });
 
 it('says so when the agent did not get the request', async () => {
@@ -123,8 +119,10 @@ it('asks the agent once for two quick taps', async () => {
     />,
   );
   const button = await screen.findByText('Open PR');
-  await fireEvent.press(button);
-  await fireEvent.press(button);
+  await act(async () => {
+    await fireEvent.press(button);
+    await fireEvent.press(button);
+  });
   await waitFor(() => expect(onOpenPullRequest).toHaveBeenCalled());
   expect(onOpenPullRequest).toHaveBeenCalledTimes(1);
   await act(() => finish(true));

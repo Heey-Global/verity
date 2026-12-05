@@ -1,5 +1,5 @@
 import { memo, useMemo, type ReactNode, type RefCallback } from 'react';
-import { type ViewInstance, View } from 'react-native';
+import type { ViewInstance } from 'react-native';
 import Reanimated, { useAnimatedRef } from 'react-native-reanimated';
 import { StyleSheet } from 'react-native-unistyles';
 

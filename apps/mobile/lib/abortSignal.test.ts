@@ -51,6 +51,11 @@ describe('throwIfAborted', () => {
     expect(() => throwIfAborted(controller.signal)).toThrow(controller.signal.reason);
   });
 
+  it('supplies an AbortError when the runtime omits the reason', () => {
+    const signal = { aborted: true } as AbortSignal;
+    expect(() => throwIfAborted(signal)).toThrow(expect.objectContaining({ name: 'AbortError' }));
+  });
+
   it('throws the recorded reason where the runtime keeps one, like the standard method', () => {
     const controller = new AbortController();
     const reason = new Error('stopped');

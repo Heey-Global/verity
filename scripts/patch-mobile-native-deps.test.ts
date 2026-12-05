@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -312,6 +313,32 @@ describe('mobile native dependency patches', () => {
     expect(() => runPatch(reanimated, root)).toThrow(
       /react-native-reanimated: cannot tell whether "next"/,
     );
+  });
+
+  it('executes a patch through a symlinked CLI entry point', () => {
+    const root = makeRoot();
+    const target = installCopy(
+      root,
+      reanimated,
+      '4.3.1',
+      `${reanimated.requires.join('\n')}\n${reanimated.before}\n`,
+    );
+    mkdirSync(join(root, 'scripts'));
+    const script = join(root, 'scripts', 'patch-mobile-native-deps.mjs');
+    const source = readFileSync(join(repoRoot, 'scripts', 'patch-mobile-native-deps.mjs'), 'utf8');
+    writeFileSync(
+      script,
+      source.replace(
+        /export const NATIVE_PATCHES = \[\];/u,
+        `export const NATIVE_PATCHES = ${JSON.stringify([reanimated])};`,
+      ),
+    );
+    const entry = join(root, 'entry.mjs');
+    symlinkSync(script, entry);
+
+    const output = execFileSync(process.execPath, [entry], { encoding: 'utf8' });
+    expect(output).toContain('patched:');
+    expect(readFileSync(target, 'utf8')).toContain(reanimated.after);
   });
 
   it('refuses to guess at a version it cannot parse', () => {
