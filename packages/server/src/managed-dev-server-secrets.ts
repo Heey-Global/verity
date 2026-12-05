@@ -1,4 +1,5 @@
 import type { SecretAccess } from './secret-access.js';
+import { listProjectSecretSources } from './project-secret-sources.js';
 import { PreviewShareConflictError } from './preview-network-policy.js';
 import { createHash } from 'node:crypto';
 import type { ManagedServerProviderSnapshot } from '@verity/events';
@@ -24,22 +25,40 @@ function displayText(text: string, limit: number): string {
     .slice(0, limit);
 }
 
-/** The snapshot shown during approval and checked again against the actual secret sources. */
+/** How a built-in secret appears among a managed server's sources. The shape stays the
+ *  Doppler one, so apps that predate built-in secrets still show it legibly. */
+const BUILTIN_SOURCE_CONNECTION_ID = 'verity-safe';
+const BUILTIN_SOURCE_LABEL = 'Stored in Verity';
+
+/** The snapshot shown during approval and checked again against the actual secret sources.
+ *  A snapshot of Doppler bindings alone hashes as it did before built-in secrets, so
+ *  approvals given then stay valid. */
 export function managedDevServerProviderSnapshot(
   projectBindings: readonly DisplayableDopplerBinding[],
   secretBindings: readonly ManagedDevServerSecretBinding[],
 ) {
   const references = secretBindings.map((entry) => entry.secretAlias);
   const snapshot = referencedSnapshot(projectBindings, references);
-  const primary =
-    snapshot.bindings.find((binding) => binding.includesBareReference) ?? snapshot.bindings[0]!;
   const authority =
     'managed-doppler-v1:' + createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
   const details = new Map(projectBindings.map((binding) => [binding.id, binding]));
   const sources = snapshot.bindings.map((binding) => {
+    if ('storage' in binding)
+      return {
+        project: 'Verity',
+        config: displayText(binding.name, 200) || '(unnamed)',
+        connectionId: BUILTIN_SOURCE_CONNECTION_ID,
+        connectionLabel: BUILTIN_SOURCE_LABEL,
+      };
     const connected = details.get(binding.bindingId);
-    const label = displayText(connected?.connectionLabel ?? '', 80);
-    const workplace = displayText(connected?.workplaceSlug ?? '', 200);
+    const label = displayText(
+      (connected && 'connectionLabel' in connected ? connected.connectionLabel : '') ?? '',
+      80,
+    );
+    const workplace = displayText(
+      (connected && 'workplaceSlug' in connected ? connected.workplaceSlug : '') ?? '',
+      200,
+    );
     return {
       project: displayText(binding.dopplerProject, 200) || '(unnamed)',
       config: displayText(binding.dopplerConfig, 200) || '(unnamed)',
@@ -48,11 +67,13 @@ export function managedDevServerProviderSnapshot(
       ...(workplace ? { workplaceSlug: workplace } : {}),
     };
   });
+  const doppler = snapshot.bindings.flatMap((binding) => ('storage' in binding ? [] : [binding]));
+  const primary = doppler.find((binding) => binding.includesBareReference) ?? doppler[0];
   return {
     sources,
     provider: 'doppler' as const,
-    project: primary.dopplerProject,
-    config: primary.dopplerConfig,
+    project: primary?.dopplerProject ?? sources[0]!.project,
+    config: primary?.dopplerConfig ?? sources[0]!.config,
     authority,
   };
 }
@@ -97,6 +118,7 @@ export function createManagedDevServerSecretResolver(options: {
         person: { userId: startedBy },
         references: normalized.map((entry) => entry.secretAlias),
         delivery: 'dev-server',
+        sources: projectBindings,
       });
       if (
         options.secretAccess.recordUse !== undefined &&
@@ -115,7 +137,7 @@ export function createManagedDevServerSecretResolver(options: {
 
 /** A running process may expose only the authority used to resolve its own secrets. */
 export async function managedRunProviderCurrent(
-  store: Pick<EventStore, 'projectDopplerBindings' | 'managedDevServers'>,
+  store: Pick<EventStore, 'projectDopplerBindings' | 'safeSecrets' | 'managedDevServers'>,
   instance: ManagedDevServerInstanceRecord,
 ): Promise<boolean | undefined> {
   if (instance.lastRunSecretBindings.length === 0) return true;
@@ -125,7 +147,7 @@ export async function managedRunProviderCurrent(
   try {
     if (authority !== (await store.managedDevServers.approvedProviderAuthority(instance.serverId)))
       return false;
-    bindings = await store.projectDopplerBindings.list(instance.projectId);
+    bindings = await listProjectSecretSources(store, instance.projectId);
   } catch {
     return undefined;
   }
@@ -160,7 +182,7 @@ export async function managedPreviewInstance(
 }
 
 export async function managedRunApproved(
-  store: Pick<EventStore, 'projectDopplerBindings' | 'managedDevServers'>,
+  store: Pick<EventStore, 'projectDopplerBindings' | 'safeSecrets' | 'managedDevServers'>,
   instance: ManagedDevServerInstanceRecord,
 ): Promise<boolean> {
   return !!(

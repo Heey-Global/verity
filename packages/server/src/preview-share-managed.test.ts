@@ -54,6 +54,7 @@ describe('managed public links', () => {
       ...f.store,
       managedDevServers: { getInstance, approvedProviderAuthority: async () => approved },
       projectDopplerBindings: { list: listBindings },
+      safeSecrets: { list: async () => [] },
       getSession: vi.fn<EventStore['getSession']>(
         async () =>
           ({ sessionId: 's1', projectId: 'p1', worktree: '/wt/s1' }) as Awaited<

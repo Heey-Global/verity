@@ -1,7 +1,13 @@
 import { dopplerBindingGrantId, LEGACY_DOPPLER_CONNECTION_ID } from '@verity/store';
 import { z } from 'zod';
 
-import type { ApprovedDopplerBinding, ProjectDopplerBinding } from './doppler-secret-reference.js';
+import {
+  BUILTIN_SOURCE_PREFIX,
+  isBuiltinSource,
+  type ApprovedBuiltinSecret,
+  type ApprovedDopplerBinding,
+  type ProjectSecretSource,
+} from './doppler-secret-reference.js';
 
 const bindingSchema = z
   .object({
@@ -13,14 +19,48 @@ const bindingSchema = z
     dopplerConfig: z.string().trim().min(1),
   })
   .strict();
-const snapshotSchema = z.object({ bindings: z.array(bindingSchema).min(1).max(16) }).strict();
+/** A built-in secret at the version that was approved (ADR 0035). A new value is a new
+ *  version, so an approval never carries over to a value nobody has seen it for. */
+const builtinSchema = z
+  .object({
+    bindingId: z.string().startsWith(BUILTIN_SOURCE_PREFIX),
+    storage: z.literal('builtin'),
+    secretId: z.string().min(1),
+    name: z.string().min(1),
+    version: z.number().int().positive(),
+  })
+  .strict()
+  .refine((entry) => entry.bindingId === `${BUILTIN_SOURCE_PREFIX}${entry.secretId}`);
+const snapshotSchema = z
+  .object({
+    bindings: z
+      .array(z.union([bindingSchema, builtinSchema]))
+      .min(1)
+      .max(16),
+  })
+  .strict();
 
-/** What an approval of a secret tool call is bound to (ADR 0031): the Doppler
- *  bindings that call reads from. */
+/** What an approval of a secret tool call is bound to (ADR 0031, ADR 0035): the
+ *  Doppler bindings and built-in secrets that call reads from. */
 export type BrokeredDopplerBinding = z.infer<typeof snapshotSchema>;
+type SnapshotEntry = BrokeredDopplerBinding['bindings'][number];
+type DopplerEntry = z.infer<typeof bindingSchema>;
+type BuiltinEntry = z.infer<typeof builtinSchema>;
+type EntryIdentity = Omit<DopplerEntry, 'bindingId'> | Omit<BuiltinEntry, 'bindingId'>;
+
+function isBuiltinEntry<Entry extends SnapshotEntry | EntryIdentity>(
+  entry: Entry,
+): entry is Extract<Entry, { storage: 'builtin' }> {
+  return 'storage' in entry && entry.storage === 'builtin';
+}
+
+/** The grant id of one built-in secret version. */
+function builtinGrantId(secret: { secretId: string; version: number }): string {
+  return `${BUILTIN_SOURCE_PREFIX}${secret.secretId}@v${String(secret.version)}`;
+}
 
 export function brokeredDopplerSnapshot(
-  bindings: readonly ApprovedDopplerBinding[],
+  bindings: readonly (ApprovedDopplerBinding | ApprovedBuiltinSecret)[],
 ): BrokeredDopplerBinding {
   return snapshotSchema.parse({ bindings });
 }
@@ -49,6 +89,8 @@ export function legacyDopplerApprovalSnapshot(
   const binding = current?.bindings[0];
   if (
     current?.bindings.length !== 1 ||
+    binding === undefined ||
+    isBuiltinEntry(binding) ||
     binding?.connectionId !== LEGACY_DOPPLER_CONNECTION_ID ||
     (binding.tokenRevision !== undefined && options?.includeRotated !== true)
   )
@@ -64,12 +106,11 @@ export function legacyDopplerApprovalSnapshot(
  * so a grant for `API_KEY` in one config never covers `billing/dev/API_KEY` in
  * another; a call reading several uses an id for exactly that set.
  */
-export function brokeredDopplerBindingId(snapshot: {
-  bindings: readonly Omit<BrokeredDopplerBinding['bindings'][number], 'bindingId'>[];
-}): string {
+export function brokeredDopplerBindingId(snapshot: { bindings: readonly EntryIdentity[] }): string {
   const ids = [
     ...new Set(
       snapshot.bindings.map((binding) => {
+        if (isBuiltinEntry(binding)) return builtinGrantId(binding);
         const id = dopplerBindingGrantId(binding);
         return snapshot.bindings.length > 1 && binding.includesBareReference
           ? defaultDopplerGrantMember(id)
@@ -89,16 +130,23 @@ export function defaultDopplerGrantMember(bindingId: string): string {
 
 function brokeredDopplerApplicabilityId(snapshot: BrokeredDopplerBinding): string {
   const bindingId = brokeredDopplerBindingId(snapshot);
-  return snapshot.bindings.length === 1 && snapshot.bindings[0]?.includesBareReference
+  const only = snapshot.bindings.length === 1 ? snapshot.bindings[0] : undefined;
+  return only !== undefined && !isBuiltinEntry(only) && only.includesBareReference
     ? defaultDopplerGrantMember(bindingId)
     : bindingId;
 }
 
+/** Grant ids the project's current sources still honour. A built-in secret counts at its
+ *  current version and only while agents may use it. */
 export function currentDopplerGrantBindingIds(
-  bindings: readonly ProjectDopplerBinding[],
+  bindings: readonly ProjectSecretSource[],
 ): ReadonlySet<string> {
   return new Set(
     bindings.flatMap((binding) => {
+      if (isBuiltinSource(binding))
+        return binding.usable
+          ? [builtinGrantId({ secretId: binding.secretId, version: binding.version })]
+          : [];
       const id = dopplerBindingGrantId(binding);
       return binding.isDefault ? [id, defaultDopplerGrantMember(id)] : [id];
     }),
@@ -121,7 +169,7 @@ export function brokeredGrantBindingApplies(
 
 export function brokeredDopplerSnapshotApplies(
   approved: BrokeredDopplerBinding,
-  bindings: readonly ProjectDopplerBinding[],
+  bindings: readonly ProjectSecretSource[],
 ): boolean {
   const ids = new Set(approved.bindings.map(({ bindingId }) => bindingId));
   const current = bindings.filter(({ id }) => ids.has(id));
@@ -157,17 +205,24 @@ export function assertBrokeredDopplerBinding(
 /**
  * Where an approval card says the secrets come from. One binding reads as its
  * project and config; several are listed as `project/config` with no config of
- * their own, which the card renders as the list alone.
+ * their own, which the card renders as the list alone. `builtin` says that secrets
+ * stored in Verity are among them; with no binding, project and config stay empty.
  */
 export function brokeredSecretSource(snapshot: BrokeredDopplerBinding): {
   project: string;
   config: string;
+  builtin?: true;
 } {
-  const [only, ...rest] = snapshot.bindings;
+  const doppler = snapshot.bindings.filter(
+    (entry): entry is DopplerEntry => !isBuiltinEntry(entry),
+  );
+  const builtin = doppler.length < snapshot.bindings.length ? { builtin: true as const } : {};
+  const [only, ...rest] = doppler;
   if (only !== undefined && rest.length === 0)
-    return { project: only.dopplerProject, config: only.dopplerConfig };
+    return { project: only.dopplerProject, config: only.dopplerConfig, ...builtin };
   return {
-    project: snapshot.bindings.map((b) => `${b.dopplerProject}/${b.dopplerConfig}`).join(', '),
+    project: doppler.map((b) => `${b.dopplerProject}/${b.dopplerConfig}`).join(', '),
     config: '',
+    ...builtin,
   };
 }

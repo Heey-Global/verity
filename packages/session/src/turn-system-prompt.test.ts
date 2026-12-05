@@ -177,7 +177,9 @@ describe('Doppler names within the prompt budget', () => {
     ]);
     expect(prompt).toContain('DEFAULT_0, billing/dev/API_KEY, portal/prod/DEPLOY_KEY, DEFAULT_1');
     expect(prompt).toContain('(102 more omitted)');
-    expect(prompt).toContain('Bare names come from the default Doppler config');
+    expect(prompt).toContain(
+      'Bare names come from the secrets stored in Verity, otherwise from the default Doppler config',
+    );
   });
 
   it('applies the byte limit while including names from multiple bindings', () => {

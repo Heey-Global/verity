@@ -83,9 +83,11 @@ function harness({
       },
       resumeDetachedPermission: resume,
     },
-    store: { getSession, projectDopplerBindings: { list: bindings } } as unknown as Parameters<
-      typeof configureDetachedSecretApprovals
-    >[0]['store'],
+    store: {
+      getSession,
+      projectDopplerBindings: { list: bindings },
+      safeSecrets: { list: async () => [] },
+    } as unknown as Parameters<typeof configureDetachedSecretApprovals>[0]['store'],
     approvals: {
       listApproved: async () => approved,
       listUnrecordedDecisions: async () => decisions,

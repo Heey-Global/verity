@@ -211,9 +211,29 @@ const secretAuditUsageSchema = z
       .string()
       .regex(/^[a-z0-9._:[\]-]+$/)
       .optional(),
+    /** The built-in secrets among the references (ADR 0035), at the version released.
+     *  Absent when every reference was read from Doppler, so earlier events hash as
+     *  they always did. */
+    builtinSecrets: z
+      .array(
+        z
+          .object({
+            reference: brokeredSecretReferenceSchema,
+            secretId: secretContractIdSchema,
+            version: positiveVersionSchema,
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(16)
+      .optional(),
   })
   .strict()
-  .refine((usage) => (usage.delivery === 'http') === (usage.targetHost !== undefined));
+  .refine((usage) => (usage.delivery === 'http') === (usage.targetHost !== undefined))
+  .refine(
+    (usage) =>
+      usage.builtinSecrets?.every((secret) => usage.references.includes(secret.reference)) ?? true,
+  );
 
 /**
  * A built-in secret added, replaced or deleted (ADR 0035): which secret, under which

@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
+import { listProjectSecretSources } from './project-secret-sources.js';
 
 import type { BrokeredGrantChannel } from '@verity/events';
-import { lockDopplerTopology, ProjectDopplerBindingStore, type Database } from '@verity/store';
+import {
+  lockDopplerTopology,
+  ProjectDopplerBindingStore,
+  SafeSecretStore,
+  type Database,
+} from '@verity/store';
 import type { Kysely } from 'kysely';
 
 import {
@@ -124,7 +130,10 @@ export function createBrokeredHttpGrantStore(
       const toolId = `${input.toolName}:${input.target}`;
       const approved = input.approvedBinding;
       const requiresDefault =
-        approved?.bindings.length === 1 && approved.bindings[0]?.includesBareReference === true;
+        approved?.bindings.length === 1 &&
+        approved.bindings[0] !== undefined &&
+        'includesBareReference' in approved.bindings[0] &&
+        approved.bindings[0].includesBareReference === true;
       const sessionId = input.scope === 'session' ? input.sessionId : null;
       const key = [
         input.userId,
@@ -185,7 +194,13 @@ export function createBrokeredHttpGrantStore(
           db.transaction().execute(async (tx) => {
             if (options.requireCurrentDopplerBinding) {
               await lockDopplerTopology(tx);
-              const current = await new ProjectDopplerBindingStore(tx).list(input.projectId);
+              const current = await listProjectSecretSources(
+                {
+                  projectDopplerBindings: new ProjectDopplerBindingStore(tx),
+                  safeSecrets: new SafeSecretStore(tx),
+                },
+                input.projectId,
+              );
               if (approved === undefined || brokeredDopplerBindingId(approved) !== input.bindingId)
                 throw new Error('Doppler access changed before saving approval');
               if (!brokeredDopplerSnapshotApplies(approved, current)) {

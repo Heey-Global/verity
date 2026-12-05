@@ -253,7 +253,7 @@ export const brokeredHttpRequestSchema = z
         'Full HTTPS URL including query string. Its host is what approval is asked for, and a kept grant covers that host only.',
       ),
     secretAlias: brokeredSecretAliasSchema.describe(
-      'The secret\'s name — never its value, and never a variable name you invented. Write `NAME` for the project\'s default Doppler config, or `project/config/NAME` for another connected Doppler project or config, exactly as listed. Verity resolves it server-side; you never see it. With `auth.kind: "jwt"` this names the PRIVATE KEY that signs the assertion.',
+      'The secret\'s name — never its value, and never a variable name you invented. Write `NAME` for a secret stored in Verity or, if there is none of that name, in the project\'s default Doppler config, or `project/config/NAME` for another connected Doppler project or config, exactly as listed. Verity resolves it server-side; you never see it. With `auth.kind: "jwt"` this names the PRIVATE KEY that signs the assertion.',
     ),
     auth: z
       .union([brokeredStaticAuthSchema, brokeredJwtAuthSchema])
@@ -368,7 +368,7 @@ const trustedCliInjectionSchema = z.enum(['env', 'file']);
 export const trustedCliSecretSchema = z
   .object({
     secretAlias: brokeredSecretReferenceSchema.describe(
-      "The secret's name: `NAME` for the project's default Doppler config, or `project/config/NAME` for another connected Doppler project or config, exactly as listed. This is a lookup key, not the variable the program reads — those are often different, and `env` is what the program reads.",
+      "The secret's name: `NAME` for a secret stored in Verity or, if there is none of that name, in the project's default Doppler config, or `project/config/NAME` for another connected Doppler project or config, exactly as listed. This is a lookup key, not the variable the program reads — those are often different, and `env` is what the program reads.",
     ),
     env: trustedCliEnvNameSchema.describe(
       'The environment variable the program reads. With `injection: "file"` it holds the path to the secret file rather than the value.',

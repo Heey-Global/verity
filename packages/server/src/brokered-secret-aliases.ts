@@ -1,9 +1,15 @@
 import type { BrokeredHttpProjectBinding } from './brokered-http-tool.js';
-import { secretReferenceNames } from './doppler-secret-reference.js';
+import {
+  dopplerBindingsOf,
+  isBuiltinSource,
+  secretReferenceNames,
+  type ProjectDopplerBinding,
+} from './doppler-secret-reference.js';
 
 /**
  * Secret NAMES (never values) for a turn's context, so the agent stops guessing
- * aliases (ADR 0011 D3). Names of the default binding are listed bare, every other
+ * aliases (ADR 0011 D3). Built-in secrets are listed bare first (ADR 0035), names of
+ * the default binding are listed bare, every other
  * binding's as `project/config/NAME` (ADR 0031). Resolved with the turn's person's
  * Doppler token for each binding's connection (ADR 0023 §3) and cached per person
  * and project: two people's tokens can see different names, and one person's list
@@ -16,7 +22,7 @@ export function createBrokeredSecretAliases(options: {
     userId: string | null,
     projectId: string,
     connectionId: string,
-    scope: Pick<BrokeredHttpProjectBinding, 'dopplerProject' | 'dopplerConfig'>,
+    scope: Pick<ProjectDopplerBinding, 'dopplerProject' | 'dopplerConfig'>,
   ): Promise<Uint8Array>;
   listNames(input: {
     dopplerProject: string;
@@ -36,14 +42,17 @@ export function createBrokeredSecretAliases(options: {
   ): Promise<readonly string[]> => {
     const userId = initiatedBy?.userId ?? null;
     const cacheKey = `${userId ?? ''}\0${projectId}`;
-    let bindings: readonly BrokeredHttpProjectBinding[];
+    let sources: readonly BrokeredHttpProjectBinding[];
     try {
-      bindings = await options.getProjectBindings(projectId);
+      sources = await options.getProjectBindings(projectId);
     } catch {
       return [];
     }
-    const topology = JSON.stringify(
-      bindings.map((binding) => [
+    const bindings = dopplerBindingsOf(sources);
+    const builtins = sources.filter(isBuiltinSource);
+    const topology = JSON.stringify([
+      builtins.map((builtin) => [builtin.id, builtin.name, builtin.usable]),
+      ...bindings.map((binding) => [
         binding.id,
         binding.connectionId,
         binding.dopplerProject,
@@ -51,11 +60,11 @@ export function createBrokeredSecretAliases(options: {
         binding.isDefault,
         binding.tokenRevision,
       ]),
-    );
+    ]);
     const cached = cache.get(cacheKey);
     if (cached?.topology === topology && cached.expiresAt > now()) return cached.names;
     cache.delete(cacheKey);
-    if (bindings.length === 0) return [];
+    if (bindings.length === 0) return secretReferenceNames([], builtins);
     let ttlMs = 60_000;
     const loadNames = async (binding: (typeof bindings)[number]) => {
       let token: Uint8Array | undefined;
@@ -91,7 +100,7 @@ export function createBrokeredSecretAliases(options: {
     };
     const workers = Promise.all(Array.from({ length: Math.min(4, bindings.length) }, lookup));
     if (!(await Promise.race([workers.then(() => true), timedOut]))) ttlMs = 10_000;
-    const names = secretReferenceNames(entries.flat());
+    const names = secretReferenceNames(entries.flat(), builtins);
     if (cache.size >= 256) {
       const oldestKey = cache.keys().next().value;
       if (oldestKey !== undefined) cache.delete(oldestKey);

@@ -14,6 +14,7 @@ import {
   SecretSafeOutdatedError,
   SecretSafeUnavailableError,
   useSecretHttp,
+  type BuiltinSecretSource,
   type SealedValue,
   type SecretHttpSource,
   type SecretSafeOperation,
@@ -21,8 +22,15 @@ import {
 } from '@verity/vault';
 import type { BrokeredHttpProjectBinding } from './brokered-http-tool.js';
 import type { createStoreDopplerCredentials, DopplerPerson } from './doppler-credential.js';
-import { resolveSecretReference } from './doppler-secret-reference.js';
-import { listDopplerProjectSecretNames } from './doppler-secret-resolver.js';
+import {
+  resolveSecretReference,
+  type ProjectBuiltinSecret,
+  type ProjectSecretSource,
+} from './doppler-secret-reference.js';
+import {
+  DopplerSecretResolutionError,
+  listDopplerProjectSecretNames,
+} from './doppler-secret-resolver.js';
 import {
   assertProjectTransportAuthority,
   projectTransportSignal,
@@ -48,7 +56,39 @@ export type RecordSecretUse = (input: {
   references: readonly string[];
   delivery: 'http' | 'cli' | 'dev-server';
   targetHost?: string;
+  /** The sources the references were resolved against; built-in secrets among them are
+   *  recorded with their id and version. */
+  sources?: readonly ProjectSecretSource[];
 }) => Promise<void>;
+
+/**
+ * Reads one built-in secret for a use (ADR 0035): its ciphertext and wrapped owner key,
+ * which only the Safe can open. Refuses when the secret changed since `version` was
+ * approved or the person may not use it.
+ */
+export type BuiltinSecretReader = (input: {
+  projectId: string;
+  secretId: string;
+  /** The approved name, for messages; the record is looked up by id. */
+  name: string;
+  version: number;
+  person: DopplerPerson;
+}) => Promise<Omit<BuiltinSecretSource, 'reference' | 'storage'>>;
+
+/** Shown to the agent as is, so it names only the reference the agent wrote. */
+export function builtinSecretUnavailable(name: string, reason: string) {
+  return new DopplerSecretResolutionError(
+    `Secret \`${name}\` stored in Verity ${reason}. No secret value was exposed.`,
+    'Doppler binding',
+  );
+}
+
+/** Built-in secrets need the Safe; a local resolver has no way to open them. */
+type BuiltinRelease = (input: {
+  projectId: string;
+  builtin: ProjectBuiltinSecret;
+  person: DopplerPerson;
+}) => Promise<Uint8Array>;
 
 /** Resolves one secret name inside one binding with the calling person's token. */
 export type BrokeredSecretResolver = (input: {
@@ -61,13 +101,19 @@ export type BrokeredSecretResolver = (input: {
   person: DopplerPerson;
 }) => Promise<Uint8Array>;
 
-/** Resolves a reference (`NAME` or `project/config/NAME`) against the bindings. */
+/** Resolves a reference (`NAME` or `project/config/NAME`) against the project's sources. */
 function releaseReferencedSecret(
   resolveSecret: BrokeredSecretResolver,
   bindings: readonly BrokeredHttpProjectBinding[],
   input: { projectId: string; reference: string; person: DopplerPerson },
+  releaseBuiltin?: BuiltinRelease,
 ): Promise<Uint8Array> {
-  const { binding, name } = resolveSecretReference(bindings, input.reference);
+  const { binding, builtin, name } = resolveSecretReference(bindings, input.reference);
+  if (builtin !== undefined) {
+    if (releaseBuiltin === undefined)
+      return Promise.reject(builtinSecretUnavailable(name, 'needs the Secret Safe service'));
+    return releaseBuiltin({ projectId: input.projectId, builtin, person: input.person });
+  }
   return resolveSecret({
     projectId: input.projectId,
     connectionId: binding.connectionId,
@@ -110,6 +156,7 @@ function useHttpSecret({
       maxRequestBytes: 65_536,
       maxResponseBytes: 65_536,
     },
+    // In-process delivery has no Safe, so a built-in secret is refused here.
     resolveSecret: (reference) =>
       releaseReferencedSecret(resolveSecret, bindings, {
         projectId,
@@ -136,6 +183,7 @@ async function useHttpViaSafe(
     socketPath: string | undefined;
     dopplerCredentialFor: ReturnType<typeof createStoreDopplerCredentials>;
     dopplerPersonId: (person: DopplerPerson) => Promise<string | null>;
+    readBuiltin: BuiltinSecretReader | undefined;
   },
 ) {
   if (input.transport !== undefined) {
@@ -144,16 +192,30 @@ async function useHttpViaSafe(
   // Validates the request first, so an invalid call never decrypts a token.
   const expectedHash = restrictedHttpRequestHash(input.request);
   const socketPath = await requireSafe(deps.socketPath, 'use-http');
+  const references = [...new Set(brokeredHttpRequestAliases(input.request))];
+  const person = { sessionId: input.sessionId, turnId: input.turnId };
+  if (references.some((reference) => resolveSecretReference(input.bindings, reference).builtin))
+    await requireSafe(socketPath, 'builtin');
   const tokens: Uint8Array[] = [];
   let secrets: SecretHttpSource[];
   try {
-    const userId = await deps.dopplerPersonId({
-      sessionId: input.sessionId,
-      turnId: input.turnId,
-    });
+    const userId = await deps.dopplerPersonId(person);
     secrets = [];
-    for (const reference of new Set(brokeredHttpRequestAliases(input.request))) {
-      const { binding, name } = resolveSecretReference(input.bindings, reference);
+    for (const reference of references) {
+      const { binding, builtin, name } = resolveSecretReference(input.bindings, reference);
+      if (builtin !== undefined) {
+        if (deps.readBuiltin === undefined)
+          throw builtinSecretUnavailable(name, 'needs the Secret Safe service');
+        const stored = await deps.readBuiltin({
+          projectId: input.projectId,
+          secretId: builtin.secretId,
+          name: builtin.name,
+          version: builtin.version,
+          person,
+        });
+        secrets.push({ reference, storage: 'builtin', ...stored });
+        continue;
+      }
       const scope = {
         projectId: input.projectId,
         dopplerProject: binding.dopplerProject,
@@ -311,6 +373,8 @@ export function createSecretAccess(
   audit: SecretAuditLog,
   /** The Safe service's socket; undefined when no gateway is configured. */
   secretHttpSocketPath?: string,
+  /** Reads built-in secrets; without it, a reference to one is refused. */
+  readBuiltin?: BuiltinSecretReader,
 ) {
   // Values for the trusted CLI and managed dev servers still pass through the Server,
   // because they are delivered into the sandbox, but the Safe fetches them (ADR 0034).
@@ -345,14 +409,51 @@ export function createSecretAccess(
       throw error;
     }
   };
+  // Built-in values are opened by the Safe and released into the sandbox exactly like a
+  // Doppler value; the Server only ever holds their ciphertext before that.
+  const releaseBuiltin: BuiltinRelease | undefined =
+    readBuiltin === undefined
+      ? undefined
+      : async ({ projectId, builtin, person }) => {
+          const socketPath = await requireSafe(secretHttpSocketPath, 'release');
+          await requireSafe(socketPath, 'builtin');
+          const stored = await readBuiltin({
+            projectId,
+            secretId: builtin.secretId,
+            name: builtin.name,
+            version: builtin.version,
+            person,
+          });
+          try {
+            return await releaseSecretValue({
+              socketPath,
+              projectId,
+              source: { storage: 'builtin', ...stored },
+            });
+          } catch (error) {
+            reportSafeFailure(error, socketPath, 'release');
+            throw error;
+          }
+        };
   const recordUse: RecordSecretUse = async ({
     projectId,
     person,
     references,
     delivery,
     targetHost,
+    sources,
   }) => {
     if (references.length === 0) return;
+    const unique = [...new Set(references)];
+    const builtinSecrets =
+      sources === undefined
+        ? []
+        : unique.flatMap((reference) => {
+            const { builtin } = resolveSecretReference(sources, reference);
+            return builtin === undefined
+              ? []
+              : [{ reference, secretId: builtin.secretId, version: builtin.version }];
+          });
     const userId = await dopplerPersonId(person);
     await audit.append({
       projectId,
@@ -360,21 +461,23 @@ export function createSecretAccess(
       aliases: [],
       providerBindings: [],
       usage: {
-        references: [...new Set(references)],
+        references: unique,
         delivery,
         ...(targetHost === undefined ? {} : { targetHost }),
+        ...(builtinSecrets.length === 0 ? {} : { builtinSecrets }),
       },
       ...(userId === null ? {} : { actorHash: createHash('sha256').update(userId).digest('hex') }),
       recordedAt: new Date().toISOString(),
     });
   };
   return {
-    ...createLocalSecretAccess(resolveSecret, recordUse),
+    ...createLocalSecretAccess(resolveSecret, recordUse, releaseBuiltin),
     useHttp: (input: UseHttpInput) =>
       useHttpViaSafe(input, {
         socketPath: secretHttpSocketPath,
         dopplerCredentialFor,
         dopplerPersonId,
+        readBuiltin,
       }),
   };
 }
@@ -382,13 +485,14 @@ export function createSecretAccess(
 export function createLocalSecretAccess(
   resolveSecret: BrokeredSecretResolver,
   recordUse?: RecordSecretUse,
+  releaseBuiltin?: BuiltinRelease,
 ) {
   return {
     useHttp: (input: UseHttpInput) => useHttpSecret({ ...input, resolveSecret }),
     release: (
       bindings: Parameters<typeof releaseReferencedSecret>[1],
       input: Parameters<typeof releaseReferencedSecret>[2],
-    ) => releaseReferencedSecret(resolveSecret, bindings, input),
+    ) => releaseReferencedSecret(resolveSecret, bindings, input, releaseBuiltin),
     recordUse,
   };
 }

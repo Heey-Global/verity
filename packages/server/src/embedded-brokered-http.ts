@@ -2,6 +2,8 @@ import type { Database, EventStore } from '@verity/store';
 import type { Kysely } from 'kysely';
 import type { createStoreDopplerCredentials, DopplerPerson } from './doppler-credential.js';
 import { createSafeStorageClient, createSecretAccess, listSecretNames } from './secret-access.js';
+import { createBuiltinSecretReader, listProjectSecretSources } from './project-secret-sources.js';
+import { isBuiltinSource } from './doppler-secret-reference.js';
 import { createDefaultDopplerNames, type SafeSecretRouteDeps } from './safe-secret-routes.js';
 import { createPostgresSecretAuditLog } from './secret-audit-log.js';
 import { createBrokeredHttpConsumptionStore } from './brokered-http-consumption.js';
@@ -20,7 +22,14 @@ import type { EmbeddedServerConfig } from './embedded-types.js';
 
 export function createEmbeddedBrokeredHttp(
   db: Kysely<Database>,
-  eventStore: Pick<EventStore, 'projectDopplerBindings'>,
+  eventStore: Pick<
+    EventStore,
+    | 'projectDopplerBindings'
+    | 'safeSecrets'
+    | 'hasProjectPermission'
+    | 'projectSandboxes'
+    | 'projectTeam'
+  >,
   dopplerCredentialFor: ReturnType<typeof createStoreDopplerCredentials>,
   dopplerPersonId: (person: DopplerPerson) => Promise<string | null>,
   config: Pick<EmbeddedServerConfig, 'agentGatewayControlSocket'>,
@@ -29,18 +38,24 @@ export function createEmbeddedBrokeredHttp(
   const brokeredHttpGrants = createBrokeredHttpGrantStore(db, {
     requireCurrentDopplerBinding: true,
   });
-  /** The project's Doppler bindings (ADR 0031); empty when it has none. */
+  /** The project's secret sources: built-in secrets (ADR 0035) and Doppler bindings
+   *  (ADR 0031); empty when it has neither. */
   const getBrokeredProjectBindings = async (
     projectId: string,
   ): Promise<readonly BrokeredHttpProjectBinding[]> =>
-    (await eventStore.projectDopplerBindings.list(projectId)).map((binding) => ({
-      id: binding.id,
-      connectionId: binding.connectionId,
-      ...(binding.tokenRevision === undefined ? {} : { tokenRevision: binding.tokenRevision }),
-      dopplerProject: binding.dopplerProject,
-      dopplerConfig: binding.dopplerConfig,
-      isDefault: binding.isDefault,
-    }));
+    (await listProjectSecretSources(eventStore, projectId)).map((source) =>
+      isBuiltinSource(source)
+        ? source
+        : {
+            id: source.id,
+            connectionId: source.connectionId,
+            ...(source.tokenRevision === undefined ? {} : { tokenRevision: source.tokenRevision }),
+            dopplerProject: source.dopplerProject,
+            dopplerConfig: source.dopplerConfig,
+            isDefault: source.isDefault,
+          },
+    );
+  const readBuiltin = createBuiltinSecretReader(eventStore, dopplerPersonId);
   // Grants are kept per Doppler binding (ADR 0031): the ids of the project's
   // current bindings, against which a grant's binding id is checked.
   const brokeredGrantBindingIds = async (projectId: string): Promise<ReadonlySet<string>> =>
@@ -69,6 +84,7 @@ export function createEmbeddedBrokeredHttp(
     dopplerPersonId,
     secretAudit,
     safeSocketPath,
+    readBuiltin,
   );
   const safeSecrets: SafeSecretRouteDeps = {
     safe: createSafeStorageClient(safeSocketPath),

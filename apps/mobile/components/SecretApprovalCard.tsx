@@ -9,6 +9,7 @@ import {
   trustedCliSummary,
   type PendingPermission,
   type StandingSecretGrantScope,
+  type TrustedCliSummary,
 } from '@verity/mobile';
 import { useState, type ReactNode } from 'react';
 import { ScrollView, View } from 'react-native';
@@ -22,11 +23,33 @@ import { tint } from './ui/tint';
 
 type Request = Pick<PendingPermission, 'tool' | 'input' | 'secretSource'>;
 
-/** A call reading several Doppler bindings arrives as a list without a config. */
-function dopplerSourceLabel(source: { project: string; config: string }): string {
-  return source.config === ''
-    ? `Doppler · ${source.project}`
-    : `Doppler · ${source.project} / ${source.config}`;
+/**
+ * Where the secrets come from, in words. A call reading several Doppler bindings arrives
+ * as a list without a config; secrets stored in Verity arrive as `builtin`, with an
+ * empty project when no Doppler binding is among the sources.
+ */
+function secretSourceLabel(source: Request['secretSource']): string | undefined {
+  if (source === undefined) return undefined;
+  const doppler =
+    source.project === ''
+      ? undefined
+      : source.config === ''
+        ? `Doppler · ${source.project}`
+        : `Doppler · ${source.project}, ${source.config}`;
+  if (source.builtin) return doppler ? `Stored in Verity and from ${doppler}` : 'Stored in Verity';
+  return doppler === undefined ? undefined : `From ${doppler}`;
+}
+
+/** Plain words read better than quoted tokens. Quotes stay whenever a token could blur
+ *  where one argument ends and the next begins, so the approved command stays exact. */
+// Printable ASCII only: blank-looking characters elsewhere (U+3164, U+2800, U+200B)
+// would let one argument read as several.
+const PLAIN_TOKEN = /^[A-Za-z0-9._,:=@+%/-]+$/;
+
+function readableCommand(summary: TrustedCliSummary): string {
+  return summary.command.every((token) => PLAIN_TOKEN.test(token))
+    ? spellOutValue(summary.command.join(' '))
+    : spellOutValue(trustedCliCommandLine(summary));
 }
 /**
  * One value of the flow (an alias, its source, the destination) on the lines it really has.
@@ -89,17 +112,20 @@ export function SecretApprovalCard({
   const aliases = http
     ? [http.secretAlias]
     : (cli?.secrets.map((secret) => secret.secretAlias) ?? []);
-  const source = request.secretSource;
-  const destination = http?.host ?? cli?.executable.split('/').pop();
-  const detailsLabel = isHttp ? 'View request' : 'View command';
-  const transfer = http?.auth.kind === 'jwt' ? 'Signed JWT' : 'For authentication';
+  const sourceLabel = secretSourceLabel(request.secretSource);
+  const destination = http?.host ?? (cli ? readableCommand(cli) : undefined);
+  const transfer = http?.auth.kind === 'jwt' ? 'Signs with this key' : 'Signs in with this secret';
+  // Only a renamed or file-delivered secret needs its own line; "X as X" says nothing.
+  const renamed = cli?.secrets.some(
+    (secret) => secret.injection === 'file' || secret.env !== secret.secretAlias,
+  );
   return (
     <Card stacked attention={pending} pinned={actions !== undefined}>
       <View
         style={styles.heading}
         accessibilityRole={pending ? 'alert' : undefined}
         accessibilityLabel={
-          pending ? `Approval required for ${isHttp ? 'an HTTP request' : 'a command'}` : undefined
+          pending ? `Approval required for ${isHttp ? 'a web request' : 'a program'}` : undefined
         }
       >
         <View style={styles.title}>
@@ -118,7 +144,7 @@ export function SecretApprovalCard({
             }
           />
           <Text variant="bodySmall" style={styles.emphasis}>
-            {isHttp ? 'HTTP request' : 'Command'}
+            {isHttp ? 'Web request' : 'Run a program'}
           </Text>
         </View>
         <View style={styles.status}>
@@ -148,9 +174,9 @@ export function SecretApprovalCard({
       <Body pinned={actions !== undefined}>
         {destination === undefined ? (
           <>
-            {source ? (
+            {sourceLabel !== undefined ? (
               <Text variant="footnote" tone="muted" selectable>
-                {spellOutBidiControls(dopplerSourceLabel(source))}
+                {spellOutBidiControls(sourceLabel)}
               </Text>
             ) : null}
             <PermissionRequestDetails input={request.input} inline={actions !== undefined} />
@@ -167,9 +193,11 @@ export function SecretApprovalCard({
                 <Text variant="bodySmall" style={styles.emphasis} selectable>
                   {spellOutValue(aliases.join(', '))}
                 </Text>
-                <Text variant="footnote" tone="muted" selectable>
-                  {source && !pending ? spellOutValue(dopplerSourceLabel(source)) : 'Doppler'}
-                </Text>
+                {sourceLabel !== undefined ? (
+                  <Text variant="footnote" tone="muted" selectable>
+                    {spellOutValue(sourceLabel)}
+                  </Text>
+                ) : null}
               </View>
             </View>
             <View style={styles.connector}>
@@ -189,7 +217,7 @@ export function SecretApprovalCard({
                   style={isHttp ? styles.emphasis : styles.compactCode}
                   selectable
                 >
-                  {spellOutValue(destination)}
+                  {isHttp ? spellOutValue(destination) : destination}
                 </Text>
                 {http ? (
                   <Text variant="footnote" tone="muted" selectable>
@@ -202,16 +230,26 @@ export function SecretApprovalCard({
         )}
         {destination !== undefined ? (
           <View style={styles.details}>
-            {pending ? null : (
-              <Button
-                label={expanded ? 'Hide details' : detailsLabel}
-                variant="text"
-                size="small"
-                icon={expanded ? 'chevron-up' : 'chevron-down'}
-                onPress={() => setExpanded(!expanded)}
-              />
-            )}
-            {expanded || pending ? (
+            {pending && http ? (
+              <Text variant="subtitle" tone="default">
+                {spellOutValue(
+                  `Verity ${http.auth.kind === 'jwt' ? 'signs a request' : 'signs in'} to ${http.host} for the agent. The agent sees the answer, never the secret.`,
+                )}
+              </Text>
+            ) : null}
+            {pending && cli && renamed ? (
+              <Text variant="subtitle" tone="default" selectable>
+                {spellOutBidiControls(trustedCliInjectionSummary(cli))}
+              </Text>
+            ) : null}
+            <Button
+              label={expanded ? 'Hide technical details' : 'Show technical details'}
+              variant="text"
+              size="small"
+              icon={expanded ? 'chevron-up' : 'chevron-down'}
+              onPress={() => setExpanded(!expanded)}
+            />
+            {expanded ? (
               <DetailsBox pinned={actions !== undefined}>
                 {http ? (
                   <>
@@ -245,19 +283,17 @@ export function SecretApprovalCard({
                     ) : null}
                   </>
                 ) : null}
-                {source ? (
-                  <Text variant="footnote" tone="muted" selectable>
-                    {spellOutBidiControls(dopplerSourceLabel(source))}
-                  </Text>
-                ) : null}
               </DetailsBox>
             ) : null}
           </View>
         ) : null}
         {pending && cli ? (
-          <Text variant="subtitle" tone="muted">
-            The command can read and share the full secret.
-          </Text>
+          <View style={styles.hint}>
+            <Icon name="info" size={16} color={theme.colors.textMuted} />
+            <Text variant="subtitle" tone="default" style={styles.noteText}>
+              The program gets the secret itself, not just the result.
+            </Text>
+          </View>
         ) : null}
       </Body>
       {actions ? (
@@ -317,14 +353,6 @@ export function SecretApprovalCard({
             onPress={reopen.onPress}
           />
           {reopen.error ? <Text tone="attention">{reopen.error}</Text> : null}
-        </View>
-      ) : null}
-      {pending && !cli ? (
-        <View style={styles.note}>
-          <Icon name="shield" size={14} color={theme.colors.textMuted} />
-          <Text variant="footnote" tone="muted" style={styles.noteText}>
-            Verity does not pass the secret value to the agent.
-          </Text>
         </View>
       ) : null}
     </Card>
@@ -398,6 +426,13 @@ const styles = StyleSheet.create((theme) => ({
   detailInline: { alignSelf: 'stretch' },
   detailContent: { gap: theme.spacing.sm },
   reopen: { alignItems: 'flex-start', gap: theme.spacing.xs },
-  note: { flexDirection: 'row', alignItems: 'flex-start', gap: theme.spacing.xs },
+  hint: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: theme.spacing.sm,
+    padding: theme.spacing.md,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.surfaceAlt,
+  },
   noteText: { flexShrink: 1 },
 }));
