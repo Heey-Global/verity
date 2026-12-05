@@ -125,3 +125,30 @@ export const restrictSafeSecretDeletionMigration: Migration = {
       foreign key (person_id) references users(id) on delete cascade`.execute(db);
   },
 };
+
+/** "Use in other projects" (ADR 0035): the further projects a secret is available in. */
+export const safeSecretSharesMigration: Migration = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    // Deleting the secret or either project ends the share.
+    await sql`create table safe_secret_shares (
+      secret_id text not null references safe_secrets(id) on delete cascade,
+      project_id text not null references projects(id) on delete cascade,
+      shared_by text not null,
+      created_at timestamptz not null default now(),
+      primary key (secret_id, project_id)
+    )`.execute(db);
+    await sql`create index safe_secret_shares_project on safe_secret_shares(project_id)`.execute(
+      db,
+    );
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    // The previous release cannot parse share records in the audit chain.
+    const recorded = await sql`select 1 from secret_audit_events
+      where kind = 'secret_changed'
+        and event_json::jsonb #>> '{change,action}' in ('shared', 'unshared')
+      limit 1`.execute(db);
+    if (recorded.rows.length > 0)
+      throw new Error('0264_safe_secret_shares cannot be reverted while shares are recorded');
+    await sql`drop table safe_secret_shares`.execute(db);
+  },
+};

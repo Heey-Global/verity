@@ -251,6 +251,14 @@ const secretAuditChangeSchema = z.discriminatedUnion('action', [
   z
     .object({
       ...secretAuditChangeIdentity,
+      action: z.enum(['shared', 'unshared']),
+      /** The other project of the share; both projects' chains record it. */
+      sharedProjectId: secretContractIdSchema,
+    })
+    .strict(),
+  z
+    .object({
+      ...secretAuditChangeIdentity,
       action: z.literal('rule_changed'),
       previousUsage: safeSecretUsageSchema,
       usage: safeSecretUsageSchema,

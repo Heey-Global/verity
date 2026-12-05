@@ -75,8 +75,13 @@ The secret keeps its name and rule. The rule is
 evaluated against the person's rights in the project where it is used.
 Sharing fails when the target project already has a built-in secret of that
 name or its default Doppler binding has one, the same check as when adding.
-Ending a share ends the standing approvals given for the secret in that
-project. Deleting the secret or its project ends every share.
+Only the owner shares an "Only me" secret. The secret stays managed in its own
+project; the target lists it as shared from there. Managers of either project
+can end a share. Ending it ends the standing approvals and saved dev-server
+approvals given for the secret in that project, and sharing again does not
+revive them. Both projects' audit chains record a share and its end. A member
+leaving a project ends the shares of their "Only me" secrets into it.
+Deleting the secret or either project ends its shares without further records.
 
 ### References
 

@@ -36,13 +36,14 @@ export function builtinSecretSources(
 export async function listProjectSecretSources<Binding extends ProjectDopplerBinding>(
   store: {
     projectDopplerBindings: { list(projectId: string): Promise<Binding[]> };
-    safeSecrets: Pick<EventStore['safeSecrets'], 'list'>;
+    safeSecrets: Pick<EventStore['safeSecrets'], 'listAvailable'>;
   },
   projectId: string,
 ): Promise<(Binding | ProjectBuiltinSecret)[]> {
+  // Secrets shared into the project resolve like its own (ADR 0035).
   const [bindings, secrets] = await Promise.all([
     store.projectDopplerBindings.list(projectId),
-    store.safeSecrets.list(projectId),
+    store.safeSecrets.listAvailable(projectId),
   ]);
   return [...builtinSecretSources(secrets), ...bindings];
 }
@@ -53,7 +54,8 @@ async function authorizedBuiltinSecret(
   binding: { secretId: string; name: string; version: number },
   actorId: string | null,
 ) {
-  const row = await store.safeSecrets.get(projectId, binding.secretId);
+  // A shared secret's rule is evaluated against the rights in the project using it.
+  const row = await store.safeSecrets.getAvailable(projectId, binding.secretId);
   if (!row) throw builtinSecretUnavailable(binding.name, 'was deleted after approval');
   if (row.usage === 'owner' && (row.owner.kind !== 'person' || row.owner.personId !== actorId))
     throw builtinSecretUnavailable(binding.name, 'is unavailable to this person');

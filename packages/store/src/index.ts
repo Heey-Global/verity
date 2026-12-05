@@ -370,6 +370,8 @@ export {
   SafeSecretChangedError,
   SafeSecretIdTakenError,
   SafeSecretManageRequiredError,
+  SafeSecretShareRefusedError,
+  SAFE_SECRET_SHARE_LIMIT,
   SafeSecretOwnerNotMemberError,
   SafeSecretProjectGoneError,
   SafeSecretStore,

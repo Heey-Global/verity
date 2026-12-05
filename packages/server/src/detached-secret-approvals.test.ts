@@ -69,7 +69,7 @@ function harness({
   const decide = vi.fn(async () => ({ ...record, status: 'approved' as const }));
   const canExecute = vi.fn(async () => true);
   const snapshot = vi.fn(async () => record.authorizationSnapshot);
-  const getSecret = vi.fn<EventStore['safeSecrets']['get']>(async () => undefined);
+  const getSecret = vi.fn<EventStore['safeSecrets']['getAvailable']>(async () => undefined);
   const hasProjectPermission = vi.fn(async () => true);
   const validated: (boolean | undefined)[] = [];
   const resume = vi.fn<Conductor['resumeDetachedPermission']>(
@@ -89,7 +89,7 @@ function harness({
     store: {
       getSession,
       projectDopplerBindings: { list: bindings },
-      safeSecrets: { list: async () => [], get: getSecret },
+      safeSecrets: { listAvailable: async () => [], getAvailable: getSecret },
       hasProjectPermission,
     } as unknown as Parameters<typeof configureDetachedSecretApprovals>[0]['store'],
     approvals: {

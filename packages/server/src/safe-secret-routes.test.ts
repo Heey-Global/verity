@@ -213,6 +213,7 @@ describe('secrets stored in Verity', () => {
         'id',
         'name',
         'reference',
+        'sharedWith',
         'storage',
         'updatedAt',
         'updatedBy',

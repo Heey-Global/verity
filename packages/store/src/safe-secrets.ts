@@ -1,4 +1,4 @@
-import type { Kysely } from 'kysely';
+import type { ExpressionBuilder, Kysely } from 'kysely';
 import type { Database } from './schema.js';
 
 /** Whose data key encrypts a value (ADR 0035). */
@@ -177,13 +177,37 @@ async function lockProject(tx: Tx, projectId: string): Promise<boolean> {
   return rows.length > 0;
 }
 
-/** The actor lost permission while the Safe prepared the rule change. */
+/** Locks projects in ID order, so two shares between the same projects cannot deadlock. */
+async function lockProjects(tx: Tx, projectIds: readonly string[]): Promise<boolean> {
+  for (const projectId of [...new Set(projectIds)].sort())
+    if (!(await lockProject(tx, projectId))) return false;
+  return true;
+}
+
+/** The actor lacks Manage in a project the change needs, checked in its transaction. */
 export class SafeSecretManageRequiredError extends Error {
   constructor() {
-    super('Managing this project is required to change a secret usage rule.');
+    super('Managing the project is required for this change.');
     this.name = 'SafeSecretManageRequiredError';
   }
 }
+
+/** Why "Use in other projects" refused a share. */
+export class SafeSecretShareRefusedError extends Error {
+  constructor(readonly reason: 'same_project' | 'owner_only' | 'limit') {
+    super(
+      reason === 'same_project'
+        ? 'A secret is always available in its own project.'
+        : reason === 'owner_only'
+          ? 'Only the person who chose "Only me" can share this secret.'
+          : `A secret can be used in at most ${SAFE_SECRET_SHARE_LIMIT} further projects.`,
+    );
+    this.name = 'SafeSecretShareRefusedError';
+  }
+}
+
+/** ADR 0035: a secret reaches at most this many further projects. */
+export const SAFE_SECRET_SHARE_LIMIT = 64;
 
 /** The project no longer exists. */
 export class SafeSecretProjectGoneError extends Error {
@@ -212,6 +236,140 @@ export class SafeSecretStore {
     return rows.map(toRow);
   }
 
+  /** The project's own secrets and those shared into it; the row keeps its home project. */
+  async listAvailable(projectId: string): Promise<SafeSecretRow[]> {
+    const rows = await this.db
+      .selectFrom('safe_secrets')
+      .select(SECRET_COLUMNS)
+      .where((eb) => availableIn(eb, projectId))
+      .orderBy('name')
+      .execute();
+    return rows.map(toRow);
+  }
+
+  /** A secret usable in the project: its own, or one shared into it. */
+  async getAvailable(projectId: string, id: string): Promise<SafeSecretRow | undefined> {
+    const row = await this.db
+      .selectFrom('safe_secrets')
+      .select(SECRET_COLUMNS)
+      .where('id', '=', id)
+      .where((eb) => availableIn(eb, projectId))
+      .executeTakeFirst();
+    return row === undefined ? undefined : toRow(row);
+  }
+
+  /** The further projects each of these secrets is shared into, in ID order. */
+  async sharesOf(secretIds: readonly string[]): Promise<Map<string, string[]>> {
+    const shares = new Map<string, string[]>();
+    if (secretIds.length === 0) return shares;
+    const rows = await this.db
+      .selectFrom('safe_secret_shares')
+      .select(['secret_id', 'project_id'])
+      .where('secret_id', 'in', [...secretIds])
+      .orderBy('project_id')
+      .execute();
+    for (const row of rows)
+      shares.set(row.secret_id, [...(shares.get(row.secret_id) ?? []), row.project_id]);
+    return shares;
+  }
+
+  /**
+   * Makes a secret available in a further project. Needs Manage in both projects, and
+   * the owner for an "Only me" secret. The name must be free among the target's own and
+   * shared secrets; the default Doppler binding is the caller's check. Returns the
+   * secret's targets afterwards; sharing again changes nothing and records nothing.
+   */
+  async share(input: {
+    projectId: string;
+    id: string;
+    targetProjectId: string;
+    sharedBy: string;
+    record: SafeSecretChangeRecorder;
+  }): Promise<string[]> {
+    if (input.projectId === input.targetProjectId)
+      throw new SafeSecretShareRefusedError('same_project');
+    return this.db.transaction().execute(async (tx) => {
+      if (!(await lockProjects(tx, [input.projectId, input.targetProjectId])))
+        throw new SafeSecretProjectGoneError();
+      await requireManage(tx, input.projectId, input.sharedBy);
+      await requireManage(tx, input.targetProjectId, input.sharedBy);
+      const row = await tx
+        .selectFrom('safe_secrets')
+        .select(SECRET_COLUMNS)
+        .where('project_id', '=', input.projectId)
+        .where('id', '=', input.id)
+        .executeTakeFirst();
+      if (row === undefined) throw new SafeSecretChangedError();
+      const secret = toRow(row);
+      if (secret.owner.kind === 'person' && secret.owner.personId !== input.sharedBy)
+        throw new SafeSecretShareRefusedError('owner_only');
+      const current = (
+        await tx
+          .selectFrom('safe_secret_shares')
+          .select('project_id')
+          .where('secret_id', '=', input.id)
+          .execute()
+      ).map(({ project_id }) => project_id);
+      if (current.includes(input.targetProjectId)) return current.sort();
+      if (current.length >= SAFE_SECRET_SHARE_LIMIT) throw new SafeSecretShareRefusedError('limit');
+      if (await nameTakenIn(tx, input.targetProjectId, secret.name))
+        throw new DuplicateSafeSecretError(secret.name);
+      await tx
+        .insertInto('safe_secret_shares')
+        .values({
+          secret_id: input.id,
+          project_id: input.targetProjectId,
+          shared_by: input.sharedBy,
+        })
+        .execute();
+      await input.record(tx, secret);
+      return [...current, input.targetProjectId].sort();
+    });
+  }
+
+  /**
+   * Ends a share from either side: `managedIn` is the secret's project or the target,
+   * and the actor needs Manage there. `revoke` ends what was approved for the secret in
+   * the target in the same transaction. False when there was no such share.
+   */
+  async unshare(input: {
+    id: string;
+    targetProjectId: string;
+    managedIn: string;
+    managedBy: string;
+    record: SafeSecretChangeRecorder;
+    revoke: (tx: Tx, secret: SafeSecretRow) => Promise<void>;
+  }): Promise<boolean> {
+    return this.db.transaction().execute(async (tx) => {
+      const home = await tx
+        .selectFrom('safe_secrets')
+        .select('project_id')
+        .where('id', '=', input.id)
+        .executeTakeFirst();
+      if (home === undefined) return false;
+      if (input.managedIn !== home.project_id && input.managedIn !== input.targetProjectId)
+        return false;
+      if (!(await lockProjects(tx, [home.project_id, input.targetProjectId]))) return false;
+      await requireManage(tx, input.managedIn, input.managedBy);
+      const removed = await tx
+        .deleteFrom('safe_secret_shares')
+        .where('secret_id', '=', input.id)
+        .where('project_id', '=', input.targetProjectId)
+        .returning('secret_id')
+        .executeTakeFirst();
+      if (removed === undefined) return false;
+      const row = await tx
+        .selectFrom('safe_secrets')
+        .select(SECRET_COLUMNS)
+        .where('id', '=', input.id)
+        .executeTakeFirstOrThrow();
+      const secret = toRow(row);
+      await input.record(tx, secret);
+      await input.revoke(tx, secret);
+      return true;
+    });
+  }
+
   async get(projectId: string, id: string): Promise<SafeSecretRow | undefined> {
     const row = await this.db
       .selectFrom('safe_secrets')
@@ -237,7 +395,7 @@ export class SafeSecretStore {
     let active = this.db
       .selectFrom('safe_secrets')
       .select('name')
-      .where('project_id', '=', projectId)
+      .where((eb) => availableIn(eb, projectId))
       .where('owner_kind', '=', 'person');
     if (personId !== null) active = active.where('owner_id', '!=', personId);
     const rows = await active
@@ -313,6 +471,9 @@ export class SafeSecretStore {
         .returning('id')
         .executeTakeFirst();
       if (!reserved) throw new SafeSecretIdTakenError();
+      // The unique index covers the project's own names; shared ones are checked here.
+      if (await nameTakenIn(tx, input.projectId, input.name))
+        throw new DuplicateSafeSecretError(input.name);
       await keepOwnerKey(tx, input.owner, input.ownerKey);
       const now = new Date().toISOString();
       let created: SafeSecretRow;
@@ -470,6 +631,41 @@ export class SafeSecretStore {
     });
   }
 
+  /**
+   * Called by member removal like {@link deleteOwnedByPerson}: the person's "Only me"
+   * secrets from other projects stop being available in the project they leave.
+   */
+  async unshareOwnedByPerson(
+    tx: Tx,
+    projectId: string,
+    personId: string,
+    record: SafeSecretChangeRecorder,
+  ): Promise<void> {
+    const rows = await tx
+      .deleteFrom('safe_secret_shares')
+      .where('project_id', '=', projectId)
+      .where('secret_id', 'in', (eb) =>
+        eb
+          .selectFrom('safe_secrets')
+          .select('id')
+          .where('owner_kind', '=', 'person')
+          .where('owner_id', '=', personId),
+      )
+      .returning('secret_id')
+      .execute();
+    if (rows.length === 0) return;
+    const secrets = await tx
+      .selectFrom('safe_secrets')
+      .select(SECRET_COLUMNS)
+      .where(
+        'id',
+        'in',
+        rows.map(({ secret_id }) => secret_id),
+      )
+      .execute();
+    for (const row of secrets) await record(tx, toRow(row));
+  }
+
   /** Called by member removal inside its transaction, with the project locked. */
   async deleteOwnedByPerson(
     tx: Tx,
@@ -486,6 +682,29 @@ export class SafeSecretStore {
       .execute();
     for (const row of rows) await record(tx, toRow(row));
   }
+}
+
+/** Rows of `safe_secrets` usable in a project: its own and those shared into it. */
+function availableIn(eb: ExpressionBuilder<Database, 'safe_secrets'>, projectId: string) {
+  return eb.or([
+    eb('safe_secrets.project_id', '=', projectId),
+    eb(
+      'safe_secrets.id',
+      'in',
+      eb.selectFrom('safe_secret_shares').select('secret_id').where('project_id', '=', projectId),
+    ),
+  ]);
+}
+
+/** Whether a built-in name, own or shared, is used in the project. Call with it locked. */
+async function nameTakenIn(tx: Tx, projectId: string, name: string): Promise<boolean> {
+  const taken = await tx
+    .selectFrom('safe_secrets')
+    .select('id')
+    .where('name', '=', name)
+    .where((eb) => availableIn(eb, projectId))
+    .executeTakeFirst();
+  return taken !== undefined;
 }
 
 /** The project lock serializes this check with member removal and its secret deletions. */

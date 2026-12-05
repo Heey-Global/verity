@@ -200,7 +200,7 @@ describe('the check when a built-in secret is read for use', () => {
     );
     const store = {
       safeSecrets: {
-        get: async () => ('row' in options ? options.row : row),
+        getAvailable: async () => ('row' in options ? options.row : row),
         ownerKeyById: async () => stored.ownerKey,
       },
       hasProjectPermission,

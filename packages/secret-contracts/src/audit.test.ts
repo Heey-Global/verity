@@ -88,6 +88,27 @@ describe('secret audit event contract', () => {
     ).toThrow(/previousUsage/);
   });
 
+  it('names the other project of a share and refuses a share without it', () => {
+    const base = {
+      ...input({ kind: 'secret_changed', requestHash: undefined, grantId: undefined }),
+      change: { secretId: 'sec_1', name: 'API_KEY', version: 1 },
+    };
+    for (const action of ['shared', 'unshared'] as const) {
+      const change = { ...base.change, action, sharedProjectId: 'project-2' };
+      expect(secretAuditEventInputSchema.parse({ ...base, change }).change).toEqual(change);
+      expect(() =>
+        secretAuditEventInputSchema.parse({ ...base, change: { ...base.change, action } }),
+      ).toThrow(/sharedProjectId/);
+    }
+    // A created record carries no share project, so a share cannot pass as one.
+    expect(() =>
+      secretAuditEventInputSchema.parse({
+        ...base,
+        change: { ...base.change, action: 'created', sharedProjectId: 'project-2' },
+      }),
+    ).toThrow();
+  });
+
   it('computes a pre-image that excludes the event hash itself', () => {
     const base = {
       protocolVersion: 1 as const,

@@ -174,6 +174,7 @@ function safeFailure(
 
 type SecretChangeAction =
   | { action: 'created' | 'replaced' | 'deleted' }
+  | { action: 'shared' | 'unshared'; sharedProjectId: string }
   | { action: 'rule_changed'; previousUsage: SafeSecretUsage; usage: SafeSecretUsage };
 
 /** The same audit record applies to a direct change and to deletion during member removal. */
@@ -224,7 +225,19 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
     if (!params.success) return reply.code(400).send({ error: 'invalid project id' });
     if ((await ctx.store.getProject(params.data.id)) === undefined)
       return reply.code(404).send({ error: 'project not found' });
-    return { secrets: (await ctx.store.safeSecrets.list(params.data.id)).map(view) };
+    const projectId = params.data.id;
+    const available = await ctx.store.safeSecrets.listAvailable(projectId);
+    const shares = await ctx.store.safeSecrets.sharesOf(
+      available.filter((secret) => secret.projectId === projectId).map(({ id }) => id),
+    );
+    // Shared secrets are listed where they are used, but managed in their own project.
+    return {
+      secrets: available.map((secret) =>
+        secret.projectId === projectId
+          ? { ...view(secret), sharedWith: shares.get(secret.id) ?? [] }
+          : { ...view(secret), sharedFrom: secret.projectId },
+      ),
+    };
   });
 
   app.get('/projects/:id/safe-secrets/import-key', async (request, reply) => {

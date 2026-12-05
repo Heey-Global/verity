@@ -1,0 +1,159 @@
+import type { FastifyInstance, FastifyReply } from 'fastify';
+import { secretContractIdSchema } from '@verity/secret-contracts';
+import {
+  DuplicateSafeSecretError,
+  SafeSecretChangedError,
+  SafeSecretManageRequiredError,
+  SafeSecretProjectGoneError,
+  SafeSecretShareRefusedError,
+  type SafeSecretChangeRecorder,
+} from '@verity/store';
+import { z } from 'zod';
+
+import { revokeSharedSecretGrants } from './brokered-http-grants.js';
+import { recordSafeSecretChange, type SafeSecretRouteContext } from './safe-secret-routes.js';
+import { viewerId } from './view-state-routes.js';
+
+const projectId = z.string().min(1).max(200);
+const shareParams = z
+  .object({ id: projectId, secretId: secretContractIdSchema, targetId: projectId })
+  .strict();
+const sharedParams = z.object({ id: projectId, secretId: secretContractIdSchema }).strict();
+
+function refuse(reply: FastifyReply, status: number, code: string, error: string) {
+  return reply.code(status).send({ error, code });
+}
+
+/** Both projects' audit chains record a share and its end, each naming the other. */
+export function recordShare(
+  ctx: Pick<SafeSecretRouteContext, 'audit'> | undefined,
+  userId: string,
+  action: 'shared' | 'unshared',
+  targetProjectId: string,
+): SafeSecretChangeRecorder {
+  return async (tx, secret) => {
+    await recordSafeSecretChange(ctx?.audit, userId, {
+      action,
+      sharedProjectId: targetProjectId,
+    })(tx, secret);
+    await recordSafeSecretChange(ctx?.audit, userId, {
+      action,
+      sharedProjectId: secret.projectId,
+    })(tx, { ...secret, projectId: targetProjectId });
+  };
+}
+
+/**
+ * "Use in other projects" (ADR 0035). Sharing needs Manage in the secret's project and in
+ * the target, which the store checks again under both project locks; the name must be
+ * free in the target, including its default Doppler binding as the person reads it.
+ * Either side's managers can end a share, which ends the approvals given for it there.
+ */
+export function installSafeSecretShares(app: FastifyInstance, ctx: SafeSecretRouteContext) {
+  const unshare = async (
+    reply: FastifyReply,
+    input: { secretId: string; targetProjectId: string; managedIn: string; userId: string },
+  ) => {
+    try {
+      const ended = await ctx.store.safeSecrets.unshare({
+        id: input.secretId,
+        targetProjectId: input.targetProjectId,
+        managedIn: input.managedIn,
+        managedBy: input.userId,
+        record: recordShare(ctx, input.userId, 'unshared', input.targetProjectId),
+        revoke: (tx, secret) => revokeSharedSecretGrants(tx, input.targetProjectId, secret),
+      });
+      if (!ended) return reply.code(404).send({ error: 'share not found' });
+    } catch (error) {
+      if (error instanceof SafeSecretManageRequiredError)
+        return refuse(reply, 403, 'secret_manage_required', error.message);
+      throw error;
+    }
+    return reply.code(204).send();
+  };
+
+  app.put('/projects/:id/safe-secrets/:secretId/shares/:targetId', async (request, reply) => {
+    const params = shareParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: 'invalid share' });
+    const { id: homeId, secretId, targetId } = params.data;
+    const userId = viewerId(request);
+    const secret = await ctx.store.safeSecrets.get(homeId, secretId);
+    if (secret === undefined) return reply.code(404).send({ error: 'secret not found' });
+    if ((await ctx.store.getProject(targetId)) === undefined)
+      return reply.code(404).send({ error: 'project not found' });
+    // As when adding: names the person cannot read in the target's default binding are
+    // not checked, and the built-in secret then wins for the bare name.
+    const dopplerNames =
+      homeId === targetId ? undefined : await ctx.defaultDopplerNames(targetId, userId);
+    if (dopplerNames?.includes(secret.name) === true)
+      return refuse(
+        reply,
+        409,
+        'secret_name_in_doppler',
+        `That project's default Doppler config already has ${secret.name}.`,
+      );
+    try {
+      const sharedWith = await ctx.store.safeSecrets.share({
+        projectId: homeId,
+        id: secretId,
+        targetProjectId: targetId,
+        sharedBy: userId,
+        record: recordShare(ctx, userId, 'shared', targetId),
+      });
+      return { sharedWith };
+    } catch (error) {
+      if (error instanceof SafeSecretShareRefusedError) {
+        if (error.reason === 'same_project') return reply.code(400).send({ error: error.message });
+        if (error.reason === 'owner_only')
+          return refuse(reply, 403, 'secret_owner_only', error.message);
+        return refuse(reply, 409, 'secret_share_limit', error.message);
+      }
+      if (error instanceof DuplicateSafeSecretError)
+        return refuse(
+          reply,
+          409,
+          'secret_name_taken',
+          `A secret named ${secret.name} already exists in that project.`,
+        );
+      if (error instanceof SafeSecretManageRequiredError)
+        return refuse(
+          reply,
+          403,
+          'secret_manage_required',
+          'Sharing needs Manage in both projects.',
+        );
+      if (error instanceof SafeSecretChangedError)
+        return reply.code(404).send({ error: 'secret not found' });
+      if (error instanceof SafeSecretProjectGoneError)
+        return reply.code(404).send({ error: 'project not found' });
+      throw error;
+    }
+  });
+
+  app.delete('/projects/:id/safe-secrets/:secretId/shares/:targetId', async (request, reply) => {
+    const params = shareParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: 'invalid share' });
+    const { id, secretId, targetId } = params.data;
+    if ((await ctx.store.safeSecrets.get(id, secretId)) === undefined)
+      return reply.code(404).send({ error: 'secret not found' });
+    return unshare(reply, {
+      secretId,
+      targetProjectId: targetId,
+      managedIn: id,
+      userId: viewerId(request),
+    });
+  });
+
+  // The target's managers remove a secret shared into their project.
+  app.delete('/projects/:id/shared-safe-secrets/:secretId', async (request, reply) => {
+    const params = sharedParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: 'invalid share' });
+    const { id, secretId } = params.data;
+    return unshare(reply, {
+      secretId,
+      targetProjectId: id,
+      managedIn: id,
+      userId: viewerId(request),
+    });
+  });
+}

@@ -371,20 +371,23 @@ export class ManagedDevServerStore {
     return row?.approved_provider_authority ?? undefined;
   }
 
-  /** Clear approvals that relied on a named built-in secret. Called within membership changes. */
+  /**
+   * Clear approvals that relied on a named built-in secret: one approver's on a
+   * membership change, everyone's (`userId` null) when a share ends.
+   */
   async revokeSecretApprovals(
     projectId: string,
-    userId: string,
+    userId: string | null,
     affectedNames: ReadonlySet<string>,
     builtinNames: ReadonlySet<string>,
   ): Promise<void> {
     if (builtinNames.size === 0) return;
-    const approved = await this.db
+    let query = this.db
       .selectFrom('managed_dev_servers')
       .select(['id', 'approved_secret_bindings'])
-      .where('project_id', '=', projectId)
-      .where('approved_by_user_id', '=', userId)
-      .execute();
+      .where('project_id', '=', projectId);
+    if (userId !== null) query = query.where('approved_by_user_id', '=', userId);
+    const approved = await query.execute();
     const ids = approved
       .filter(({ approved_secret_bindings }) => {
         const aliases = (approved_secret_bindings ?? []).map(({ secretAlias }) => secretAlias);
@@ -407,7 +410,7 @@ export class ManagedDevServerStore {
           updated_at: sql`now()` as unknown as string,
         })
         .where('id', 'in', ids)
-        .where('approved_by_user_id', '=', userId)
+        .where((eb) => (userId === null ? eb.val(true) : eb('approved_by_user_id', '=', userId)))
         .execute();
   }
 
