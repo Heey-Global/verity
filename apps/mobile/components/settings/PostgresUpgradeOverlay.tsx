@@ -21,7 +21,7 @@ import { BrandTile, Button, PhaseBar, Text } from '../ui';
 
 const VERITY_MARK = require('../../assets/brand/verity-v-mark.png') as number;
 const VERITY_MARK_RATIO = 240 / 168;
-export const UPGRADE_POLL_MS = 3_000;
+const UPGRADE_POLL_MS = 3_000;
 /** How many reads may show nothing that can still move the upgrade on before the screen
  *  stops waiting and says what the Database card says on the next visit. */
 const SETTLE_POLLS = 20;
@@ -100,7 +100,7 @@ export function PostgresUpgradeOverlay({
   );
 }
 
-export function MaintenanceView({
+function MaintenanceView({
   upgrade,
   step,
   failed,

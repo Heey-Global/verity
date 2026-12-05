@@ -19,7 +19,7 @@ const UPGRADE_PHASES = [
   'reverted',
 ] as const;
 
-export const postgresUpgradeSchema = z.object({
+const postgresUpgradeSchema = z.object({
   updateId: z.string(),
   fromMajor: major,
   toMajor: major,
