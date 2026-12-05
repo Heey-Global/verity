@@ -99,6 +99,7 @@ async function loadOrCreateMasterKey(path: string): Promise<Buffer> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const temporary = join(dirname(path), `.safe-master-${randomBytes(8).toString('hex')}`);
   const key = randomBytes(KEY_BYTES);
+  let kept = false;
   try {
     const handle = await open(temporary, 'wx', 0o600);
     try {
@@ -111,7 +112,6 @@ async function loadOrCreateMasterKey(path: string): Promise<Buffer> {
       await link(temporary, path);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      key.fill(0);
       const winner = await readMasterKey(path);
       if (winner === undefined) throw new SafeKeyringError();
       return winner;
@@ -124,8 +124,10 @@ async function loadOrCreateMasterKey(path: string): Promise<Buffer> {
     } finally {
       await directory.close();
     }
+    kept = true;
     return key;
   } finally {
+    if (!kept) key.fill(0);
     await unlink(temporary).catch(() => undefined);
   }
 }
