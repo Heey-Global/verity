@@ -133,6 +133,7 @@ export function PostgresUpgradeOverlay({
   }, [progress.kind, onFinished]);
 
   const failed = progress.kind === 'failed' ? progress : null;
+  const backingUp = progress.kind === 'running' && progress.step === 0;
   if (progress.kind === 'backup-failed')
     return (
       <Modal visible animationType="fade" onRequestClose={onFinished}>
@@ -147,7 +148,12 @@ export function PostgresUpgradeOverlay({
       </Modal>
     );
   return (
-    <Modal visible animationType="fade" onRequestClose={failed ? onFinished : () => undefined}>
+    <Modal
+      visible
+      animationType="fade"
+      // Verity serves normally while the backup runs, so the screen may be left then.
+      onRequestClose={failed || backingUp ? onFinished : () => undefined}
+    >
       <MaintenanceView
         upgrade={upgrade}
         step={progress.kind === 'running' ? progress.step : 2}
@@ -245,11 +251,16 @@ function MaintenanceView({
             )}
           </>
         ) : (
-          <Text variant="footnote" tone="muted" style={styles.centered}>
-            {step === 0
-              ? 'Verity stays online while the encrypted backup runs.'
-              : 'Verity is offline until the upgrade is done. You can close the app.'}
-          </Text>
+          <>
+            <Text variant="footnote" tone="muted" style={styles.centered}>
+              {step === 0
+                ? 'Verity stays online while the encrypted backup runs.'
+                : 'Verity is offline until the upgrade is done. You can close the app.'}
+            </Text>
+            {step === 0 ? (
+              <Button label="Back to Verity" variant="secondary" onPress={onBack} fullWidth />
+            ) : null}
+          </>
         )}
       </View>
     </View>

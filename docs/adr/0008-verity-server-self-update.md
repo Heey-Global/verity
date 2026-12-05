@@ -665,8 +665,9 @@ operation exists yet, so a failed snapshot leaves nothing to undo.
   with a closed code (`backup-failed`, `backup-interrupted`, `upgrade-refused`,
   `updater-unavailable`). A Server restart during the snapshot reads as
   `backup-interrupted`.
-- A failed snapshot stops the upgrade. The request may be repeated with
-  `withoutBackup`, and the record keeps the upgrade as unbacked (`skipped`).
+- A failed snapshot stops the upgrade. The app then offers to repeat the
+  request with `withoutBackup`; the Server accepts that flag from a paired
+  device at any time, and the record keeps the upgrade as unbacked (`skipped`).
   With backups not set up or paused the upgrade goes ahead after the app has
   warned, recorded as `unavailable`.
 

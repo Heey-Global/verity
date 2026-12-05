@@ -71,7 +71,12 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
     const preparation = database?.preparation;
     const running = database?.running;
     // Verity is online while the backup runs, so nothing else would bring the screen back.
-    if (tracking === undefined && preparation?.state === 'backing-up' && running != null) {
+    if (
+      tracking === undefined &&
+      preparation?.state === 'backing-up' &&
+      preparation.idempotencyKey !== dismissed.current &&
+      running != null
+    ) {
       setTracking({
         idempotencyKey: preparation.idempotencyKey,
         updateId: null,
@@ -129,8 +134,15 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
     }
   };
 
+  // A backup left with "Back to Verity" keeps running; it is not brought back over the
+  // app on the next read, only once its upgrade takes Verity offline.
+  const dismissed = useRef<string | null>(null);
   const finished = useCallback(() => {
-    setTracking(undefined);
+    setTracking((current) => {
+      if (current !== undefined && current.updateId === null)
+        dismissed.current = current.idempotencyKey;
+      return undefined;
+    });
     void load();
   }, [load]);
 
@@ -147,7 +159,9 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
             toMajor: tracking.toMajor,
             withoutBackup: true,
           });
-          setTracking({ ...tracking, updateId: operation?.updateId ?? null });
+          // Without a backup the Server hands over at once; no operation is no start.
+          if (operation === null) throw new Error('the upgrade was not handed over');
+          setTracking({ ...tracking, updateId: operation.updateId });
         } catch (cause) {
           setTracking(undefined);
           setError(startFailure(cause));

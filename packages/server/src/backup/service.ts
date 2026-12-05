@@ -489,8 +489,9 @@ export class BackupService {
     await this.run(async () => {
       this.preUpdateCapturing = true;
       try {
+        // No abort check after this: a snapshot that committed as the limit ran out is
+        // still a snapshot, and reporting it failed would push toward an unbacked upgrade.
         await this.capture(combined, 'pre-update');
-        combined.throwIfAborted();
       } finally {
         this.preUpdateCapturing = false;
       }

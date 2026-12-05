@@ -386,6 +386,19 @@ describe('the backup before an upgrade', () => {
     expect(requestPostgresUpgrade).toHaveBeenCalledTimes(1);
   });
 
+  it('lets the user back into Verity while the backup runs, without reopening', async () => {
+    const getServerDatabase = jest.fn().mockResolvedValue(on18);
+    const { key } = await startWithBackup(getServerDatabase);
+    getServerDatabase.mockResolvedValue({
+      ...on18,
+      preparation: preparation({ idempotencyKey: key }),
+    });
+    fireEvent.press(screen.getByText('Back to Verity'));
+    await waitFor(() => expect(screen.queryByText('Creating backup')).toBeNull());
+    await waitFor(() => expect(getServerDatabase.mock.calls.length).toBeGreaterThan(2));
+    await expect(screen.findByText('Creating backup', {}, { timeout: 1500 })).rejects.toThrow();
+  });
+
   it('warns before an upgrade that takes no backup', async () => {
     const requestPostgresUpgrade = jest
       .fn()
