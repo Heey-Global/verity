@@ -138,7 +138,8 @@ docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.managed.yml
 eval "$(docker run --rm -v "$STATE_VOLUME":/state:ro --entrypoint node "$UPDATER_IMAGE" -e '
   const r = JSON.parse(require("node:fs").readFileSync("/state/postgres-upgrade.json", "utf8"));
   console.log(`FROM=${r.fromMajor} TO=${r.toMajor} ID=${r.updateId.slice(0, 8)}`);')"
-: "${FROM:?}" "${TO:?}" "${ID:?}"; echo "$FROM -> $TO ($ID)"
+[[ "$FROM" =~ ^[0-9]+$ && "$TO" =~ ^[0-9]+$ && "$ID" =~ ^[0-9a-f]{8}$ ]] \
+  && echo "$FROM -> $TO ($ID)" || echo 'the record does not name the upgrade; stop'
 docker inspect -f '{{.Config.Image}}' "$PG"             # postgres:<major>-alpine@…
 docker exec "$PG" psql -U verity -d verity -tAc 'show server_version'   # if it runs
 ```
@@ -172,8 +173,10 @@ set_phase() {
 
 ### The container runs the old major
 
-This covers every phase from `requested` to `reverting` in which the old major
-still or again serves: the upgrade did not take. Move a new cluster aside, remove
+This covers every phase from `requested` to `reverting`, except `releasing`, in
+which the old major still or again serves: the upgrade did not take. From
+`releasing` on the upgrade is kept and may hold new writes; never put it back
+this way, but restart the Updater, which finishes the release. Move a new cluster aside, remove
 a leftover staging copy, and mark the record as put back:
 
 ```sh
