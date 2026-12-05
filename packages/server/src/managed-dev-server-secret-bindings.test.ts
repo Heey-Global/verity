@@ -196,13 +196,16 @@ describe('managed servers with secret bindings', () => {
 
   it('checks a managed server’s requested secrets for both the turn and the approver', async () => {
     await manager.close();
-    let turnPerson = 'member';
+    let turnPerson: string | undefined = 'member';
     const authorizeBuiltinSecrets = vi.fn<
       NonNullable<
         ConstructorParameters<typeof ManagedDevServerManager>[0]['authorizeBuiltinSecrets']
       >
-    >(async (_projectId, _bindings, person) => {
-      if (person !== 'owner')
+    >(async (_projectId, bindings, resolvePerson) => {
+      if (
+        bindings.some((entry) => entry.secretAlias === secretBindings[0]!.secretAlias) &&
+        (await resolvePerson()) !== 'owner'
+      )
         throw builtinSecretUnavailable(
           secretBindings[0]!.secretAlias,
           'is unavailable to this person',
@@ -254,6 +257,15 @@ describe('managed servers with secret bindings', () => {
     turnPerson = 'member';
     await expect(manager.start('s1', entry.id, 'agent')).rejects.toMatchObject({ statusCode: 403 });
     expect(sandbox.started).toEqual([]);
+    turnPerson = undefined;
+    const dopplerConfig = {
+      ...config,
+      name: 'doppler',
+      secretBindings: [{ env: 'TOKEN', secretAlias: 'app/dev/TOKEN' }],
+    };
+    await expect(manager.add('s1', dopplerConfig, 'member')).resolves.toMatchObject({
+      name: 'doppler',
+    });
   });
 
   it('does not launch when the queued approval changes while the sandbox wakes', async () => {

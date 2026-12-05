@@ -160,17 +160,17 @@ describe('project team routes', () => {
     ).rejects.toThrow();
   });
 
-  it('ends Code-bound standing approvals even if Code is later restored', async () => {
+  it('revokes each standing approval when its required right is lost', async () => {
     const { app } = server();
-    const setCode = async (canCode: boolean) => {
+    const setRights = async (canCode: boolean, canExecute = true) => {
       const response = await as(app, ADMIN, 'PATCH', '/projects/p1/members/reader', {
-        canExecute: true,
+        canExecute,
         canCode,
         canManage: false,
       });
       expect(response.statusCode).toBe(200);
     };
-    await setCode(true);
+    await setRights(true);
     const ownerKey = { keyId: 'project-key', wrapped: 'wrapped-key' };
     const rows = [];
     for (const [name, usage] of [
@@ -190,9 +190,27 @@ describe('project team routes', () => {
         }),
       );
     }
+    const personalKey = { keyId: 'personal-key', wrapped: 'wrapped-personal-key' };
+    rows.push(
+      await ctx.store.safeSecrets.create({
+        id: 'PERSONAL_TOKEN',
+        projectId: 'p1',
+        name: 'PERSONAL_TOKEN',
+        usage: 'owner',
+        owner: { kind: 'person', personId: 'reader' },
+        createdBy: 'reader',
+        ownerKey: personalKey,
+        sealed: { keyId: personalKey.keyId, nonce: 'D'.repeat(16), ciphertext: 'E'.repeat(24) },
+      }),
+    );
     const grants = createBrokeredHttpGrantStore(ctx.db, { requireCurrentDopplerBinding: true });
     const sources = builtinSecretSources(rows);
-    const inputs = [['CODE_TOKEN'], ['TEAM_TOKEN'], ['CODE_TOKEN', 'TEAM_TOKEN']].map((names) => {
+    const inputs = [
+      ['CODE_TOKEN'],
+      ['TEAM_TOKEN'],
+      ['CODE_TOKEN', 'TEAM_TOKEN'],
+      ['PERSONAL_TOKEN'],
+    ].map((names) => {
       const approvedBinding = referencedSnapshot(sources, names);
       return {
         projectId: 'p1',
@@ -211,12 +229,23 @@ describe('project team routes', () => {
       await grants.grant(input);
       expect(await grants.check(input)).toBe(true);
     }
-    await setCode(false);
+    await setRights(false);
     await expect(grants.grant(inputs[0]!)).rejects.toThrow('Secret access changed');
-    await setCode(true);
+    await setRights(true);
     expect(await Promise.all(inputs.map((input) => grants.check(input)))).toEqual([
       false,
       true,
+      false,
+      true,
+    ]);
+    await setRights(false, false);
+    await expect(grants.grant(inputs[1]!)).rejects.toThrow('Secret access changed');
+    await expect(grants.grant(inputs[3]!)).rejects.toThrow('Secret access changed');
+    await setRights(true);
+    expect(await Promise.all(inputs.map((input) => grants.check(input)))).toEqual([
+      false,
+      false,
+      false,
       false,
     ]);
   });

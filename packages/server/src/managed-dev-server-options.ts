@@ -54,7 +54,7 @@ export interface ManagedDevServerManagerOptions {
   authorizeBuiltinSecrets?: (
     projectId: string,
     bindings: readonly ManagedDevServerSecretBinding[],
-    person: string | null,
+    resolvePerson: () => Promise<string | null>,
   ) => Promise<void>;
   resolveSecrets?: (
     projectId: string,

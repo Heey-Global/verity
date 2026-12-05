@@ -39,19 +39,20 @@ const GRANT_ISSUER = 'brokered-prompt-v2';
 const DEFAULT_BOUND_GRANT_VERSION = 2;
 const TRUSTED_CLI_GRANT_TARGET = /^v[12]:\/[^#]+#[a-f0-9]{64}$/u;
 
-/** Retire only grants that depended on Code for a built-in secret. */
-export async function revokeCodeSecretGrants(
+/** Retire grants for the built-in rules the person can no longer satisfy. */
+export async function revokeBuiltinSecretGrants(
   tx: Transaction<Database>,
   projectId: string,
   userId: string,
+  lost: 'execute' | 'code',
 ): Promise<void> {
   const secrets = await new SafeSecretStore(tx).list(projectId);
-  const codeIds = new Set(
+  const affected = new Set(
     secrets
-      .filter((secret) => secret.usage === 'code')
+      .filter((secret) => lost === 'execute' || secret.usage === 'code')
       .map(({ id, version }) => builtinGrantId({ secretId: id, version })),
   );
-  if (codeIds.size === 0) return;
+  if (affected.size === 0) return;
   const active = await tx
     .selectFrom('secret_provider_permissions')
     .select(['id', 'binding_id'])
@@ -62,7 +63,7 @@ export async function revokeCodeSecretGrants(
     .execute();
   const ids = active
     .filter(({ binding_id }) =>
-      brokeredGrantBindingMembers(binding_id).some((id) => codeIds.has(id)),
+      brokeredGrantBindingMembers(binding_id).some((id) => affected.has(id)),
     )
     .map(({ id }) => id);
   if (ids.length > 0)

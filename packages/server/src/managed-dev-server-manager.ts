@@ -408,17 +408,18 @@ export class ManagedDevServerManager {
     sandboxUserId: string | undefined,
   ): Promise<void> {
     if (!bindings?.length || !this.options.authorizeBuiltinSecrets) return;
-    const person = await this.personFor(sessionId, projectId, 'agent', sandboxUserId);
-    await this.authorizeRequestedSecrets(projectId, bindings, person);
+    await this.authorizeRequestedSecrets(projectId, bindings, () =>
+      this.personFor(sessionId, projectId, 'agent', sandboxUserId),
+    );
   }
 
   private async authorizeRequestedSecrets(
     projectId: string,
     bindings: readonly ManagedDevServerSecretBinding[],
-    person: string | null,
+    resolvePerson: () => Promise<string | null>,
   ): Promise<void> {
     try {
-      await this.options.authorizeBuiltinSecrets?.(projectId, bindings, person);
+      await this.options.authorizeBuiltinSecrets?.(projectId, bindings, resolvePerson);
     } catch (error) {
       if (error instanceof DopplerSecretResolutionError)
         throw new ManagedDevServerError(error.message, 403);
@@ -464,7 +465,7 @@ export class ManagedDevServerManager {
         await this.authorizeRequestedSecrets(
           project.id,
           seen.secretBindings,
-          options.approvedBy ?? null,
+          async () => options.approvedBy ?? null,
         );
         providerAuthority = current.authority;
       }
@@ -531,7 +532,11 @@ export class ManagedDevServerManager {
     const person = await this.personFor(sessionId, context.project.id, by, options.person);
     const entry = await this.entry(context.project.id, idOrName);
     if (by !== 'recovery' && entry.secretBindings.length)
-      await this.authorizeRequestedSecrets(context.project.id, entry.secretBindings, person);
+      await this.authorizeRequestedSecrets(
+        context.project.id,
+        entry.secretBindings,
+        async () => person,
+      );
     if (by === 'operator' || entry.secretBindings.length > 0) {
       // Switching an entry on is the operator's own act and approves what runs,
       // after the app showed the command (first approval goes through approve()).
@@ -655,7 +660,11 @@ export class ManagedDevServerManager {
     const person = await this.personFor(sessionId, context.project.id, by, operator);
     const entry = await this.entry(context.project.id, idOrName);
     if (by !== 'recovery' && entry.secretBindings.length)
-      await this.authorizeRequestedSecrets(context.project.id, entry.secretBindings, person);
+      await this.authorizeRequestedSecrets(
+        context.project.id,
+        entry.secretBindings,
+        async () => person,
+      );
     // Refuse before stopping: a restart that cannot start must not kill what runs.
     if (
       (by === 'operator' || entry.secretBindings.length > 0) &&

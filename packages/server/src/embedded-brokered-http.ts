@@ -75,7 +75,7 @@ export function createEmbeddedBrokeredHttp(
   const authorizeBuiltinSecrets = async (
     projectId: string,
     bindings: readonly { secretAlias: string }[],
-    userId: string | null,
+    resolvePerson: () => Promise<string | null>,
   ) => {
     if (bindings.length === 0) return;
     const sources = await getBrokeredProjectBindings(projectId);
@@ -86,7 +86,7 @@ export function createEmbeddedBrokeredHttp(
     if (references.length > 0) {
       // Only built-in references acquire a new rule check. Doppler retains its existing path.
       await authorizeBuiltinSnapshot(projectId, referencedSnapshot(sources, references), {
-        userId,
+        userId: await resolvePerson(),
       });
     }
   };

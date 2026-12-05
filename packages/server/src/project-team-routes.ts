@@ -11,7 +11,7 @@ import type { Transaction } from 'kysely';
 import { z } from 'zod';
 import './fastify-augmentation.js';
 import { teamInvitationsPossible, type TeamAvailability } from './uplink-feature-state.js';
-import { revokeCodeSecretGrants } from './brokered-http-grants.js';
+import { revokeBuiltinSecretGrants } from './brokered-http-grants.js';
 import { viewerId } from './view-state-routes.js';
 
 type Store = Pick<EventStore, 'projectTeam' | 'userProfiles' | 'userProviderConnections'>;
@@ -240,8 +240,8 @@ export function registerProjectTeamRoutes(
     const rights = rightsBody.parse(request.body);
     let member: ProjectMember;
     try {
-      member = await team().setMemberRights(id, userId, rights, (tx) =>
-        revokeCodeSecretGrants(tx, id, userId),
+      member = await team().setMemberRights(id, userId, rights, (tx, lost) =>
+        revokeBuiltinSecretGrants(tx, id, userId, lost),
       );
     } catch (error) {
       const { status, body } = refusal(error);
@@ -257,12 +257,10 @@ export function registerProjectTeamRoutes(
     try {
       const deleteSecrets = deps.deleteMemberSecrets;
       const actorId = viewerId(request);
-      await team().removeMember(
-        id,
-        userId,
-        undefined,
-        deleteSecrets === undefined ? undefined : (tx) => deleteSecrets(tx, id, userId, actorId),
-      );
+      await team().removeMember(id, userId, undefined, async (tx) => {
+        await revokeBuiltinSecretGrants(tx, id, userId, 'execute');
+        await deleteSecrets?.(tx, id, userId, actorId);
+      });
     } catch (error) {
       const { status, body } = refusal(error);
       // A retry after the membership was already gone still ends their access:

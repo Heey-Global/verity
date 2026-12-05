@@ -60,6 +60,13 @@ function newSecret(overrides: Partial<Parameters<SafeSecretStore['create']>[0]> 
 }
 
 describe('SafeSecretStore', () => {
+  it('removes project-owned secrets and their key when the entire project is deleted', async () => {
+    await secrets.create(newSecret());
+    await ctx.db.deleteFrom('projects').where('id', '=', 'p1').execute();
+    expect(await secrets.list('p1')).toEqual([]);
+    expect(await secrets.ownerKey({ kind: 'project', projectId: 'p1' })).toBeUndefined();
+  });
+
   it('stores a secret with its owner key and lists it by name', async () => {
     const created = await secrets.create(newSecret());
     expect(created).toMatchObject({
