@@ -4,6 +4,7 @@ import { createIsolatedTestDb, truncateAll, type TestDb } from '@verity/store/te
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  approvedManagedRunAuthority,
   managedDevServerProviderSnapshot,
   managedPreviewInstance,
   managedRunProviderCurrent,
@@ -306,6 +307,12 @@ describe('project team routes', () => {
       lastRunProviderAuthority: runningServer.seen.providerAuthority!,
       lastRunSecretBindings: runningServer.seen.secretBindings!,
     };
+    await expect(
+      approvedManagedRunAuthority(ctx.store, running, false, null, 'code'),
+    ).resolves.toBeUndefined();
+    await expect(
+      approvedManagedRunAuthority(ctx.store, running, false, 'reader', 'code'),
+    ).resolves.toBe(running.lastRunProviderAuthority);
     expect(await managedRunProviderCurrent(ctx.store, running)).toBe(true);
     const personalServer = servers[2]!;
     const personalRun = await managed.ensureInstance({

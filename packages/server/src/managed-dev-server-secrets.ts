@@ -307,16 +307,20 @@ export async function managedProviderApproved(
 }
 
 export async function approvedManagedRunAuthority(
-  store: Pick<EventStore, 'managedDevServers'>,
+  store: Pick<EventStore, 'managedDevServers' | 'projectSandboxes'>,
   instance: ManagedDevServerInstanceRecord,
   queued: boolean,
   person: string | null,
+  builtinRule?: 'execute' | 'code',
 ): Promise<string | undefined> {
   const approval = await store.managedDevServers.approvedProviderAuthority(instance.serverId);
-  if (!queued) return approval;
-  if (approval !== instance.lastRunProviderAuthority) return undefined;
-  return person === null ||
-    (await store.managedDevServers.get(instance.serverId))?.approvedBy === person
+  if (queued && approval !== instance.lastRunProviderAuthority) return undefined;
+  if (!queued && builtinRule === undefined) return approval;
+  const runner = builtinRule
+    ? (person ?? (await originalSandboxUser(store, instance.projectId)))
+    : person;
+  return runner === null ||
+    (await store.managedDevServers.get(instance.serverId))?.approvedBy === runner
     ? approval
     : undefined;
 }

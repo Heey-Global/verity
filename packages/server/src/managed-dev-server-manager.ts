@@ -542,21 +542,22 @@ export class ManagedDevServerManager {
   ): Promise<ManagedServerView> {
     const context = await this.context(sessionId);
     const person = await this.personFor(sessionId, context.project.id, by, options.person);
-    const entry = await this.entry(context.project.id, idOrName);
-    if (by !== 'recovery' && entry.secretBindings.length)
-      await this.authorizeRequestedSecrets(
-        context.project.id,
-        entry.secretBindings,
-        () => Promise.resolve(person),
-        by !== 'agent',
-      );
-    if (by === 'operator' || entry.secretBindings.length > 0) {
-      if (!entry.approved)
-        throw new ManagedDevServerError('Review and approve the command first', 409);
-    }
-    await this.locked(context.project.id, () =>
-      this.startEntry(context, entry, by, options.local, person),
-    );
+    const entry = await this.locked(context.project.id, async () => {
+      const entry = await this.entry(context.project.id, idOrName);
+      if (by !== 'recovery' && entry.secretBindings.length)
+        await this.authorizeRequestedSecrets(
+          context.project.id,
+          entry.secretBindings,
+          () => Promise.resolve(person),
+          by !== 'agent',
+        );
+      if (by === 'operator' || entry.secretBindings.length > 0) {
+        if (!entry.approved)
+          throw new ManagedDevServerError('Review and approve the command first', 409);
+      }
+      await this.startEntry(context, entry, by, options.local, person);
+      return entry;
+    });
     return this.viewOf(sessionId, entry.id);
   }
 
@@ -1035,9 +1036,11 @@ export class ManagedDevServerManager {
             by !== 'recovery' || (await managedRunProviderCurrent(this.options.store, instance));
           if (current === undefined)
             throw new ManagedDevServerError('Secret access could not be verified.', 503);
-          return current
-            ? approvedManagedRunAuthority(this.options.store, instance, queued, runAs)
-            : undefined;
+          if (!current) return undefined;
+          const rule = await this.authorizeRequestedSecrets(project.id, secretBindings, () =>
+            Promise.resolve(runAs),
+          );
+          return approvedManagedRunAuthority(this.options.store, instance, queued, runAs, rule);
         };
         const approvedAuthority = await approval();
         if (
