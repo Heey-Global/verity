@@ -170,6 +170,7 @@ set_phase() {
     record.phase = process.argv[1];
     record.updatedAt = new Date().toISOString();
     const { uid, gid, mode } = fs.statSync(file);
+    fs.rmSync(file + ".tmp", { force: true });
     fs.writeFileSync(file + ".tmp", JSON.stringify(record, null, 2) + "\n", { mode: mode & 0o777 });
     fs.chownSync(file + ".tmp", uid, gid);
     fs.renameSync(file + ".tmp", file);
@@ -185,8 +186,10 @@ Two rules decide here:
   `reverting`, and the old major runs: the upgrade did not take. Put it back as
   below.
 - Phase `releasing`: never put it back. The upgrade is kept from this point on
-  and may hold new writes. Restart the Updater, which finishes the release, and
-  run nothing from this section.
+  and may hold new writes. Run nothing from this section. While the operation
+  has not ended, restarting the Updater finishes the release. Once it has
+  ended, leave the volume as it is and ask for help in the project's issue
+  tracker, with the record and the directory listing.
 
 For the first rule only: move a new cluster aside, remove a leftover staging
 copy, and mark the record as put back:
@@ -229,8 +232,10 @@ backup instead (below).
 If the new major runs but the Server does **not** work against it, and the
 phase is `switching`, `switched` or `reverting`, do not move anything. Verity stayed in
 maintenance, so the old cluster is untouched and nothing was written to the
-new one: restart the Updater, whose rollback puts the old major back. Restore
-the backup only when that is no longer possible.
+new one. While the operation has not ended, restarting the Updater lets its
+rollback put the old major back. Once it has ended, leave the volume as it is
+and ask for help in the project's issue tracker; nothing is lost by waiting.
+Restore the backup only when the old cluster can no longer be used.
 
 ### The record cannot be read
 
@@ -270,8 +275,9 @@ docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.managed.yml
   it; it may also be deleted by hand while no upgrade runs.
 
 ```sh
+# The exact name from the directory listing, for example .verity-previous-18-0b6f1d6e
 docker run --rm -u 0:0 -v "$DB_VOLUME":/data --entrypoint rm "$IMAGE" \
-  -rf "/data/.verity-previous-${FROM:?}-${ID:?}"
+  -rf "/data/<name from the listing>"
 ```
 
 ## Restore the pre-update backup
