@@ -78,6 +78,9 @@ export interface PostgresUpgradePreparationOptions {
   readonly now?: () => number;
 }
 
+/** How long a snapshot taken before a failed hand-over still backs a retry. */
+const FRESH_SNAPSHOT_MS = 60 * 60 * 1000;
+
 export class PreparationInProgressError extends Error {
   constructor() {
     super('another PostgreSQL upgrade is being prepared');
@@ -123,13 +126,9 @@ export class PostgresUpgradePreparation {
   ): Promise<PostgresUpgradePreparationView | null> {
     const record = await this.read();
     if (record === null) return null;
-    // Unreadable (`undefined`) settles nothing: only a record known to be absent says
-    // the request never arrived.
-    if (
-      record.state === 'handing-over' &&
-      this.preparing !== record.idempotencyKey &&
-      latest !== undefined
-    ) {
+    // An unreadable Updater record fails the whole status read before this; `undefined`
+    // is an Updater without the record, which cannot have run the upgrade either.
+    if (record.state === 'handing-over' && this.preparing !== record.idempotencyKey) {
       const taken =
         latest != null &&
         latest.toMajor === record.toMajor &&
@@ -190,9 +189,14 @@ export class PostgresUpgradePreparation {
     // makes that safe, and never take a second snapshot of a database it may be quiescing.
     if (joined?.state === 'handed-over' || joined?.state === 'handing-over')
       backup = joined.backup ?? 'unavailable';
-    // A snapshot already taken for this key stays on record: only the hand-over failed.
+    // A snapshot just taken for this key stays on record: only the hand-over failed. An
+    // older one is missing too much to call the upgrade backed.
     else if (input.withoutBackup === true)
-      backup = joined?.backup === 'captured' ? 'captured' : 'skipped';
+      backup =
+        joined?.backup === 'captured' &&
+        this.now() - Date.parse(joined.updatedAt) <= FRESH_SNAPSHOT_MS
+          ? 'captured'
+          : 'skipped';
     else if (await this.takesBackup()) {
       await this.capture(input);
       return { operation: null, preparation: await this.status() };

@@ -346,6 +346,31 @@ describe('the pre-update backup', () => {
     );
   });
 
+  it('records a retry without backup as unbacked once the earlier snapshot is old', async () => {
+    const dataRoot = await mkdtemp(join(tmpdir(), 'pg-preparation-'));
+    try {
+      await writeFile(
+        join(dataRoot, 'postgres-upgrade-preparation.json'),
+        JSON.stringify({
+          format: 1,
+          idempotencyKey: body.idempotencyKey,
+          toMajor: 19,
+          state: 'failed',
+          backup: 'captured',
+          failure: 'updater-busy',
+          updateId: null,
+          updatedAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+        }),
+      );
+      const app = routes({}, true, { backup: backupService().service, dataRoot });
+      expect((await upgrade(app, { ...body, withoutBackup: true })).json()).toMatchObject({
+        preparation: { state: 'handed-over', backup: 'skipped' },
+      });
+    } finally {
+      await rm(dataRoot, { recursive: true, force: true });
+    }
+  });
+
   it('answers with a started upgrade even when its record cannot be written', async () => {
     const root = await mkdtemp(join(tmpdir(), 'pg-preparation-'));
     try {
@@ -395,9 +420,6 @@ describe('the pre-update backup', () => {
         backup: 'captured',
         updateId: reverted.updateId,
       });
-      // An Updater record that cannot be read settles nothing yet.
-      const unread = routes({ readPostgresUpgrade: async () => undefined }, true, { dataRoot });
-      expect((await preparationOf(unread)).preparation).toMatchObject({ state: 'backing-up' });
       // Asked again with the same key, it hands over at once instead of taking a second
       // snapshot of a database the Updater may already be quiescing.
       const backup = backupService();
