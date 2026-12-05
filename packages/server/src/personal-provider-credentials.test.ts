@@ -37,7 +37,10 @@ function memoryStore(active = new Set(['lena', 'mia'])) {
   const keyOf = (id: string) => [...rows.keys()].find((key) => idOf(key) === id);
   const store = {
     isActiveLocalUser: async (userId: string) => active.has(userId),
-    sharedOpenCode: { grantedUserIds: async () => [], isGranted: async () => false },
+    sharedOpenCode: {
+      credentialWithGrants: async () => undefined,
+      providerFor: async () => undefined,
+    },
     userProviderConnections: {
       get: async (userId: string, provider: Kind) => connection(`${userId}/${provider}`),
       getById: async (id: string) => {

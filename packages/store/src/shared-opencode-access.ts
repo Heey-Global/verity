@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { sql, type Kysely } from 'kysely';
-import type { SecretCipher } from './crypto.js';
+import { SealedError, type SecretCipher } from './crypto.js';
 import type { Database } from './schema.js';
 
 /** The shared OpenCode access as its administrators see it; never the key. */
@@ -25,13 +25,19 @@ export interface SharedOpenCodeCredential {
   models: string | null;
 }
 
-export interface SharedOpenCodeInput {
+export class SharedOpenCodeConflict extends Error {}
+export class SharedOpenCodeDecryptionError extends Error {}
+
+export type SharedOpenCodeCredentialUpdate =
+  | { credential: string; expectedCredential?: never }
+  /** Keep the key only if the credential used for validation is still current. */
+  | { credential?: never; expectedCredential: SharedOpenCodeCredential };
+
+export type SharedOpenCodeInput = {
   label?: string | null;
   baseUrl: string;
-  /** Absent keeps the stored key; required for a new access. */
-  credential?: string;
   models: string | null;
-}
+} & SharedOpenCodeCredentialUpdate;
 
 export interface SharedOpenCodeTokens {
   inputTokens: number;
@@ -89,13 +95,56 @@ export class SharedOpenCodeStore {
       .selectFrom('shared_opencode_access')
       .select(['id', 'credential', 'base_url', 'models'])
       .executeTakeFirst();
-    if (row === undefined) return undefined;
+    return row === undefined ? undefined : this.decryptCredential(row);
+  }
+
+  private decryptCredential(row: {
+    id: string;
+    base_url: string;
+    credential: string;
+    models: string | null;
+  }): SharedOpenCodeCredential {
+    let apiKey: string;
+    try {
+      apiKey = this.cipher.decrypt(row.credential);
+    } catch (error) {
+      if (error instanceof SealedError) throw error;
+      throw new SharedOpenCodeDecryptionError('Could not decrypt the shared OpenCode key', {
+        cause: error,
+      });
+    }
     return {
       id: row.id,
       baseUrl: row.base_url,
-      apiKey: this.cipher.decrypt(row.credential),
+      apiKey,
       models: row.models,
     };
+  }
+
+  async providerFor(userId: string) {
+    return this.grantedAccess()
+      .where('u.id', '=', userId)
+      .select(['a.id', 'a.base_url as baseUrl', 'a.models', 'a.label', 'a.updated_at as updatedAt'])
+      .executeTakeFirst();
+  }
+
+  async credentialFor(userId: string): Promise<SharedOpenCodeCredential | undefined> {
+    const row = await this.grantedAccess()
+      .where('u.id', '=', userId)
+      .select(['a.id', 'a.credential', 'a.base_url', 'a.models'])
+      .executeTakeFirst();
+    return row === undefined ? undefined : this.decryptCredential(row);
+  }
+
+  async credentialWithGrants() {
+    const rows = await this.grantedAccess()
+      .select(['a.id', 'a.credential', 'a.base_url', 'a.models', 'u.id as userId'])
+      .orderBy('u.id')
+      .execute();
+    const [access] = rows;
+    return access === undefined
+      ? undefined
+      : { credential: this.decryptCredential(access), userIds: rows.map((row) => row.userId) };
   }
 
   /**
@@ -122,9 +171,18 @@ export class SharedOpenCodeStore {
     return this.db.transaction().execute(async (tx) => {
       const current = await tx
         .selectFrom('shared_opencode_access')
-        .select('id')
+        .select(['id', 'base_url', 'credential'])
         .forUpdate()
         .executeTakeFirst();
+      const expected = input.expectedCredential;
+      if (
+        expected !== undefined &&
+        (current?.id !== expected.id ||
+          current.base_url !== expected.baseUrl ||
+          this.cipher.decrypt(current.credential) !== expected.apiKey)
+      ) {
+        throw new SharedOpenCodeConflict('The shared OpenCode credential changed. Retry the edit.');
+      }
       if (current === undefined) {
         if (input.credential === undefined)
           throw new Error('a new shared OpenCode access needs a key');
@@ -208,33 +266,23 @@ export class SharedOpenCodeStore {
    * members, else the granted ones who are still active. Empty without an access.
    */
   async grantedUserIds(): Promise<string[]> {
-    const access = await this.db
-      .selectFrom('shared_opencode_access')
-      .select(['id', 'all_members'])
-      .executeTakeFirst();
-    if (access === undefined) return [];
-    let query = this.db.selectFrom('users').select('users.id').where('users.status', '=', 'active');
-    if (!access.all_members)
-      query = query.where((eb) =>
-        eb.exists(
-          eb
-            .selectFrom('shared_opencode_grants as g')
-            .select('g.user_id')
-            .whereRef('g.user_id', '=', 'users.id')
-            .where('g.access_id', '=', access.id),
-        ),
-      );
-    const rows = await query.orderBy('users.id').execute();
+    const rows = await this.grantedAccess().select('u.id').orderBy('u.id').execute();
     return rows.map((row) => row.id);
   }
 
   /** Whether the access is granted to this active person. */
   async isGranted(userId: string): Promise<boolean> {
-    const row = await this.db
-      .selectFrom('shared_opencode_access as a')
-      .innerJoin('users as u', (join) => join.on('u.id', '=', userId))
+    const row = await this.grantedAccess()
+      .where('u.id', '=', userId)
       .select('a.id')
-      .where('u.status', '=', 'active')
+      .executeTakeFirst();
+    return row !== undefined;
+  }
+
+  private grantedAccess() {
+    return this.db
+      .selectFrom('shared_opencode_access as a')
+      .innerJoin('users as u', (join) => join.on('u.status', '=', 'active'))
       .where((eb) =>
         eb.or([
           eb('a.all_members', '=', true),
@@ -243,12 +291,10 @@ export class SharedOpenCodeStore {
               .selectFrom('shared_opencode_grants as g')
               .select('g.user_id')
               .whereRef('g.access_id', '=', 'a.id')
-              .where('g.user_id', '=', userId),
+              .whereRef('g.user_id', '=', 'u.id'),
           ),
         ]),
-      )
-      .executeTakeFirst();
-    return row !== undefined;
+      );
   }
 
   /** Record that the access serves a turn of this person; its tokens follow with the result. */

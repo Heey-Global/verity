@@ -31,14 +31,17 @@ beforeEach(async () => {
 const access = { baseUrl: 'https://openrouter.ai/api/v1', models: 'a/b\nc/d' };
 
 it('keeps one access whose key is encrypted and kept when not replaced', async () => {
-  await expect(shared.save(ADMIN, access)).rejects.toThrow('needs a key');
   const first = await shared.save(ADMIN, { ...access, credential: 'sk-1' });
   expect(first.created).toBe(true);
   const stored = await ctx.db.selectFrom('shared_opencode_access').select('credential').execute();
   expect(stored).toHaveLength(1);
   expect(stored[0]?.credential).not.toContain('sk-1');
 
-  const second = await shared.save(ADMIN, { ...access, models: 'a/b' });
+  const second = await shared.save(ADMIN, {
+    ...access,
+    models: 'a/b',
+    expectedCredential: (await shared.credential())!,
+  });
   expect(second).toEqual({ id: first.id, created: false });
   expect(await shared.credential()).toMatchObject({ apiKey: 'sk-1', models: 'a/b' });
 });
@@ -57,6 +60,13 @@ it('serves the granted active people, or every active one with All members', asy
   expect(await shared.isGranted('lena')).toBe(true);
   expect(await shared.isGranted('max')).toBe(false);
   expect(await shared.isGranted('gone')).toBe(false);
+  expect(await shared.credentialFor('lena')).toMatchObject({ apiKey: 'sk-1' });
+  expect(await shared.credentialFor('max')).toBeUndefined();
+  expect(await shared.credentialFor('gone')).toBeUndefined();
+  expect(await shared.credentialWithGrants()).toMatchObject({
+    credential: { apiKey: 'sk-1' },
+    userIds: ['lena'],
+  });
 
   expect(await shared.setAllMembers(true)).toBe(true);
   expect(await shared.setAllMembers(true)).toBe(false);
@@ -68,6 +78,13 @@ it('serves the granted active people, or every active one with All members', asy
   expect(await shared.setGrant('lena', false)).toBe(true);
   expect(await shared.isGranted('lena')).toBe(false);
   expect((await shared.status())?.grantees).toEqual(['gone']);
+
+  await shared.setGrant('lena', true);
+  await shared.remove();
+  await shared.save(ADMIN, { ...access, credential: 'sk-replacement' });
+  expect(await shared.providerFor('lena')).toBeUndefined();
+  expect(await shared.credentialFor('lena')).toBeUndefined();
+  expect(await shared.credentialWithGrants()).toBeUndefined();
 });
 
 it('removes grants and recorded use with the access', async () => {

@@ -93,8 +93,7 @@ export function registerProviderConnectionRoutes(
     // The shared OpenCode access, when it serves them: their own key wins
     // (ADR 0023 §3b). It is managed for them like an assigned account.
     const shared = await openCodeProviderFor(deps.store, userId);
-    const sharedAccess =
-      shared?.source === 'shared' ? await deps.store.sharedOpenCode.status() : undefined;
+    const sharedAccess = shared?.source === 'shared' ? shared : undefined;
     return {
       // The instance logins first: they are the administrator's default unless
       // they chose one of their own accounts.
