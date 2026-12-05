@@ -9,6 +9,7 @@ import {
   readFile,
   rm,
   symlink,
+  utimes,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -195,7 +196,7 @@ it('retains a file added at the recovery root during final validation', async ()
 });
 
 it.each([false, true])(
-  'retains a shared-inode edit after restoring read-only permissions (%s)',
+  'retains a shared-inode edit at the inventory timestamp (restore read-only: %s)',
   async (restoreReadOnly) => {
     const f = await fixture();
     const file = join(f.copy, 'package', 'file.js');
@@ -203,6 +204,9 @@ it.each([false, true])(
     await link(join(f.central, 'package', 'file.js'), file);
     await chmod(file, 0o644);
     await writeFile(file, 'local patch through the shared inode');
+    const inventoryTime = new Date('2026-01-01T00:00:00Z');
+    await utimes(join(f.central, '.verity-install.json'), inventoryTime, inventoryTime);
+    await utimes(file, inventoryTime, inventoryTime);
     if (restoreReadOnly) await chmod(file, 0o444);
     await f.reclaim();
     expect(f.report.dependenciesRemoved).toEqual([]);

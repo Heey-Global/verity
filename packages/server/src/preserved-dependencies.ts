@@ -184,7 +184,7 @@ export async function compareDependencyTrees(
     local.ino === shared.ino &&
     ((local.mode & 0o222n) !== 0n ||
       roots.inventoryTime === undefined ||
-      local.mtimeNs > roots.inventoryTime)
+      local.mtimeNs >= roots.inventoryTime)
   )
     throw new Error('Dependency shares a file that may have changed since central installation');
   if (
