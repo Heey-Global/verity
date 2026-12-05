@@ -48,7 +48,7 @@ describe('the CI Server image and its PostgreSQL pins', () => {
         .find((candidate) =>
           candidate
             .split('\n')
-            .some((line) => /^\s*[^#\s][^#]*\)\s*$/.test(line) && line.includes(script)),
+            .some((line) => /^\s*[^#\s][^#=$]*\)\s*$/.test(line) && line.includes(script)),
         );
       expect(arm, `${script} starts no job`).toBeDefined();
       expect(arm, script).toMatch(/server_image=true/);

@@ -237,11 +237,20 @@ If the new major runs and the phase is `reverting`, or the Server does **not**
 work against it in `switching` or `switched`, do not move anything. The old
 cluster is untouched. While the operation lasts, Verity stays in maintenance and
 nothing writes to the new cluster; restarting the Updater lets its rollback put
-the old major back. Once the operation has ended, leave the volume as it is and
-ask for help in the project's issue tracker; note that Verity then writes to the
-new cluster, so a later switch back to the old one would lose those changes.
-With phase `releasing` the upgrade is kept whether the Server works or not: never
-put it back, and ask for help if the Server does not work. Restore the backup only when the old cluster can no longer be used.
+the old major back. Once the operation has ended, Verity would write to the new
+cluster, and a later switch back would lose those changes. So keep the Server
+stopped while you leave the volume as it is and ask for help in the project's
+issue tracker:
+
+```sh
+docker ps --filter name=verity-managed-server --format '{{.Names}}'
+docker stop <name from the list>
+```
+
+In this case, restore the backup only when the old cluster can no longer be used.
+
+With phase `releasing` the upgrade is kept whether the Server works or not:
+never put it back, and ask for help if the Server does not work.
 
 ### The record cannot be read
 
