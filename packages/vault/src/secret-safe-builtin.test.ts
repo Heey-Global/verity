@@ -219,6 +219,15 @@ describe('Safe built-in storage', () => {
     const options = { socketPath, secret: source.secret, ownerKey: source.ownerKey };
     const next = await resealSafeSecret({ ...options, nextOwner: source.secret.owner });
     expect(next.ownerKey).toEqual(source.ownerKey);
+    const released = await releaseSecretValue({
+      socketPath,
+      projectId: source.secret.projectId,
+      source: {
+        ...forRelease(source),
+        secret: { ...source.secret, version: source.secret.version + 1, ...next.sealed },
+      },
+    });
+    expect(Buffer.from(released).toString()).toBe('mc-live-key');
     await expect(
       resealSafeSecret({
         ...options,

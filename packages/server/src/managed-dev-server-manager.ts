@@ -27,6 +27,7 @@ import type { ManagedInstanceView, ManagedServerView } from './managed-dev-serve
 export type { ManagedInstanceView, ManagedServerView } from './managed-dev-server-views.js';
 import { PreviewNetworkProtectionError } from './preview-network-policy.js';
 import { DopplerSecretResolutionError } from './doppler-secret-resolver.js';
+import { originalSandboxUser } from './project-sandbox.js';
 import {
   ManagedDevServerConflictError,
   managedDevServerBindingsEqual,
@@ -357,9 +358,10 @@ export class ManagedDevServerManager {
       workdir?: string | undefined;
       secretBindings?: ManagedDevServerSecretBinding[] | undefined;
     },
+    sandboxUserId?: string,
   ): Promise<ManagedDevServerRecord> {
     const { project } = await this.context(sessionId);
-    await this.authorizeAgentBindings(sessionId, project.id, input.secretBindings);
+    await this.authorizeAgentBindings(sessionId, project.id, input.secretBindings, sandboxUserId);
     return this.translate(() => this.servers.create({ projectId: project.id, ...input }));
   }
 
@@ -372,6 +374,7 @@ export class ManagedDevServerManager {
       workdir?: string | undefined;
       secretBindings?: ManagedDevServerSecretBinding[] | undefined;
     },
+    sandboxUserId?: string,
   ): Promise<ManagedDevServerRecord> {
     const { project } = await this.context(sessionId);
     const entry = await this.entry(project.id, idOrName);
@@ -379,6 +382,7 @@ export class ManagedDevServerManager {
       sessionId,
       project.id,
       patch.secretBindings ?? entry.secretBindings,
+      sandboxUserId,
     );
     const updated = await this.translate(() => this.servers.update(entry.id, patch));
     if (!updated) throw new ManagedDevServerError('server not found', 404);
@@ -401,13 +405,11 @@ export class ManagedDevServerManager {
     sessionId: string,
     projectId: string,
     bindings: readonly ManagedDevServerSecretBinding[] | undefined,
+    sandboxUserId: string | undefined,
   ): Promise<void> {
     if (!bindings?.length || !this.options.authorizeBuiltinSecrets) return;
-    await this.authorizeRequestedSecrets(
-      projectId,
-      bindings,
-      (await this.options.agentPerson?.(sessionId)) ?? null,
-    );
+    const person = await this.personFor(sessionId, projectId, 'agent', sandboxUserId);
+    await this.authorizeRequestedSecrets(projectId, bindings, person);
   }
 
   private async authorizeRequestedSecrets(
@@ -526,7 +528,7 @@ export class ManagedDevServerManager {
     options: { local?: boolean | undefined; person?: string | null | undefined } = {},
   ): Promise<ManagedServerView> {
     const context = await this.context(sessionId);
-    const person = await this.personFor(sessionId, by, options.person);
+    const person = await this.personFor(sessionId, context.project.id, by, options.person);
     const entry = await this.entry(context.project.id, idOrName);
     if (by !== 'recovery' && entry.secretBindings.length)
       await this.authorizeRequestedSecrets(context.project.id, entry.secretBindings, person);
@@ -650,7 +652,7 @@ export class ManagedDevServerManager {
     operator: string | null = null,
   ): Promise<ManagedServerView> {
     const context = await this.context(sessionId);
-    const person = await this.personFor(sessionId, by, operator);
+    const person = await this.personFor(sessionId, context.project.id, by, operator);
     const entry = await this.entry(context.project.id, idOrName);
     if (by !== 'recovery' && entry.secretBindings.length)
       await this.authorizeRequestedSecrets(context.project.id, entry.secretBindings, person);
@@ -804,14 +806,21 @@ export class ManagedDevServerManager {
 
   private async personFor(
     sessionId: string,
+    projectId: string,
     by: StartedBy,
-    operator: string | null | undefined,
+    requester: string | null | undefined,
   ): Promise<string | null> {
-    if (by !== 'agent') return operator ?? null;
+    if (by !== 'agent') return requester ?? null;
     if (this.options.agentPerson === undefined) return null;
     const person = await this.options.agentPerson(sessionId);
     if (person === undefined)
       throw new ManagedDevServerError('the session has no running turn to act for', 409);
+    // The session in the request can only name a turn running in the authenticated sandbox.
+    if (
+      requester != null &&
+      requester !== (person ?? (await originalSandboxUser(this.options.store, projectId)))
+    )
+      throw new ManagedDevServerError('The session is running in a different sandbox.', 403);
     return person;
   }
 

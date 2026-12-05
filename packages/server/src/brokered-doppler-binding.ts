@@ -55,7 +55,7 @@ function isBuiltinEntry<Entry extends SnapshotEntry | EntryIdentity>(
 }
 
 /** The grant id of one built-in secret version. */
-function builtinGrantId(secret: { secretId: string; version: number }): string {
+export function builtinGrantId(secret: { secretId: string; version: number }): string {
   return `${BUILTIN_SOURCE_PREFIX}${secret.secretId}@v${String(secret.version)}`;
 }
 
@@ -153,6 +153,12 @@ export function currentDopplerGrantBindingIds(
   );
 }
 
+export function brokeredGrantBindingMembers(bindingId: string): string[] {
+  return bindingId.startsWith(BINDING_SET_PREFIX)
+    ? bindingId.slice(BINDING_SET_PREFIX.length).split(',')
+    : [bindingId];
+}
+
 /**
  * Whether a grant's binding id still names bindings of the project, given the ids
  * of its current bindings. A set id lists its members, so it applies only while
@@ -163,7 +169,7 @@ export function brokeredGrantBindingApplies(
   current: ReadonlySet<string>,
 ): boolean {
   if (!bindingId.startsWith(BINDING_SET_PREFIX)) return current.has(bindingId);
-  const members = bindingId.slice(BINDING_SET_PREFIX.length).split(',');
+  const members = brokeredGrantBindingMembers(bindingId);
   return members.length > 1 && members.every((member) => current.has(member));
 }
 

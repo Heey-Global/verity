@@ -248,9 +248,12 @@ describe('managed servers with secret bindings', () => {
     expect((await ctx.store.managedDevServers.get(entry.id))?.approved).toBe(false);
     await manager.approve('s1', entry.id, seen, { approvedBy: 'owner' });
     expect((await ctx.store.managedDevServers.get(entry.id))?.approvedBy).toBe('owner');
+    await expect(manager.start('s1', entry.id, 'agent', { person: 'member' })).rejects.toThrow(
+      'different sandbox',
+    );
     turnPerson = 'member';
     await expect(manager.start('s1', entry.id, 'agent')).rejects.toMatchObject({ statusCode: 403 });
-    expect(sandbox.runtime.startManagedServer).not.toHaveBeenCalled();
+    expect(sandbox.started).toEqual([]);
   });
 
   it('does not launch when the queued approval changes while the sandbox wakes', async () => {

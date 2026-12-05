@@ -8,10 +8,12 @@ import {
   SafeSecretStore,
   type Database,
 } from '@verity/store';
-import type { Kysely } from 'kysely';
+import type { Kysely, Transaction } from 'kysely';
 
 import {
   brokeredDopplerBindingId,
+  brokeredGrantBindingMembers,
+  builtinGrantId,
   brokeredGrantBindingApplies,
   brokeredDopplerSnapshotApplies,
   defaultDopplerGrantMember,
@@ -36,6 +38,70 @@ const GRANT_ISSUER = 'brokered-prompt-v2';
 // single source also supplies at least one bare secret reference.
 const DEFAULT_BOUND_GRANT_VERSION = 2;
 const TRUSTED_CLI_GRANT_TARGET = /^v[12]:\/[^#]+#[a-f0-9]{64}$/u;
+
+/** Retire only grants that depended on Code for a built-in secret. */
+export async function revokeCodeSecretGrants(
+  tx: Transaction<Database>,
+  projectId: string,
+  userId: string,
+): Promise<void> {
+  const secrets = await new SafeSecretStore(tx).list(projectId);
+  const codeIds = new Set(
+    secrets
+      .filter((secret) => secret.usage === 'code')
+      .map(({ id, version }) => builtinGrantId({ secretId: id, version })),
+  );
+  if (codeIds.size === 0) return;
+  const active = await tx
+    .selectFrom('secret_provider_permissions')
+    .select(['id', 'binding_id'])
+    .where('project_id', '=', projectId)
+    .where('user_id', '=', userId)
+    .where('state', '=', 'active')
+    .where('issuer', '=', GRANT_ISSUER)
+    .execute();
+  const ids = active
+    .filter(({ binding_id }) =>
+      brokeredGrantBindingMembers(binding_id).some((id) => codeIds.has(id)),
+    )
+    .map(({ id }) => id);
+  if (ids.length > 0)
+    await tx
+      .updateTable('secret_provider_permissions')
+      .set({ state: 'revoked', updated_at: new Date().toISOString() })
+      .where('id', 'in', ids)
+      .execute();
+}
+
+/** Serialize grant creation against a concurrent membership downgrade or removal. */
+async function lockBuiltinGrantMembership(
+  tx: Transaction<Database>,
+  projectId: string,
+  userId: string,
+  approved: BrokeredDopplerBinding,
+): Promise<void> {
+  const builtin = approved.bindings.filter((binding) => 'storage' in binding);
+  if (builtin.length === 0) return;
+  const member = await tx
+    .selectFrom('project_memberships')
+    .select(['can_execute', 'can_code'])
+    .where('project_id', '=', projectId)
+    .where('user_id', '=', userId)
+    .forShare()
+    .executeTakeFirst();
+  const safe = new SafeSecretStore(tx);
+  for (const binding of builtin) {
+    const row = await safe.get(projectId, binding.secretId);
+    if (
+      !member?.can_execute ||
+      !row ||
+      row.version !== binding.version ||
+      (row.usage === 'code' && !member.can_code) ||
+      (row.usage === 'owner' && (row.owner.kind !== 'person' || row.owner.personId !== userId))
+    )
+      throw new Error('Secret access changed before saving approval');
+  }
+}
 
 function validGrantTarget(toolName: BrokeredGrantToolName, target: string): boolean {
   return toolName !== 'verity_secret_run' || TRUSTED_CLI_GRANT_TARGET.test(target);
@@ -194,6 +260,9 @@ export function createBrokeredHttpGrantStore(
           db.transaction().execute(async (tx) => {
             if (options.requireCurrentDopplerBinding) {
               await lockDopplerTopology(tx);
+              if (approved === undefined || brokeredDopplerBindingId(approved) !== input.bindingId)
+                throw new Error('Doppler access changed before saving approval');
+              await lockBuiltinGrantMembership(tx, input.projectId, input.userId, approved);
               const current = await listProjectSecretSources(
                 {
                   projectDopplerBindings: new ProjectDopplerBindingStore(tx),
@@ -201,8 +270,6 @@ export function createBrokeredHttpGrantStore(
                 },
                 input.projectId,
               );
-              if (approved === undefined || brokeredDopplerBindingId(approved) !== input.bindingId)
-                throw new Error('Doppler access changed before saving approval');
               if (!brokeredDopplerSnapshotApplies(approved, current)) {
                 throw new Error('Doppler access changed before saving approval');
               }

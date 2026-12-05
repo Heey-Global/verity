@@ -252,23 +252,32 @@ export function registerManagedDevServerAgentRoute(
           };
         }
         case 'add': {
-          const created = await m.add(body.sessionId, {
-            name,
-            command: body.command ?? '',
-            workdir: body.workdir,
-            secretBindings: body.secretBindings,
-          });
+          const created = await m.add(
+            body.sessionId,
+            {
+              name,
+              command: body.command ?? '',
+              workdir: body.workdir,
+              secretBindings: body.secretBindings,
+            },
+            binding.userId,
+          );
           return {
             message: `Added ${created.name}.${created.secretBindings?.length ? ' Review and approve its command, directory and secret mappings in Preview first.' : ''} Start it with: verity-dev-server start "${created.name}"`,
           };
         }
         case 'update': {
-          const updated = await m.update(body.sessionId, name, {
-            name: body.newName,
-            command: body.command,
-            workdir: body.workdir,
-            secretBindings: body.secretBindings,
-          });
+          const updated = await m.update(
+            body.sessionId,
+            name,
+            {
+              name: body.newName,
+              command: body.command,
+              workdir: body.workdir,
+              secretBindings: body.secretBindings,
+            },
+            binding.userId,
+          );
           return {
             message: `Updated ${updated.name}. A running instance keeps its old configuration until restarted. Review and approve changes to the command, directory or secret mappings in Preview.`,
           };
@@ -277,9 +286,17 @@ export function registerManagedDevServerAgentRoute(
           await m.remove(body.sessionId, name);
           return { message: `Removed ${name}.` };
         case 'start':
-          return { server: describeForAgent(await m.start(body.sessionId, name, 'agent')) };
+          return {
+            server: describeForAgent(
+              await m.start(body.sessionId, name, 'agent', { person: binding.userId }),
+            ),
+          };
         case 'restart':
-          return { server: describeForAgent(await m.restart(body.sessionId, name, 'agent')) };
+          return {
+            server: describeForAgent(
+              await m.restart(body.sessionId, name, 'agent', binding.userId),
+            ),
+          };
         case 'stop':
           return { server: describeForAgent(await m.stop(body.sessionId, name)) };
         case 'status': {

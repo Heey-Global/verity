@@ -133,7 +133,7 @@ describe('verity-dev-server broker route', () => {
       name: 'Curtis Demo',
     });
     expect(response.json()).toEqual({ server: 'Curtis Demo: starting' });
-    expect(start).toHaveBeenCalledWith('s1', 'Curtis Demo', 'agent');
+    expect(start).toHaveBeenCalledWith('s1', 'Curtis Demo', 'agent', { person: binding.userId });
   });
 
   it('turns manager errors into their status codes', async () => {
@@ -281,12 +281,16 @@ it('forwards alias-only registration metadata and rejects accidental value field
   };
   const response = await post(app, body);
   expect(response.statusCode).toBe(200);
-  expect(add).toHaveBeenCalledWith('s1', {
-    name: 'API',
-    command: 'node server.mjs',
-    workdir: undefined,
-    secretBindings,
-  });
+  expect(add).toHaveBeenCalledWith(
+    's1',
+    {
+      name: 'API',
+      command: 'node server.mjs',
+      workdir: undefined,
+      secretBindings,
+    },
+    binding.userId,
+  );
   expect(response.json<{ message: string }>().message).toContain('Preview first');
   expect(
     (

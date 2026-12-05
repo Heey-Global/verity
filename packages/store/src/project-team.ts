@@ -923,6 +923,7 @@ export class ProjectTeamStore {
     projectId: string,
     userId: string,
     rights: { canExecute: boolean; canCode?: boolean | undefined; canManage: boolean },
+    revokeCodeGrants?: (tx: Transaction<Database>) => Promise<void>,
   ): Promise<ProjectMember> {
     const member = await this.db.transaction().execute(async (tx) => {
       const current = await this.requireChangeable(tx, projectId, userId);
@@ -947,6 +948,7 @@ export class ProjectTeamStore {
         .where('project_id', '=', projectId)
         .where('user_id', '=', userId)
         .execute();
+      if (current.can_code && !next.canCode) await revokeCodeGrants?.(tx);
       const member = (await this.listMembers(projectId, tx)).find(
         (entry) => entry.userId === userId,
       );

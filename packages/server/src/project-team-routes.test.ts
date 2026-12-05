@@ -3,6 +3,10 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { createIsolatedTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createBrokeredHttpGrantStore } from './brokered-http-grants.js';
+import { brokeredDopplerBindingId } from './brokered-doppler-binding.js';
+import { referencedSnapshot } from './brokered-http-tool.js';
+import { builtinSecretSources } from './project-secret-sources.js';
 import { authorizePairedRoute } from './paired-route-policy.js';
 import { registerProjectTeamRoutes } from './project-team-routes.js';
 import { recordSafeSecretChange } from './safe-secret-routes.js';
@@ -154,6 +158,67 @@ describe('project team routes', () => {
     await expect(
       ctx.db.deleteFrom('users').where('id', '=', owner.personId).execute(),
     ).rejects.toThrow();
+  });
+
+  it('ends Code-bound standing approvals even if Code is later restored', async () => {
+    const { app } = server();
+    const setCode = async (canCode: boolean) => {
+      const response = await as(app, ADMIN, 'PATCH', '/projects/p1/members/reader', {
+        canExecute: true,
+        canCode,
+        canManage: false,
+      });
+      expect(response.statusCode).toBe(200);
+    };
+    await setCode(true);
+    const ownerKey = { keyId: 'project-key', wrapped: 'wrapped-key' };
+    const rows = [];
+    for (const [name, usage] of [
+      ['CODE_TOKEN', 'code'],
+      ['TEAM_TOKEN', 'everyone'],
+    ] as const) {
+      rows.push(
+        await ctx.store.safeSecrets.create({
+          id: name,
+          projectId: 'p1',
+          name,
+          usage,
+          owner: { kind: 'project', projectId: 'p1' },
+          createdBy: ADMIN,
+          ownerKey,
+          sealed: { keyId: ownerKey.keyId, nonce: 'D'.repeat(16), ciphertext: 'E'.repeat(24) },
+        }),
+      );
+    }
+    const grants = createBrokeredHttpGrantStore(ctx.db, { requireCurrentDopplerBinding: true });
+    const sources = builtinSecretSources(rows);
+    const inputs = [['CODE_TOKEN'], ['TEAM_TOKEN'], ['CODE_TOKEN', 'TEAM_TOKEN']].map((names) => {
+      const approvedBinding = referencedSnapshot(sources, names);
+      return {
+        projectId: 'p1',
+        sessionId: 's1',
+        userId: 'reader',
+        bindingId: brokeredDopplerBindingId(approvedBinding),
+        approvedBinding,
+        secretAlias: names.join(','),
+        toolName: 'verity_http_request' as const,
+        target: 'example.com',
+        scope: 'project' as const,
+        channel: 'acp' as const,
+      };
+    });
+    for (const input of inputs) {
+      await grants.grant(input);
+      expect(await grants.check(input)).toBe(true);
+    }
+    await setCode(false);
+    await expect(grants.grant(inputs[0]!)).rejects.toThrow('Secret access changed');
+    await setCode(true);
+    expect(await Promise.all(inputs.map((input) => grants.check(input)))).toEqual([
+      false,
+      true,
+      false,
+    ]);
   });
 
   // Only someone who manages the project may see or change its team; a person

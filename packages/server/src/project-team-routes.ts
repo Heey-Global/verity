@@ -11,6 +11,7 @@ import type { Transaction } from 'kysely';
 import { z } from 'zod';
 import './fastify-augmentation.js';
 import { teamInvitationsPossible, type TeamAvailability } from './uplink-feature-state.js';
+import { revokeCodeSecretGrants } from './brokered-http-grants.js';
 import { viewerId } from './view-state-routes.js';
 
 type Store = Pick<EventStore, 'projectTeam' | 'userProfiles' | 'userProviderConnections'>;
@@ -239,7 +240,9 @@ export function registerProjectTeamRoutes(
     const rights = rightsBody.parse(request.body);
     let member: ProjectMember;
     try {
-      member = await team().setMemberRights(id, userId, rights);
+      member = await team().setMemberRights(id, userId, rights, (tx) =>
+        revokeCodeSecretGrants(tx, id, userId),
+      );
     } catch (error) {
       const { status, body } = refusal(error);
       return reply.code(status).send(body);
