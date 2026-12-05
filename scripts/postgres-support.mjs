@@ -254,13 +254,24 @@ async function main(argv) {
     case 'images':
       process.stdout.write(catalog.majors.map((entry) => `${entry.image}\n`).join(''));
       return;
+    case 'upgrades':
+      // One `<from image> <to image>` line per offered upgrade, for the CI upgrade smoke.
+      process.stdout.write(
+        catalog.upgrades
+          .map((path) => {
+            const image = (major) => catalog.majors.find((entry) => entry.major === major)?.image;
+            return `${image(path.from)} ${image(path.to)}\n`;
+          })
+          .join(''),
+      );
+      return;
     case 'registry':
       for (const entry of catalog.majors)
         console.log(`${entry.image}: PostgreSQL ${await checkRegistry(entry)}`);
       return;
     default:
       throw new Error(
-        'usage: postgres-support.mjs check|label|verify-label <value>|images|registry',
+        'usage: postgres-support.mjs check|label|verify-label <value>|images|upgrades|registry',
       );
   }
 }

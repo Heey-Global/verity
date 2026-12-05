@@ -2032,6 +2032,30 @@ jobs:
             smoke_against "$postgres_image"
           done
 
+      - name: Verify guided PostgreSQL major upgrades against real data
+        if: matrix.installer == 'compose'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Every upgrade the catalog offers, with the real images and the Updater code
+          # this image ships: copy, fingerprint, switch, release and both ways back.
+          upgrades="$(node scripts/postgres-support.mjs upgrades)"
+          network="verity-ci-pgup-$GITHUB_RUN_ID"
+          docker network create "$network" >/dev/null
+          trap 'docker network rm "$network" >/dev/null 2>&1 || true' EXIT
+          while read -r from to; do
+            [ -n "$from" ] || continue
+            echo "Upgrading $from -> $to"
+            docker run --rm --user 0 --entrypoint node \
+              --volume /var/run/docker.sock:/var/run/docker.sock \
+              --volume "$PWD/.github/scripts/postgres-upgrade-smoke.mjs:/tmp/postgres-upgrade-smoke.mjs:ro" \
+              --env "VERITY_CI_PG_FROM=$from" \
+              --env "VERITY_CI_PG_TO=$to" \
+              --env "VERITY_CI_PG_NETWORK=$network" \
+              --env "VERITY_CI_IMAGE=$VERITY_CI_IMAGE" \
+              "$VERITY_CI_IMAGE" /tmp/postgres-upgrade-smoke.mjs
+          done <<<"$upgrades"
+
       - name: Verify standalone agent gateway deployment lifecycle
         if: matrix.installer == 'compose'
         shell: bash
