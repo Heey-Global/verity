@@ -34,11 +34,22 @@ export interface SafeSecretRow extends SafeSealedValue {
   updatedBy: string;
 }
 
-/** The project already has a built-in secret of that name, or the ID is taken. */
+/** The project already has a built-in secret of that name. */
 export class DuplicateSafeSecretError extends Error {
   constructor(name: string) {
     super(`A secret named ${name} already exists in this project`);
     this.name = 'DuplicateSafeSecretError';
+  }
+}
+
+/**
+ * Another secret, possibly in another project, has the ID the app chose. The app picks
+ * a new one; the message names no project, so it reveals nothing about where.
+ */
+export class SafeSecretIdTakenError extends Error {
+  constructor() {
+    super('This secret ID is already in use');
+    this.name = 'SafeSecretIdTakenError';
   }
 }
 
@@ -72,6 +83,12 @@ export type SafeSecretChangeRecorder = (
   tx: Kysely<Database>,
   secret: SafeSecretRow,
 ) => Promise<void>;
+
+/** The primary key, as opposed to the per-project name, made the insert fail. */
+function isIdViolation(error: unknown): boolean {
+  const { constraint, message } = error as { constraint?: unknown; message?: unknown };
+  return constraint === 'safe_secrets_pkey' || String(message).includes('safe_secrets_pkey');
+}
 
 function isUniqueViolation(error: unknown): boolean {
   return (
@@ -259,7 +276,10 @@ export class SafeSecretStore {
           .executeTakeFirstOrThrow();
         created = toRow(row);
       } catch (error) {
-        if (isUniqueViolation(error)) throw new DuplicateSafeSecretError(input.name);
+        if (isUniqueViolation(error))
+          throw isIdViolation(error)
+            ? new SafeSecretIdTakenError()
+            : new DuplicateSafeSecretError(input.name);
         throw error;
       }
       await input.record?.(tx, created);
@@ -324,6 +344,7 @@ export class SafeSecretStore {
     record?: SafeSecretChangeRecorder;
   }): Promise<SafeSecretRow> {
     return this.db.transaction().execute(async (tx) => {
+      if (!(await lockProject(tx, input.projectId))) throw new SafeSecretProjectGoneError();
       const row = await tx
         .deleteFrom('safe_secrets')
         .where('project_id', '=', input.projectId)

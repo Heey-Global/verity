@@ -12,6 +12,7 @@ import {
   DuplicateSafeSecretError,
   SafeOwnerKeyChangedError,
   SafeSecretChangedError,
+  SafeSecretIdTakenError,
   SafeSecretProjectGoneError,
   type EventStore,
   type SafeSecretChangeRecorder,
@@ -60,9 +61,8 @@ const deleteBody = z.object({ version: positiveVersionSchema }).strict();
 export interface SafeSecretRouteDeps {
   safe: SafeStorageClient;
   /**
-   * The names in the project's default Doppler binding as this person can read them:
-   * empty without a default binding, undefined when the person cannot read it. Throws
-   * when Doppler could not be asked.
+   * The names in the project's default Doppler binding as this person can read them now:
+   * empty without a default binding, undefined when they cannot be read.
    */
   defaultDopplerNames(projectId: string, userId: string): Promise<readonly string[] | undefined>;
   audit: Pick<SecretAuditLog, 'append'>;
@@ -74,8 +74,9 @@ export interface SafeSecretRouteContext extends SafeSecretRouteDeps {
 
 /**
  * The default Doppler binding's names as one person reads them, for the name check when
- * adding a secret. A person without a Doppler connection for it gets undefined: the
- * names are theirs to see only through their own access (ADR 0023 §3).
+ * adding a secret. The names are theirs to see only through their own access (ADR 0023
+ * §3). When that access is missing or Doppler refuses or fails, the result is undefined:
+ * a name Doppler holds out of view is settled at use, where the built-in secret wins.
  */
 export function createDefaultDopplerNames(options: {
   getProjectBindings(projectId: string): Promise<readonly BrokeredHttpProjectBinding[]>;
@@ -101,12 +102,14 @@ export function createDefaultDopplerNames(options: {
     try {
       token = await options.credentialFor(userId, projectId, binding.connectionId, scope);
     } catch (error) {
-      if (error instanceof DopplerSecretResolutionError && error.phase === 'Doppler connection')
-        return undefined;
+      if (error instanceof DopplerSecretResolutionError) return undefined;
       throw error;
     }
     try {
       return await options.listNames({ ...scope, token });
+    } catch {
+      // The lister reports a refused token and an unreachable Doppler alike.
+      return undefined;
     } finally {
       token.fill(0);
     }
@@ -223,19 +226,9 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
         `A secret named ${name} already exists in this project.`,
       );
     if ((await ctx.store.safeSecrets.getByName(projectId, name)) !== undefined) return nameTaken();
-    let dopplerNames: readonly string[] | undefined;
-    try {
-      dopplerNames = await ctx.defaultDopplerNames(projectId, userId);
-    } catch {
-      return refuse(
-        reply,
-        503,
-        'doppler_check_failed',
-        `Could not check whether Doppler already has ${name}. Try again.`,
-      );
-    }
-    // Without access to the default binding the person cannot see its names; the
-    // built-in secret then wins for the bare name, as when Doppler gains it later.
+    // Names the person cannot see in the default binding are not checked; the built-in
+    // secret then wins for the bare name, as when Doppler gains it later.
+    const dopplerNames = await ctx.defaultDopplerNames(projectId, userId);
     if (dopplerNames?.includes(name) === true)
       return refuse(
         reply,
@@ -279,6 +272,9 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
       } catch (error) {
         if (error instanceof SafeOwnerKeyChangedError && attempt === 0) continue;
         if (error instanceof DuplicateSafeSecretError) return nameTaken();
+        // The app chose the ID and bound the value to it; it encrypts again under a new one.
+        if (error instanceof SafeSecretIdTakenError)
+          return refuse(reply, 409, 'secret_id_taken', 'Save the secret again.');
         if (error instanceof SafeSecretProjectGoneError)
           return reply.code(404).send({ error: 'project not found' });
         throw error;
@@ -366,6 +362,8 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
           'secret_changed',
           'The secret changed since it was opened. Open it again before deleting it.',
         );
+      if (error instanceof SafeSecretProjectGoneError)
+        return reply.code(404).send({ error: 'project not found' });
       throw error;
     }
     return reply.code(204).send();

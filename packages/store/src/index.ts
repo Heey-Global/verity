@@ -368,6 +368,7 @@ export {
   DuplicateSafeSecretError,
   SafeOwnerKeyChangedError,
   SafeSecretChangedError,
+  SafeSecretIdTakenError,
   SafeSecretProjectGoneError,
   SafeSecretStore,
   type SafeKeyOwnerRef,

@@ -82,11 +82,11 @@ Names follow the same classic form as Doppler (`[A-Z][A-Z0-9_]*`, at most 128
 characters). A project's built-in names, its own and shared ones, are unique.
 Adding a built-in secret whose name exists in the default Doppler binding is
 refused. The check reads the default binding with the adding person's own
-Doppler access (ADR 0023 §3); a person without it cannot see those names, and
-the secret is added. If Doppler cannot be asked, adding is refused until it
-can. If Doppler gains the name later, or holds it out of the person's view,
-the built-in secret wins for `NAME`, the full Doppler form still reaches
-Doppler, and the approval card names the source either way.
+Doppler access (ADR 0023 §3). Names the person cannot read there, because
+they lack access or Doppler does not answer, are not checked. If Doppler gains
+the name later, or holds it out of the person's view, the built-in secret wins
+for `NAME`, the full Doppler form still reaches Doppler, and the approval card
+names the source either way.
 
 ### Keys
 

@@ -237,22 +237,18 @@ describe('secrets stored in Verity', () => {
     const doppler = await add(app, 'EXPO_TOKEN');
     expect(doppler.statusCode).toBe(409);
     expect(doppler.json()).toMatchObject({ code: 'secret_name_in_doppler' });
+    // Another project's secret has the ID: the app saves again, and learns nothing more.
+    await call(app, 'manager', 'POST', '/projects/p2/safe-secrets', {
+      id: 'secret-p2',
+      name: 'ELSEWHERE',
+      importKeyId: 'imp_1',
+      envelope,
+    });
+    const clash = await add(app, 'FRESH', 'secret-p2');
+    expect(clash.statusCode).toBe(409);
+    expect(clash.json()).toEqual({ code: 'secret_id_taken', error: 'Save the secret again.' });
     // The name check never decides for the agent's reference form: lower case is invalid.
     expect((await add(app, 'expo_token')).statusCode).toBe(400);
-  });
-
-  it('refuses rather than guesses when Doppler cannot be asked', async () => {
-    const { safe, imports } = fakeSafe();
-    const app = await server({
-      safe,
-      defaultDopplerNames: async () => {
-        throw new Error('Doppler unavailable');
-      },
-    });
-    const response = await add(app, 'TOKEN');
-    expect(response.statusCode).toBe(503);
-    expect(response.json()).toMatchObject({ code: 'doppler_check_failed' });
-    expect(imports).toEqual([]);
   });
 
   it('replaces a value as the next version under the stored data key', async () => {
@@ -435,13 +431,25 @@ describe('createDefaultDopplerNames', () => {
       listNames: async () => [],
     });
     expect(await noAccess('p1', 'lena')).toBeUndefined();
-    const failing = createDefaultDopplerNames({
+    // A token that reads the project but not this config fails only when listing.
+    const token = Buffer.from('dp.st.token');
+    const refused = createDefaultDopplerNames({
       getProjectBindings: async () => [binding],
-      credentialFor: async () => Buffer.from('dp.st.token'),
+      credentialFor: async () => token,
       listNames: async () => {
-        throw new Error('Doppler unavailable');
+        throw new DopplerSecretResolutionError('refused');
       },
     });
-    await expect(failing('p1', 'lena')).rejects.toThrow('Doppler unavailable');
+    expect(await refused('p1', 'lena')).toBeUndefined();
+    expect(token.every((byte) => byte === 0)).toBe(true);
+    // Anything but Doppler's own refusal is a fault, not missing access.
+    const broken = createDefaultDopplerNames({
+      getProjectBindings: async () => {
+        throw new Error('database unavailable');
+      },
+      credentialFor: async () => token,
+      listNames: async () => [],
+    });
+    await expect(broken('p1', 'lena')).rejects.toThrow('database unavailable');
   });
 });

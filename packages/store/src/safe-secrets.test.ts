@@ -4,6 +4,7 @@ import {
   DuplicateSafeSecretError,
   SafeOwnerKeyChangedError,
   SafeSecretChangedError,
+  SafeSecretIdTakenError,
   SafeSecretProjectGoneError,
   SafeSecretStore,
 } from './safe-secrets.js';
@@ -92,6 +93,15 @@ describe('SafeSecretStore', () => {
         sealed: sealed('key-p2'),
       }),
     );
+    // The ID is the app's choice and global; a clash is not a name taken in the project.
+    await expect(
+      secrets.create(
+        newSecret({
+          id: 'secret-2',
+          name: 'FRESH',
+        }),
+      ),
+    ).rejects.toBeInstanceOf(SafeSecretIdTakenError);
   });
 
   // Two first imports for one owner each get a new data key from the Safe. Keeping both
