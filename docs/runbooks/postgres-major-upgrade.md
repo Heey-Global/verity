@@ -137,14 +137,15 @@ docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.managed.yml
 # FROM, TO and ID (the first eight characters of updateId), read from the record.
 # Stop here if this prints an error instead of the upgrade.
 unset FROM TO ID
-eval "$(docker run --rm -v "$STATE_VOLUME":/state:ro --entrypoint node "$UPDATER_IMAGE" -e '
+values=$(docker run --rm -v "$STATE_VOLUME":/state:ro --entrypoint node "$UPDATER_IMAGE" -e '
   const r = JSON.parse(require("node:fs").readFileSync("/state/postgres-upgrade.json", "utf8"));
   const id = String(r.updateId).slice(0, 8);
   if (!Number.isInteger(r.fromMajor) || !Number.isInteger(r.toMajor) || !/^[0-9a-f]{8}$/.test(id)) {
     console.error("the record does not name the upgrade; stop");
     process.exit(1);
   }
-  console.log(`FROM=${r.fromMajor} TO=${r.toMajor} ID=${id}`);')" && echo "$FROM -> $TO ($ID)"
+  console.log(`FROM=${r.fromMajor} TO=${r.toMajor} ID=${id}`);') \
+  && eval "$values" && echo "$FROM -> $TO ($ID)"
 docker inspect -f '{{.Config.Image}}' "$PG"             # postgres:<major>-alpine@…
 docker exec "$PG" psql -U verity -d verity -tAc 'show server_version'   # if it runs
 ```
@@ -184,8 +185,11 @@ Two rules decide here:
   `reverting`, and the old major runs: the upgrade did not take. Put it back as
   below.
 - Phase `releasing`: never put it back. The upgrade is kept from this point on
-  and may hold new writes. Restart the Updater, which finishes the release. Move a new cluster aside, remove
-a leftover staging copy, and mark the record as put back:
+  and may hold new writes. Restart the Updater, which finishes the release, and
+  run nothing from this section.
+
+For the first rule only: move a new cluster aside, remove a leftover staging
+copy, and mark the record as put back:
 
 ```sh
 docker run --rm -u 0:0 -v "$DB_VOLUME":/data --entrypoint sh "$IMAGE" -c "
