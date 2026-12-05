@@ -282,6 +282,41 @@ describe('the pre-update backup', () => {
     expect(backup.service.capturePreUpdate).toHaveBeenCalledOnce();
   });
 
+  it('uses a backup service that appears after the routes were registered', async () => {
+    const holder: { service?: PreUpdateBackup } = {};
+    const app = Fastify();
+    apps.push(app);
+    registerServerPostgresRoutes(app, {
+      backup: holder,
+      authRegistry: { isEnabled: () => true } as unknown as AuthTokenRegistry,
+      serverUpdateController: {
+        readOperation: async () => null,
+        requestUpdate: async () => operation,
+        readPostgres: async () => on18,
+        readPostgresUpgrade: async () => null,
+        requestPostgresUpgrade: async () => operation,
+      },
+    });
+    expect((await preparationOf(app)).backup).toBe(false);
+    holder.service = backupService().service;
+    expect((await preparationOf(app)).backup).toBe(true);
+  });
+
+  it('goes on without a backup the moment its failure is reported', async () => {
+    const backup = backupService();
+    const requestPostgresUpgrade = vi.fn(async () => operation);
+    const app = routes({ requestPostgresUpgrade }, true, { backup: backup.service });
+    await upgrade(app, body);
+    backup.finish(new Error('destination full'));
+    await vi.waitFor(async () =>
+      expect((await preparationOf(app)).preparation).toMatchObject({ failure: 'backup-failed' }),
+    );
+    // No settling time in between: the outcome and the released request go together.
+    expect((await upgrade(app, { ...body, withoutBackup: true })).json()).toMatchObject({
+      operation,
+    });
+  });
+
   it('refuses a second upgrade while one is being backed up', async () => {
     const backup = backupService();
     const app = routes({}, true, { backup: backup.service });

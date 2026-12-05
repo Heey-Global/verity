@@ -262,9 +262,13 @@ export class PostgresUpgradePreparation {
       operation = await this.handOver(input);
     } catch (error) {
       const failure = this.options.classify(error);
+      // Released as the outcome becomes visible, so a device acting on it at once (going
+      // on without a backup) is not told this key is still being prepared.
+      this.preparing = null;
       await this.persist(this.record(input, 'failed', backup, failure, null, capturedAt));
       throw error;
     }
+    this.preparing = null;
     await this.persist(
       this.record(input, 'handed-over', backup, null, operation.updateId, capturedAt),
     );
@@ -302,6 +306,7 @@ export class PostgresUpgradePreparation {
         const interrupted =
           error instanceof Error &&
           (error.name === 'AbortError' || error.message === 'Backup service is closed');
+        this.preparing = null;
         await this.persist(
           this.record(
             input,

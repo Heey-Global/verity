@@ -43,7 +43,19 @@ export function registerServerPostgresRoutes(
 ): void {
   const preparation = new PostgresUpgradePreparation({
     file: deps.dataRoot === undefined ? undefined : join(deps.dataRoot, PREPARATION_FILE),
-    backup: deps.backup?.service,
+    // Looked up per request, like the controller, never held from registration.
+    backup:
+      deps.backup === undefined
+        ? undefined
+        : {
+            takesPreUpdateSnapshots: async () =>
+              (await deps.backup?.service?.takesPreUpdateSnapshots()) ?? false,
+            capturePreUpdate: async (signal) => {
+              const service = deps.backup?.service;
+              if (service === undefined) throw new Error('backups are not available');
+              await service.capturePreUpdate(signal);
+            },
+          },
     handOver: async (input) => {
       const controller = deps.serverUpdateController;
       if (controller?.requestPostgresUpgrade === undefined)
