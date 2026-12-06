@@ -261,10 +261,19 @@ export async function withSleepingSessionGit<T>(
       }
       throw error;
     });
-  if (parent.image && opts.admitImage && (await opts.admitImage(parent.image)) !== parent.image) {
-    throw new Error('Retained Git template image is not pinned to its verified digest');
+  const admitted =
+    parent.image && opts.admitImage ? await opts.admitImage(parent.image) : parent.image;
+  const image = admitted === parent.image ? (parent.imageId ?? parent.image) : admitted;
+  if (
+    image &&
+    admitted !== parent.image &&
+    opts.docker.pullImage &&
+    !(await opts.docker.imageExists?.(image))
+  ) {
+    // Older templates can name a tag. Use the verified digest, never the ID
+    // of the image that the tag used to name.
+    await opts.docker.pullImage(image);
   }
-  const image = parent.imageId ?? parent.image;
   if (!image) throw new Error('Metadata query image is unavailable');
   const name = `verity-query-${randomUUID()}`;
   await opts.docker.createContainer({
