@@ -54,7 +54,8 @@ import {
   type AssistantToolDeps,
 } from './assistant-tool.js';
 import { type GitBranchService } from './branches.js';
-import { createControlDiagnosticsTool, diagnosticSources } from './control-diagnostics-tool.js';
+import { createServerControlDiagnosticsTool } from './control-diagnostics-tool.js';
+import { createServerDockerTool } from './docker-tool.js';
 import { documentViewForSession } from './document-workspace.js';
 import './fastify-augmentation.js';
 import { gmailHasStandingAuthorization } from './gmail-tool.js';
@@ -88,7 +89,6 @@ import { readWikiPage } from './wiki-page-reader.js';
 import { publishSharedInsight } from './knowledge-publish.js';
 import { knowledgeToolRequestSchema } from './knowledge-tool.js';
 import { lookupProjectDecisions, recordProjectDecision } from './knowledge-decisions.js';
-import { readMatrixDiagnosticSnapshot } from './matrix-diagnostic-snapshot.js';
 import { createMatrixTool, matrixRequestSchema } from './matrix-tool.js';
 import { registerMcpAppsRoutes } from './mcp-apps-routes.js';
 import { createMcpAppsInterceptor } from './mcp-apps.js';
@@ -787,36 +787,12 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
         };
       },
     });
-    const controlDiagnosticsTool = createControlDiagnosticsTool({
-      authorizeCaller: (input) => controlPlaneSessionTools.authorizeCaller(input),
-      readProgress: (input) => controlPlaneSessionTools.progress(input),
-      readMatrixDiagnostics: (projectId, selectedEvent) =>
-        readMatrixDiagnosticSnapshot(
-          deps.eventStore.integrations,
-          (target) => controlPlaneSessionTools.authorizeDiagnosticProject(target),
-          projectId,
-          selectedEvent,
-        ),
-      authorizeDiagnosticProject: (projectId) =>
-        controlPlaneSessionTools.authorizeDiagnosticProject(projectId),
-      ...(deps.runtimeDiagnostics === undefined
-        ? {}
-        : {
-            readRuntimeDiagnostics: async (projectId, window) => {
-              const project =
-                projectId === undefined ? undefined : await deps.eventStore.getProject(projectId);
-              return deps.runtimeDiagnostics!({
-                projectId,
-                window,
-                containerName: project?.containerName,
-              });
-            },
-          }),
-      version: SERVER_VERSION,
-      pushEnabled: deps.pushEnabled === true,
-      publicPreviewsEnabled: () => deps.previewShareManager?.isAvailable() === true,
-      ...diagnosticSources(deps),
-    });
+    const controlDiagnosticsTool = createServerControlDiagnosticsTool(
+      deps,
+      controlPlaneSessionTools,
+      SERVER_VERSION,
+    );
+    const dockerTool = createServerDockerTool(deps, controlPlaneSessionTools);
     const planningApprovalRevisions = new WeakMap<object, number>();
     const planningConsents = new WeakMap<object, import('@verity/store').PlanningConsent>();
     const vulnerabilityTool = createVulnerabilityTool({
@@ -1146,6 +1122,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
         }
         if (
           toolName !== 'verity_diagnostics' &&
+          toolName !== 'verity_docker' &&
           toolName !== 'verity_list_sessions' &&
           toolName !== 'verity_session_handoff' &&
           toolName !== 'verity_session_progress' &&
@@ -1943,6 +1920,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
         if (input.toolName === 'verity_assistant')
           return executeAssistantTool(assistantToolDeps, input);
         if (input.toolName === 'verity_diagnostics') return controlDiagnosticsTool(input);
+        if (input.toolName === 'verity_docker') return dockerTool(input);
         if (input.toolName === 'verity_list_sessions')
           return controlPlaneSessionTools.listSessions(input);
         if (input.toolName === 'verity_session_handoff')

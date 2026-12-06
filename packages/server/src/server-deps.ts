@@ -163,6 +163,8 @@ export interface ServerDeps {
   coordinatedRecording?: import('./coordinated-recording.js').CoordinatedRecordingManager;
   remoteControlDescriptor?: (() => RemoteControlDescriptor) | undefined;
   runtimeDiagnostics?: ReturnType<typeof createRuntimeDiagnostics> | undefined;
+  /** `verity_docker`'s executor (ADR 0006 Amendment 2); absent without a Docker daemon. */
+  dockerTool?: ((request: unknown) => Promise<unknown>) | undefined;
   uplinkDiagnostics?:
     | (() => import('./uplink-control-client.js').UplinkDiagnostics & {
         remoteStreams?: import('./remote-control-connector.js').RemoteStreamRecord[];

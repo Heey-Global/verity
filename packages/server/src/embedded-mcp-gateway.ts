@@ -140,6 +140,7 @@ export function createEmbeddedMcpGateway(
       projectId === CONTROL_PLANE_RUNNER_PROJECT_ID
         ? [
             'verity_diagnostics',
+            'verity_docker',
             'verity_list_sessions',
             'verity_session_handoff',
             'verity_session_progress',

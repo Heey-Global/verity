@@ -243,8 +243,9 @@ nothing in this step uses them. Owner keys keep room for a system owner.
   device-held key belongs to the per-use device approval of ADR 0034 step 5.
 - The Server holds no key that opens built-in values. Root on the shared host
   can still read the Safe's volume and memory, as ADR 0034 notes, and so can
-  every process with the Docker socket: the Server, and by default agent turns
-  on the control-plane runner (`VERITY_CONTROL_PLANE_RUNNER_DOCKER`).
+  every process with the Docker socket: the Server, and agent turns on the
+  control-plane runner until [ADR 0006 Amendment 2](0006-runner-in-sandbox-extraction.md#amendment-2-2026-12-06--an-approval-gated-docker-tool-replaces-the-socket)
+  replaces their socket with an approval-gated tool.
 - The import key's first fingerprint comes through the Server (trust on first
   use). An instance whose Server is already compromised at first contact is
   not protected by pinning.
@@ -299,8 +300,9 @@ records what was checked and what follows.
   only the Server and the gateway mount. Both run as the same user, so a peer
   credential check could not tell them apart. The TCP listeners require client
   certificates and offer no Safe operation. The effective boundary is who can
-  reach that volume, which includes every holder of the Docker socket. Open:
-  the control-plane runner's default Docker access.
+  reach that volume, which includes every holder of the Docker socket. The
+  control-plane runner's default Docker access is decided: ADR 0006 Amendment 2
+  replaces it with an approval-gated tool that cannot `exec` into the Safe.
 - **Bound fields.** A value's ciphertext is bound to its secret, project, name,
   owner, version and data key, and a data key to its owner and master key.
   Copying a value to another secret or project, relabelling it, or swapping a
@@ -316,8 +318,8 @@ records what was checked and what follows.
   the Safe's own log, but in neither hash chain; against a compromised Server
   only the Safe's log counts.
 
-Follow-up work, each in its own change: a decision on the control-plane
-runner's Docker access where built-in secrets are used; a log of built-in
+Follow-up work, each in its own change: the Docker tool of ADR 0006
+Amendment 2 and the removal of the runner's socket; a log of built-in
 releases on the Safe's volume until device-signed approvals exist; hardening
 of the gateway container and a refusal to start without its volume; and a
 restore check that the escrowed key opens the snapshot's data keys.

@@ -8,7 +8,8 @@ import type { ProvisionerImpl } from './provisioner.js';
 import type { DataVolumeUsage } from './data-volume-usage.js';
 import type { SessionStorage } from './session-storage.js';
 import type { RunnerCacheStorage } from './runner-cache-storage.js';
-import { createRuntimeDiagnostics } from './runtime-diagnostics.js';
+import { createDiagnosticDockerRead, createRuntimeDiagnostics } from './runtime-diagnostics.js';
+import { createDockerTool } from './docker-tool.js';
 import { databaseStorageBytes } from './embedded-build-storage.js';
 import { readNativeReclamation } from './storage-reclamation.js';
 import { sessionStorageDiagnostics } from './session-storage.js';
@@ -92,4 +93,11 @@ export function installEmbeddedDockerExecDiagnostics(app: FastifyInstance): void
   }, 60_000);
   dockerExecDiagnosticTimer.unref();
   app.addHook('onClose', () => clearInterval(dockerExecDiagnosticTimer));
+}
+
+/** `verity_docker` reads through the same GET-only transport as the diagnostics snapshot. */
+export function createEmbeddedDockerTool(dockerBaseUrl: string | undefined) {
+  return dockerBaseUrl === undefined
+    ? undefined
+    : createDockerTool({ read: createDiagnosticDockerRead(dockerBaseUrl) });
 }
