@@ -244,19 +244,30 @@ export async function runAcceptance(phase, { api, state, pairingCode, pause = de
     await runTurn(api, state, firstPrompt, pause);
     return state;
   }
-  assert.ok(['verify-restart', 'verify-repair'].includes(phase), 'unknown acceptance phase');
-  assert.equal((await json(api, '/secret/status')).status, 'sealed', 'restart must seal the store');
-  const auth = await json(api, '/secret/unlock', {
-    method: 'POST',
-    token: state.token,
-    body: { password: state.password, deviceLabel: 'Managed install acceptance' },
-  });
-  assert.equal(auth.status, 'unlocked');
   assert.ok(
-    typeof auth.token === 'string' && auth.token.length > 0,
-    'unlock did not return a device token',
+    ['verify-restart', 'verify-repair', 'verify-promoted-repair'].includes(phase),
+    'unknown acceptance phase',
   );
-  const resumed = { ...state, token: auth.token };
+  const secretStatus = (await json(api, '/secret/status')).status;
+  if (phase === 'verify-promoted-repair') {
+    assert.ok(secretStatus === 'sealed' || secretStatus === 'unlocked', 'store was not preserved');
+  } else {
+    assert.equal(secretStatus, 'sealed', 'restart must seal the store');
+  }
+  let resumed = state;
+  if (secretStatus === 'sealed') {
+    const auth = await json(api, '/secret/unlock', {
+      method: 'POST',
+      token: state.token,
+      body: { password: state.password, deviceLabel: 'Managed install acceptance' },
+    });
+    assert.equal(auth.status, 'unlocked');
+    assert.ok(
+      typeof auth.token === 'string' && auth.token.length > 0,
+      'unlock did not return a device token',
+    );
+    resumed = { ...state, token: auth.token };
+  }
   // Repair must preserve existing device authorization, not only allow new pairing.
   const settings = await json(api, '/settings', { token: state.token });
   assert.equal(settings.settings?.advancedModeEnabled, true, 'settings were not persisted');
@@ -264,6 +275,7 @@ export async function runAcceptance(phase, { api, state, pairingCode, pause = de
   assert.equal(session.sessionId, state.sessionId, 'session identity changed after restart');
   assert.equal(session.projectId, 'verity-control');
   assertCompletedTurn(await readHistory(api, resumed.token, state.sessionId), firstPrompt);
+  if (phase === 'verify-promoted-repair') return resumed;
   if (phase === 'verify-repair') {
     assertCompletedTurn(await readHistory(api, resumed.token, state.sessionId), secondPrompt);
   }
@@ -306,7 +318,6 @@ async function main() {
     await delay(1000);
   }
   assert.ok(ready, 'installed TLS gateway did not become healthy on the expected version');
-  if (phase === 'verify-promoted-repair') return;
   const state =
     phase === 'initialize'
       ? undefined
