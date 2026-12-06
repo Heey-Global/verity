@@ -202,6 +202,39 @@ describe('verity_docker changing operations', () => {
     expect(write.post).not.toHaveBeenCalled();
   });
 
+  it("refuses exec in an outside container that binds a Verity service's host path", async () => {
+    const write = transport();
+    await expect(
+      createDockerTool({
+        read: reader(
+          {
+            State: { Running: true },
+            Mounts: [{ Type: 'bind', Source: '/srv/verity/pg', Destination: '/data', RW: false }],
+          },
+          {},
+          {
+            '/containers/json': [
+              {
+                Id: 'c'.repeat(64),
+                Names: ['/verity'],
+                Labels: { 'com.docker.compose.project': 'verity' },
+              },
+              {
+                Id: 'd'.repeat(64),
+                Labels: { 'com.docker.compose.project': 'verity' },
+                Mounts: [
+                  { Type: 'bind', Source: '/srv/verity/pg', Destination: '/var/lib/postgresql' },
+                ],
+              },
+            ],
+          },
+        ),
+        changes: createDockerChanges({ transport: write, selfContainer: 'verity' }),
+      })({ operation: 'exec', container: 'outside', command: ['ls'] }),
+    ).rejects.toThrow("a host path one of Verity's services uses");
+    expect(write.post).not.toHaveBeenCalled();
+  });
+
   it("keeps exec in a project sandbox on a subpath of Verity's data volume", async () => {
     await expect(
       createDockerTool({

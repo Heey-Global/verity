@@ -184,6 +184,7 @@ async function reachesSafe(
   }
   // Volumes Verity's services use (the database's data among them) are theirs alone.
   const verityVolumes = new Set<string>();
+  const verityBinds: string[] = [];
   for (const container of containers.map(object)) {
     const containerLabels = object(container.Labels);
     const ofVerity =
@@ -201,6 +202,9 @@ async function reachesSafe(
       const volume = text(object(entry).Name);
       if (object(entry).Type === 'volume' && volume !== null && volume !== '')
         verityVolumes.add(volume);
+      const source = text(object(entry).Source);
+      if (object(entry).Type === 'bind' && source !== null && source !== '')
+        verityBinds.push(normal(source));
     }
   }
   const selfMounts = selfSummary?.Mounts;
@@ -316,6 +320,13 @@ async function reachesSafe(
     const hostPaths = mount.Type === 'bind' ? sources : sources.slice(1);
     if (hostPaths.some((source) => guarded.some((path) => overlaps(source, path))))
       return "it mounts the host's root, Docker's storage or a runtime directory";
+    // Host paths Verity's services keep their data in; project sandboxes get their worktree
+    // from such a path and are exempt, as for Verity's volumes.
+    if (
+      typeof labels['verity.project-id'] !== 'string' &&
+      hostPaths.some((source) => verityBinds.some((path) => overlaps(source, path)))
+    )
+      return "it mounts a host path one of Verity's services uses";
     // Writing elsewhere on the host (a cron entry, a unit, a setuid binary) makes a command
     // host root, so only the roots Verity keeps project worktrees in may be written.
     if (
