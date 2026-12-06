@@ -169,6 +169,65 @@ describe('verity_docker changing operations', () => {
     expect(write.post).not.toHaveBeenCalled();
   });
 
+  it("refuses exec in an outside container that mounts a Verity service's volume", async () => {
+    const write = transport();
+    await expect(
+      createDockerTool({
+        read: reader(
+          {
+            State: { Running: true },
+            Mounts: [{ Type: 'volume', Name: 'verity_pgdata', Destination: '/data', RW: false }],
+          },
+          {},
+          {
+            '/containers/json': [
+              {
+                Id: 'c'.repeat(64),
+                Names: ['/verity'],
+                Labels: { 'com.docker.compose.project': 'verity' },
+              },
+              {
+                Id: 'd'.repeat(64),
+                Labels: { 'com.docker.compose.project': 'verity' },
+                Mounts: [
+                  { Type: 'volume', Name: 'verity_pgdata', Destination: '/var/lib/postgresql' },
+                ],
+              },
+            ],
+          },
+        ),
+        changes: createDockerChanges({ transport: write, selfContainer: 'verity' }),
+      })({ operation: 'exec', container: 'outside', command: ['ls'] }),
+    ).rejects.toThrow('exec is refused');
+    expect(write.post).not.toHaveBeenCalled();
+  });
+
+  it("keeps exec in a project sandbox on a subpath of Verity's data volume", async () => {
+    await expect(
+      createDockerTool({
+        read: reader(
+          {
+            State: { Running: true },
+            Config: { Labels: { 'verity.project-id': 'p1' } },
+            Mounts: [{ Type: 'volume', Name: 'verity-data', Destination: '/work' }],
+          },
+          { Running: false, ExitCode: 0 },
+          {
+            '/containers/json': [
+              {
+                Id: 'c'.repeat(64),
+                Names: ['/verity'],
+                Labels: { 'com.docker.compose.project': 'verity' },
+                Mounts: [{ Type: 'volume', Name: 'verity-data', Destination: '/var/lib/verity' }],
+              },
+            ],
+          },
+        ),
+        changes: createDockerChanges({ transport: transport(), selfContainer: 'verity' }),
+      })({ operation: 'exec', container: 'sandbox', command: ['ls'] }),
+    ).resolves.toMatchObject({ exitCode: 0 });
+  });
+
   it('keeps exec in another compose project and in project sandboxes', async () => {
     for (const labels of [
       { 'com.docker.compose.project': 'shop' },

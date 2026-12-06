@@ -182,6 +182,27 @@ async function reachesSafe(
     if (selfSummary === undefined || selfLabels[key] === value)
       return "it is one of Verity's own services";
   }
+  // Volumes Verity's services use (the database's data among them) are theirs alone.
+  const verityVolumes = new Set<string>();
+  for (const container of containers.map(object)) {
+    const containerLabels = object(container.Labels);
+    const ofVerity =
+      typeof containerLabels['verity.component'] === 'string' ||
+      typeof containerLabels['verity.managed-role'] === 'string' ||
+      (selfSummary !== undefined &&
+        ['com.docker.compose.project', 'verity.managed-deployment-id'].some(
+          (key) =>
+            typeof selfLabels[key] === 'string' &&
+            selfLabels[key] !== '' &&
+            containerLabels[key] === selfLabels[key],
+        ));
+    if (!ofVerity) continue;
+    for (const entry of Array.isArray(container.Mounts) ? (container.Mounts as unknown[]) : []) {
+      const volume = text(object(entry).Name);
+      if (object(entry).Type === 'volume' && volume !== null && volume !== '')
+        verityVolumes.add(volume);
+    }
+  }
   const selfMounts = selfSummary?.Mounts;
   for (const socket of protectedPaths) {
     for (const entry of Array.isArray(selfMounts) ? (selfMounts as unknown[]) : []) {
@@ -189,8 +210,12 @@ async function reachesSafe(
       const destination = normal(text(mount.Destination) ?? '');
       const source = text(mount.Source);
       if (source === null || source === '') continue;
-      if (socket === destination || socket.startsWith(`${destination}/`))
-        daemonHostPaths.push(normal(`${normal(source)}${socket.slice(destination.length)}`));
+      if (socket === destination || destination === '/' || socket.startsWith(`${destination}/`))
+        daemonHostPaths.push(
+          normal(
+            `${normal(source)}${destination === '/' ? socket : socket.slice(destination.length)}`,
+          ),
+        );
     }
   }
   for (const container of containers) {
@@ -271,6 +296,8 @@ async function reachesSafe(
       SAFE_MOUNTS.some((path) => target === path) ||
       SAFE_VOLUME.test(name) ||
       safeVolumes.has(name) ||
+      // Project sandboxes receive their worktree as a subpath of Verity's data volume.
+      (verityVolumes.has(name) && typeof labels['verity.project-id'] !== 'string') ||
       sources.some((source) => safeVolumes.has(source)) ||
       sources.some((source) => SAFE_VOLUME.test(source))
     )
