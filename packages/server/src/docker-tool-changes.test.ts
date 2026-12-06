@@ -180,6 +180,14 @@ describe('verity_docker changing operations', () => {
     ['host devices', { HostConfig: { Devices: [{ PathOnHost: '/dev/sda' }] } }],
     ['device rules', { HostConfig: { DeviceCgroupRules: ['b *:* rwm'] } }],
     [
+      "a parent of the Safe's host bind",
+      { Mounts: [{ Type: 'bind', Source: '/srv', Destination: '/s', RW: false }] },
+    ],
+    [
+      "the directory of the daemon's socket",
+      { Mounts: [{ Type: 'bind', Source: '/srv/engine', Destination: '/e', RW: false }] },
+    ],
+    [
       'a writable bind of /etc',
       { Mounts: [{ Type: 'bind', Source: '/etc', Destination: '/e', RW: true }] },
     ],
@@ -234,6 +242,20 @@ describe('verity_docker changing operations', () => {
             '/info': { DockerRootDir: '/data/docker' },
             '/containers/json': [
               { Mounts: [{ Name: 'custom_safe', Destination: '/var/lib/verity-agent-gateway' }] },
+              {
+                Mounts: [
+                  {
+                    Type: 'bind',
+                    Source: '/srv/verity/safe',
+                    Destination: '/run/verity-agent-gateway',
+                  },
+                  {
+                    Type: 'bind',
+                    Source: '/srv/engine/docker.sock',
+                    Destination: '/var/run/docker.sock',
+                  },
+                ],
+              },
             ],
             '/volumes/rootfs': { Options: { type: 'none', o: 'bind', device: '/' } },
             '/volumes/storage': {

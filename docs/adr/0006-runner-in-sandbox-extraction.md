@@ -688,8 +688,9 @@ receives only the result:
     values;
   - mounts a path ending in `.sock`;
   - mounts a host path that contains or lies within Docker's storage (as the
-    daemon reports it), a runtime socket directory, `/proc` or `/sys`,
-    directly or through a local volume whose device is a host path;
+    daemon reports it), a runtime socket directory, `/proc`, `/sys`, or a host
+    path another container binds for the Safe or a runtime socket, directly or
+    through a local volume whose device is a host path;
   - can write a host path outside the root Verity keeps project worktrees in,
     since a cron entry or setuid binary there would make a command host root;
   - runs privileged, or with host devices, device rules, capabilities beyond

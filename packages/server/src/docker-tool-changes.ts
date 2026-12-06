@@ -131,11 +131,24 @@ async function reachesSafe(
   // The Safe's volumes as the containers that hold them mount them, whatever they are named.
   const safeVolumes = new Set<string>();
   const holders = new Set<string>();
+  // Host paths other containers use for the Safe or a runtime socket: wherever they are,
+  // a bind that contains or lies within one reaches it, read-only or not.
+  const heldPaths: string[] = [];
   for (const container of await list('/containers/json?all=1')) {
     const mounts = object(container).Mounts;
     for (const entry of Array.isArray(mounts) ? (mounts as unknown[]) : []) {
       const mount = object(entry);
-      if (!SAFE_MOUNTS.includes(normal(text(mount.Destination) ?? ''))) continue;
+      const destination = normal(text(mount.Destination) ?? '');
+      const source = text(mount.Source);
+      if (
+        mount.Type === 'bind' &&
+        source !== null &&
+        source !== '' &&
+        destination.endsWith('.sock')
+      )
+        heldPaths.push(normal(source));
+      if (!SAFE_MOUNTS.includes(destination)) continue;
+      if (mount.Type === 'bind' && source !== null && source !== '') heldPaths.push(normal(source));
       for (const key of [text(mount.Name), text(mount.Source)])
         if (key !== null && key !== '') safeVolumes.add(normal(key));
       const holder = text(object(container).Id);
@@ -163,6 +176,7 @@ async function reachesSafe(
     ...RUNTIME_PATHS,
     ...KERNEL_PATHS,
     ...SAFE_MOUNTS,
+    ...heldPaths,
   ];
   for (const entry of Array.isArray(inspected.Mounts) ? inspected.Mounts : []) {
     const mount = object(entry);
