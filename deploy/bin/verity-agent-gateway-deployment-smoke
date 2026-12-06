@@ -318,7 +318,9 @@ probe_builtin_safe() {
 import { Decrypter, generateIdentity, identityToRecipient } from 'age-encryption';
 import {
   assertSecretSafeOperation,
+  DopplerSecretResolutionError,
   escrowSafeKey,
+  SecretSafeUnavailableError,
   importSafeSecret,
   readSafeImportKey,
   releaseSecretValue,
@@ -362,13 +364,21 @@ if (stored === undefined) {
     ...sealed,
   };
   stored = { secret, ownerKey };
-  // The ciphertext is bound to its secret: copied to another one, it must not open.
+  // The ciphertext is bound to its secret: copied to another one, the Safe answers with
+  // its generic refusal. Anything else, such as an unreachable Safe, proves nothing.
+  let refused = false;
   try {
     await release({ ...secret, id: 'sec_other' }, ownerKey);
-    throw new Error('Secret Safe opened a value moved to another secret');
   } catch (error) {
-    if (error.message === 'Secret Safe opened a value moved to another secret') throw error;
+    if (
+      !(error instanceof DopplerSecretResolutionError) ||
+      error instanceof SecretSafeUnavailableError ||
+      error.phase !== undefined
+    )
+      throw error;
+    refused = true;
   }
+  if (!refused) throw new Error('Secret Safe opened a value moved to another secret');
   const identity = await generateIdentity();
   const escrow = await escrowSafeKey({
     socketPath,
@@ -413,7 +423,8 @@ initial_pid="$(docker inspect -f '{{.State.Pid}}' "$gateway")"
 if docker logs "$gateway" 2>&1 | grep -Fq "$fixture_token" ||
    docker logs "$gateway" 2>&1 | grep -Fq "$fixture_codex_access" ||
    docker logs "$gateway" 2>&1 | grep -Fq "$fixture_codex_refresh" ||
-   docker logs "$gateway" 2>&1 | grep -Fq "$fixture_codex_account"; then
+   docker logs "$gateway" 2>&1 | grep -Fq "$fixture_codex_account" ||
+   docker logs "$gateway" 2>&1 | grep -Fq 'deployment-smoke-builtin-value'; then
   echo 'gateway logs contain the fixture credential' >&2
   exit 1
 fi
@@ -451,7 +462,8 @@ probe_builtin_safe "$builtin_record" >/dev/null
 if docker logs "$gateway" 2>&1 | grep -Fq "$fixture_token" ||
    docker logs "$gateway" 2>&1 | grep -Fq "$fixture_codex_access" ||
    docker logs "$gateway" 2>&1 | grep -Fq "$fixture_codex_refresh" ||
-   docker logs "$gateway" 2>&1 | grep -Fq "$fixture_codex_account"; then
+   docker logs "$gateway" 2>&1 | grep -Fq "$fixture_codex_account" ||
+   docker logs "$gateway" 2>&1 | grep -Fq 'deployment-smoke-builtin-value'; then
   echo 'gateway logs contain the fixture credential after restart' >&2
   exit 1
 fi

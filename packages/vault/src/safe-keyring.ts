@@ -198,9 +198,13 @@ export function createSafeKeyring(master: Uint8Array): SafeKeyring {
   );
   // The DER copy holds the private seed too; both are wiped once OpenSSL has its own.
   const importDer = Buffer.concat([PKCS8_X25519, importSecret]);
-  const importPrivate = createPrivateKey({ key: importDer, format: 'der', type: 'pkcs8' });
-  importDer.fill(0);
-  importSecret.fill(0);
+  let importPrivate: KeyObject;
+  try {
+    importPrivate = createPrivateKey({ key: importDer, format: 'der', type: 'pkcs8' });
+  } finally {
+    importDer.fill(0);
+    importSecret.fill(0);
+  }
   const importPublic = rawPublicKey(createPublicKey(importPrivate));
   const importKey: SafeImportKey = {
     keyId: `imp_${createHash('sha256').update(importPublic).digest('hex').slice(0, 16)}`,
