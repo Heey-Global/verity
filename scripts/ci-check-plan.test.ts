@@ -1199,8 +1199,6 @@ describe('changed-area detector', () => {
     for (const file of [
       'deploy/bin/verity-managed-install-smoke',
       'deploy/managed-install-ci.Dockerfile',
-      'scripts/managed-install-acceptance.mjs',
-      'scripts/fixtures/managed-install-repair-update.mjs',
     ]) {
       expect(await run({ name: 'pull_request', baseRef: 'main' }, [file])).toEqual({
         ...all('false'),

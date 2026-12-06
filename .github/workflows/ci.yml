@@ -628,7 +628,7 @@ jobs:
                   installer=true
                   server_image=true
                   ;;
-                deploy/docker-compose.yml|deploy/docker-compose.runner-supervisor.yml|deploy/bin/verity-clean-install-smoke|scripts/managed-install-acceptance.mjs|scripts/fixtures/managed-install-repair-update.mjs|.github/scripts/backup-docker-smoke.mjs|.github/scripts/postgres-upgrade-smoke.mjs)
+                deploy/docker-compose.yml|deploy/docker-compose.runner-supervisor.yml|deploy/bin/verity-clean-install-smoke|.github/scripts/backup-docker-smoke.mjs|.github/scripts/postgres-upgrade-smoke.mjs)
                   lint=true
                   test=true
                   server_image=true
