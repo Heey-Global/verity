@@ -2330,7 +2330,7 @@ export class ProvisionerImpl implements Provisioner {
     await this.classifyProjectSandbox(project);
   }
 
-  private replacementRollbackHost(): ReplacementRollbackHost {
+  private replacementRollbackHost(inCurrentReplacement = false): ReplacementRollbackHost {
     return {
       docker: this.opts.docker,
       projectRelay: this.opts.projectRelay,
@@ -2348,7 +2348,7 @@ export class ProvisionerImpl implements Provisioner {
           inspect,
           generation,
           egress: undefined,
-          reason: 'replacement-rollback',
+          ...(inCurrentReplacement ? { reason: 'replacement-rollback' } : {}),
           commit,
         }),
     };
@@ -4909,7 +4909,7 @@ export class ProvisionerImpl implements Provisioner {
       const run = () => this.runContainerPhase(project, true, containerPhaseOpts, replacementImage);
       return parked === undefined
         ? run()
-        : replaceKeepingParked(this.replacementRollbackHost(), project, parked, run);
+        : replaceKeepingParked(this.replacementRollbackHost(true), project, parked, run);
     };
     try {
       await this.opts.sandboxUpdateRecovery?.prepare?.();
@@ -6784,7 +6784,6 @@ export class ProvisionerImpl implements Provisioner {
             );
           }
           if (
-            !inspect.running &&
             inspect.image !== spec.image &&
             (this.isManagedReleaseImage(spec.image) ||
               this.isManagedReleaseImage(inspect.image ?? ''))
