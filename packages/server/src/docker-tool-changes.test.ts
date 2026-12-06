@@ -133,6 +133,38 @@ describe('verity_docker changing operations', () => {
     expect(write.post).not.toHaveBeenCalled();
   });
 
+  it("follows the Server's socket directory to its host path", async () => {
+    const write = transport();
+    const server = 'c'.repeat(64);
+    const desktop = createDockerTool({
+      read: reader(
+        {
+          State: { Running: true },
+          Mounts: [{ Type: 'bind', Source: '/srv/engine', Destination: '/e', RW: false }],
+        },
+        {},
+        {
+          '/containers/json': [
+            {
+              Id: server,
+              Names: ['/verity'],
+              Mounts: [{ Type: 'bind', Source: '/srv/engine', Destination: '/engine' }],
+            },
+          ],
+        },
+      ),
+      changes: createDockerChanges({
+        transport: write,
+        daemonSocket: '/engine/docker.sock',
+        selfContainer: 'verity',
+      }),
+    });
+    await expect(
+      desktop({ operation: 'exec', container: 'runner', command: ['ls'] }),
+    ).rejects.toThrow('exec is refused');
+    expect(write.post).not.toHaveBeenCalled();
+  });
+
   it('refuses to stop the Server it runs in, with or without the Safe', async () => {
     const write = transport();
     const self = createDockerTool({

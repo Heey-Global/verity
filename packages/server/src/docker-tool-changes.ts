@@ -102,6 +102,7 @@ async function reachesSafe(
   list: (path: string) => Promise<unknown[]>,
   writableRoots: readonly string[],
   protectedPaths: readonly string[],
+  self: string,
 ): Promise<string | undefined> {
   const host = object(inspected.HostConfig);
   if (host.Privileged === true) return 'it runs privileged';
@@ -143,6 +144,25 @@ async function reachesSafe(
   // a bind that contains or lies within one reaches it, read-only or not.
   const heldPaths: string[] = [];
   const containers = await list('/containers/json?all=1');
+  // The daemon socket path the Server uses is a path in its own container; through that
+  // container's mounts it becomes the host path a bind elsewhere would have to avoid.
+  const daemonHostPaths: string[] = [];
+  const selfSummary = containers.map(object).find((container) => {
+    const containerId = text(container.Id) ?? '';
+    const names = Array.isArray(container.Names) ? container.Names.map(String) : [];
+    return self !== '' && (containerId.startsWith(self) || names.includes(`/${self}`));
+  });
+  const selfMounts = selfSummary?.Mounts;
+  for (const socket of protectedPaths) {
+    for (const entry of Array.isArray(selfMounts) ? (selfMounts as unknown[]) : []) {
+      const mount = object(entry);
+      const destination = normal(text(mount.Destination) ?? '');
+      const source = text(mount.Source);
+      if (source === null || source === '') continue;
+      if (socket === destination || socket.startsWith(`${destination}/`))
+        daemonHostPaths.push(normal(`${normal(source)}${socket.slice(destination.length)}`));
+    }
+  }
   for (const container of containers) {
     const mounts = object(container).Mounts;
     for (const entry of Array.isArray(mounts) ? (mounts as unknown[]) : []) {
@@ -188,6 +208,7 @@ async function reachesSafe(
     ...SAFE_MOUNTS,
     ...heldPaths,
     ...protectedPaths,
+    ...daemonHostPaths,
   ];
   for (const entry of Array.isArray(inspected.Mounts) ? inspected.Mounts : []) {
     const mount = object(entry);
@@ -466,6 +487,7 @@ export function createDockerChanges(deps: {
       },
       writableRoots,
       protectedPaths,
+      deps.selfContainer?.trim() ?? '',
     ).catch((error: unknown) => {
       if (error instanceof ControlPlaneSessionToolError) throw error;
       throw new ControlPlaneSessionToolError(
