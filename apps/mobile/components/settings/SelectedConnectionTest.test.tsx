@@ -119,19 +119,19 @@ function serverReport() {
   };
 }
 async function ready() {
-  render(<SelectedConnectionTest disabled={false} onBusy={jest.fn()} />);
+  await render(<SelectedConnectionTest disabled={false} onBusy={jest.fn()} />);
   await waitFor(() =>
     expect(screen.getByRole('button', { name: 'Start quick test' })).toBeEnabled(),
   );
 }
 async function completed() {
   await ready();
-  fireEvent.press(screen.getByText('Start quick test'));
+  await fireEvent.press(screen.getByText('Start quick test'));
   await screen.findByText(/Connection works/);
 }
 async function copyReport() {
   const previous = mockCopy.mock.calls.length;
-  fireEvent.press(screen.queryByText('Collect again') ?? screen.getByText('Collect report'));
+  await fireEvent.press(screen.queryByText('Collect again') ?? screen.getByText('Collect report'));
   await waitFor(() => expect(mockCopy).toHaveBeenCalledTimes(previous + 1));
   return JSON.parse(mockCopy.mock.calls.at(-1)![0]);
 }
@@ -216,7 +216,7 @@ it('blocks attachment when paired direct prerequisites fail', async () => {
     throw new Error('Unlock the paired direct connection before testing.');
   });
   await ready();
-  fireEvent.press(screen.getByText('Start quick test'));
+  await fireEvent.press(screen.getByText('Start quick test'));
   await screen.findByText('Unlock the direct connection to your Core, then try again.');
   expect(mockAttempt).not.toHaveBeenCalled();
   expect(await AsyncStorage.getItem(key)).toBeNull();
@@ -229,10 +229,10 @@ it.each(['stop', 'blur', 'background'])('aborts without double starting on %s', 
       ),
   );
   await ready();
-  fireEvent.press(screen.getByText('Start quick test'));
+  await fireEvent.press(screen.getByText('Start quick test'));
   await waitFor(() => expect(mockAttempt).toHaveBeenCalledTimes(1));
   await act(async () => {
-    if (action === 'stop') fireEvent.press(screen.getByText('Stop test'));
+    if (action === 'stop') await fireEvent.press(screen.getByText('Stop test'));
     if (action === 'blur') mockBlur?.();
     if (action === 'background') mockAppState?.('background');
   });
@@ -244,7 +244,7 @@ it.each(['stop', 'blur', 'background'])('aborts without double starting on %s', 
 });
 it('restores an older UUID run as unknown and never restarts it during collection', async () => {
   await AsyncStorage.setItem(key, runId);
-  render(<SelectedConnectionTest disabled={false} onBusy={jest.fn()} />);
+  await render(<SelectedConnectionTest disabled={false} onBusy={jest.fn()} />);
   await screen.findByText(/Earlier test\. Collect its report/);
   expect(screen.queryByText('Start quick test')).toBeNull();
   const report = await copyReport();
@@ -286,7 +286,7 @@ it('excludes a server response from another installation', async () => {
 it('does not announce copying when the clipboard rejects and keeps evidence available', async () => {
   await completed();
   mockCopy.mockRejectedValue(new Error('clipboard unavailable'));
-  fireEvent.press(screen.getByText('Collect report'));
+  await fireEvent.press(screen.getByText('Collect report'));
   await screen.findByText('Could not copy the report. The test is kept – try again.');
   expect(screen.queryByText('Report copied to the clipboard.')).toBeNull();
   expect(await AsyncStorage.getItem(key)).not.toBeNull();
@@ -295,7 +295,7 @@ it('does not announce copying when the clipboard rejects and keeps evidence avai
 it('does not start the test when saving its initial identity fails', async () => {
   await ready();
   jest.spyOn(AsyncStorage, 'setItem').mockRejectedValueOnce(new Error('storage full'));
-  fireEvent.press(screen.getByText('Start quick test'));
+  await fireEvent.press(screen.getByText('Start quick test'));
   await screen.findByText('Connection failed');
   expect(mockAttempt).not.toHaveBeenCalled();
   expect(screen.queryByText(/Connection works/)).toBeNull();
@@ -333,7 +333,7 @@ it('persists native evidence arriving after navigation without updating the unfo
       }),
   );
   await ready();
-  fireEvent.press(screen.getByText('Start quick test'));
+  await fireEvent.press(screen.getByText('Start quick test'));
   await waitFor(() => expect(finish).toBeDefined());
   await act(async () => {
     mockBlur?.();
@@ -353,7 +353,7 @@ it('does not start another run while native Stop remains unknown', async () => {
   await copyReport();
   await screen.findByText('Start new quick test');
   mockInactive.mockRejectedValue(new Error('native Stop unknown'));
-  fireEvent.press(screen.getByText('Start new quick test'));
+  await fireEvent.press(screen.getByText('Start new quick test'));
   await screen.findByText(
     'The app could not confirm that the last test stopped on this device. Try again.',
   );
@@ -387,20 +387,16 @@ it('serializes repeated new-test taps so a delayed removal cannot erase the next
         };
       }),
   );
-  let control: typeof button | null = button;
-  while (control && typeof control.props.onPress !== 'function') control = control.parent;
-  expect(control).not.toBeNull();
-  const press = control!.props.onPress as () => void;
-  act(() => {
-    press();
-    press();
+  await act(async () => {
+    await fireEvent.press(button);
+    await fireEvent.press(button);
   });
   await waitFor(() => expect(AsyncStorage.removeItem).toHaveBeenCalledTimes(1));
   expect(screen.queryByText('Start quick test')).toBeNull();
   await act(async () => release());
   await screen.findByText('Start quick test');
   mockRunId = '22222222-2222-4222-8222-222222222222';
-  fireEvent.press(screen.getByText('Start quick test'));
+  await fireEvent.press(screen.getByText('Start quick test'));
   await waitFor(async () =>
     expect(JSON.parse((await AsyncStorage.getItem(key))!)).toMatchObject({
       runId: mockRunId,
@@ -428,14 +424,14 @@ it('retains old-profile completion only under its original storage key', async (
         };
       }),
   );
-  const view = render(<SelectedConnectionTest disabled={false} onBusy={jest.fn()} />);
+  const view = await render(<SelectedConnectionTest disabled={false} onBusy={jest.fn()} />);
   await waitFor(() =>
     expect(screen.getByRole('button', { name: 'Start quick test' })).toBeEnabled(),
   );
-  fireEvent.press(screen.getByText('Start quick test'));
+  await fireEvent.press(screen.getByText('Start quick test'));
   await waitFor(() => expect(finish).toBeDefined());
   mockProfile = { serverId: 'other-profile' };
-  view.rerender(<SelectedConnectionTest disabled={false} onBusy={jest.fn()} />);
+  await view.rerender(<SelectedConnectionTest disabled={false} onBusy={jest.fn()} />);
   await act(async () => finish());
   await waitFor(async () =>
     expect(JSON.parse((await AsyncStorage.getItem(key))!)).toMatchObject({
@@ -454,24 +450,24 @@ it('keeps a partial report for a missing server run and allows a new test only a
   const report = await copyReport();
   expect(report.remote).toMatchObject({ available: false, stopped: false, recording: null });
   expect(screen.getByText(/Your Core no longer has data for this test/)).toBeTruthy();
-  fireEvent.press(screen.getByText('Start new quick test'));
+  await fireEvent.press(screen.getByText('Start new quick test'));
   await screen.findByText('Start quick test');
   expect(await AsyncStorage.getItem(key)).toBeNull();
   expect(await loadConnectionDiagnosticReports('paired')).toHaveLength(1);
 });
 
 it('resets the previous profile report and failure status when selecting another profile', async () => {
-  const view = render(<SelectedConnectionTest disabled={false} onBusy={jest.fn()} />);
+  const view = await render(<SelectedConnectionTest disabled={false} onBusy={jest.fn()} />);
   await waitFor(() =>
     expect(screen.getByRole('button', { name: 'Start quick test' })).toBeEnabled(),
   );
-  fireEvent.press(screen.getByText('Start quick test'));
+  await fireEvent.press(screen.getByText('Start quick test'));
   await screen.findByText(/Connection works/);
   mockExport.mockRejectedValue(new Error('offline'));
   await copyReport();
   expect(screen.getByText('Copy technical failure details')).toBeTruthy();
   mockProfile = { serverId: 'other-profile' };
-  view.rerender(<SelectedConnectionTest disabled={false} onBusy={jest.fn()} />);
+  await view.rerender(<SelectedConnectionTest disabled={false} onBusy={jest.fn()} />);
   await waitFor(() =>
     expect(screen.getByRole('button', { name: 'Start quick test' })).toBeEnabled(),
   );
@@ -502,7 +498,7 @@ it('preserves native evidence in memory when persistence fails after capture', a
     return { status: 200 };
   });
   await ready();
-  fireEvent.press(screen.getByText('Start quick test'));
+  await fireEvent.press(screen.getByText('Start quick test'));
   await screen.findByText('Collect report');
   const report = await copyReport();
   expect(report.app.available).toBe(true);
@@ -513,9 +509,11 @@ it('preserves native evidence in memory when persistence fails after capture', a
 it('keeps cross-mode capture blocked after a failed attempt until confirmed collection', async () => {
   mockAttempt.mockRejectedValue(new Error('Selected native capture cleanup failed'));
   const blocked = jest.fn();
-  render(<SelectedConnectionTest disabled={false} onBusy={() => {}} onCaptureBlocked={blocked} />);
+  await render(
+    <SelectedConnectionTest disabled={false} onBusy={() => {}} onCaptureBlocked={blocked} />,
+  );
   await waitFor(() => expect(blocked).toHaveBeenLastCalledWith(false));
-  fireEvent.press(screen.getByText('Start quick test'));
+  await fireEvent.press(screen.getByText('Start quick test'));
   await screen.findByText('Connection failed');
   expect(blocked).toHaveBeenLastCalledWith(true);
 });
@@ -523,23 +521,27 @@ it('keeps cross-mode capture blocked after a failed attempt until confirmed coll
 it('integrates the quick collection/Stop gate with problem-start admission', async () => {
   const client = { startConnectionRecording: jest.fn() } as never;
   mockAttempt.mockRejectedValue(new Error('Selected native capture cleanup failed'));
-  render(<ConnectionRecording client={client} />);
+  await render(<ConnectionRecording client={client} />);
   await waitFor(() => expect(screen.getByText('Start quick test')).toBeEnabled());
-  fireEvent.press(screen.getByText('Start quick test'));
+  await fireEvent.press(screen.getByText('Start quick test'));
   await screen.findByText('Connection failed');
-  expect(screen.getByText('Start long test')).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Start long test' })).toBeDisabled();
   mockExport.mockRejectedValueOnce(new Error('unavailable'));
   await copyReport();
-  expect(screen.getByText('Start long test')).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Start long test' })).toBeDisabled();
   await copyReport();
-  await waitFor(() => expect(screen.getByText('Start long test')).toBeEnabled());
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Start long test' })).toBeEnabled(),
+  );
 });
 
 it('does not release cross-mode capture from retained Stop when current inactivity fails', async () => {
   const blocked = jest.fn();
-  render(<SelectedConnectionTest disabled={false} onBusy={() => {}} onCaptureBlocked={blocked} />);
+  await render(
+    <SelectedConnectionTest disabled={false} onBusy={() => {}} onCaptureBlocked={blocked} />,
+  );
   await waitFor(() => expect(screen.getByText('Start quick test')).toBeEnabled());
-  fireEvent.press(screen.getByText('Start quick test'));
+  await fireEvent.press(screen.getByText('Start quick test'));
   await screen.findByText(/Connection works/);
   await copyReport();
   expect(blocked).toHaveBeenLastCalledWith(false);
@@ -551,7 +553,7 @@ it('does not release cross-mode capture from retained Stop when current inactivi
 async function confirmDiscard() {
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   try {
-    fireEvent.press(screen.getByText('Discard and start over'));
+    await fireEvent.press(screen.getByText('Discard and start over'));
     await act(async () =>
       alert.mock.calls[0]![2]!.find((button) => button.text === 'Discard')!.onPress!(),
     );
@@ -561,7 +563,7 @@ async function confirmDiscard() {
 }
 it('discards an unfinished quick test only after this device confirms it is inactive', async () => {
   await AsyncStorage.setItem(key, runId);
-  render(<SelectedConnectionTest disabled={false} onBusy={jest.fn()} />);
+  await render(<SelectedConnectionTest disabled={false} onBusy={jest.fn()} />);
   await screen.findByText(/Earlier test\. Collect its report/);
   // A still-running native tunnel must keep the unfinished test and its data.
   mockInactive.mockRejectedValueOnce(new Error('active tunnel'));
@@ -588,7 +590,7 @@ it('keeps saved reports when discarding an unfinished quick test', async () => {
   expect(screen.getByRole('button', { name: 'Start quick test' })).toBeDisabled();
 });
 it('explains why the quick test is unavailable instead of only greying it out', async () => {
-  render(
+  await render(
     <SelectedConnectionTest
       disabled
       blockedReason="Finish the long test first."
@@ -617,7 +619,7 @@ it('keeps the other test blocked after reopening until the stored wait is read',
     );
   const blocked = jest.fn();
   try {
-    render(
+    await render(
       <SelectedConnectionTest disabled={false} onBusy={jest.fn()} onCaptureBlocked={blocked} />,
     );
     await waitFor(() => expect(read).toHaveBeenCalledWith(key));
@@ -638,7 +640,7 @@ it('keeps the other test blocked after reopening until the stored wait is read',
 
 it('lets a device without the native test discard an old quick test', async () => {
   await AsyncStorage.setItem(key, runId);
-  render(<SelectedConnectionTest disabled={false} onBusy={jest.fn()} />);
+  await render(<SelectedConnectionTest disabled={false} onBusy={jest.fn()} />);
   await screen.findByText(/Earlier test\. Collect its report/);
   mockInactive.mockRejectedValueOnce(nativeTunnelUnsupported());
   await confirmDiscard();
@@ -668,7 +670,7 @@ it('waits from discard when slow preparation outlasted the local start deadline'
       outcome: 'failed',
     }),
   );
-  render(<SelectedConnectionTest disabled={false} onBusy={jest.fn()} />);
+  await render(<SelectedConnectionTest disabled={false} onBusy={jest.fn()} />);
   await screen.findByText(/Collect its report to finish it, or discard it/);
   const discardedAt = Date.now();
   await confirmDiscard();

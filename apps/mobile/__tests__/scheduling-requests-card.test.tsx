@@ -36,13 +36,13 @@ it('withdraws an open request only after confirmation', async () => {
     sessionSchedulingRequests: jest.fn().mockResolvedValue([request()]),
     revokeSchedulingRequest,
   } as unknown as VerityClient;
-  render(<SchedulingRequestsCard client={client} sessionId="s1" />);
+  await render(<SchedulingRequestsCard client={client} sessionId="s1" />);
   await screen.findByText('Anna · Intro call');
-  fireEvent.press(screen.getByRole('button', { name: 'Withdraw' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Withdraw' }));
   expect(revokeSchedulingRequest).not.toHaveBeenCalled();
   await screen.findByText('Withdraw the request for Anna?');
   const buttons = screen.getAllByRole('button', { name: 'Withdraw' });
-  fireEvent.press(buttons[buttons.length - 1]!);
+  await fireEvent.press(buttons[buttons.length - 1]!);
   await waitFor(() => expect(revokeSchedulingRequest).toHaveBeenCalledWith('r1'));
 });
 

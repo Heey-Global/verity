@@ -43,7 +43,7 @@ const card = (extra: Partial<Assignment> = {}): Assignment => ({
   ...extra,
 });
 
-function show(conversation: Partial<AssistantConversation>) {
+async function show(conversation: Partial<AssistantConversation>) {
   jest.mocked(useVerity).mockReturnValue({
     access: 'ready',
     outbox: [],
@@ -59,11 +59,11 @@ function show(conversation: Partial<AssistantConversation>) {
       ...conversation,
     },
   });
-  return render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+  return await render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
 }
 
-const waiting = () =>
-  show({
+const waiting = async () =>
+  await show({
     state: 'needs_you',
     items: [card({ approvalId: 'gw-1' })],
     approvals: [{ id: 'gw-1', tool: 'verity_session_handoff', input }],
@@ -71,8 +71,8 @@ const waiting = () =>
 
 beforeEach(() => jest.clearAllMocks());
 
-it('shows a waiting handoff as the approval itself: where it goes, the task, the answers', () => {
-  const screen = waiting();
+it('shows a waiting handoff as the approval itself: where it goes, the task, the answers', async () => {
+  const screen = await waiting();
   expect(screen.getByText('Handoff to another project')).toBeTruthy();
   expect(screen.getByText('Waiting for you')).toBeTruthy();
   expect(screen.getByTestId('handoff-route').props.accessibilityLabel).toBe(
@@ -86,25 +86,25 @@ it('shows a waiting handoff as the approval itself: where it goes, the task, the
   expect(screen.getByText("Don't hand over")).toBeTruthy();
 });
 
-it('folds the briefing with its size and opens it in full, verbatim', () => {
-  const screen = waiting();
+it('folds the briefing with its size and opens it in full, verbatim', async () => {
+  const screen = await waiting();
   expect(screen.getByText('65 characters · 3 lines · written by Verity')).toBeTruthy();
   expect(screen.queryByTestId('handoff-briefing-text')).toBeNull();
-  fireEvent.press(screen.getByText('Briefing'));
+  await fireEvent.press(screen.getByText('Briefing'));
   expect(screen.getByTestId('handoff-briefing-text').props.children).toBe(BRIEFING);
 });
 
 it('decides on the card without opening the briefing or the session', async () => {
-  const screen = waiting();
+  const screen = await waiting();
   await act(async () => {
-    fireEvent.press(screen.getByText('Hand over to verity'));
+    await fireEvent.press(screen.getByText('Hand over to verity'));
   });
   expect(decideVerityApproval).toHaveBeenCalledWith(
     { id: 'gw-1', tool: 'verity_session_handoff', input },
     true,
   );
   await act(async () => {
-    fireEvent.press(screen.getByText("Don't hand over"));
+    await fireEvent.press(screen.getByText("Don't hand over"));
   });
   expect(decideVerityApproval).toHaveBeenLastCalledWith(
     { id: 'gw-1', tool: 'verity_session_handoff', input },
@@ -113,19 +113,19 @@ it('decides on the card without opening the briefing or the session', async () =
   expect(router.push).not.toHaveBeenCalled();
 });
 
-it('sends a handoff it cannot show to the session instead of offering to approve it blind', () => {
-  const screen = show({
+it('sends a handoff it cannot show to the session instead of offering to approve it blind', async () => {
+  const screen = await show({
     state: 'needs_you',
     items: [card({ approvalId: 'gw-1' })],
     approvals: [{ id: 'gw-1', tool: 'verity_session_handoff' }],
   });
   expect(screen.queryByText('Hand over to verity')).toBeNull();
-  fireEvent.press(screen.getByText('Review in session'));
+  await fireEvent.press(screen.getByText('Review in session'));
   expect(router.push).toHaveBeenCalledWith('/session/assistant');
 });
 
-it('keeps the card after the decision: handed over, then the result, or not handed over', () => {
-  const screen = show({
+it('keeps the card after the decision: handed over, then the result, or not handed over', async () => {
+  const screen = await show({
     items: [
       card({ id: 'a', state: 'sent', sessionId: 's-1' }),
       card({
@@ -147,18 +147,18 @@ it('keeps the card after the decision: handed over, then the result, or not hand
   expect(screen.getByText("You didn't hand it over · nothing was sent")).toBeTruthy();
   expect(screen.getByText('Failed')).toBeTruthy();
   expect(screen.queryByText('Hand over to verity')).toBeNull();
-  fireEvent.press(screen.getAllByText('Open session')[0]!);
+  await fireEvent.press(screen.getAllByText('Open session')[0]!);
   expect(router.push).toHaveBeenCalledWith('/session/s-1');
 });
 
 it('decides another approval inline when its summary carries the whole request', async () => {
-  const screen = show({
+  const screen = await show({
     state: 'needs_you',
     approvals: [{ id: 'p-1', tool: 'WebFetch', input: { url: 'https://api.exa.ai' } }],
   });
   expect(screen.getByText('https://api.exa.ai')).toBeTruthy();
   await act(async () => {
-    fireEvent.press(screen.getByText('Allow'));
+    await fireEvent.press(screen.getByText('Allow'));
   });
   expect(decideVerityApproval).toHaveBeenCalledWith(
     { id: 'p-1', tool: 'WebFetch', input: { url: 'https://api.exa.ai' } },
@@ -168,9 +168,9 @@ it('decides another approval inline when its summary carries the whole request',
 
 // The approval is linked to its card by title, so the card's own project may belong to
 // another handoff; a request naming only a session must not borrow it.
-it('names only the destination the request itself names', () => {
+it('names only the destination the request itself names', async () => {
   const bare = { target: { sessionId: 's-9' }, title: input.title, briefing: BRIEFING };
-  const screen = show({
+  const screen = await show({
     state: 'needs_you',
     items: [card({ approvalId: 'gw-1', project: 'acme/elsewhere' })],
     approvals: [{ id: 'gw-1', tool: 'verity_session_handoff', input: bare }],
@@ -182,8 +182,8 @@ it('names only the destination the request itself names', () => {
   expect(screen.getByText('Hand over')).toBeTruthy();
 });
 
-it('offers neither answers nor a way to the session when there is no session', () => {
-  const screen = show({
+it('offers neither answers nor a way to the session when there is no session', async () => {
+  const screen = await show({
     sessionId: null,
     state: 'needs_you',
     approvals: [
@@ -200,10 +200,12 @@ it('sends one decision for a double tap', async () => {
   jest
     .mocked(decideVerityApproval)
     .mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
-  const screen = waiting();
+  const screen = await waiting();
   const button = screen.getByText('Hand over to verity');
-  fireEvent.press(button);
-  fireEvent.press(button);
+  await act(async () => {
+    await fireEvent.press(button);
+    await fireEvent.press(button);
+  });
   await act(async () => finish());
   expect(decideVerityApproval).toHaveBeenCalledTimes(1);
 });

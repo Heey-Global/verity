@@ -10,6 +10,8 @@ import {
   useState,
 } from 'react';
 import {
+  type TextInputInstance,
+  type ViewInstance,
   ActivityIndicator,
   Animated,
   Easing,
@@ -73,7 +75,7 @@ export type SessionComposerProps = Omit<
 
 export interface ComposerProps {
   /** The text field, so a caller can focus it (a "Custom answer" chip, issue #97). */
-  inputRef?: RefObject<TextInput | null>;
+  inputRef?: RefObject<TextInputInstance | null>;
   value: string;
   /** Increments on each send; keys the field so it remounts at one line, since a
    * native multiline field doesn't shrink on a programmatic clear. */
@@ -182,7 +184,7 @@ export function Composer({
     setFocused(false);
     onBlur?.();
   }, [onBlur]);
-  const attachBtnRef = useRef<View>(null);
+  const attachBtnRef = useRef<ViewInstance>(null);
   // The anchor hook drops a pending measurement whenever its callback changes, so
   // it gets a stable one that reads the latest `onAttach`.
   const onAttachRef = useRef(onAttach);

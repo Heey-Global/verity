@@ -45,16 +45,16 @@ function client() {
   } as unknown as VerityClient;
 }
 
-it('shows grants and document from session details without a standalone Google or account read', () => {
+it('shows grants and document from session details without a standalone Google or account read', async () => {
   const api = client();
-  const hook = renderHook(() => useSessionGoogleStatus(api, 's1', summary, true, false));
+  const hook = await renderHook(() => useSessionGoogleStatus(api, 's1', summary, true, false));
   expect(hook.result.current.status).toEqual(summary);
   for (const read of Object.values(api)) expect(read).not.toHaveBeenCalled();
 });
 
 it('refreshes compact status on live change and aborts delivery after navigation', async () => {
   const api = client();
-  const hook = renderHook(
+  const hook = await renderHook(
     ({ id }: { id: string }) => useSessionGoogleStatus(api, id, summary, true, true),
     {
       initialProps: { id: 's1' },
@@ -76,11 +76,11 @@ it('refreshes compact status on live change and aborts delivery after navigation
       }),
   );
   let pending!: unknown;
-  act(() => {
+  await act(() => {
     pending = refresh();
   });
   const signal = jest.mocked(api.getSessionGoogleStatus).mock.calls.at(-1)![1]!;
-  hook.rerender({ id: 's2' });
+  await hook.rerender({ id: 's2' });
   expect(signal.aborted).toBe(true);
   await act(async () => {
     resolve(changed);
@@ -91,12 +91,12 @@ it('refreshes compact status on live change and aborts delivery after navigation
 
 it('uses four sequential legacy status reads only after readiness, never a catalog or new watcher', async () => {
   const api = client();
-  const hook = renderHook(
+  const hook = await renderHook(
     ({ ready }: { ready: boolean }) => useSessionGoogleStatus(api, 'old', undefined, true, ready),
     { initialProps: { ready: false } },
   );
   expect(api.getSessionGmailConnection).not.toHaveBeenCalled();
-  hook.rerender({ ready: true });
+  await hook.rerender({ ready: true });
   await waitFor(() => expect(hook.result.current.status?.workspaceFile?.name).toBe('Document'));
   for (const method of [
     'getSessionGmailConnection',
@@ -118,12 +118,12 @@ it('discards a status response that started before a local grant mutation', asyn
         resolve = done;
       }),
   );
-  const { result } = renderHook(() => useSessionGoogleStatus(api, 's1', summary, true, true));
+  const { result } = await renderHook(() => useSessionGoogleStatus(api, 's1', summary, true, true));
   let pending!: unknown;
-  act(() => {
+  await act(() => {
     pending = jest.mocked(subscribeLiveRefresh).mock.calls[0]![1]();
   });
-  act(() => result.current.invalidate());
+  await act(() => result.current.invalidate());
   await act(async () => {
     resolve({ ...summary, workspaceFile: null });
     await pending;
@@ -133,7 +133,7 @@ it('discards a status response that started before a local grant mutation', asyn
 
 it('does not discover accounts until the menu opens, surfaces errors, and cancels on close', async () => {
   const api = client();
-  const hook = renderHook(
+  const hook = await renderHook(
     ({ open }: { open: boolean }) => useGoogleAccountAvailability(api, 's1', open),
     {
       initialProps: { open: false },
@@ -141,12 +141,12 @@ it('does not discover accounts until the menu opens, surfaces errors, and cancel
   );
   expect(api.listGoogleAccounts).not.toHaveBeenCalled();
   jest.mocked(api.listGoogleAccounts).mockRejectedValueOnce(new Error('offline'));
-  hook.rerender({ open: true });
+  await hook.rerender({ open: true });
   await waitFor(() => expect(hook.result.current.error).toContain('Could not load'));
   const signal = jest.mocked(api.listGoogleAccounts).mock.calls[0]![0]!;
-  hook.rerender({ open: false });
+  await hook.rerender({ open: false });
   expect(signal.aborted).toBe(true);
-  hook.rerender({ open: true });
+  await hook.rerender({ open: true });
   await waitFor(() => expect(hook.result.current.connected).toBe(true));
 });
 
@@ -154,25 +154,36 @@ it('does not discover accounts until the menu opens, surfaces errors, and cancel
 // loading line until the read returned, and the menu grew under the finger.
 it('shows the remembered answer at once when the menu reopens, refreshing it quietly', async () => {
   const api = client();
-  const hook = renderHook(
+  const listAccounts = jest.mocked(api.listGoogleAccounts);
+  const accounts = await api.listGoogleAccounts();
+  listAccounts.mockClear();
+  let finish!: () => void;
+  listAccounts.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve(accounts);
+      }),
+  );
+  const hook = await renderHook(
     ({ open }: { open: boolean }) => useGoogleAccountAvailability(api, 'remembered', open),
     { initialProps: { open: true } },
   );
   expect(hook.result.current.loading).toBe(true);
+  await act(() => finish());
   await waitFor(() => expect(hook.result.current.connected).toBe(true));
-  hook.rerender({ open: false });
+  await hook.rerender({ open: false });
   jest.mocked(api.listGoogleAccounts).mockReturnValueOnce(new Promise(() => {}));
-  hook.rerender({ open: true });
+  await hook.rerender({ open: true });
   expect(api.listGoogleAccounts).toHaveBeenCalledTimes(2);
   expect(hook.result.current).toEqual({ connected: true, loading: false, error: null });
   // A later session remounting the chat starts from the same answer.
-  hook.unmount();
-  const again = renderHook(() => useGoogleAccountAvailability(api, 'remembered', false));
+  await hook.unmount();
+  const again = await renderHook(() => useGoogleAccountAvailability(api, 'remembered', false));
   expect(again.result.current.connected).toBe(true);
-  again.unmount();
+  await again.unmount();
   // A failed refresh keeps it instead of replacing it with an error.
   jest.mocked(api.listGoogleAccounts).mockRejectedValueOnce(new Error('offline'));
-  const reopened = renderHook(() => useGoogleAccountAvailability(api, 'remembered', true));
+  const reopened = await renderHook(() => useGoogleAccountAvailability(api, 'remembered', true));
   await waitFor(() => expect(api.listGoogleAccounts).toHaveBeenCalledTimes(3));
   // Let the rejection reach the hook before judging what it left behind.
   await act(async () => {
@@ -184,19 +195,19 @@ it('shows the remembered answer at once when the menu reopens, refreshing it qui
 it('keeps visible link and approval reads focused and deferred, with abort on cleanup', async () => {
   const api = client();
   const read = jest.fn(async (_signal: AbortSignal) => {});
-  const hook = renderHook(
+  const hook = await renderHook(
     ({ ready }: { ready: boolean }) =>
       useFocusedSessionRead(api, 's1', 'linked-message-approvals', ready, read),
     { initialProps: { ready: false } },
   );
   expect(subscribeLiveRefresh).not.toHaveBeenCalled();
-  hook.rerender({ ready: true });
+  await hook.rerender({ ready: true });
   const [, refresh, filter, resources, options] = jest.mocked(subscribeLiveRefresh).mock.calls[0]!;
   expect(filter?.('/sessions/s1/linked-message-approvals')).toBe(true);
   expect(resources).toEqual([{ path: '/sessions/s1/linked-message-approvals' }]);
   expect(options).toEqual({ initial: true });
   await refresh();
-  hook.unmount();
+  await hook.unmount();
   expect(read.mock.calls[0]![0].aborted).toBe(true);
 });
 
@@ -222,12 +233,12 @@ it('stops a legacy fallback chain on navigation and isolates server identities',
       }),
   );
   const next = client();
-  const hook = renderHook(
+  const hook = await renderHook(
     ({ current }: { current: VerityClient }) =>
       useSessionGoogleStatus(current, 'same-id', undefined, true, true),
     { initialProps: { current: api } },
   );
-  hook.rerender({ current: next });
+  await hook.rerender({ current: next });
   await act(async () => {
     resolve(connection);
   });
@@ -235,28 +246,28 @@ it('stops a legacy fallback chain on navigation and isolates server identities',
   await waitFor(() => expect(next.getSessionGoogleWorkspaceFile).toHaveBeenCalledTimes(1));
 });
 
-it('does not restart compact status when detail metadata changes and invalidates mutation ownership on navigation', () => {
+it('does not restart compact status when detail metadata changes and invalidates mutation ownership on navigation', async () => {
   const api = client();
-  const hook = renderHook(
+  const hook = await renderHook(
     ({ id, detail }: { id: string; detail: SessionGoogleStatus }) =>
       useSessionGoogleStatus(api, id, detail, true, true),
     { initialProps: { id: 's1', detail: summary } },
   );
   const subscriptions = jest.mocked(subscribeLiveRefresh).mock.calls.length;
   let current!: () => boolean;
-  act(() => {
+  await act(() => {
     current = hook.result.current.invalidate();
   });
   expect(current()).toBe(true);
-  hook.rerender({ id: 's1', detail: { ...summary } });
+  await hook.rerender({ id: 's1', detail: { ...summary } });
   expect(subscribeLiveRefresh).toHaveBeenCalledTimes(subscriptions);
-  hook.rerender({ id: 's2', detail: summary });
+  await hook.rerender({ id: 's2', detail: summary });
   expect(current()).toBe(false);
 });
 
-it('keeps independent connector changes current and supersedes only the same service', () => {
+it('keeps independent connector changes current and supersedes only the same service', async () => {
   const api = client();
-  const hook = renderHook(
+  const hook = await renderHook(
     ({ id }: { id: string }) => useSessionGoogleStatus(api, id, summary, true, true),
     { initialProps: { id: 's1' } },
   );
@@ -268,7 +279,7 @@ it('keeps independent connector changes current and supersedes only the same ser
   const newerGmail = hook.result.current.invalidate('gmail');
   expect(gmail()).toBe(false);
   expect(calendar()).toBe(true);
-  hook.rerender({ id: 's2' });
+  await hook.rerender({ id: 's2' });
   expect(newerGmail()).toBe(false);
   expect(calendar()).toBe(false);
 });

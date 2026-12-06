@@ -50,7 +50,7 @@ beforeEach(() => {
 
 it('shares pending overview reads with capture and skips unchanged persistence and publication', async () => {
   const stop = startTaskContext();
-  const { result, unmount } = renderHook(useTaskContext);
+  const { result, unmount } = await renderHook(useTaskContext);
   const client = mockClient!;
   const modelClient = contextOverviewClient(client);
   await act(async () => {
@@ -83,14 +83,14 @@ it('shares pending overview reads with capture and skips unchanged persistence a
   });
   expect(result.current.sessions[0]?.name).toBe('Renamed');
   await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(2));
-  unmount();
+  await unmount();
   stop();
 });
 
 it('restores offline context without network polling and refreshes on explicit demand', async () => {
   mockLoad.mockResolvedValue({ projects, sessions });
   const stop = startTaskContext();
-  const { result, unmount } = renderHook(useTaskContext);
+  const { result, unmount } = await renderHook(useTaskContext);
   await waitFor(() =>
     expect(result.current).toEqual({ projects, sessions, projectsScope: mockScope }),
   );
@@ -101,7 +101,7 @@ it('restores offline context without network polling and refreshes on explicit d
     await expect(refreshTaskContext()).rejects.toThrow('offline');
   });
   expect(result.current).toEqual({ projects, sessions, projectsScope: mockScope });
-  unmount();
+  await unmount();
   stop();
 });
 
@@ -119,12 +119,12 @@ it('clears context on account/server changes and discards old read and storage c
     }),
   );
   const stop = startTaskContext();
-  const { result, unmount } = renderHook(useTaskContext);
+  const { result, unmount } = await renderHook(useTaskContext);
   let read!: Promise<void>;
-  act(() => {
+  await act(() => {
     read = refreshTaskContext();
   });
-  act(() => {
+  await act(() => {
     mockScope = 'other-server/other-account';
     for (const fn of mockListeners) fn();
   });
@@ -135,7 +135,7 @@ it('clears context on account/server changes and discards old read and storage c
   });
   expect(result.current).toEqual({ projects: [], sessions: [], projectsScope: null });
   expect(mockSave).not.toHaveBeenCalled();
-  unmount();
+  await unmount();
   stop();
 });
 
@@ -147,7 +147,7 @@ it('never replaces successful network data with a late offline cache', async () 
     }),
   );
   const stop = startTaskContext();
-  const { result, unmount } = renderHook(useTaskContext);
+  const { result, unmount } = await renderHook(useTaskContext);
   await act(async () => {
     await refreshTaskContext();
   });
@@ -155,13 +155,13 @@ it('never replaces successful network data with a late offline cache', async () 
     resolveCache({ projects: [], sessions: [] });
   });
   expect(result.current).toEqual({ projects, sessions, projectsScope: mockScope });
-  unmount();
+  await unmount();
   stop();
 });
 
 it('lets an overview refresh supersede reads that began before a mutation', async () => {
   const stop = startTaskContext();
-  const { result, unmount } = renderHook(useTaskContext);
+  const { result, unmount } = await renderHook(useTaskContext);
   const client = mockClient!;
   let resolveOldProjects!: (value: ProjectRecord[]) => void;
   let resolveOldSessions!: (value: typeof overview) => void;
@@ -176,7 +176,7 @@ it('lets an overview refresh supersede reads that began before a mutation', asyn
     }),
   );
   let oldRead!: Promise<void>;
-  act(() => {
+  await act(() => {
     oldRead = refreshTaskContext();
   });
   await act(async () => {
@@ -193,13 +193,13 @@ it('lets an overview refresh supersede reads that began before a mutation', asyn
     await oldRead;
   });
   expect(result.current).toEqual({ projects, sessions, projectsScope: mockScope });
-  unmount();
+  await unmount();
   stop();
 });
 
 it('does not publish reads from an old server client after the account has switched', async () => {
   const stop = startTaskContext();
-  const { result, unmount } = renderHook(useTaskContext);
+  const { result, unmount } = await renderHook(useTaskContext);
   const oldClient = {
     liveBaseUrl: () => 'https://old.test',
     listProjects: jest.fn().mockResolvedValue(projects),
@@ -211,14 +211,14 @@ it('does not publish reads from an old server client after the account has switc
   });
   expect(result.current).toEqual({ projects: [], sessions: [], projectsScope: null });
   expect(mockSave).not.toHaveBeenCalled();
-  unmount();
+  await unmount();
   stop();
 });
 
 // An unloaded empty list must not erase the Watch picker retained for offline use.
 it('distinguishes pending projects from a successfully loaded empty list', async () => {
   const stop = startTaskContext();
-  const { result, unmount } = renderHook(useTaskContext);
+  const { result, unmount } = await renderHook(useTaskContext);
   expect(result.current.projectsScope).toBeNull();
   (mockClient!.listProjects as jest.Mock).mockResolvedValue([]);
   await act(async () => {
@@ -226,7 +226,7 @@ it('distinguishes pending projects from a successfully loaded empty list', async
   });
   expect(result.current.projects).toEqual([]);
   expect(result.current.projectsScope).toBe(mockScope);
-  unmount();
+  await unmount();
   stop();
 });
 
@@ -234,14 +234,14 @@ it('distinguishes pending projects from a successfully loaded empty list', async
 // with the new scope would send a capture to a project of another account.
 it('never reports projects under an account they were not loaded for', async () => {
   const stop = startTaskContext();
-  const { result, rerender, unmount } = renderHook(useTaskContext);
+  const { result, rerender, unmount } = await renderHook(useTaskContext);
   await act(async () => {
     await readContextProjects(mockClient!);
   });
   const previous = mockScope;
   expect(result.current.projectsScope).toBe(previous);
   mockScope = `${previous}-next`;
-  rerender({});
+  await rerender({});
   expect(result.current.projectsScope).not.toBe(mockScope);
   expect(result.current.projects).toEqual([]);
   (mockClient!.listProjects as jest.Mock).mockResolvedValue([]);
@@ -249,6 +249,6 @@ it('never reports projects under an account they were not loaded for', async () 
     await readContextProjects(mockClient!);
   });
   expect(result.current).toEqual({ projects: [], sessions: [], projectsScope: mockScope });
-  unmount();
+  await unmount();
   stop();
 });

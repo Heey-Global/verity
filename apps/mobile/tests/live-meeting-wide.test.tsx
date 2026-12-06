@@ -112,7 +112,7 @@ beforeEach(async () => {
 
 it('shows notes at the local time they were written and the transcript only when switched on', async () => {
   client();
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   expect(await screen.findByTestId('verity-pane')).toBeOnTheScreen();
   expect(await screen.findByText('Budget still open')).toBeOnTheScreen();
   // The time of day the note was written, not minutes since the meeting started.
@@ -121,7 +121,7 @@ it('shows notes at the local time they were written and the transcript only when
 
   const transcript = screen.getByRole('switch', { name: 'Transcript' });
   expect(transcript.props.accessibilityState).toEqual({ checked: false });
-  fireEvent.press(transcript);
+  await fireEvent.press(transcript);
   expect(screen.getByTestId('meeting-transcript')).toBeOnTheScreen();
   expect(screen.getByText(/How tall is the Eiffel Tower\?/)).toBeOnTheScreen();
   // The choice carries over to the next meeting.
@@ -130,23 +130,26 @@ it('shows notes at the local time they were written and the transcript only when
       transcript: true,
     }),
   );
-  fireEvent.press(screen.getByRole('switch', { name: 'Transcript' }));
+  await fireEvent.press(screen.getByRole('switch', { name: 'Transcript' }));
   expect(screen.queryByTestId('meeting-transcript')).toBeNull();
 });
 
 it('asks Verity with the model picked for this meeting instead of the faster default', async () => {
   const sendTurn = client();
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   // Opus in the chat runs meeting answers on Sonnet until another model is picked here.
   const chip = await screen.findByLabelText(/^Model for meeting answers: Claude Sonnet 5\.5/);
-  fireEvent.press(chip);
-  fireEvent.press(await screen.findByLabelText('Use Claude Opus 5.5'));
+  await fireEvent.press(chip);
+  await fireEvent.press(await screen.findByLabelText('Use Claude Opus 5.5'));
   expect(
     await screen.findByLabelText(/^Model for meeting answers: Claude Opus 5\.5/),
   ).toBeOnTheScreen();
 
-  fireEvent.changeText(screen.getByLabelText('Ask Verity about this meeting'), 'Ticket prices?');
-  fireEvent.press(screen.getByLabelText('Ask Verity in meeting'));
+  await fireEvent.changeText(
+    screen.getByLabelText('Ask Verity about this meeting'),
+    'Ticket prices?',
+  );
+  await fireEvent.press(screen.getByLabelText('Ask Verity in meeting'));
   await waitFor(() =>
     expect(sendTurn).toHaveBeenCalledWith(
       'session-1',
@@ -174,11 +177,11 @@ it('offers questions Verity noticed in its pane and turns them into research the
       createdAt: startedAt + 60_000,
     },
   ]);
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   const pane = await screen.findByTestId('verity-pane');
   expect(await within(pane).findByText('How tall is the Eiffel Tower?')).toBeOnTheScreen();
   expect(within(pane).getByText(clock(startedAt + 60_000))).toBeOnTheScreen();
-  fireEvent.press(within(pane).getByLabelText('Research meeting question'));
+  await fireEvent.press(within(pane).getByLabelText('Research meeting question'));
   await waitFor(() =>
     expect(sendTurn).toHaveBeenCalledWith(
       'session-1',
@@ -190,7 +193,7 @@ it('offers questions Verity noticed in its pane and turns them into research the
 
 it("holds the first speaker's place and keeps the status line to state and time", async () => {
   client();
-  render(<MeetingScreen />);
+  await render(<MeetingScreen />);
   expect(await screen.findByTestId('verity-pane')).toBeOnTheScreen();
   // A dashed placeholder stands where the first speaker will appear, not a sentence.
   expect(screen.getByText('No one yet')).toBeOnTheScreen();

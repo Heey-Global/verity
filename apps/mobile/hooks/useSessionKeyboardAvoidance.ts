@@ -1,15 +1,14 @@
 import { useCallback, useRef, useState } from 'react';
 import {
+  type ViewInstance,
   AppState,
-  InteractionManager,
   Keyboard,
   findNodeHandle,
   Platform,
   TextInput,
   useWindowDimensions,
-  type View,
 } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useNavigation, type NativeStackNavigationProp } from 'expo-router';
 import {
   KeyboardController,
   KeyboardControllerNative,
@@ -27,7 +26,8 @@ function hasFocusedKeyboard(
 }
 
 export function useSessionKeyboardAvoidance() {
-  const frameRef = useRef<View>(null);
+  const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
+  const frameRef = useRef<ViewInstance>(null);
   const { height: windowHeight } = useWindowDimensions();
   const frameBottom = useSharedValue(windowHeight);
   const { height } = useReanimatedKeyboardAnimation();
@@ -43,7 +43,7 @@ export function useSessionKeyboardAvoidance() {
       return;
     }
     const tag = findNodeHandle(frameRef.current);
-    if (tag === null) return;
+    if (tag == null) return;
     return KeyboardControllerNative.viewPositionInWindow(tag)
       .then(({ y, height: frameHeight }) => {
         if (revision === layoutRevision.current) frameBottom.value = y + frameHeight;
@@ -114,9 +114,11 @@ export function useSessionKeyboardAvoidance() {
         }
       });
       reconcile();
-      const transition = InteractionManager.runAfterInteractions(reconcile);
+      const frame = requestAnimationFrame(reconcile);
+      const removeTransitionListener = navigation.addListener('transitionEnd', reconcile);
       return () => {
-        transition.cancel();
+        cancelAnimationFrame(frame);
+        removeTransitionListener();
         show.forEach((listener) => listener.remove());
         controllerShow.forEach((listener) => listener.remove());
         hide.remove();
@@ -124,7 +126,7 @@ export function useSessionKeyboardAvoidance() {
         appState.remove();
         setEnabled(false);
       };
-    }, []),
+    }, [navigation]),
   );
 
   // One worklet owns padding both while following the keyboard and while

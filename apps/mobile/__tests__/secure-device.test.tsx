@@ -39,9 +39,9 @@ describe('secure this device after pairing', () => {
     // start. Forwarding without persisting it leaves the device with a token
     // nothing will unlock, and the unlock screen falls back to a master-password
     // form the server rejects for want of a proven device.
-    render(<SecureDevice />);
+    await render(<SecureDevice />);
 
-    fireEvent.press(await screen.findByLabelText('Use Face ID'));
+    await fireEvent.press(await screen.findByLabelText('Use Face ID'));
 
     await waitFor(() =>
       expect(mockEnableBiometricUnlock).toHaveBeenCalledWith('https://verity.example.test:8082'),
@@ -50,9 +50,9 @@ describe('secure this device after pairing', () => {
   });
 
   it('records a declined offer rather than leaving the preference undecided', async () => {
-    render(<SecureDevice />);
+    await render(<SecureDevice />);
 
-    fireEvent.press(await screen.findByLabelText('Not now'));
+    await fireEvent.press(await screen.findByLabelText('Not now'));
 
     await waitFor(() =>
       expect(mockDisableBiometricUnlock).toHaveBeenCalledWith('https://verity.example.test:8082'),
@@ -70,7 +70,7 @@ describe('secure this device after pairing', () => {
     // after a flow they consider finished.
     mockIsBiometricUnlockEnabled.mockResolvedValue(enabled);
     mockCanUseBiometricUnlock.mockResolvedValue(canUse);
-    render(<SecureDevice />);
+    await render(<SecureDevice />);
 
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/'));
     expect(screen.queryByLabelText('Use Face ID')).toBeNull();
@@ -81,7 +81,7 @@ describe('secure this device after pairing', () => {
     // a crafted link bounce the freshly paired device straight back out of the app.
     mockParams = { returnTo: '//evil.example' };
     mockIsBiometricUnlockEnabled.mockResolvedValue(true);
-    render(<SecureDevice />);
+    await render(<SecureDevice />);
 
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/'));
   });

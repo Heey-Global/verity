@@ -49,7 +49,7 @@ describe('GitHub settings — action needed', () => {
   it('places the card below the settings, opens GitHub, and clears after the grant', async () => {
     const validateGithubApp = jest.fn().mockResolvedValueOnce(missing).mockResolvedValue(ready);
     useClient(validateGithubApp);
-    render(<GitHubSettingsScreen />);
+    await render(<GitHubSettingsScreen />);
 
     expect(await screen.findByText('Allow reading CI statuses')).toBeOnTheScreen();
     expect(screen.getByText('Connected · 1 action needed')).toBeOnTheScreen();
@@ -60,13 +60,13 @@ describe('GitHub settings — action needed', () => {
     expect(tree.indexOf('Allow reading CI statuses')).toBeGreaterThan(tree.indexOf('Signing'));
 
     expect(screen.queryByText(/Commit statuses to Read-only/)).toBeNull();
-    fireEvent.press(screen.getByText('Show steps'));
+    await fireEvent.press(screen.getByText('Show steps'));
     expect(screen.getByText(/Commit statuses to Read-only/)).toBeOnTheScreen();
 
-    fireEvent.press(screen.getByText('Open GitHub'));
+    await fireEvent.press(screen.getByText('Open GitHub'));
     expect(mockOpenURL).toHaveBeenCalledWith(APP_URL);
 
-    fireEvent.press(screen.getByText('Check again'));
+    await fireEvent.press(screen.getByText('Check again'));
     await waitFor(() => expect(screen.queryByText('Allow reading CI statuses')).toBeNull());
     expect(screen.getByText('Connected')).toBeOnTheScreen();
     expect(validateGithubApp).toHaveBeenCalledTimes(2);
@@ -74,8 +74,8 @@ describe('GitHub settings — action needed', () => {
 
   it('keeps a confirmed gap when a recheck fails, and says the check failed', async () => {
     useClient(jest.fn().mockResolvedValueOnce(missing).mockRejectedValue(new Error('network')));
-    render(<GitHubSettingsScreen />);
-    fireEvent.press(await screen.findByText('Check again'));
+    await render(<GitHubSettingsScreen />);
+    await fireEvent.press(await screen.findByText('Check again'));
     expect(await screen.findByText('Could not check GitHub. Try again.')).toBeOnTheScreen();
     expect(screen.getByText('Allow reading CI statuses')).toBeOnTheScreen();
   });
@@ -90,8 +90,8 @@ describe('GitHub settings — action needed', () => {
         },
       }),
     );
-    render(<GitHubSettingsScreen />);
-    fireEvent.press(await screen.findByText('Show steps'));
+    await render(<GitHubSettingsScreen />);
+    await fireEvent.press(await screen.findByText('Show steps'));
     expect(screen.getByText(/Approve it in the installation settings/)).toBeOnTheScreen();
   });
 
@@ -103,7 +103,7 @@ describe('GitHub settings — action needed', () => {
     ],
   ])('claims no missing grant after %s', async (_name, validateGithubApp) => {
     useClient(validateGithubApp);
-    render(<GitHubSettingsScreen />);
+    await render(<GitHubSettingsScreen />);
     await waitFor(() => expect(validateGithubApp).toHaveBeenCalled());
     await act(async () => {});
     expect(screen.getByText('Connected')).toBeOnTheScreen();
@@ -114,20 +114,20 @@ describe('GitHub settings — action needed', () => {
 describe('overview indicators', () => {
   it('marks the GitHub row in Connectors', async () => {
     useClient(jest.fn().mockResolvedValue(missing));
-    render(<ConnectorsScreen />);
+    await render(<ConnectorsScreen />);
     expect(await screen.findByLabelText(/^GitHub,.*Action needed/)).toBeOnTheScreen();
   });
 
   it('marks the Connectors row in Settings, and only while the grant is missing', async () => {
     useClient(jest.fn().mockResolvedValue(missing));
-    const first = render(<SettingsIndexScreen />);
+    const first = await render(<SettingsIndexScreen />);
     expect(await screen.findByLabelText(/^Connectors,.*Action needed/)).toBeOnTheScreen();
-    first.unmount();
+    await first.unmount();
     resetSettingsHarness();
 
     const validateGithubApp = jest.fn().mockResolvedValue(ready);
     useClient(validateGithubApp);
-    render(<SettingsIndexScreen />);
+    await render(<SettingsIndexScreen />);
     await waitFor(() => expect(validateGithubApp).toHaveBeenCalled());
     await act(async () => {});
     expect(screen.queryByLabelText(/^Connectors,.*Action needed/)).toBeNull();

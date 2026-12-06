@@ -26,13 +26,13 @@ it('isolates drafts and pending responses when navigating to another context sco
     getProjectMemory: read,
     replaceProjectMemory: replace,
   } as unknown as VerityClient);
-  const view = render(<ContextSettings kind="memory" projectId="a" />);
-  fireEvent.changeText(await screen.findByDisplayValue('Project A fact'), 'Unsaved A fact');
-  fireEvent.press(screen.getByText('Save'));
+  const view = await render(<ContextSettings kind="memory" projectId="a" />);
+  await fireEvent.changeText(await screen.findByDisplayValue('Project A fact'), 'Unsaved A fact');
+  await fireEvent.press(screen.getByText('Save'));
   await screen.findByText('Reload required');
-  fireEvent.press(screen.getByText('Retry'));
+  await fireEvent.press(screen.getByText('Retry'));
   await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
-  view.rerender(<ContextSettings kind="memory" projectId="b" />);
+  await view.rerender(<ContextSettings kind="memory" projectId="b" />);
   expect(screen.queryByDisplayValue('Unsaved A fact')).toBeNull();
   await act(async () => {
     finishNewLoad({ memory: 'Project B fact', revision: 'b-revision' });
@@ -44,8 +44,8 @@ it('isolates drafts and pending responses when navigating to another context sco
   await waitFor(() => expect(screen.queryByDisplayValue('Late A response')).toBeNull());
   expect(screen.queryByDisplayValue('Unsaved A fact')).toBeNull();
   expect(screen.getByDisplayValue('Project B fact')).toBeTruthy();
-  fireEvent.changeText(screen.getByDisplayValue('Project B fact'), 'Updated B fact');
-  fireEvent.press(screen.getByText('Save'));
+  await fireEvent.changeText(screen.getByDisplayValue('Project B fact'), 'Updated B fact');
+  await fireEvent.press(screen.getByText('Save'));
   await waitFor(() =>
     expect(replace).toHaveBeenLastCalledWith('b', {
       memory: 'Updated B fact',
@@ -71,10 +71,10 @@ it('preserves the other personal field and retains the draft after a revision co
     getUserContext: read,
     replaceUserContext: replace,
   } as unknown as VerityClient);
-  render(<ContextSettings kind="instructions" />);
+  await render(<ContextSettings kind="instructions" />);
   const editor = await screen.findByDisplayValue('Original rules');
-  fireEvent.changeText(editor, 'New rules');
-  fireEvent.press(screen.getByText('Save'));
+  await fireEvent.changeText(editor, 'New rules');
+  await fireEvent.press(screen.getByText('Save'));
   await waitFor(() =>
     expect(replace).toHaveBeenCalledWith({
       instructions: 'New rules',
@@ -84,12 +84,12 @@ it('preserves the other personal field and retains the draft after a revision co
   );
   expect(await screen.findByText('Context changed; reload and try again')).toBeTruthy();
   expect(screen.getByDisplayValue('New rules')).toBeTruthy();
-  fireEvent.press(screen.getByText('Retry'));
+  await fireEvent.press(screen.getByText('Retry'));
   await waitFor(() =>
     expect(screen.queryByText('Context changed; reload and try again')).toBeNull(),
   );
   expect(screen.getByDisplayValue('New rules')).toBeTruthy();
-  fireEvent.press(screen.getByText('Save'));
+  await fireEvent.press(screen.getByText('Save'));
   await waitFor(() =>
     expect(replace).toHaveBeenLastCalledWith({
       instructions: 'New rules',
@@ -109,13 +109,13 @@ it('clears personal Memory without clearing Instructions', async () => {
       .mockResolvedValue({ instructions: 'Keep these rules', memory: 'Old fact', revision: 1 }),
     replaceUserContext: replace,
   } as unknown as VerityClient);
-  render(<ContextSettings kind="memory" />);
+  await render(<ContextSettings kind="memory" />);
   await screen.findByDisplayValue('Old fact');
-  fireEvent.press(screen.getByText('Clear Memory'));
+  await fireEvent.press(screen.getByText('Clear Memory'));
   // Clearing is irreversible, so it asks first (§ 5.7) and nothing is sent yet.
   expect(replace).not.toHaveBeenCalled();
   await act(async () => {
-    fireEvent.press(screen.getByRole('button', { name: 'Clear' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Clear' }));
   });
   await waitFor(() =>
     expect(replace).toHaveBeenCalledWith({
@@ -133,9 +133,12 @@ it('edits authoritative project Memory through its revisioned endpoint', async (
     getProjectMemory: jest.fn().mockResolvedValue({ memory: 'Filesystem fact', revision: 'old' }),
     replaceProjectMemory: replace,
   } as unknown as VerityClient);
-  render(<ContextSettings kind="memory" projectId="p" />);
-  fireEvent.changeText(await screen.findByDisplayValue('Filesystem fact'), 'New project fact');
-  fireEvent.press(screen.getByText('Save'));
+  await render(<ContextSettings kind="memory" projectId="p" />);
+  await fireEvent.changeText(
+    await screen.findByDisplayValue('Filesystem fact'),
+    'New project fact',
+  );
+  await fireEvent.press(screen.getByText('Save'));
   await waitFor(() =>
     expect(replace).toHaveBeenCalledWith('p', { memory: 'New project fact', revision: 'old' }),
   );
@@ -146,7 +149,7 @@ it('keeps Save as the one pinned action and offers Clear only for something to c
     getUserContext: jest.fn().mockResolvedValue({ instructions: '', memory: '', revision: 1 }),
     replaceUserContext: jest.fn(),
   } as unknown as VerityClient);
-  render(<ContextSettings kind="instructions" />);
+  await render(<ContextSettings kind="instructions" />);
   await act(async () => undefined);
   expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   // An empty field has nothing to clear; a disabled Clear was the second big button.
@@ -196,7 +199,7 @@ describe('project Instructions', () => {
       ]),
       replaceProjectInstructions: replace,
     } as unknown as VerityClient);
-    render(<ContextSettings kind="instructions" projectId="p" />);
+    await render(<ContextSettings kind="instructions" projectId="p" />);
     const editor = await screen.findByDisplayValue('Write clearly.');
     expect(screen.queryByText('Save')).toBeNull();
     expect(await screen.findByText('Run the mobile tests.')).toBeTruthy();
@@ -206,18 +209,18 @@ describe('project Instructions', () => {
     expect(screen.queryByText('acme/docs')).toBeNull();
     expect(screen.getByText('Could not load AGENTS.md from acme/api.')).toBeTruthy();
     expect(screen.queryByDisplayValue('Run the mobile tests.')).toBeNull();
-    fireEvent.changeText(editor, 'Reply in German.');
-    fireEvent.press(screen.getByText('Save'));
+    await fireEvent.changeText(editor, 'Reply in German.');
+    await fireEvent.press(screen.getByText('Save'));
     await screen.findByText('Project Instructions changed; reload before saving');
     expect(screen.getByDisplayValue('Reply in German.')).toBeTruthy();
     // Retry fetches the current revision and keeps the draft; saving again is the
     // person's explicit choice to replace what changed elsewhere.
-    fireEvent.press(screen.getByText('Retry'));
+    await fireEvent.press(screen.getByText('Retry'));
     await waitFor(() =>
       expect(screen.queryByText('Project Instructions changed; reload before saving')).toBeNull(),
     );
     expect(screen.getByDisplayValue('Reply in German.')).toBeTruthy();
-    fireEvent.press(screen.getByText('Save'));
+    await fireEvent.press(screen.getByText('Save'));
     await waitFor(() =>
       expect(replace).toHaveBeenLastCalledWith('p', {
         instructions: 'Reply in German.',
@@ -238,10 +241,10 @@ describe('project Instructions', () => {
         .mockResolvedValue({ instructions: 'Rules.', revision: 'r' }),
       getProjectRepositoryInstructions: listRepositories,
     } as unknown as VerityClient);
-    render(<ContextSettings kind="instructions" projectId="p" />);
+    await render(<ContextSettings kind="instructions" projectId="p" />);
     expect(await screen.findByDisplayValue('Rules.')).toBeTruthy();
     expect(await screen.findByText('Repository instructions could not be loaded.')).toBeTruthy();
-    fireEvent.press(screen.getByText('Try again'));
+    await fireEvent.press(screen.getByText('Try again'));
     await waitFor(() =>
       expect(screen.queryByText('Repository instructions could not be loaded.')).toBeNull(),
     );
@@ -269,12 +272,12 @@ describe('project Instructions', () => {
       getProjectRepositoryInstructions: jest.fn().mockResolvedValue([]),
       replaceProjectInstructions: replace,
     } as unknown as VerityClient);
-    render(<ContextSettings kind="instructions" projectId="p" />);
-    fireEvent.changeText(await screen.findByDisplayValue('Rules.'), 'Saved rules.');
-    fireEvent.press(screen.getByText('Save'));
+    await render(<ContextSettings kind="instructions" projectId="p" />);
+    await fireEvent.changeText(await screen.findByDisplayValue('Rules.'), 'Saved rules.');
+    await fireEvent.press(screen.getByText('Save'));
     await screen.findByText('Could not reach the server');
-    fireEvent.press(screen.getByText('Retry'));
-    fireEvent.press(screen.getByText('Save'));
+    await fireEvent.press(screen.getByText('Retry'));
+    await fireEvent.press(screen.getByText('Save'));
     await waitFor(() => expect(screen.queryByText('Save')).toBeNull());
     // The reload began before the save finished; its older revision must not
     // replace the one the save returned.
@@ -282,8 +285,8 @@ describe('project Instructions', () => {
       finishReload({ instructions: 'Rules.', revision: 'r2' });
     });
     expect(screen.getByDisplayValue('Saved rules.')).toBeTruthy();
-    fireEvent.changeText(screen.getByDisplayValue('Saved rules.'), 'Saved rules, again.');
-    fireEvent.press(screen.getByText('Save'));
+    await fireEvent.changeText(screen.getByDisplayValue('Saved rules.'), 'Saved rules, again.');
+    await fireEvent.press(screen.getByText('Save'));
     await waitFor(() =>
       expect(replace).toHaveBeenLastCalledWith('p', {
         instructions: 'Saved rules, again.',
@@ -309,11 +312,11 @@ describe('project Instructions', () => {
             }),
         ),
     } as unknown as VerityClient);
-    render(<ContextSettings kind="instructions" projectId="p" />);
-    fireEvent.changeText(await screen.findByDisplayValue('Rules.'), 'New rules.');
-    fireEvent.press(screen.getByText('Save'));
+    await render(<ContextSettings kind="instructions" projectId="p" />);
+    await fireEvent.changeText(await screen.findByDisplayValue('Rules.'), 'New rules.');
+    await fireEvent.press(screen.getByText('Save'));
     await screen.findByText('Could not reach the server');
-    fireEvent.press(screen.getByText('Save'));
+    await fireEvent.press(screen.getByText('Save'));
     // Whichever of a reload and a save answered last would decide the revision.
     await waitFor(() => expect(screen.queryByText('Retry')).toBeNull());
     await act(async () => {
@@ -338,7 +341,7 @@ describe('without manage', () => {
         .mockResolvedValue({ memory: 'Deploys on Fridays', revision: 'r' }),
       replaceProjectMemory: jest.fn(),
     } as unknown as VerityClient);
-    render(<ContextSettings kind="memory" projectId="p" />);
+    await render(<ContextSettings kind="memory" projectId="p" />);
     expect(await screen.findByText('Deploys on Fridays')).toBeTruthy();
     await act(async () => undefined);
     expect(screen.queryByDisplayValue('Deploys on Fridays')).toBeNull();
@@ -355,7 +358,7 @@ describe('without manage', () => {
       getProjectRepositoryInstructions: jest.fn().mockResolvedValue([]),
       replaceProjectInstructions: jest.fn(),
     } as unknown as VerityClient);
-    render(<ContextSettings kind="instructions" projectId="p" />);
+    await render(<ContextSettings kind="instructions" projectId="p" />);
     expect(await screen.findByText('Write clearly.')).toBeTruthy();
     await act(async () => undefined);
     expect(screen.queryByDisplayValue('Write clearly.')).toBeNull();

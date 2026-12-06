@@ -71,12 +71,13 @@ import {
   type RefCallback,
 } from 'react';
 import {
+  type ScrollViewInstance,
+  type ViewInstance,
   ActivityIndicator,
   Alert,
   Animated,
   type LayoutChangeEvent,
   type FlatList,
-  type ScrollView,
   type ListRenderItemInfo,
   Pressable,
   Text,
@@ -511,7 +512,6 @@ function SessionList({ client }: { client: VerityClient }) {
   // null when the modal is closed.
   const [moveGeneration, setMoveGeneration] = useState(0);
   const [renaming, setRenaming] = useState<SessionSummary | null>(null);
-
   // Drop a stale split-pane selection: if the chosen session disappears (deleted,
   // or it was never refreshed in), clear it so the right pane falls back to the
   // placeholder instead of showing a dead/unknown session. Exempt the session named
@@ -529,7 +529,6 @@ function SessionList({ client }: { client: VerityClient }) {
       setSelectedId(null);
     }
   }, [sessions, selectedId, selected, justCreatedId]);
-
   // Once the polled list catches up with an inline-created session, drop its
   // exemption so it's treated like any other selected row from then on.
   useEffect(() => {
@@ -537,7 +536,6 @@ function SessionList({ client }: { client: VerityClient }) {
       setJustCreatedId(null);
     }
   }, [sessions, justCreatedId]);
-
   // Start a session inline for a project (wide layout): preselect it into the right
   // pane and let the create finish in the background — no full-screen /new takeover,
   // and no spinner while the worktree is provisioned. The pane's chat is live from
@@ -576,7 +574,6 @@ function SessionList({ client }: { client: VerityClient }) {
     },
     [client, refresh],
   );
-
   // Opening a session (either into the split pane or via navigation) marks it seen
   // at its current event count, clearing its unread dot.
   const onOpenSession = useCallback(
@@ -623,7 +620,6 @@ function SessionList({ client }: { client: VerityClient }) {
     },
     [client, refresh, refreshProjects],
   );
-
   // Repair straight from the overview row: a project whose container is gone is
   // visible here first, and making the operator walk into project detail to fix it
   // was the main reason a broken sandbox could sit unnoticed. Guarded per project
@@ -687,7 +683,7 @@ function SessionList({ client }: { client: VerityClient }) {
     // Consumed: the same link must open the page again after "Projects" closed it.
     router.setParams({ project: undefined });
   }, [projectParam, newDesign]);
-  const homeScrollRef = useRef<ScrollView>(null);
+  const homeScrollRef = useRef<ScrollViewInstance>(null);
   const onHomeTabPress = (next: HomeTab) =>
     pressHomeTab(next, {
       tab: homeTab,
@@ -908,7 +904,6 @@ function SessionList({ client }: { client: VerityClient }) {
     if (!selectedId) return;
     return () => cancelPrefetchedBranches(client, selectedId);
   }, [client, selectedId]);
-
   // Wide layout: the session shown in the split pane is "open", so keep it marked
   // seen as new events stream in (markSeen no-ops when the count hasn't moved).
   useEffect(() => {
@@ -1050,7 +1045,7 @@ function SessionList({ client }: { client: VerityClient }) {
                   </Pressable>
                 ) : null}
               </View>
-            ) : null
+            ) : undefined
           }
           ListFooterComponent={
             <ProjectListFooter
@@ -1408,7 +1403,11 @@ const ProjectSessionEntry = memo(function ProjectSessionEntry({
   divider: boolean;
 }) {
   const renderRow = useCallback(
-    (handle: RefCallback<View>, issue: RefCallback<View>, markers: RefCallback<View>) => (
+    (
+      handle: RefCallback<ViewInstance>,
+      issue: RefCallback<ViewInstance>,
+      markers: RefCallback<ViewInstance>,
+    ) => (
       <Fragment>
         {divider ? <View style={styles.sessionDivider} /> : null}
         <SessionRow
@@ -1799,9 +1798,9 @@ const SessionRow = memo(function SessionRow({
   projectKind?: string | undefined;
   selected?: boolean;
   renaming?: boolean;
-  dragHandleRef?: RefCallback<View>;
-  dragIssueRef?: RefCallback<View>;
-  dragMarkersRef?: RefCallback<View>;
+  dragHandleRef?: RefCallback<ViewInstance>;
+  dragIssueRef?: RefCallback<ViewInstance>;
+  dragMarkersRef?: RefCallback<ViewInstance>;
   reorderable?: boolean;
   interactionsLocked?: boolean;
   floating?: boolean;

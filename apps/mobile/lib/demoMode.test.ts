@@ -109,11 +109,11 @@ it('returns an unconfigured installation to onboarding after exit', async () => 
 });
 
 it('invalidates memoized screens and cached settings on entry, reset and exit', async () => {
-  const { result } = renderHook(() => useDemoRevision());
+  const { result } = await renderHook(() => useDemoRevision());
   const revisions = [result.current];
   await act(() => enterDemoMode());
   revisions.push(result.current);
-  act(() => restartDemoMode());
+  await act(() => restartDemoMode());
   revisions.push(result.current);
   await act(() => exitDemoMode());
   revisions.push(result.current);

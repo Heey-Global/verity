@@ -1,6 +1,7 @@
+import { getNativeHost } from './support/nativeHosts';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import { Alert, Linking, Modal, Platform, Share } from 'react-native';
+import { Alert, Linking, Platform, Share } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import type {
   ManagedDevServer,
@@ -10,6 +11,7 @@ import type {
 } from '@verity/mobile';
 import { openLocalPreview } from '../components/project/previewAccess';
 import { StaticPreviewSheet } from '../components/project/StaticPreviewSheet';
+import { folderShare, localShare, makeClient, portShare, vite } from './fixtures/staticPreview';
 
 const mockLiveRefresh = new Set<() => void | Promise<unknown>>();
 jest.mock('../lib/liveConnection', () => ({
@@ -28,74 +30,11 @@ jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn(async () => undefin
 
 const generatedPin = expect.stringMatching(/^\d{6}$/);
 
-const vite: SessionDevServer = {
-  port: 5173,
-  reachable: true,
-  pid: 40,
-  name: 'Vite',
-  command: 'node node_modules/.bin/vite --host 0.0.0.0',
-  workdir: 'web',
-};
-
-const portShare = (overrides: Partial<PublicPreviewShare> = {}) =>
-  ({
-    id: 'port-share',
-    sessionId: 'session-one',
-    targetKind: 'dev-server',
-    devServerId: null,
-    targetPort: 5173,
-    staticPath: null,
-    state: 'active',
-    publicOrigin: 'https://vite.example',
-    pin: '123456',
-    expiresAt: '2030-01-01T01:00:00Z',
-    ...overrides,
-  }) as PublicPreviewShare;
-
-const folderShare = (overrides: Partial<PublicPreviewShare> = {}) =>
-  ({
-    id: 'folder-share',
-    sessionId: 'session-one',
-    targetKind: 'static-folder',
-    devServerId: null,
-    targetPort: null,
-    staticPath: 'dist',
-    state: 'active',
-    publicOrigin: 'https://dist.example',
-    pin: '654321',
-    expiresAt: '2030-01-01T01:00:00Z',
-    ...overrides,
-  }) as PublicPreviewShare;
-
-const localShare = {
-  id: 'local-one',
-  url: 'http://server:8100/',
-  projectId: 'project-one',
-  sessionId: 'session-one',
-  targetPort: 5173,
-  staticPath: null,
-  expiresAt: new Date('2030-01-01T00:00:00Z'),
-};
-
-function makeClient(overrides: Partial<VerityClient> = {}) {
-  return {
-    getPreviewCapabilities: jest.fn(async () => ({ publicSharing: 'available' })),
-    listSessionLocalPreviewShares: jest.fn(async () => []),
-    listSessionStaticPreviewEntries: jest.fn(async () => ({
-      directories: ['dist', 'docs'],
-      files: ['index.html'],
-    })),
-    listPublicPreviewShares: jest.fn(async () => []),
-    listSessionDevServers: jest.fn(async () => [vite]),
-    ...overrides,
-  } as unknown as VerityClient;
-}
-
-function renderSheet(
+async function renderSheet(
   client: VerityClient,
   props: Partial<Parameters<typeof StaticPreviewSheet>[0]> = {},
 ) {
-  return render(
+  return await render(
     <StaticPreviewSheet
       client={client}
       projectId="project-one"
@@ -106,11 +45,23 @@ function renderSheet(
   );
 }
 
-function enableDetectedOnline() {
+async function toggleCurtisOnlineSharing() {
+  await fireEvent.press(
+    await screen.findByRole('switch', { name: 'Online sharing for Curtis Demo' }),
+  );
+}
+
+async function openCurtisNetworkPreview() {
+  await fireEvent.press(
+    await screen.findByRole('link', { name: 'Open Curtis Demo on your network' }),
+  );
+}
+
+async function enableDetectedOnline() {
   jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
     buttons?.find((button) => button.text === '1 hour')?.onPress?.();
   });
-  fireEvent.press(screen.getByRole('switch', { name: 'Online sharing' }));
+  await fireEvent.press(screen.getByRole('switch', { name: 'Online sharing' }));
 }
 
 beforeEach(async () => {
@@ -122,14 +73,14 @@ beforeEach(async () => {
 // a dev server is live, a folder is served as files. The sheet opens on the
 // servers while one runs, and the folder tab is the explorer itself.
 it('separates running servers and static folders into two tabs', async () => {
-  renderSheet(makeClient());
+  await renderSheet(makeClient());
   expect(await screen.findByRole('button', { name: 'Vite on port 5173' })).toBeTruthy();
   expect(screen.getByText('web · node node_modules/.bin/vite --host 0.0.0.0')).toBeTruthy();
   expect(screen.getByRole('tab', { name: 'Dev server' }).props.accessibilityState.selected).toBe(
     true,
   );
   expect(screen.queryByRole('button', { name: 'Open folder dist' })).toBeNull();
-  fireEvent.press(screen.getByRole('tab', { name: 'Static files' }));
+  await fireEvent.press(screen.getByRole('tab', { name: 'Static files' }));
   expect(await screen.findByRole('button', { name: 'Open folder dist' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Open folder docs' })).toBeTruthy();
   expect(screen.getByLabelText('File index.html')).toBeTruthy();
@@ -139,20 +90,20 @@ it('separates running servers and static folders into two tabs', async () => {
 // Each tab says what it is for in plain words. Without that line the static
 // tab was a bare file list and users could not tell the two paths apart.
 it('explains what each tab previews', async () => {
-  renderSheet(makeClient());
+  await renderSheet(makeClient());
   expect(await screen.findByText(/Make a server running in this session/)).toBeTruthy();
   expect(screen.queryByText(/Make a folder of finished files/)).toBeNull();
-  fireEvent.press(screen.getByRole('tab', { name: 'Static files' }));
+  await fireEvent.press(screen.getByRole('tab', { name: 'Static files' }));
   expect(await screen.findByText(/Make a folder of finished files/)).toBeTruthy();
   expect(screen.queryByText(/Make a server running in this session/)).toBeNull();
 });
 
 it('opens on static files when no server runs in the session', async () => {
-  renderSheet(makeClient({ listSessionDevServers: jest.fn(async () => []) }), {
+  await renderSheet(makeClient({ listSessionDevServers: jest.fn(async () => []) }), {
     detectedServers: [],
   });
   expect(await screen.findByRole('button', { name: 'Open folder dist' })).toBeTruthy();
-  fireEvent.press(screen.getByRole('tab', { name: 'Dev server' }));
+  await fireEvent.press(screen.getByRole('tab', { name: 'Dev server' }));
   expect(await screen.findByText('No dev server running')).toBeTruthy();
 });
 
@@ -161,17 +112,16 @@ it('opens on static files when no server runs in the session', async () => {
 // exists, because a PIN on screen reads as a link that is already out there.
 it('shows both access switches for a picked server and creates the public link on demand', async () => {
   const createSessionPortPreviewShare = jest.fn(async () => portShare());
-  renderSheet(makeClient({ createSessionPortPreviewShare }));
-
-  fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
+  await renderSheet(makeClient({ createSessionPortPreviewShare }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
   expect(await screen.findByRole('switch', { name: 'Local' })).toBeTruthy();
   expect(screen.getByRole('switch', { name: 'Online sharing' })).toBeTruthy();
   expect(screen.queryByText(/\d{3} \d{3}/)).toBeNull();
   expect(createSessionPortPreviewShare).not.toHaveBeenCalled();
 
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-  fireEvent.press(screen.getByRole('switch', { name: 'Online sharing' }));
-  act(() =>
+  await fireEvent.press(screen.getByRole('switch', { name: 'Online sharing' }));
+  await act(() =>
     alert.mock.calls
       .at(-1)?.[2]
       ?.find((button) => button.text === '24 hours')
@@ -194,8 +144,8 @@ it('shows both access switches for a picked server and creates the public link o
 it('controls detected access directly from the server overview', async () => {
   const createSessionLocalPreviewShare = jest.fn(async () => localShare);
   const createSessionPortPreviewShare = jest.fn();
-  renderSheet(makeClient({ createSessionLocalPreviewShare, createSessionPortPreviewShare }));
-  fireEvent.press(await screen.findByRole('switch', { name: 'Local for Vite on port 5173' }));
+  await renderSheet(makeClient({ createSessionLocalPreviewShare, createSessionPortPreviewShare }));
+  await fireEvent.press(await screen.findByRole('switch', { name: 'Local for Vite on port 5173' }));
   await waitFor(() =>
     expect(createSessionLocalPreviewShare).toHaveBeenCalledWith('session-one', {
       targetPort: 5173,
@@ -214,7 +164,7 @@ it('controls detected access directly from the server overview', async () => {
 });
 
 it('identifies each detected server in overview switch labels', async () => {
-  renderSheet(
+  await renderSheet(
     makeClient({
       listSessionDevServers: jest.fn(async () => [
         vite,
@@ -242,7 +192,7 @@ it('keeps detected Local on when revocation fails without changing Online sharin
     throw new Error('Could not revoke local access');
   });
   const stopPublicPreviewShare = jest.fn();
-  renderSheet(
+  await renderSheet(
     makeClient({
       listSessionLocalPreviewShares: jest.fn(async () => [localShare]),
       listPublicPreviewShares: jest.fn(async () => [portShare()]),
@@ -252,7 +202,7 @@ it('keeps detected Local on when revocation fails without changing Online sharin
     { initialServer: vite },
   );
   await screen.findByText('https://vite.example');
-  fireEvent.press(screen.getByRole('switch', { name: 'Local' }));
+  await fireEvent.press(screen.getByRole('switch', { name: 'Local' }));
   expect(await screen.findByText('Could not revoke local access')).toBeTruthy();
   expect(screen.getByRole('switch', { name: 'Local' }).props.accessibilityState.checked).toBe(true);
   expect(
@@ -264,11 +214,11 @@ it('keeps detected Local on when revocation fails without changing Online sharin
 it('cancels a detected online link before allocating access', async () => {
   const createSessionPortPreviewShare = jest.fn();
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-  renderSheet(makeClient({ createSessionPortPreviewShare }));
-  fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
+  await renderSheet(makeClient({ createSessionPortPreviewShare }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
   expect(screen.queryByLabelText('On your network')).toBeNull();
   expect(screen.queryByText('Public sharing is part of Verity Premium.')).toBeNull();
-  fireEvent.press(screen.getByRole('switch', { name: 'Online sharing' }));
+  await fireEvent.press(screen.getByRole('switch', { name: 'Online sharing' }));
   expect(screen.getByRole('switch', { name: 'Local' }).props.accessibilityState.disabled).toBe(
     true,
   );
@@ -283,7 +233,7 @@ it('shares only the server that was picked from several', async () => {
   const createSessionPortPreviewShare = jest.fn(async () =>
     portShare({ targetPort: 3000, publicOrigin: 'https://api.example' }),
   );
-  renderSheet(
+  await renderSheet(
     makeClient({
       listSessionDevServers: jest.fn(async () => [
         vite,
@@ -292,11 +242,11 @@ it('shares only the server that was picked from several', async () => {
       createSessionPortPreviewShare,
     }),
   );
-  fireEvent.press(await screen.findByRole('button', { name: 'API on port 3000' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'API on port 3000' }));
   expect(await screen.findByText('API :3000')).toBeTruthy();
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-  fireEvent.press(screen.getByRole('switch', { name: 'Online sharing' }));
-  act(() =>
+  await fireEvent.press(screen.getByRole('switch', { name: 'Online sharing' }));
+  await act(() =>
     alert.mock.calls
       .at(-1)?.[2]
       ?.find((button) => button.text === '1 hour')
@@ -317,12 +267,12 @@ it('opens a server on the local network without creating a public link', async (
   const createSessionLocalPreviewShare = jest.fn(async () => localShare);
   const createSessionPortPreviewShare = jest.fn();
   const openSettings = jest.fn();
-  renderSheet(makeClient({ createSessionLocalPreviewShare, createSessionPortPreviewShare }), {
+  await renderSheet(makeClient({ createSessionLocalPreviewShare, createSessionPortPreviewShare }), {
     onOpenSettings: openSettings,
   });
-  fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
-  fireEvent.press(await screen.findByRole('switch', { name: 'Local' }));
-  fireEvent.press(await screen.findByRole('link', { name: 'Open in browser' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
+  await fireEvent.press(await screen.findByRole('switch', { name: 'Local' }));
+  await fireEvent.press(await screen.findByRole('link', { name: 'Open in browser' }));
   await waitFor(() =>
     expect(createSessionLocalPreviewShare).toHaveBeenCalledWith('session-one', {
       targetPort: 5173,
@@ -343,18 +293,18 @@ it('opens a server on the local network without creating a public link', async (
 // duration shown in the card: the dialog was the deliberate step.
 it('creates the public link when the unreachable dialog asks to share instead', async () => {
   const createSessionPortPreviewShare = jest.fn(async () => portShare());
-  renderSheet(
+  await renderSheet(
     makeClient({
       createSessionLocalPreviewShare: jest.fn(async () => localShare),
       createSessionPortPreviewShare,
     }),
   );
-  fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
-  fireEvent.press(await screen.findByRole('switch', { name: 'Local' }));
-  fireEvent.press(await screen.findByRole('link', { name: 'Open in browser' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
+  await fireEvent.press(await screen.findByRole('switch', { name: 'Local' }));
+  await fireEvent.press(await screen.findByRole('link', { name: 'Open in browser' }));
   await waitFor(() => expect(openLocalPreview).toHaveBeenCalled());
   const sharePublicly = (openLocalPreview as jest.Mock).mock.calls[0]?.[2] as () => void;
-  act(() => sharePublicly());
+  await act(() => sharePublicly());
   await waitFor(() =>
     expect(createSessionPortPreviewShare).toHaveBeenCalledWith(
       'session-one',
@@ -365,7 +315,7 @@ it('creates the public link when the unreachable dialog asks to share instead', 
 
 it('copies the local link, creating the local share on first use', async () => {
   const createSessionLocalPreviewShare = jest.fn(async () => localShare);
-  renderSheet(
+  await renderSheet(
     makeClient({
       createSessionLocalPreviewShare,
       listSessionLocalPreviewShares: jest
@@ -374,21 +324,21 @@ it('copies the local link, creating the local share on first use', async () => {
         .mockResolvedValue([localShare]),
     }),
   );
-  fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
-  fireEvent.press(await screen.findByRole('switch', { name: 'Local' }));
-  fireEvent.press(await screen.findByRole('button', { name: 'Copy local link' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
+  await fireEvent.press(await screen.findByRole('switch', { name: 'Local' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Copy local link' }));
   await waitFor(() => expect(Clipboard.setStringAsync).toHaveBeenCalledWith('http://server:8100/'));
   expect(createSessionLocalPreviewShare).toHaveBeenCalledTimes(1);
   expect(screen.getByRole('switch', { name: 'Local' }).props.accessibilityState.checked).toBe(true);
   // A second copy reuses the share instead of allocating another port.
-  fireEvent.press(screen.getByRole('button', { name: 'Copy local link' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Copy local link' }));
   await waitFor(() => expect(Clipboard.setStringAsync).toHaveBeenCalledTimes(2));
   expect(createSessionLocalPreviewShare).toHaveBeenCalledTimes(1);
 });
 
 it('marks a target with an existing local share and lets it be stopped from its card', async () => {
   const stopLocalPreviewShare = jest.fn(async () => undefined);
-  renderSheet(
+  await renderSheet(
     makeClient({
       getPreviewCapabilities: jest.fn(async () => ({ publicSharing: 'premium-required' as const })),
       listSessionLocalPreviewShares: jest.fn(async () => [localShare]),
@@ -396,9 +346,9 @@ it('marks a target with an existing local share and lets it be stopped from its 
     }),
   );
   expect(await screen.findByText('On network')).toBeTruthy();
-  fireEvent.press(screen.getByRole('button', { name: 'Vite on port 5173' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Vite on port 5173' }));
   expect(await screen.findByText('http://server:8100/')).toBeTruthy();
-  fireEvent.press(screen.getByRole('switch', { name: 'Local' }));
+  await fireEvent.press(screen.getByRole('switch', { name: 'Local' }));
   await waitFor(() => expect(stopLocalPreviewShare).toHaveBeenCalledWith('local-one'));
   await waitFor(() => expect(screen.queryByText('http://server:8100/')).toBeNull());
   expect(screen.getByRole('switch', { name: 'Local' })).toBeTruthy();
@@ -408,24 +358,29 @@ it('marks a target with an existing local share and lets it be stopped from its 
 // must not render a create button that does nothing, and the local card must
 // keep working.
 it('shows the public card as Premium without a create button for a free user', async () => {
-  const createSessionLocalPreviewShare = jest.fn(async () => localShare);
+  let shareCreated = false;
+  const createSessionLocalPreviewShare = jest.fn(async () => {
+    shareCreated = true;
+    return localShare;
+  });
   const openSettings = jest.fn();
-  renderSheet(
+  await renderSheet(
     makeClient({
       getPreviewCapabilities: jest.fn(async () => ({ publicSharing: 'premium-required' as const })),
       createSessionLocalPreviewShare,
+      listSessionLocalPreviewShares: jest.fn(async () => (shareCreated ? [localShare] : [])),
       createSessionStaticPreviewShare: jest.fn(),
     }),
     { onOpenSettings: openSettings },
   );
-  fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
   expect(await screen.findByText('Premium')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Create link with PIN' })).toBeNull();
   expect(screen.queryByRole('radio', { name: '24 hours' })).toBeNull();
-  fireEvent.press(screen.getByRole('button', { name: 'Open Premium settings' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Open Premium settings' }));
   expect(openSettings).toHaveBeenCalledTimes(1);
-  fireEvent.press(screen.getByRole('switch', { name: 'Local' }));
-  fireEvent.press(await screen.findByRole('link', { name: 'Open in browser' }));
+  await fireEvent.press(screen.getByRole('switch', { name: 'Local' }));
+  await fireEvent.press(await screen.findByRole('link', { name: 'Open in browser' }));
   await waitFor(() => expect(createSessionLocalPreviewShare).toHaveBeenCalledTimes(1));
   expect(openLocalPreview).toHaveBeenCalledWith(
     localShare,
@@ -436,12 +391,12 @@ it('shows the public card as Premium without a create button for a free user', a
 });
 
 it('says the Uplink is temporarily unavailable rather than Premium when it is offline', async () => {
-  renderSheet(
+  await renderSheet(
     makeClient({
       getPreviewCapabilities: jest.fn(async () => ({ publicSharing: 'unavailable' as const })),
     }),
   );
-  fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
   expect(await screen.findByText('Temporarily unavailable')).toBeTruthy();
   expect(screen.queryByText('Premium')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Create link with PIN' })).toBeNull();
@@ -451,7 +406,7 @@ it('says the Uplink is temporarily unavailable rather than Premium when it is of
 // and lets the link be shared and stopped; stopping asks first.
 it('shows the live public link with its PIN on reopen and stops it after confirming', async () => {
   const stopPublicPreviewShare = jest.fn(async () => undefined);
-  renderSheet(
+  await renderSheet(
     makeClient({
       listPublicPreviewShares: jest.fn(async () => [portShare()]),
       stopPublicPreviewShare,
@@ -466,17 +421,19 @@ it('shows the live public link with its PIN on reopen and stops it after confirm
   expect(screen.queryByText(/ left$/)).toBeNull();
   expect(screen.getByRole('link', { name: 'Open preview link https://vite.example' })).toBeTruthy();
 
-  const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction' });
-  fireEvent.press(screen.getByRole('button', { name: 'Share link and PIN' }));
+  const share = jest
+    .spyOn(Share, 'share')
+    .mockResolvedValue({ action: 'sharedAction', activityType: undefined });
+  await fireEvent.press(screen.getByRole('button', { name: 'Share link and PIN' }));
   expect(share).toHaveBeenCalledWith({
     message: expect.stringContaining('PIN: 123456'),
   });
 
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-  fireEvent.press(screen.getByRole('switch', { name: 'Online sharing' }));
+  await fireEvent.press(screen.getByRole('switch', { name: 'Online sharing' }));
   expect(stopPublicPreviewShare).not.toHaveBeenCalled();
   const confirm = alert.mock.calls[0]?.[2]?.find((choice) => choice.text === 'Stop sharing');
-  act(() => confirm?.onPress?.());
+  await act(() => confirm?.onPress?.());
   await waitFor(() => expect(stopPublicPreviewShare).toHaveBeenCalledWith('port-share'));
   await waitFor(() =>
     expect(
@@ -487,7 +444,7 @@ it('shows the live public link with its PIN on reopen and stops it after confirm
 });
 
 it('explains a locked PIN and keeps the PIN out of the share action', async () => {
-  renderSheet(
+  await renderSheet(
     makeClient({
       listPublicPreviewShares: jest.fn(async () => [portShare({ pinLocked: true })]),
     }),
@@ -502,7 +459,7 @@ it('explains a locked PIN and keeps the PIN out of the share action', async () =
 // A row badge tells apart "open locally" from "public until" so step one
 // already answers which access is active without opening the target.
 it('badges rows with their active accesses', async () => {
-  renderSheet(
+  await renderSheet(
     makeClient({
       listSessionLocalPreviewShares: jest.fn(async () => [localShare]),
       listPublicPreviewShares: jest.fn(async () => [portShare(), folderShare()]),
@@ -512,7 +469,7 @@ it('badges rows with their active accesses', async () => {
   expect(await screen.findByText(/^Online until/)).toBeTruthy();
   // A shared folder is listed on top of the explorer even when it sits deeper,
   // so its link can be found again without walking the tree.
-  fireEvent.press(screen.getByRole('tab', { name: 'Static files' }));
+  await fireEvent.press(screen.getByRole('tab', { name: 'Static files' }));
   expect(await screen.findByRole('button', { name: 'Shared folder dist' })).toBeTruthy();
   expect(screen.getByText(/^Online until/)).toBeTruthy();
 });
@@ -520,7 +477,7 @@ it('badges rows with their active accesses', async () => {
 // Folder shares are matched by path, not "any folder": two folders can be
 // public at once and each card shows its own link.
 it('shows the public link of the picked folder only', async () => {
-  renderSheet(
+  await renderSheet(
     makeClient({
       listPublicPreviewShares: jest.fn(async () => [
         folderShare(),
@@ -528,8 +485,8 @@ it('shows the public link of the picked folder only', async () => {
       ]),
     }),
   );
-  fireEvent.press(await screen.findByRole('tab', { name: 'Static files' }));
-  fireEvent.press(await screen.findByRole('button', { name: 'Shared folder docs' }));
+  await fireEvent.press(await screen.findByRole('tab', { name: 'Static files' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Shared folder docs' }));
   expect(await screen.findByText('https://docs.example')).toBeTruthy();
   expect(screen.queryByText('https://dist.example')).toBeNull();
 });
@@ -539,14 +496,14 @@ it('creates a static share for the whole worktree from the explorer root', async
     async (_sessionId: string, body: { pin: string; staticPath: string }) =>
       folderShare({ id: 'root-share', staticPath: body.staticPath, pin: body.pin }),
   );
-  renderSheet(makeClient({ createSessionStaticPreviewShare }));
-  fireEvent.press(await screen.findByRole('tab', { name: 'Static files' }));
+  await renderSheet(makeClient({ createSessionStaticPreviewShare }));
+  await fireEvent.press(await screen.findByRole('tab', { name: 'Static files' }));
   const whole = await screen.findByRole('button', { name: 'Preview the whole worktree' });
   await waitFor(() => expect(whole.props.accessibilityState.disabled).toBe(false));
-  fireEvent.press(whole);
+  await fireEvent.press(whole);
   expect(await screen.findByText('Whole worktree')).toBeTruthy();
   expect(screen.getByText('Worktree root')).toBeTruthy();
-  fireEvent.press(screen.getByRole('button', { name: 'Create link with PIN' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Create link with PIN' }));
   await waitFor(() =>
     expect(createSessionStaticPreviewShare).toHaveBeenCalledWith('session-one', {
       staticPath: '.',
@@ -573,18 +530,20 @@ it('browses into a nested folder and uses it as the target', async () => {
   const createSessionStaticPreviewShare = jest.fn(async () =>
     folderShare({ staticPath: 'docs/slides' }),
   );
-  renderSheet(makeClient({ listSessionStaticPreviewEntries, createSessionStaticPreviewShare }));
-  fireEvent.press(await screen.findByRole('tab', { name: 'Static files' }));
-  fireEvent.press(await screen.findByRole('button', { name: 'Open folder docs' }));
+  await renderSheet(
+    makeClient({ listSessionStaticPreviewEntries, createSessionStaticPreviewShare }),
+  );
+  await fireEvent.press(await screen.findByRole('tab', { name: 'Static files' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Open folder docs' }));
   expect(await screen.findByLabelText('File README.md')).toBeTruthy();
-  fireEvent.press(screen.getByRole('button', { name: 'Open folder docs/slides' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Open folder docs/slides' }));
   expect(await screen.findByLabelText('File index.html')).toBeTruthy();
   const use = screen.getByRole('button', { name: 'Preview folder docs/slides' });
   await waitFor(() => expect(use.props.accessibilityState.disabled).toBe(false));
-  fireEvent.press(use);
+  await fireEvent.press(use);
   expect(await screen.findByText('slides')).toBeTruthy();
   expect(screen.getByText('Worktree / docs/slides')).toBeTruthy();
-  fireEvent.press(screen.getByRole('button', { name: 'Create link with PIN' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Create link with PIN' }));
   await waitFor(() =>
     expect(createSessionStaticPreviewShare).toHaveBeenCalledWith(
       'session-one',
@@ -599,15 +558,15 @@ it('navigates static folders through the explorer breadcrumb', async () => {
     directories: path === '' ? ['docs'] : path === 'docs' ? ['slides'] : [],
     files: [],
   }));
-  renderSheet(makeClient({ listSessionStaticPreviewEntries }));
-  fireEvent.press(await screen.findByRole('tab', { name: 'Static files' }));
+  await renderSheet(makeClient({ listSessionStaticPreviewEntries }));
+  await fireEvent.press(await screen.findByRole('tab', { name: 'Static files' }));
   expect(screen.queryByLabelText('Back to Repository')).toBeNull();
-  fireEvent.press(await screen.findByRole('button', { name: 'Open folder docs' }));
-  fireEvent.press(await screen.findByRole('button', { name: 'Open folder docs/slides' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Open folder docs' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Open folder docs/slides' }));
   expect(await screen.findByLabelText('slides')).toBeTruthy();
-  fireEvent.press(screen.getByRole('button', { name: 'Back to docs' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Back to docs' }));
   expect(await screen.findByRole('button', { name: 'Open folder docs/slides' })).toBeTruthy();
-  fireEvent.press(screen.getByRole('button', { name: 'Back to Repository' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Back to Repository' }));
   expect(await screen.findByRole('button', { name: 'Open folder docs' })).toBeTruthy();
   expect(screen.queryByLabelText('Back to docs')).toBeNull();
 });
@@ -617,9 +576,9 @@ it('does not offer folders from the previous location when navigation fails', as
     if (path === '') return { directories: ['docs'], files: [] };
     throw new Error('Folder vanished');
   });
-  renderSheet(makeClient({ listSessionStaticPreviewEntries }));
-  fireEvent.press(await screen.findByRole('tab', { name: 'Static files' }));
-  fireEvent.press(await screen.findByRole('button', { name: 'Open folder docs' }));
+  await renderSheet(makeClient({ listSessionStaticPreviewEntries }));
+  await fireEvent.press(await screen.findByRole('tab', { name: 'Static files' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Open folder docs' }));
   expect(await screen.findByText('Folder vanished')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Open folder docs' })).toBeNull();
   expect(
@@ -630,25 +589,25 @@ it('does not offer folders from the previous location when navigation fails', as
 // Loopback listeners are shareable: the sandbox forwarder bridges them, so the
 // row must not be hidden or disabled.
 it('lists loopback listeners as targets', async () => {
-  renderSheet(
+  await renderSheet(
     makeClient({ listSessionDevServers: jest.fn(async () => [{ ...vite, reachable: false }]) }),
   );
   expect(await screen.findByRole('button', { name: 'Vite on port 5173' })).toBeTruthy();
 });
 
 it('keeps a live port link reachable when discovery no longer sees its server', async () => {
-  renderSheet(
+  await renderSheet(
     makeClient({
       listSessionDevServers: jest.fn(async () => []),
       listPublicPreviewShares: jest.fn(async () => [portShare()]),
     }),
   );
-  fireEvent.press(await screen.findByRole('button', { name: 'Show link for port 5173' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Show link for port 5173' }));
   expect(await screen.findByText('https://vite.example')).toBeTruthy();
 });
 
 it('separates project listeners from the session’s own', async () => {
-  renderSheet(
+  await renderSheet(
     makeClient({
       listSessionDevServers: jest.fn(async () => [
         vite,
@@ -663,10 +622,10 @@ it('separates project listeners from the session’s own', async () => {
 
 it('updates detected servers from the live snapshot without polling', async () => {
   const listSessionDevServers = jest.fn(async () => [vite]);
-  const view = renderSheet(makeClient({ listSessionDevServers }), { detectedServers: [] });
-  fireEvent.press(await screen.findByRole('tab', { name: 'Dev server' }));
+  const view = await renderSheet(makeClient({ listSessionDevServers }), { detectedServers: [] });
+  await fireEvent.press(await screen.findByRole('tab', { name: 'Dev server' }));
   expect(await screen.findByText(/No dev server running/)).toBeTruthy();
-  view.rerender(
+  await view.rerender(
     <StaticPreviewSheet
       client={makeClient({ listSessionDevServers })}
       projectId="project-one"
@@ -682,14 +641,14 @@ it('updates detected servers from the live snapshot without polling', async () =
 // The default tab is decided once the first state is known; a server that
 // starts later must not pull the folder root away from the user.
 it('keeps the folder root when a server starts after the sheet opened', async () => {
-  const view = renderSheet(makeClient(), { detectedServers: [] });
+  const view = await renderSheet(makeClient(), { detectedServers: [] });
   await screen.findByRole('button', { name: 'Open folder docs' });
   await waitFor(() =>
     expect(
       screen.getByRole('tab', { name: 'Static files' }).props.accessibilityState.selected,
     ).toBe(true),
   );
-  view.rerender(
+  await view.rerender(
     <StaticPreviewSheet
       client={makeClient()}
       projectId="project-one"
@@ -709,13 +668,13 @@ it('settles the folder tab without waiting for links when the Uplink is unavaila
     listPublicPreviewShares: jest.fn(() => new Promise<PublicPreviewShare[]>(() => undefined)),
   });
   // No fallback timeout: only the unavailable Uplink may settle the tab here.
-  const view = renderSheet(client, { detectedServers: [], settleTimeoutMs: 60_000 });
+  const view = await renderSheet(client, { detectedServers: [], settleTimeoutMs: 60_000 });
   await waitFor(() =>
     expect(
       screen.getByRole('tab', { name: 'Static files' }).props.accessibilityState.selected,
     ).toBe(true),
   );
-  view.rerender(
+  await view.rerender(
     <StaticPreviewSheet
       client={client}
       projectId="project-one"
@@ -730,7 +689,7 @@ it('settles the folder tab without waiting for links when the Uplink is unavaila
 
 // A list that never answers must not leave the sheet loading forever.
 it('decides the default tab after the timeout when a list hangs', async () => {
-  renderSheet(
+  await renderSheet(
     makeClient({
       listSessionDevServers: jest.fn(() => new Promise<SessionDevServer[]>(() => undefined)),
     }),
@@ -742,10 +701,10 @@ it('decides the default tab after the timeout when a list hangs', async () => {
 // A server that starts while the user walks the folders marks the server tab
 // but must not switch away from the explorer.
 it('keeps the folder explorer open when a server starts during browsing', async () => {
-  const view = renderSheet(makeClient(), { detectedServers: [] });
-  fireEvent.press(await screen.findByRole('button', { name: 'Open folder docs' }));
+  const view = await renderSheet(makeClient(), { detectedServers: [] });
+  await fireEvent.press(await screen.findByRole('button', { name: 'Open folder docs' }));
   await screen.findByRole('button', { name: 'Back to Repository' });
-  view.rerender(
+  await view.rerender(
     <StaticPreviewSheet
       client={makeClient()}
       projectId="project-one"
@@ -763,7 +722,7 @@ it('keeps the folder explorer open when a server starts during browsing', async 
 // them instead of showing the folders first and then jumping to the servers.
 it('shows no tab content until the polled servers decide the default', async () => {
   let resolve: (servers: SessionDevServer[]) => void = () => undefined;
-  renderSheet(
+  await renderSheet(
     makeClient({
       listSessionDevServers: jest.fn(
         () =>
@@ -785,7 +744,7 @@ it('shows no tab content until the polled servers decide the default', async () 
 // A Core without port detection reports null; the sheet then lists folders
 // only instead of an empty server section.
 it('lists folders only when Core has no port detection', async () => {
-  renderSheet(makeClient({ listSessionDevServers: jest.fn(async () => null) }));
+  await renderSheet(makeClient({ listSessionDevServers: jest.fn(async () => null) }));
   expect(await screen.findByRole('button', { name: 'Open folder dist' })).toBeTruthy();
   await waitFor(() => expect(screen.queryByRole('tab')).toBeNull());
 });
@@ -795,13 +754,13 @@ it('explains an Uplink internal error and allows retrying', async () => {
     .fn()
     .mockRejectedValueOnce(new Error('Uplink refused public preview: internal'))
     .mockResolvedValueOnce(portShare());
-  renderSheet(makeClient({ createSessionPortPreviewShare }));
-  fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
-  enableDetectedOnline();
+  await renderSheet(makeClient({ createSessionPortPreviewShare }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
+  await enableDetectedOnline();
   expect(
     await screen.findByText('Uplink could not create this link. Please try again later.'),
   ).toBeTruthy();
-  enableDetectedOnline();
+  await enableDetectedOnline();
   expect(await screen.findByText('https://vite.example')).toBeTruthy();
 });
 
@@ -813,9 +772,9 @@ it('shows progress while a public link is being created', async () => {
         resolve = done;
       }),
   );
-  renderSheet(makeClient({ createSessionPortPreviewShare }));
-  fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
-  enableDetectedOnline();
+  await renderSheet(makeClient({ createSessionPortPreviewShare }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
+  await enableDetectedOnline();
   expect(await screen.findByText('Creating link…')).toBeTruthy();
   expect(screen.getByRole('switch', { name: 'Local' }).props.accessibilityState.disabled).toBe(
     true,
@@ -830,19 +789,19 @@ it('shows progress while a public link is being created', async () => {
 // one step at a time rather than closing from the access step.
 it('steps back from the access step and out of nested folders on Android back', async () => {
   const onClose = jest.fn();
-  renderSheet(makeClient(), { onClose });
-  fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
+  await renderSheet(makeClient(), { onClose });
+  await fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
   expect(await screen.findByRole('switch', { name: 'Local' })).toBeTruthy();
-  act(() => screen.UNSAFE_getByType(Modal).props.onRequestClose());
+  await act(() => getNativeHost(screen, 'Modal').props.onRequestClose());
   expect(await screen.findByRole('button', { name: 'Vite on port 5173' })).toBeTruthy();
   expect(onClose).not.toHaveBeenCalled();
-  fireEvent.press(screen.getByRole('tab', { name: 'Static files' }));
-  fireEvent.press(await screen.findByRole('button', { name: 'Open folder docs' }));
+  await fireEvent.press(screen.getByRole('tab', { name: 'Static files' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Open folder docs' }));
   expect(await screen.findByRole('button', { name: 'Back to Repository' })).toBeTruthy();
-  act(() => screen.UNSAFE_getByType(Modal).props.onRequestClose());
+  await act(() => getNativeHost(screen, 'Modal').props.onRequestClose());
   expect(await screen.findByRole('button', { name: 'Preview the whole worktree' })).toBeTruthy();
   expect(onClose).not.toHaveBeenCalled();
-  act(() => screen.UNSAFE_getByType(Modal).props.onRequestClose());
+  await act(() => getNativeHost(screen, 'Modal').props.onRequestClose());
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
@@ -854,14 +813,14 @@ it('keeps a newly created link when the share list arrives late without it', asy
         resolveList = done;
       }),
   );
-  renderSheet(
+  await renderSheet(
     makeClient({
       listPublicPreviewShares,
       createSessionPortPreviewShare: jest.fn(async () => portShare()),
     }),
   );
-  fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
-  enableDetectedOnline();
+  await fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
+  await enableDetectedOnline();
   expect(await screen.findByText('https://vite.example')).toBeTruthy();
   await act(async () => {
     resolveList([]);
@@ -871,31 +830,33 @@ it('keeps a newly created link when the share list arrives late without it', asy
 
 it('keeps a local port access stoppable after its listener disappears', async () => {
   const stopLocalPreviewShare = jest.fn(async () => undefined);
-  renderSheet(
+  await renderSheet(
     makeClient({
       listSessionDevServers: jest.fn(async () => []),
       listSessionLocalPreviewShares: jest.fn(async () => [localShare]),
       stopLocalPreviewShare,
     }),
   );
-  fireEvent.press(await screen.findByRole('button', { name: 'Show link for port 5173' }));
-  fireEvent.press(await screen.findByRole('switch', { name: 'Local' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Show link for port 5173' }));
+  await fireEvent.press(await screen.findByRole('switch', { name: 'Local' }));
   await waitFor(() => expect(stopLocalPreviewShare).toHaveBeenCalledWith(localShare.id));
 });
 
 it('reuses the public link when local access is unreachable and both accesses exist', async () => {
   const createSessionPortPreviewShare = jest.fn();
-  const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: Share.sharedAction });
-  renderSheet(
+  const share = jest
+    .spyOn(Share, 'share')
+    .mockResolvedValue({ action: Share.sharedAction, activityType: undefined });
+  await renderSheet(
     makeClient({
       listSessionLocalPreviewShares: jest.fn(async () => [localShare]),
       listPublicPreviewShares: jest.fn(async () => [portShare()]),
       createSessionPortPreviewShare,
     }),
   );
-  fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
   await screen.findByText('https://vite.example');
-  fireEvent.press(screen.getByRole('link', { name: 'Open in browser' }));
+  await fireEvent.press(screen.getByRole('link', { name: 'Open in browser' }));
   await waitFor(() => expect(openLocalPreview).toHaveBeenCalled());
   const fallback = jest.mocked(openLocalPreview).mock.calls[0]![2];
   await act(async () => fallback());
@@ -906,7 +867,7 @@ it('reuses the public link when local access is unreachable and both accesses ex
 it('replaces a cached local access revoked by Core before opening', async () => {
   const replacement = { ...localShare, id: 'local-new', url: 'http://server:8101/' };
   const createSessionLocalPreviewShare = jest.fn(async () => replacement);
-  renderSheet(
+  await renderSheet(
     makeClient({
       listSessionLocalPreviewShares: jest
         .fn()
@@ -916,8 +877,8 @@ it('replaces a cached local access revoked by Core before opening', async () => 
     }),
   );
   await screen.findByText('On network');
-  fireEvent.press(screen.getByRole('button', { name: 'Vite on port 5173' }));
-  fireEvent.press(screen.getByRole('link', { name: 'Open in browser' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Vite on port 5173' }));
+  await fireEvent.press(screen.getByRole('link', { name: 'Open in browser' }));
   await waitFor(() =>
     expect(openLocalPreview).toHaveBeenCalledWith(
       replacement,
@@ -929,16 +890,18 @@ it('replaces a cached local access revoked by Core before opening', async () => 
 });
 
 it('does not share a locked PIN from the unreachable-local fallback', async () => {
-  const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: Share.sharedAction });
-  renderSheet(
+  const share = jest
+    .spyOn(Share, 'share')
+    .mockResolvedValue({ action: Share.sharedAction, activityType: undefined });
+  await renderSheet(
     makeClient({
       listSessionLocalPreviewShares: jest.fn(async () => [localShare]),
       listPublicPreviewShares: jest.fn(async () => [portShare({ pinLocked: true })]),
     }),
   );
-  fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
   await screen.findByText('https://vite.example');
-  fireEvent.press(screen.getByRole('link', { name: 'Open in browser' }));
+  await fireEvent.press(screen.getByRole('link', { name: 'Open in browser' }));
   await waitFor(() => expect(openLocalPreview).toHaveBeenCalled());
   await act(async () => jest.mocked(openLocalPreview).mock.calls[0]![2]());
   expect(share).not.toHaveBeenCalled();
@@ -952,20 +915,22 @@ it('does not share a locked PIN from the unreachable-local fallback', async () =
 it('checks the updated PIN lock when a delayed network-dialog action is selected', async () => {
   jest.useFakeTimers();
   try {
-    const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: Share.sharedAction });
+    const share = jest
+      .spyOn(Share, 'share')
+      .mockResolvedValue({ action: Share.sharedAction, activityType: undefined });
     const listPublicPreviewShares = jest
       .fn()
       .mockResolvedValueOnce([portShare()])
       .mockResolvedValue([portShare({ pinLocked: true })]);
-    renderSheet(
+    await renderSheet(
       makeClient({
         listSessionLocalPreviewShares: jest.fn(async () => [localShare]),
         listPublicPreviewShares,
       }),
     );
-    fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
     await screen.findByText('https://vite.example');
-    fireEvent.press(screen.getByRole('link', { name: 'Open in browser' }));
+    await fireEvent.press(screen.getByRole('link', { name: 'Open in browser' }));
     await waitFor(() => expect(openLocalPreview).toHaveBeenCalled());
     const fallback = jest.mocked(openLocalPreview).mock.calls[0]![2];
     await act(async () => {
@@ -988,7 +953,7 @@ it('checks the updated PIN lock when a delayed network-dialog action is selected
 
 it('directs a second folder to its existing public link and blocks fallback creation', async () => {
   const createSessionStaticPreviewShare = jest.fn();
-  renderSheet(
+  await renderSheet(
     makeClient({
       listPublicPreviewShares: jest.fn(async () => [folderShare()]),
       createSessionStaticPreviewShare,
@@ -999,22 +964,22 @@ it('directs a second folder to its existing public link and blocks fallback crea
       })),
     }),
   );
-  fireEvent.press(await screen.findByRole('tab', { name: 'Static files' }));
+  await fireEvent.press(await screen.findByRole('tab', { name: 'Static files' }));
   await screen.findByRole('button', { name: 'Shared folder dist' });
-  fireEvent.press(await screen.findByRole('button', { name: 'Open folder docs' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Open folder docs' }));
   const docs = await screen.findByRole('button', { name: 'Preview folder docs' });
   await waitFor(() => expect(docs.props.accessibilityState.disabled).toBe(false));
-  fireEvent.press(docs);
+  await fireEvent.press(docs);
   expect(await screen.findByRole('button', { name: 'Manage existing folder link' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Create link with PIN' })).toBeNull();
-  fireEvent.press(screen.getByRole('button', { name: 'Open in browser' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Open in browser' }));
   await waitFor(() => expect(openLocalPreview).toHaveBeenCalled());
   await act(async () => jest.mocked(openLocalPreview).mock.calls[0]![2]());
   expect(createSessionStaticPreviewShare).not.toHaveBeenCalled();
   expect(
     screen.getByText('Stop the existing public folder link before sharing another folder.'),
   ).toBeTruthy();
-  fireEvent.press(screen.getByRole('button', { name: 'Manage existing folder link' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Manage existing folder link' }));
   expect(await screen.findByText('https://dist.example')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Stop sharing' })).toBeTruthy();
 });
@@ -1083,7 +1048,7 @@ describe('managed dev servers', () => {
   // The sandbox port is internal: the block names the server and its network
   // address, and its listener does not show up again as an unmanaged server.
   it('shows each server with its state and both accesses, apart from unmanaged listeners', async () => {
-    renderSheet(managedClient([demo()]));
+    await renderSheet(managedClient([demo()]));
     expect(await screen.findByText('Curtis Demo')).toBeTruthy();
     expect(screen.getAllByText('Running')).toHaveLength(2);
     expect(screen.getByText('verity.local:8104')).toBeTruthy();
@@ -1108,13 +1073,13 @@ describe('managed dev servers', () => {
     const approveManagedDevServer = jest.fn(async () => []);
     const setManagedDevServerLocal = jest.fn(async () => demo());
     const alert = answer('Allow');
-    renderSheet(
+    await renderSheet(
       managedClient([demo({ approved: false, instance: null, secretBindings, providerSnapshot })], {
         approveManagedDevServer,
         setManagedDevServerLocal,
       }),
     );
-    fireEvent.press(await screen.findByRole('switch', { name: 'Local for Curtis Demo' }));
+    await fireEvent.press(await screen.findByRole('switch', { name: 'Local for Curtis Demo' }));
     await waitFor(() =>
       expect(setManagedDevServerLocal).toHaveBeenCalledWith('session-one', 'srv-1', true),
     );
@@ -1140,7 +1105,7 @@ describe('managed dev servers', () => {
     const approveManagedDevServer = jest.fn(async () => []);
     const setManagedDevServerLocal = jest.fn(async () => demo());
     const alert = answer('Allow');
-    renderSheet(
+    await renderSheet(
       managedClient(
         [
           demo({
@@ -1152,7 +1117,7 @@ describe('managed dev servers', () => {
         { approveManagedDevServer, setManagedDevServerLocal },
       ),
     );
-    fireEvent.press(await screen.findByRole('switch', { name: 'Local for Curtis Demo' }));
+    await fireEvent.press(await screen.findByRole('switch', { name: 'Local for Curtis Demo' }));
     expect(
       await screen.findByText(
         'The secret provider cannot be verified. Refresh or update Verity before approving.',
@@ -1184,15 +1149,15 @@ describe('managed dev servers', () => {
       );
     const controlManagedDevServer = jest.fn(async () => demo());
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-    renderSheet(
+    await renderSheet(
       managedClient([server], {
         listManagedDevServers,
         approveManagedDevServer,
         controlManagedDevServer,
       }),
     );
-    fireEvent.press(await screen.findByRole('button', { name: /Curtis Demo, Crashed/u }));
-    fireEvent.press(await screen.findByRole('button', { name: 'Start again' }));
+    await fireEvent.press(await screen.findByRole('button', { name: /Curtis Demo, Crashed/u }));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Start again' }));
     await waitFor(() => expect(alert).toHaveBeenCalledTimes(1));
     expect(alert.mock.calls[0]?.[1]).toContain('p / c');
     // The visible project and config can stay the same after a connection changes.
@@ -1209,7 +1174,7 @@ describe('managed dev servers', () => {
     expect(controlManagedDevServer).not.toHaveBeenCalled();
     await waitFor(() => expect(listManagedDevServers.mock.calls.length).toBeGreaterThan(1));
     expect(approveManagedDevServer).toHaveBeenCalledTimes(1);
-    fireEvent.press(screen.getByRole('button', { name: 'Start again' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Start again' }));
     await waitFor(() => expect(alert).toHaveBeenCalledTimes(2));
     expect(alert.mock.calls[1]?.[1]).toContain('p / c');
     await act(async () =>
@@ -1224,10 +1189,10 @@ describe('managed dev servers', () => {
   it('does not turn Local on when the operator cancels the approval', async () => {
     const setManagedDevServerLocal = jest.fn();
     answer('Cancel');
-    renderSheet(
+    await renderSheet(
       managedClient([demo({ approved: false, instance: null })], { setManagedDevServerLocal }),
     );
-    fireEvent.press(await screen.findByRole('switch', { name: 'Local for Curtis Demo' }));
+    await fireEvent.press(await screen.findByRole('switch', { name: 'Local for Curtis Demo' }));
     await waitFor(() => expect(Alert.alert).toHaveBeenCalled());
     expect(setManagedDevServerLocal).not.toHaveBeenCalled();
   });
@@ -1236,8 +1201,8 @@ describe('managed dev servers', () => {
   it('turns Local off without asking', async () => {
     const setManagedDevServerLocal = jest.fn(async () => demo());
     const alert = jest.spyOn(Alert, 'alert');
-    renderSheet(managedClient([demo()], { setManagedDevServerLocal }));
-    fireEvent.press(await screen.findByRole('switch', { name: 'Local for Curtis Demo' }));
+    await renderSheet(managedClient([demo()], { setManagedDevServerLocal }));
+    await fireEvent.press(await screen.findByRole('switch', { name: 'Local for Curtis Demo' }));
     await waitFor(() =>
       expect(setManagedDevServerLocal).toHaveBeenCalledWith('session-one', 'srv-1', false),
     );
@@ -1245,8 +1210,8 @@ describe('managed dev servers', () => {
   });
 
   it('opens the local address straight from the block', async () => {
-    renderSheet(managedClient([demo()]));
-    fireEvent.press(await screen.findByRole('link', { name: 'Open Curtis Demo on your network' }));
+    await renderSheet(managedClient([demo()]));
+    await openCurtisNetworkPreview();
     await waitFor(() =>
       expect(openLocalPreview).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'local-share-1', url: 'http://verity.local:8104/' }),
@@ -1260,7 +1225,7 @@ describe('managed dev servers', () => {
   it('opens a managed response without localShareId by finding the real local share', async () => {
     const server = demo();
     delete server.instance!.localShareId;
-    renderSheet(
+    await renderSheet(
       managedClient([server], {
         listSessionLocalPreviewShares: jest.fn(async () => [
           { ...localShare, id: 'another-access', targetPort: server.instance!.sandboxPort },
@@ -1268,7 +1233,7 @@ describe('managed dev servers', () => {
         ]),
       }),
     );
-    fireEvent.press(await screen.findByRole('link', { name: 'Open Curtis Demo on your network' }));
+    await openCurtisNetworkPreview();
     await waitFor(() =>
       expect(openLocalPreview).toHaveBeenCalledWith(
         expect.objectContaining({ id: localShare.id, url: server.instance!.url }),
@@ -1285,10 +1250,10 @@ describe('managed dev servers', () => {
     const createSessionPortPreviewShare = jest.fn(async () => link());
     const controlManagedDevServer = jest.fn();
     answer('24 hours');
-    renderSheet(
+    await renderSheet(
       managedClient([demo()], { createSessionPortPreviewShare, controlManagedDevServer }),
     );
-    fireEvent.press(await screen.findByRole('switch', { name: 'Online sharing for Curtis Demo' }));
+    await toggleCurtisOnlineSharing();
     await waitFor(() =>
       expect(createSessionPortPreviewShare).toHaveBeenCalledWith('session-one', {
         targetPort: 41000,
@@ -1319,14 +1284,14 @@ describe('managed dev servers', () => {
     const controlManagedDevServer = jest.fn(async () => running);
     const createSessionPortPreviewShare = jest.fn(async () => link());
     answer('1 hour');
-    renderSheet(
+    await renderSheet(
       managedClient([stopped], {
         listManagedDevServers,
         controlManagedDevServer,
         createSessionPortPreviewShare,
       }),
     );
-    fireEvent.press(await screen.findByRole('switch', { name: 'Online sharing for Curtis Demo' }));
+    await toggleCurtisOnlineSharing();
     await waitFor(() => expect(createSessionPortPreviewShare).toHaveBeenCalled());
     expect(controlManagedDevServer).toHaveBeenCalledWith('session-one', 'srv-1', 'start', {
       local: false,
@@ -1336,7 +1301,7 @@ describe('managed dev servers', () => {
   it('approves for Online sharing without opening the server locally', async () => {
     const approveManagedDevServer = jest.fn(async () => []);
     answer('1 hour', 'Share');
-    renderSheet(
+    await renderSheet(
       managedClient(
         [
           demo({
@@ -1350,7 +1315,7 @@ describe('managed dev servers', () => {
         },
       ),
     );
-    fireEvent.press(await screen.findByRole('switch', { name: 'Online sharing for Curtis Demo' }));
+    await toggleCurtisOnlineSharing();
     await waitFor(() =>
       expect(approveManagedDevServer).toHaveBeenCalledWith(
         'session-one',
@@ -1376,7 +1341,7 @@ describe('managed dev servers', () => {
     const running = demo({ instance: { ...demo().instance!, url: null, localOn: false } });
     const controlManagedDevServer = jest.fn(async () => running);
     answer('1 hour');
-    renderSheet(
+    await renderSheet(
       managedClient([stopped], {
         listManagedDevServers: jest
           .fn()
@@ -1388,7 +1353,7 @@ describe('managed dev servers', () => {
         }),
       }),
     );
-    fireEvent.press(await screen.findByRole('switch', { name: 'Online sharing for Curtis Demo' }));
+    await toggleCurtisOnlineSharing();
     await waitFor(() =>
       expect(controlManagedDevServer).toHaveBeenCalledWith('session-one', 'srv-1', 'stop', {
         onlyIfUnshared: true,
@@ -1404,7 +1369,7 @@ describe('managed dev servers', () => {
     const controlManagedDevServer = jest.fn(async () => running);
     const createSessionPortPreviewShare = jest.fn(async () => link());
     answer('1 hour');
-    renderSheet(
+    await renderSheet(
       managedClient([changed], {
         controlManagedDevServer,
         createSessionPortPreviewShare,
@@ -1414,7 +1379,7 @@ describe('managed dev servers', () => {
           .mockResolvedValue([running]),
       }),
     );
-    fireEvent.press(await screen.findByRole('switch', { name: 'Online sharing for Curtis Demo' }));
+    await toggleCurtisOnlineSharing();
     await waitFor(() => expect(createSessionPortPreviewShare).toHaveBeenCalled());
     expect(controlManagedDevServer).toHaveBeenCalledWith('session-one', 'srv-1', 'start', {
       local: false,
@@ -1440,10 +1405,10 @@ describe('managed dev servers', () => {
       .mockResolvedValue(server);
     const createSessionPortPreviewShare = jest.fn();
     answer('1 hour');
-    renderSheet(
+    await renderSheet(
       managedClient([server], { controlManagedDevServer, createSessionPortPreviewShare }),
     );
-    fireEvent.press(await screen.findByRole('switch', { name: 'Online sharing for Curtis Demo' }));
+    await toggleCurtisOnlineSharing();
     await waitFor(() =>
       expect(controlManagedDevServer).toHaveBeenCalledWith('session-one', 'srv-1', 'stop', {
         onlyIfUnshared: true,
@@ -1455,7 +1420,7 @@ describe('managed dev servers', () => {
   it('allows stopping a link while it is still being created', async () => {
     const stopPublicPreviewShare = jest.fn(async () => {});
     answer('Stop sharing');
-    renderSheet(
+    await renderSheet(
       managedClient([demo()], {
         listPublicPreviewShares: jest.fn(async () => [
           link({ state: 'creating', publicOrigin: null }),
@@ -1466,7 +1431,7 @@ describe('managed dev servers', () => {
     const toggle = await screen.findByRole('switch', { name: 'Online sharing for Curtis Demo' });
     await waitFor(() => expect(toggle.props.accessibilityState.checked).toBe(true));
     expect(toggle.props.accessibilityState.disabled).toBe(false);
-    fireEvent.press(toggle);
+    await fireEvent.press(toggle);
     await waitFor(() => expect(stopPublicPreviewShare).toHaveBeenCalledWith('link-1'));
   });
 
@@ -1478,15 +1443,15 @@ describe('managed dev servers', () => {
     const first = demo();
     const second = demo({ id: 'srv-2', name: 'API' });
     const setManagedDevServerLocal = jest.fn(async () => pending);
-    renderSheet(managedClient([first, second], { setManagedDevServerLocal }));
-    fireEvent.press(await screen.findByRole('switch', { name: 'Local for Curtis Demo' }));
+    await renderSheet(managedClient([first, second], { setManagedDevServerLocal }));
+    await fireEvent.press(await screen.findByRole('switch', { name: 'Local for Curtis Demo' }));
     const other = screen.getByRole('switch', { name: 'Local for API' });
     expect(other.props.accessibilityState.disabled).toBe(true);
     expect(
       screen.getByRole('switch', { name: 'Local for API on port 3000' }).props.accessibilityState
         .disabled,
     ).toBe(true);
-    fireEvent.press(other);
+    await fireEvent.press(other);
     expect(setManagedDevServerLocal).toHaveBeenCalledTimes(1);
     await act(async () => complete(first));
     await waitFor(() =>
@@ -1507,14 +1472,14 @@ describe('managed dev servers', () => {
     const controlManagedDevServer = jest.fn(async () => server);
     const createSessionPortPreviewShare = jest.fn();
     answer('1 hour', 'Share');
-    renderSheet(
+    await renderSheet(
       managedClient([server], {
         approveManagedDevServer,
         controlManagedDevServer,
         createSessionPortPreviewShare,
       }),
     );
-    fireEvent.press(await screen.findByRole('switch', { name: 'Online sharing for Curtis Demo' }));
+    await toggleCurtisOnlineSharing();
     await waitFor(() =>
       expect(controlManagedDevServer).toHaveBeenCalledWith('session-one', 'srv-1', 'stop', {
         onlyIfUnshared: true,
@@ -1525,10 +1490,12 @@ describe('managed dev servers', () => {
 
   it('shows failed Local publication in the overview and details', async () => {
     const detail = 'No network ports available';
-    renderSheet(managedClient([demo({ instance: { ...demo().instance!, url: null, detail } })]));
+    await renderSheet(
+      managedClient([demo({ instance: { ...demo().instance!, url: null, detail } })]),
+    );
     expect(await screen.findByText(detail)).toBeTruthy();
     expect(screen.queryByText('Starting on your network…')).toBeNull();
-    fireEvent.press(screen.getByRole('button', { name: /Curtis Demo, Running\. Details/u }));
+    await fireEvent.press(screen.getByRole('button', { name: /Curtis Demo, Running\. Details/u }));
     expect(await screen.findByText(detail)).toBeTruthy();
   });
 
@@ -1536,7 +1503,7 @@ describe('managed dev servers', () => {
     const server = demo({ instance: { ...demo().instance!, url: null, localOn: false } });
     const controlManagedDevServer = jest.fn(async () => server);
     answer('1 hour');
-    renderSheet(
+    await renderSheet(
       managedClient([server], {
         controlManagedDevServer,
         createSessionPortPreviewShare: jest.fn(async () => {
@@ -1544,7 +1511,7 @@ describe('managed dev servers', () => {
         }),
       }),
     );
-    fireEvent.press(await screen.findByRole('switch', { name: 'Online sharing for Curtis Demo' }));
+    await toggleCurtisOnlineSharing();
     await waitFor(() =>
       expect(controlManagedDevServer).toHaveBeenCalledWith('session-one', 'srv-1', 'stop', {
         onlyIfUnshared: true,
@@ -1555,10 +1522,10 @@ describe('managed dev servers', () => {
   it('requires consent to LAN exposure before sharing online on an older Core', async () => {
     const createSessionPortPreviewShare = jest.fn(async () => link());
     const alert = answer('1 hour', 'Cancel');
-    renderSheet(
+    await renderSheet(
       managedClient([demo({ accessSwitches: undefined })], { createSessionPortPreviewShare }),
     );
-    fireEvent.press(await screen.findByRole('switch', { name: 'Online sharing for Curtis Demo' }));
+    await toggleCurtisOnlineSharing();
     await waitFor(() =>
       expect(alert).toHaveBeenCalledWith(
         'Share online and on your network?',
@@ -1585,14 +1552,14 @@ describe('managed dev servers', () => {
     const controlManagedDevServer = jest.fn(async () => stopped);
     const createSessionPortPreviewShare = jest.fn(async () => link());
     answer('1 hour');
-    renderSheet(
+    await renderSheet(
       managedClient([stopped], {
         listManagedDevServers: jest.fn(async () => [stopped]),
         controlManagedDevServer,
         createSessionPortPreviewShare,
       }),
     );
-    fireEvent.press(await screen.findByRole('switch', { name: 'Online sharing for Curtis Demo' }));
+    await toggleCurtisOnlineSharing();
     await waitFor(() =>
       expect(controlManagedDevServer).toHaveBeenCalledWith('session-one', 'srv-1', 'stop', {
         onlyIfUnshared: true,
@@ -1619,7 +1586,7 @@ describe('managed dev servers', () => {
     const controlManagedDevServer = jest.fn(async () => starting);
     const createSessionPortPreviewShare = jest.fn(async () => link());
     answer('1 hour');
-    const view = renderSheet(
+    const view = await renderSheet(
       managedClient([stopped], {
         listManagedDevServers: jest
           .fn()
@@ -1629,13 +1596,13 @@ describe('managed dev servers', () => {
         createSessionPortPreviewShare,
       }),
     );
-    fireEvent.press(await screen.findByRole('switch', { name: 'Online sharing for Curtis Demo' }));
+    await toggleCurtisOnlineSharing();
     await waitFor(() =>
       expect(controlManagedDevServer).toHaveBeenCalledWith('session-one', 'srv-1', 'start', {
         local: false,
       }),
     );
-    view.unmount();
+    await view.unmount();
     await waitFor(
       () =>
         expect(controlManagedDevServer).toHaveBeenCalledWith('session-one', 'srv-1', 'stop', {
@@ -1656,8 +1623,8 @@ describe('managed dev servers', () => {
     const alert = answer(
       ...(seconds > 86400 ? ['More durations', String(label)] : [String(label)]),
     );
-    renderSheet(managedClient([demo()], { createSessionPortPreviewShare }));
-    fireEvent.press(await screen.findByRole('switch', { name: 'Online sharing for Curtis Demo' }));
+    await renderSheet(managedClient([demo()], { createSessionPortPreviewShare }));
+    await toggleCurtisOnlineSharing();
     await waitFor(() =>
       expect(createSessionPortPreviewShare).toHaveBeenCalledWith(
         'session-one',
@@ -1674,10 +1641,8 @@ describe('managed dev servers', () => {
     try {
       const createSessionPortPreviewShare = jest.fn(async () => link());
       const alert = answer('Cancel');
-      renderSheet(managedClient([demo()], { createSessionPortPreviewShare }));
-      fireEvent.press(
-        await screen.findByRole('switch', { name: 'Online sharing for Curtis Demo' }),
-      );
+      await renderSheet(managedClient([demo()], { createSessionPortPreviewShare }));
+      await toggleCurtisOnlineSharing();
       await waitFor(() => expect(alert).toHaveBeenCalled());
       expect(alert.mock.calls[0]![2]!.some((button) => button.text === 'Cancel')).toBe(true);
       expect(createSessionPortPreviewShare).not.toHaveBeenCalled();
@@ -1711,7 +1676,7 @@ describe('managed dev servers', () => {
     const stopPublicPreviewShare = jest.fn(async () => {});
     const controlManagedDevServer = jest.fn(async () => running);
     answer('1 hour');
-    const view = renderSheet(
+    const view = await renderSheet(
       managedClient([stopped], {
         listManagedDevServers,
         createSessionPortPreviewShare,
@@ -1719,13 +1684,13 @@ describe('managed dev servers', () => {
         controlManagedDevServer,
       }),
     );
-    fireEvent.press(await screen.findByRole('switch', { name: 'Online sharing for Curtis Demo' }));
+    await toggleCurtisOnlineSharing();
     await waitFor(() =>
       phase === 'list'
         ? expect(listManagedDevServers).toHaveBeenCalledTimes(2)
         : expect(createSessionPortPreviewShare).toHaveBeenCalled(),
     );
-    view.unmount();
+    await view.unmount();
     await act(async () => {
       complete(phase === 'list' ? [running] : link());
     });
@@ -1741,7 +1706,7 @@ describe('managed dev servers', () => {
   // A link the Uplink has not given an address yet is already on; pressing the
   // switch again must not create a second one.
   it('shows a link without an address yet as being created', async () => {
-    renderSheet(
+    await renderSheet(
       managedClient([demo()], {
         listPublicPreviewShares: jest.fn(async () => [
           link({ state: 'creating', publicOrigin: null }),
@@ -1762,8 +1727,10 @@ describe('managed dev servers', () => {
     delete server.instance!.localOn;
     const controlManagedDevServer = jest.fn(async () => server);
     const setManagedDevServerLocal = jest.fn();
-    renderSheet(managedClient([server], { controlManagedDevServer, setManagedDevServerLocal }));
-    fireEvent.press(await screen.findByRole('switch', { name: 'Local for Curtis Demo' }));
+    await renderSheet(
+      managedClient([server], { controlManagedDevServer, setManagedDevServerLocal }),
+    );
+    await fireEvent.press(await screen.findByRole('switch', { name: 'Local for Curtis Demo' }));
     await waitFor(() =>
       expect(controlManagedDevServer).toHaveBeenCalledWith('session-one', 'srv-1', 'stop'),
     );
@@ -1774,13 +1741,13 @@ describe('managed dev servers', () => {
     const approveManagedDevServer = jest.fn(async () => []);
     const controlManagedDevServer = jest.fn(async () => demo());
     answer('Allow');
-    renderSheet(
+    await renderSheet(
       managedClient([demo({ accessSwitches: undefined, approved: false, instance: null })], {
         approveManagedDevServer,
         controlManagedDevServer,
       }),
     );
-    fireEvent.press(await screen.findByRole('switch', { name: 'Local for Curtis Demo' }));
+    await fireEvent.press(await screen.findByRole('switch', { name: 'Local for Curtis Demo' }));
     await waitFor(() =>
       expect(controlManagedDevServer).toHaveBeenCalledWith('session-one', 'srv-1', 'start'),
     );
@@ -1793,16 +1760,16 @@ describe('managed dev servers', () => {
   });
 
   it('shows the public link, opens it with the PIN, and copies the PIN', async () => {
-    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
-    renderSheet(
+    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    await renderSheet(
       managedClient([demo()], { listPublicPreviewShares: jest.fn(async () => [link()]) }),
     );
-    fireEvent.press(
+    await fireEvent.press(
       await screen.findByRole('link', { name: 'Open the public link of Curtis Demo' }),
     );
     expect(open).toHaveBeenCalledWith('https://ene41q3je23zkvpa.share.verity.build/?pin=268080');
     expect(screen.getByText('ene41q…share.verity.build')).toBeTruthy();
-    fireEvent.press(screen.getByRole('button', { name: 'Copy PIN 2 6 8 0 8 0' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Copy PIN 2 6 8 0 8 0' }));
     await waitFor(() => expect(Clipboard.setStringAsync).toHaveBeenCalledWith('268080'));
   });
 
@@ -1811,7 +1778,7 @@ describe('managed dev servers', () => {
   it('asks before Online sharing turns off and then stops the link', async () => {
     const stopPublicPreviewShare = jest.fn(async () => undefined);
     answer('Stop sharing');
-    renderSheet(
+    await renderSheet(
       managedClient([demo()], {
         listPublicPreviewShares: jest.fn(async () => [link()]),
         stopPublicPreviewShare,
@@ -1826,13 +1793,13 @@ describe('managed dev servers', () => {
           .accessibilityState.checked,
       ).toBe(true),
     );
-    fireEvent.press(screen.getByRole('switch', { name: 'Online sharing for Curtis Demo' }));
+    await fireEvent.press(screen.getByRole('switch', { name: 'Online sharing for Curtis Demo' }));
     await waitFor(() => expect(stopPublicPreviewShare).toHaveBeenCalledWith('link-1'));
   });
 
   it('offers Premium instead of the Online sharing switch without entitlement', async () => {
     const onOpenSettings = jest.fn();
-    renderSheet(
+    await renderSheet(
       managedClient([demo()], {
         getPreviewCapabilities: jest.fn(async () => ({
           publicSharing: 'premium-required' as const,
@@ -1840,7 +1807,7 @@ describe('managed dev servers', () => {
       }),
       { onOpenSettings },
     );
-    fireEvent.press(
+    await fireEvent.press(
       await screen.findByRole('button', {
         name: 'Manage Online sharing in Verity Premium',
       }),
@@ -1850,7 +1817,7 @@ describe('managed dev servers', () => {
   });
 
   it('marks a server the agent started without approval as not shared yet', async () => {
-    renderSheet(
+    await renderSheet(
       managedClient([
         demo({
           approved: false,
@@ -1875,13 +1842,13 @@ describe('managed dev servers', () => {
         detail: 'The server exited with code 1',
       },
     });
-    renderSheet(managedClient([crashed]), { onAskAgent });
-    fireEvent.press(
+    await renderSheet(managedClient([crashed]), { onAskAgent });
+    await fireEvent.press(
       await screen.findByRole('button', { name: /Curtis Demo, Crashed\. View output/u }),
     );
     expect(await screen.findByText('LAST OUTPUT')).toBeTruthy();
     expect(await screen.findByText('Listening')).toBeTruthy();
-    fireEvent.press(screen.getByRole('button', { name: 'Ask the agent to fix it' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Ask the agent to fix it' }));
     expect(onAskAgent).toHaveBeenCalledWith(
       expect.stringContaining('verity-dev-server logs "Curtis Demo"'),
     );
@@ -1896,7 +1863,7 @@ describe('managed dev servers', () => {
     const stopPublicPreviewShare = jest.fn(async () => pending);
     const setManagedDevServerLocal = jest.fn();
     answer('Stop sharing');
-    renderSheet(
+    await renderSheet(
       managedClient([demo()], {
         listPublicPreviewShares: jest.fn(async () => [link()]),
         stopPublicPreviewShare,
@@ -1904,16 +1871,16 @@ describe('managed dev servers', () => {
       }),
     );
     await screen.findByRole('link', { name: 'Open the public link of Curtis Demo' });
-    fireEvent.press(screen.getByRole('button', { name: /Curtis Demo, Running\. Details/u }));
-    fireEvent.press(await screen.findByRole('button', { name: 'Stop' }));
+    await fireEvent.press(screen.getByRole('button', { name: /Curtis Demo, Running\. Details/u }));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Stop' }));
     await waitFor(() => expect(stopPublicPreviewShare).toHaveBeenCalled());
     expect(screen.getByRole('button', { name: 'Restart' }).props.accessibilityState.disabled).toBe(
       true,
     );
-    fireEvent.press(screen.getByRole('button', { name: 'Back to preview targets' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Back to preview targets' }));
     const toggle = screen.getByRole('switch', { name: 'Local for Curtis Demo' });
     expect(toggle.props.accessibilityState.disabled).toBe(true);
-    fireEvent.press(toggle);
+    await fireEvent.press(toggle);
     expect(setManagedDevServerLocal).not.toHaveBeenCalled();
     await act(async () => complete());
   });
@@ -1922,7 +1889,7 @@ describe('managed dev servers', () => {
     const stopPublicPreviewShare = jest.fn(async () => undefined);
     const controlManagedDevServer = jest.fn(async () => demo());
     answer('Stop sharing');
-    renderSheet(
+    await renderSheet(
       managedClient([demo()], {
         listPublicPreviewShares: jest.fn(async () => [link()]),
         stopPublicPreviewShare,
@@ -1930,8 +1897,8 @@ describe('managed dev servers', () => {
       }),
     );
     await screen.findByRole('link', { name: 'Open the public link of Curtis Demo' });
-    fireEvent.press(screen.getByRole('button', { name: /Curtis Demo, Running\. Details/u }));
-    fireEvent.press(await screen.findByRole('button', { name: 'Stop' }));
+    await fireEvent.press(screen.getByRole('button', { name: /Curtis Demo, Running\. Details/u }));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Stop' }));
     await waitFor(() =>
       expect(controlManagedDevServer).toHaveBeenCalledWith('session-one', 'srv-1', 'stop'),
     );
@@ -1940,8 +1907,8 @@ describe('managed dev servers', () => {
 
   it('asks the agent to save an unmanaged server as an entry', async () => {
     const onAskAgent = jest.fn();
-    renderSheet(managedClient([demo()]), { onAskAgent });
-    fireEvent.press(await screen.findByRole('button', { name: 'Save API as an entry' }));
+    await renderSheet(managedClient([demo()]), { onAskAgent });
+    await fireEvent.press(await screen.findByRole('button', { name: 'Save API as an entry' }));
     expect(onAskAgent).toHaveBeenCalledWith(expect.stringContaining('verity-dev-server add'));
   });
 });
@@ -1950,16 +1917,16 @@ it('explains first online sharing before publishing and Ask in chat cancels', as
   await AsyncStorage.removeItem('verity.hints.v1.preview-and-sharing');
   const createSessionPortPreviewShare = jest.fn(async () => portShare());
   const onAskHelp = jest.fn();
-  renderSheet(makeClient({ createSessionPortPreviewShare }), { onAskHelp });
-  fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
+  await renderSheet(makeClient({ createSessionPortPreviewShare }), { onAskHelp });
+  await fireEvent.press(await screen.findByRole('button', { name: 'Vite on port 5173' }));
   jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
     buttons?.find((button) => button.text === '1 hour')?.onPress?.();
   });
   await screen.findByRole('switch', { name: 'Online sharing' });
-  fireEvent.press(screen.getByRole('switch', { name: 'Online sharing' }));
+  await fireEvent.press(screen.getByRole('switch', { name: 'Online sharing' }));
   await screen.findByText('Ask in chat');
   expect(createSessionPortPreviewShare).not.toHaveBeenCalled();
-  fireEvent.press(screen.getByText('Ask in chat'));
+  await fireEvent.press(screen.getByText('Ask in chat'));
   await waitFor(() =>
     expect(onAskHelp).toHaveBeenCalledWith('How does Shared online preview sharing work?'),
   );

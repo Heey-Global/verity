@@ -60,8 +60,8 @@ function fakeClient() {
   return { client: { networkShares } as unknown as VerityClient, networkShares };
 }
 
-const pane = (client: VerityClient, folders = FOLDERS) =>
-  render(
+const pane = async (client: VerityClient, folders = FOLDERS) =>
+  await render(
     <NetworkSharesPane
       client={client}
       projectId="p1"
@@ -78,7 +78,7 @@ const menuLabels = () =>
   screen.getAllByRole('menuitem').map((item) => item.props.accessibilityLabel as string);
 
 describe('Network shares tab', () => {
-  it('appears only while a folder can be read', () => {
+  it('appears only while a folder can be read', async () => {
     const tabs = (shares: boolean) => (
       <FileRootTabs
         codeIcon="folder"
@@ -93,9 +93,9 @@ describe('Network shares tab', () => {
         onShares={() => {}}
       />
     );
-    const view = render(tabs(false));
+    const view = await render(tabs(false));
     expect(screen.queryByLabelText('Network shares')).toBeNull();
-    view.rerender(tabs(true));
+    await view.rerender(tabs(true));
     expect(screen.getByLabelText('Network shares')).toBeTruthy();
     // No level, or a folder whose share moved, keeps the tab away.
     expect(
@@ -103,9 +103,9 @@ describe('Network shares tab', () => {
     ).toEqual([]);
   });
 
-  it('lists the folders with the person’s level and no menu of their own, like Drive’s links', () => {
+  it('lists the folders with the person’s level and no menu of their own, like Drive’s links', async () => {
     const { client } = fakeClient();
-    pane(client);
+    await pane(client);
     expect(screen.getByText('NAS · Read & write')).toBeTruthy();
     expect(screen.getByText('NAS · Read only')).toBeTruthy();
     expect(screen.queryByLabelText('Actions for Production')).toBeNull();
@@ -114,9 +114,9 @@ describe('Network shares tab', () => {
 
   it('offers only reading in a read-only folder', async () => {
     const { client } = fakeClient();
-    pane(client);
-    fireEvent.press(screen.getByText('Reference'));
-    fireEvent.press(await screen.findByLabelText('Actions for venue-guide.md'));
+    await pane(client);
+    await fireEvent.press(screen.getByText('Reference'));
+    await fireEvent.press(await screen.findByLabelText('Actions for venue-guide.md'));
     expect(menuLabels()).toEqual([FILE_ACTION.open.label, FILE_ACTION.openWith.label]);
     // A sub-folder there offers nothing but opening, so it has no empty menu.
     expect(screen.queryByLabelText('Actions for Schedules')).toBeNull();
@@ -125,9 +125,9 @@ describe('Network shares tab', () => {
 
   it('offers the menu Code and the Wiki show where the person may write', async () => {
     const { client } = fakeClient();
-    pane(client);
-    fireEvent.press(screen.getByText('Production'));
-    fireEvent.press(await screen.findByLabelText('Actions for run-of-show.md'));
+    await pane(client);
+    await fireEvent.press(screen.getByText('Production'));
+    await fireEvent.press(await screen.findByLabelText('Actions for run-of-show.md'));
     const all = () => undefined;
     // The explorer's own order, for exactly the actions a writable text file has.
     expect(menuLabels()).toEqual(
@@ -146,15 +146,15 @@ describe('Network shares tab', () => {
 
   it('deletes only after the confirmation Code uses', async () => {
     const { client, networkShares } = fakeClient();
-    pane(client);
-    fireEvent.press(screen.getByText('Production'));
-    fireEvent.press(await screen.findByLabelText('Actions for run-of-show.md'));
-    fireEvent.press(screen.getByLabelText(FILE_ACTION.delete.label));
+    await pane(client);
+    await fireEvent.press(screen.getByText('Production'));
+    await fireEvent.press(await screen.findByLabelText('Actions for run-of-show.md'));
+    await fireEvent.press(screen.getByLabelText(FILE_ACTION.delete.label));
     expect(await screen.findByText('Delete file?')).toBeTruthy();
     expect(screen.getByText(/This permanently removes the selected files\./)).toBeTruthy();
     expect(networkShares.remove).not.toHaveBeenCalled();
     // The sheet's button, drawn after the rows' own swipe shortcut.
-    fireEvent.press(screen.getAllByText('Delete').at(-1)!);
+    await fireEvent.press(screen.getAllByText('Delete').at(-1)!);
     await waitFor(() =>
       expect(networkShares.remove).toHaveBeenCalledWith('p1', 'f1', {
         path: 'run-of-show.md',
@@ -168,9 +168,9 @@ describe('Network shares tab', () => {
   it('offers no Delete or Select for a file past the share limit', async () => {
     expect(20_000_000).toBeGreaterThan(NETWORK_SHARE_MAX_FILE_BYTES);
     const { client } = fakeClient();
-    pane(client);
-    fireEvent.press(screen.getByText('Production'));
-    fireEvent.press(await screen.findByLabelText('Actions for film.mov'));
+    await pane(client);
+    await fireEvent.press(screen.getByText('Production'));
+    await fireEvent.press(await screen.findByLabelText('Actions for film.mov'));
     expect(menuLabels()).toEqual(
       fileActions({ open: () => {}, openWith: () => {}, rename: () => {}, move: () => {} }).map(
         (action) => action.label,

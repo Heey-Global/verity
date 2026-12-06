@@ -231,6 +231,28 @@ jobs:
           fi
           npx expo prebuild --platform ios --no-install --clean
 
+      - name: Verify the generated iOS scene and Watch Inbox
+        if: needs.changes.outputs.compile == 'true'
+        working-directory: apps/mobile
+        run: |
+          python3 - <<'PYTHON'
+          import plistlib
+          from pathlib import Path
+
+          app_delegate, = Path("ios").glob("*/AppDelegate.swift")
+          with app_delegate.with_name("Info.plist").open("rb") as file:
+              plist = plistlib.load(file)
+          configurations = plist["UIApplicationSceneManifest"]["UISceneConfigurations"]
+          application_scene, = configurations["UIWindowSceneSessionRoleApplication"]
+          assert application_scene["UISceneDelegateClassName"] == "$(PRODUCT_MODULE_NAME).SceneDelegate"
+          scene_delegate = app_delegate.with_name("SceneDelegate.swift").read_text()
+          assert "class SceneDelegate: ExpoAppSceneDelegate" in scene_delegate
+          launch = app_delegate.read_text()
+          callback = launch.split("didFinishLaunchingWithOptions launchOptions:", 1)[1]
+          callback = callback.split("return super.application", 1)[0]
+          assert [line.strip() for line in callback.splitlines()].count("VerityWatchInbox.shared.activate()") == 1
+          PYTHON
+
       # Compile before simulator probes so native errors surface without
       # waiting for several device boots and network smoke tests.
       - name: Configure native compiler cache
@@ -282,7 +304,8 @@ jobs:
           # No -sdk: it would force the iOS SDK onto the embedded Apple Watch
           # target too. The destination picks the iOS simulator for the app and
           # lets the watch target build against its own watchOS simulator SDK.
-          xcodebuild \
+          # Keep compiler diagnostics visible when GitHub truncates long build logs.
+          xcodebuild -quiet \
             -workspace "$workspace" \
             -scheme "$scheme" \
             -configuration Release \

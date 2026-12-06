@@ -120,14 +120,14 @@ describe('NewAgentScreen', () => {
       mockParams = { sid };
       const createSession = jest.fn(() => new Promise<never>(() => undefined));
       mockCreateVerityClient.mockReturnValue(makeClient({ createSession }));
-      const view = render(<NewAgentScreen />);
+      const view = await render(<NewAgentScreen />);
       const id = launchedSessionId();
       await waitFor(() => expect(createSession).toHaveBeenCalledTimes(1));
       const gate = pendingSession(id);
 
       for (const width of [852, 393, 852, 393]) {
         mockWidth = width;
-        view.rerender(<NewAgentScreen />);
+        await view.rerender(<NewAgentScreen />);
         expect(mockSessionChat).toHaveBeenLastCalledWith(
           expect.objectContaining({ sessionId: id }),
         );
@@ -143,7 +143,7 @@ describe('NewAgentScreen', () => {
     async (width) => {
       mockWidth = width;
       mockCreateVerityClient.mockReturnValue(makeClient());
-      render(<NewAgentScreen />);
+      await render(<NewAgentScreen />);
       if (width === 768) {
         await waitFor(() => expect(mockReplace).toHaveBeenCalledTimes(1));
         expect(mockSessionChat).not.toHaveBeenCalled();
@@ -166,18 +166,18 @@ describe('NewAgentScreen', () => {
     );
     const sendTurn = jest.fn().mockResolvedValue({ accepted: true });
     mockCreateVerityClient.mockReturnValue(makeClient({ createSession, sendTurn }));
-    const view = render(<NewAgentScreen />);
+    const view = await render(<NewAgentScreen />);
     const id = launchedSessionId();
     await waitFor(() => expect(createSession).toHaveBeenCalledTimes(1));
     const gate = pendingSession(id);
     mockWidth = 768;
-    view.rerender(<NewAgentScreen />);
+    await view.rerender(<NewAgentScreen />);
     expect(mockReplace).toHaveBeenCalledWith({ pathname: '/session/[id]', params: { id } });
     expect(pendingSession(id)).toBe(gate);
     mockWidth = 767;
-    view.rerender(<NewAgentScreen />);
+    await view.rerender(<NewAgentScreen />);
     mockWidth = 1024;
-    view.rerender(<NewAgentScreen />);
+    await view.rerender(<NewAgentScreen />);
     expect(mockReplace).toHaveBeenCalledTimes(1);
     expect(createSession).toHaveBeenCalledTimes(1);
     finishCreate({ sessionId: id });
@@ -185,25 +185,25 @@ describe('NewAgentScreen', () => {
     await expect(gate).resolves.toBeUndefined();
   });
 
-  it('does not navigate a background launch on resize', () => {
+  it('does not navigate a background launch on resize', async () => {
     mockWidth = 767;
     mockCreateVerityClient.mockReturnValue(makeClient());
-    const view = render(<NewAgentScreen />);
+    const view = await render(<NewAgentScreen />);
     mockFocused = false;
     mockWidth = 768;
-    view.rerender(<NewAgentScreen />);
+    await view.rerender(<NewAgentScreen />);
     expect(mockReplace).not.toHaveBeenCalled();
     mockFocused = true;
-    view.rerender(<NewAgentScreen />);
+    await view.rerender(<NewAgentScreen />);
     expect(mockReplace).toHaveBeenCalledTimes(1);
   });
 
   it('keeps a wide launch destination stable when resized during creation', async () => {
     const createSession = jest.fn(() => new Promise<never>(() => undefined));
     mockCreateVerityClient.mockReturnValue(makeClient({ createSession }));
-    const view = render(<NewAgentScreen />);
+    const view = await render(<NewAgentScreen />);
     mockWidth = 767;
-    view.rerender(<NewAgentScreen />);
+    await view.rerender(<NewAgentScreen />);
     await waitFor(() => expect(createSession).toHaveBeenCalledTimes(1));
     expect(mockReplace).toHaveBeenCalledTimes(1);
     expect(mockSessionChat).not.toHaveBeenCalled();
@@ -226,7 +226,7 @@ describe('NewAgentScreen', () => {
     mockParams = { projectId: 'p/1' };
     mockCreateVerityClient.mockReturnValue(client);
 
-    render(<NewAgentScreen />);
+    await render(<NewAgentScreen />);
     const id = launchedSessionId();
     const pending = pendingSession(id);
     expect(mockSessionChat).toHaveBeenCalled();
@@ -254,7 +254,7 @@ describe('NewAgentScreen', () => {
       }),
     );
 
-    render(<NewAgentScreen />);
+    await render(<NewAgentScreen />);
     await expect(pendingSession(launchedSessionId())).rejects.toThrow('Build failed');
     expect(createSession).toHaveBeenCalledTimes(1);
   });
@@ -268,7 +268,7 @@ describe('NewAgentScreen', () => {
     };
     mockCreateVerityClient.mockReturnValue(client);
 
-    render(<NewAgentScreen />);
+    await render(<NewAgentScreen />);
 
     await waitFor(() =>
       expect(client.createSession).toHaveBeenCalledWith(
@@ -293,7 +293,7 @@ describe('NewAgentScreen', () => {
     };
     mockCreateVerityClient.mockReturnValue(makeClient({ createSession, sendTurn }));
 
-    render(<NewAgentScreen />);
+    await render(<NewAgentScreen />);
 
     // The redirect does not wait for the create: the id is the app's own.
     await waitFor(() => expect(mockReplace).toHaveBeenCalled());
@@ -324,7 +324,7 @@ describe('NewAgentScreen', () => {
     mockParams = { project: 'heey-global/verity' };
     mockCreateVerityClient.mockReturnValue(makeClient({ listProjects, createSession }));
 
-    render(<NewAgentScreen />);
+    await render(<NewAgentScreen />);
 
     await waitFor(() =>
       expect(createSession).toHaveBeenCalledWith(
@@ -341,7 +341,7 @@ describe('NewAgentScreen', () => {
     mockParams = { projectId: 'p/1' };
     mockCreateVerityClient.mockReturnValue(makeClient({ listProjects, createSession }));
 
-    render(<NewAgentScreen />);
+    await render(<NewAgentScreen />);
 
     await waitFor(() =>
       expect(createSession).toHaveBeenCalledWith(expect.objectContaining({ projectId: 'p/1' })),
@@ -357,7 +357,7 @@ describe('NewAgentScreen', () => {
     mockParams = { projectId: 'missing-project' };
     mockCreateVerityClient.mockReturnValue(makeClient({ createSession }));
 
-    render(<NewAgentScreen />);
+    await render(<NewAgentScreen />);
 
     // The chat is up regardless; the failure reaches it through the pending-create
     // gate, which replaces the optimistic empty state with the actual reason.
@@ -375,7 +375,7 @@ describe('NewAgentScreen', () => {
     const sendTurn = jest.fn().mockResolvedValue({ sessionId: 's/1', accepted: true });
     mockCreateVerityClient.mockReturnValue(makeClient({ createSession, sendTurn }));
 
-    render(<NewAgentScreen />);
+    await render(<NewAgentScreen />);
 
     await waitFor(() => expect(mockReplace).toHaveBeenCalled());
     await waitFor(() =>
@@ -392,7 +392,7 @@ describe('NewAgentScreen', () => {
     );
     mockCreateVerityClient.mockReturnValue(makeClient({ createSession }));
 
-    render(<NewAgentScreen />);
+    await render(<NewAgentScreen />);
 
     await waitFor(() => expect(mockSessionChat).toHaveBeenCalled());
     const sessionId = launchedSessionId();
@@ -424,7 +424,7 @@ describe('NewAgentScreen', () => {
       makeClient({ createSession: jest.fn(() => new Promise<never>(() => undefined)) }),
     );
 
-    render(<NewAgentScreen />);
+    await render(<NewAgentScreen />);
 
     await waitFor(() => expect(mockSessionChat).toHaveBeenCalled());
     expect(gateWhenChatRendered[0]).toBeInstanceOf(Promise);
@@ -436,7 +436,7 @@ describe('NewAgentScreen', () => {
     const createSession = jest.fn().mockResolvedValue({ sessionId: 's/restored' });
     mockCreateVerityClient.mockReturnValue(makeClient({ createSession }));
 
-    render(<NewAgentScreen />);
+    await render(<NewAgentScreen />);
 
     await waitFor(() =>
       expect(mockSessionChat).toHaveBeenCalledWith(
@@ -464,7 +464,7 @@ describe('NewAgentScreen', () => {
     const sendTurn = jest.fn().mockResolvedValue({ sessionId: 's/restored', accepted: true });
     mockCreateVerityClient.mockReturnValue(makeClient({ createSession, sendTurn }));
 
-    render(<NewAgentScreen />);
+    await render(<NewAgentScreen />);
 
     // The gate is dropped from the registry once it opens, so this is "the launch
     // finished" — and it opens only after the prompt decision has been made.
@@ -478,7 +478,7 @@ describe('NewAgentScreen', () => {
     const createSession = jest.fn().mockResolvedValue({ sessionId: 's/restored' });
     mockCreateVerityClient.mockReturnValue(makeClient({ createSession }));
 
-    render(<NewAgentScreen />);
+    await render(<NewAgentScreen />);
 
     await waitFor(() =>
       expect(mockReplace).toHaveBeenCalledWith({

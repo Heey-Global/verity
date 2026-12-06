@@ -422,7 +422,7 @@ function GoogleDrivePicker({
               );
             }}
             ListEmptyComponent={
-              loading ? null : (
+              loading ? undefined : (
                 <Text style={styles.emptyBody}>
                   {debouncedQuery.length > 0
                     ? `No files found for “${debouncedQuery}”.`

@@ -42,50 +42,50 @@ const DOCS = entry({
   updatedAt: minutesAgo(60),
 });
 
-function renderRow(entries: CollaborationEntry[]) {
+async function renderRow(entries: CollaborationEntry[]) {
   const onOpenEntry = jest.fn();
   const onOpenList = jest.fn();
-  const view = render(
+  const view = await render(
     <CollaborationRow entries={entries} onOpenEntry={onOpenEntry} onOpenList={onOpenList} />,
   );
   return { ...view, onOpenEntry, onOpenList };
 }
 
 describe('CollaborationRow', () => {
-  it('is absent while the session works alone or only has earlier collaborations', () => {
-    renderRow([]);
+  it('is absent while the session works alone or only has earlier collaborations', async () => {
+    await renderRow([]);
     expect(screen.queryByTestId('collaboration-row')).toBeNull();
-    renderRow([entry({ state: 'done', section: 'earlier' })]);
+    await renderRow([entry({ state: 'done', section: 'earlier' })]);
     expect(screen.queryByTestId('collaboration-row')).toBeNull();
   });
 
-  it('names a single peer and opens it on tap', () => {
-    const { onOpenEntry, onOpenList } = renderRow([entry({})]);
+  it('names a single peer and opens it on tap', async () => {
+    const { onOpenEntry, onOpenList } = await renderRow([entry({})]);
     const row = screen.getByRole('button', {
       name: 'Server · Auth refactor, working on your question',
     });
-    fireEvent.press(row);
+    await fireEvent.press(row);
     expect(onOpenEntry).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'server-auth' }));
     expect(onOpenList).not.toHaveBeenCalled();
   });
 
-  it('stacks at most three tiles, counts the rest and opens the list', () => {
+  it('stacks at most three tiles, counts the rest and opens the list', async () => {
     const extra = [1, 2].map((index) =>
       entry({ sessionId: `extra-${String(index)}`, projectName: `Extra ${String(index)}` }),
     );
-    const { onOpenEntry, onOpenList } = renderRow([entry({}), MOBILE, DOCS, ...extra]);
+    const { onOpenEntry, onOpenList } = await renderRow([entry({}), MOBILE, DOCS, ...extra]);
     expect(screen.getAllByTestId('collaboration-tile', HIDDEN)).toHaveLength(3);
     expect(screen.getByText('+2')).toBeOnTheScreen();
     // The answer leads: news before motion.
-    fireEvent.press(
+    await fireEvent.press(
       screen.getByRole('button', { name: /^Answer from Mobile, 3 working · 1 done$/ }),
     );
     expect(onOpenList).toHaveBeenCalledTimes(1);
     expect(onOpenEntry).not.toHaveBeenCalled();
   });
 
-  it('says a waiting decision first', () => {
-    renderRow([
+  it('says a waiting decision first', async () => {
+    await renderRow([
       entry({}),
       entry({ sessionId: 'docs', projectName: 'Docs', state: 'waitingForYou' }),
     ]);
@@ -94,8 +94,8 @@ describe('CollaborationRow', () => {
     ).toBeOnTheScreen();
   });
 
-  it('shows the asked session who asked it', () => {
-    renderRow([entry({ direction: 'askedBy' })]);
+  it('shows the asked session who asked it', async () => {
+    await renderRow([entry({ direction: 'askedBy' })]);
     expect(
       screen.getByRole('button', {
         name: 'Asked by Server · Auth refactor, waiting for this answer',
@@ -105,12 +105,12 @@ describe('CollaborationRow', () => {
 
   // Without the announcement a VoiceOver user never learns the answer arrived;
   // with it on the first render, every reopened session would announce old news.
-  it('announces an answer that arrives, not one already there', () => {
+  it('announces an answer that arrives, not one already there', async () => {
     const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
-    const { rerender } = renderRow([MOBILE]);
+    const { rerender } = await renderRow([MOBILE]);
     expect(announce).not.toHaveBeenCalled();
-    act(() => {
-      rerender(
+    await act(async () => {
+      await rerender(
         <CollaborationRow
           entries={[MOBILE, entry({ state: 'answer' })]}
           onOpenEntry={jest.fn()}
@@ -124,12 +124,12 @@ describe('CollaborationRow', () => {
 
   // The screen renders the row before its first read lands; answers that were
   // already there must not be announced as news when that read arrives.
-  it('stays quiet when the first read brings answers already there', () => {
+  it('stays quiet when the first read brings answers already there', async () => {
     const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
     const props = { onOpenEntry: jest.fn(), onOpenList: jest.fn() };
-    const { rerender } = render(<CollaborationRow entries={[]} loaded={false} {...props} />);
-    act(() => {
-      rerender(<CollaborationRow entries={[MOBILE]} loaded {...props} />);
+    const { rerender } = await render(<CollaborationRow entries={[]} loaded={false} {...props} />);
+    await act(async () => {
+      await rerender(<CollaborationRow entries={[MOBILE]} loaded {...props} />);
     });
     expect(announce).not.toHaveBeenCalled();
     announce.mockRestore();
@@ -137,7 +137,7 @@ describe('CollaborationRow', () => {
 
   it('keeps the working ring still while Reduce Motion is on', async () => {
     jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
-    renderRow([entry({})]);
+    await renderRow([entry({})]);
     await act(async () => undefined);
     expect(screen.queryByTestId('collaboration-ring-moving', HIDDEN)).toBeNull();
     expect(screen.getByTestId('collaboration-ring', HIDDEN)).toBeOnTheScreen();
@@ -145,16 +145,16 @@ describe('CollaborationRow', () => {
 
   it('moves the working ring when motion is allowed', async () => {
     jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(false);
-    renderRow([entry({})]);
+    await renderRow([entry({})]);
     await act(async () => undefined);
     expect(screen.getByTestId('collaboration-ring-moving', HIDDEN)).toBeOnTheScreen();
   });
 });
 
 describe('CollaborationSheet', () => {
-  it('lists current entries, then finished ones under Earlier, and opens a tapped one', () => {
+  it('lists current entries, then finished ones under Earlier, and opens a tapped one', async () => {
     const onOpen = jest.fn();
-    render(
+    await render(
       <CollaborationSheet
         visible
         now={NOW}
@@ -169,7 +169,7 @@ describe('CollaborationSheet', () => {
     // Every state is a tag; "working" keeps its spoken meaning, not just a grey word.
     expect(screen.getByLabelText('Working, in progress')).toBeOnTheScreen();
     expect(screen.getByLabelText('Answer, waiting for you')).toBeOnTheScreen();
-    fireEvent.press(screen.getByText('Header rework'));
+    await fireEvent.press(screen.getByText('Header rework'));
     expect(onOpen).toHaveBeenCalledWith(MOBILE);
   });
 });

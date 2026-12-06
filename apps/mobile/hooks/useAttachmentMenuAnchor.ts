@@ -1,10 +1,10 @@
 import { type RefObject, useCallback, useEffect, useRef } from 'react';
-import type { View } from 'react-native';
+import type { ViewInstance } from 'react-native';
 import { KeyboardController } from 'react-native-keyboard-controller';
 import type { AttachAnchor } from '../lib/attachMenu';
 
 export function useAttachmentMenuAnchor(
-  button: RefObject<View | null>,
+  button: RefObject<ViewInstance | null>,
   onOpen: (anchor: AttachAnchor) => void,
 ) {
   const request = useRef(0);

@@ -17,7 +17,7 @@ it('reloads the empty listing after an external restore becomes available', asyn
     .mockResolvedValue(available);
   const onAvailable = jest.fn();
   const onReload = jest.fn();
-  const { unmount } = renderHook(() =>
+  const { unmount } = await renderHook(() =>
     useCodeWorkspaceAvailability({
       client: { listSessionFiles },
       sessionId: 's',
@@ -39,7 +39,7 @@ it('reloads the empty listing after an external restore becomes available', asyn
     await jest.advanceTimersByTimeAsync(5000);
   });
   expect(listSessionFiles).toHaveBeenCalledTimes(2);
-  unmount();
+  await unmount();
 });
 
 it('ignores an availability response after the sheet closes', async () => {
@@ -52,7 +52,7 @@ it('ignores an availability response after the sheet closes', async () => {
   );
   const onReload = jest.fn();
   const onAvailable = jest.fn();
-  const { unmount } = renderHook(() =>
+  const { unmount } = await renderHook(() =>
     useCodeWorkspaceAvailability({
       client: { listSessionFiles },
       sessionId: 's',
@@ -64,7 +64,7 @@ it('ignores an availability response after the sheet closes', async () => {
   await act(async () => {
     await jest.advanceTimersByTimeAsync(5000);
   });
-  unmount();
+  await unmount();
   await act(async () => {
     resolve(available);
   });

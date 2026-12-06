@@ -41,15 +41,18 @@ function clientWithKey(configured = false) {
 }
 it('explains Premium before accepting a key and celebrates only confirmed activation', async () => {
   const { update } = clientWithKey();
-  render(<PremiumScreen />);
+  await render(<PremiumScreen />);
   expect(await screen.findByText('reachable anywhere.')).toBeOnTheScreen();
   expect(screen.queryByLabelText(/^Uplink subscription key(,|$)/)).toBeNull();
-  fireEvent.press(screen.getByLabelText(/^Enter subscription key(,|$)/));
-  fireEvent.changeText(screen.getByPlaceholderText('Paste your subscription key'), 'fixture-key');
-  fireEvent.press(screen.getByLabelText(/^Activate(,|$)/));
+  await fireEvent.press(screen.getByLabelText(/^Enter subscription key(,|$)/));
+  await fireEvent.changeText(
+    screen.getByPlaceholderText('Paste your subscription key'),
+    'fixture-key',
+  );
+  await fireEvent.press(screen.getByLabelText(/^Activate(,|$)/));
   expect(await screen.findByText('Premium is active')).toBeOnTheScreen();
   expect(update).toHaveBeenCalledWith({ uplinkSubscriptionKey: 'fixture-key' });
-  fireEvent.press(screen.getByLabelText(/^Continue(,|$)/));
+  await fireEvent.press(screen.getByLabelText(/^Continue(,|$)/));
   expect(screen.getByText('Subscription')).toBeOnTheScreen();
   expect(screen.getByLabelText(/^Online sharing(,|$)/)).toBeOnTheScreen();
 });
@@ -58,10 +61,10 @@ it('does not celebrate a rejected key and keeps replacement available', async ()
   client.getUplinkDiagnostics = jest
     .fn()
     .mockResolvedValue({ ...diagnostics('rejected'), reason: 'unknown_key' });
-  render(<PremiumScreen />);
-  fireEvent.press(await screen.findByLabelText(/^Enter subscription key(,|$)/));
-  fireEvent.changeText(screen.getByPlaceholderText('Paste your subscription key'), 'bad-key');
-  fireEvent.press(screen.getByLabelText(/^Activate(,|$)/));
+  await render(<PremiumScreen />);
+  await fireEvent.press(await screen.findByLabelText(/^Enter subscription key(,|$)/));
+  await fireEvent.changeText(screen.getByPlaceholderText('Paste your subscription key'), 'bad-key');
+  await fireEvent.press(screen.getByLabelText(/^Activate(,|$)/));
   expect(
     await screen.findByText('This key is not known to Verity Uplink. Check it in your account.'),
   ).toBeOnTheScreen();
@@ -72,31 +75,31 @@ it('does not celebrate a rejected key and keeps replacement available', async ()
 });
 it('confirms revocation before switching Online sharing off', async () => {
   const { update } = clientWithKey(true);
-  render(<PremiumScreen />);
-  fireEvent.press(await screen.findByLabelText(/^Online sharing(,|$)/));
+  await render(<PremiumScreen />);
+  await fireEvent.press(await screen.findByLabelText(/^Online sharing(,|$)/));
   expect(update).not.toHaveBeenCalled();
   expect(screen.getByText('Turn off Online sharing?')).toBeOnTheScreen();
   expect(screen.getByText('Active public links will be revoked.')).toBeOnTheScreen();
-  fireEvent.press(screen.getByRole('button', { name: 'Turn off' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Turn off' }));
   await waitFor(() => expect(update).toHaveBeenCalledWith({ premiumSharingEnabled: false }));
 });
 
 // Dismissing the question must never be read as consent to revoke links.
 it('keeps Online sharing on when the confirmation is cancelled', async () => {
   const { update } = clientWithKey(true);
-  render(<PremiumScreen />);
-  fireEvent.press(await screen.findByLabelText(/^Online sharing(,|$)/));
-  fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+  await render(<PremiumScreen />);
+  await fireEvent.press(await screen.findByLabelText(/^Online sharing(,|$)/));
+  await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
   await waitFor(() => expect(screen.queryByText('Turn off Online sharing?')).toBeNull());
   expect(update).not.toHaveBeenCalled();
 });
 
 it('removes the subscription key only after it is confirmed', async () => {
   const { update } = clientWithKey(true);
-  render(<PremiumScreen />);
-  fireEvent.press(await screen.findByRole('button', { name: 'Remove subscription key' }));
+  await render(<PremiumScreen />);
+  await fireEvent.press(await screen.findByRole('button', { name: 'Remove subscription key' }));
   expect(update).not.toHaveBeenCalled();
-  fireEvent.press(screen.getByRole('button', { name: 'Remove key' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Remove key' }));
   await waitFor(() => expect(update).toHaveBeenCalledWith({ uplinkSubscriptionKey: null }));
 });
 it('hides switches for servers that predate feature preferences', async () => {
@@ -108,7 +111,7 @@ it('hides switches for servers that predate feature preferences', async () => {
       premiumRemoteAccessEnabled: undefined,
     }),
   );
-  render(<PremiumScreen />);
+  await render(<PremiumScreen />);
   expect(await screen.findByText('Subscription')).toBeOnTheScreen();
   expect(screen.queryByRole('switch')).toBeNull();
 });
@@ -116,10 +119,13 @@ it('hides switches for servers that predate feature preferences', async () => {
 it('allows activation after successfully loading an empty settings record', async () => {
   const { client, update } = clientWithKey();
   client.getVeritySettings = jest.fn().mockResolvedValue(null);
-  render(<PremiumScreen />);
-  fireEvent.press(await screen.findByLabelText(/^Enter subscription key(,|$)/));
-  fireEvent.changeText(screen.getByPlaceholderText('Paste your subscription key'), 'first-key');
-  fireEvent.press(screen.getByLabelText(/^Activate(,|$)/));
+  await render(<PremiumScreen />);
+  await fireEvent.press(await screen.findByLabelText(/^Enter subscription key(,|$)/));
+  await fireEvent.changeText(
+    screen.getByPlaceholderText('Paste your subscription key'),
+    'first-key',
+  );
+  await fireEvent.press(screen.getByLabelText(/^Activate(,|$)/));
   expect(await screen.findByText('Premium is active')).toBeOnTheScreen();
   expect(update).toHaveBeenCalledWith({ uplinkSubscriptionKey: 'first-key' });
 });
@@ -127,10 +133,10 @@ it('allows activation after successfully loading an empty settings record', asyn
 it('retries failed switch writes from the error banner', async () => {
   const { client, update } = clientWithKey(true);
   update.mockRejectedValueOnce(new Error('offline'));
-  render(<PremiumScreen />);
-  fireEvent.press(await screen.findByLabelText(/^Online sharing(,|$)/));
-  fireEvent.press(screen.getByRole('button', { name: 'Turn off' }));
-  fireEvent.press(await screen.findByText('Retry'));
+  await render(<PremiumScreen />);
+  await fireEvent.press(await screen.findByLabelText(/^Online sharing(,|$)/));
+  await fireEvent.press(screen.getByRole('button', { name: 'Turn off' }));
+  await fireEvent.press(await screen.findByText('Retry'));
   await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
   expect(update).toHaveBeenLastCalledWith({ premiumSharingEnabled: false });
   expect(client.getVeritySettings).toHaveBeenCalledTimes(1);
@@ -139,7 +145,7 @@ it('retries failed switch writes from the error banner', async () => {
 
 it('shows the managed subscription as one card with tag, switches and a diagnostics entry', async () => {
   clientWithKey(true);
-  render(<PremiumScreen />);
+  await render(<PremiumScreen />);
   expect(await screen.findByText('Active')).toBeOnTheScreen();
   expect(screen.getByText('Connected to Uplink')).toBeOnTheScreen();
   expect(screen.getByText('Soon')).toBeOnTheScreen();
@@ -157,17 +163,20 @@ it('accepts a verified activation that already returned to idle', async () => {
     sharing: 'unavailable',
     remoteControl: 'unavailable',
   });
-  render(<PremiumScreen />);
-  fireEvent.press(await screen.findByLabelText(/^Enter subscription key(,|$)/));
-  fireEvent.changeText(screen.getByPlaceholderText('Paste your subscription key'), 'fixture-key');
-  fireEvent.press(screen.getByLabelText(/^Activate(,|$)/));
+  await render(<PremiumScreen />);
+  await fireEvent.press(await screen.findByLabelText(/^Enter subscription key(,|$)/));
+  await fireEvent.changeText(
+    screen.getByPlaceholderText('Paste your subscription key'),
+    'fixture-key',
+  );
+  await fireEvent.press(screen.getByLabelText(/^Activate(,|$)/));
   expect(await screen.findByText('Premium is active')).toBeOnTheScreen();
 });
 
 it('ignores Return on an empty key field so a stored key is never overwritten', async () => {
   const { update } = clientWithKey(true);
-  render(<PremiumScreen />);
-  fireEvent.press(await screen.findByLabelText(/^Replace subscription key(,|$)/));
-  fireEvent(screen.getByLabelText(/^Uplink subscription key(,|$)/), 'submitEditing');
+  await render(<PremiumScreen />);
+  await fireEvent.press(await screen.findByLabelText(/^Replace subscription key(,|$)/));
+  await fireEvent(screen.getByLabelText(/^Uplink subscription key(,|$)/), 'submitEditing');
   expect(update).not.toHaveBeenCalled();
 });

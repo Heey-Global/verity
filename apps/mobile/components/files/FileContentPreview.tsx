@@ -104,7 +104,9 @@ export function FileContentPreview({
         }
         // With a header the page has its title even when nothing follows it.
         ListEmptyComponent={
-          content.trim() === '' && !withHeader ? <Text style={textStyle}>Empty file</Text> : null
+          content.trim() === '' && !withHeader ? (
+            <Text style={textStyle}>Empty file</Text>
+          ) : undefined
         }
         ListHeaderComponent={formatted ? header : undefined}
         ListFooterComponent={formatted ? footer : undefined}

@@ -11,7 +11,13 @@ import {
 } from '@verity/mobile';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { RefreshControl, ScrollView, View, type LayoutChangeEvent } from 'react-native';
+import {
+  type ScrollViewInstance,
+  RefreshControl,
+  ScrollView,
+  View,
+  type LayoutChangeEvent,
+} from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
 import { FeedCard, useInboxFeed } from '../inbox/InboxFeed';
@@ -55,7 +61,7 @@ export function HomeInbox({
   scrollRef: providedScrollRef,
 }: {
   client: VerityClient;
-  scrollRef?: RefObject<ScrollView | null>;
+  scrollRef?: RefObject<ScrollViewInstance | null>;
   sessions: readonly SessionSummary[];
   projects: readonly ProjectRecord[];
   /** The session shown in the wide layout's right pane, drawn as selected. */
@@ -76,7 +82,7 @@ export function HomeInbox({
   /** Opens Shared knowledge, the reference pages every project reads. */
   onOpenSharedKnowledge: () => void;
 }) {
-  const localScrollRef = useRef<ScrollView>(null);
+  const localScrollRef = useRef<ScrollViewInstance>(null);
   const scrollRef = providedScrollRef ?? localScrollRef;
   const pendingResourcesScroll = useRef(false);
   const resourcesHeight = useRef(0);

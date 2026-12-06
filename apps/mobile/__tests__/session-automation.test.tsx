@@ -31,9 +31,9 @@ const automation: SessionAutomation = {
   updatedAt: '2026-10-04T10:00:00.000Z',
 };
 
-function card(overrides: Partial<Parameters<typeof AutomationProposalCard>[0]> = {}) {
+async function card(overrides: Partial<Parameters<typeof AutomationProposalCard>[0]> = {}) {
   const onConfirm = jest.fn();
-  render(
+  await render(
     <AutomationProposalCard
       proposal={proposal}
       state="idle"
@@ -49,58 +49,58 @@ function card(overrides: Partial<Parameters<typeof AutomationProposalCard>[0]> =
 }
 
 describe('AutomationProposalCard', () => {
-  it('creates the automation on one tap and says when it runs', () => {
-    const onConfirm = card();
+  it('creates the automation on one tap and says when it runs', async () => {
+    const onConfirm = await card();
     expect(screen.getByText('Every Monday at 09:00')).toBeTruthy();
-    fireEvent.press(screen.getByRole('button', { name: 'Create automation' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Create automation' }));
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 
-  it('shows a check script before the operator confirms running it', () => {
-    card({ proposal: { ...proposal, script: 'test -s CHANGES.md && exit 10' } });
+  it('shows a check script before the operator confirms running it', async () => {
+    await card({ proposal: { ...proposal, script: 'test -s CHANGES.md && exit 10' } });
     // Confirming runs this in the project container; it must not be hidden.
     expect(screen.getByText('test -s CHANGES.md && exit 10')).toBeTruthy();
   });
 
-  it('cannot re-confirm the automation that is already active', () => {
-    const onConfirm = card({ current: 'same' });
-    fireEvent.press(screen.getByRole('button', { name: 'Automation active' }));
+  it('cannot re-confirm the automation that is already active', async () => {
+    const onConfirm = await card({ current: 'same' });
+    await fireEvent.press(screen.getByRole('button', { name: 'Automation active' }));
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
-  it('does not call a paused automation active', () => {
-    card({ state: 'saved', current: 'same', currentPaused: true });
+  it('does not call a paused automation active', async () => {
+    await card({ state: 'saved', current: 'same', currentPaused: true });
     expect(screen.getByRole('button', { name: 'Automation paused' })).toBeTruthy();
   });
 
-  it('warns before replacing a different automation', () => {
-    const onConfirm = card({ current: 'other' });
+  it('warns before replacing a different automation', async () => {
+    const onConfirm = await card({ current: 'other' });
     expect(screen.getByText(/already has an automation/)).toBeTruthy();
-    fireEvent.press(screen.getByRole('button', { name: 'Replace current automation' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Replace current automation' }));
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps an older proposal inert once a newer one exists', () => {
-    const onConfirm = card({ superseded: true });
+  it('keeps an older proposal inert once a newer one exists', async () => {
+    const onConfirm = await card({ superseded: true });
     expect(screen.getByText(/newer version of this proposal/)).toBeTruthy();
-    fireEvent.press(screen.getByRole('button', { name: 'Create automation' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Create automation' }));
     expect(onConfirm).not.toHaveBeenCalled();
   });
 });
 
 describe('AutomationBar', () => {
-  it('opens the details and offers deletion separately', () => {
+  it('opens the details and offers deletion separately', async () => {
     const onOpen = jest.fn();
     const onDelete = jest.fn();
-    render(<AutomationBar automation={automation} onOpen={onOpen} onDelete={onDelete} />);
-    fireEvent.press(screen.getByRole('button', { name: 'Show automation Morning review' }));
+    await render(<AutomationBar automation={automation} onOpen={onOpen} onDelete={onDelete} />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Show automation Morning review' }));
     expect(onOpen).toHaveBeenCalledTimes(1);
-    fireEvent.press(screen.getByRole('button', { name: 'Delete automation' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Delete automation' }));
     expect(onDelete).toHaveBeenCalledTimes(1);
   });
 
-  it('says when an automation is paused', () => {
-    render(
+  it('says when an automation is paused', async () => {
+    await render(
       <AutomationBar
         automation={{ ...automation, status: 'paused' }}
         onOpen={jest.fn()}
@@ -113,11 +113,11 @@ describe('AutomationBar', () => {
 
 // Deleting, pausing and resuming need Execute; a reader who pressed them would be refused.
 describe('an automation as a reader sees it', () => {
-  it('shows the bar and the details without changing anything', () => {
-    render(<AutomationBar automation={automation} onOpen={jest.fn()} />);
+  it('shows the bar and the details without changing anything', async () => {
+    await render(<AutomationBar automation={automation} onOpen={jest.fn()} />);
     expect(screen.queryByRole('button', { name: 'Delete automation' })).toBeNull();
-    screen.unmount();
-    render(
+    await screen.unmount();
+    await render(
       <AutomationSheet
         automation={automation}
         updating={false}
@@ -134,9 +134,9 @@ describe('an automation as a reader sees it', () => {
 });
 
 describe('AutomationSheet', () => {
-  it('pauses an active automation and resumes a paused one', () => {
+  it('pauses an active automation and resumes a paused one', async () => {
     const onToggle = jest.fn();
-    const { rerender } = render(
+    const { rerender } = await render(
       <AutomationSheet
         automation={automation}
         updating={false}
@@ -146,8 +146,8 @@ describe('AutomationSheet', () => {
       />,
     );
     expect(screen.getByText('Has not run yet.')).toBeTruthy();
-    fireEvent.press(screen.getByRole('button', { name: 'Pause automation' }));
-    rerender(
+    await fireEvent.press(screen.getByRole('button', { name: 'Pause automation' }));
+    await rerender(
       <AutomationSheet
         automation={{ ...automation, status: 'paused' }}
         updating={false}
@@ -156,7 +156,7 @@ describe('AutomationSheet', () => {
         onClose={jest.fn()}
       />,
     );
-    fireEvent.press(screen.getByRole('button', { name: 'Resume automation' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Resume automation' }));
     expect(onToggle).toHaveBeenCalledTimes(2);
   });
 });

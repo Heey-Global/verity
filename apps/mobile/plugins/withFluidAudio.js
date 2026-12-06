@@ -1,4 +1,4 @@
-const { withPodfile } = require('@expo/config-plugins');
+const { withPodfile } = require('expo/config-plugins');
 
 // Inline Swift modules compile in the app target, so the FluidAudio pod must be
 // declared in that target's Podfile. The local podspec pins the source tag and

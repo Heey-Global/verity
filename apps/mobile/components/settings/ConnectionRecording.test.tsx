@@ -14,7 +14,7 @@ jest.mock('./SelectedConnectionTest', () => ({
     const { Pressable, Text } = require('react-native');
     if (visible === false) return null;
     return (
-      <Pressable disabled={disabled} onPress={() => onBusy(true)}>
+      <Pressable accessibilityRole="button" disabled={disabled} onPress={() => onBusy(true)}>
         <Text>Mock selected start</Text>
       </Pressable>
     );
@@ -77,11 +77,11 @@ import {
   createConnectionDiagnosticReport,
   saveConnectionDiagnosticReport,
 } from '../../lib/connectionDiagnosticReport';
-function render(element: React.ReactElement) {
-  return testingRender(element);
+async function render(element: React.ReactElement) {
+  return await testingRender(element);
 }
-function pressCollect() {
-  fireEvent.press(
+async function pressCollect() {
+  await fireEvent.press(
     screen.queryByText('Stop recording') ??
       screen.queryByText('Cancel') ??
       screen.queryByText('Collect again') ??
@@ -167,16 +167,18 @@ beforeEach(async () => {
   mockCopy.mockResolvedValue(undefined);
 });
 async function pressStart() {
-  await waitFor(() => expect(screen.getByText('Start long test').parent?.parent).toBeTruthy());
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Start long test' }).parent?.parent).toBeTruthy(),
+  );
   // Wait for the saved run read to settle before pressing its enabled action.
   await act(async () => {
     await Promise.resolve();
   });
-  fireEvent.press(screen.getByText('Start long test'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Start long test' }));
 }
 it('does not start on opening, then arms local before Core and declares ready only with every source', async () => {
   const api = client();
-  render(<ConnectionRecording client={api as never} />);
+  await render(<ConnectionRecording client={api as never} />);
   await act(async () => {
     await Promise.resolve();
   });
@@ -207,7 +209,7 @@ it.each(['local', 'core', 'uplink', 'expired'])(
         phase: 'failed',
         uplink: { state: 'unavailable' },
       });
-    render(<ConnectionRecording client={api as never} />);
+    await render(<ConnectionRecording client={api as never} />);
     await pressStart();
     await screen.findByText(/Preparation failed/);
     expect(screen.queryByText(/Ready — turn off VPN/)).toBeNull();
@@ -216,7 +218,7 @@ it.each(['local', 'core', 'uplink', 'expired'])(
 );
 it('stops locally offline, retains run across reopening and retries collection with VPN', async () => {
   const api = client();
-  const first = render(<ConnectionRecording client={api as never} />);
+  const first = await render(<ConnectionRecording client={api as never} />);
   await act(async () => {
     await Promise.resolve();
   });
@@ -225,17 +227,17 @@ it('stops locally offline, retains run across reopening and retries collection w
   await screen.findByText(/Ready — turn off VPN/);
   api.stopConnectionRecording.mockRejectedValue(new Error('offline'));
   api.exportConnectionRecording.mockRejectedValue(new Error('offline'));
-  pressCollect();
+  await pressCollect();
   await screen.findAllByText(/Incomplete –/);
   expect(mockStop.mock.invocationCallOrder[0]).toBeLessThan(
     api.stopConnectionRecording.mock.invocationCallOrder[0]!,
   );
   expect(JSON.parse(mockCopy.mock.calls[0]![0] as string).remote.available).toBe(false);
-  first.unmount();
+  await first.unmount();
   const next = client();
-  render(<ConnectionRecording client={next as never} />);
+  await render(<ConnectionRecording client={next as never} />);
   await screen.findByText(/Recording finished ·/);
-  pressCollect();
+  await pressCollect();
   await screen.findAllByText(/Incomplete –/);
   expect(next.stopConnectionRecording).toHaveBeenCalledWith(runId);
   expect(next.exportConnectionRecording).toHaveBeenCalledWith(runId, 3);
@@ -249,10 +251,10 @@ it('a late Core start cannot restore ready after Stop', async () => {
       resolve = done;
     }),
   );
-  render(<ConnectionRecording client={api as never} />);
+  await render(<ConnectionRecording client={api as never} />);
   await pressStart();
   await waitFor(() => expect(api.startConnectionRecording).toHaveBeenCalled());
-  pressCollect();
+  await pressCollect();
   await screen.findAllByText(/Incomplete –/);
   expect(api.stopConnectionRecording).toHaveBeenCalledTimes(1);
   await act(async () => {
@@ -268,7 +270,7 @@ it.each(['stop', 'switch', 'expiry'] as const)(
   async (action) => {
     if (action === 'expiry') jest.useFakeTimers();
     const api = client();
-    const view = render(<ConnectionRecording client={api as never} />);
+    const view = await render(<ConnectionRecording client={api as never} />);
     let release!: () => void;
     let pending = false;
     let writes = 0;
@@ -286,11 +288,11 @@ it.each(['stop', 'switch', 'expiry'] as const)(
       await pressStart();
       await waitFor(() => expect(pending).toBe(true));
       if (action === 'stop') {
-        pressCollect();
+        await pressCollect();
         await waitFor(() => expect(mockStop).toHaveBeenCalled());
       } else if (action === 'switch') {
         mockServerId = 'other-core';
-        view.rerender(<ConnectionRecording client={client() as never} />);
+        await view.rerender(<ConnectionRecording client={client() as never} />);
         await act(async () => {
           await Promise.resolve();
         });
@@ -313,7 +315,7 @@ it.each(['stop', 'switch', 'expiry'] as const)(
 
 it('discards a collection result after switching paired servers', async () => {
   const api = client();
-  const view = render(<ConnectionRecording client={api as never} />);
+  const view = await render(<ConnectionRecording client={api as never} />);
   await act(async () => {
     await Promise.resolve();
   });
@@ -326,10 +328,10 @@ it('discards a collection result after switching paired servers', async () => {
       resolve = done;
     }),
   );
-  pressCollect();
+  await pressCollect();
   await waitFor(() => expect(api.stopConnectionRecording).toHaveBeenCalled());
   mockServerId = 'other-core';
-  view.rerender(<ConnectionRecording client={client() as never} />);
+  await view.rerender(<ConnectionRecording client={client() as never} />);
   await act(async () => {
     resolve(status());
   });
@@ -340,7 +342,7 @@ it('discards a collection result after switching paired servers', async () => {
 it('removes Ready when the local capture expires', async () => {
   jest.useFakeTimers();
   try {
-    render(<ConnectionRecording client={client() as never} />);
+    await render(<ConnectionRecording client={client() as never} />);
     await act(async () => {
       await Promise.resolve();
     });
@@ -363,7 +365,7 @@ it('removes Ready when the local capture expires', async () => {
 it('explains missing version support before another recording attempt', async () => {
   const api = client();
   api.startConnectionRecording.mockRejectedValue(new Error('diagnostics_version_unavailable'));
-  render(<ConnectionRecording client={api as never} />);
+  await render(<ConnectionRecording client={api as never} />);
   await pressStart();
   await waitFor(() =>
     expect(screen.getByText(/Your Uplink does not support this test yet/)).toBeTruthy(),
@@ -383,9 +385,9 @@ it.each([1, 2])('collects saved runs using version %s', async (version) => {
     }),
   );
   const api = client();
-  render(<ConnectionRecording client={api as never} />);
+  await render(<ConnectionRecording client={api as never} />);
   await screen.findByText(/Recording finished ·/);
-  pressCollect();
+  await pressCollect();
   await waitFor(() => expect(api.exportConnectionRecording).toHaveBeenCalledWith(runId, version));
 });
 
@@ -399,7 +401,7 @@ it.each(['capacity', 'missing binding', 'wrong session', 'offline'])(
     if (reason === 'wrong session') fresh.evidence.targetSession = '0000000000000000';
     api.getConnectionRecording.mockResolvedValue(fresh);
     if (reason === 'offline') api.getConnectionRecording.mockRejectedValue(new Error('offline'));
-    render(<ConnectionRecording client={api as never} />);
+    await render(<ConnectionRecording client={api as never} />);
     await act(async () => {
       await Promise.resolve();
     });
@@ -413,7 +415,7 @@ it('withdraws readiness on unreachable polling while preserving local recording'
   jest.useFakeTimers();
   try {
     const api = client();
-    render(<ConnectionRecording client={api as never} />);
+    await render(<ConnectionRecording client={api as never} />);
     await act(async () => {
       await Promise.resolve();
     });
@@ -435,7 +437,7 @@ it('bounds unreachable readiness requests without overlapping polls', async () =
   jest.useFakeTimers();
   try {
     const api = client();
-    render(<ConnectionRecording client={api as never} />);
+    await render(<ConnectionRecording client={api as never} />);
     await act(async () => {
       await Promise.resolve();
     });
@@ -469,7 +471,7 @@ it('does not restore Ready when a polling response crosses the local deadline', 
   jest.useFakeTimers();
   try {
     const api = client();
-    render(<ConnectionRecording client={api as never} />);
+    await render(<ConnectionRecording client={api as never} />);
     await act(async () => {
       await Promise.resolve();
     });
@@ -499,7 +501,7 @@ it('does not restore Ready when a polling response crosses the local deadline', 
 
 it('does not overwrite a saved problem recording with another start', async () => {
   const api = client();
-  render(<ConnectionRecording client={api as never} />);
+  await render(<ConnectionRecording client={api as never} />);
   await pressStart();
   await screen.findByText(/Ready — turn off VPN/);
   expect(screen.queryByText('Start long test')).toBeNull();
@@ -511,13 +513,13 @@ it('does not overwrite a saved problem recording with another start', async () =
 it('preserves the failed preparation stage across reopening without exporting raw errors', async () => {
   const api = client();
   api.startConnectionRecording.mockRejectedValue(new Error('private token and URL'));
-  const view = render(<ConnectionRecording client={api as never} />);
+  const view = await render(<ConnectionRecording client={api as never} />);
   await pressStart();
   await screen.findByText(/Preparation failed/);
-  view.unmount();
-  render(<ConnectionRecording client={api as never} />);
+  await view.unmount();
+  await render(<ConnectionRecording client={api as never} />);
   await screen.findByText('Preparation failed');
-  pressCollect();
+  await pressCollect();
   await waitFor(() => expect(mockCopy).toHaveBeenCalled());
   const report = JSON.parse(mockCopy.mock.calls[0]![0] as string);
   expect(report.preparation).toEqual({ stage: 'remote-start', failed: true });
@@ -526,18 +528,18 @@ it('preserves the failed preparation stage across reopening without exporting ra
 
 it('confirms Stop from retained terminal evidence when stop acknowledgement fails', async () => {
   const api = client();
-  render(<ConnectionRecording client={api as never} />);
+  await render(<ConnectionRecording client={api as never} />);
   await pressStart();
   await screen.findByText(/Ready — turn off VPN/);
   api.stopConnectionRecording.mockRejectedValue(new Error('response lost'));
-  pressCollect();
+  await pressCollect();
   await waitFor(() => expect(mockCopy).toHaveBeenCalled());
   const report = JSON.parse(mockCopy.mock.calls[0]![0] as string);
   expect(api.exportConnectionRecording).toHaveBeenCalledWith(runId, 3);
   expect(report.remote.available).toBe(true);
   expect(report.remote.stopped).toBe(true);
   mockRemaining.mockResolvedValue(0);
-  fireEvent.press(screen.getByText('Start new long test'));
+  await fireEvent.press(screen.getByText('Start new long test'));
   await screen.findByText('Start long test');
 });
 
@@ -546,10 +548,10 @@ it('exports only the HTTP status from a failed preparation response', async () =
   api.startConnectionRecording.mockRejectedValue(
     Object.assign(new Error('secret response'), { status: 403 }),
   );
-  render(<ConnectionRecording client={api as never} />);
+  await render(<ConnectionRecording client={api as never} />);
   await pressStart();
   await screen.findByText(/HTTP 403/);
-  pressCollect();
+  await pressCollect();
   await waitFor(() => expect(mockCopy).toHaveBeenCalled());
   const report = JSON.parse(mockCopy.mock.calls[0]![0] as string);
   expect(report.preparation).toEqual({ stage: 'remote-start', failed: true, httpStatus: 403 });
@@ -558,13 +560,13 @@ it('exports only the HTTP status from a failed preparation response', async () =
 
 it('retains completed preparation after reopening', async () => {
   const api = client();
-  const view = render(<ConnectionRecording client={api as never} />);
+  const view = await render(<ConnectionRecording client={api as never} />);
   await pressStart();
   await screen.findByText(/Ready — turn off VPN/);
-  view.unmount();
-  render(<ConnectionRecording client={api as never} />);
+  await view.unmount();
+  await render(<ConnectionRecording client={api as never} />);
   await screen.findByText(/Recording finished ·/);
-  pressCollect();
+  await pressCollect();
   await waitFor(() => expect(mockCopy).toHaveBeenCalled());
   expect(JSON.parse(mockCopy.mock.calls[0]![0] as string).preparation).toEqual({
     stage: 'ready',
@@ -573,17 +575,19 @@ it('retains completed preparation after reopening', async () => {
 });
 
 it('prevents legacy recording while the selected test owns the controls', async () => {
-  render(<ConnectionRecording client={client() as never} />);
+  await render(<ConnectionRecording client={client() as never} />);
   await waitFor(() => expect(AsyncStorage.getItem).toHaveBeenCalled());
   await screen.findByText('Mock selected start');
-  await waitFor(() => expect(screen.getByText('Start long test')).toBeEnabled());
-  act(() => {
-    fireEvent.press(screen.getByText('Mock selected start'));
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Start long test' })).toBeEnabled(),
+  );
+  await act(async () => {
+    await fireEvent.press(screen.getByRole('button', { name: 'Mock selected start' }));
   });
   // While the quick test owns the native capture, the long test cannot start.
   expect(screen.getByText('Finish the quick test first.')).toBeTruthy();
-  expect(screen.getByText('Start long test')).toBeDisabled();
-  fireEvent.press(screen.getByText('Start long test'));
+  expect(screen.getByRole('button', { name: 'Start long test' })).toBeDisabled();
+  await fireEvent.press(screen.getByRole('button', { name: 'Start long test' }));
   await act(async () => {
     await Promise.resolve();
   });
@@ -591,9 +595,11 @@ it('prevents legacy recording while the selected test owns the controls', async 
 });
 
 it('lists both tests with their own start action and starts neither on opening', async () => {
-  testingRender(<ConnectionRecording client={client() as never} />);
+  await testingRender(<ConnectionRecording client={client() as never} />);
   await screen.findByText('Mock selected start');
-  await waitFor(() => expect(screen.getByText('Start long test')).toBeEnabled());
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Start long test' })).toBeEnabled(),
+  );
   expect(screen.getByText('Long test with VPN switch-off')).toBeTruthy();
   expect(screen.queryByText('Stop recording')).toBeNull();
   expect(mockStart).not.toHaveBeenCalled();
@@ -611,13 +617,13 @@ it('presents an unfinished old long test with its date and a way to finish or di
       local: null,
     }),
   );
-  testingRender(<ConnectionRecording client={client() as never} />);
+  await testingRender(<ConnectionRecording client={client() as never} />);
   await screen.findByText(/Recording finished · 1 Oct 2025/);
   expect(screen.getByText('Collect report')).toBeTruthy();
   expect(screen.getByText('Discard and start over')).toBeTruthy();
   expect(screen.queryByText('Start long test')).toBeNull();
   // The quick test explains why it waits instead of silently greying out.
-  expect(screen.getByText('Mock selected start')).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Mock selected start' })).toBeDisabled();
   expect(mockStart).not.toHaveBeenCalled();
 });
 
@@ -629,11 +635,11 @@ it('does not restore the old profile run after its session digest resolves late'
       release = resolve;
     }),
   );
-  const view = render(<ConnectionRecording client={api as never} />);
+  const view = await render(<ConnectionRecording client={api as never} />);
   await pressStart();
   await waitFor(() => expect(release).toBeDefined());
   mockServerId = 'other-core';
-  view.rerender(<ConnectionRecording client={client() as never} />);
+  await view.rerender(<ConnectionRecording client={client() as never} />);
   await act(async () => {
     release('abcdef0123456789');
   });
@@ -645,10 +651,10 @@ it('does not restore the old profile run after its session digest resolves late'
 
 it('locks the transition to another problem recording until the old reference is removed', async () => {
   const api = client();
-  render(<ConnectionRecording client={api as never} />);
+  await render(<ConnectionRecording client={api as never} />);
   await pressStart();
   await screen.findByText(/Ready — turn off VPN/);
-  pressCollect();
+  await pressCollect();
   await screen.findByText('Start new long test');
   const original = jest.mocked(AsyncStorage.removeItem).getMockImplementation()!;
   let release!: () => void;
@@ -660,9 +666,9 @@ it('locks the transition to another problem recording until the old reference is
   });
   try {
     const button = screen.getByText('Start new long test');
-    act(() => {
-      fireEvent.press(button);
-      fireEvent.press(button);
+    await act(async () => {
+      await fireEvent.press(button);
+      await fireEvent.press(button);
     });
     await waitFor(() => expect(release).toBeDefined());
     expect(spy).toHaveBeenCalledTimes(1);
@@ -676,11 +682,11 @@ it('locks the transition to another problem recording until the old reference is
 
 it('copies local evidence without opening an administration fallback when direct verification fails', async () => {
   const api = client();
-  render(<ConnectionRecording client={api as never} />);
+  await render(<ConnectionRecording client={api as never} />);
   await pressStart();
   await screen.findByText(/Ready — turn off VPN/);
   mockVerifyAdministration.mockRejectedValue(new Error('direct unavailable'));
-  pressCollect();
+  await pressCollect();
   await waitFor(() => expect(mockCopy).toHaveBeenCalled());
   expect(mockStop).toHaveBeenCalled();
   expect(api.stopConnectionRecording).not.toHaveBeenCalled();
@@ -692,7 +698,7 @@ it('copies local evidence without opening an administration fallback when direct
 
 it('does not block future problem recordings forever when the verified Core has no retained run', async () => {
   const api = client();
-  render(<ConnectionRecording client={api as never} />);
+  await render(<ConnectionRecording client={api as never} />);
   await pressStart();
   await screen.findByText(/Ready — turn off VPN/);
   api.exportConnectionRecording.mockRejectedValue(
@@ -701,24 +707,24 @@ it('does not block future problem recordings forever when the verified Core has 
   api.stopConnectionRecording.mockRejectedValue(
     Object.assign(new Error('not retained'), { status: 404 }),
   );
-  pressCollect();
+  await pressCollect();
   await screen.findByText(/Your Core no longer has data for this test/);
   mockRemaining.mockResolvedValue(0);
-  fireEvent.press(screen.getByText('Start new long test'));
+  await fireEvent.press(screen.getByText('Start new long test'));
   await screen.findByText('Start long test');
   expect(await AsyncStorage.getItem('verity.connectionRecording.v1.paired-core')).toBeNull();
 });
 
 it('blocks quick capture until an ended problem recording is collected', async () => {
-  render(<ConnectionRecording client={client() as never} />);
+  await render(<ConnectionRecording client={client() as never} />);
   await pressStart();
   await screen.findByText(/Ready — turn off VPN/);
   mockRemaining.mockResolvedValue(0);
   await screen.findByText(/Recording time is up/, {}, { timeout: 3000 });
-  expect(screen.getByText('Mock selected start')).toBeDisabled();
-  pressCollect();
+  expect(screen.getByRole('button', { name: 'Mock selected start' })).toBeDisabled();
+  await pressCollect();
   await screen.findByText('Start new long test');
-  expect(screen.getByText('Mock selected start')).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Mock selected start' })).toBeEnabled();
 });
 it('keeps an archived problem restart available after deleting an unrelated report', async () => {
   const otherId = '22222222-2222-4222-8222-222222222222';
@@ -735,15 +741,15 @@ it('keeps an archived problem restart available after deleting an unrelated repo
       remoteStopped: false,
     }),
   );
-  render(<ConnectionRecording client={client() as never} />);
+  await render(<ConnectionRecording client={client() as never} />);
   await pressStart();
   await screen.findByText(/Ready — turn off VPN/);
-  pressCollect();
+  await pressCollect();
   await screen.findByText('Start new long test');
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   try {
-    fireEvent.press(screen.getByText('Quick test · Earlier test'));
-    fireEvent.press(screen.getByText('Delete'));
+    await fireEvent.press(screen.getByText('Quick test · Earlier test'));
+    await fireEvent.press(screen.getByText('Delete'));
     await act(async () =>
       alert.mock.calls[0]![2]!.find((button) => button.text === 'Delete')!.onPress!(),
     );
@@ -756,28 +762,28 @@ it('keeps an archived problem restart available after deleting an unrelated repo
 
 it('does not release quick capture after a partial problem report with unconfirmed Stop', async () => {
   const api = client();
-  render(<ConnectionRecording client={api as never} />);
+  await render(<ConnectionRecording client={api as never} />);
   await pressStart();
   await screen.findByText(/Ready — turn off VPN/);
   api.stopConnectionRecording.mockRejectedValue(new Error('offline'));
   api.exportConnectionRecording.mockRejectedValue(new Error('offline'));
-  pressCollect();
+  await pressCollect();
   await screen.findByText('Not confirmed as stopped');
   expect(screen.queryByText('Start new long test')).toBeNull();
-  expect(screen.getByText('Mock selected start')).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Mock selected start' })).toBeDisabled();
 });
 
 it('copies the retained merged problem report when later remote collection fails', async () => {
   const api = client();
-  render(<ConnectionRecording client={api as never} />);
+  await render(<ConnectionRecording client={api as never} />);
   await pressStart();
   await screen.findByText(/Ready — turn off VPN/);
-  pressCollect();
+  await pressCollect();
   await waitFor(() => expect(mockCopy).toHaveBeenCalledTimes(1));
   const previous = JSON.parse(mockCopy.mock.calls[0]![0] as string);
   api.stopConnectionRecording.mockRejectedValue(new Error('unavailable'));
   api.exportConnectionRecording.mockRejectedValue(new Error('unavailable'));
-  pressCollect();
+  await pressCollect();
   await waitFor(() => expect(mockCopy).toHaveBeenCalledTimes(2));
   const report = JSON.parse(mockCopy.mock.calls[1]![0] as string);
   expect(report.remote).toEqual(previous.remote);
@@ -786,7 +792,7 @@ it('copies the retained merged problem report when later remote collection fails
 async function confirmDiscard() {
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   try {
-    fireEvent.press(screen.getByText('Discard and start over'));
+    await fireEvent.press(screen.getByText('Discard and start over'));
     await act(async () =>
       alert.mock.calls[0]![2]!.find((button) => button.text === 'Discard')!.onPress!(),
     );
@@ -797,12 +803,12 @@ async function confirmDiscard() {
 it('discards a stuck long test only after a confirmed local Stop and keeps saved reports', async () => {
   const storageKey = 'verity.connectionRecording.v1.paired-core';
   const api = client();
-  const view = render(<ConnectionRecording client={api as never} />);
+  const view = await render(<ConnectionRecording client={api as never} />);
   await pressStart();
   await screen.findByText(/Ready — turn off VPN/);
   api.stopConnectionRecording.mockRejectedValue(new Error('offline'));
   api.exportConnectionRecording.mockRejectedValue(new Error('offline'));
-  pressCollect();
+  await pressCollect();
   await screen.findByText('Not confirmed as stopped');
   // Without a confirmed local Stop and with a tunnel still running, the run stays.
   mockStop.mockResolvedValueOnce(false);
@@ -820,37 +826,41 @@ it('discards a stuck long test only after a confirmed local Stop and keeps saved
   expect(
     screen.getAllByText(/still finishing the previous test · ready in \d+ s/),
   ).not.toHaveLength(0);
-  expect(screen.getByText('Mock selected start')).toBeDisabled();
-  expect(screen.getByText('Start long test')).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Mock selected start' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Start long test' })).toBeDisabled();
   // Reopening Diagnostics must not skip the wait.
-  view.unmount();
-  render(<ConnectionRecording client={api as never} />);
+  await view.unmount();
+  await render(<ConnectionRecording client={api as never} />);
   await screen.findByText(/still finishing the previous test · ready in \d+ s/);
-  expect(screen.getByText('Start long test')).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Start long test' })).toBeDisabled();
 });
 it('releases both tests at once when Core and Uplink confirm Stop while discarding', async () => {
   const api = client();
-  render(<ConnectionRecording client={api as never} />);
+  await render(<ConnectionRecording client={api as never} />);
   await pressStart();
   await screen.findByText(/Ready — turn off VPN/);
   const stopped = api.stopConnectionRecording.getMockImplementation();
   api.stopConnectionRecording.mockRejectedValue(new Error('offline'));
   api.exportConnectionRecording.mockRejectedValue(new Error('offline'));
-  pressCollect();
+  await pressCollect();
   await screen.findByText('Not confirmed as stopped');
   api.stopConnectionRecording.mockImplementation(stopped!);
   await confirmDiscard();
-  await waitFor(() => expect(screen.getByText('Start long test')).toBeEnabled());
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Start long test' })).toBeEnabled(),
+  );
   expect(screen.queryByText(/still finishing the previous test/)).toBeNull();
-  expect(screen.getByText('Mock selected start')).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Mock selected start' })).toBeEnabled();
 });
 
 it('stays idle without a saved long test even while a native capture is reported', async () => {
   // A quick test's native capture must never read as a running long test.
   mockRemaining.mockResolvedValue(25_000);
   const api = client();
-  testingRender(<ConnectionRecording client={api as never} />);
-  await waitFor(() => expect(screen.getByText('Start long test')).toBeEnabled());
+  await testingRender(<ConnectionRecording client={api as never} />);
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Start long test' })).toBeEnabled(),
+  );
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 1200));
   });
@@ -858,7 +868,7 @@ it('stays idle without a saved long test even while a native capture is reported
   expect(mockRemaining).not.toHaveBeenCalled();
   expect(screen.queryByText(/^Recording/)).toBeNull();
   expect(screen.queryByText('Stop recording')).toBeNull();
-  expect(screen.getByText('Mock selected start')).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Mock selected start' })).toBeEnabled();
   expect(api.getConnectionRecording).not.toHaveBeenCalled();
   expect(mockStop).not.toHaveBeenCalled();
 });
@@ -878,11 +888,13 @@ it('lets a device without the native tunnel discard a long test whose preparatio
   // Without the native module, local Stop can never be confirmed.
   mockStop.mockResolvedValue(false);
   mockNativeInactive.mockRejectedValueOnce(nativeTunnelUnsupported());
-  testingRender(<ConnectionRecording client={client() as never} />);
+  await testingRender(<ConnectionRecording client={client() as never} />);
   await screen.findByText('Preparation failed');
   await confirmDiscard();
   await waitFor(() => expect(AsyncStorage.getItem(storageKey)).resolves.toBeNull());
-  await waitFor(() => expect(screen.getByText('Start long test')).toBeEnabled());
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Start long test' })).toBeEnabled(),
+  );
 });
 
 it('discards a long test when Stop is unconfirmed but no native tunnel is running', async () => {
@@ -898,7 +910,7 @@ it('discards a long test when Stop is unconfirmed but no native tunnel is runnin
   );
   mockStop.mockResolvedValue(false);
   mockNativeInactive.mockResolvedValueOnce(undefined);
-  testingRender(<ConnectionRecording client={client() as never} />);
+  await testingRender(<ConnectionRecording client={client() as never} />);
   await screen.findByText(/Recording finished · 1 Oct 2025/);
   await confirmDiscard();
   await waitFor(() => expect(AsyncStorage.getItem(storageKey)).resolves.toBeNull());
@@ -917,7 +929,7 @@ it('waits from long-test discard even after the locally saved expiry passed', as
   );
   const api = client();
   api.stopConnectionRecording.mockRejectedValue(new Error('offline'));
-  render(<ConnectionRecording client={api as never} />);
+  await render(<ConnectionRecording client={api as never} />);
   await screen.findByText(/Recording finished ·/);
   const discardedAt = Date.now();
   await confirmDiscard();
@@ -926,7 +938,7 @@ it('waits from long-test discard even after the locally saved expiry passed', as
     await AsyncStorage.getItem('verity.connectionRecording.hold.v1.paired-core'),
   );
   expect(deadline).toBeGreaterThanOrEqual(discardedAt + 75_000);
-  expect(screen.getByText('Start long test')).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Start long test' })).toBeDisabled();
 });
 
 // A reconnect must not hide the one retained snapshot for the selected session.
@@ -943,10 +955,10 @@ it.each(['other-session', 'same-session', 'no-match'])(
       events: [],
     };
     mockExport.mockResolvedValue({ status: 'ready', recording: JSON.stringify([first, second]) });
-    render(<ConnectionRecording client={client() as never} />);
+    await render(<ConnectionRecording client={client() as never} />);
     await pressStart();
     await screen.findByText(/Ready — turn off VPN/);
-    pressCollect();
+    await pressCollect();
     await waitFor(() => expect(mockCopy).toHaveBeenCalled());
     const report = JSON.parse(mockCopy.mock.calls[0]![0] as string);
     expect(report.app.available).toBe(scenario === 'other-session');

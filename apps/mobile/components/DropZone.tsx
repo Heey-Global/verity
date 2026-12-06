@@ -1,6 +1,6 @@
 import { requireNativeViewManager, requireOptionalNativeModule } from 'expo-modules-core';
 import { type ComponentType, type ReactNode, useEffect, useRef } from 'react';
-import { Platform, View, type ViewProps } from 'react-native';
+import { type ViewInstance, Platform, View, type ViewProps } from 'react-native';
 
 import type { DroppedFileDescriptor } from '../lib/attachments';
 import { acceptWebDrop, webDroppedItems } from '../lib/webDrop';
@@ -61,7 +61,7 @@ function WebDropZone({
   onActiveChange,
   ...viewProps
 }: DropZoneProps) {
-  const ref = useRef<View>(null);
+  const ref = useRef<ViewInstance>(null);
   const latest = useRef({
     enabled,
     maxFiles,

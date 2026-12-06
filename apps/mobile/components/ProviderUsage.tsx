@@ -13,6 +13,7 @@ import {
 import { router, type Href } from 'expo-router';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import {
+  type ViewInstance,
   Modal,
   Pressable,
   ScrollView,
@@ -343,7 +344,7 @@ export function ProviderUsageGroup({
   const accounts = providerUsage(rows, now);
   const usage = leadingUsage(accounts);
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
-  const anchorRef = useRef<View>(null);
+  const anchorRef = useRef<ViewInstance>(null);
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<{ top: number; left: number; width: number } | null>(null);
   // Width the slot offers and width the rings need with their reset times.

@@ -51,15 +51,15 @@ it('lists requests by state and withdraws one whose chat is gone', async () => {
     ]),
     revokeSchedulingRequest,
   } as unknown as VerityClient);
-  render(<SchedulingRequestsScreen />);
+  await render(<SchedulingRequestsScreen />);
   await screen.findByText('Needs attention');
   // The group header and Anna's status both read Open.
   expect(screen.getAllByText('Open')).toHaveLength(2);
   expect(screen.getByText('Recent')).toBeTruthy();
-  fireEvent.press(screen.getByRole('button', { name: /Anna · Intro call/ }));
-  fireEvent.press(await screen.findByRole('button', { name: /Withdraw request/ }));
+  await fireEvent.press(screen.getByRole('button', { name: /Anna · Intro call/ }));
+  await fireEvent.press(await screen.findByRole('button', { name: /Withdraw request/ }));
   await screen.findByText('Withdraw the request for Anna?');
   expect(revokeSchedulingRequest).not.toHaveBeenCalled();
-  fireEvent.press(screen.getByRole('button', { name: 'Withdraw' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Withdraw' }));
   await waitFor(() => expect(revokeSchedulingRequest).toHaveBeenCalledWith('r1'));
 });

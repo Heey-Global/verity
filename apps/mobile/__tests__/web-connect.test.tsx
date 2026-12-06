@@ -19,11 +19,11 @@ import WebConnectScreen from '../app/web-connect';
 
 it('pairs the browser when Return is pressed in the pairing link field', async () => {
   mockPairBrowser.mockResolvedValue('authenticated');
-  render(<WebConnectScreen />);
+  await render(<WebConnectScreen />);
   const field = screen.getByLabelText('Pairing link');
-  fireEvent.changeText(field, ' ABC-123 ');
+  await fireEvent.changeText(field, ' ABC-123 ');
   await act(async () => {
-    fireEvent(field, 'submitEditing');
+    await fireEvent(field, 'submitEditing');
   });
   expect(mockPairBrowser).toHaveBeenCalledWith(' ABC-123 ');
   expect(mockReplace).toHaveBeenCalledWith('/');
@@ -31,9 +31,9 @@ it('pairs the browser when Return is pressed in the pairing link field', async (
 
 it('does not send an empty pairing link from the keyboard', async () => {
   mockPairBrowser.mockClear();
-  render(<WebConnectScreen />);
+  await render(<WebConnectScreen />);
   await act(async () => {
-    fireEvent(screen.getByLabelText('Pairing link'), 'submitEditing');
+    await fireEvent(screen.getByLabelText('Pairing link'), 'submitEditing');
   });
   expect(mockPairBrowser).not.toHaveBeenCalled();
 });
@@ -41,14 +41,14 @@ it('does not send an empty pairing link from the keyboard', async () => {
 it('redeems the pairing link once when Return is pressed again while pairing', async () => {
   mockPairBrowser.mockClear();
   mockPairBrowser.mockReturnValue(new Promise(() => {}));
-  render(<WebConnectScreen />);
+  await render(<WebConnectScreen />);
   const field = screen.getByLabelText('Pairing link');
-  fireEvent.changeText(field, 'verity://pair?payload=x');
+  await fireEvent.changeText(field, 'verity://pair?payload=x');
   await act(async () => {
-    fireEvent(field, 'submitEditing');
+    await fireEvent(field, 'submitEditing');
   });
   await act(async () => {
-    fireEvent(field, 'submitEditing');
+    await fireEvent(field, 'submitEditing');
   });
   expect(mockPairBrowser).toHaveBeenCalledTimes(1);
 });

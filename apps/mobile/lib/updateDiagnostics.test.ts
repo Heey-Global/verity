@@ -24,7 +24,9 @@ jest.mock('expo-updates', () => ({
 }));
 
 const readLogs = jest.mocked(Updates.readLogEntriesAsync);
-const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: Share.sharedAction });
+const share = jest
+  .spyOn(Share, 'share')
+  .mockResolvedValue({ action: Share.sharedAction, activityType: undefined });
 
 beforeEach(() => jest.clearAllMocks());
 afterEach(() => setGestureDiagnosticsEnabled(false));

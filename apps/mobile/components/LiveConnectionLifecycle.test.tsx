@@ -47,7 +47,7 @@ jest.mock('../lib/liveAlerts', () => ({
 
 describe('LiveConnectionLifecycle', () => {
   const appListeners = new Set<(state: AppStateStatus) => void>();
-  let initial: AppStateStatus;
+  let initial: typeof AppState.currentState;
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -78,7 +78,7 @@ describe('LiveConnectionLifecycle', () => {
   };
 
   it('waits for the bearer a biometric unlock loads after mount', async () => {
-    render(<LiveConnectionLifecycle />);
+    await render(<LiveConnectionLifecycle />);
     await act(async () => {
       await Promise.resolve();
     });
@@ -93,7 +93,7 @@ describe('LiveConnectionLifecycle', () => {
 
   it('reauthenticates when an already loaded bearer changes', async () => {
     mockToken = 'first';
-    render(<LiveConnectionLifecycle />);
+    await render(<LiveConnectionLifecycle />);
     await act(async () => {
       await Promise.resolve();
     });
@@ -110,7 +110,7 @@ describe('LiveConnectionLifecycle', () => {
 
   it('forgets overview reads remembered for a credential that signed out', async () => {
     mockToken = 'bearer';
-    render(<LiveConnectionLifecycle />);
+    await render(<LiveConnectionLifecycle />);
     await act(async () => {
       await Promise.resolve();
     });
@@ -122,7 +122,7 @@ describe('LiveConnectionLifecycle', () => {
 
   it('leaves the server the moment the app goes to the background', async () => {
     mockToken = 'bearer';
-    render(<LiveConnectionLifecycle />);
+    await render(<LiveConnectionLifecycle />);
     await act(async () => {
       await Promise.resolve();
     });
@@ -142,7 +142,7 @@ describe('LiveConnectionLifecycle', () => {
 
   it('is no longer the device in front of the user while inactive', async () => {
     mockToken = 'bearer';
-    render(<LiveConnectionLifecycle />);
+    await render(<LiveConnectionLifecycle />);
     await act(async () => {
       await Promise.resolve();
     });
@@ -155,7 +155,7 @@ describe('LiveConnectionLifecycle', () => {
     const { presentLiveAlert } = jest.requireMock<{ presentLiveAlert: jest.Mock }>(
       '../lib/liveAlerts',
     );
-    render(<LiveConnectionLifecycle />);
+    await render(<LiveConnectionLifecycle />);
     await act(async () => {
       await Promise.resolve();
     });
@@ -170,19 +170,19 @@ describe('LiveConnectionLifecycle', () => {
     const { stopLiveConnection } = jest.requireMock<{ stopLiveConnection: jest.Mock }>(
       '../lib/liveConnection',
     );
-    const view = render(<LiveConnectionLifecycle />);
+    const view = await render(<LiveConnectionLifecycle />);
     await act(async () => {
       await Promise.resolve();
     });
     mockConnection.pause.mockClear();
-    view.unmount();
+    await view.unmount();
     expect(mockConnection.pause).toHaveBeenCalledTimes(1);
     expect(stopLiveConnection).not.toHaveBeenCalled();
   });
 
   it('opens the new endpoint immediately when its URL changes', async () => {
     mockToken = 'bearer';
-    render(<LiveConnectionLifecycle />);
+    await render(<LiveConnectionLifecycle />);
     await act(async () => {
       await Promise.resolve();
     });
@@ -192,7 +192,7 @@ describe('LiveConnectionLifecycle', () => {
     }>('../lib/liveConnection');
     mockConnection.start.mockClear();
     mockBaseUrl = 'https://other.example';
-    act(() => {
+    await act(() => {
       for (const listener of mockBaseUrlListeners) listener();
     });
     expect(stopLiveConnection).toHaveBeenCalledWith('https://core.example');
@@ -203,7 +203,7 @@ describe('LiveConnectionLifecycle', () => {
   it('does not claim foreground alert presentation when native notifications are denied', async () => {
     mockToken = 'bearer';
     mockPresentation = false;
-    render(<LiveConnectionLifecycle />);
+    await render(<LiveConnectionLifecycle />);
     await act(async () => {
       await Promise.resolve();
     });

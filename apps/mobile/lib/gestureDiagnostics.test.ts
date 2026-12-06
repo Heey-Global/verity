@@ -8,7 +8,7 @@ import {
   useGestureDiagnosticsEnabled,
 } from './gestureDiagnostics';
 
-afterEach(() => act(() => setGestureDiagnosticsEnabled(false)));
+afterEach(async () => await act(() => setGestureDiagnosticsEnabled(false)));
 
 it('records nothing until switched on, so a normal launch collects no gestures', () => {
   recordGesture({ source: 'row', event: 'touch-down' });
@@ -57,10 +57,10 @@ it('numbers rows without exporting the key they were derived from', () => {
   expect(JSON.stringify(exportGestureDiagnostics())).not.toContain('secret');
 });
 
-it('re-renders subscribers when the switch changes', () => {
-  const hook = renderHook(() => useGestureDiagnosticsEnabled());
+it('re-renders subscribers when the switch changes', async () => {
+  const hook = await renderHook(() => useGestureDiagnosticsEnabled());
   expect(hook.result.current).toBe(false);
-  act(() => setGestureDiagnosticsEnabled(true));
+  await act(() => setGestureDiagnosticsEnabled(true));
   expect(hook.result.current).toBe(true);
 });
 

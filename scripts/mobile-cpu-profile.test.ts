@@ -176,7 +176,9 @@ namespace hermes { class IHermesRootAPI; void *makeHermesRootAPI(); }
       const Module = require('node:module');
       const original = Module._load;
       Module._load = function(name, ...args) {
-        if (name === '@expo/config-plugins') throw new Error('Expo omitted in contract CI');
+        if (name === 'expo/config-plugins' || name === '@expo/config-plugins') {
+          throw new Error('Expo omitted in contract CI');
+        }
         return original.call(this, name, ...args);
       };
       const plugin = require(${JSON.stringify(resolve('apps/mobile/plugins/withCPUProfiling.js'))});

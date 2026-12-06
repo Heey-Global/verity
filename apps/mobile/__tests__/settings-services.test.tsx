@@ -55,7 +55,7 @@ describe('settings/services — secret store onboarding', () => {
   });
   it('renders the "set master password" UI when the store is uninitialized', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient('uninitialized'));
-    render(<ServicesSettingsScreen />);
+    await render(<ServicesSettingsScreen />);
 
     expect(
       await screen.findByText('Set a master password to protect secrets at rest.'),
@@ -70,13 +70,13 @@ describe('settings/services — secret store onboarding', () => {
     // Distinct mock so status fetches can be counted: mount (1) + refresh (2).
     const getSecretStatus = jest.fn().mockResolvedValue('uninitialized');
     mockCreateVerityClient.mockReturnValue(makeClient('uninitialized', { init, getSecretStatus }));
-    render(<ServicesSettingsScreen />);
+    await render(<ServicesSettingsScreen />);
 
     await screen.findByLabelText(/^Set master password(,|$)/);
     const [passwordField, confirmField] = screen.getAllByPlaceholderText('••••••••');
-    fireEvent.changeText(passwordField, 'correct-horse');
-    fireEvent.changeText(confirmField, 'correct-horse');
-    fireEvent.press(screen.getByLabelText(/^Set master password(,|$)/));
+    await fireEvent.changeText(passwordField, 'correct-horse');
+    await fireEvent.changeText(confirmField, 'correct-horse');
+    await fireEvent.press(screen.getByLabelText(/^Set master password(,|$)/));
 
     await waitFor(() => expect(init).toHaveBeenCalledWith('correct-horse'));
     await waitFor(() => expect(getSecretStatus.mock.calls.length).toBeGreaterThanOrEqual(2));
@@ -85,13 +85,13 @@ describe('settings/services — secret store onboarding', () => {
   it('blocks init on a mismatched confirmation and shows the inline validation error', async () => {
     const init = jest.fn().mockResolvedValue(undefined);
     mockCreateVerityClient.mockReturnValue(makeClient('uninitialized', { init }));
-    render(<ServicesSettingsScreen />);
+    await render(<ServicesSettingsScreen />);
 
     await screen.findByLabelText(/^Set master password(,|$)/);
     const [passwordField, confirmField] = screen.getAllByPlaceholderText('••••••••');
-    fireEvent.changeText(passwordField, 'correct-horse');
-    fireEvent.changeText(confirmField, 'battery-staple');
-    fireEvent.press(screen.getByLabelText(/^Set master password(,|$)/));
+    await fireEvent.changeText(passwordField, 'correct-horse');
+    await fireEvent.changeText(confirmField, 'battery-staple');
+    await fireEvent.press(screen.getByLabelText(/^Set master password(,|$)/));
 
     expect(await screen.findByText('Passwords do not match.')).toBeOnTheScreen();
     expect(init).not.toHaveBeenCalled();
@@ -107,13 +107,13 @@ describe('settings/services — secret store onboarding', () => {
       .mockResolvedValueOnce('uninitialized')
       .mockResolvedValue('unlocked');
     mockCreateVerityClient.mockReturnValue(makeClient('uninitialized', { init, getSecretStatus }));
-    render(<ServicesSettingsScreen />);
+    await render(<ServicesSettingsScreen />);
 
     await screen.findByLabelText(/^Set master password(,|$)/);
     const [passwordField, confirmField] = screen.getAllByPlaceholderText('••••••••');
-    fireEvent.changeText(passwordField, 'correct-horse');
-    fireEvent.changeText(confirmField, 'correct-horse');
-    fireEvent.press(screen.getByLabelText(/^Set master password(,|$)/));
+    await fireEvent.changeText(passwordField, 'correct-horse');
+    await fireEvent.changeText(confirmField, 'correct-horse');
+    await fireEvent.press(screen.getByLabelText(/^Set master password(,|$)/));
 
     expect(await screen.findByText('Unlocked')).toBeOnTheScreen();
     expect(screen.queryByLabelText(/^Set master password(,|$)/)).toBeNull();
@@ -122,7 +122,7 @@ describe('settings/services — secret store onboarding', () => {
   it('renders the unlock UI and shows an inline error on a wrong password', async () => {
     const unlock = jest.fn().mockRejectedValue(new VerityApiError(401, 'unauthorized'));
     mockCreateVerityClient.mockReturnValue(makeClient('sealed', { unlock }));
-    render(<ServicesSettingsScreen />);
+    await render(<ServicesSettingsScreen />);
 
     expect(
       await screen.findByText(
@@ -131,8 +131,8 @@ describe('settings/services — secret store onboarding', () => {
     ).toBeOnTheScreen();
     expect(screen.queryByText('Confirm password')).toBeNull();
 
-    fireEvent.changeText(screen.getByPlaceholderText('••••••••'), 'wrong-password');
-    fireEvent.press(screen.getByLabelText(/^Unlock secret store(,|$)/));
+    await fireEvent.changeText(screen.getByPlaceholderText('••••••••'), 'wrong-password');
+    await fireEvent.press(screen.getByLabelText(/^Unlock secret store(,|$)/));
 
     await waitFor(() => expect(unlock).toHaveBeenCalledWith('wrong-password'));
     // The 401 branch surfaces an inline field error rather than the top banner.
@@ -141,7 +141,7 @@ describe('settings/services — secret store onboarding', () => {
 
   it('shows the Unlocked indicator and enables the paste boxes when unlocked', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-    render(<ServicesSettingsScreen />);
+    await render(<ServicesSettingsScreen />);
     expect(await screen.findByText('Unlocked')).toBeOnTheScreen();
     expect(screen.queryByText('Master password')).toBeNull();
     expect(screen.queryByPlaceholderText('Paste the Doppler token…')).toBeNull();
@@ -153,8 +153,8 @@ describe('settings/services — secret store onboarding', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient('sealed', { settings: makeSettings({ transcribeBackendMode: 'external' }) }),
     );
-    render(<ServicesSettingsScreen />);
-    fireEvent.press(await screen.findByLabelText(/^Transcription(,|$)/));
+    await render(<ServicesSettingsScreen />);
+    await fireEvent.press(await screen.findByLabelText(/^Transcription(,|$)/));
 
     const token = await screen.findByPlaceholderText('Paste the transcription token…');
     // A write while sealed 503s, so the box says why rather than failing later.
@@ -166,7 +166,7 @@ describe('settings/services — secret store onboarding', () => {
   // store to unlock and no encrypted fields to offer.
   it('hides the store and its credential fields entirely when unmanaged', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient('unmanaged'));
-    render(<ServicesSettingsScreen />);
+    await render(<ServicesSettingsScreen />);
 
     // The scaffold still renders when this host has no managed secret store.
     await screen.findByText('All changes saved');
@@ -191,12 +191,12 @@ describe('settings/services — write-only credentials', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient('unlocked', { settings: initial, updateVeritySettings }),
     );
-    render(<ServicesSettingsScreen />);
-    fireEvent.press(await screen.findByLabelText(/^Transcription(,|$)/));
+    await render(<ServicesSettingsScreen />);
+    await fireEvent.press(await screen.findByLabelText(/^Transcription(,|$)/));
 
     const token = await screen.findByPlaceholderText('Paste the transcription token…');
-    fireEvent.changeText(token, 'transcription-token-fixture');
-    fireEvent(token, 'blur');
+    await fireEvent.changeText(token, 'transcription-token-fixture');
+    await fireEvent(token, 'blur');
 
     await waitFor(() => expect(updateVeritySettings).toHaveBeenCalledTimes(1));
     const patch = updateVeritySettings.mock.calls[0]?.[0] as Record<string, unknown>;
@@ -211,11 +211,11 @@ describe('settings/services — write-only credentials', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient('unlocked', { settings: external(), updateVeritySettings }),
     );
-    render(<ServicesSettingsScreen />);
-    fireEvent.press(await screen.findByLabelText(/^Transcription(,|$)/));
+    await render(<ServicesSettingsScreen />);
+    await fireEvent.press(await screen.findByLabelText(/^Transcription(,|$)/));
 
     const token = await screen.findByPlaceholderText('Paste the transcription token…');
-    fireEvent(token, 'blur');
+    await fireEvent(token, 'blur');
 
     // A blank box means "leave it alone". Sent as `null`, it would clear a
     // credential the operator never touched.
@@ -231,16 +231,16 @@ describe('settings/services — write-only credentials', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient('unlocked', { settings: external(), updateVeritySettings }),
     );
-    render(<ServicesSettingsScreen />);
-    fireEvent.press(await screen.findByLabelText(/^Transcription(,|$)/));
+    await render(<ServicesSettingsScreen />);
+    await fireEvent.press(await screen.findByLabelText(/^Transcription(,|$)/));
 
     const token = await screen.findByPlaceholderText('Paste the transcription token…');
-    fireEvent.changeText(token, 'transcription-token-fixture');
-    fireEvent(token, 'blur');
+    await fireEvent.changeText(token, 'transcription-token-fixture');
+    await fireEvent(token, 'blur');
 
     await waitFor(() => expect(token).toHaveProp('value', 'transcription-token-fixture'));
     expect(await screen.findByText('Unlock the secret store first.')).toBeOnTheScreen();
-    fireEvent.press(screen.getByText('Retry'));
+    await fireEvent.press(screen.getByText('Retry'));
 
     await waitFor(() => expect(updateVeritySettings).toHaveBeenCalledTimes(2));
     expect(token).toHaveProp('value', '');
@@ -266,7 +266,7 @@ describe('settings/services — Doppler connections', () => {
   it('lists connections and disables changes while the secret store is sealed', async () => {
     const listConnections = jest.fn().mockResolvedValue([platform]);
     mockCreateVerityClient.mockReturnValue(makeClient('sealed', { doppler: { listConnections } }));
-    render(<ServicesSettingsScreen />);
+    await render(<ServicesSettingsScreen />);
 
     expect(await screen.findByText('Platform')).toBeOnTheScreen();
     expect(screen.getByText('Secret store is locked')).toBeOnTheScreen();
@@ -277,13 +277,13 @@ describe('settings/services — Doppler connections', () => {
   it('adds a connection with a label and a token', async () => {
     const addConnection = jest.fn().mockResolvedValue({ ...platform, projectCount: 0 });
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked', { doppler: { addConnection } }));
-    render(<ServicesSettingsScreen />);
+    await render(<ServicesSettingsScreen />);
 
     expect(await screen.findByText('No Doppler connections')).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText(/^Add connection(,|$)/));
-    fireEvent.changeText(await screen.findByLabelText(/^Connection label/), 'Payments');
-    fireEvent.changeText(screen.getByLabelText(/^Doppler token/), 'dp.sa.payments');
-    fireEvent.press(screen.getByLabelText(/^Validate and add(,|$)/));
+    await fireEvent.press(screen.getByLabelText(/^Add connection(,|$)/));
+    await fireEvent.changeText(await screen.findByLabelText(/^Connection label/), 'Payments');
+    await fireEvent.changeText(screen.getByLabelText(/^Doppler token/), 'dp.sa.payments');
+    await fireEvent.press(screen.getByLabelText(/^Validate and add(,|$)/));
     await waitFor(() =>
       expect(addConnection).toHaveBeenCalledWith({ label: 'Payments', token: 'dp.sa.payments' }),
     );
@@ -296,18 +296,18 @@ describe('settings/services — Doppler connections', () => {
         doppler: { listConnections: jest.fn().mockResolvedValue([platform]), updateConnection },
       }),
     );
-    render(<ServicesSettingsScreen />);
+    await render(<ServicesSettingsScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Manage Platform/));
-    fireEvent.press(screen.getByLabelText(/^Replace token/));
-    fireEvent.changeText(await screen.findByLabelText(/^Doppler token/), 'dp.sa.replacement');
-    fireEvent.press(screen.getByLabelText(/^Continue/));
+    await fireEvent.press(await screen.findByLabelText(/^Manage Platform/));
+    await fireEvent.press(screen.getByLabelText(/^Replace token/));
+    await fireEvent.changeText(await screen.findByLabelText(/^Doppler token/), 'dp.sa.replacement');
+    await fireEvent.press(screen.getByLabelText(/^Continue/));
     expect(await screen.findByText('Personal tokens may be disconnected')).toBeOnTheScreen();
     expect(updateConnection).not.toHaveBeenCalled();
 
-    fireEvent.press(screen.getByLabelText(/^Back/));
-    fireEvent.press(await screen.findByLabelText(/^Continue/));
-    fireEvent.press(await screen.findByLabelText(/^Confirm token replacement/));
+    await fireEvent.press(screen.getByLabelText(/^Back/));
+    await fireEvent.press(await screen.findByLabelText(/^Continue/));
+    await fireEvent.press(await screen.findByLabelText(/^Confirm token replacement/));
     await waitFor(() =>
       expect(updateConnection).toHaveBeenCalledWith('platform', {
         token: 'dp.sa.replacement',
@@ -331,13 +331,13 @@ describe('settings/services — Doppler connections', () => {
         doppler: { listConnections: jest.fn().mockResolvedValue([platform]), connectionUsage },
       }),
     );
-    render(<ServicesSettingsScreen />);
+    await render(<ServicesSettingsScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Manage Platform/));
-    fireEvent.press(screen.getByLabelText(/^Delete connection/));
+    await fireEvent.press(await screen.findByLabelText(/^Manage Platform/));
+    await fireEvent.press(screen.getByLabelText(/^Delete connection/));
     expect(connectionUsage).toHaveBeenCalledWith('platform');
-    fireEvent.press(screen.getAllByLabelText('Close').at(-1)!);
-    fireEvent.press(screen.getByLabelText(/^Add connection/));
+    await fireEvent.press(screen.getAllByLabelText('Close').at(-1)!);
+    await fireEvent.press(screen.getByLabelText(/^Add connection/));
     await act(async () => {
       finishUsage({ projects: [] });
     });
@@ -368,15 +368,15 @@ describe('settings/services — Doppler connections', () => {
         },
       }),
     );
-    render(<ServicesSettingsScreen />);
+    await render(<ServicesSettingsScreen />);
 
     expect(await screen.findByText('Northstar · 2 projects')).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText(/^Manage Platform(,|$)/));
-    fireEvent.press(await screen.findByLabelText(/^Delete connection(,|$)/));
+    await fireEvent.press(screen.getByLabelText(/^Manage Platform(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Delete connection(,|$)/));
     expect(await screen.findByText('Connection in use')).toBeOnTheScreen();
     expect(screen.getByText('portal/prd, portal/stg')).toBeOnTheScreen();
     expect(removeConnection).not.toHaveBeenCalled();
-    fireEvent.press(screen.getAllByLabelText(/^Delete connection(,|$)/).at(-1)!);
+    await fireEvent.press(screen.getAllByLabelText(/^Delete connection(,|$)/).at(-1)!);
     await waitFor(() => expect(removeConnection).toHaveBeenCalledWith('platform', ['b1', 'b2']));
   });
 
@@ -408,15 +408,15 @@ describe('settings/services — Doppler connections', () => {
         },
       }),
     );
-    render(<ServicesSettingsScreen />);
+    await render(<ServicesSettingsScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Manage Platform/));
-    fireEvent.press(await screen.findByLabelText(/^Delete connection/));
+    await fireEvent.press(await screen.findByLabelText(/^Manage Platform/));
+    await fireEvent.press(await screen.findByLabelText(/^Delete connection/));
     expect(await screen.findByText('No project uses this connection.')).toBeOnTheScreen();
     expect(
       screen.getByText('Deleting it also removes any personal tokens that are still saved for it.'),
     ).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText(/^Delete connection/));
+    await fireEvent.press(screen.getByLabelText(/^Delete connection/));
 
     expect(
       await screen.findByText('The bindings changed. Review the updated list and confirm again.'),
@@ -424,7 +424,7 @@ describe('settings/services — Doppler connections', () => {
     expect(screen.getByText('portal/prd')).toBeOnTheScreen();
     expect(removeConnection).toHaveBeenCalledTimes(1);
     expect(removeConnection).toHaveBeenNthCalledWith(1, 'platform', []);
-    fireEvent.press(screen.getByLabelText(/^Delete connection/));
+    await fireEvent.press(screen.getByLabelText(/^Delete connection/));
     await waitFor(() => expect(removeConnection).toHaveBeenNthCalledWith(2, 'platform', ['b1']));
   });
 });
@@ -452,9 +452,9 @@ describe('settings/services — AI backends', () => {
         settings: makeSettings({ claudeCodeOauthCredentialsConfigured: true }),
       }),
     );
-    render(<ServicesSettingsScreen />);
+    await render(<ServicesSettingsScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Reconnect Claude(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Reconnect Claude(,|$)/));
 
     await waitFor(() => expect(startAgentLogin).toHaveBeenCalledWith('claude'));
     expect(await screen.findByLabelText(/^Open Claude login page(,|$)/)).toBeOnTheScreen();
@@ -499,7 +499,7 @@ describe('settings/services — AI backends', () => {
       mockCreateVerityClient.mockReturnValue(
         makeClient('unlocked', { listProviderLimits, settings: makeSettings(configured) }),
       );
-      render(<Screen />);
+      await render(<Screen />);
 
       expect(await screen.findByLabelText('Logout ' + title)).toBeOnTheScreen();
       expect(screen.getByLabelText('Reconnect ' + title)).toBeOnTheScreen();
@@ -519,7 +519,7 @@ describe('settings/services — AI backends', () => {
         }),
       }),
     );
-    render(<CodexScreen />);
+    await render(<CodexScreen />);
 
     expect(
       await screen.findByText('Codex Plus subscription, connected to this Verity server.'),
@@ -550,9 +550,9 @@ describe('settings/services — AI backends', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient('unlocked', { getVeritySettings, startAgentLogin }),
     );
-    render(<CodexScreen />);
+    await render(<CodexScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Connect Codex(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Connect Codex(,|$)/));
 
     expect(
       await screen.findByText('Codex Pro subscription, connected to this Verity server.'),
@@ -582,11 +582,11 @@ describe('settings/services — AI backends', () => {
         }),
       }),
     );
-    render(<ClaudeScreen />);
+    await render(<ClaudeScreen />);
     expect(await screen.findByText('42% used')).toBeOnTheScreen();
     expect(screen.getByText(/Claude Pro subscription/)).toBeOnTheScreen();
 
-    fireEvent.press(screen.getByLabelText(/^Logout Claude(,|$)/));
+    await fireEvent.press(screen.getByLabelText(/^Logout Claude(,|$)/));
 
     expect(await screen.findByLabelText(/^Connect Claude(,|$)/)).toBeOnTheScreen();
     expect(screen.queryByText('42% used')).toBeNull();
@@ -601,7 +601,7 @@ describe('settings/services — AI backends', () => {
         settings: makeSettings({ claudeCodeOauthCredentialsConfigured: false }),
       }),
     );
-    render(<ClaudeScreen />);
+    await render(<ClaudeScreen />);
 
     expect(await screen.findByLabelText(/^Connect Claude(,|$)/)).toBeOnTheScreen();
     expect(screen.queryByText('Usage')).toBeNull();
@@ -620,7 +620,7 @@ describe('settings/services — AI backends', () => {
         }),
       }),
     );
-    render(<ConnectionsScreen />);
+    await render(<ConnectionsScreen />);
     await screen.findByLabelText(/^GitHub(,|$)/);
     expect(screen.queryByLabelText(new RegExp(`^Claude,.*${label}`))).toBeNull();
   });
@@ -636,12 +636,12 @@ describe('settings/services — AI backends', () => {
         }),
       }),
     );
-    render(<ClaudeScreen />);
+    await render(<ClaudeScreen />);
     expect(await screen.findByText('Re-login needed')).toBeOnTheScreen();
     expect(
       screen.getByLabelText(/Sign in to Claude again\. Claude could not renew/),
     ).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText(/^Reconnect Claude(,|$)/));
+    await fireEvent.press(screen.getByLabelText(/^Reconnect Claude(,|$)/));
     await waitFor(() => expect(startAgentLogin).toHaveBeenCalledWith('claude'));
     expect(await screen.findByLabelText(/^Open Claude login page(,|$)/)).toBeOnTheScreen();
     expect(screen.queryByText('Re-login needed')).toBeNull();
@@ -658,7 +658,7 @@ describe('settings/services — AI backends', () => {
         }),
       }),
     );
-    render(<ClaudeScreen />);
+    await render(<ClaudeScreen />);
     expect(await screen.findByText('Retrying')).toBeOnTheScreen();
     expect(
       screen.getByLabelText(/Claude connection temporarily unavailable\. Verity will retry/),
@@ -676,7 +676,7 @@ describe('settings/services — AI backends', () => {
         settings: makeSettings({ claudeCodeOauthCredentialsConfigured: true }),
       }),
     );
-    render(<ServicesSettingsScreen />);
+    await render(<ServicesSettingsScreen />);
 
     await waitFor(() => expect(startAgentLogin).toHaveBeenCalledTimes(1));
     expect(startAgentLogin).toHaveBeenCalledWith('claude');
@@ -711,7 +711,7 @@ describe('settings/services — AI backends', () => {
         settings: makeSettings({ codexAuthJsonConfigured: true }),
       }),
     );
-    render(<ServicesSettingsScreen />);
+    await render(<ServicesSettingsScreen />);
 
     await waitFor(() => expect(startAgentLogin).toHaveBeenCalledTimes(1));
     expect(startAgentLogin).toHaveBeenCalledWith('codex');
@@ -737,7 +737,7 @@ describe('settings/services — AI backends', () => {
     setSearchParams({ agentLogin: 'codex' });
     ServicesSettingsScreen = CodexScreen;
     mockCreateVerityClient.mockReturnValue(makeClient('sealed', { startAgentLogin }));
-    render(<ServicesSettingsScreen />);
+    await render(<ServicesSettingsScreen />);
 
     expect(
       await screen.findByText(/Unlock the secret store to sign in/, { exact: false }),
@@ -754,7 +754,7 @@ describe('settings/services — AI backends', () => {
     const startAgentLogin = jest.fn();
     setSearchParams({ agentLogin });
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked', { startAgentLogin }));
-    render(<ServicesSettingsScreen />);
+    await render(<ServicesSettingsScreen />);
 
     await screen.findAllByLabelText(/^(Connect|Logout) Claude$/);
     expect(startAgentLogin).not.toHaveBeenCalled();
@@ -762,7 +762,7 @@ describe('settings/services — AI backends', () => {
 
   it('keeps AI accounts out of the connectors list', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-    render(<ConnectionsScreen />);
+    await render(<ConnectionsScreen />);
     await screen.findByLabelText(/^GitHub(,|$)/);
     expect(screen.queryByLabelText(/^OpenCode(,|$)/)).toBeNull();
     expect(screen.queryByLabelText(/^Claude(,|$)/)).toBeNull();
@@ -782,13 +782,13 @@ describe('settings/services — meeting transcription', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient('unlocked', { settings: initial, updateVeritySettings }),
     );
-    render(<ServicesSettingsScreen />);
-    fireEvent.press(await screen.findByLabelText(/^Transcription(,|$)/));
+    await render(<ServicesSettingsScreen />);
+    await fireEvent.press(await screen.findByLabelText(/^Transcription(,|$)/));
 
     // The status speaks its intent, so the state never rests on color alone.
     expect(await screen.findByLabelText('Choose backend, needs attention')).toBeOnTheScreen();
 
-    fireEvent.press(screen.getByLabelText(/^Use external transcription(,|$)/));
+    await fireEvent.press(screen.getByLabelText(/^Use external transcription(,|$)/));
     await waitFor(() =>
       expect(updateVeritySettings).toHaveBeenCalledWith({ transcribeBackendMode: 'external' }),
     );
@@ -806,17 +806,17 @@ describe('settings/services — meeting transcription', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient('unlocked', { settings: initial, updateVeritySettings }),
     );
-    render(<ServicesSettingsScreen />);
-    fireEvent.press(await screen.findByLabelText(/^Transcription(,|$)/));
+    await render(<ServicesSettingsScreen />);
+    await fireEvent.press(await screen.findByLabelText(/^Transcription(,|$)/));
 
     const url = await screen.findByLabelText(/^Transcription API base URL(,|$)/);
     const token = screen.getByPlaceholderText('Paste the transcription token…');
     const model = screen.getByLabelText(/^Transcription model(,|$)/);
-    fireEvent.changeText(url, 'https://api.example.test/v1');
-    fireEvent.changeText(model, 'whisper-test');
-    fireEvent(model, 'blur');
-    fireEvent.changeText(token, 'transcription-token-fixture');
-    fireEvent(token, 'blur');
+    await fireEvent.changeText(url, 'https://api.example.test/v1');
+    await fireEvent.changeText(model, 'whisper-test');
+    await fireEvent(model, 'blur');
+    await fireEvent.changeText(token, 'transcription-token-fixture');
+    await fireEvent(token, 'blur');
 
     await waitFor(() => expect(updateVeritySettings).toHaveBeenCalledTimes(2));
     const sent = Object.assign(
@@ -846,8 +846,8 @@ describe('settings/services — meeting transcription', () => {
         }),
       }),
     );
-    render(<ServicesSettingsScreen />);
-    fireEvent.press(await screen.findByLabelText(/^Transcription(,|$)/));
+    await render(<ServicesSettingsScreen />);
+    await fireEvent.press(await screen.findByLabelText(/^Transcription(,|$)/));
 
     expect(await screen.findByLabelText('External, ready')).toBeOnTheScreen();
   });
@@ -860,8 +860,8 @@ describe('settings/services — meeting transcription', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient('unlocked', { settings: makeSettings({ transcribeBackendMode: 'local' }) }),
     );
-    render(<ServicesSettingsScreen />);
-    fireEvent.press(await screen.findByLabelText(/^Transcription(,|$)/));
+    await render(<ServicesSettingsScreen />);
+    await fireEvent.press(await screen.findByLabelText(/^Transcription(,|$)/));
 
     expect(await screen.findByLabelText('Local unavailable, needs attention')).toBeOnTheScreen();
     expect(screen.getByLabelText(/^Use local transcription(,|$)/)).toBeDisabled();
@@ -875,9 +875,9 @@ describe('settings/services — tools', () => {
   });
   it('leads to MCP connections rather than holding the form itself', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-    render(<ServicesSettingsScreen />);
+    await render(<ServicesSettingsScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^MCP servers(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^MCP servers(,|$)/));
     expect(mockPush).toHaveBeenCalledWith('/settings/services/mcp');
     // The add form lives on its own route; an inline one here is what made the
     // old single screen unreadable.
@@ -898,10 +898,10 @@ describe('settings/services — knowledge sources', () => {
         }),
       }),
     );
-    render(<ServicesSettingsScreen />);
+    await render(<ServicesSettingsScreen />);
 
     expect(await screen.findByLabelText(/^Matrix,.*Connected$/)).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText(/^Matrix(,|$)/));
+    await fireEvent.press(screen.getByLabelText(/^Matrix(,|$)/));
     expect(mockPush).toHaveBeenCalledWith('/settings/services/matrix');
   });
 
@@ -910,9 +910,9 @@ describe('settings/services — knowledge sources', () => {
   // unmanaged deployment with no way to reach the Matrix account at all.
   it('keeps Matrix reachable when the deployment has no secret store', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient('unmanaged'));
-    render(<ServicesSettingsScreen />);
+    await render(<ServicesSettingsScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Matrix(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Matrix(,|$)/));
     expect(mockPush).toHaveBeenCalledWith('/settings/services/matrix');
   });
 
@@ -922,7 +922,7 @@ describe('settings/services — knowledge sources', () => {
         listIntegrations: jest.fn().mockRejectedValue(new VerityApiError(404, 'Not found')),
       }),
     );
-    render(<ServicesSettingsScreen />);
+    await render(<ServicesSettingsScreen />);
 
     expect(await screen.findByLabelText(/^Matrix(,|$)/)).toBeOnTheScreen();
     expect(screen.getByLabelText(/^MCP servers(,|$)/)).toBeOnTheScreen();
@@ -933,9 +933,9 @@ describe('settings/services — not connected', () => {
   beforeEach(() => {
     ServicesSettingsScreen = ConnectionsScreen;
   });
-  it('renders a not-connected message when no server URL is configured', () => {
+  it('renders a not-connected message when no server URL is configured', async () => {
     mockCreateVerityClient.mockReturnValue(null);
-    render(<ServicesSettingsScreen />);
+    await render(<ServicesSettingsScreen />);
     expect(screen.getByText('Not connected')).toBeOnTheScreen();
   });
 });
@@ -962,12 +962,12 @@ describe('connections catalog', () => {
       }),
     });
     mockCreateVerityClient.mockReturnValue(client);
-    render(<ConnectionsScreen />);
+    await render(<ConnectionsScreen />);
     expect(await screen.findByText('me@example.test')).toBeOnTheScreen();
     expect(
       screen.getByText(/Drive, Docs, Sheets, Slides, mail and calendar · Used in 2 projects/),
     ).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText(/^Google(,|$)/));
+    await fireEvent.press(screen.getByLabelText(/^Google(,|$)/));
     expect(mockPush).toHaveBeenCalledWith('/settings/google');
     expect(screen.queryByText('Secret store')).toBeNull();
     expect(screen.queryByText('Transcription')).toBeNull();
@@ -988,7 +988,7 @@ it('keeps the existing OpenCode account connected when all models are disabled',
       usesInstanceLogins: true,
     }),
   });
-  render(<AiAccountsView client={client} />);
+  await render(<AiAccountsView client={client} />);
   const openCode = await screen.findByLabelText(rowLabel('provider.example.test'));
   expect(within(openCode).getByLabelText(/^Connected(,|$)/)).toBeOnTheScreen();
 });
@@ -1006,11 +1006,11 @@ it.each([
     }),
   });
   mockCreateVerityClient.mockReturnValue(client);
-  const catalog = render(<AiAccountsView client={client} />);
-  fireEvent.press(await screen.findByLabelText(rowLabel(title)));
+  const catalog = await render(<AiAccountsView client={client} />);
+  await fireEvent.press(await screen.findByLabelText(rowLabel(title)));
   expect(mockPush).toHaveBeenCalledWith(route);
-  catalog.unmount();
-  render(<DetailScreen />);
+  await catalog.unmount();
+  await render(<DetailScreen />);
   expect(
     (await screen.findAllByLabelText(new RegExp(`^(Connect|Logout) ${title}$`))).length,
   ).toBeGreaterThan(0);
@@ -1035,7 +1035,7 @@ it.each([false, true])('groups services consistently when connected=%s', async (
       },
     }),
   );
-  render(<ConnectionsScreen />);
+  await render(<ConnectionsScreen />);
   await screen.findByLabelText(/^Doppler(,|$)/);
   await act(async () => undefined);
 
@@ -1056,8 +1056,9 @@ it.each([false, true])('groups services consistently when connected=%s', async (
     expect(section.getAllByRole('header')).toHaveLength(1);
     expect(section.getAllByRole('button')).toHaveLength(services.length);
     for (const service of services) {
-      expect(section.getByRole('button', { name: service })).toBeOnTheScreen();
-      expect(screen.getAllByRole('button', { name: service })).toHaveLength(1);
+      const name = new RegExp(`^${service}(,|$)`);
+      expect(section.getByRole('button', { name })).toBeOnTheScreen();
+      expect(screen.getAllByRole('button', { name })).toHaveLength(1);
     }
   }
   expect(screen.queryByRole('header', { name: 'Connected' })).toBeNull();
@@ -1081,7 +1082,7 @@ it.each([false, true])(
       getAttendeeSettings: jest.fn().mockResolvedValue({ configured: connected }),
     });
     mockCreateVerityClient.mockReturnValue(client);
-    render(<ConnectionsScreen />);
+    await render(<ConnectionsScreen />);
     await act(async () => undefined);
     for (const title of ['Matrix', 'Attendee']) {
       const row = screen.getByLabelText(rowLabel(title));

@@ -8,6 +8,7 @@ import type { ImageSource } from 'expo-image';
 import type { MockupBarView, MockupReviewScreen, MockupScreenView } from '@verity/mobile';
 import { useEffect, useState } from 'react';
 import {
+  type ScrollViewInstance,
   Modal,
   Pressable,
   ScrollView,
@@ -436,7 +437,7 @@ export function MockupReviewSheet({
   const insets = useSafeAreaInsets();
   const [index, setIndex] = useState(0);
   const [width, setWidth] = useState(0);
-  const [scroller, setScroller] = useState<ScrollView | null>(null);
+  const [scroller, setScroller] = useState<ScrollViewInstance | null>(null);
   const [desktop, setDesktop] = useState(true);
   const [enlarged, setEnlarged] = useState<Enlarged | undefined>(undefined);
   const [trying, setTrying] = useState<MockupScreenView | undefined>(undefined);

@@ -32,85 +32,87 @@ const meeting = (eventKey: string, startsAt: number, fields: Partial<UpcomingMee
   }) satisfies UpcomingMeeting;
 
 describe('useCalendarMeetingChoice', () => {
-  it('picks the first meeting, and a typed link wins over it', () => {
-    const { result, rerender } = renderHook(
+  it('picks the first meeting, and a typed link wins over it', async () => {
+    const { result, rerender } = await renderHook(
       ({ upcoming }: { upcoming: UpcomingMeeting[] | null }) =>
         useCalendarMeetingChoice(upcoming, NOW),
       { initialProps: { upcoming: null as UpcomingMeeting[] | null } },
     );
     expect(result.current.selectedEvent).toBeNull();
     expect(result.current.manualLink).toBe(false);
-    rerender({ upcoming: [meeting('a', NOW), meeting('b', NOW + 3_600_000)] });
+    await rerender({ upcoming: [meeting('a', NOW), meeting('b', NOW + 3_600_000)] });
     expect(result.current.selectedEvent?.eventKey).toBe('a');
-    act(() => result.current.setSelectedEventKey('b'));
+    await act(() => result.current.setSelectedEventKey('b'));
     expect(result.current.selectedEvent?.eventKey).toBe('b');
     // Typing a link wins over the picked meeting.
-    act(() => result.current.setManualLink(true));
+    await act(() => result.current.setManualLink(true));
     expect(result.current.selectedEvent).toBeNull();
   });
 
   // "Join …" must never point at a meeting hours away or one the operator did not pick.
-  it('preselects only a meeting that is on now, and never swaps in another', () => {
+  it('preselects only a meeting that is on now, and never swaps in another', async () => {
     const later = meeting('later', NOW + 3_600_000);
     const now = meeting('now', NOW - 60_000);
-    const { result, rerender } = renderHook(
+    const { result, rerender } = await renderHook(
       ({ upcoming }: { upcoming: UpcomingMeeting[] | null }) =>
         useCalendarMeetingChoice(upcoming, NOW),
       { initialProps: { upcoming: null as UpcomingMeeting[] | null } },
     );
-    rerender({ upcoming: [later] });
+    await rerender({ upcoming: [later] });
     expect(result.current.selectedEvent).toBeNull();
-    rerender({ upcoming: [later, now] });
+    await rerender({ upcoming: [later, now] });
     expect(result.current.selectedEvent).toBeNull();
 
-    const fresh = renderHook(
+    const fresh = await renderHook(
       ({ upcoming }: { upcoming: UpcomingMeeting[] | null }) =>
         useCalendarMeetingChoice(upcoming, NOW),
       { initialProps: { upcoming: [now, meeting('next', NOW + 5 * 60_000)] } },
     );
     expect(fresh.result.current.selectedEvent?.eventKey).toBe('now');
-    fresh.rerender({ upcoming: [meeting('next', NOW + 5 * 60_000)] });
+    await fresh.rerender({ upcoming: [meeting('next', NOW + 5 * 60_000)] });
     expect(fresh.result.current.selectedEvent).toBeNull();
   });
 
-  it('selects an eligible call when switching from a mixed in-person list to online', () => {
+  it('selects an eligible call when switching from a mixed in-person list to online', async () => {
     const upcoming = [meeting('office', NOW, { provider: null }), meeting('call', NOW)];
-    const { result, rerender } = renderHook(
+    const { result, rerender } = await renderHook(
       ({ inPerson }: { inPerson: boolean }) => useCalendarMeetingChoice(upcoming, NOW, inPerson),
       { initialProps: { inPerson: true } },
     );
     expect(result.current.selectedEvent?.eventKey).toBe('office');
-    rerender({ inPerson: false });
+    await rerender({ inPerson: false });
     expect(result.current.selectedEvent?.eventKey).toBe('call');
     expect(result.current.manualLink).toBe(false);
   });
 
   // Verity prepared the screen for one meeting; the default pick must not replace it.
-  it('picks the meeting Verity prepared, until the source changes', () => {
+  it('picks the meeting Verity prepared, until the source changes', async () => {
     const upcoming = [meeting('now', NOW), meeting('client', NOW + 3_600_000)];
-    const { result, rerender } = renderHook(
+    const { result, rerender } = await renderHook(
       ({ inPerson }: { inPerson: boolean }) =>
         useCalendarMeetingChoice(upcoming, NOW, inPerson, 'client'),
       { initialProps: { inPerson: false } },
     );
     expect(result.current.selectedEventKey).toBe('client');
-    rerender({ inPerson: true });
+    await rerender({ inPerson: true });
     expect(result.current.selectedEventKey).toBe('now');
   });
 
-  it('never preselects a meeting without a call link for an online start', () => {
+  it('never preselects a meeting without a call link for an online start', async () => {
     const upcoming = [meeting('call', NOW), meeting('office', NOW, { provider: null })];
-    const { result } = renderHook(() => useCalendarMeetingChoice(upcoming, NOW, false, 'office'));
+    const { result } = await renderHook(() =>
+      useCalendarMeetingChoice(upcoming, NOW, false, 'office'),
+    );
     expect(result.current.selectedEventKey).toBe('call');
   });
 
-  it('opens the link field when the calendar has nothing to pick', () => {
-    const { result, rerender } = renderHook(
+  it('opens the link field when the calendar has nothing to pick', async () => {
+    const { result, rerender } = await renderHook(
       ({ upcoming }: { upcoming: UpcomingMeeting[] | null }) =>
         useCalendarMeetingChoice(upcoming, NOW),
       { initialProps: { upcoming: null as UpcomingMeeting[] | null } },
     );
-    rerender({ upcoming: [] });
+    await rerender({ upcoming: [] });
     expect(result.current.manualLink).toBe(true);
   });
 });
@@ -123,30 +125,30 @@ describe('useUpcomingMeetings', () => {
         .fn()
         .mockResolvedValue([meeting('a', NOW), meeting('b', NOW, { decision: 'joined' })]),
     } as never);
-    const listed = renderHook(() => useUpcomingMeetings(true));
+    const listed = await renderHook(() => useUpcomingMeetings(true));
     await waitFor(() =>
       expect(listed.result.current.upcoming?.map((item) => item.eventKey)).toEqual(['a']),
     );
-    listed.unmount();
+    await listed.unmount();
     jest.mocked(createVerityClient).mockReturnValue({
       getUpcomingMeetings: jest.fn().mockRejectedValue(new Error('403')),
     } as never);
-    const refused = renderHook(() => useUpcomingMeetings(true));
+    const refused = await renderHook(() => useUpcomingMeetings(true));
     await waitFor(() => expect(refused.result.current).toEqual({ upcoming: [], loadFailed: true }));
-    refused.unmount();
+    await refused.unmount();
   });
 });
 
 describe('useMeetingCalendar', () => {
   // `/live-meetings/upcoming` is the administrator's: asked by a member, every
   // refresh would come back refused and read as "Could not load calendar meetings".
-  it('never asks for a member’s calendar and hands back an empty list instead', () => {
+  it('never asks for a member’s calendar and hands back an empty list instead', async () => {
     const getUpcomingMeetings = jest.fn().mockResolvedValue([]);
     jest.mocked(createVerityClient).mockReturnValue({ getUpcomingMeetings } as never);
     jest.mocked(useIsAdministrator).mockReturnValueOnce(false).mockReturnValueOnce(false);
-    const { result, rerender } = renderHook(() => useMeetingCalendar());
+    const { result, rerender } = await renderHook(() => useMeetingCalendar());
     const first = result.current.upcoming;
-    rerender({});
+    await rerender({});
     expect(result.current).toEqual({ upcoming: [], loadFailed: false, allowed: false });
     // The same list each render, or the meeting choice would start over each time.
     expect(result.current.upcoming).toBe(first);
@@ -155,11 +157,11 @@ describe('useMeetingCalendar', () => {
 
   // An empty list would read as final: the link field would open and the
   // administrator's meeting would never be preselected once the profile answered.
-  it('keeps the list loading, unasked, while the profile has not answered', () => {
+  it('keeps the list loading, unasked, while the profile has not answered', async () => {
     const getUpcomingMeetings = jest.fn().mockResolvedValue([]);
     jest.mocked(createVerityClient).mockReturnValue({ getUpcomingMeetings } as never);
     jest.mocked(useIsAdministrator).mockReturnValueOnce(undefined);
-    const { result } = renderHook(() => useMeetingCalendar());
+    const { result } = await renderHook(() => useMeetingCalendar());
     expect(result.current).toEqual({ upcoming: null, loadFailed: false, allowed: true });
     expect(getUpcomingMeetings).not.toHaveBeenCalled();
   });
@@ -175,8 +177,8 @@ describe('CalendarMeetingPicker', () => {
     now: NOW,
   };
 
-  it('lists meetings with their time and keeps the link field folded', () => {
-    render(
+  it('lists meetings with their time and keeps the link field folded', async () => {
+    await render(
       <CalendarMeetingPicker
         {...props}
         upcoming={[
@@ -188,17 +190,17 @@ describe('CalendarMeetingPicker', () => {
     );
     expect(screen.getByText('Started 6 min ago · Google Meet')).toBeOnTheScreen();
     expect(screen.queryByLabelText('Online meeting link')).toBeNull();
-    fireEvent.press(screen.getByText('Meeting b'));
+    await fireEvent.press(screen.getByText('Meeting b'));
     // An explicit selection may join before the default preselection window.
     expect(props.onSelect).toHaveBeenCalledWith('b');
-    fireEvent.press(screen.getByText('Meeting a'));
+    await fireEvent.press(screen.getByText('Meeting a'));
     expect(props.onSelect).toHaveBeenCalledWith('a');
-    fireEvent.press(screen.getByText('Enter link manually'));
+    await fireEvent.press(screen.getByText('Enter link manually'));
     expect(props.onManualChange).toHaveBeenCalledWith(true);
   });
 
-  it('offers in-person events without a call link and keeps link entry hidden', () => {
-    render(
+  it('offers in-person events without a call link and keeps link entry hidden', async () => {
+    await render(
       <CalendarMeetingPicker
         {...props}
         upcoming={[meeting('office', NOW, { provider: null })]}
@@ -206,14 +208,14 @@ describe('CalendarMeetingPicker', () => {
         manual={false}
       />,
     );
-    fireEvent.press(screen.getByText('Meeting office'));
+    await fireEvent.press(screen.getByText('Meeting office'));
     expect(props.onSelect).toHaveBeenCalledWith('office');
     expect(screen.queryByText('Enter link manually')).toBeNull();
   });
 
-  it('allows choosing a meeting half an hour before its start', () => {
+  it('allows choosing a meeting half an hour before its start', async () => {
     const onSelect = jest.fn();
-    render(
+    await render(
       <CalendarMeetingPicker
         {...props}
         upcoming={[meeting('early', NOW + 30 * 60_000)]}
@@ -221,14 +223,14 @@ describe('CalendarMeetingPicker', () => {
         manual={false}
       />,
     );
-    fireEvent.press(screen.getByText('Meeting early'));
+    await fireEvent.press(screen.getByText('Meeting early'));
     expect(onSelect).toHaveBeenCalledWith('early');
   });
 
   // Watched calendars are the administrator's Google account: a member would be
   // shown "No calendar meetings" and sent to settings they cannot open.
-  it('offers a member only the link field', () => {
-    render(
+  it('offers a member only the link field', async () => {
+    await render(
       <CalendarMeetingPicker
         {...props}
         upcoming={[]}
@@ -243,23 +245,23 @@ describe('CalendarMeetingPicker', () => {
     expect(screen.getByLabelText('Online meeting link')).toBeOnTheScreen();
   });
 
-  it('shows calendar request failures distinctly from empty calendars', () => {
-    render(<CalendarMeetingPicker {...props} upcoming={[]} loadFailed manual />);
+  it('shows calendar request failures distinctly from empty calendars', async () => {
+    await render(<CalendarMeetingPicker {...props} upcoming={[]} loadFailed manual />);
     expect(screen.getByText('Could not load calendar meetings')).toBeOnTheScreen();
     expect(screen.queryByText('No calendar meetings')).toBeNull();
   });
 
-  it('shows the link field when nothing can be picked', () => {
-    render(<CalendarMeetingPicker {...props} upcoming={[]} manual />);
+  it('shows the link field when nothing can be picked', async () => {
+    await render(<CalendarMeetingPicker {...props} upcoming={[]} manual />);
     expect(screen.getByText('No calendar meetings')).toBeOnTheScreen();
     expect(screen.getByLabelText('Online meeting link')).toBeOnTheScreen();
   });
 });
 
-it('continues or discards a meeting without a project', () => {
+it('continues or discards a meeting without a project', async () => {
   const onContinue = jest.fn();
   const onDiscard = jest.fn();
-  render(
+  await render(
     <UnassignedMeetingCard
       meeting={{
         id: 'm1',
@@ -277,8 +279,8 @@ it('continues or discards a meeting without a project', () => {
     />,
   );
   expect(screen.getByText('Live · 12 min · 3 people')).toBeOnTheScreen();
-  fireEvent.press(screen.getByLabelText('Continue meeting in this session'));
-  fireEvent.press(screen.getByLabelText('Discard meeting'));
+  await fireEvent.press(screen.getByLabelText('Continue meeting in this session'));
+  await fireEvent.press(screen.getByLabelText('Discard meeting'));
   expect(onContinue).toHaveBeenCalledTimes(1);
   expect(onDiscard).toHaveBeenCalledTimes(1);
 });

@@ -92,7 +92,7 @@ describe('Connections → Code', () => {
     ['none', false, false, /^GitHub,.*Connect$/, /^Forgejo, Self-hosted Git server, Connect/],
   ] as const)('%s', async (_name, github, withForgejo, githubRow, forgejoRow) => {
     useClient({ github, forgejo: withForgejo });
-    render(<ConnectionsScreen />);
+    await render(<ConnectionsScreen />);
     expect(await screen.findByLabelText(forgejoRow)).toBeOnTheScreen();
     expect(screen.getByLabelText(githubRow)).toBeOnTheScreen();
     expect(screen.getAllByLabelText(/^Forgejo,/)).toHaveLength(1);
@@ -100,14 +100,14 @@ describe('Connections → Code', () => {
 
   it('opens the connect form, or the existing instance', async () => {
     useClient({ forgejo: false });
-    const first = render(<ConnectionsScreen />);
-    fireEvent.press(await screen.findByLabelText(/^Forgejo, Self-hosted/));
+    const first = await render(<ConnectionsScreen />);
+    await fireEvent.press(await screen.findByLabelText(/^Forgejo, Self-hosted/));
     expect(mockPush).toHaveBeenCalledWith('/settings/forgejo/new');
-    first.unmount();
+    await first.unmount();
 
     useClient({ forgejo: true });
-    render(<ConnectionsScreen />);
-    fireEvent.press(await screen.findByLabelText(/^Forgejo, git\.example\.org/));
+    await render(<ConnectionsScreen />);
+    await fireEvent.press(await screen.findByLabelText(/^Forgejo, git\.example\.org/));
     expect(mockPush).toHaveBeenCalledWith({
       pathname: '/settings/forgejo/[id]',
       params: { id: 'forgejo-1' },
@@ -116,7 +116,7 @@ describe('Connections → Code', () => {
 
   it('shows no Forgejo row where the server cannot list connections', async () => {
     useClient({ extra: { listConnections: jest.fn().mockResolvedValue(null) } });
-    render(<ConnectionsScreen />);
+    await render(<ConnectionsScreen />);
     expect(await screen.findByLabelText(/^GitHub,/)).toBeOnTheScreen();
     await act(async () => {});
     expect(screen.queryByLabelText(/^Forgejo,/)).toBeNull();
@@ -127,15 +127,18 @@ describe('Connect Forgejo', () => {
   it('validates through the server and opens the new connection', async () => {
     const createForgejoConnection = jest.fn().mockResolvedValue(forgejo);
     useClient({ extra: { createForgejoConnection } });
-    render(<NewForgejoConnectionScreen />);
+    await render(<NewForgejoConnectionScreen />);
     expect(
       await screen.findByText(
         /Repository-specific tokens are supported; user access is not required/,
       ),
     ).toBeOnTheScreen();
-    fireEvent.changeText(await screen.findByLabelText('Server URL'), ' https://git.example.org ');
-    fireEvent.changeText(screen.getByLabelText('Access token'), 'token-fixture');
-    fireEvent.press(screen.getByRole('button', { name: 'Connect Forgejo' }));
+    await fireEvent.changeText(
+      await screen.findByLabelText('Server URL'),
+      ' https://git.example.org ',
+    );
+    await fireEvent.changeText(screen.getByLabelText('Access token'), 'token-fixture');
+    await fireEvent.press(screen.getByRole('button', { name: 'Connect Forgejo' }));
     await waitFor(() =>
       expect(createForgejoConnection).toHaveBeenCalledWith({
         baseUrl: 'https://git.example.org',
@@ -157,10 +160,13 @@ describe('Connect Forgejo', () => {
           .mockRejectedValue(new VerityApiError(422, 'Forgejo connection validation failed')),
       },
     });
-    render(<NewForgejoConnectionScreen />);
-    fireEvent.changeText(await screen.findByLabelText('Server URL'), 'http://git.example.org');
-    fireEvent.changeText(screen.getByLabelText('Access token'), 'token-fixture');
-    fireEvent.press(screen.getByRole('button', { name: 'Connect Forgejo' }));
+    await render(<NewForgejoConnectionScreen />);
+    await fireEvent.changeText(
+      await screen.findByLabelText('Server URL'),
+      'http://git.example.org',
+    );
+    await fireEvent.changeText(screen.getByLabelText('Access token'), 'token-fixture');
+    await fireEvent.press(screen.getByRole('button', { name: 'Connect Forgejo' }));
     expect(await screen.findByText('Could not connect')).toBeOnTheScreen();
     expect(screen.queryByText(/token-fixture/)).toBeNull();
   });
@@ -168,7 +174,7 @@ describe('Connect Forgejo', () => {
   // The app keeps one instance; a stale link must not create a second one.
   it('forwards to the existing connection', async () => {
     useClient({ forgejo: true });
-    render(<NewForgejoConnectionScreen />);
+    await render(<NewForgejoConnectionScreen />);
     await waitFor(() =>
       expect(mockReplace).toHaveBeenCalledWith({
         pathname: '/settings/forgejo/[id]',
@@ -183,7 +189,7 @@ describe('Forgejo connection', () => {
 
   it('blocks disconnecting while projects use it', async () => {
     useClient({ forgejo: true });
-    render(<ForgejoConnectionScreen />);
+    await render(<ForgejoConnectionScreen />);
     expect(await screen.findByText('2 projects')).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Disconnect Forgejo' })).toBeDisabled();
   });
@@ -214,10 +220,10 @@ describe('Forgejo connection', () => {
       mcp: 0,
       forgejo: {},
     });
-    render(<ForgejoConnectionScreen />);
-    fireEvent.press(await screen.findByLabelText('Access token'));
-    fireEvent.changeText(screen.getByLabelText('New access token'), 'rotated-fixture');
-    fireEvent.press(screen.getByRole('button', { name: 'Replace token' }));
+    await render(<ForgejoConnectionScreen />);
+    await fireEvent.press(await screen.findByLabelText('Access token'));
+    await fireEvent.changeText(screen.getByLabelText('New access token'), 'rotated-fixture');
+    await fireEvent.press(screen.getByRole('button', { name: 'Replace token' }));
     await waitFor(() =>
       expect(updateForgejoConnection).toHaveBeenCalledWith('forgejo-1', {
         token: 'rotated-fixture',
@@ -229,8 +235,8 @@ describe('Forgejo connection', () => {
     expect(disconnect()).toBeDisabled();
     await act(async () => finishSave());
     await waitFor(() => expect(disconnect()).toBeEnabled());
-    fireEvent.press(disconnect());
-    fireEvent.press(await screen.findByRole('button', { name: 'Disconnect' }));
+    await fireEvent.press(disconnect());
+    await fireEvent.press(await screen.findByRole('button', { name: 'Disconnect' }));
     await waitFor(() => expect(deleteConnection).toHaveBeenCalledWith('forgejo-1'));
     expect(mockBack).toHaveBeenCalled();
   });

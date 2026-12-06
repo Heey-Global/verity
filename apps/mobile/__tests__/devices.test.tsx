@@ -80,7 +80,7 @@ afterEach(() => {
 });
 
 it('lists the current device and creates a copyable pairing invitation', async () => {
-  render(<DevicesScreen />);
+  await render(<DevicesScreen />);
   // The row's name is the rename field itself, so it must arrive carrying the
   // stored name rather than an empty box the operator has to retype.
   expect((await screen.findByLabelText('Rename iPad')).props.value).toBe('iPad');
@@ -99,7 +99,7 @@ it('lists the current device and creates a copyable pairing invitation', async (
   expect(await screen.findByTestId('pairing-qr')).toBeOnTheScreen();
   expect(screen.queryByLabelText('Create pairing link')).not.toBeOnTheScreen();
   expect(mockInvite).toHaveBeenCalledTimes(1);
-  fireEvent.press(screen.getByLabelText('Copy pairing link'));
+  await fireEvent.press(screen.getByLabelText('Copy pairing link'));
   await waitFor(() =>
     expect(mockCopy).toHaveBeenCalledWith(expect.stringMatching(/^verity:\/\/pair\?/)),
   );
@@ -115,16 +115,16 @@ it('lists the current device and creates a copyable pairing invitation', async (
 it('offers the web address of the pinned endpoint on the Web Browser tab', async () => {
   const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
   try {
-    render(<DevicesScreen />);
+    await render(<DevicesScreen />);
     expect(await screen.findByTestId('pairing-qr')).toBeOnTheScreen();
 
-    fireEvent.press(screen.getByLabelText('Web Browser'));
+    await fireEvent.press(screen.getByLabelText('Web Browser'));
     expect(screen.queryByTestId('pairing-qr')).not.toBeOnTheScreen();
     expect(screen.getByText('https://verity-new.example:8082/app/')).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText('Open web address'));
+    await fireEvent.press(screen.getByLabelText('Open web address'));
     expect(openURL).toHaveBeenCalledWith('https://verity-new.example:8082/app/');
 
-    fireEvent.press(screen.getByLabelText('Copy pairing link'));
+    await fireEvent.press(screen.getByLabelText('Copy pairing link'));
     await waitFor(() =>
       expect(mockCopy).toHaveBeenCalledWith(expect.stringMatching(/^verity:\/\/pair\?/)),
     );
@@ -139,9 +139,9 @@ it('removes an invitation when it expires', async () => {
     code: 'abcdefghijklmnopqrstuvwxyz_0123456789',
     expiresAt: new Date(Date.now() + 1_000).toISOString(),
   });
-  render(<DevicesScreen />);
+  await render(<DevicesScreen />);
   expect(await screen.findByTestId('pairing-qr')).toBeOnTheScreen();
-  act(() => jest.advanceTimersByTime(1_000));
+  await act(() => jest.advanceTimersByTime(1_000));
 
   expect(screen.queryByTestId('pairing-qr')).not.toBeOnTheScreen();
   expect(screen.queryByLabelText('Copy pairing link')).not.toBeOnTheScreen();
@@ -156,7 +156,7 @@ it('removes an invitation when it expires', async () => {
 it('keeps a failure to draw the pairing link inside the card', async () => {
   mockQrFailure.current = new Error('QR rendering failed');
   jest.spyOn(console, 'error').mockImplementation(() => undefined);
-  render(<DevicesScreen />);
+  await render(<DevicesScreen />);
 
   expect(
     await screen.findByText('Could not show the pairing link: QR rendering failed'),
@@ -165,28 +165,30 @@ it('keeps a failure to draw the pairing link inside the card', async () => {
   expect(screen.getByLabelText('Remove iPad')).toBeOnTheScreen();
 
   mockQrFailure.current = null;
-  fireEvent.press(screen.getByLabelText('Try again'));
-  fireEvent.press(await screen.findByLabelText('Create pairing link'));
+  await fireEvent.press(screen.getByLabelText('Try again'));
+  await fireEvent.press(await screen.findByLabelText('Create pairing link'));
   expect(await screen.findByTestId('pairing-qr')).toBeOnTheScreen();
 });
 
 it('revokes the device the confirmed row belongs to', async () => {
-  render(<DevicesScreen />);
-  fireEvent.press(await screen.findByLabelText('Remove iPad'));
+  await render(<DevicesScreen />);
+  await fireEvent.press(await screen.findByLabelText('Remove iPad'));
 
   // Confirm through the sheet the way the operator would — pressing Remove with
   // no confirmation step would be the silent failure worth catching here.
   expect(mockRevoke).not.toHaveBeenCalled();
-  await act(async () => fireEvent.press(screen.getByRole('button', { name: 'Remove device' })));
+  await act(
+    async () => await fireEvent.press(screen.getByRole('button', { name: 'Remove device' })),
+  );
 
   expect(mockRevoke).toHaveBeenCalledWith('other');
 });
 
 it('renames a device on blur, trimmed, and reloads the list', async () => {
-  render(<DevicesScreen />);
+  await render(<DevicesScreen />);
   const field = await screen.findByLabelText('Rename iPad');
-  fireEvent.changeText(field, '  Kitchen iPad  ');
-  await act(async () => fireEvent(field, 'blur'));
+  await fireEvent.changeText(field, '  Kitchen iPad  ');
+  await act(async () => await fireEvent(field, 'blur'));
 
   expect(mockRename).toHaveBeenCalledWith('other', 'Kitchen iPad');
   // The row's icon and its accessibility label both derive from the stored
@@ -201,13 +203,13 @@ it('keeps edits started while an earlier rename is still completing', async () =
       finishRename = resolve;
     }),
   );
-  render(<DevicesScreen />);
+  await render(<DevicesScreen />);
   const field = await screen.findByLabelText('Rename iPad');
 
-  fireEvent.changeText(field, 'Kitchen iPad');
-  fireEvent(field, 'blur');
-  fireEvent(field, 'focus');
-  fireEvent.changeText(field, 'Desk iPad');
+  await fireEvent.changeText(field, 'Kitchen iPad');
+  await fireEvent(field, 'blur');
+  await fireEvent(field, 'focus');
+  await fireEvent.changeText(field, 'Desk iPad');
   mockList.mockResolvedValue([
     { id: 'current', label: 'iPhone', createdAt: PAIRED_AT, lastSeenAt: null, isCurrent: true },
     {
@@ -231,17 +233,17 @@ it('sends overlapping renames for one device in submission order', async () => {
         finishes.push(resolve);
       }),
   );
-  render(<DevicesScreen />);
+  await render(<DevicesScreen />);
   const field = await screen.findByLabelText('Rename iPad');
 
-  fireEvent.changeText(field, 'Kitchen iPad');
-  fireEvent(field, 'blur');
-  fireEvent(field, 'focus');
+  await fireEvent.changeText(field, 'Kitchen iPad');
+  await fireEvent(field, 'blur');
+  await fireEvent(field, 'focus');
   // Reverting to the last fetched label still has to be queued: the first
   // request has not landed yet, so the fetched label is no longer the pending
   // target that determines whether this is a no-op.
-  fireEvent.changeText(field, 'iPad');
-  fireEvent(field, 'blur');
+  await fireEvent.changeText(field, 'iPad');
+  await fireEvent(field, 'blur');
   await waitFor(() => expect(mockRename).toHaveBeenCalledTimes(1));
   expect(mockRename).toHaveBeenLastCalledWith('other', 'Kitchen iPad');
 
@@ -253,7 +255,7 @@ it('sends overlapping renames for one device in submission order', async () => {
 
 it('keeps the pending name authoritative until the refreshed list arrives', async () => {
   let finishList!: (devices: unknown[]) => void;
-  render(<DevicesScreen />);
+  await render(<DevicesScreen />);
   const field = await screen.findByLabelText('Rename iPad');
   mockList.mockReturnValueOnce(
     new Promise((resolve) => {
@@ -261,12 +263,12 @@ it('keeps the pending name authoritative until the refreshed list arrives', asyn
     }),
   );
 
-  fireEvent.changeText(field, 'Kitchen iPad');
-  fireEvent(field, 'blur');
+  await fireEvent.changeText(field, 'Kitchen iPad');
+  await fireEvent(field, 'blur');
   await waitFor(() => expect(mockList).toHaveBeenCalledTimes(2));
-  fireEvent(field, 'focus');
-  fireEvent.changeText(field, 'iPad');
-  fireEvent(field, 'blur');
+  await fireEvent(field, 'focus');
+  await fireEvent.changeText(field, 'iPad');
+  await fireEvent(field, 'blur');
   await act(async () => Promise.resolve());
   expect(mockRename).toHaveBeenCalledTimes(1);
 
@@ -300,7 +302,7 @@ it('keeps the latest submitted draft when an earlier refresh lands and the later
         rejectSecond = reject;
       }),
     );
-  render(<DevicesScreen />);
+  await render(<DevicesScreen />);
   const field = await screen.findByLabelText('Rename iPad');
   mockList.mockResolvedValue([
     { id: 'current', label: 'iPhone', createdAt: PAIRED_AT, lastSeenAt: null, isCurrent: true },
@@ -313,15 +315,15 @@ it('keeps the latest submitted draft when an earlier refresh lands and the later
     },
   ]);
 
-  fireEvent.changeText(field, 'Kitchen iPad');
-  fireEvent(field, 'blur');
-  fireEvent(field, 'focus');
-  fireEvent.changeText(field, 'Desk iPad');
-  fireEvent(field, 'blur');
+  await fireEvent.changeText(field, 'Kitchen iPad');
+  await fireEvent(field, 'blur');
+  await fireEvent(field, 'focus');
+  await fireEvent.changeText(field, 'Desk iPad');
+  await fireEvent(field, 'blur');
   // Blurring the already queued target is a no-op at the network boundary, but
   // it must not clear the marker that protects this newer draft from A's reload.
-  fireEvent(field, 'focus');
-  fireEvent(field, 'blur');
+  await fireEvent(field, 'focus');
+  await fireEvent(field, 'blur');
   await act(async () => finishFirst());
   await waitFor(() => expect(mockRename).toHaveBeenCalledTimes(2));
   await act(async () => rejectSecond(new Error('device not found')));
@@ -332,10 +334,10 @@ it('keeps the latest submitted draft when an earlier refresh lands and the later
 
 it('keeps a rejected rename visible after the list reloads', async () => {
   mockRename.mockRejectedValue(new Error('device not found'));
-  render(<DevicesScreen />);
+  await render(<DevicesScreen />);
   const field = await screen.findByLabelText('Rename iPad');
-  fireEvent.changeText(field, 'Kitchen iPad');
-  await act(async () => fireEvent(field, 'blur'));
+  await fireEvent.changeText(field, 'Kitchen iPad');
+  await act(async () => await fireEvent(field, 'blur'));
 
   // Reloading the list clears the banner on its way in, so reporting the
   // failure before the reload loses it: the row would snap back to the old
@@ -347,24 +349,24 @@ it('keeps a rejected rename visible after the list reloads', async () => {
 });
 
 it('does not call the server for a blur that changes nothing', async () => {
-  render(<DevicesScreen />);
+  await render(<DevicesScreen />);
   const field = await screen.findByLabelText('Rename iPad');
   // Tapping into a name and out again is the common case. A PATCH per focus
   // would be invisible from the screen and would rewrite the row every time.
-  await act(async () => fireEvent(field, 'blur'));
-  fireEvent.changeText(field, '   ');
-  await act(async () => fireEvent(field, 'blur'));
-  fireEvent.changeText(field, '  iPad  ');
-  await act(async () => fireEvent(field, 'blur'));
+  await act(async () => await fireEvent(field, 'blur'));
+  await fireEvent.changeText(field, '   ');
+  await act(async () => await fireEvent(field, 'blur'));
+  await fireEvent.changeText(field, '  iPad  ');
+  await act(async () => await fireEvent(field, 'blur'));
 
   expect(mockRename).not.toHaveBeenCalled();
   expect(screen.getByLabelText('Rename iPad').props.value).toBe('iPad');
 });
 
 it('adopts an external rename after an unchanged blur', async () => {
-  render(<DevicesScreen />);
+  await render(<DevicesScreen />);
   const unchanged = await screen.findByLabelText('Rename iPad');
-  fireEvent(unchanged, 'blur');
+  await fireEvent(unchanged, 'blur');
   mockList.mockResolvedValue([
     {
       id: 'current',
@@ -383,22 +385,22 @@ it('adopts an external rename after an unchanged blur', async () => {
   ]);
 
   const current = screen.getByLabelText('Rename iPhone');
-  fireEvent.changeText(current, 'Office iPhone');
-  await act(async () => fireEvent(current, 'blur'));
+  await fireEvent.changeText(current, 'Office iPhone');
+  await act(async () => await fireEvent(current, 'blur'));
 
   expect((await screen.findByLabelText('Rename Kitchen iPad')).props.value).toBe('Kitchen iPad');
 });
 
 it('adopts an external rename after a rejected draft is reset', async () => {
   mockRename.mockRejectedValueOnce(new Error('device not found'));
-  render(<DevicesScreen />);
+  await render(<DevicesScreen />);
   const field = await screen.findByLabelText('Rename iPad');
-  fireEvent.changeText(field, 'Kitchen iPad');
-  await act(async () => fireEvent(field, 'blur'));
+  await fireEvent.changeText(field, 'Kitchen iPad');
+  await act(async () => await fireEvent(field, 'blur'));
   expect(await screen.findByText('device not found')).toBeOnTheScreen();
 
-  fireEvent.changeText(field, 'iPad');
-  fireEvent(field, 'blur');
+  await fireEvent.changeText(field, 'iPad');
+  await fireEvent(field, 'blur');
   mockRename.mockResolvedValue(undefined);
   mockList.mockResolvedValue([
     {
@@ -417,8 +419,8 @@ it('adopts an external rename after a rejected draft is reset', async () => {
     },
   ]);
   const current = screen.getByLabelText('Rename iPhone');
-  fireEvent.changeText(current, 'Office iPhone');
-  await act(async () => fireEvent(current, 'blur'));
+  await fireEvent.changeText(current, 'Office iPhone');
+  await act(async () => await fireEvent(current, 'blur'));
 
   expect((await screen.findByLabelText('Rename Living Room iPad')).props.value).toBe(
     'Living Room iPad',
@@ -436,6 +438,6 @@ it('shows real activity once the server has stamped a device', async () => {
       isCurrent: false,
     },
   ]);
-  render(<DevicesScreen />);
+  await render(<DevicesScreen />);
   expect(await screen.findByText('App · Active 2 hours ago')).toBeOnTheScreen();
 });

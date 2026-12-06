@@ -40,19 +40,19 @@ beforeEach(() => jest.clearAllMocks());
 // The meeting screen showed "Recording device unreachable" with only a Stop that the
 // absent recorder had to confirm, so a meeting whose recorder was gone ran forever.
 it('ends a meeting with an unreachable recorder on the server only after confirmation', async () => {
-  render(<MeetingRecoveryCard {...props} />);
-  await act(async () => fireEvent.press(screen.getByText(endLabel)));
+  await render(<MeetingRecoveryCard {...props} />);
+  await act(async () => await fireEvent.press(screen.getByText(endLabel)));
   expect(finalizeMeetingOnServer).not.toHaveBeenCalled();
-  await act(async () => fireEvent.press(screen.getByText('End meeting')));
+  await act(async () => await fireEvent.press(screen.getByText('End meeting')));
   expect(finalizeMeetingOnServer).toHaveBeenCalledWith('session-1', 'meeting-1');
   expect(props.onRecovered).toHaveBeenCalled();
 });
 
 it('reports a failed server end instead of claiming the meeting ended', async () => {
   jest.mocked(finalizeMeetingOnServer).mockRejectedValueOnce(new Error('Server unavailable.'));
-  render(<MeetingRecoveryCard {...props} />);
-  await act(async () => fireEvent.press(screen.getByText(endLabel)));
-  await act(async () => fireEvent.press(screen.getByText('End meeting')));
+  await render(<MeetingRecoveryCard {...props} />);
+  await act(async () => await fireEvent.press(screen.getByText(endLabel)));
+  await act(async () => await fireEvent.press(screen.getByText('End meeting')));
   expect(props.onError).toHaveBeenLastCalledWith('Server unavailable.');
   expect(props.onRecovered).not.toHaveBeenCalled();
 });
@@ -63,7 +63,7 @@ it.each([
   ['it is an online meeting', { meeting: { ...meeting, engine: 'attendee' as const } }],
   ['it belongs to another server', { meeting: { ...meeting, serverId: 'server-2' } }],
   ['it has ended', { meeting: { ...meeting, state: 'ended' as const } }],
-])('does not offer a server end when %s', (_case, override) => {
-  render(<MeetingRecoveryCard {...props} {...override} />);
+])('does not offer a server end when %s', async (_case, override) => {
+  await render(<MeetingRecoveryCard {...props} {...override} />);
   expect(screen.queryByText(endLabel)).toBeNull();
 });

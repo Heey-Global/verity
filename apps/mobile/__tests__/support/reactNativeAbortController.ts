@@ -7,20 +7,22 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 const reactNativeRoot = dirname(require.resolve('react-native/package.json'));
-const setup = readFileSync(join(reactNativeRoot, 'Libraries/Core/setUpXHR.js'), 'utf8');
+const setupPath = join(reactNativeRoot, 'Libraries/Core/setUpXHR.js');
+const setup = readFileSync(setupPath, 'utf8');
 
 function polyfilled<T>(name: 'AbortController' | 'AbortSignal'): T {
   const match = new RegExp(
-    `'${name}',\\s*\\(\\)\\s*=>\\s*require\\('([^']+)'\\)\\.${name}\\b`,
+    `'${name}',\\s*\\(\\)\\s*=>\\s*require\\('([^']+)'\\)\\s*\\.(${name}(?:_public)?)\\b`,
   ).exec(setup);
-  // A missing match means React Native no longer polyfills this global the
-  // way it did; re-check what the app runs on instead of trusting Node's.
+  // A missing match means React Native no longer installs this global the same way.
   if (match === null) throw new Error(`react-native no longer polyfills ${name} via setUpXHR.js`);
-  const module = require(require.resolve(match[1]!, { paths: [reactNativeRoot] })) as Record<
+  const request = match[1]!;
+  const modulePath = request.startsWith('.') ? join(dirname(setupPath), request) : request;
+  const module = require(require.resolve(modulePath, { paths: [reactNativeRoot] })) as Record<
     string,
     T
   >;
-  return module[name]!;
+  return module[match[2]!]!;
 }
 
 export const ReactNativeAbortController = polyfilled<typeof AbortController>('AbortController');

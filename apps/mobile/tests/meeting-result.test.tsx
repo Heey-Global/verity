@@ -79,28 +79,28 @@ beforeEach(() => {
     .mockReturnValue(client as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
 });
 it('shows ready content in iPad columns and sends explicit research and navigation actions', async () => {
-  render(<MeetingResult {...props} />);
+  await render(<MeetingResult {...props} />);
   expect(await screen.findByText(ready.summary)).toBeOnTheScreen();
   expect(screen.getByTestId('meeting-result-wide')).toBeOnTheScreen();
   expect(screen.getByText(/Anna ·.*I will prepare it/)).toBeOnTheScreen();
   // Wide layouts keep decisions in view; reference sections open on demand.
   expect(screen.getByText('Ship Friday')).toBeOnTheScreen();
   expect(screen.queryByText('Let Verity research')).toBeNull();
-  fireEvent.press(screen.getByText('Open questions · 1'));
-  fireEvent.press(screen.getByText('Let Verity research'));
+  await fireEvent.press(screen.getByText('Open questions · 1'));
+  await fireEvent.press(screen.getByText('Let Verity research'));
   expect(props.onResearch).toHaveBeenCalledWith('Which region?');
-  fireEvent.press(screen.getByLabelText('Edit meeting title'));
+  await fireEvent.press(screen.getByLabelText('Edit meeting title'));
   expect(props.onEditTitle).toHaveBeenCalled();
-  fireEvent.press(screen.getByText('Transcript'));
+  await fireEvent.press(screen.getByText('Transcript'));
   expect(props.onTranscript).toHaveBeenCalled();
 });
 it('keeps the working and failed states recoverable on phones', async () => {
   client.getLiveMeetingResult.mockResolvedValue({ ...ready, status: 'failed' });
-  render(<MeetingResult {...props} wide={false} />);
+  await render(<MeetingResult {...props} wide={false} />);
   expect(await screen.findByText('Verity could not summarize this meeting.')).toBeOnTheScreen();
   expect(screen.getByTestId('meeting-result-stacked')).toBeOnTheScreen();
   client.retryLiveMeetingResult.mockResolvedValue(undefined);
-  fireEvent.press(screen.getByText('Retry summary'));
+  await fireEvent.press(screen.getByText('Retry summary'));
   await waitFor(() => expect(client.retryLiveMeetingResult).toHaveBeenCalledWith('s', 'm'));
   expect(await screen.findByText('Verity is summarizing…')).toBeOnTheScreen();
 });
@@ -112,7 +112,7 @@ it('says that nothing was transcribed instead of showing an empty summary', asyn
     tasks: [],
     openQuestions: [],
   });
-  render(<MeetingResult {...props} />);
+  await render(<MeetingResult {...props} />);
   expect(await screen.findByText('Nothing was transcribed in this meeting.')).toBeOnTheScreen();
 });
 it('confirms the proposal on the server before refreshing the task list', async () => {
@@ -121,8 +121,8 @@ it('confirms the proposal on the server before refreshing the task list', async 
     ...ready,
     tasks: [{ ...ready.tasks[0], state: 'added', taskId: 't' }],
   });
-  render(<MeetingResult {...props} />);
-  fireEvent.press(await screen.findByLabelText('Add task: Prepare release'));
+  await render(<MeetingResult {...props} />);
+  await fireEvent.press(await screen.findByLabelText('Add task: Prepare release'));
   expect(await screen.findByText('Added to tasks')).toBeOnTheScreen();
   expect(client.updateLiveMeetingResultTask).toHaveBeenCalledWith('s', 'm', 't', {
     revision: 1,
@@ -137,8 +137,8 @@ it('dismisses a suggestion without creating a task', async () => {
     ...ready,
     tasks: [{ ...ready.tasks[0], state: 'dismissed' }],
   });
-  render(<MeetingResult {...props} />);
-  fireEvent.press(await screen.findByText('Not a task'));
+  await render(<MeetingResult {...props} />);
+  await fireEvent.press(await screen.findByText('Not a task'));
   await waitFor(() =>
     expect(client.updateLiveMeetingResultTask).toHaveBeenCalledWith('s', 'm', 't', {
       revision: 1,
@@ -153,10 +153,10 @@ it('dismisses a suggestion without creating a task', async () => {
 it('blocks retry after switching away from the meeting server', async () => {
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   client.getLiveMeetingResult.mockResolvedValue({ ...ready, status: 'failed' });
-  render(<MeetingResult {...props} meeting={{ ...props.meeting, serverId: 'original' }} />);
+  await render(<MeetingResult {...props} meeting={{ ...props.meeting, serverId: 'original' }} />);
   await screen.findByText('Retry summary');
   jest.mocked(getActiveMeetingServerId).mockReturnValue('other');
-  fireEvent.press(screen.getByText('Retry summary'));
+  await fireEvent.press(screen.getByText('Retry summary'));
   await waitFor(() =>
     expect(alert).toHaveBeenCalledWith('Could not save', 'Reconnect to this meeting’s server.'),
   );
@@ -165,16 +165,16 @@ it('blocks retry after switching away from the meeting server', async () => {
 });
 
 it('leads phones with the summary and collapses the reference sections', async () => {
-  render(
+  await render(
     <MeetingResult {...props} wide={false} noteCount={2} notes={<Text>Budget approved</Text>} />,
   );
   expect(await screen.findByText(ready.summary)).toBeOnTheScreen();
   expect(screen.getByText('To review · 1')).toBeOnTheScreen();
   expect(screen.queryByText('Ship Friday')).toBeNull();
-  fireEvent.press(screen.getByText('Decisions · 1'));
+  await fireEvent.press(screen.getByText('Decisions · 1'));
   expect(screen.getByText('Ship Friday')).toBeOnTheScreen();
   expect(screen.getByText('Your notes · 2')).toBeOnTheScreen();
-  fireEvent.press(screen.getByText('Continue in chat'));
+  await fireEvent.press(screen.getByText('Continue in chat'));
   expect(props.onContinue).toHaveBeenCalled();
 });
 
@@ -195,8 +195,8 @@ it('adds every proposed task in revision order', async () => {
         { ...second, state: 'added', taskId: 't2' },
       ],
     });
-  render(<MeetingResult {...props} />);
-  fireEvent.press(await screen.findByText('Add all'));
+  await render(<MeetingResult {...props} />);
+  await fireEvent.press(await screen.findByText('Add all'));
   await waitFor(() => expect(client.updateLiveMeetingResultTask).toHaveBeenCalledTimes(2));
   // The second change must name the revision the first one produced, or it is refused.
   expect(client.updateLiveMeetingResultTask.mock.calls.map((call) => call[3].revision)).toEqual([
@@ -211,13 +211,13 @@ it('offers sharing and discarding from the actions menu', async () => {
     .mockImplementation(function (this: unknown, callback: unknown) {
       (callback as (x: number, y: number, w: number, h: number) => void)(300, 40, 40, 40);
     });
-  render(<MeetingResult {...props} />);
+  await render(<MeetingResult {...props} />);
   await screen.findByText(ready.summary);
-  fireEvent.press(screen.getByLabelText('Meeting actions'));
-  fireEvent.press(await screen.findByText('Share as PDF'));
+  await fireEvent.press(screen.getByLabelText('Meeting actions'));
+  await fireEvent.press(await screen.findByText('Share as PDF'));
   expect(props.onShare).toHaveBeenCalledWith('pdf');
-  fireEvent.press(screen.getByLabelText('Meeting actions'));
-  fireEvent.press(await screen.findByText('Discard meeting…'));
+  await fireEvent.press(screen.getByLabelText('Meeting actions'));
+  await fireEvent.press(await screen.findByText('Discard meeting…'));
   expect(props.onDiscard).toHaveBeenCalled();
   measure.mockRestore();
 });

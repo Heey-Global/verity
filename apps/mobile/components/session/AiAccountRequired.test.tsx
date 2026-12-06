@@ -15,9 +15,9 @@ jest.mock('expo-router', () => ({
 
 import { AiAccountRequired } from './AiAccountRequired';
 
-it('leads to the AI accounts and asks again on return', () => {
+it('leads to the AI accounts and asks again on return', async () => {
   const onReturn = jest.fn();
-  render(
+  await render(
     <AiAccountRequired
       reason="Connect your own AI account in Verity to send messages in this shared project."
       onReturn={onReturn}
@@ -26,7 +26,7 @@ it('leads to the AI accounts and asks again on return', () => {
   expect(screen.getByText(/send messages in this shared project/)).toBeOnTheScreen();
   expect(onReturn).not.toHaveBeenCalled();
 
-  fireEvent.press(screen.getByRole('button', { name: 'Connect AI account' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Connect AI account' }));
   expect(mockPush).toHaveBeenCalledWith('/settings/ai-accounts');
 
   mockFocus?.();

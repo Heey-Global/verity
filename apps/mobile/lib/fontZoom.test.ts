@@ -4,7 +4,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { UnistylesRuntime } from 'react-native-unistyles';
 
-import { baseTypography } from '../theme/tokens';
+import { baseTypography, darkTheme } from '../theme/tokens';
 import {
   DEFAULT_FONT_SCALE,
   MAX_FONT_SCALE,
@@ -19,7 +19,7 @@ import {
   stepFontScale,
 } from './fontZoom';
 
-let updateThemeSpy: jest.SpyInstance;
+let updateThemeSpy: jest.SpiedFunction<typeof UnistylesRuntime.updateTheme>;
 
 describe('font zoom', () => {
   beforeEach(async () => {
@@ -97,7 +97,7 @@ describe('font zoom', () => {
       expect(getFontScale()).toBe(1.2);
       const themes = updateThemeSpy.mock.calls.map(([name]) => name);
       expect(themes).toEqual(['dark', 'light']);
-      const next = updateThemeSpy.mock.calls[0][1]({ fontScale: 1, text: {}, colors: {} });
+      const next = updateThemeSpy.mock.calls[0][1]({ ...darkTheme, fontScale: 1 });
       expect(next).toMatchObject({
         fontScale: 1.2,
         text: scaledTypeRamp(1.2),

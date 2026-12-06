@@ -133,18 +133,18 @@ describe('backup setup', () => {
         .fn()
         .mockResolvedValue({ available: true, configured: false, alerts: [] }),
     });
-    render(<BackupScreen />);
+    await render(<BackupScreen />);
     expect(await screen.findByText('Stored on this server')).toBeOnTheScreen();
-    fireEvent.press(screen.getByText('Set up backup'));
+    await fireEvent.press(screen.getByText('Set up backup'));
     expect(await screen.findByText(KEY)).toBeOnTheScreen();
     expect(screen.queryByText(/QR code/)).toBeNull();
     client.getBackupStatus.mockResolvedValue(configured({ lastSuccess: null, capturing: true }));
-    fireEvent.press(screen.getByText('I saved it, turn on backup'));
+    await fireEvent.press(screen.getByText('I saved it, turn on backup'));
     expect(await screen.findByText('Backup activated')).toBeOnTheScreen();
     expect(client.confirmBackupSetup).toHaveBeenCalledWith(OFFER);
     expect(await screen.findByText('First backup running')).toBeOnTheScreen();
     expect(screen.queryByText(KEY)).toBeNull();
-    fireEvent.press(screen.getByText('Done'));
+    await fireEvent.press(screen.getByText('Done'));
     expect(await screen.findByText('Last backup')).toBeOnTheScreen();
     expect(client.cancelBackupSetup).not.toHaveBeenCalled();
   });
@@ -155,10 +155,10 @@ describe('backup setup', () => {
         .fn()
         .mockResolvedValue({ available: true, configured: false, alerts: [] }),
     });
-    const { unmount } = render(<BackupScreen />);
-    fireEvent.press(await screen.findByText('Set up backup'));
+    const { unmount } = await render(<BackupScreen />);
+    await fireEvent.press(await screen.findByText('Set up backup'));
     await screen.findByText(KEY);
-    unmount();
+    await unmount();
     expect(client.cancelBackupSetup).toHaveBeenCalledTimes(1);
   });
 
@@ -170,9 +170,9 @@ describe('backup setup', () => {
         .mockResolvedValue({ available: true, configured: false, alerts: [] }),
       beginBackupSetup: jest.fn(() => new Promise((done) => (resolve = done))),
     });
-    const { unmount } = render(<BackupScreen />);
-    fireEvent.press(await screen.findByText('Set up backup'));
-    unmount();
+    const { unmount } = await render(<BackupScreen />);
+    await fireEvent.press(await screen.findByText('Set up backup'));
+    await unmount();
     await act(async () => resolve(OFFER));
     expect(client.cancelBackupSetup).toHaveBeenCalledTimes(1);
   });
@@ -184,10 +184,10 @@ describe('backup setup', () => {
         .mockResolvedValue({ available: true, configured: false, alerts: [] }),
       confirmBackupSetup: jest.fn(() => new Promise(() => undefined)),
     });
-    const { unmount } = render(<BackupScreen />);
-    fireEvent.press(await screen.findByText('Set up backup'));
-    fireEvent.press(await screen.findByText('I saved it, turn on backup'));
-    unmount();
+    const { unmount } = await render(<BackupScreen />);
+    await fireEvent.press(await screen.findByText('Set up backup'));
+    await fireEvent.press(await screen.findByText('I saved it, turn on backup'));
+    await unmount();
     expect(client.confirmBackupSetup).toHaveBeenCalledWith(OFFER);
     expect(client.cancelBackupSetup).not.toHaveBeenCalled();
   });
@@ -201,9 +201,9 @@ describe('backup setup', () => {
         .fn()
         .mockRejectedValue(new VerityApiError(410, 'backup key offer expired')),
     });
-    render(<BackupScreen />);
-    fireEvent.press(await screen.findByText('Set up backup'));
-    fireEvent.press(await screen.findByText('I saved it, turn on backup'));
+    await render(<BackupScreen />);
+    await fireEvent.press(await screen.findByText('Set up backup'));
+    await fireEvent.press(await screen.findByText('I saved it, turn on backup'));
     expect(await screen.findByText(/key expired before it was confirmed/)).toBeOnTheScreen();
     expect(await screen.findByText('Set up backup')).toBeOnTheScreen();
     expect(screen.queryByText(KEY)).toBeNull();
@@ -219,11 +219,11 @@ describe('backup setup', () => {
         .fn()
         .mockRejectedValue(new VerityApiError(410, 'backup key offer expired')),
     });
-    render(<BackupScreen />);
-    fireEvent.press(await screen.findByText('Set up backup'));
+    await render(<BackupScreen />);
+    await fireEvent.press(await screen.findByText('Set up backup'));
     await screen.findByText(KEY);
     client.getBackupStatus.mockResolvedValue(configured());
-    fireEvent.press(screen.getByText('I saved it, turn on backup'));
+    await fireEvent.press(screen.getByText('I saved it, turn on backup'));
     expect(await screen.findByText(/could not confirm which key/)).toBeOnTheScreen();
     expect(screen.queryByText('Backup activated')).toBeNull();
     expect(screen.queryByText(/was not used/)).toBeNull();
@@ -236,11 +236,11 @@ describe('backup setup', () => {
         .mockResolvedValue({ available: true, configured: false, alerts: [] }),
       confirmBackupSetup: jest.fn().mockRejectedValue(new Error('network')),
     });
-    render(<BackupScreen />);
-    fireEvent.press(await screen.findByText('Set up backup'));
+    await render(<BackupScreen />);
+    await fireEvent.press(await screen.findByText('Set up backup'));
     await screen.findByText(KEY);
     client.getBackupStatus.mockResolvedValue(configured({ lastSuccess: null }));
-    fireEvent.press(screen.getByText('I saved it, turn on backup'));
+    await fireEvent.press(screen.getByText('I saved it, turn on backup'));
     expect(await screen.findByText(/Run a restore test with the key you saved/)).toBeOnTheScreen();
     expect(client.cancelBackupSetup).not.toHaveBeenCalled();
   });
@@ -258,11 +258,11 @@ describe('backup setup', () => {
         .fn()
         .mockResolvedValue({ available: true, configured: false, alerts: [] }),
     });
-    const { unmount } = render(<BackupScreen />);
-    fireEvent.press(await screen.findByText('Set up backup'));
-    fireEvent.press(await screen.findByText('Save'));
+    const { unmount } = await render(<BackupScreen />);
+    await fireEvent.press(await screen.findByText('Set up backup'));
+    await fireEvent.press(await screen.findByText('Save'));
     await waitFor(() => expect(finish).toBeDefined());
-    unmount();
+    await unmount();
     await act(async () => finish(true));
     expect(mockFiles.get('file:///cache/verity-recovery-key.txt')?.deleted).not.toBe(false);
     expect(mockShareAsync).not.toHaveBeenCalled();
@@ -275,15 +275,15 @@ describe('backup setup', () => {
         .fn()
         .mockResolvedValue({ available: true, configured: false, alerts: [] }),
     });
-    const { unmount } = render(<BackupScreen />);
-    fireEvent.press(await screen.findByText('Set up backup'));
-    fireEvent.press(await screen.findByText('Save'));
+    const { unmount } = await render(<BackupScreen />);
+    await fireEvent.press(await screen.findByText('Set up backup'));
+    await fireEvent.press(await screen.findByText('Save'));
     await waitFor(() => expect(mockShareAsync).toHaveBeenCalled());
     expect(mockShareAsync.mock.calls[0]?.[0]).toBe('file:///cache/verity-recovery-key.txt');
     const saved = mockFiles.get('file:///cache/verity-recovery-key.txt');
     expect(saved?.content).toContain(KEY);
     expect(saved?.deleted).toBe(false);
-    unmount();
+    await unmount();
     expect(saved?.deleted).toBe(true);
   });
 
@@ -293,9 +293,9 @@ describe('backup setup', () => {
         .fn()
         .mockResolvedValue({ available: false, reason: 'installer-required' }),
     });
-    render(<BackupScreen />);
+    await render(<BackupScreen />);
     expect(await screen.findByText('Server preparation needed')).toBeOnTheScreen();
-    fireEvent.press(screen.getByRole('button', { name: 'Server updates' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Server updates' }));
     expect(mockPush).toHaveBeenCalledWith('/settings/server-update');
     expect(screen.queryByText('Set up backup')).toBeNull();
   });
@@ -308,12 +308,12 @@ describe('backup status', () => {
         .fn()
         .mockResolvedValue(configured({ alerts: ['insufficient-space', 'probe-overdue'] })),
     });
-    render(<BackupScreen />);
+    await render(<BackupScreen />);
     expect(await screen.findByText('Not enough space')).toBeOnTheScreen();
     expect(screen.getByText('Not tested recently')).toBeOnTheScreen();
-    fireEvent.press(screen.getAllByText('Test restore')[0]!);
+    await fireEvent.press(screen.getAllByText('Test restore')[0]!);
     expect(mockPush).toHaveBeenCalledWith('/settings/backup-test');
-    fireEvent.press(screen.getByText('Options'));
+    await fireEvent.press(screen.getByText('Options'));
     expect(mockPush).toHaveBeenLastCalledWith('/settings/backup-options');
   });
 
@@ -351,27 +351,27 @@ describe('restore test', () => {
     const client = backupClient({
       startBackupProbe: jest.fn().mockResolvedValue(job({ status: 'succeeded' })),
     });
-    render(<BackupTestScreen />);
-    fireEvent.changeText(await screen.findByPlaceholderText('Paste your recovery key'), KEY);
-    fireEvent.press(screen.getByText('Test restore'));
+    await render(<BackupTestScreen />);
+    await fireEvent.changeText(await screen.findByPlaceholderText('Paste your recovery key'), KEY);
+    await fireEvent.press(screen.getByText('Test restore'));
     await waitFor(() => expect(client.startBackupProbe).toHaveBeenCalled());
     const newer = job({ id: 'newer-job', startedAt: 2 });
     client.getBackupStatus.mockResolvedValue(configured({ probe: newer }));
     await act(async () => refocus());
-    fireEvent.press(await screen.findByText('Cancel test'));
+    await fireEvent.press(await screen.findByText('Cancel test'));
     await waitFor(() => expect(client.cancelBackupProbe).toHaveBeenCalledWith('newer-job'));
   });
 
   it('sends the pasted key once, clears the field and can cancel the running test', async () => {
     const client = backupClient();
-    render(<BackupTestScreen />);
+    await render(<BackupTestScreen />);
     const field = await screen.findByPlaceholderText('Paste your recovery key');
-    fireEvent.changeText(field, `  ${KEY}  `);
-    fireEvent.press(screen.getByText('Test restore'));
+    await fireEvent.changeText(field, `  ${KEY}  `);
+    await fireEvent.press(screen.getByText('Test restore'));
     expect(await screen.findByText('Checking the database')).toBeOnTheScreen();
     expect(client.startBackupProbe).toHaveBeenCalledWith(KEY);
     expect(screen.queryByPlaceholderText('Paste your recovery key')).toBeNull();
-    fireEvent.press(screen.getByText('Cancel test'));
+    await fireEvent.press(screen.getByText('Cancel test'));
     await waitFor(() => expect(client.cancelBackupProbe).toHaveBeenCalledWith(job().id));
   });
 
@@ -381,7 +381,7 @@ describe('restore test', () => {
         .fn()
         .mockResolvedValue(configured({ probe: job({ status: 'failed', error: 'probe-failed' }) })),
     });
-    render(<BackupTestScreen />);
+    await render(<BackupTestScreen />);
     expect(await screen.findByText('Test failed')).toBeOnTheScreen();
   });
 });
@@ -389,22 +389,22 @@ describe('restore test', () => {
 describe('backup options', () => {
   it('saves a new interval and pauses backups', async () => {
     const client = backupClient();
-    render(<BackupOptionsScreen />);
-    fireEvent.press(await screen.findByText('How often'));
-    fireEvent.press(await screen.findByText('Every 12 hours'));
+    await render(<BackupOptionsScreen />);
+    await fireEvent.press(await screen.findByText('How often'));
+    await fireEvent.press(await screen.findByText('Every 12 hours'));
     await waitFor(() =>
       expect(client.setBackupPolicy).toHaveBeenCalledWith({ intervalMs: 12 * HOUR }),
     );
-    fireEvent(screen.getByRole('switch'), 'valueChange', true);
+    await fireEvent(screen.getByRole('switch'), 'valueChange', true);
     await waitFor(() => expect(client.setBackupPolicy).toHaveBeenLastCalledWith({ paused: true }));
   });
 
   it('explains what a new key means before creating it', async () => {
     backupClient();
-    render(<BackupOptionsScreen />);
-    fireEvent.press(await screen.findByText('Create new recovery key'));
+    await render(<BackupOptionsScreen />);
+    await fireEvent.press(await screen.findByText('Create new recovery key'));
     expect(await screen.findByText('Older backups are kept')).toBeOnTheScreen();
-    fireEvent.press(screen.getByText('Create new key'));
+    await fireEvent.press(screen.getByText('Create new key'));
     expect(mockPush).toHaveBeenCalledWith('/settings/backup-new-key');
   });
 });
@@ -412,13 +412,13 @@ describe('backup options', () => {
 describe('new recovery key', () => {
   it('asks for one key per visit and confirms it', async () => {
     const client = backupClient();
-    render(<BackupNewKeyScreen />);
+    await render(<BackupNewKeyScreen />);
     expect(await screen.findByText(KEY)).toBeOnTheScreen();
-    fireEvent.press(screen.getByText('I saved it, use the new key'));
+    await fireEvent.press(screen.getByText('I saved it, use the new key'));
     expect(await screen.findByText('New key is active')).toBeOnTheScreen();
     expect(client.beginBackupKeyReplacement).toHaveBeenCalledTimes(1);
     expect(client.confirmBackupKeyReplacement).toHaveBeenCalledWith(OFFER);
-    fireEvent.press(screen.getByText('Done'));
+    await fireEvent.press(screen.getByText('Done'));
     expect(mockBack).toHaveBeenCalled();
   });
 
@@ -427,20 +427,20 @@ describe('new recovery key', () => {
       getBackupStatus: jest.fn().mockResolvedValue(configured({ keyGeneration: 2 })),
       confirmBackupKeyReplacement: jest.fn().mockRejectedValue(new Error('network')),
     });
-    render(<BackupNewKeyScreen />);
+    await render(<BackupNewKeyScreen />);
     await screen.findByText(KEY);
     client.getBackupStatus.mockResolvedValue(configured({ keyGeneration: 3 }));
-    fireEvent.press(screen.getByText('I saved it, use the new key'));
+    await fireEvent.press(screen.getByText('I saved it, use the new key'));
     expect(await screen.findByText(/could not confirm which key/)).toBeOnTheScreen();
     expect(screen.queryByText(/was not used/)).toBeNull();
   });
 
   it('keeps the current key when the operator leaves without confirming', async () => {
     const client = backupClient();
-    const { unmount } = render(<BackupNewKeyScreen />);
+    const { unmount } = await render(<BackupNewKeyScreen />);
     await screen.findByText(KEY);
     await act(async () => undefined);
-    unmount();
+    await unmount();
     expect(client.cancelBackupKeyReplacement).toHaveBeenCalledTimes(1);
     expect(client.confirmBackupKeyReplacement).not.toHaveBeenCalled();
   });

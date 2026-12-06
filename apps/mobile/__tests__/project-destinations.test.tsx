@@ -22,13 +22,13 @@ const grant = {
   expiresAt: null,
 };
 const policy = { revision: 7, requests: { example: request }, grants: [grant] };
-function setup(canDecide = true) {
+async function setup(canDecide = true) {
   const client = {
     getProjectEgress: jest.fn().mockResolvedValue(policy),
     decideProjectEgress: jest.fn().mockResolvedValue(undefined),
     revokeProjectEgress: jest.fn().mockResolvedValue(undefined),
   };
-  const view = render(
+  const view = await render(
     <ProjectDestinations
       client={client as unknown as VerityClient}
       projectId="project-a"
@@ -39,25 +39,25 @@ function setup(canDecide = true) {
 }
 
 it('renders exact targets and sends current revisions for allow, deny and revoke', async () => {
-  const { client } = setup();
+  const { client } = await setup();
   await screen.findByText('example.com · TCP 443');
   expect(screen.getByText(/send data to that exact host/)).toBeTruthy();
   expect(screen.getByText('No expiry')).toBeTruthy();
-  fireEvent.press(screen.getByLabelText('Allow example.com · TCP 443 for one hour'));
+  await fireEvent.press(screen.getByLabelText('Allow example.com · TCP 443 for one hour'));
   await waitFor(() => expect(client.getProjectEgress).toHaveBeenCalledTimes(2));
   expect(client.decideProjectEgress).toHaveBeenLastCalledWith('project-a', {
     requestId: request.id,
     revision: 7,
     allow: true,
   });
-  fireEvent.press(screen.getByLabelText('Deny example.com · TCP 443'));
+  await fireEvent.press(screen.getByLabelText('Deny example.com · TCP 443'));
   await waitFor(() => expect(client.getProjectEgress).toHaveBeenCalledTimes(3));
   expect(client.decideProjectEgress).toHaveBeenLastCalledWith('project-a', {
     requestId: request.id,
     revision: 7,
     allow: false,
   });
-  fireEvent.press(screen.getByLabelText('Revoke dns.example.com · UDP 53'));
+  await fireEvent.press(screen.getByLabelText('Revoke dns.example.com · UDP 53'));
   await waitFor(() => expect(client.getProjectEgress).toHaveBeenCalledTimes(4));
   expect(client.revokeProjectEgress).toHaveBeenCalledWith('project-a', {
     grantId: grant.id,
@@ -66,31 +66,31 @@ it('renders exact targets and sends current revisions for allow, deny and revoke
 });
 
 it('reloads stale rules without replaying the decision', async () => {
-  const { client } = setup();
+  const { client } = await setup();
   await screen.findByText('example.com · TCP 443');
   client.decideProjectEgress.mockRejectedValueOnce(new VerityApiError(409, 'stale'));
   client.getProjectEgress.mockResolvedValueOnce({ revision: 8, requests: {}, grants: [] });
-  fireEvent.press(screen.getByLabelText('Allow example.com · TCP 443 for one hour'));
+  await fireEvent.press(screen.getByLabelText('Allow example.com · TCP 443 for one hour'));
   await screen.findByText(/Review the refreshed list before deciding again/);
   await screen.findByText('No pending destination requests.');
   expect(client.decideProjectEgress).toHaveBeenCalledTimes(1);
 });
 
 it('blocks further actions after management permission is denied', async () => {
-  const { client } = setup();
+  const { client } = await setup();
   await screen.findByText('example.com · TCP 443');
   client.decideProjectEgress.mockRejectedValueOnce(new VerityApiError(403, 'forbidden'));
-  fireEvent.press(screen.getByLabelText('Deny example.com · TCP 443'));
+  await fireEvent.press(screen.getByLabelText('Deny example.com · TCP 443'));
   await screen.findByText('Managing destination rules requires project management permission.');
   await waitFor(() => expect(client.getProjectEgress).toHaveBeenCalledTimes(2));
   expect(screen.getByLabelText('Revoke dns.example.com · UDP 53')).toBeDisabled();
 });
 
 it('hides stale project rules when a reload loses read permission', async () => {
-  const { client } = setup();
+  const { client } = await setup();
   await screen.findByText('example.com · TCP 443');
   client.getProjectEgress.mockRejectedValueOnce(new VerityApiError(403, 'forbidden'));
-  fireEvent.press(screen.getByText('Refresh destinations'));
+  await fireEvent.press(screen.getByText('Refresh destinations'));
   await screen.findByText('You do not have permission to view destination rules.');
   expect(screen.queryByText('example.com · TCP 443')).toBeNull();
 });
@@ -101,7 +101,9 @@ it('requires explicit reopening when another policy change made a card stale', a
     reopenProjectEgress: jest.fn().mockResolvedValue(undefined),
     decideProjectEgress: jest.fn(),
   };
-  render(<ProjectDestinations client={client as unknown as VerityClient} projectId="project-a" />);
+  await render(
+    <ProjectDestinations client={client as unknown as VerityClient} projectId="project-a" />,
+  );
   await screen.findByText('Requests needing review');
   expect(screen.queryByLabelText('Allow example.com · TCP 443 for one hour')).toBeNull();
   client.getProjectEgress.mockResolvedValueOnce({
@@ -109,7 +111,7 @@ it('requires explicit reopening when another policy change made a card stale', a
     revision: 9,
     requests: { example: { ...request, revision: 9 } },
   });
-  fireEvent.press(screen.getByLabelText('Request approval again for example.com · TCP 443'));
+  await fireEvent.press(screen.getByLabelText('Request approval again for example.com · TCP 443'));
   await screen.findByLabelText('Allow example.com · TCP 443 for one hour');
   expect(client.reopenProjectEgress).toHaveBeenCalledWith('project-a', { target, revision: 8 });
   expect(client.decideProjectEgress).not.toHaveBeenCalled();
@@ -128,10 +130,10 @@ it('never renders a late response for a different project', async () => {
       )
       .mockResolvedValueOnce({ revision: 0, requests: {}, grants: [] }),
   };
-  const view = render(
+  const view = await render(
     <ProjectDestinations client={client as unknown as VerityClient} projectId="project-a" />,
   );
-  view.rerender(
+  await view.rerender(
     <ProjectDestinations client={client as unknown as VerityClient} projectId="project-b" />,
   );
   await screen.findByText('No pending destination requests.');
@@ -151,9 +153,11 @@ it('offers unanswered requests without a deadline after returning to settings', 
     }),
     decideProjectEgress: jest.fn().mockResolvedValue(undefined),
   };
-  render(<ProjectDestinations client={client as unknown as VerityClient} projectId="project-a" />);
+  await render(
+    <ProjectDestinations client={client as unknown as VerityClient} projectId="project-a" />,
+  );
   await screen.findByText('Waiting for your decision');
-  fireEvent.press(screen.getByLabelText('Allow example.com · TCP 443 for one hour'));
+  await fireEvent.press(screen.getByLabelText('Allow example.com · TCP 443 for one hour'));
   await waitFor(() =>
     expect(client.decideProjectEgress).toHaveBeenCalledWith('project-a', {
       requestId: request.id,
@@ -166,7 +170,7 @@ it('offers unanswered requests without a deadline after returning to settings', 
 it('shows the rules to someone without manage, with nothing to decide', async () => {
   // Deciding, reopening and revoking need manage; a creator without it reaches
   // this screen to pause the sandbox (ADR 0023 §1).
-  setup(false);
+  await setup(false);
   expect(await screen.findByText('example.com · TCP 443')).toBeTruthy();
   expect(screen.getByText('dns.example.com · UDP 53')).toBeTruthy();
   expect(screen.queryByLabelText(/^(Allow|Deny|Revoke|Request approval again)/)).toBeNull();

@@ -1,5 +1,35 @@
 # Changelog
 
+## [1.100.0](https://github.com/Heey-Global/verity/compare/mobile-v1.99.0...mobile-v1.100.0) (2026-12-06)
+
+
+### Features
+
+* **accounts:** manage several and managed AI accounts in the app ([#3263](https://github.com/Heey-Global/verity/issues/3263)) ([64e3fe4](https://github.com/Heey-Global/verity/commit/64e3fe46ae25c73900a21542c73d215b2d8ce7e2))
+* **accounts:** share one OpenCode provider key with selected members ([#3298](https://github.com/Heey-Global/verity/issues/3298)) ([f5f4945](https://github.com/Heey-Global/verity/commit/f5f49450d45ce5c83514ce62c7f615e6c3e40e2a))
+* **accounts:** show when an AI account's sign-in expired ([#3282](https://github.com/Heey-Global/verity/issues/3282)) ([7c74e77](https://github.com/Heey-Global/verity/commit/7c74e77229653d1043b03d350ea46d67803105ac))
+* **accounts:** tell unnamed AI accounts apart and return a session to the default ([#3276](https://github.com/Heey-Global/verity/issues/3276)) ([d2266f3](https://github.com/Heey-Global/verity/commit/d2266f310dc3a121d90c78e4f769869748020b63))
+* keep favorites and overview order per person ([#3220](https://github.com/Heey-Global/verity/issues/3220)) ([204e3ab](https://github.com/Heey-Global/verity/commit/204e3ab84b53f802f9e857e62b3106d5762b7cde))
+* **network-shares:** stream workspace transfers and verified recursive deletion ([#3224](https://github.com/Heey-Global/verity/issues/3224)) ([b079ba7](https://github.com/Heey-Global/verity/commit/b079ba79244c453cc84c708d4cd14bb735e0a030))
+* offer project screens by the viewer's project rights ([#3228](https://github.com/Heey-Global/verity/issues/3228)) ([b938a58](https://github.com/Heey-Global/verity/commit/b938a5861da8276c6e2a7b89814f676d41370f4a))
+* **qa:** start a fix session from "Where time is lost" ([#3231](https://github.com/Heey-Global/verity/issues/3231)) ([d3aa8a1](https://github.com/Heey-Global/verity/commit/d3aa8a199aace494cc96964a11e51cd0e7de7f16))
+* **self-update:** back up before a PostgreSQL major upgrade and compare row content ([#3304](https://github.com/Heey-Global/verity/issues/3304)) ([c3bad8b](https://github.com/Heey-Global/verity/commit/c3bad8b9a08d371de8d8d85d9cd408f673724fcf))
+* **self-update:** show the database and guide PostgreSQL major upgrades in the app ([#3297](https://github.com/Heey-Global/verity/issues/3297)) ([c83b383](https://github.com/Heey-Global/verity/commit/c83b383413cf3f4874cf94df090403a80bb8fafe))
+* **server:** let agents use secrets stored in Verity ([#3306](https://github.com/Heey-Global/verity/issues/3306)) ([0b1bfd0](https://github.com/Heey-Global/verity/commit/0b1bfd07aa75d2c868075098b247428a90606890))
+* **sessions:** let a session's issue link end, change or be removed ([#3241](https://github.com/Heey-Global/verity/issues/3241)) ([cc083cc](https://github.com/Heey-Global/verity/commit/cc083cc88a4801242a8b84037c5d20119e9021b9))
+
+
+### Bug Fixes
+
+* **accounts:** keep a person's chosen AI account across switches ([#3268](https://github.com/Heey-Global/verity/issues/3268)) ([05a861d](https://github.com/Heey-Global/verity/commit/05a861dd5593dcc4ee5e75427e96b3042dde390d))
+* **auth:** show the Claude sign-in link again and reap stalled login processes ([#3247](https://github.com/Heey-Global/verity/issues/3247)) ([0de1730](https://github.com/Heey-Global/verity/commit/0de1730e85caed0c649296148baad4c72e19ea39))
+* **mcp-apps:** run app actions without approval and keep the card result ([#3223](https://github.com/Heey-Global/verity/issues/3223)) ([041232a](https://github.com/Heey-Global/verity/commit/041232a316692cea39cb6623fc79584588fdc01e))
+* **mobile:** draw every section heading in the grey label style ([#3243](https://github.com/Heey-Global/verity/issues/3243)) ([c1a18ff](https://github.com/Heey-Global/verity/commit/c1a18ff9b4d0cd30f9a695fb9b06d21944ce3baf))
+* **mobile:** order the Updates screen app, server, database ([#3316](https://github.com/Heey-Global/verity/issues/3316)) ([40a4c19](https://github.com/Heey-Global/verity/commit/40a4c1952369f2518cf002950dcd5366a3fc2e7c))
+* **mobile:** reduce overview renders during live catch-up ([#3244](https://github.com/Heey-Global/verity/issues/3244)) ([ec297d7](https://github.com/Heey-Global/verity/commit/ec297d76f904d5d3e9c55aa8dd1afe255aa59e18))
+* **mobile:** restore settings row dividers ([#3283](https://github.com/Heey-Global/verity/issues/3283)) ([598e367](https://github.com/Heey-Global/verity/commit/598e36743bde32fb11d0f74aacb423362d54ea97))
+* **qa:** let the server's answer replace a just-started fix, and drop dropped tasks ([#3237](https://github.com/Heey-Global/verity/issues/3237)) ([c7cd07a](https://github.com/Heey-Global/verity/commit/c7cd07a858e65cb359f848e1a8688dd5376d1db6))
+
 ## [1.99.0](https://github.com/Heey-Global/verity/compare/mobile-v1.98.0...mobile-v1.99.0) (2026-12-03)
 
 

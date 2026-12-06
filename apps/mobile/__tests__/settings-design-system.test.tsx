@@ -8,8 +8,8 @@ afterEach(() => resetSettingsHarness());
 
 // The catalog renders every building block; a component that throws on one of
 // its states would break the reference everyone reviews against.
-it('renders every building block and keeps the interactive examples working', () => {
-  render(<DesignSystemCatalog />);
+it('renders every building block and keeps the interactive examples working', async () => {
+  await render(<DesignSystemCatalog />);
   for (const heading of [
     'Type',
     'Buttons',
@@ -23,11 +23,11 @@ it('renders every building block and keeps the interactive examples working', ()
   }
   const sharing = screen.getByRole('switch', { name: 'Online sharing' });
   expect(sharing.props.accessibilityState).toMatchObject({ checked: true });
-  fireEvent.press(sharing);
+  await fireEvent.press(sharing);
   expect(
     screen.getByRole('switch', { name: 'Online sharing' }).props.accessibilityState,
   ).toMatchObject({ checked: false });
-  fireEvent.press(screen.getByRole('button', { name: 'Remove subscription key' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Remove subscription key' }));
   expect(screen.getByText('Remove subscription key?')).toBeOnTheScreen();
   expect(screen.getByRole('button', { name: 'Remove key' })).toBeOnTheScreen();
 });

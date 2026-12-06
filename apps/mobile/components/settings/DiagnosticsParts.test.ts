@@ -40,7 +40,7 @@ it('keeps a hold set while the stored deadline is still being read', async () =>
     .mocked(AsyncStorage.getItem)
     .mockImplementation(async (name: string) => pending.then(() => getItem(name)));
   try {
-    const { result } = renderHook(() => useHold('verity.test.hold'));
+    const { result } = await renderHook(() => useHold('verity.test.hold'));
     // Unread storage holds conservatively.
     expect(result.current[2]()).toBe(true);
     await act(async () => {
@@ -62,7 +62,7 @@ it('keeps a hold set while the stored deadline is still being read', async () =>
 
 it('keeps both tests held when the persisted deadline cannot be read', async () => {
   jest.mocked(AsyncStorage.getItem).mockRejectedValueOnce(new Error('storage unavailable'));
-  const { result } = renderHook(() => useHold('verity.test.unreadable.hold'));
+  const { result } = await renderHook(() => useHold('verity.test.unreadable.hold'));
   await waitFor(() => expect(result.current[3]).toBe(true));
   expect(result.current[2]()).toBe(true);
   expect(result.current[0]).toBeGreaterThan(590);

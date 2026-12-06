@@ -28,12 +28,12 @@ function logs(text: string, source: 'server' | 'host' = 'server') {
   };
 }
 const emptyAudit = { events: [], nextBefore: null, oldestRecordedAt: null };
-it('redirects legacy source and build links to the unified list or operation', () => {
-  const rendered = render(<SystemLogsScreen />);
+it('redirects legacy source and build links to the unified list or operation', async () => {
+  const rendered = await render(<SystemLogsScreen />);
   expect(mockReplace).toHaveBeenLastCalledWith('/settings/audit-logs?category=system');
-  rendered.unmount();
+  await rendered.unmount();
   setSearchParams({ operationId: 'build/1' });
-  render(<SystemLogsScreen />);
+  await render(<SystemLogsScreen />);
   expect(mockReplace).toHaveBeenLastCalledWith('/settings/audit-logs/build%2F1');
 });
 it('keeps independent source results and explains server failure without hiding host entries', async () => {
@@ -50,15 +50,15 @@ it('keeps independent source results and explains server failure without hiding 
       auditEvents: jest.fn().mockResolvedValue(emptyAudit),
     }),
   );
-  render(<LogsScreen />);
+  await render(<LogsScreen />);
   expect(await screen.findByText('Container runtime error')).toBeOnTheScreen();
   expect(screen.getByText('Server logs unavailable')).toBeOnTheScreen();
   expect(screen.queryByText(/Host signals unavailable/)).toBeNull();
-  fireEvent.press(screen.getByRole('button', { name: 'Details' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Details' }));
   expect(screen.getByText(/current server container could not be found/)).toBeOnTheScreen();
-  fireEvent.press(screen.getAllByLabelText('Close', { exact: true })[0]!);
+  await fireEvent.press(screen.getAllByLabelText('Close', { exact: true })[0]!);
   expect(screen.queryByText('Audit')).toBeNull();
-  fireEvent.press(screen.getByText('System'));
+  await fireEvent.press(screen.getByText('System'));
   expect(screen.getByText('Container runtime error')).toBeOnTheScreen();
 });
 it('ignores a stale source response after changing time windows', async () => {
@@ -77,9 +77,9 @@ it('ignores a stale source response after changing time windows', async () => {
       auditEvents: jest.fn().mockResolvedValue(emptyAudit),
     }),
   );
-  render(<LogsScreen />);
+  await render(<LogsScreen />);
   await screen.findByText('Host event');
-  fireEvent.press(screen.getByText('Last hour'));
+  await fireEvent.press(screen.getByText('Last hour'));
   await screen.findAllByText('fresh output');
   await act(async () => resolveOld(logs('obsolete server output')));
   expect(screen.queryByText('obsolete server output')).toBeNull();
@@ -99,31 +99,33 @@ it('filters unknown severity honestly and searches loaded system messages', asyn
       ),
     }),
   );
-  render(<LogsScreen />);
+  await render(<LogsScreen />);
   expect(await screen.findByText('Compiler unavailable')).toBeOnTheScreen();
-  fireEvent.press(screen.getByRole('tab', { name: 'Server' }));
-  fireEvent.press(screen.getByText('Errors'));
+  await fireEvent.press(screen.getByRole('tab', { name: 'Server' }));
+  await fireEvent.press(screen.getByText('Errors'));
   expect(screen.queryByText('unclassified')).toBeNull();
   expect(screen.getByText('Compiler unavailable')).toBeOnTheScreen();
-  fireEvent.press(screen.getByText('All levels'));
+  await fireEvent.press(screen.getByText('All levels'));
   expect(screen.getByText('unclassified')).toBeOnTheScreen();
-  fireEvent.changeText(screen.getByLabelText('Search logs'), 'not present');
+  await fireEvent.changeText(screen.getByLabelText('Search logs'), 'not present');
   await waitFor(() => expect(screen.queryByText('Compiler unavailable')).toBeNull());
 });
 it('shows build output inline with explicit expiry and truncation', async () => {
   const buildDiagnostic = jest.fn().mockResolvedValueOnce({ state: 'expired', diagnostic: null });
   const client = makeClient('unlocked', { buildDiagnostic });
-  const rendered = render(<BuildOutput client={client} operationId="build-1" status="failed" />);
+  const rendered = await render(
+    <BuildOutput client={client} operationId="build-1" status="failed" />,
+  );
   expect(await screen.findByText(/seven-day build diagnostic retention/)).toBeOnTheScreen();
-  rendered.unmount();
+  await rendered.unmount();
   buildDiagnostic.mockResolvedValue({
     state: 'available',
     diagnostic: { recordedAt: new Date().toISOString(), text: 'compiler failed', truncated: true },
   });
-  render(<BuildOutput client={client} operationId="build-2" status="failed" />);
+  await render(<BuildOutput client={client} operationId="build-2" status="failed" />);
   await screen.findByText(/Output shortened/);
   expect(screen.queryByText('compiler failed')).toBeNull();
-  fireEvent.press(screen.getByText('Build output'));
+  await fireEvent.press(screen.getByText('Build output'));
   expect(screen.getByText('compiler failed')).toBeOnTheScreen();
   expect(buildDiagnostic).toHaveBeenLastCalledWith('build-2');
 });
@@ -153,7 +155,7 @@ it('combines operations and system messages chronologically without waiting for 
   );
   const auditEvents = jest.fn().mockResolvedValue({ ...emptyAudit, events: [operation] });
   mockCreateVerityClient.mockReturnValue(makeClient('unlocked', { systemLogs, auditEvents }));
-  render(<LogsScreen />);
+  await render(<LogsScreen />);
   await screen.findByText('newest system message');
   expect(screen.getByText('Image build succeeded')).toBeOnTheScreen();
   const labels = screen
@@ -179,7 +181,7 @@ it('keeps records without a timestamp separate from dated events and shows messa
       ),
     }),
   );
-  render(<LogsScreen />);
+  await render(<LogsScreen />);
   expect(await screen.findByText('undated message')).toBeOnTheScreen();
   // Once as the group header, once as the row's time.
   expect(screen.getAllByText('Time not recorded')).toHaveLength(2);
@@ -199,10 +201,10 @@ it('shows no source status while every source is available and opens details fro
       auditEvents: jest.fn().mockResolvedValue(emptyAudit),
     }),
   );
-  render(<LogsScreen />);
+  await render(<LogsScreen />);
   await screen.findAllByText('all good');
   expect(screen.queryByText(/unavailable/)).toBeNull();
-  fireEvent.press(screen.getByRole('button', { name: 'Source details' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Source details' }));
   expect(await screen.findByText(/Host entries are classified signals/)).toBeOnTheScreen();
 });
 
@@ -235,7 +237,7 @@ it('re-reads the first page in place on return and hides system entries beyond u
     ),
   );
   mockCreateVerityClient.mockReturnValue(makeClient('unlocked', { auditEvents, systemLogs }));
-  render(<LogsScreen />);
+  await render(<LogsScreen />);
   expect(await screen.findByText('newer message')).toBeOnTheScreen();
   expect(screen.queryByText('older message')).toBeNull();
   await act(async () => refocus());
@@ -257,7 +259,7 @@ it.each(['stale', 'truncated'] as const)(
     mockCreateVerityClient.mockReturnValue(
       makeClient('unlocked', { systemLogs, auditEvents: jest.fn().mockResolvedValue(emptyAudit) }),
     );
-    render(<LogsScreen />);
+    await render(<LogsScreen />);
     expect(await screen.findByText('Log history is incomplete')).toBeOnTheScreen();
     expect(screen.getByText('message')).toBeOnTheScreen();
   },

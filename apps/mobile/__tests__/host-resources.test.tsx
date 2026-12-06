@@ -21,14 +21,14 @@ const reading = (overrides: Partial<Resources> = {}): Resources => ({
 });
 
 it('shows CPU, memory and disk with their sizes', async () => {
-  render(<HostResources load={() => Promise.resolve(reading())} />);
+  await render(<HostResources load={() => Promise.resolve(reading())} />);
   // Collapsed: one row with the three figures.
   expect(await screen.findByTestId('host-figures')).toBeOnTheScreen();
   expect(
     screen.getByLabelText('Server, CPU 12 percent, RAM 29 percent, Disk 90 percent'),
   ).toBeOnTheScreen();
   expect(screen.queryByTestId('host-cpu')).not.toBeOnTheScreen();
-  fireEvent.press(screen.getByText('Server'));
+  await fireEvent.press(screen.getByText('Server'));
   expect(screen.queryByTestId('host-figures')).not.toBeOnTheScreen();
   expect(screen.getByText('CPU · 4 cores')).toBeOnTheScreen();
   expect(screen.getByText('RAM · 2.2 / 7.7 GB')).toBeOnTheScreen();
@@ -42,12 +42,12 @@ it('shows CPU, memory and disk with their sizes', async () => {
 });
 
 it('leaves out what the server cannot measure', async () => {
-  render(
+  await render(
     <HostResources
       load={() => Promise.resolve(reading({ cpu: { percent: null, cores: 4 }, disk: null }))}
     />,
   );
-  fireEvent.press(await screen.findByText('Server'));
+  await fireEvent.press(await screen.findByText('Server'));
   expect(screen.getByText('CPU · 4 cores')).toBeOnTheScreen();
   expect(screen.getByText('–')).toBeOnTheScreen();
   expect(screen.queryByTestId('host-disk')).not.toBeOnTheScreen();
@@ -60,13 +60,13 @@ it('collects one bar per reading and keeps only the last slots', async () => {
   try {
     let n = 0;
     const load = jest.fn(() => Promise.resolve(reading({ cpu: { percent: ++n, cores: 4 } })));
-    render(<HostResources load={load} intervalMs={1000} />);
+    await render(<HostResources load={load} intervalMs={1000} />);
     const filled = () => screen.queryAllByTestId('host-cpu-bar').length;
     await act(async () => {
       await jest.advanceTimersByTimeAsync(2500);
     });
     // Collected while collapsed, shown once opened.
-    fireEvent.press(screen.getByText('Server'));
+    await fireEvent.press(screen.getByText('Server'));
     expect(filled()).toBe(3);
     await act(async () => {
       await jest.advanceTimersByTimeAsync(1000 * (HISTORY_SLOTS + 5));
@@ -85,7 +85,7 @@ it('shows nothing and stops asking when the server refuses', async () => {
     const load = jest.fn(() =>
       Promise.reject(new VerityApiError(403, 'Administrator access required')),
     );
-    render(<HostResources load={load} intervalMs={1000} />);
+    await render(<HostResources load={load} intervalMs={1000} />);
     await act(async () => {
       await jest.advanceTimersByTimeAsync(5000);
     });
@@ -104,7 +104,7 @@ it('keeps the last reading through a failed refresh and keeps refreshing', async
       .mockResolvedValueOnce(reading())
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValue(reading({ cpu: { percent: 55, cores: 4 } }));
-    render(<HostResources load={load} intervalMs={1000} />);
+    await render(<HostResources load={load} intervalMs={1000} />);
     await act(async () => {
       await jest.advanceTimersByTimeAsync(1100);
     });
@@ -124,7 +124,7 @@ it('asks the active server once per interval with the default loader', async () 
   jest.useFakeTimers();
   try {
     mockGetHostResources.mockReset().mockResolvedValue(reading());
-    render(<HostResources intervalMs={1000} />);
+    await render(<HostResources intervalMs={1000} />);
     await act(async () => {
       await jest.advanceTimersByTimeAsync(2500);
     });
@@ -144,7 +144,7 @@ it('retries a failure before the first reading', async () => {
       .fn<Promise<Resources>, []>()
       .mockRejectedValueOnce(new VerityApiError(503, 'Starting'))
       .mockResolvedValue(reading());
-    render(<HostResources load={load} intervalMs={1000} />);
+    await render(<HostResources load={load} intervalMs={1000} />);
     await act(async () => {
       await jest.advanceTimersByTimeAsync(1100);
     });
@@ -163,7 +163,7 @@ it('drops the reading and stops when a later refresh is refused', async () => {
       .fn<Promise<Resources>, []>()
       .mockResolvedValueOnce(reading())
       .mockRejectedValue(new VerityApiError(403, 'Administrator access required'));
-    render(<HostResources load={load} intervalMs={1000} />);
+    await render(<HostResources load={load} intervalMs={1000} />);
     await act(async () => {
       await jest.advanceTimersByTimeAsync(5000);
     });
@@ -178,15 +178,15 @@ it('drops the reading and stops when a later refresh is refused', async () => {
 // machine's figures must not stay up or share a strip with the new one.
 it('starts over when the loader changes', async () => {
   const first = () => Promise.resolve(reading({ cpu: { percent: 70, cores: 4 } }));
-  const view = render(<HostResources load={first} intervalMs={60_000} />);
-  fireEvent.press(await screen.findByText('Server'));
+  const view = await render(<HostResources load={first} intervalMs={60_000} />);
+  await fireEvent.press(await screen.findByText('Server'));
   expect(screen.getByText('70%')).toBeOnTheScreen();
   let answer: (value: Resources) => void = () => undefined;
   const second = () =>
     new Promise<Resources>((resolve) => {
       answer = resolve;
     });
-  view.rerender(<HostResources load={second} intervalMs={60_000} />);
+  await view.rerender(<HostResources load={second} intervalMs={60_000} />);
   expect(screen.queryByText('70%')).not.toBeOnTheScreen();
   await act(async () => answer(reading({ cpu: { percent: 20, cores: 4 } })));
   expect(screen.getByText('20%')).toBeOnTheScreen();

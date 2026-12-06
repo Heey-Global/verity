@@ -33,19 +33,19 @@ it('requires confirmation and sends only the agreed expiry, then shows status an
     startReturnPathDiagnostics: start,
     stopReturnPathDiagnostics: stop,
   });
-  render(<ReturnPathDiagnostics client={client} />);
+  await render(<ReturnPathDiagnostics client={client} />);
   await screen.findByText('Inactive');
   expect(start).not.toHaveBeenCalled();
   expect(stop).not.toHaveBeenCalled();
-  fireEvent.press(screen.getByLabelText('Start connection diagnosis'));
+  await fireEvent.press(screen.getByLabelText('Start connection diagnosis'));
   expect(start).not.toHaveBeenCalled();
   expect(screen.getByText('Start connection diagnosis?')).toBeOnTheScreen();
-  fireEvent.press(screen.getByRole('button', { name: 'Start' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Start' }));
   await waitFor(() => expect(start).toHaveBeenCalledWith(active.expiresAt));
   expect(
     await screen.findByText(/Active · 540 seconds remaining · 2 connections/),
   ).toBeOnTheScreen();
-  fireEvent.press(screen.getByLabelText('Stop connection diagnosis'));
+  await fireEvent.press(screen.getByLabelText('Stop connection diagnosis'));
   await waitFor(() => expect(stop).toHaveBeenCalled());
   await screen.findByText('Inactive');
 });
@@ -55,11 +55,11 @@ it('reports unavailable status rather than claiming disabled and keeps stop avai
     getReturnPathStatus: jest.fn().mockRejectedValue(new Error('forbidden')),
     stopReturnPathDiagnostics: stop,
   });
-  render(<ReturnPathDiagnostics client={client} />);
+  await render(<ReturnPathDiagnostics client={client} />);
   await screen.findByText('Diagnostic status unavailable. Refresh to retry.');
   expect(screen.queryByText('Inactive')).toBeNull();
-  fireEvent.press(screen.getByLabelText('Start connection diagnosis'));
-  fireEvent.press(screen.getByLabelText('Stop connection diagnosis'));
+  await fireEvent.press(screen.getByLabelText('Start connection diagnosis'));
+  await fireEvent.press(screen.getByLabelText('Stop connection diagnosis'));
   await waitFor(() => expect(stop).toHaveBeenCalled());
 });
 
@@ -74,10 +74,10 @@ it('does not let a stale status read overwrite a confirmed stop', async () => {
     getReturnPathStatus: read,
     stopReturnPathDiagnostics: stop,
   });
-  render(<ReturnPathDiagnostics client={client} />);
+  await render(<ReturnPathDiagnostics client={client} />);
   await screen.findByText('Inactive');
-  fireEvent.press(screen.getByLabelText('Refresh diagnostic status'));
-  fireEvent.press(screen.getByLabelText('Stop connection diagnosis'));
+  await fireEvent.press(screen.getByLabelText('Refresh diagnostic status'));
+  await fireEvent.press(screen.getByLabelText('Stop connection diagnosis'));
   await waitFor(() => expect(stop).toHaveBeenCalled());
   await act(async () => {
     resolveRead?.({ ...inactive, enabled: true, remainingMs: 60_000 });

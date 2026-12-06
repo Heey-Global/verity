@@ -83,11 +83,11 @@ describe('This week on the QA page', () => {
   it('shows the four numbers against last week and opens one', async () => {
     setSearchParams({ id: 'p' });
     mockCreateVerityClient.mockReturnValue(client(metrics));
-    render(<ProjectQAScreen />);
+    await render(<ProjectQAScreen />);
     expect(await screen.findByText('This week · against last week')).toBeTruthy();
     expect(screen.getByLabelText('46s faster, ready')).toBeTruthy();
     expect(screen.getAllByText('No release workflow found')).toHaveLength(2);
-    fireEvent.press(
+    await fireEvent.press(
       screen.getByRole('button', {
         name: 'Green on first try, 76%, 38 of 50 PR runs, 8 points up',
       }),
@@ -102,11 +102,11 @@ describe('This week on the QA page', () => {
     setSearchParams({ id: 'p' });
     const empty = { collectedAt: null, limited: false, metrics: null, timeLost: null };
     mockCreateVerityClient.mockReturnValue(client(empty));
-    const { unmount } = render(<ProjectQAScreen />);
+    const { unmount } = await render(<ProjectQAScreen />);
     expect(await screen.findByText(/after its first daily collection/u)).toBeTruthy();
-    unmount();
+    await unmount();
     mockCreateVerityClient.mockReturnValue(client(empty, state({ mode: 'paused' })));
-    render(<ProjectQAScreen />);
+    await render(<ProjectQAScreen />);
     expect(await screen.findByText(/^History/u)).toBeTruthy();
     expect(screen.queryByText('This week')).toBeNull();
   });
@@ -122,9 +122,9 @@ it('names why the numbers could not be read and reads them again', async () => {
     getProject: jest.fn().mockRejectedValue(new Error('offline')),
     projectQA: { state: jest.fn().mockResolvedValue(state()), metrics: read },
   } as unknown as VerityClient);
-  render(<ProjectQAScreen />);
+  await render(<ProjectQAScreen />);
   expect(await screen.findByText('Unexpected answer')).toBeTruthy();
-  fireEvent.press(screen.getByRole('button', { name: 'Retry' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('This week · against last week')).toBeTruthy();
 });
 
@@ -138,7 +138,7 @@ it('words an answer it cannot read instead of listing schema issues', async () =
       metrics: jest.fn().mockRejectedValue(drift),
     },
   } as unknown as VerityClient);
-  render(<ProjectQAScreen />);
+  await render(<ProjectQAScreen />);
   expect(await screen.findByText(/^Could not read the weekly numbers\./u)).toBeTruthy();
 });
 
@@ -147,7 +147,7 @@ it('names the last collection while QA does not watch', async () => {
   mockCreateVerityClient.mockReturnValue(
     client({ ...metrics, collectedAt: '2026-11-27T12:00:00Z' }, state({ mode: 'paused' })),
   );
-  render(<ProjectQAScreen />);
+  await render(<ProjectQAScreen />);
   expect(await screen.findByText(/only while it watches\. Last collected Nov 27\./u)).toBeTruthy();
 });
 
@@ -155,7 +155,7 @@ describe('a weekly number’s own page', () => {
   it('shows the week, the comparison, each workflow and how it is counted', async () => {
     setSearchParams({ id: 'p', metric: 'greenFirstTry' });
     mockCreateVerityClient.mockReturnValue(client(metrics));
-    render(<ProjectQAMetricScreen />);
+    await render(<ProjectQAMetricScreen />);
     expect(
       await screen.findByText('38 of 50 PR runs passed on their first attempt this week.'),
     ).toBeTruthy();
@@ -165,17 +165,17 @@ describe('a weekly number’s own page', () => {
     expect(screen.getByText('How it is counted')).toBeTruthy();
   });
 
-  it('refuses a number it does not know', () => {
+  it('refuses a number it does not know', async () => {
     setSearchParams({ id: 'p', metric: 'velocity' });
     mockCreateVerityClient.mockReturnValue(client(metrics));
-    render(<ProjectQAMetricScreen />);
+    await render(<ProjectQAMetricScreen />);
     expect(screen.getByText('Number unavailable')).toBeTruthy();
   });
 });
 
 describe('weekly numbers beside the project on a wide screen', () => {
   it('opens a number in the same column and goes back', async () => {
-    render(
+    await render(
       <ProjectQAPane
         client={client(metrics)}
         projectId="p"
@@ -183,11 +183,11 @@ describe('weekly numbers beside the project on a wide screen', () => {
         onOpenSession={jest.fn()}
       />,
     );
-    fireEvent.press(await screen.findByTestId('qa-metric-ciDuration'));
+    await fireEvent.press(await screen.findByTestId('qa-metric-ciDuration'));
     expect(await screen.findByTestId('project-qa-metric')).toBeTruthy();
     expect(screen.getByText('CI duration')).toBeTruthy();
     expect(mockPush).not.toHaveBeenCalled();
-    fireEvent.press(screen.getByLabelText('Back to QA'));
+    await fireEvent.press(screen.getByLabelText('Back to QA'));
     expect(await screen.findByText('This week · against last week')).toBeTruthy();
   });
 });
@@ -241,7 +241,7 @@ describe('where time is lost', () => {
       },
       saveTask,
     } as unknown as VerityClient);
-    render(<ProjectQAScreen />);
+    await render(<ProjectQAScreen />);
     expect(await screen.findByText('Where time is lost · last 7 days')).toBeTruthy();
     expect(screen.getByText('9 of 50 PR runs · 1h 10m of CI')).toBeTruthy();
     expect(
@@ -249,7 +249,7 @@ describe('where time is lost', () => {
         'Solved when fewer than 1 in 10 PR runs fail on lint. Worth about 1h 10m a week.',
       ),
     ).toBeTruthy();
-    fireEvent.press(screen.getByRole('button', { name: 'Start fix' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Start fix' }));
     expect(await screen.findByText('Fix in progress')).toBeTruthy();
     expect(saveTask).toHaveBeenCalledWith(found.taskId, {
       projectId: 'p',
@@ -262,7 +262,7 @@ describe('where time is lost', () => {
       params: { id: 'fix-session' },
     });
     expect(screen.queryByRole('button', { name: 'Start fix' })).toBeNull();
-    fireEvent.press(screen.getByRole('button', { name: 'Open session' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Open session' }));
     expect(mockPush).toHaveBeenCalledTimes(2);
     // Once the reload answers, the server's word wins, also when it names no fix:
     // the task may have been dropped elsewhere meanwhile.
@@ -278,12 +278,12 @@ describe('where time is lost', () => {
       .fn()
       .mockResolvedValue(task({ sessionId: 'earlier', status: 'in_progress' }));
     reader({ ...metrics, timeLost: [found] }, { ...metrics, timeLost: [found] }, { saveTask });
-    const { unmount } = render(<ProjectQAScreen />);
-    fireEvent.press(await screen.findByRole('button', { name: 'Start fix' }));
+    const { unmount } = await render(<ProjectQAScreen />);
+    await fireEvent.press(await screen.findByRole('button', { name: 'Start fix' }));
     expect(await screen.findByText('Fix in progress')).toBeTruthy();
     expect(dispatch).not.toHaveBeenCalled();
     expect(mockPush).toHaveBeenCalledWith({ pathname: '/session/[id]', params: { id: 'earlier' } });
-    unmount();
+    await unmount();
     dispatch.mockResolvedValue('again');
     const updateTask = jest.fn().mockResolvedValue(task({ revision: 3 }));
     reader(
@@ -291,8 +291,8 @@ describe('where time is lost', () => {
       { ...metrics, timeLost: [found] },
       { saveTask: jest.fn().mockResolvedValue(task({ status: 'done', revision: 2 })), updateTask },
     );
-    render(<ProjectQAScreen />);
-    fireEvent.press(await screen.findByRole('button', { name: 'Start fix' }));
+    await render(<ProjectQAScreen />);
+    await fireEvent.press(await screen.findByRole('button', { name: 'Start fix' }));
     expect(await screen.findByText('Fix in progress')).toBeTruthy();
     expect(updateTask).toHaveBeenCalledWith(found.taskId, { expectedRevision: 2, status: 'open' });
     expect(dispatch).toHaveBeenCalledWith([task({ revision: 3 })]);
@@ -308,11 +308,11 @@ describe('where time is lost', () => {
       fix: { sessionId: 's2', done: true },
     };
     reader({ ...metrics, timeLost: [running, done] }, metrics, {});
-    render(<ProjectQAScreen />);
+    await render(<ProjectQAScreen />);
     expect(await screen.findByText('Fix in progress')).toBeTruthy();
     expect(screen.getByLabelText('Fixed · QA checks it over the next 7 days, ready')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Start fix' })).toBeNull();
-    fireEvent.press(screen.getAllByRole('button', { name: 'Open session' })[1]!);
+    await fireEvent.press(screen.getAllByRole('button', { name: 'Open session' })[1]!);
     expect(mockPush).toHaveBeenCalledWith({ pathname: '/session/[id]', params: { id: 's2' } });
   });
 
@@ -326,7 +326,7 @@ describe('where time is lost', () => {
       metrics,
       {},
     );
-    render(<ProjectQAScreen />);
+    await render(<ProjectQAScreen />);
     expect(
       await screen.findByLabelText('Fixed · QA checks it over the next 7 days, ready'),
     ).toBeTruthy();
@@ -337,11 +337,11 @@ describe('where time is lost', () => {
   it('says when nothing stands out, and stays away before the server judged the week', async () => {
     setSearchParams({ id: 'p' });
     mockCreateVerityClient.mockReturnValue(client({ ...metrics, timeLost: [] }));
-    const { unmount } = render(<ProjectQAScreen />);
+    const { unmount } = await render(<ProjectQAScreen />);
     expect(await screen.findByText('Nothing stands out in the last 7 days.')).toBeTruthy();
-    unmount();
+    await unmount();
     mockCreateVerityClient.mockReturnValue(client(metrics));
-    render(<ProjectQAScreen />);
+    await render(<ProjectQAScreen />);
     expect(await screen.findByTestId('qa-metric-ciDuration')).toBeTruthy();
     // A section that only says suggestions will come someday tells the user nothing.
     expect(screen.queryByText(/^Where time is lost/u)).toBeNull();

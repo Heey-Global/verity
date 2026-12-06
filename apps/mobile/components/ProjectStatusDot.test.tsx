@@ -5,6 +5,13 @@ import { darkTheme, lightTheme } from '../theme/tokens';
 import { ProjectStatusDot } from './ProjectStatusDot';
 import { WorkingDot } from './WorkingDot';
 
+jest.mock('./WorkingDot', () => {
+  const actual = jest.requireActual<typeof import('./WorkingDot')>('./WorkingDot');
+  return { ...actual, WorkingDot: jest.fn(actual.WorkingDot) };
+});
+
+beforeEach(() => jest.clearAllMocks());
+
 // The overview's one "something is happening here" signal. A project whose
 // sandbox Verity was rebuilding used to draw a settled green dot AND a grey
 // ActivityIndicator further along the same row — two progress vocabularies for
@@ -22,8 +29,8 @@ const themes = [lightTheme, darkTheme] as (typeof darkTheme)[];
 const toneColors = (pick: (theme: typeof darkTheme) => string) => themes.map(pick);
 
 describe('ProjectStatusDot', () => {
-  it('draws the shared pulsing magenta dot whenever Verity is working on the container', () => {
-    render(
+  it('draws the shared pulsing magenta dot whenever Verity is working on the container', async () => {
+    await render(
       <ProjectStatusDot
         badge={{
           label: 'Updating secure workspace…',
@@ -39,21 +46,21 @@ describe('ProjectStatusDot', () => {
     // shared clock, and by the time the animated opacity reaches the host view it
     // is an ordinary number no assertion can tell from a static one. An inlined
     // magenta circle would satisfy every style check below and never move.
-    expect(screen.UNSAFE_queryByType(WorkingDot)).not.toBeNull();
+    expect(WorkingDot).toHaveBeenCalled();
 
     const style = dotStyle('Updating secure workspace…');
     expect(toneColors((theme) => theme.colors.signature)).toContain(style.backgroundColor);
     expect(toneColors((theme) => theme.colors.success)).not.toContain(style.backgroundColor);
   });
 
-  it('leaves a settled container still, in its own colour', () => {
-    render(
+  it('leaves a settled container still, in its own colour', async () => {
+    await render(
       <ProjectStatusDot
         badge={{ label: 'Running', tone: 'done', pulsing: false, needsRepair: false }}
       />,
     );
 
-    expect(screen.UNSAFE_queryByType(WorkingDot)).toBeNull();
+    expect(WorkingDot).not.toHaveBeenCalled();
     const style = dotStyle('Running');
     expect(toneColors((theme) => theme.colors.success)).toContain(style.backgroundColor);
     expect(toneColors((theme) => theme.colors.signature)).not.toContain(style.backgroundColor);

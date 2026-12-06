@@ -45,7 +45,7 @@ it('shows account setup directly and keeps rooms in project settings', async () 
       .mockResolvedValue([{ id: 'project-one', owner: 'team', repo: 'first', archived: true }]),
   } as unknown as VerityClient);
   setSearchParams({});
-  render(<MatrixScreen />);
+  await render(<MatrixScreen />);
 
   expect(await screen.findByLabelText('Matrix homeserver URL')).toBeOnTheScreen();
   expect(screen.queryByText('Connected rooms')).toBeNull();
@@ -66,15 +66,15 @@ it('configures the Matrix account directly on the Matrix screen', async () => {
     }),
     saveMatrixConfig,
   } as unknown as VerityClient);
-  render(<MatrixScreen />);
+  await render(<MatrixScreen />);
 
-  fireEvent.changeText(
+  await fireEvent.changeText(
     await screen.findByLabelText('Matrix homeserver URL'),
     'https://matrix.example.test',
   );
-  fireEvent.changeText(screen.getByLabelText('Matrix account ID'), '@verity:example.test');
-  fireEvent.changeText(screen.getByLabelText('Matrix password'), 'private-password');
-  fireEvent.press(screen.getByText('Save Matrix account'));
+  await fireEvent.changeText(screen.getByLabelText('Matrix account ID'), '@verity:example.test');
+  await fireEvent.changeText(screen.getByLabelText('Matrix password'), 'private-password');
+  await fireEvent.press(screen.getByText('Save Matrix account'));
 
   await waitFor(() =>
     expect(saveMatrixConfig).toHaveBeenCalledWith({
@@ -99,15 +99,18 @@ it('keeps the save button disabled until the account is complete', async () => {
     getMatrixConfig: jest.fn().mockResolvedValue(null),
     saveMatrixConfig: jest.fn(),
   } as unknown as VerityClient);
-  render(<MatrixScreen />);
+  await render(<MatrixScreen />);
 
   const button = await screen.findByRole('button', { name: 'Save Matrix account' });
   expect(button).toBeDisabled();
-  fireEvent.changeText(screen.getByLabelText('Matrix homeserver URL'), 'https://m.example.test');
-  fireEvent.changeText(screen.getByLabelText('Matrix account ID'), '@verity:example.test');
+  await fireEvent.changeText(
+    screen.getByLabelText('Matrix homeserver URL'),
+    'https://m.example.test',
+  );
+  await fireEvent.changeText(screen.getByLabelText('Matrix account ID'), '@verity:example.test');
   expect(button).toBeDisabled();
   expect(screen.getByText('Unsaved changes')).toBeOnTheScreen();
-  fireEvent.changeText(screen.getByLabelText('Matrix password'), 'private-password');
+  await fireEvent.changeText(screen.getByLabelText('Matrix password'), 'private-password');
   expect(button).toBeEnabled();
 });
 
@@ -126,7 +129,7 @@ it('shows the saved identity read-only and only replaces the password', async ()
     }),
     saveMatrixConfig,
   } as unknown as VerityClient);
-  render(<MatrixScreen />);
+  await render(<MatrixScreen />);
 
   expect(await screen.findByText('https://matrix.example.test')).toBeOnTheScreen();
   expect(screen.getByText('@verity:example.test')).toBeOnTheScreen();
@@ -137,10 +140,10 @@ it('shows the saved identity read-only and only replaces the password', async ()
   const button = screen.getByRole('button', { name: 'Update password' });
   expect(button).toBeDisabled();
 
-  fireEvent.changeText(screen.getByLabelText('Matrix password'), 'new-password');
+  await fireEvent.changeText(screen.getByLabelText('Matrix password'), 'new-password');
   expect(button).toBeEnabled();
   expect(screen.getByText('Unsaved changes')).toBeOnTheScreen();
-  fireEvent.press(button);
+  await fireEvent.press(button);
 
   await waitFor(() =>
     expect(saveMatrixConfig).toHaveBeenCalledWith({
@@ -160,7 +163,7 @@ it('does not offer a save form when the server lacks Matrix settings', async () 
     getMatrixConfig: jest.fn().mockRejectedValue(new VerityApiError(404, 'Not found')),
     saveMatrixConfig: jest.fn(),
   } as unknown as VerityClient);
-  render(<MatrixScreen />);
+  await render(<MatrixScreen />);
 
   expect(await screen.findByText(/Update the server and retry/)).toBeOnTheScreen();
   expect(screen.queryByLabelText('Matrix password')).toBeNull();
@@ -179,15 +182,15 @@ it('shows the server reason when saving the Matrix account fails', async () => {
         ),
       ),
   } as unknown as VerityClient);
-  render(<MatrixScreen />);
+  await render(<MatrixScreen />);
 
-  fireEvent.changeText(
+  await fireEvent.changeText(
     await screen.findByLabelText('Matrix homeserver URL'),
     'https://matrix.example.test',
   );
-  fireEvent.changeText(screen.getByLabelText('Matrix account ID'), '@verity:example.test');
-  fireEvent.changeText(screen.getByLabelText('Matrix password'), 'private-password');
-  fireEvent.press(screen.getByText('Save Matrix account'));
+  await fireEvent.changeText(screen.getByLabelText('Matrix account ID'), '@verity:example.test');
+  await fireEvent.changeText(screen.getByLabelText('Matrix password'), 'private-password');
+  await fireEvent.press(screen.getByText('Save Matrix account'));
 
   expect(
     await screen.findByText(/requires resetting its device and room bindings/),
@@ -207,22 +210,22 @@ it('keeps the Matrix form editable after validation fails and allows a retry', a
     getMatrixConfig: jest.fn().mockResolvedValue(null),
     saveMatrixConfig,
   } as unknown as VerityClient);
-  render(<MatrixScreen />);
+  await render(<MatrixScreen />);
 
-  fireEvent.changeText(
+  await fireEvent.changeText(
     await screen.findByLabelText('Matrix homeserver URL'),
     'https://wrong.example.test',
   );
-  fireEvent.changeText(screen.getByLabelText('Matrix account ID'), '@verity:example.test');
-  fireEvent.changeText(screen.getByLabelText('Matrix password'), 'private-password');
-  fireEvent.press(screen.getByText('Save Matrix account'));
+  await fireEvent.changeText(screen.getByLabelText('Matrix account ID'), '@verity:example.test');
+  await fireEvent.changeText(screen.getByLabelText('Matrix password'), 'private-password');
+  await fireEvent.press(screen.getByText('Save Matrix account'));
   expect(await screen.findByText('Check the Matrix URL and account ID.')).toBeOnTheScreen();
 
-  fireEvent.changeText(
+  await fireEvent.changeText(
     screen.getByLabelText('Matrix homeserver URL'),
     'https://matrix.example.test',
   );
-  fireEvent.press(screen.getByText('Save Matrix account'));
+  await fireEvent.press(screen.getByText('Save Matrix account'));
   await waitFor(() => expect(saveMatrixConfig).toHaveBeenCalledTimes(2));
   expect(saveMatrixConfig).toHaveBeenLastCalledWith({
     endpoint: 'https://matrix.example.test',
@@ -251,7 +254,7 @@ it('shows the connector failure reason alongside its account status', async () =
     }),
     listProjects: jest.fn().mockResolvedValue([]),
   } as unknown as VerityClient);
-  render(<MatrixScreen />);
+  await render(<MatrixScreen />);
 
   expect(await screen.findByText('2 message imports are retrying')).toBeOnTheScreen();
 });

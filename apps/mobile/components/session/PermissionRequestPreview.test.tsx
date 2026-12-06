@@ -16,19 +16,19 @@ const deleteCard = {
   },
 };
 
-it('shows a network share change in words, with the request one tap away', () => {
-  render(<PermissionRequestPreview tool="verity_network_shares" input={deleteCard} />);
+it('shows a network share change in words, with the request one tap away', async () => {
+  await render(<PermissionRequestPreview tool="verity_network_shares" input={deleteCard} />);
   expect(screen.getByText('Studio NAS › Projects › Briefs › old-kickoff.md')).toBeTruthy();
   expect(screen.getByText(/Verity keeps no copy/)).toBeTruthy();
   expect(screen.queryByTestId('permission-request-details')).toBeNull();
-  fireEvent.press(screen.getByText('Show full request'));
+  await fireEvent.press(screen.getByText('Show full request'));
   expect(screen.getByTestId('permission-request-details').props.children).toContain(
     '"expectedVersion": "v1"',
   );
 });
 
-it('shows the destination of a move and a replacement preview', () => {
-  render(
+it('shows the destination of a move and a replacement preview', async () => {
+  await render(
     <PermissionRequestPreview
       tool="verity_network_shares"
       input={{
@@ -47,16 +47,18 @@ it('shows the destination of a move and a replacement preview', () => {
   expect(screen.queryByText(/Verity keeps no copy/)).toBeNull();
 });
 
-it('keeps the full request for anything it cannot describe', () => {
-  render(<PermissionRequestPreview tool="verity_network_shares" input={{ folderId: 'f1' }} />);
+it('keeps the full request for anything it cannot describe', async () => {
+  await render(
+    <PermissionRequestPreview tool="verity_network_shares" input={{ folderId: 'f1' }} />,
+  );
   expect(screen.getByTestId('permission-request-details')).toBeTruthy();
-  screen.unmount();
-  render(<PermissionRequestPreview tool="verity_other" input={deleteCard} />);
+  await screen.unmount();
+  await render(<PermissionRequestPreview tool="verity_other" input={deleteCard} />);
   expect(screen.getByTestId('permission-request-details')).toBeTruthy();
 });
 
-it('shows the approved scope and permanent deletion warning for a folder tree', () => {
-  render(
+it('shows the approved scope and permanent deletion warning for a folder tree', async () => {
+  await render(
     <PermissionRequestPreview
       tool="verity_network_shares"
       input={{

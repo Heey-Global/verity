@@ -33,7 +33,7 @@ it('describes host-wide effects before starting and reports retained resources',
     },
   };
   const start = jest.fn().mockResolvedValue(result);
-  render(
+  await render(
     <StorageReclamation
       client={makeClient('unlocked', {
         getStorageReclamation: jest.fn().mockResolvedValue(idle),
@@ -42,10 +42,10 @@ it('describes host-wide effects before starting and reports retained resources',
     />,
   );
   await waitFor(() => expect(screen.getByRole('button', { name: 'Reclaim now' })).toBeEnabled());
-  fireEvent.press(screen.getByRole('button', { name: 'Reclaim now' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Reclaim now' }));
   expect(start).not.toHaveBeenCalled();
   expect(screen.getByText(/Run storage cleanup across all projects/)).toBeOnTheScreen();
-  fireEvent.press(screen.getAllByRole('button', { name: 'Reclaim now' }).at(-1)!);
+  await fireEvent.press(screen.getAllByRole('button', { name: 'Reclaim now' }).at(-1)!);
   await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
   expect(
     await screen.findByText(/2 images, 1 containers and 3 dependency installations/),
@@ -54,7 +54,7 @@ it('describes host-wide effects before starting and reports retained resources',
 });
 it('keeps the action unavailable when administrator status cannot be loaded', async () => {
   const start = jest.fn();
-  render(
+  await render(
     <StorageReclamation
       client={makeClient('unlocked', {
         getStorageReclamation: jest.fn().mockRejectedValue(new Error('403')),
@@ -68,7 +68,7 @@ it('keeps the action unavailable when administrator status cannot be loaded', as
 });
 
 it('shows native receipt blockers while host maintenance is pending', async () => {
-  render(
+  await render(
     <StorageReclamation
       client={makeClient('unlocked', {
         getStorageReclamation: jest.fn().mockResolvedValue({
@@ -94,7 +94,7 @@ it('shows native receipt blockers while host maintenance is pending', async () =
 });
 
 it('reports cache reclamation separately and keeps unknown usage and blockers visible while pending', async () => {
-  render(
+  await render(
     <StorageReclamation
       client={makeClient('unlocked', {
         getStorageReclamation: jest.fn().mockResolvedValue({

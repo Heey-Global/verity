@@ -173,7 +173,7 @@ import {
   type ToolImage,
   type LocalPreviewShare,
 } from '@verity/mobile';
-import { FlashList, type FlashListRef } from '@shopify/flash-list';
+import { FlashList, type FlashListRef, type ViewToken } from '@shopify/flash-list';
 import { TranscriptScrollView } from '../../components/TranscriptScrollView';
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
@@ -188,14 +188,14 @@ import {
   useState,
 } from 'react';
 import {
+  type TextInputInstance,
+  type ViewInstance,
   ActivityIndicator,
   Alert,
   Animated,
   AppState,
   Easing,
-  InteractionManager,
   Keyboard,
-  Linking,
   Modal,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -204,12 +204,10 @@ import {
   ScrollView,
   type StyleProp,
   Text,
-  TextInput,
   type TextStyle,
   useWindowDimensions,
   View,
   type ViewStyle,
-  type ViewToken,
 } from 'react-native';
 import { openLocalPreview } from '../../components/project/previewAccess';
 import {
@@ -260,11 +258,7 @@ import {
   MAX_ATTACHMENTS_PER_TURN,
 } from '../../components/composer/Composer';
 import { WorkingDot } from '../../components/WorkingDot';
-import {
-  hardwareKeyboardDetection,
-  isExternalKeyboardHeight,
-  shouldPreserveComposerFocus,
-} from '../../hardwareKeyboard';
+import { isExternalKeyboardHeight, shouldPreserveComposerFocus } from '../../hardwareKeyboard';
 import { type Bookmarks, useBookmarks } from '../../hooks/useBookmarks';
 import { useSessionPreviewReads } from '../../hooks/useSessionPreviewReads';
 import { type BranchPullRequest, type UseBranches, useBranches } from '../../hooks/useBranches';
@@ -281,6 +275,7 @@ import {
   useAttachmentImageSource,
   usePinnedImageSource,
 } from '../../hooks/useAttachmentImageSource';
+import { useIpadComposerAutofocus } from '../../hooks/useIpadComposerAutofocus';
 import { useSessionKeyboardAvoidance } from '../../hooks/useSessionKeyboardAvoidance';
 import { useTranscriptNavigation } from '../../hooks/useTranscriptNavigation';
 import { TranscriptRow } from '../../components/TranscriptRow';
@@ -1600,27 +1595,29 @@ export const SessionChat = memo(function SessionChat({
   // FlashList requires a STABLE onViewableItemsChanged / viewabilityConfig (it warns
   // and refuses to update mid-flight if the identity changes), so keep both in refs.
   const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 10 }).current;
-  const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ViewToken[] }) => {
-    let min = Infinity;
-    let max = -1;
-    for (const v of viewableItems) {
-      if (v.index == null) continue;
-      if (v.index < min) min = v.index;
-      if (v.index > max) max = v.index;
-    }
-    if (min !== Infinity) {
-      newestVisibleIndexRef.current = min;
-      newestVisibleAnchorRef.current = anchorFromRow(dataRef.current[min], false, null);
-    }
-    if (max >= 0) {
-      updateVisibleIndex(max);
-      visualTopAnchorRef.current = anchorFromRow(dataRef.current[max], false, null);
-      // This also covers an initial tail shorter than the viewport: there may be no
-      // scroll event at all, but the oldest loaded row is already visible and older
-      // history still needs fetching until the viewport is populated.
-      if (isOldestRowViewable(max, dataRef.current.length)) loadOlderNearStartRef.current();
-    }
-  }).current;
+  const onViewableItemsChanged = useRef(
+    ({ viewableItems }: { viewableItems: ViewToken<Row>[] }) => {
+      let min = Infinity;
+      let max = -1;
+      for (const v of viewableItems) {
+        if (v.index == null) continue;
+        if (v.index < min) min = v.index;
+        if (v.index > max) max = v.index;
+      }
+      if (min !== Infinity) {
+        newestVisibleIndexRef.current = min;
+        newestVisibleAnchorRef.current = anchorFromRow(dataRef.current[min], false, null);
+      }
+      if (max >= 0) {
+        updateVisibleIndex(max);
+        visualTopAnchorRef.current = anchorFromRow(dataRef.current[max], false, null);
+        // This also covers an initial tail shorter than the viewport: there may be no
+        // scroll event at all, but the oldest loaded row is already visible and older
+        // history still needs fetching until the viewport is populated.
+        if (isOldestRowViewable(max, dataRef.current.length)) loadOlderNearStartRef.current();
+      }
+    },
+  ).current;
   // Nearest user rows strictly above / below the cursor (-1 when none — the button
   // then reads as disabled and no-ops rather than disappearing, so the stack layout
   // stays put).
@@ -1826,14 +1823,12 @@ export const SessionChat = memo(function SessionChat({
   // every streamed `data` delta — cancelling there would kill the in-flight scroll);
   // cleanup lives in a separate unmount-only effect below.
   const restoreTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
-  const restoreTaskRef = useRef<ReturnType<typeof InteractionManager.runAfterInteractions> | null>(
-    null,
-  );
+  const restoreTaskRef = useRef<number | null>(null);
   const restoreRafRef = useRef<number | null>(null);
   const cancelRestoreTimers = useCallback(() => {
     for (const id of restoreTimersRef.current) clearTimeout(id);
     restoreTimersRef.current = [];
-    restoreTaskRef.current?.cancel();
+    if (restoreTaskRef.current !== null) cancelIdleCallback(restoreTaskRef.current);
     restoreTaskRef.current = null;
     if (restoreRafRef.current !== null) cancelAnimationFrame(restoreRafRef.current);
     restoreRafRef.current = null;
@@ -2014,18 +2009,23 @@ export const SessionChat = memo(function SessionChat({
           restoreRafRef.current = requestAnimationFrame(settle);
         }
       };
-      // Start once the open transition has settled (InteractionManager); a timeout backs
-      // it up if that handle is delayed (mirrors the composer-focus pattern above).
-      let started = false;
+      // Wait for the first idle window after mounting the transcript, with a
+      // deadline so a busy JS queue cannot leave the cover up indefinitely.
       const begin = (source: number) => {
-        if (started) return;
-        started = true;
         markSessionSwitch(switchTiming, 'restore-start', source);
         step(0);
       };
       markSessionSwitch(switchTiming, 'restore-scheduled');
-      restoreTaskRef.current = InteractionManager.runAfterInteractions(() => begin(0));
-      restoreTimersRef.current.push(setTimeout(() => begin(1), 300));
+      if (typeof requestIdleCallback === 'function') {
+        restoreTaskRef.current = requestIdleCallback(
+          ({ didTimeout }) => begin(didTimeout ? 1 : 0),
+          {
+            timeout: 300,
+          },
+        );
+      } else {
+        restoreRafRef.current = requestAnimationFrame(() => begin(1));
+      }
       return;
     }
     // A normal user-triggered history load is in flight — wait for it to settle.
@@ -3206,20 +3206,18 @@ export const SessionChat = memo(function SessionChat({
 
   // Quick-Action chips (issue #97): rows reach these through context so a tapped
   // option dispatches a turn, and the "Custom answer" chip focuses the input.
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
   const focusInput = useCallback(() => inputRef.current?.focus(), []);
-  // Focus the composer resiliently. On iOS a lone focus() is silently dropped when it
-  // lands mid screen-transition, or before the key={sendNonce}-remounted field has
-  // reattached — which is what made the iPad autofocus flaky once the keyboard began
-  // persisting across sessions (#98): the single focus() attempt kept losing the race.
-  // Retry over a short window (re-focusing an already-focused field is a no-op) so the
-  // cursor reliably lands. Returns a canceller for effect cleanup.
-  const focusComposer = useCallback(() => {
+  // Retry until UIKit attaches the TextInput after a transition or remount.
+  const focusComposer = useCallback((onFocusAttempt?: () => void) => {
     let raf: number | undefined;
     let tries = 0;
     const tick = () => {
       const el = inputRef.current;
-      if (el && !el.isFocused()) el.focus();
+      if (el && !el.isFocused()) {
+        onFocusAttempt?.();
+        el.focus();
+      }
       tries += 1;
       // Stop once focused, or after ~8 frames (well past a remount / a settled transition).
       if (tries < 8 && !inputRef.current?.isFocused()) raf = requestAnimationFrame(tick);
@@ -3585,36 +3583,7 @@ export const SessionChat = memo(function SessionChat({
     }, [focusComposer, sessionId]),
   );
 
-  // Composer autofocus on iPad with a hardware keyboard (#98): drop the operator
-  // straight into the input (blinking cursor, ready to type) when a session opens, so
-  // they don't have to tap the field first. "Unknown" gets one probe attempt because
-  // iOS may never emit a keyboard-show event for an attached hardware keyboard; if that
-  // probe opens a full software keyboard, the keyboard listener above dismisses it and
-  // the global detector records `software` so future opens stay hands-off.
-  useEffect(() => {
-    if (Platform.OS !== 'ios' || !Platform.isPad || !shouldPreserveComposerFocus()) return;
-    probingAutofocusRef.current = hardwareKeyboardDetection() === 'unknown';
-    // Focus only after the navigation transition settles — focusing mid-transition is
-    // unreliable on iOS. InteractionManager fires once the animation completes, and the
-    // resilient retry then rides out any residual attach/layout timing. But a lingering
-    // interaction handle — e.g. the keyboard staying up across a send + navigate (#98) —
-    // can delay or drop that callback, which is what left a fresh session opening WITHOUT
-    // the blinking cursor. A timeout is a hard fallback so focus is always attempted;
-    // both paths funnel into the same idempotent retry, so a double-fire is harmless.
-    let cancelFocus: (() => void) | undefined;
-    const focus = () => {
-      cancelFocus?.();
-      cancelFocus = focusComposer();
-    };
-    const task = InteractionManager.runAfterInteractions(focus);
-    const fallback = setTimeout(focus, 350);
-    return () => {
-      task.cancel();
-      clearTimeout(fallback);
-      probingAutofocusRef.current = false;
-      cancelFocus?.();
-    };
-  }, [focusComposer]);
+  useIpadComposerAutofocus(isIpadFocusTarget, embedded, focusComposer, probingAutofocusRef);
 
   // Keep the cursor in the composer after a send on iPad with a hardware keyboard
   // (#98). `key={sendNonce}` remounts the field on each send (to shrink it back to one
@@ -5014,7 +4983,7 @@ function AgentMarkdown({
   // The "…" menu opens at the button that was tapped, so it's obvious which message
   // it acts on. Keyed by message (like knowledgeSavedFor) so a recycled list cell
   // never opens it for a different message.
-  const moreRef = useRef<View>(null);
+  const moreRef = useRef<ViewInstance>(null);
   const [actionsMenu, setActionsMenu] = useState<{ messageId: string; anchor: MenuAnchor }>();
   const actionsOpen = messageId != null && actionsMenu?.messageId === messageId;
   const closeActions = useCallback(() => {

@@ -42,7 +42,7 @@ async function flush(): Promise<void> {
 
 it('opens the welcome session as soon as it is ready', async () => {
   mockOpenWelcomeSession.mockResolvedValueOnce(ready);
-  render(<OnboardingStarter />);
+  await render(<OnboardingStarter />);
   await flush();
   expect(mockReplace).toHaveBeenCalledWith({
     pathname: '/session/[id]',
@@ -52,7 +52,7 @@ it('opens the welcome session as soon as it is ready', async () => {
 
 it('waits while the starter project is preparing, then opens the session', async () => {
   mockOpenWelcomeSession.mockResolvedValueOnce(preparing).mockResolvedValueOnce(ready);
-  render(<OnboardingStarter />);
+  await render(<OnboardingStarter />);
   await flush();
   expect(screen.getByText('Preparing your starter project…')).toBeTruthy();
   expect(mockReplace).not.toHaveBeenCalled();
@@ -70,9 +70,9 @@ it('waits while the starter project is preparing, then opens the session', async
 
 it('lets the operator skip to the home screen while preparing', async () => {
   mockOpenWelcomeSession.mockResolvedValue(preparing);
-  render(<OnboardingStarter />);
+  await render(<OnboardingStarter />);
   await flush();
-  fireEvent.press(screen.getByLabelText('Skip'));
+  await fireEvent.press(screen.getByLabelText('Skip'));
   expect(mockReplace).toHaveBeenCalledWith('/');
 });
 
@@ -101,16 +101,16 @@ it.each<[string, () => void]>([
   ],
 ])('goes to the home screen when %s', async (_case, arrange) => {
   arrange();
-  render(<OnboardingStarter />);
+  await render(<OnboardingStarter />);
   await flush();
   expect(mockReplace).toHaveBeenCalledWith('/');
 });
 
 it('stops polling once the screen is gone', async () => {
   mockOpenWelcomeSession.mockResolvedValue(preparing);
-  const view = render(<OnboardingStarter />);
+  const view = await render(<OnboardingStarter />);
   await flush();
-  view.unmount();
+  await view.unmount();
   await act(async () => {
     jest.advanceTimersByTime(10_000);
   });
@@ -123,11 +123,11 @@ it('offers a retry on explicit replay failure without leaving the screen', async
   mockOpenWelcomeSession
     .mockResolvedValueOnce({ state: 'failed', sessionId: null, projectId: 'p1' })
     .mockResolvedValueOnce(ready);
-  render(<OnboardingStarter />);
+  await render(<OnboardingStarter />);
   await flush();
   expect(mockOpenWelcomeSession).toHaveBeenCalledWith({ replay: true, retry: true });
   expect(mockReplace).not.toHaveBeenCalled();
-  fireEvent.press(screen.getByText('Try again'));
+  await fireEvent.press(screen.getByText('Try again'));
   await flush();
   expect(mockReplace).toHaveBeenCalledWith({
     pathname: '/session/[id]',
@@ -138,7 +138,7 @@ it('offers a retry on explicit replay failure without leaving the screen', async
 it('polls replay without refreshing its retry budget', async () => {
   mockReplay = '1';
   mockOpenWelcomeSession.mockResolvedValueOnce(preparing).mockResolvedValueOnce(ready);
-  render(<OnboardingStarter />);
+  await render(<OnboardingStarter />);
   await flush();
   await act(async () => {
     jest.advanceTimersByTime(2_000);

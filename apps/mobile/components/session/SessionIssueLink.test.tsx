@@ -64,7 +64,7 @@ const branchIssue: SessionIssue = {
   repo: 'app',
 };
 
-function harness({
+async function harness({
   issue,
   editable = true,
   codeHost,
@@ -116,11 +116,11 @@ function harness({
       </>
     );
   }
-  const view = render(<Screen listed={issue} />);
-  const relist = (listed: SessionIssue | null | undefined) =>
-    view.rerender(<Screen listed={listed} />);
-  const openMenu = () =>
-    act(() => link.current?.issue?.onPress?.({ x: 100, y: 40, width: 40, height: 20 }));
+  const view = await render(<Screen listed={issue} />);
+  const relist = async (listed: SessionIssue | null | undefined) =>
+    await view.rerender(<Screen listed={listed} />);
+  const openMenu = async () =>
+    await act(() => link.current?.issue?.onPress?.({ x: 100, y: 40, width: 40, height: 20 }));
   return { client, refresh, openMenu, link, relist };
 }
 
@@ -135,26 +135,26 @@ describe('linkableIssues', () => {
 });
 
 describe('useSessionIssueLink', () => {
-  it('keeps the chip as it was for an older server: read off the branch, opening the issue', () => {
-    const { link } = harness({ issue: undefined });
+  it('keeps the chip as it was for an older server: read off the branch, opening the issue', async () => {
+    const { link } = await harness({ issue: undefined });
     expect(screen.getByRole('link', { name: 'Issue 123. Tap to open on GitHub.' })).toBeTruthy();
     expect(link.current?.issue?.onPress).toBeUndefined();
     expect(link.current?.onAddIssue).toBeUndefined();
   });
 
-  it('leaves the link alone for someone who may only read the session', () => {
-    const { link } = harness({ issue: null, editable: false });
+  it('leaves the link alone for someone who may only read the session', async () => {
+    const { link } = await harness({ issue: null, editable: false });
     expect(screen.queryByRole('button', { name: 'Link an issue' })).toBeNull();
     expect(link.current?.onAddIssue).toBeUndefined();
   });
 
   it('removes the link from the chip menu', async () => {
-    const { client, refresh, openMenu } = harness({ issue: branchIssue });
+    const { client, refresh, openMenu } = await harness({ issue: branchIssue });
     expect(screen.getByRole('button', { name: 'Issue 123. Tap for issue actions.' })).toBeTruthy();
-    openMenu();
+    await openMenu();
     expect(screen.getByText('Open on GitHub')).toBeTruthy();
     expect(screen.getByText('Choose another issue')).toBeTruthy();
-    fireEvent.press(screen.getByText('Remove issue link'));
+    await fireEvent.press(screen.getByText('Remove issue link'));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Link an issue' })).toBeTruthy());
     expect(client.setSessionIssueLink).toHaveBeenCalledWith('s', { action: 'remove' });
     expect(refresh).toHaveBeenCalled();
@@ -162,20 +162,20 @@ describe('useSessionIssueLink', () => {
   });
 
   it('links an issue of another repository from the picker', async () => {
-    const { client } = harness({ issue: null });
-    fireEvent.press(screen.getByRole('button', { name: 'Link an issue' }));
+    const { client } = await harness({ issue: null });
+    await fireEvent.press(screen.getByRole('button', { name: 'Link an issue' }));
     expect(await screen.findByText('Handle expired refresh tokens')).toBeTruthy();
     expect(screen.getByText('northwind/api · #128')).toBeTruthy();
     expect(screen.queryByText('Forgejo issue')).toBeNull();
 
-    fireEvent.changeText(screen.getByLabelText('Search open issues'), 'refresh');
+    await fireEvent.changeText(screen.getByLabelText('Search open issues'), 'refresh');
     expect(screen.queryByText('Update sign-in help text')).toBeNull();
-    fireEvent.press(
+    await fireEvent.press(
       screen.getByRole('radio', {
         name: 'Handle expired refresh tokens, northwind/api · #128',
       }),
     );
-    fireEvent.press(screen.getByRole('button', { name: 'Link issue' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Link issue' }));
     await waitFor(() =>
       expect(
         screen.getByRole('button', { name: 'Issue 128. Tap for issue actions.' }),
@@ -190,19 +190,19 @@ describe('useSessionIssueLink', () => {
   });
 
   it('keeps the picker open with the reason when linking fails', async () => {
-    const { client, openMenu } = harness({ issue: branchIssue });
+    const { client, openMenu } = await harness({ issue: branchIssue });
     client.setSessionIssueLink.mockRejectedValueOnce(new Error('issue #131 is closed'));
-    openMenu();
-    fireEvent.press(screen.getByText('Choose another issue'));
-    fireEvent.press(await screen.findByRole('radio', { name: /^Update sign-in help text/ }));
-    fireEvent.press(screen.getByRole('button', { name: 'Link issue' }));
+    await openMenu();
+    await fireEvent.press(screen.getByText('Choose another issue'));
+    await fireEvent.press(await screen.findByRole('radio', { name: /^Update sign-in help text/ }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Link issue' }));
     expect(await screen.findByText('issue #131 is closed')).toBeTruthy();
     expect(screen.getByText('Choose an issue')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Issue 123. Tap for issue actions.' })).toBeTruthy();
   });
 
-  it('keeps a Forgejo project to the issue its branch names', () => {
-    const { link } = harness({
+  it('keeps a Forgejo project to the issue its branch names', async () => {
+    const { link } = await harness({
       issue: null,
       codeHost: { provider: 'forgejo', baseUrl: 'https://git.example.org' },
     });
@@ -211,13 +211,13 @@ describe('useSessionIssueLink', () => {
   });
 
   it('follows the list again once it moved on, also back to the issue that was removed', async () => {
-    const { openMenu, relist } = harness({ issue: branchIssue });
-    openMenu();
-    fireEvent.press(screen.getByText('Remove issue link'));
+    const { openMenu, relist } = await harness({ issue: branchIssue });
+    await openMenu();
+    await fireEvent.press(screen.getByText('Remove issue link'));
     await waitFor(() => expect(screen.queryByText('#123')).toBeNull());
     // The list catches up with the removal, then another device links #123 again.
-    relist(null);
-    relist(branchIssue);
+    await relist(null);
+    await relist(branchIssue);
     expect(screen.getByRole('button', { name: 'Issue 123. Tap for issue actions.' })).toBeTruthy();
   });
 });

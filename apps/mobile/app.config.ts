@@ -38,7 +38,7 @@ if (iosBuildNumber && !/^[0-9]+$/.test(iosBuildNumber)) {
 
 const googleOAuthScheme = `com.googleusercontent.apps.${googleOAuthClientId.replace(/\.apps\.googleusercontent\.com$/, '')}`;
 
-// Expo config (SDK 57). New Arch is forced by SDK 57 (no `newArchEnabled`
+// Expo SDK 58 requires the New Architecture (no `newArchEnabled`
 // field). EAS Update checks on launch; native build workflows inject the target
 // channel and the OTA workflow publishes compatible updates.
 const config: ExpoConfig = {
@@ -47,7 +47,7 @@ const config: ExpoConfig = {
   // The Google scheme must be registered in the native binary before its OAuth
   // redirect can return from the system browser.
   scheme: [staging ? 'verity-staging' : 'verity', googleOAuthScheme],
-  version: '1.99.0', // x-release-please-version
+  version: '1.100.0', // x-release-please-version
   // iPad and iPad-on-Mac should adapt to the user's current window/device
   // orientation, especially with Magic Keyboard or Stage Manager. Phone layouts
   // still render portrait-first through the app's responsive UI constraints.
@@ -142,7 +142,8 @@ const config: ExpoConfig = {
       backgroundColor: '#06030d',
     },
   },
-  web: { favicon: './assets/favicon.png' },
+  // The server serves index.html for deep links under /app.
+  web: { favicon: './assets/favicon.png', output: 'single' },
   plugins: [
     'expo-router',
     [
@@ -201,8 +202,8 @@ const config: ExpoConfig = {
     // The live STT prototype's inline Swift module uses FluidAudio for the two
     // selectable on-device models. The local plugin pins its native pod.
     './plugins/withFluidAudio',
-    // iOS 27 requires scene lifecycle adoption before UIKit creates the UI.
-    './plugins/withSceneLifecycle',
+    // Activate WatchConnectivity even when iOS launches without a scene.
+    './plugins/withWatchInbox',
     ...(cpuProfiling ? ['./plugins/withCPUProfiling'] : []),
     // Links the native targets under ./targets (Watch capture and meeting status)
     // into the generated Xcode project and registers them for EAS signing.

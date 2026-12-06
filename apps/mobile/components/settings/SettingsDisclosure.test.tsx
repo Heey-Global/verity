@@ -9,32 +9,32 @@ function Draft() {
   return <TextInput accessibilityLabel="Draft" value={value} onChangeText={setValue} />;
 }
 
-it('hides controls from accessibility while retaining a mounted draft', () => {
+it('hides controls from accessibility while retaining a mounted draft', async () => {
   const commit = jest.fn();
-  render(
+  await render(
     <SettingsDisclosure title="Details" onCollapse={commit}>
       <Draft />
     </SettingsDisclosure>,
   );
   expect(screen.getByRole('button', { name: 'Details', expanded: false })).toBeOnTheScreen();
   expect(screen.queryByLabelText('Draft')).toBeNull();
-  fireEvent.press(screen.getByLabelText('Details'));
-  fireEvent.changeText(screen.getByLabelText('Draft'), 'unfinished');
-  fireEvent.press(screen.getByLabelText('Details'));
+  await fireEvent.press(screen.getByLabelText('Details'));
+  await fireEvent.changeText(screen.getByLabelText('Draft'), 'unfinished');
+  await fireEvent.press(screen.getByLabelText('Details'));
   expect(commit).toHaveBeenCalledTimes(1);
   expect(screen.queryByLabelText('Draft')).toBeNull();
-  fireEvent.press(screen.getByLabelText('Details'));
+  await fireEvent.press(screen.getByLabelText('Details'));
   expect(screen.getByLabelText('Draft')).toHaveDisplayValue('unfinished');
 });
 
-it('reveals an operation needing attention even when its row was collapsed', () => {
-  const view = render(
+it('reveals an operation needing attention even when its row was collapsed', async () => {
+  const view = await render(
     <SettingsDisclosure title="Details">
       <Draft />
     </SettingsDisclosure>,
   );
   expect(screen.queryByLabelText('Draft')).toBeNull();
-  view.rerender(
+  await view.rerender(
     <SettingsDisclosure title="Details" attention>
       <Draft />
     </SettingsDisclosure>,
@@ -43,6 +43,6 @@ it('reveals an operation needing attention even when its row was collapsed', () 
     screen.getByRole('button', { name: 'Details', expanded: true, disabled: true }),
   ).toBeOnTheScreen();
   expect(screen.getByLabelText('Draft')).toBeOnTheScreen();
-  fireEvent.press(screen.getByLabelText('Details'));
+  await fireEvent.press(screen.getByLabelText('Details'));
   expect(screen.getByLabelText('Draft')).toBeOnTheScreen();
 });

@@ -46,8 +46,8 @@ afterEach(() => jest.restoreAllMocks());
 
 // Without a root boundary a render error reaches React Native's fatal handler
 // and a release build aborts, as the TestFlight crash did, with no message left.
-it('shows the error instead of letting it stop the app, and keeps it', () => {
-  render(
+it('shows the error instead of letting it stop the app, and keeps it', async () => {
+  await render(
     <AppErrorBoundary>
       <CaseRow />
     </AppErrorBoundary>,
@@ -60,44 +60,44 @@ it('shows the error instead of letting it stop the app, and keeps it', () => {
   expect(record?.componentStack).toContain('CaseRow');
 });
 
-it('renders the app again after Try again', () => {
-  render(
+it('renders the app again after Try again', async () => {
+  await render(
     <AppErrorBoundary>
       <CaseRow />
     </AppErrorBoundary>,
   );
   shouldThrow = false;
-  fireEvent.press(screen.getByText('Try again'));
+  await fireEvent.press(screen.getByText('Try again'));
   expect(screen.getByText('Case row')).toBeTruthy();
 });
 
 // The boundary wraps the navigator, so retrying renders the failing route
 // again; a deterministic error would trap the user without a restart.
-it('restarts the app from the fallback', () => {
-  render(
+it('restarts the app from the fallback', async () => {
+  await render(
     <AppErrorBoundary>
       <CaseRow />
     </AppErrorBoundary>,
   );
-  fireEvent.press(screen.getByText('Restart app'));
+  await fireEvent.press(screen.getByText('Restart app'));
   expect(mockReload).toHaveBeenCalledTimes(1);
 });
 
 it('retries in place when the bundle cannot be reloaded', async () => {
   mockReload.mockRejectedValue(new Error('updates disabled'));
-  render(
+  await render(
     <AppErrorBoundary>
       <CaseRow />
     </AppErrorBoundary>,
   );
   shouldThrow = false;
-  fireEvent.press(screen.getByText('Restart app'));
+  await fireEvent.press(screen.getByText('Restart app'));
   expect(await screen.findByText('Case row')).toBeTruthy();
 });
 
 // A render error caught before the launch notice ran must not erase the fatal
 // crash the previous launch ended with; that record is the only trace of it.
-it('keeps an unannounced fatal crash over a caught render error', () => {
+it('keeps an unannounced fatal crash over a caught render error', async () => {
   mockFiles.set(
     'file:///documents/verity-last-crash.json',
     JSON.stringify({
@@ -113,7 +113,7 @@ it('keeps an unannounced fatal crash over a caught render error', () => {
       seen: false,
     }),
   );
-  render(
+  await render(
     <AppErrorBoundary>
       <CaseRow />
     </AppErrorBoundary>,

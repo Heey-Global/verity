@@ -108,13 +108,13 @@ beforeEach(() => {
 
 it('opens each folder and file of a phone as its own screen', async () => {
   const api = client();
-  render(<KnowledgeScreen scope={SHARED} folder="insights" />);
-  fireEvent.press(await screen.findByText('uplink'));
+  await render(<KnowledgeScreen scope={SHARED} folder="insights" />);
+  await fireEvent.press(await screen.findByText('uplink'));
   expect(mockPush).toHaveBeenLastCalledWith({
     pathname: '/settings/shared-knowledge',
     params: { folder: 'insights/uplink' },
   });
-  fireEvent.press(screen.getByText('reference.md'));
+  await fireEvent.press(screen.getByText('reference.md'));
   expect(mockPush).toHaveBeenLastCalledWith({
     pathname: '/settings/shared-knowledge',
     params: { file: 'insights/reference.md' },
@@ -126,7 +126,7 @@ it('opens each folder and file of a phone as its own screen', async () => {
 
 it('reads a Markdown file as rendered text, not in a text box', async () => {
   client();
-  render(<KnowledgeScreen scope={SHARED} file={file.path} />);
+  await render(<KnowledgeScreen scope={SHARED} file={file.path} />);
   const heading = await screen.findByRole('header');
   expect(heading).toHaveTextContent('Reference');
   expect(screen.queryByText(/^# Reference/)).toBeNull();
@@ -154,16 +154,16 @@ it.each([
       writeSharedKnowledgeFile: write,
       writeProjectKnowledgeFile: write,
     });
-    render(<KnowledgeScreen scope={scope} file={file.path} />);
-    fireEvent.press(await screen.findByText('Edit'));
-    fireEvent.changeText(screen.getByLabelText('Content'), 'After');
-    await act(async () => fireEvent.press(screen.getByText('Save')));
+    await render(<KnowledgeScreen scope={scope} file={file.path} />);
+    await fireEvent.press(await screen.findByText('Edit'));
+    await fireEvent.changeText(screen.getByLabelText('Content'), 'After');
+    await act(async () => await fireEvent.press(screen.getByText('Save')));
     expect(await screen.findByText('File changed; reload')).toBeTruthy();
     expect(screen.getByDisplayValue('After')).toBeTruthy();
-    await act(async () => fireEvent.press(screen.getByText('Retry')));
+    await act(async () => await fireEvent.press(screen.getByText('Retry')));
     // The newer version arrived; the draft did not give way to it.
     expect(screen.getByDisplayValue('After')).toBeTruthy();
-    await act(async () => fireEvent.press(screen.getByText('Save')));
+    await act(async () => await fireEvent.press(screen.getByText('Save')));
     expect(write).toHaveBeenLastCalledWith(...lastWrite);
     await waitFor(() => expect(screen.queryByLabelText('Content')).toBeNull());
   },
@@ -173,7 +173,7 @@ it('asks before closing a file beside the session with unsaved edits', async () 
   const api = client();
   const onClose = jest.fn();
   const onDirtyChange = jest.fn();
-  const view = render(
+  const view = await render(
     <KnowledgeFileView
       client={api as unknown as VerityClient}
       scope={SHARED}
@@ -183,31 +183,36 @@ it('asks before closing a file beside the session with unsaved edits', async () 
       onDirtyChange={onDirtyChange}
     />,
   );
-  fireEvent.press(await screen.findByText('Edit'));
-  fireEvent.changeText(screen.getByLabelText('Content'), 'Unsaved');
+  await fireEvent.press(await screen.findByText('Edit'));
+  await fireEvent.changeText(screen.getByLabelText('Content'), 'Unsaved');
   // The wide layout asks before another file or session replaces this one.
   expect(onDirtyChange).toHaveBeenLastCalledWith(true);
-  fireEvent.press(screen.getByLabelText('Close file'));
+  await fireEvent.press(screen.getByLabelText('Close file'));
   expect(onClose).not.toHaveBeenCalled();
-  await act(async () => fireEvent.press(screen.getByRole('button', { name: 'Discard' })));
+  await act(async () => await fireEvent.press(screen.getByRole('button', { name: 'Discard' })));
   expect(onClose).toHaveBeenCalled();
-  view.unmount();
+  await view.unmount();
   expect(onDirtyChange).toHaveBeenLastCalledWith(false);
 });
 
 it('asks before back or the swipe discards an edit on a phone', async () => {
   client();
-  render(<KnowledgeScreen scope={SHARED} file={file.path} />);
+  await render(<KnowledgeScreen scope={SHARED} file={file.path} />);
   expect(attemptBack()).toBe(false);
   expect(mockRemoved).toHaveBeenCalledTimes(1);
-  fireEvent.press(await screen.findByText('Edit'));
-  fireEvent.changeText(screen.getByLabelText('Content'), 'Unsaved');
-  act(() => {
+  await fireEvent.press(await screen.findByText('Edit'));
+  await fireEvent.changeText(screen.getByLabelText('Content'), 'Unsaved');
+  await act(() => {
     expect(attemptBack()).toBe(true);
   });
   expect(mockRemoved).toHaveBeenCalledTimes(1);
   // Discard sends the held back again; it must leave, not ask once more.
-  await act(async () => fireEvent.press(screen.getByRole('button', { name: 'Discard' })));
+  await act(async () => await fireEvent.press(screen.getByRole('button', { name: 'Discard' })));
+  expect(mockRemoved).toHaveBeenCalledTimes(2);
+  expect(screen.queryByLabelText('Content')).toBeNull();
+  await fireEvent.press(screen.getByText('Edit'));
+  await fireEvent.changeText(screen.getByLabelText('Content'), 'A new unsaved edit');
+  await act(() => expect(attemptBack()).toBe(true));
   expect(mockRemoved).toHaveBeenCalledTimes(2);
 });
 
@@ -224,12 +229,12 @@ it('never lands a late save of one project’s file in another project’s view'
       chrome="pane"
     />
   );
-  const { rerender } = render(view('a'));
-  fireEvent.press(await screen.findByText('Edit'));
-  fireEvent.changeText(screen.getByLabelText('Content'), 'Edited in a');
-  act(() => fireEvent.press(screen.getByText('Save')));
+  const { rerender } = await render(view('a'));
+  await fireEvent.press(await screen.findByText('Edit'));
+  await fireEvent.changeText(screen.getByLabelText('Content'), 'Edited in a');
+  await act(async () => await fireEvent.press(screen.getByText('Save')));
   // Same path, other project: the view stays mounted while a's save is in flight.
-  rerender(view('b'));
+  await rerender(view('b'));
   await act(async () => undefined);
   await act(async () => finish({ ...file, content: 'Saved in a', version: 'z'.repeat(64) }));
   expect(screen.queryByText('Saved in a')).toBeNull();
@@ -238,14 +243,14 @@ it('never lands a late save of one project’s file in another project’s view'
 
 it('starts a project at its areas, without reading the Shared library', async () => {
   const api = client();
-  render(<KnowledgeScreen scope={PROJECT} />);
+  await render(<KnowledgeScreen scope={PROJECT} />);
   await act(async () => undefined);
   expect(screen.queryByText('Decisions')).toBeNull();
   for (const [label, folder] of [
     ['Wiki', 'insights'],
     ['Sources', 'sources'],
   ] as const) {
-    fireEvent.press(screen.getByText(label));
+    await fireEvent.press(screen.getByText(label));
     expect(mockPush).toHaveBeenLastCalledWith({
       pathname: '/project/[id]/knowledge',
       params: { id: 'p', folder },
@@ -260,17 +265,17 @@ it('starts a project at its areas, without reading the Shared library', async ()
 it('in the wide layout opens folders in the column and files beside it', async () => {
   const api = client();
   const openFile = jest.fn();
-  render(
+  await render(
     <KnowledgePaneContext.Provider value={{ openFile }}>
       <EmbeddedKnowledge client={api as unknown as VerityClient} scope={PROJECT} />
     </KnowledgePaneContext.Provider>,
   );
-  fireEvent.press(screen.getByText('Wiki'));
-  fireEvent.press(await screen.findByText('reference.md'));
+  await fireEvent.press(screen.getByText('Wiki'));
+  await fireEvent.press(await screen.findByText('reference.md'));
   expect(openFile).toHaveBeenCalledWith(PROJECT, file.path);
   expect(mockPush).not.toHaveBeenCalled();
   // One level up from the Wiki is the project's areas, named on the way back.
-  fireEvent.press(screen.getByText('Project knowledge'));
+  await fireEvent.press(screen.getByText('Project knowledge'));
   expect(await screen.findByText('Sources')).toBeTruthy();
 });
 
@@ -283,7 +288,7 @@ it('keeps the project sections out of a Shared Wiki', async () => {
       truncated: false,
     }),
   });
-  render(<KnowledgeScreen scope={SHARED} folder="insights" />);
+  await render(<KnowledgeScreen scope={SHARED} folder="insights" />);
   // Shared has no confirmed project decisions; a folder there is just a folder.
   expect(await screen.findByText('decisions')).toBeTruthy();
   expect(screen.queryByText('Confirmed choices, with reason and origin')).toBeNull();
@@ -304,7 +309,7 @@ it('lists Decisions first inside a project Wiki and goes back up to the Wiki', a
       truncated: false,
     }),
   });
-  render(
+  await render(
     <KnowledgePaneContext.Provider value={{ openFile: jest.fn() }}>
       <EmbeddedKnowledge client={api as unknown as VerityClient} scope={PROJECT} start="insights" />
     </KnowledgePaneContext.Provider>,
@@ -317,17 +322,17 @@ it('lists Decisions first inside a project Wiki and goes back up to the Wiki', a
   expect(titles).toEqual(['Decisions', 'architecture']);
   // Opened at the Wiki, the column offers no way up to the areas it replaced.
   expect(screen.queryByText('Project knowledge')).toBeNull();
-  fireEvent.press(decisions);
+  await fireEvent.press(decisions);
   await waitFor(() =>
     expect(api.listProjectKnowledgeFiles).toHaveBeenLastCalledWith('p', 'insights/decisions'),
   );
-  fireEvent.press(await screen.findByText('Wiki'));
+  await fireEvent.press(await screen.findByText('Wiki'));
   await waitFor(() =>
     expect(api.listProjectKnowledgeFiles).toHaveBeenLastCalledWith('p', 'insights'),
   );
 });
 
-it('keeps only Code and Drive in session root tabs and Shared in Settings', () => {
+it('keeps only Code and Drive in session root tabs and Shared in Settings', async () => {
   const files = readFileSync(
     join(__dirname, '../components/files/session/SessionFilesSheet.tsx'),
     'utf8',
@@ -335,7 +340,7 @@ it('keeps only Code and Drive in session root tabs and Shared in Settings', () =
   expect(files).toContain('<FileRootTabs');
   // Rendered rather than read from source: a Shared or Wiki tab slipped into the
   // session's tabs through the shared FileTabs would leave any source pattern green.
-  render(
+  await render(
     <FileRootTabs
       codeIcon="folder"
       codeActive
@@ -358,11 +363,11 @@ it('keeps only Code and Drive in session root tabs and Shared in Settings', () =
 it('confirms Wiki folder deletion including its contents and reloads the list', async () => {
   const remove = jest.fn().mockResolvedValue(undefined);
   const api = client({ deleteKnowledgeFile: remove });
-  render(<KnowledgeScreen scope={PROJECT} folder="insights/:files" />);
-  fireEvent.press(await screen.findByLabelText('Delete uplink'));
+  await render(<KnowledgeScreen scope={PROJECT} folder="insights/:files" />);
+  await fireEvent.press(await screen.findByLabelText('Delete uplink'));
   expect(screen.getByText(/everything inside it/)).toBeTruthy();
   expect(remove).not.toHaveBeenCalled();
-  fireEvent.press(screen.getByRole('button', { name: 'Delete' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Delete' }));
   await waitFor(() => expect(remove).toHaveBeenCalledWith(PROJECT, 'insights/uplink'));
   await waitFor(() => expect(api.listProjectKnowledgeFiles).toHaveBeenCalledTimes(2));
 });
@@ -381,7 +386,7 @@ it('keeps structured decisions and the Sources import folders out of every chang
       truncated: false,
     }),
   });
-  render(<KnowledgeScreen scope={PROJECT} folder="insights/:files" />);
+  await render(<KnowledgeScreen scope={PROJECT} folder="insights/:files" />);
   await screen.findByText('Decisions');
   // The row is there, with its menu: the missing Delete is the rule, not a missing row.
   expect(screen.getByLabelText('Actions for Decisions')).toBeTruthy();
@@ -392,7 +397,7 @@ it('keeps structured decisions and the Sources import folders out of every chang
   expect(screen.queryByLabelText('Delete meetings')).toBeNull();
   expect(screen.getByLabelText('Delete original.txt')).toBeTruthy();
   // Their menu still opens them, but offers nothing that changes them.
-  fireEvent.press(screen.getByLabelText('Actions for meetings'));
+  await fireEvent.press(screen.getByLabelText('Actions for meetings'));
   expect(screen.getByRole('menuitem', { name: 'Open' })).toBeTruthy();
   for (const action of ['Rename…', 'Move…', 'Delete…'])
     expect(screen.queryByRole('menuitem', { name: action })).toBeNull();
@@ -402,9 +407,9 @@ it('keeps the Wiki entry visible and shows deletion errors for retry', async () 
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
   const remove = jest.fn().mockRejectedValue(new Error('Project management access required'));
   client({ deleteKnowledgeFile: remove });
-  render(<KnowledgeScreen scope={PROJECT} folder="insights/:files" />);
-  fireEvent.press(await screen.findByLabelText('Delete reference.md'));
-  fireEvent.press(screen.getByRole('button', { name: 'Delete' }));
+  await render(<KnowledgeScreen scope={PROJECT} folder="insights/:files" />);
+  await fireEvent.press(await screen.findByLabelText('Delete reference.md'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Delete' }));
   await waitFor(() =>
     expect(alert).toHaveBeenCalledWith('Could not delete', 'Project management access required'),
   );
@@ -415,11 +420,11 @@ it('keeps the Wiki entry visible and shows deletion errors for retry', async () 
 it('lets someone without manage read the Wiki, with nothing to add, rename or delete', async () => {
   // Every knowledge write route needs manage (ADR 0023 §1).
   client();
-  render(<KnowledgeScreen scope={{ ...PROJECT, readOnly: true }} folder="insights/:files" />);
+  await render(<KnowledgeScreen scope={{ ...PROJECT, readOnly: true }} folder="insights/:files" />);
   expect(await screen.findByText('reference.md')).toBeTruthy();
   expect(screen.queryByLabelText('New or upload files')).toBeNull();
   expect(screen.queryByLabelText('Delete reference.md')).toBeNull();
-  fireEvent.press(screen.getByLabelText('More reference.md'));
+  await fireEvent.press(screen.getByLabelText('More reference.md'));
   for (const action of ['Rename…', 'Move…', 'Delete…', 'Select', 'Edit text'])
     expect(screen.queryByText(action)).toBeNull();
   expect(screen.getByText('Open')).toBeTruthy();
@@ -444,7 +449,7 @@ it('renames a source from its menu, reloads the folder and keeps the open file o
     listKnowledgeBacklinks: backlinks,
   });
   const moved = jest.fn();
-  render(
+  await render(
     <KnowledgePaneContext.Provider value={{ openFile: jest.fn(), moved }}>
       <EmbeddedKnowledge
         client={api as unknown as VerityClient}
@@ -453,10 +458,10 @@ it('renames a source from its menu, reloads the folder and keeps the open file o
       />
     </KnowledgePaneContext.Provider>,
   );
-  fireEvent.press(await screen.findByLabelText('Actions for call.md'));
-  fireEvent.press(screen.getByRole('menuitem', { name: 'Rename…' }));
-  fireEvent.changeText(screen.getByLabelText('File name'), 'kickoff.md');
-  fireEvent.press(screen.getByRole('button', { name: 'Rename' }));
+  await fireEvent.press(await screen.findByLabelText('Actions for call.md'));
+  await fireEvent.press(screen.getByRole('menuitem', { name: 'Rename…' }));
+  await fireEvent.changeText(screen.getByLabelText('File name'), 'kickoff.md');
+  await fireEvent.press(screen.getByRole('button', { name: 'Rename' }));
   await waitFor(() =>
     expect(rename).toHaveBeenCalledWith(PROJECT, 'sources/documents/call.md', 'kickoff.md'),
   );
@@ -499,11 +504,11 @@ it('keeps the rename dialog open with the server refusal', async () => {
     renameKnowledgeFile: jest.fn().mockRejectedValue(new Error('"taken" already exists')),
     listKnowledgeBacklinks: jest.fn().mockResolvedValue({ pages: [] }),
   });
-  render(<KnowledgeScreen scope={PROJECT} folder="sources" />);
-  fireEvent.press(await screen.findByLabelText('Actions for interviews'));
-  fireEvent.press(screen.getByRole('menuitem', { name: 'Rename…' }));
-  fireEvent.changeText(screen.getByLabelText('File name'), 'taken');
-  fireEvent.press(screen.getByRole('button', { name: 'Rename' }));
+  await render(<KnowledgeScreen scope={PROJECT} folder="sources" />);
+  await fireEvent.press(await screen.findByLabelText('Actions for interviews'));
+  await fireEvent.press(screen.getByRole('menuitem', { name: 'Rename…' }));
+  await fireEvent.changeText(screen.getByLabelText('File name'), 'taken');
+  await fireEvent.press(screen.getByRole('button', { name: 'Rename' }));
   expect(await screen.findByText('"taken" already exists')).toBeTruthy();
   expect(screen.getByLabelText('File name')).toBeTruthy();
 });
@@ -516,14 +521,14 @@ it('asks before renaming a Wiki page that other pages link to', async () => {
       pages: [{ path: 'insights/uplink/overview.md', links: 2 }],
     }),
   });
-  render(<KnowledgeScreen scope={PROJECT} folder="insights/:files" />);
-  fireEvent.press(await screen.findByLabelText('Actions for reference.md'));
-  fireEvent.press(screen.getByRole('menuitem', { name: 'Rename…' }));
-  fireEvent.changeText(screen.getByLabelText('File name'), 'rules.md');
-  fireEvent.press(screen.getByRole('button', { name: 'Rename' }));
+  await render(<KnowledgeScreen scope={PROJECT} folder="insights/:files" />);
+  await fireEvent.press(await screen.findByLabelText('Actions for reference.md'));
+  await fireEvent.press(screen.getByRole('menuitem', { name: 'Rename…' }));
+  await fireEvent.changeText(screen.getByLabelText('File name'), 'rules.md');
+  await fireEvent.press(screen.getByRole('button', { name: 'Rename' }));
   expect(await screen.findByText(/1 other page links to it/)).toBeTruthy();
   expect(rename).not.toHaveBeenCalled();
-  fireEvent.press(screen.getByRole('button', { name: 'Rename' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Rename' }));
   await waitFor(() =>
     expect(rename).toHaveBeenCalledWith(PROJECT, 'insights/reference.md', 'rules.md'),
   );
@@ -551,16 +556,16 @@ it('moves a Wiki page through the folder picker, inside the Wiki only', async ()
     moveKnowledgeFile: move,
     listKnowledgeBacklinks: jest.fn().mockResolvedValue({ pages: [] }),
   });
-  render(<KnowledgeScreen scope={PROJECT} folder="insights/:files" />);
-  fireEvent.press(await screen.findByLabelText('Actions for reference.md'));
-  fireEvent.press(screen.getByRole('menuitem', { name: 'Move…' }));
+  await render(<KnowledgeScreen scope={PROJECT} folder="insights/:files" />);
+  await fireEvent.press(await screen.findByLabelText('Actions for reference.md'));
+  await fireEvent.press(screen.getByRole('menuitem', { name: 'Move…' }));
   expect(await screen.findByText('Move 1 item')).toBeTruthy();
   // The page is where it is; Move stays off until another folder is chosen.
   expect(screen.getByLabelText('Move to Wiki')).toBeDisabled();
   // The list behind the picker shows uplink too; the picker's row is drawn last.
   await waitFor(() => expect(screen.getAllByLabelText('uplink')).toHaveLength(2));
-  fireEvent.press(screen.getAllByLabelText('uplink').at(-1)!);
-  fireEvent.press(await screen.findByLabelText('Move to uplink'));
+  await fireEvent.press(screen.getAllByLabelText('uplink').at(-1)!);
+  await fireEvent.press(await screen.findByLabelText('Move to uplink'));
   await waitFor(() =>
     expect(move).toHaveBeenCalledWith(PROJECT, 'insights/reference.md', 'insights/uplink'),
   );
@@ -568,9 +573,9 @@ it('moves a Wiki page through the folder picker, inside the Wiki only', async ()
 
 it('opens Shared on its Wiki and Sources as tabs', async () => {
   const api = client();
-  render(<KnowledgeScreen scope={SHARED} />);
+  await render(<KnowledgeScreen scope={SHARED} />);
   await waitFor(() => expect(api.listSharedKnowledgeFiles).toHaveBeenCalledWith('insights'));
-  fireEvent.press(screen.getByRole('tab', { name: 'Sources' }));
+  await fireEvent.press(screen.getByRole('tab', { name: 'Sources' }));
   await waitFor(() => expect(api.listSharedKnowledgeFiles).toHaveBeenLastCalledWith('sources'));
 });
 
@@ -589,7 +594,7 @@ it('uses one breadcrumb for nested Sources and can return to Sources or the proj
   }));
   const api = client({ listProjectKnowledgeFiles: list });
   const exit = jest.fn();
-  render(
+  await render(
     <KnowledgePaneContext.Provider value={{ openFile: jest.fn() }}>
       <EmbeddedKnowledge
         client={api as unknown as VerityClient}
@@ -599,17 +604,17 @@ it('uses one breadcrumb for nested Sources and can return to Sources or the proj
       />
     </KnowledgePaneContext.Provider>,
   );
-  fireEvent.press(await screen.findByText('matrix'));
-  fireEvent.press(await screen.findByText('room'));
+  await fireEvent.press(await screen.findByText('matrix'));
+  await fireEvent.press(await screen.findByText('room'));
   await screen.findByText('message.md');
   for (const label of ['Verity', 'Sources', 'matrix', 'room']) {
     expect(screen.getAllByText(label)).toHaveLength(1);
   }
   expect(screen.queryByRole('button', { name: 'room' })).toBeNull();
-  fireEvent.press(screen.getByRole('button', { name: 'Sources' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Sources' }));
   await waitFor(() => expect(list).toHaveBeenLastCalledWith('p', 'sources'));
   expect(await screen.findByText('matrix')).toBeTruthy();
   expect(screen.queryByText('room')).toBeNull();
-  fireEvent.press(screen.getByRole('button', { name: 'Verity' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Verity' }));
   expect(exit).toHaveBeenCalledTimes(1);
 });

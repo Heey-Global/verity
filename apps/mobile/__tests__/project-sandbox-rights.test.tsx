@@ -66,19 +66,19 @@ function project(
   };
 }
 
-function renderSandbox(detail: ProjectDetail) {
+async function renderSandbox(detail: ProjectDetail) {
   mockCreateVerityClient.mockReturnValue(
     Object.assign(makeClient({ detail, getHealth: healthWithRebuild() }), {
       getProjectEgress: jest.fn().mockResolvedValue({ revision: 1, requests: {}, grants: [] }),
     }),
   );
-  render(<ProjectSandboxScreen />);
+  await render(<ProjectSandboxScreen />);
 }
 
 const label = (text: string) => new RegExp(`^${text}(,|$)`);
 
 it('lets a manager repair a failed sandbox, but not update or rebuild it', async () => {
-  renderSandbox(project('failed', member({ manage: true })));
+  await renderSandbox(project('failed', member({ manage: true })));
   expect(await screen.findByLabelText(label('Repair project'))).toBeOnTheScreen();
   expect(await screen.findByText('2.0.0', { exact: false })).toBeOnTheScreen();
   expect(screen.queryByLabelText(label('Update project sandbox'))).toBeNull();
@@ -86,26 +86,26 @@ it('lets a manager repair a failed sandbox, but not update or rebuild it', async
 });
 
 it('lets a manager who did not create the project start it, never pause it', async () => {
-  renderSandbox(project('absent', member({ manage: true })));
+  await renderSandbox(project('absent', member({ manage: true })));
   expect(await screen.findByLabelText(label('Start project'))).toBeOnTheScreen();
-  screen.unmount();
-  renderSandbox(project('active', member({ manage: true })));
+  await screen.unmount();
+  await renderSandbox(project('active', member({ manage: true })));
   expect(await screen.findByText(/Sessions run inside this workspace/)).toBeOnTheScreen();
   expect(screen.queryByLabelText(label('Pause project'))).toBeNull();
 });
 
 it('lets the creator without manage pause the sandbox, and nothing else', async () => {
-  renderSandbox(project('active', member({ creator: true })));
+  await renderSandbox(project('active', member({ creator: true })));
   expect(await screen.findByLabelText(label('Pause project'))).toBeOnTheScreen();
   expect(screen.queryByLabelText(label('Update project sandbox'))).toBeNull();
-  screen.unmount();
-  renderSandbox(project('failed', member({ creator: true })));
+  await screen.unmount();
+  await renderSandbox(project('failed', member({ creator: true })));
   expect(await screen.findByText(/Sessions run|provisioning attempt failed/)).toBeOnTheScreen();
   expect(screen.queryByLabelText(label('Repair project'))).toBeNull();
 });
 
 it('keeps every sandbox action for an administrator', async () => {
-  renderSandbox(
+  await renderSandbox(
     project('active', { ...member({}), isAdministrator: true, canManage: true, canDelete: true }),
   );
   expect(await screen.findByLabelText(label('Pause project'))).toBeOnTheScreen();
@@ -119,7 +119,7 @@ it.each([
   ['a member who only works in it', member({}), false],
 ])('shows the Sandbox row to %s, or not', async (_who, viewer, shown) => {
   mockCreateVerityClient.mockReturnValue(makeClient({ detail: { ...makeDetail(), viewer } }));
-  render(<ProjectSettingsIndexScreen />);
+  await render(<ProjectSettingsIndexScreen />);
   expect(await screen.findByText('Instructions')).toBeOnTheScreen();
   expect(screen.queryAllByLabelText(label('Sandbox'))).toHaveLength(shown ? 1 : 0);
 });

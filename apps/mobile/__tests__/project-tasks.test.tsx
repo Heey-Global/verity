@@ -38,6 +38,13 @@ jest.mock('../lib/sharedTaskContext', () => ({
   useTaskContext: () => ({ projects: [], sessions: [], projectsScope: null }),
 }));
 jest.mock('../lib/voiceShortcut', () => ({ dispatchVerityShortcut: jest.fn() }));
+// The shared pulse normally runs for the app's lifetime. RN's Jest native
+// animation shim completes each iteration on a real timer.
+jest.mock('../lib/pulse', () => {
+  const { Animated } = jest.requireActual<typeof import('react-native')>('react-native');
+  const opacity = new Animated.Value(1);
+  return { useSyncedPulse: () => opacity };
+});
 
 import type { RepositoryIssues, Task, VerityClient } from '@verity/mobile';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
@@ -146,19 +153,19 @@ it('counts this project’s open own tasks and opens its Tasks screen', async ()
   const client = {
     listProjectIssues: jest.fn().mockResolvedValue([repository('site', 'github', 2)]),
   } as unknown as VerityClient;
-  render(<ProjectTasksRow client={client} project={projects[0]!} />);
+  await render(<ProjectTasksRow client={client} project={projects[0]!} />);
   await act(async () => undefined);
   // Not the other project's chore, the agent's step or the done task.
   expect(await screen.findByText('1 open · 2 GitHub issues')).toBeTruthy();
-  fireEvent.press(screen.getByText('Tasks'));
+  await fireEvent.press(screen.getByText('Tasks'));
   expect(router.push).toHaveBeenCalledWith({
     pathname: '/project/[id]/tasks',
     params: { id: 'p1' },
   });
 });
 
-it('keeps a project’s list to its own tasks, without the agents’ steps', () => {
-  render(
+it('keeps a project’s list to its own tasks, without the agents’ steps', async () => {
+  await render(
     <TaskListBody
       context={{ projectId: 'p1', sessionId: 's1' }}
       projects={projects}
@@ -188,7 +195,7 @@ it('hands a task to Verity from its V and opens a running one’s session', asyn
     conflicts: [],
   } as never);
   jest.mocked(dispatchTasks).mockResolvedValue('new-session');
-  render(
+  await render(
     <TaskListBody
       context={{ projectId: 'p1', sessionId: null }}
       projects={projects}
@@ -200,15 +207,16 @@ it('hands a task to Verity from its V and opens a running one’s session', asyn
   // A task a session already has gets no second hand-over.
   expect(screen.queryByLabelText('Let Verity start: Fix the footer')).toBeNull();
   expect(screen.getByText('Verity is waiting for you')).toBeTruthy();
-  await act(async () =>
-    fireEvent.press(screen.getByLabelText('Let Verity start: Ship the pricing page')),
+  await act(
+    async () =>
+      await fireEvent.press(screen.getByLabelText('Let Verity start: Ship the pricing page')),
   );
   expect(dispatchTasks).toHaveBeenCalledWith([tasks[0]], undefined);
   expect(router.push).toHaveBeenCalledWith({
     pathname: '/session/[id]',
     params: { id: 'new-session' },
   });
-  fireEvent.press(screen.getByText('Fix the footer'));
+  await fireEvent.press(screen.getByText('Fix the footer'));
   expect(router.push).toHaveBeenLastCalledWith({
     pathname: '/session/[id]',
     params: { id: 'work' },
@@ -217,7 +225,7 @@ it('hands a task to Verity from its V and opens a running one’s session', asyn
 
 it('edits a task in a sheet opened from its row', async () => {
   jest.mocked(patchTask).mockResolvedValue(undefined as never);
-  render(
+  await render(
     <TaskListBody
       context={{ projectId: 'p1', sessionId: null }}
       projects={projects}
@@ -225,9 +233,9 @@ it('edits a task in a sheet opened from its row', async () => {
       onLeave={jest.fn()}
     />,
   );
-  fireEvent.press(screen.getByText('Ship the pricing page'));
-  fireEvent.changeText(screen.getByDisplayValue('Ship the pricing page'), 'Ship pricing v2');
-  await act(async () => fireEvent.press(screen.getByText('Save')));
+  await fireEvent.press(screen.getByText('Ship the pricing page'));
+  await fireEvent.changeText(screen.getByDisplayValue('Ship the pricing page'), 'Ship pricing v2');
+  await act(async () => await fireEvent.press(screen.getByText('Save')));
   expect(patchTask).toHaveBeenCalledWith(tasks[0], { title: 'Ship pricing v2' });
 });
 
@@ -239,7 +247,7 @@ it('shows the Issues tab with one section per repository', async () => {
       .mockResolvedValue([repository('site', 'github', 1), repository('infra', 'forgejo', null)]),
     listSessions: jest.fn(async () => []),
   } as never);
-  render(
+  await render(
     <TaskListBody
       context={{ projectId: 'p1', sessionId: null }}
       projects={projects}
@@ -248,8 +256,7 @@ it('shows the Issues tab with one section per repository', async () => {
     />,
   );
   await act(async () => undefined);
-  // Mixed hosts: the tab names neither.
-  expect(screen.getByRole('tab', { name: 'Issues' })).toBeTruthy();
+  expect(screen.getByRole('tab', { name: 'GitHub Issues' })).toBeTruthy();
   expect(await screen.findByText('site issue 1')).toBeTruthy();
   expect(screen.getByLabelText('Let Verity fix: site issue 1')).toBeTruthy();
   // The failing host is named in its own section; the other one stays usable.
@@ -258,8 +265,8 @@ it('shows the Issues tab with one section per repository', async () => {
   jest.mocked(createVerityClient).mockReturnValue(null);
 });
 
-it('still shows the agents’ steps in the panel behind the V', () => {
-  render(
+it('still shows the agents’ steps in the panel behind the V', async () => {
+  await render(
     <TaskListBody
       context={{ projectId: 'p1', sessionId: 's1' }}
       projects={projects}
@@ -269,8 +276,8 @@ it('still shows the agents’ steps in the panel behind the V', () => {
   expect(screen.getByRole('tab', { name: 'Agent' })).toBeTruthy();
 });
 
-it('counts only this project’s finished tasks behind Show done', () => {
-  render(
+it('counts only this project’s finished tasks behind Show done', async () => {
+  await render(
     <TaskListBody
       context={{ projectId: 'p1', sessionId: null }}
       projects={projects}
@@ -281,18 +288,18 @@ it('counts only this project’s finished tasks behind Show done', () => {
   expect(screen.getByText('Show done (1)')).toBeTruthy();
 });
 
-it('leaves the row out while tasks are switched off', () => {
+it('leaves the row out while tasks are switched off', async () => {
   mockEnabled.value = false;
-  render(<ProjectTasksRow client={{} as VerityClient} project={projects[0]!} />);
+  await render(<ProjectTasksRow client={{} as VerityClient} project={projects[0]!} />);
   expect(screen.queryByText('Tasks')).toBeNull();
   // A hidden row must not keep the task list loading and followed.
   expect(useTaskView).toHaveBeenLastCalledWith(null, false);
 });
 
-it('adds a task through Verity from the screen’s header', () => {
-  render(<ProjectTasksScreen />);
+it('adds a task through Verity from the screen’s header', async () => {
+  await render(<ProjectTasksScreen />);
   expect(screen.getByTestId('project-tasks')).toBeTruthy();
-  fireEvent.press(screen.getByLabelText('Add task'));
+  await fireEvent.press(screen.getByLabelText('Add task'));
   expect(dispatchVerityShortcut).toHaveBeenCalledWith({ mode: 'text' });
 });
 
@@ -308,7 +315,7 @@ it('keeps the Issues tab and its retry when no host answered, and keeps it while
     listProjectIssues,
     listSessions: jest.fn(async () => []),
   } as never);
-  render(
+  await render(
     <TaskListBody
       context={{ projectId: 'p1', sessionId: null }}
       projects={projects}
@@ -319,7 +326,7 @@ it('keeps the Issues tab and its retry when no host answered, and keeps it while
   await act(async () => undefined);
   expect(screen.getByRole('tab', { name: 'Issues' })).toBeTruthy();
   expect(screen.getByText('Could not load issues')).toBeTruthy();
-  await act(async () => fireEvent.press(screen.getByText('Retry')));
+  await act(async () => await fireEvent.press(screen.getByText('Retry')));
   expect(listProjectIssues).toHaveBeenCalledTimes(2);
   // Still on the tab while the retry is on its way.
   expect(screen.getByText('Could not load issues')).toBeTruthy();
@@ -334,7 +341,7 @@ it('loads the issues before the project list arrived', async () => {
     listProjectIssues,
     listSessions: jest.fn(async () => []),
   } as never);
-  render(
+  await render(
     <TaskListBody
       context={{ projectId: 'p1', sessionId: null }}
       projects={[]}
@@ -355,7 +362,7 @@ it('reopens a done task from its row', async () => {
   jest.mocked(patchTask).mockResolvedValue(undefined as never);
   // With a screen reader the row's actions are buttons; a swipe is out of reach here.
   jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled').mockResolvedValue(true);
-  render(
+  await render(
     <TaskListBody
       context={{ projectId: 'p1', sessionId: null }}
       projects={projects}
@@ -364,9 +371,9 @@ it('reopens a done task from its row', async () => {
     />,
   );
   await act(async () => undefined);
-  fireEvent.press(screen.getByText('Show done (1)'));
+  await fireEvent.press(screen.getByText('Show done (1)'));
   // The swipe lane and the screen reader's button both offer it, as one action.
-  await act(async () => fireEvent.press(screen.getAllByText('Reopen')[0]!));
+  await act(async () => await fireEvent.press(screen.getAllByText('Reopen')[0]!));
   expect(patchTask).toHaveBeenCalledWith(finished, { status: 'open' });
 });
 
@@ -379,7 +386,7 @@ it('keeps a screen reader’s task actions beside a conflict', async () => {
     conflicts: [tasks[0]!.id],
   } as never);
   jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled').mockResolvedValue(true);
-  render(
+  await render(
     <TaskListBody
       context={{ projectId: 'p1', sessionId: null }}
       projects={projects}

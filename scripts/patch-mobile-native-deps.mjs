@@ -53,84 +53,58 @@ const MOBILE_WORKSPACE = 'apps/mobile';
 /** @type {NativePatch[]} */
 export const NATIVE_PATCHES = [
   {
-    package: 'react-native-reanimated',
-    file: 'apple/reanimated/apple/REANodesManager.mm',
-    fixedFrom: '4.6.0',
-    reference: 'software-mansion/react-native-reanimated#10229 (fixes #10135)',
-    // `-[REANodesManager performOperations]` calls the `_performOperations` block
-    // that `createReanimatedModuleProxy` installs on the JS queue. Installation
-    // happens *after* `ReanimatedModuleProxy::init` has already exposed
-    // `_maybeFlushUIUpdatesQueue` to the UI runtime, so a display-link frame that
-    // lands in that window reaches the method with the ivar still nil and
-    // dereferences the block's invoke pointer at 0x10 — a launch-time SIGSEGV on
-    // the main thread (seen in TestFlight 1.10.0 (32), iPadOS 26.6.1).
-    //
-    // Skipping the flush is harmless: with no proxy there is nothing to flush yet,
-    // and pending updates are picked up on the next drain.
-    why: 'nil _performOperations block crashes on launch (EXC_BAD_ACCESS at 0x10)',
-    // The replacement names the ivar's block typedef, which the `before` anchor
-    // does not mention. Fail on the declaration rather than on an Xcode error
-    // three build phases later if a version ever inlines the block type.
-    requires: ['REAPerformOperations _performOperations;'],
+    package: 'expo-web-browser',
+    file: 'ios/WebAuthSession.swift',
+    fixedFrom: null,
+    supportedVersion: '58.1.0',
+    reference: 'expo/expo#28219',
+    why: 'preserve an attached auth anchor when the selected foreground scene has no windows',
+    requires: ['authSession?.presentationContextProvider = presentationContextProvider'],
     before: [
-      '- (void)performOperations',
-      '{',
-      '  RCTAssertMainQueue();',
-      '  _performOperations(); // calls ReanimatedModuleProxy::performOperations',
-      '}',
+      'import AuthenticationServices',
+      '',
+      'private class PresentationContextProvider: NSObject, ASWebAuthenticationPresentationContextProviding {',
+      '  func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {',
+      '    #if os(iOS)',
+      '    return SceneGeometry.keyWindow() ?? ASPresentationAnchor()',
     ].join('\n'),
     after: [
-      '- (void)performOperations',
-      '{',
-      '  RCTAssertMainQueue();',
-      '  REAPerformOperations performOperations = _performOperations;',
-      '  if (performOperations == nil) {',
-      '    return;',
-      '  }',
-      '  performOperations(); // calls ReanimatedModuleProxy::performOperations',
-      '}',
+      'import AuthenticationServices',
+      '#if os(iOS)',
+      'import UIKit',
+      '#endif',
+      '',
+      'private class PresentationContextProvider: NSObject, ASWebAuthenticationPresentationContextProviding {',
+      '  func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {',
+      '    #if os(iOS)',
+      '    if let window = SceneGeometry.keyWindow() { return window }',
+      '    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }',
+      '    let activeWindows = scenes.filter { $0.activationState == .foregroundActive }.flatMap { $0.windows }',
+      '    let inactiveWindows = scenes.filter { $0.activationState == .foregroundInactive }.flatMap { $0.windows }',
+      '    let windows = !activeWindows.isEmpty ? activeWindows :',
+      '      (!inactiveWindows.isEmpty ? inactiveWindows : scenes.flatMap { $0.windows })',
+      '    return windows.first { $0.isKeyWindow } ?? windows.first ?? ASPresentationAnchor()',
     ].join('\n'),
   },
   {
-    package: 'expo-web-browser',
-    file: 'ios/WebAuthSession.swift',
-    // Upstream carries no fix (expo main, checked 2026-09-12), so this names the
-    // next major to force re-verification instead of a release that fixes it.
-    // What enforces that is "fails once a patched dependency is upgraded past
-    // the fix" in patch-mobile-native-deps.test.ts, reading the lockfile: the
-    // SDK 58 bump goes red there, and whoever bumps re-checks the installed
-    // source before deleting or re-anchoring this entry.
-    fixedFrom: '58.0.0',
-    reference: 'expo/expo#28219 (same symptom; no upstream fix as of 57.0.2)',
-    // `ASWebAuthenticationSession` asks its presentation context provider for the
-    // window to present the authorization sheet from. The provider resolves it
-    // through `UIApplication.shared.keyWindow` — deprecated since iOS 13 and
-    // unreliable under multi-scene setups (Stage Manager, iPad-on-Mac) — and
-    // falls back to `ASPresentationAnchor()`: a fresh window attached to no
-    // scene, from which nothing can ever present. The session then completes
-    // immediately without showing anything, reported through the same `cancel`
-    // as the user closing the sheet (seen in TestFlight 1.28.0, GitHub
-    // onboarding). Resolve the anchor from the connected scenes instead,
-    // preferring the key window of a foreground-active scene. The detached
-    // `ASPresentationAnchor()` remains as the very last resort — reached only
-    // when no scene has a window at all, where nothing could present anyway.
-    why: 'auth sheet cannot present from the deprecated keyWindow anchor (iPad multi-scene / iPad-on-Mac)',
-    // The rewritten anchor only matters while `open()` still attaches the
-    // provider to the session. Fail on that line's disappearance rather than
-    // shipping a build whose corrected provider is never consulted.
-    requires: ['authSession?.presentationContextProvider = presentationContextProvider'],
+    package: 'react-native-uitextview',
+    file: 'ios/RNUITextViewManager.mm',
+    fixedFrom: null,
+    supportedVersion: '2.7.1',
+    reference: 'React Native 0.88 SDK 58 simulator build',
+    why: 'avoid requiring unused bridge and UI manager headers for a view manager that never uses it',
+    requires: ['RCT_EXPORT_MODULE(RNUITextView)', 'RCT_EXPORT_MODULE(RNUITextViewChild)'],
     before: [
-      '  func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {',
-      '    #if os(iOS)',
-      '    return UIApplication.shared.keyWindow ?? ASPresentationAnchor()',
+      '#import <React/RCTViewManager.h>',
+      '#import <React/RCTUIManager.h>',
+      '#import "RCTBridge.h"',
+      '',
+      '@interface RNUITextViewManager : RCTViewManager',
     ].join('\n'),
     after: [
-      '  func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {',
-      '    #if os(iOS)',
-      '    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }',
-      '    let active = scenes.filter { $0.activationState == .foregroundActive }',
-      '    let windows = (active.isEmpty ? scenes : active).flatMap { $0.windows }',
-      '    return windows.first { $0.isKeyWindow } ?? windows.first ?? ASPresentationAnchor()',
+      '#import <React/RCTViewManager.h>',
+      '',
+      '@interface RNUITextViewManager : RCTViewManager',
     ].join('\n'),
   },
 ];
@@ -227,6 +201,9 @@ export function applyNativePatch(patch, source) {
  * @returns {string}
  */
 function retireHint(patch) {
+  if (patch.fixedFrom === null) {
+    return `Inspect ${patch.package}@${patch.supportedVersion} and recheck ${patch.file} before updating the patch.`;
+  }
   return (
     `The dependency is below ${patch.fixedFrom} but no longer matches the backport of ` +
     `${patch.reference}. Re-check the fix against the installed version, or upgrade to ` +

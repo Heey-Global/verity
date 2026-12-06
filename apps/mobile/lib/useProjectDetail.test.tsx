@@ -63,9 +63,9 @@ describe('useProjectDetail overview events', () => {
       getProject: jest.fn(() => new Promise<ProjectDetail>((resolve) => (release = resolve))),
       setProjectSetupStatus: jest.fn(),
     } as unknown as VerityClient;
-    const { result } = renderHook(() => useProjectDetail(client, 'p1'));
+    const { result } = await renderHook(() => useProjectDetail(client, 'p1'));
     const sink = mockSinks.get('project:p1')!;
-    act(() =>
+    await act(() =>
       sink.event({
         t: 'permission.decided',
         sessionId: 's1',
@@ -87,12 +87,14 @@ describe('useProjectDetail overview events', () => {
       }),
       setProjectSetupStatus: jest.fn(),
     } as unknown as VerityClient;
-    const { result } = renderHook(() => useProjectDetail(client, 'p1'));
+    const { result } = await renderHook(() => useProjectDetail(client, 'p1'));
     await waitFor(() => expect(result.current.detail).toBeDefined());
     const sink = mockSinks.get('project:p1')!;
-    act(() => sink.event({ t: 'sandbox.lifecycle', projectId: 'p2', rev: 1, state: 'failed' }));
+    await act(() =>
+      sink.event({ t: 'sandbox.lifecycle', projectId: 'p2', rev: 1, state: 'failed' }),
+    );
     expect(result.current.detail?.project.state).toBe('container_starting');
-    act(() =>
+    await act(() =>
       sink.event({
         t: 'sandbox.lifecycle',
         projectId: 'p1',
@@ -117,11 +119,11 @@ describe('useProjectDetail overview events', () => {
       }),
       setProjectSetupStatus: jest.fn(),
     } as unknown as VerityClient;
-    const page = renderHook(() => useProjectDetail(client, 'p3'));
-    const settings = renderHook(() => useProjectDetail(client, 'p3'));
+    const page = await renderHook(() => useProjectDetail(client, 'p3'));
+    const settings = await renderHook(() => useProjectDetail(client, 'p3'));
     await waitFor(() => expect(settings.result.current.detail).toBeDefined());
     await waitFor(() => expect(page.result.current.detail).toBeDefined());
-    act(() => settings.result.current.onProfileSaved({ name: 'After' }));
+    await act(() => settings.result.current.onProfileSaved({ name: 'After' }));
     expect(page.result.current.detail?.project.name).toBe('After');
   });
 
@@ -131,9 +133,9 @@ describe('useProjectDetail overview events', () => {
       getProject: jest.fn(() => new Promise<ProjectDetail>((resolve) => releases.push(resolve))),
       setProjectSetupStatus: jest.fn(),
     } as unknown as VerityClient;
-    const { result } = renderHook(() => useProjectDetail(client, 'p4'));
-    const other = renderHook(() => useProjectDetail(client, 'p4'));
-    act(() =>
+    const { result } = await renderHook(() => useProjectDetail(client, 'p4'));
+    const other = await renderHook(() => useProjectDetail(client, 'p4'));
+    await act(() =>
       other.result.current.onProjectUpdated({
         id: 'p4',
         name: 'P4',
@@ -158,12 +160,12 @@ describe('useProjectDetail overview events', () => {
       }),
       setProjectSetupStatus: jest.fn(),
     } as unknown as VerityClient;
-    const { result } = renderHook(() => useProjectDetail(client, 'p7'));
+    const { result } = await renderHook(() => useProjectDetail(client, 'p7'));
     await waitFor(() => expect(result.current.detail).toBeDefined());
-    const other = renderHook(() => useProjectDetail(client, 'p7'));
+    const other = await renderHook(() => useProjectDetail(client, 'p7'));
     await waitFor(() => expect(other.result.current.detail).toBeDefined());
     // An action's answer does not speak for this person's view of the project.
-    act(() =>
+    await act(() =>
       other.result.current.onProjectUpdated({
         id: 'p7',
         name: 'P7',
@@ -190,9 +192,9 @@ describe('useProjectDetail overview events', () => {
       project: { id: 'p5', name: 'P5' },
     });
     const client = { getProject, setProjectSetupStatus: jest.fn() } as unknown as VerityClient;
-    const { result } = renderHook(() => useProjectDetail(client, 'p5'));
+    const { result } = await renderHook(() => useProjectDetail(client, 'p5'));
     await waitFor(() => expect(result.current.detail?.sessions).toHaveLength(1));
-    act(() =>
+    await act(() =>
       mockSinks.get('project:p5')!.event({
         t: 'pr.status',
         sessionId: 's5',
@@ -220,10 +222,10 @@ describe('useProjectDetail overview events', () => {
       getProject: jest.fn(() => new Promise<ProjectDetail>((resolve) => releases.push(resolve))),
       setProjectSetupStatus: jest.fn(),
     } as unknown as VerityClient;
-    const { result } = renderHook(() => useProjectDetail(client, 'p6'));
+    const { result } = await renderHook(() => useProjectDetail(client, 'p6'));
     // An older record of the project, as another screen saved it earlier.
-    const other = renderHook(() => useProjectDetail(client, 'p6'));
-    act(() =>
+    const other = await renderHook(() => useProjectDetail(client, 'p6'));
+    await act(() =>
       other.result.current.onProjectUpdated({
         id: 'p6',
         name: 'Old',
@@ -231,7 +233,7 @@ describe('useProjectDetail overview events', () => {
       } as ProjectRecord),
     );
     const sink = mockSinks.get('project:p6')!;
-    act(() => {
+    await act(() => {
       for (let i = 0; i < 257; i += 1)
         sink.event({ t: 'choices.answered', sessionId: `other-${i}`, rev: 1 });
     });
@@ -247,7 +249,7 @@ describe('useProjectDetail overview events', () => {
     // a refused read; a screen's save during the read stays.
     expect(result.current.detail?.project.name).toBe('Old');
     // Answers still leave the listed copy while the store does not speak for it.
-    act(() =>
+    await act(() =>
       sink.event({
         t: 'permission.decided',
         sessionId: 's6',

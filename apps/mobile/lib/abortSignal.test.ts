@@ -5,7 +5,7 @@ import {
   ReactNativeAbortController,
   ReactNativeAbortSignal,
 } from '../__tests__/support/reactNativeAbortController';
-import { AbortError, throwIfAborted } from './abortSignal';
+import { throwIfAborted } from './abortSignal';
 
 const MOBILE_ROOT = join(__dirname, '..');
 // Everything bundled into the app: its own sources and the shared data core.
@@ -44,12 +44,16 @@ function missing(native: object, reactNative: object, kind: 'method' | 'property
 }
 
 describe('throwIfAborted', () => {
-  it('works on the AbortSignal React Native ships, which has no throwIfAborted', () => {
+  it('works with the AbortSignal React Native installs', () => {
     const controller = new ReactNativeAbortController();
     expect(() => throwIfAborted(controller.signal)).not.toThrow();
     controller.abort();
-    expect(() => throwIfAborted(controller.signal)).toThrow(AbortError);
-    expect(() => throwIfAborted(controller.signal)).toThrow('The operation was aborted.');
+    expect(() => throwIfAborted(controller.signal)).toThrow(controller.signal.reason);
+  });
+
+  it('supplies an AbortError when the runtime omits the reason', () => {
+    const signal = { aborted: true } as AbortSignal;
+    expect(() => throwIfAborted(signal)).toThrow(expect.objectContaining({ name: 'AbortError' }));
   });
 
   it('throws the recorded reason where the runtime keeps one, like the standard method', () => {
@@ -75,9 +79,7 @@ it('app sources do not directly use an AbortSignal member React Native lacks', (
   const methods = missing(AbortSignal.prototype, ReactNativeAbortSignal.prototype, 'method');
   const properties = missing(AbortSignal.prototype, ReactNativeAbortSignal.prototype, 'property');
   const statics = missing(AbortSignal, ReactNativeAbortSignal, 'method');
-  // Without a known gap the patterns below would be vacuous.
-  expect(methods).toContain('throwIfAborted');
-  expect(properties).toContain('reason');
+
   const patterns = [
     ...methods.map((name) => new RegExp(`\\.\\s*${name}\\s*(\\?\\.\\s*)?\\(`)),
     // Property names are common (`descriptor.reason`), so only reads on
