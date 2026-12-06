@@ -11,9 +11,10 @@ import { AGE_X25519_RECIPIENT, SafeKeyringError, type SafeKeyring } from './safe
  * the first recipient it is asked for and pins it, together with the backup key
  * generation, in a file on its own state volume. Afterwards it encrypts for another
  * recipient only when the Server presents a higher key generation, which is what
- * replacing the recovery key does. A compromised Server can still claim a replacement,
- * but it cannot return to an earlier recipient, for example an exposed key, and every
- * escrow stays in a log the Server cannot rewrite.
+ * replacing the recovery key does, and never again for a recipient in its log. A
+ * compromised Server can still claim a replacement with a new recipient, but it cannot
+ * return to an earlier one, for example an exposed key, and every change stays in a log
+ * the Server cannot rewrite.
  */
 
 /** Why the Safe produced an escrow: the first one, the pinned recipient again, or a new one. */
@@ -110,6 +111,10 @@ async function escrowLocked(options: {
   } else if (pin.recipient === recipient) {
     // The pinned recipient is never a risk, whatever generation the Server names.
     reason = 'unchanged';
+  } else if (pin.history.some((entry) => entry.recipientFingerprint === fingerprint)) {
+    // A recovery key that was replaced may have been exposed; going back to it would
+    // hand the master key to whoever holds it now.
+    throw new SafeKeyEscrowRefusedError('The Safe does not escrow for a replaced recovery key.');
   } else if (keyGeneration > pin.keyGeneration) {
     reason = 'replacement';
   } else {

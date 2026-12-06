@@ -101,6 +101,7 @@ export class BackupService {
   private active: Promise<unknown> | undefined;
   private timer: ReturnType<typeof setInterval> | undefined;
   private closed = false;
+  private lastEscrowRetry = 0;
   private preUpdateCapturing = false;
   private healthActive: Promise<void> | undefined;
   private readonly unsubscribeRevocations: () => void;
@@ -349,7 +350,6 @@ export class BackupService {
     );
   }
   /** Brings the escrow of the Safe master key in line with the current recovery key. */
-  private lastEscrowRetry = 0;
   private async escrowSafeKey(): Promise<void> {
     const current = await this.state.load();
     if (current)
@@ -586,9 +586,10 @@ export class BackupService {
     const secretsKey = current
       ? await this.options.safeKeyEscrow?.status(current.host.recipient, current.keyGeneration)
       : undefined;
-    // The Safe may come up after the start attempt, and paused backups run no capture
-    // to retry. A refusal needs the host, so retrying it would change nothing.
-    if (secretsKey?.current === false && !secretsKey.refused && !this.closed) {
+    // The Safe may come up, or gain its master key, after the start attempt, and paused
+    // backups run no capture to retry. A refusal needs the host, so retrying it would
+    // change nothing.
+    if (current && secretsKey?.current !== true && secretsKey?.refused !== true && !this.closed) {
       const now = Date.now();
       if (now - this.lastEscrowRetry >= ESCROW_RETRY_MS) {
         this.lastEscrowRetry = now;

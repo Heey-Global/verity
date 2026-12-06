@@ -189,14 +189,15 @@ host state exists to take it from. The Safe therefore trusts the first
 recipient it is asked for and pins it, together with the backup key generation,
 on its own state volume. Afterwards it encrypts for another recipient only when
 the Server presents a higher key generation, which is what a key replacement
-does. It records the first escrow and every change of recipient in a log on its
-volume, keeping the first entry and the latest 31 changes, and the backup status shows a replacement to administrators for 30
-days. Installations that set up backup before this change pin the recipient at
-the first escrow after the update. A refused escrow raises its own backup alert.
-Resetting the pin is a deliberate action on the host: removing the pin file
-from the Safe's state volume, after which the next escrow is trusted again.
-The backup status shows such a reset as a replacement as well, because it moves
-the escrow to another recovery key.
+does, and never for a recipient already in its log. It records the first escrow
+and every change of recipient in a log on its volume, keeping the first entry
+and the latest 31 changes, and the backup status shows a replacement to
+administrators for 30 days. Installations that set up backup before this change
+pin the recipient at the first escrow after the update. A refused escrow raises
+its own backup alert. Resetting the pin is a deliberate action on the host:
+removing the pin file from the Safe's state volume, after which the next escrow
+is trusted again. The backup status shows such a reset as a replacement as
+well, because it moves the escrow to another recovery key.
 
 On restore, the host decrypts the escrow with the recovery key and writes the
 master key to the Safe's state volume before the Safe starts. Without an
@@ -238,13 +239,13 @@ nothing in this step uses them. Owner keys keep room for a system owner.
 
 ## Rollout
 
-Delivered in separate pull requests: contracts and this ADR; Safe keys and
-the `public-key` and `import` operations with built-in sources for `use-http`
-and `release`; Server storage, routes, rule checks and resolution; sharing
-into other projects; app screens with encryption and fingerprint pinning;
-escrow; restore of the escrowed key. A security review of gateway key storage, control-channel
-authentication, bound fields and the audit chain is added to this ADR when the
-work is complete.
+Delivered in separate pull requests: contracts and this ADR; Safe keys and the
+`public-key` and `import` operations with built-in sources for `use-http` and
+`release`; Server storage, routes, rule checks and resolution; sharing into
+other projects; app screens with encryption and fingerprint pinning; escrow;
+restore of the escrowed key. A security review of gateway key storage,
+control-channel authentication, bound fields and the audit chain is added to
+this ADR when the work is complete.
 
 ## References
 

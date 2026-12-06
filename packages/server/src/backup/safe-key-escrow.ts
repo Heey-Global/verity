@@ -61,6 +61,8 @@ export function createSafeKeyEscrowSync(options: {
   let masterKeyId: string | undefined;
   let failed = false;
   let refused = false;
+  /** The failure last logged, so a lasting condition is reported once, not per retry. */
+  let logged: string | undefined;
   /** The last queued sync; each waits for the one before, so results land in order. */
   let queue: Promise<void> = Promise.resolve();
 
@@ -104,6 +106,7 @@ export function createSafeKeyEscrowSync(options: {
       );
     failed = false;
     refused = false;
+    logged = undefined;
   };
 
   return {
@@ -119,11 +122,12 @@ export function createSafeKeyEscrowSync(options: {
           await options.records
             .discardUnless(recipientFingerprint(recipient))
             .catch(() => undefined);
-          options.log(
+          const message =
             error instanceof SafeKeyEscrowRefusedError
-              ? 'verity: the Secret Safe refused to escrow its master key for the current recovery key; it escrows for another recovery key only after a replacement'
-              : 'verity: the Secret Safe master key could not be escrowed for backups; built-in secrets may not be recoverable from new snapshots',
-          );
+              ? 'verity: the Secret Safe refused to escrow its master key for the current recovery key; it escrows for another recovery key only after a replacement, and never for a replaced one'
+              : 'verity: the Secret Safe master key could not be escrowed for backups; built-in secrets may not be recoverable from new snapshots';
+          if (message !== logged) options.log(message);
+          logged = message;
         });
       const work = queue.then(run);
       queue = work.catch(() => undefined);

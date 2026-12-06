@@ -135,6 +135,17 @@ describe('Safe master key escrow', () => {
     expect(pin.history.at(-1)).toMatchObject({ reason: 'replacement', keyGeneration: 40 });
   });
 
+  // Higher generation or not, a replaced recovery key may have been exposed.
+  it('never returns to a recipient it escrowed for before', async () => {
+    const first = await pair();
+    const second = await pair();
+    await escrowSafeMasterKey({ pinPath, keyring, recipient: first.recipient, keyGeneration: 1 });
+    await escrowSafeMasterKey({ pinPath, keyring, recipient: second.recipient, keyGeneration: 2 });
+    await expect(
+      escrowSafeMasterKey({ pinPath, keyring, recipient: first.recipient, keyGeneration: 3 }),
+    ).rejects.toBeInstanceOf(SafeKeyEscrowRefusedError);
+  });
+
   it('pins only one of two concurrent first requests', async () => {
     const [a, b] = await Promise.all([pair(), pair()]);
     const results = await Promise.allSettled([
