@@ -47,13 +47,12 @@ repair_select_server() {
   authority="$(repair_volume_root verity-managed-deployment)" &&
     gateway="$(repair_volume_root verity-managed-gateway-control)" ||
     { repair_authority_error 'could not inspect the deployment and Gateway volumes'; return 1; }
-  for records in "$authority/server-deployment.json" "$authority/update-journal.json" "$gateway/backend.json"; do
+  for records in "$authority/server-deployment.json" "$gateway/backend.json"; do
     [ -f "$records" ] && [ ! -L "$records" ] ||
       { repair_authority_error 'deployment, Gateway or update authority is missing'; return 1; }
   done
-  if ! repair_record_checksum_matches -cjS "$authority/server-deployment.json" ||
-    ! repair_record_checksum_matches -cj "$authority/update-journal.json"; then
-    repair_authority_error 'the deployment or update record failed its integrity check'
+  if ! repair_record_checksum_matches -cjS "$authority/server-deployment.json"; then
+    repair_authority_error 'the sealed deployment failed its integrity check'
     return 1
   fi
   selected="$(jq -er '.host | strings | select(test("^verity-managed-server-g[1-9][0-9]{0,9}$"))' "$gateway/backend.json")" ||
@@ -88,19 +87,36 @@ repair_select_server() {
     repair_authority_error 'expected one running sealed Server and one exited bootstrap Server of the same installation'
     return 1
   fi
-  local journal="$authority/update-journal.json"
-  # A newer attempt may fail before promotion or roll back to the same Server.
-  # An archived promotion is evidence only when the current journal proves the
-  # later attempt is terminal and refers to this deployment and prior image.
-  if jq -e --arg deployment "$deployment" --arg image "$image" --argjson generation "$generation" '
-    .schemaVersion == 2 and .deploymentId == $deployment and .previousDigest == $image and
-    .generation > $generation and ((.phase == "failed" and .candidate == null) or .phase == "rolled-back")
-  ' "$journal" >/dev/null; then
+  local journal="$authority/update-journal.json" archive archive_generation
+  if [ ! -e "$journal" ] && [ ! -L "$journal" ]; then
+    # Archiving and starting a successor are separate operations. With no
+    # live journal, trust only an archive with no later generation on disk.
+    for archive in "$authority"/update-journal-g*.json; do
+      archive_generation="${archive##*/update-journal-g}"
+      archive_generation="${archive_generation%.json}"
+      case "$archive_generation" in *[!0-9]*|'') continue ;; esac
+      if [ "${#archive_generation}" -gt 10 ] || [ "$archive_generation" -gt "$generation" ]; then
+        repair_authority_error 'a newer archived update prevents verifying a settled Server'
+        return 1
+      fi
+    done
     journal="$authority/update-journal-g$generation.json"
+  else
     if [ ! -f "$journal" ] || [ -L "$journal" ] || ! repair_record_checksum_matches -cj "$journal"; then
-      repair_authority_error 'the archived Server promotion is missing or failed its integrity check'
+      repair_authority_error 'the current update record failed its integrity check'
       return 1
     fi
+    # A newer terminal attempt may have left or restored the same Server.
+    if jq -e --arg deployment "$deployment" --arg image "$image" --argjson generation "$generation" '
+      .schemaVersion == 2 and .deploymentId == $deployment and .previousDigest == $image and
+      .generation > $generation and ((.phase == "failed" and .candidate == null) or .phase == "rolled-back")
+    ' "$journal" >/dev/null; then
+      journal="$authority/update-journal-g$generation.json"
+    fi
+  fi
+  if [ ! -f "$journal" ] || [ -L "$journal" ] || ! repair_record_checksum_matches -cj "$journal"; then
+    repair_authority_error 'the Server promotion record is missing or failed its integrity check'
+    return 1
   fi
   jq -e --arg deployment "$deployment" --arg server "$selected" --arg id "$active_id" \
     --arg image "$image" --argjson generation "$generation" '

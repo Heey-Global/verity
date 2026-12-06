@@ -376,7 +376,7 @@ duplicate_repair=''
 if [ "${#managed_names[@]}" -gt 1 ]; then
   [ "${#managed_names[@]}" -eq 2 ] && [ "$REQUEST_REINSTALL$REQUEST_UPDATE" = 00 ] &&
     [ -z "$source_image_override" ] ||
-    die 'multiple managed Servers require an unambiguous Repair before changing the release'
+    die 'the installer cannot change releases while multiple managed Servers exist; check update status and the recovery runbook'
   stopped_bootstrap=0
   for name in "${managed_names[@]}"; do
     state=$(run_docker inspect --format '{{.State.Status}}' "$name") ||

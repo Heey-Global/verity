@@ -494,7 +494,7 @@ selected=''
 # Keep it through the managed-up handover and the rest of the repair.
 if [ "$(count_lines "$all_managed_names")" -gt 1 ]; then
   [ "$opt_reinstall$opt_update" = 00 ] && [ -z "$opt_restore" ] ||
-    die 'multiple managed Servers require Repair before changing the release'
+    die 'the installer cannot change releases while multiple managed Servers exist; check update status and the recovery runbook'
   if [ "$managed_count" -ne 1 ] || ! printf '%s\n' "$all_managed_names" | grep -qx "$MANAGED_CONTAINER_PREFIX"; then
     die "multiple managed Servers exist and an update may be in flight (running: $running_managed); check update status before retrying"
   fi
@@ -699,10 +699,10 @@ if [ "$first_install" = 0 ] && [ "$opt_check" = 0 ] && [ "$opt_update" = 0 ] && 
     case "${existing_choice:-1}" in
       1) ;;
       2)
-        [ -z "$selected" ] || die 'multiple managed Servers require Repair before changing the release'
+        [ -z "$selected" ] || die 'the installer cannot change releases while multiple managed Servers exist; check update status and the recovery runbook'
         opt_update=1 ;;
       3)
-        [ -z "$selected" ] || die 'multiple managed Servers require Repair before changing the release'
+        [ -z "$selected" ] || die 'the installer cannot change releases while multiple managed Servers exist; check update status and the recovery runbook'
         [ "$bootstrap_recovery_only" = 0 ] \
           || die 'this repair run is pinned to the installed release; rerun install.sh with --reinstall to replace it with the latest release'
         opt_reinstall=1

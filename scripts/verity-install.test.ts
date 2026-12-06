@@ -96,6 +96,10 @@ esac
       await writeFile(journalPath, record({ ...laterAttempt, phase: 'preflight' }));
       await expect(select()).rejects.toThrow('no completed update');
       await writeFile(journalPath, record(journal));
+      await rm(journalPath);
+      await expect(select()).resolves.toMatchObject({ stdout: `${generation}\n` });
+      await writeFile(join(authority, 'update-journal-g23.json'), record(laterAttempt));
+      await expect(select()).rejects.toThrow('a newer archived update');
       await rm(backendPath);
       await expect(select()).rejects.toThrow('authority is missing');
 
