@@ -384,6 +384,12 @@ export {
   type SafeSecretUsageRule,
 } from './safe-secrets.js';
 export {
+  SafeKeyEscrowStore,
+  type SafeKeyEscrowEvent,
+  type SafeKeyEscrowReason,
+  type SafeKeyEscrowRecord,
+} from './safe-key-escrow.js';
+export {
   dopplerBindingGrantId,
   legacyDopplerBindingGrantId,
   type DopplerBindingIdentity,

@@ -215,6 +215,7 @@ export function isStoreGetterWiring(expression, member) {
     case 'ProjectSandboxStore':
     case 'ProjectDopplerBindingStore':
     case 'SafeSecretStore':
+    case 'SafeKeyEscrowStore':
     case 'SessionMoveStore':
       return args.length === 1;
     case 'UserProviderConnectionStore':

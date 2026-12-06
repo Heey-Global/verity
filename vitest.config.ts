@@ -49,6 +49,9 @@ export default defineConfig({
       '@verity/store': fileURLToPath(new URL('./packages/store/src/index.ts', import.meta.url)),
       '@verity/session': fileURLToPath(new URL('./packages/session/src/index.ts', import.meta.url)),
       '@verity/vault/main': fileURLToPath(new URL('./packages/vault/src/main.ts', import.meta.url)),
+      '@verity/vault/testing': fileURLToPath(
+        new URL('./packages/vault/src/testing.ts', import.meta.url),
+      ),
       '@verity/vault': fileURLToPath(new URL('./packages/vault/src/index.ts', import.meta.url)),
     },
   },

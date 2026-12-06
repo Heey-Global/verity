@@ -63,6 +63,15 @@ it('commits only after identity confirmation, skips abandoned repositories and s
     const connect = vi.fn<BackupServiceOptions['connect']>(async () => {
       throw new Error('Paused capture must not connect');
     });
+    const safeKeyEscrow = {
+      sync: vi.fn(async () => undefined),
+      status: vi.fn<NonNullable<BackupServiceOptions['safeKeyEscrow']>['status']>(async () => ({
+        escrowedAt: null,
+        current: false,
+        replacedAt: null,
+        refused: false,
+      })),
+    };
     const options: BackupServiceOptions = {
       root,
       probe: {
@@ -81,9 +90,11 @@ it('commits only after identity confirmation, skips abandoned repositories and s
       connect,
       store,
       onError: vi.fn(),
+      safeKeyEscrow,
     };
     service = await BackupService.open(options);
     expect(service).toBeDefined();
+    expect(safeKeyEscrow.sync).not.toHaveBeenCalled();
     // Every provisioned installation runs the service; before setup it stays quiet.
     const idle = vi.fn(async () => true);
     service!.setAlertNotifier(idle);
@@ -126,6 +137,43 @@ it('commits only after identity confirmation, skips abandoned repositories and s
     expect(state.repositoryNumber).toBe(2);
     expect(state.keyGeneration).toBe(2);
     expect(JSON.stringify(state)).not.toContain(candidate.recoveryKey);
+    // Setup ends with the Safe key escrowed for the recovery key the user just saved.
+    const confirmed = JSON.parse(await readFile(join(root, 'backup-state/state'), 'utf8')) as {
+      host: { recipient: string };
+    };
+    await vi.waitFor(() =>
+      expect(safeKeyEscrow.sync).toHaveBeenCalledWith(confirmed.host.recipient, 2),
+    );
+    const status = await service!.status();
+    expect(status.secretsKey).toMatchObject({ current: false });
+    expect(status.alerts).toContain('secrets-key-not-escrowed');
+    // A missing escrow is retried from the status, at most once a minute: paused
+    // backups run no capture that would retry it.
+    await vi.waitFor(() => expect(safeKeyEscrow.sync).toHaveBeenCalledTimes(2));
+    safeKeyEscrow.status.mockResolvedValueOnce({
+      escrowedAt: null,
+      current: false,
+      replacedAt: null,
+      refused: true,
+    });
+    // A refusal needs a host-side decision, so it must not read like a gateway outage.
+    expect((await service!.status()).alerts).toEqual(
+      expect.arrayContaining(['secrets-key-escrow-refused']),
+    );
+    expect((await service!.status()).alerts).not.toContain('secrets-key-escrow-refused');
+    // Within the minute, further status reads do not ask the Safe again.
+    expect(safeKeyEscrow.sync).toHaveBeenCalledTimes(2);
+    // A failing escrow status must not take the backup status down with it.
+    safeKeyEscrow.status.mockRejectedValueOnce(new Error('database unavailable'));
+    const degraded = await service!.status();
+    expect(degraded).toMatchObject({ configured: true });
+    expect(degraded.secretsKey).toBeUndefined();
+    safeKeyEscrow.status.mockResolvedValue({
+      escrowedAt: 1,
+      current: true,
+      replacedAt: null,
+      refused: false,
+    });
     await service!.setPolicy({ intervalMs: 3600000 });
     await service!.setPaused(true);
     await expect(service!.setPolicy({ intervalMs: 1 })).rejects.toThrow();
@@ -303,6 +351,13 @@ it('commits only after identity confirmation, skips abandoned repositories and s
       const replacementState = await readFile(join(root, 'backup-state/state'), 'utf8');
       expect(JSON.parse(replacementState)).toMatchObject({ keyGeneration: 4, repositoryNumber: 4 });
       expect(replacementState).not.toContain(exposed.recoveryKey);
+      // The replacement is what lets the Safe move its escrow to the new recovery key.
+      await vi.waitFor(() =>
+        expect(safeKeyEscrow.sync).toHaveBeenLastCalledWith(
+          (JSON.parse(replacementState) as { host: { recipient: string } }).host.recipient,
+          4,
+        ),
+      );
     } finally {
       retire.mockRestore();
     }

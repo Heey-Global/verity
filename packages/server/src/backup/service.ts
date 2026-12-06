@@ -29,6 +29,7 @@ import {
   validateScheduleState,
 } from './scheduler.js';
 import { BackupSetup } from './setup.js';
+import type { SafeKeyEscrowStatus, SafeKeyEscrowSync } from './safe-key-escrow.js';
 import { BackupKeyReplacement, type ReplacementReason } from './key-replacement.js';
 import { retireBackupIdentity } from './identity-request.js';
 import { BackupStateStore, type BackupState } from './state.js';
@@ -60,6 +61,9 @@ function settledUnlessAborted(work: Promise<unknown>, signal: AbortSignal): Prom
   });
 }
 
+/** Least time between escrow retries that the status starts. */
+const ESCROW_RETRY_MS = 60_000;
+
 interface BackupServiceStore extends BackupRevocationOutboxStore {
   setBackupJournaling(enabled: boolean): Promise<void>;
   subscribeBackupRevocations(listener: () => Promise<void>): () => void;
@@ -80,6 +84,8 @@ export interface BackupServiceOptions {
   connect: () => Promise<PoolClient>;
   store: BackupServiceStore;
   onError: (error: unknown) => void;
+  /** Escrows the Safe master key for the recovery key (ADR 0035); absent without a Safe. */
+  safeKeyEscrow?: SafeKeyEscrowSync | undefined;
 }
 
 /** Internal runtime composition. Routes remain gated until full fresh-host acceptance passes. */
@@ -95,6 +101,7 @@ export class BackupService {
   private active: Promise<unknown> | undefined;
   private timer: ReturnType<typeof setInterval> | undefined;
   private closed = false;
+  private lastEscrowRetry = 0;
   private preUpdateCapturing = false;
   private healthActive: Promise<void> | undefined;
   private readonly unsubscribeRevocations: () => void;
@@ -216,6 +223,8 @@ export class BackupService {
       service.alerts = await BackupOperationalAlerts.open(state.root);
       if (current) await service.run(() => service.resumeReplacement());
       if (current) await registerBackupGeneration(state.root, current);
+      // The Safe may start after the Server; the next capture retries a failed escrow.
+      if (current) void service.escrowSafeKey().catch(options.onError);
       const probe = options.probe;
       if (probe)
         service.probes = await service.run(() =>
@@ -336,8 +345,20 @@ export class BackupService {
           await this.state.create(current);
           await this.options.store.setBackupJournaling(true);
         });
+        this.escrowSafeKeyAfterCommit();
       }),
     );
+  }
+  /** After a committed setup or replacement: runs on its own, so a slow Safe neither
+   *  delays the confirmation nor turns its success into an error. */
+  private escrowSafeKeyAfterCommit(): void {
+    void this.escrowSafeKey().catch(this.options.onError);
+  }
+  /** Brings the escrow of the Safe master key in line with the current recovery key. */
+  private async escrowSafeKey(): Promise<void> {
+    const current = await this.state.load();
+    if (current)
+      await this.options.safeKeyEscrow?.sync(current.host.recipient, current.keyGeneration);
   }
   async beginKeyReplacement(
     reason: ReplacementReason,
@@ -365,6 +386,7 @@ export class BackupService {
       const pending = await this.replacement.load();
       if (pending?.id === id) {
         await this.resumeReplacement();
+        this.escrowSafeKeyAfterCommit();
         return;
       }
       if (pending && !pending.complete) throw new Error('Confirmed replacement requires retry');
@@ -401,6 +423,7 @@ export class BackupService {
         });
         await this.resumeReplacement();
       });
+      this.escrowSafeKeyAfterCommit();
     });
   }
   private async resumeReplacement(): Promise<void> {
@@ -438,6 +461,8 @@ export class BackupService {
   }
   private async capture(signal: AbortSignal, kind: BackupKind = 'scheduled'): Promise<void> {
     await this.resumeReplacement();
+    // Before the database is read, so the snapshot holds the escrow of the current key.
+    await this.escrowSafeKey();
     const current = await this.configured();
     const combined = AbortSignal.any([signal, this.shutdown.signal]);
     await captureInstallation({
@@ -559,11 +584,31 @@ export class BackupService {
     keyGeneration?: number;
     lastProbe?: BackupState['lastProbe'];
     probe?: ProbeJob | null;
+    secretsKey?: SafeKeyEscrowStatus;
     alerts: string[];
   }> {
     const current = await this.state.load();
+    // The escrow's records must not take the whole backup status down with them.
+    const secretsKey = current
+      ? await this.options.safeKeyEscrow
+          ?.status(current.host.recipient, current.keyGeneration)
+          .catch((error: unknown) => {
+            this.options.onError(error);
+            return undefined;
+          })
+      : undefined;
+    // The Safe may come up, gain its master key, or have its pin reset on the host after
+    // the last attempt, and paused backups run no capture to retry.
+    if (current && secretsKey?.current !== true && !this.closed) {
+      const now = Date.now();
+      if (now - this.lastEscrowRetry >= ESCROW_RETRY_MS) {
+        this.lastEscrowRetry = now;
+        void this.escrowSafeKey().catch(this.options.onError);
+      }
+    }
     return current
       ? {
+          ...(secretsKey === undefined ? {} : { secretsKey }),
           configured: true,
           paused: current.schedule.paused,
           intervalMs: current.schedule.intervalMs,
@@ -580,6 +625,9 @@ export class BackupService {
               .filter(
                 (code) => !['stale-backup', 'consecutive-failures', 'probe-overdue'].includes(code),
               ),
+            ...(secretsKey?.current === false
+              ? [secretsKey.refused ? 'secrets-key-escrow-refused' : 'secrets-key-not-escrowed']
+              : []),
           ],
         }
       : { configured: false, alerts: [] };

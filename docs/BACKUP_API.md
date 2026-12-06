@@ -66,6 +66,29 @@ that snapshot, not later backups. `probe` contains the current or most recent jo
 or null. A `probe-overdue` alert appears 90 days after the last successful probe,
 or 90 days after setup when no probe has succeeded.
 
+When the Secret Safe offers built-in storage, a configured installation also
+returns `secretsKey`: `escrowedAt` (Unix milliseconds or null), `current`,
+`replacedAt` (Unix milliseconds or null) and `refused`. The Safe encrypts its
+master key for the recovery key and the Server stores that escrow in the
+database, so every snapshot carries it. The escrow is refreshed after setup,
+after a key replacement, at start, before every capture and, at most once a
+minute, when the status finds it missing. `current` is false while the escrow
+does not match the current key generation and recovery key or the last attempt
+failed; the alert `secrets-key-not-escrowed` then appears, and an escrow for an
+earlier recovery key is removed so later snapshots do not carry it. A gateway
+that stores secrets but predates escrow reports the same alert. When the Safe
+refuses the current recovery key, because it pinned another one under a key
+generation at least as high or because the recovery key was replaced before,
+`refused` is true and the alert is `secrets-key-escrow-refused` instead. This
+happens, for example, when backup is set up again on a new destination whose key
+generation starts over; removing `safe-escrow.json` from the gateway's state
+volume on the host resets the pin, and the next escrow trusts the current
+recovery key. A damaged pin file is reported the same way. `replacedAt` is the
+time the escrow moved to another recovery key, reported for 30 days. The Server
+derives it from its own escrow history, so it also shows a replacement the
+administrator did not make, and a pin reset that moves the escrow to another
+recovery key. `secretsKey` is absent when the Safe has no built-in storage.
+
 Setup returns the recovery key once. The client must let the user save it and
 require them to enter it again before confirmation. Do not persist it in client
 settings, analytics, logs or navigation state. Setup expires after ten minutes;
