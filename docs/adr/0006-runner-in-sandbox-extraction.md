@@ -674,7 +674,7 @@ receives only the result:
   go through the GET-only transport of the diagnostics snapshot, capped at
   512 KiB per answer.
 - **Changing:** restart, stop and start a container, and `exec` with an
-  argument list, without a TTY, under a time limit of at most five minutes. The
+  argument list, without a TTY, under a time limit of at most two minutes. The
   daemon cannot stop an `exec`, so at the limit Verity stops waiting and says
   the command may still run. These operations act on the container ID the
   daemon reported for the name, through a fixed set of paths on the Docker

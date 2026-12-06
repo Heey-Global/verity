@@ -43,6 +43,7 @@ export interface DockerChangeTransport {
 const CONTAINER_ID = /^[a-f0-9]{64}$/u;
 const WRITE_PATH = /^\/containers\/[a-f0-9]{64}\/(?:restart\?t=10|stop\?t=10|start|exec)$/u;
 const MAX_RESPONSE_BYTES = 64 * 1024;
+const MAX_CHECKED_CONTAINERS = 400;
 /** A daemon frame is at most a few KiB; anything near this is not a frame. */
 const MAX_PENDING_BYTES = 4 * 1024 * 1024;
 const EXEC_TAIL_BYTES = 256 * 1024;
@@ -214,11 +215,22 @@ async function reachesSafe(
     const ref = value.slice('container:'.length).replace(/^\//u, '');
     return ref === ownName || (/^[a-f0-9]{1,64}$/u.test(ref) && id.startsWith(ref));
   };
-  for (const other of containers) {
-    const otherId = text(object(other).Id);
-    if (otherId === null || otherId === id || !CONTAINER_ID.test(otherId)) continue;
-    const config = object((await json(`/containers/${otherId}/json`)).HostConfig);
-    if ([config.PidMode, config.IpcMode, config.NetworkMode].some(joins))
+  const others = containers
+    .map((other) => text(object(other).Id))
+    .filter(
+      (otherId): otherId is string =>
+        otherId !== null && otherId !== id && CONTAINER_ID.test(otherId),
+    );
+  // Each read is bounded on its own; the count bounds the whole check.
+  if (others.length > MAX_CHECKED_CONTAINERS)
+    return 'this host runs too many containers to check them all';
+  for (let start = 0; start < others.length; start += 8) {
+    const configs = await Promise.all(
+      others
+        .slice(start, start + 8)
+        .map(async (otherId) => object((await json(`/containers/${otherId}/json`)).HostConfig)),
+    );
+    if (configs.some((config) => [config.PidMode, config.IpcMode, config.NetworkMode].some(joins)))
       return "another container shares this container's namespace";
   }
   const guarded = [

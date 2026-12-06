@@ -62,6 +62,33 @@ describe('verity_docker through the control-plane gateway', () => {
     });
   });
 
+  it.each([
+    { operation: 'exec', container: 'runner', command: ['df', '-h'] },
+    { operation: 'stop_container', container: 'runner' },
+  ])('asks for a card before every change ($operation)', async (request) => {
+    const dockerTool = vi.fn(async () => ({ outcome: 'done' }));
+    const harness = build({ sessionTools: true, dockerTool });
+    await harness.store.createSession({
+      sessionId: 'control-change',
+      worktree: process.cwd(),
+      model: 'claude-opus-5',
+    });
+    const token = harness.tokens.issue({
+      projectId: VERITY_CONTROL_PROJECT_ID,
+      sessionId: 'control-change',
+      turnId: 'change-turn',
+    });
+    await withInternalTcpListener(harness, async (port) => {
+      await postTcp(port, '/internal/control-plane/mcp', `Bearer ${token}`, call(1, request));
+      await postTcp(port, '/internal/control-plane/mcp', `Bearer ${token}`, call(2, request));
+      expect(dockerTool).toHaveBeenCalledTimes(2);
+      expect(harness.approvals).toEqual([
+        expect.objectContaining({ toolName: 'verity_docker', allowStandingGrant: false }),
+        expect.objectContaining({ toolName: 'verity_docker', allowStandingGrant: false }),
+      ]);
+    });
+  });
+
   it('refuses a caller without a Control session before any card', async () => {
     const dockerTool = vi.fn(async () => ({}));
     const harness = build({ sessionTools: true, dockerTool });
