@@ -147,6 +147,21 @@ describe('Safe key escrow for backups', () => {
     expect(await sync.status(only, 1)).toMatchObject({ current: false, refused: false });
   });
 
+  // After a restore the Safe is pinned to the recovery key and answers `unchanged`, but
+  // the database still holds the snapshot's escrow under the old installation's key
+  // generation: the next snapshot must carry one for the restored installation.
+  it('records the restored generation although the Safe reports it unchanged', async () => {
+    const socketPath = await startSafe(true);
+    const records = memoryRecords();
+    const sync = createSafeKeyEscrowSync({ socketPath, records, log: () => undefined });
+    const restored = await recipient();
+    await sync.sync(restored, 3);
+    await sync.sync(restored, 1);
+    expect((await records.current())?.keyGeneration).toBe(1);
+    expect(records.events_.map((event) => event.reason)).toEqual(['unchanged', 'initial']);
+    expect(await sync.status(restored, 1)).toMatchObject({ current: true, replacedAt: null });
+  });
+
   it('reports nothing for a Safe without built-in storage', async () => {
     const socketPath = await startSafe(false);
     const records = memoryRecords();
