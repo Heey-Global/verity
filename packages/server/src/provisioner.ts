@@ -2348,6 +2348,7 @@ export class ProvisionerImpl implements Provisioner {
           inspect,
           generation,
           egress: undefined,
+          reason: 'replacement-rollback',
           commit,
         }),
     };
@@ -4774,8 +4775,7 @@ export class ProvisionerImpl implements Provisioner {
     }
     let containerPhaseStarted = false;
     let replacementStarted = false;
-    // Prepare and pin the replacement while the current sandbox still serves traffic.
-    // Registry failures must not strand it, and moved tags must not be resolved twice.
+    // Pin the replacement before retiring the running sandbox.
     const dirs = projectDirs(this.opts.hostCloneRoot, project);
     let replacementImage: ProjectImage;
     try {
@@ -7425,7 +7425,6 @@ export class ProvisionerImpl implements Provisioner {
     };
   }
 
-  // Released images may reuse an already-verified digest on the daemon.
   private isManagedReleaseImage(reference: string): boolean {
     return (
       this.opts.admitImageOverride !== undefined &&

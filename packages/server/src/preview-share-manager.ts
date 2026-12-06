@@ -852,7 +852,7 @@ export class PreviewShareManager {
     });
   }
 
-  /** Call only while this project's lifecycle fence is held. */
+  /** Requires the project lifecycle fence. */
   async retireProjectShares(projectId: string): Promise<void> {
     for (const share of await this.options.store.listPublicPreviewShares(projectId)) {
       if (!ACTIVE_STATES.includes(share.state)) continue;
@@ -861,15 +861,9 @@ export class PreviewShareManager {
         continue;
       }
       try {
-        await this.replaceConnector(share, true);
+        await this.replaceConnector(share, true, undefined, true);
       } catch (error) {
-        if (
-          typeof error !== 'object' ||
-          error === null ||
-          !removedUnreadyConnectorFailures.has(error)
-        )
-          throw error;
-        // An unavailable offline page must not prevent project repair.
+        if (!removedUnreadyConnectorFailures.has(error as object)) throw error;
         this.options.log?.warn(
           { shareId: share.id, projectId, err: error },
           'public preview stays unreachable during the project change: its offline connector did not start',
@@ -1306,17 +1300,22 @@ export class PreviewShareManager {
     share: PublicPreviewShareRecord,
     offline: boolean,
     staticMount?: ReturnType<PreviewShareManager['staticMount']>,
+    disconnectOnImageFailure = false,
   ): Promise<void> {
     const current = await this.options.store.getPublicPreviewShare(share.id);
     if (current?.state !== 'active') return;
     const project = await this.options.store.getProject(share.projectId);
     if (!project) return;
-    const image = await this.resolveConnectorImage();
+    const oldConnector = share.connectorContainerId ?? share.connectorContainerName;
+    const image = await this.resolveConnectorImage().catch(async (error: unknown) => {
+      if (disconnectOnImageFailure) {
+        await removeContainer(this.options.docker, oldConnector);
+        if (typeof error === 'object' && error !== null) removedUnreadyConnectorFailures.add(error);
+      }
+      throw error;
+    });
     if ((await this.options.store.getPublicPreviewShare(share.id))?.state !== 'active') return;
-    await removeContainer(
-      this.options.docker,
-      share.connectorContainerId ?? share.connectorContainerName,
-    );
+    await removeContainer(this.options.docker, oldConnector);
     const id = await this.createConnector(
       share,
       (await this.previewSandbox(project, share.managedInstanceId)).containerName,

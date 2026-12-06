@@ -87,6 +87,7 @@ export async function resumeRetainedSandbox<T>(
     inspect: ContainerInspect;
     generation: string;
     egress: ProjectEgressLifecycle | undefined;
+    reason?: 'replacement-rollback';
     /** Record the Sandbox as running. Inside the resume, so a failure to record it
      *  rolls the start back like any other failure. */
     commit: () => Promise<T>;
@@ -100,7 +101,12 @@ export async function resumeRetainedSandbox<T>(
   let relayMissing = false;
   let sandboxStartAttempted = false;
   try {
-    if (inspect.image !== undefined && host.opts.admitImageOverride !== undefined) {
+    // Rollback restores the exact container parked by the replacement.
+    if (
+      target.reason !== 'replacement-rollback' &&
+      inspect.image !== undefined &&
+      host.opts.admitImageOverride !== undefined
+    ) {
       const admitted = await host.opts.admitImageOverride(inspect.image);
       if (admitted !== inspect.image) {
         throw new Error('Retained Sandbox image is not pinned to its verified digest');
