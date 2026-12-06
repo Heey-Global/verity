@@ -27,6 +27,7 @@ describe('public Verity installer', () => {
     const journal = {
       schemaVersion: 2,
       deploymentId: 'install-1',
+      updateId: 'update-22',
       phase: 'completed',
       generation: 22,
       targetDigest: image,
@@ -61,6 +62,7 @@ case "$1:\${!#}" in
   volume:verity-managed-gateway-control) printf '%s\\n' "$GATEWAY" ;;
   ps:*) printf '%s\\n' verity-managed-server-g22 verity-managed-server ;;
   inspect:verity-managed-server-g22) printf '%s|install-1|server|running|%s\\n' "$ACTIVE" "$IMAGE" ;;
+  inspect:$ACTIVE) printf '%s\\n' "\${REBUILT_LABELS:-}" ;;
   inspect:verity-managed-server) printf '%s|install-1|server|%s|old-image\\n' "$STALE" "\${STALE_STATE:-exited}" ;;
   *) exit 1 ;;
 esac
@@ -83,6 +85,13 @@ esac
       );
       await expect(select()).rejects.toThrow('no completed update');
       await writeFile(journalPath, record(journal));
+      await writeFile(journalPath, record(journal));
+      await expect(
+        select({ ACTIVE: staleId, STALE: 'd'.repeat(64), REBUILT_LABELS: '22|update-22' }),
+      ).resolves.toMatchObject({ stdout: `${generation}\n` });
+      await expect(
+        select({ ACTIVE: staleId, STALE: 'd'.repeat(64), REBUILT_LABELS: '22|other' }),
+      ).rejects.toThrow('no completed update');
       await writeFile(join(authority, 'update-journal-g22.json'), record(journal));
       const laterAttempt = {
         ...journal,
@@ -99,7 +108,12 @@ esac
       await rm(journalPath);
       await expect(select()).resolves.toMatchObject({ stdout: `${generation}\n` });
       await writeFile(join(authority, 'update-journal-g23.json'), record(laterAttempt));
-      await expect(select()).rejects.toThrow('a newer archived update');
+      await expect(select()).resolves.toMatchObject({ stdout: `${generation}\n` });
+      await writeFile(
+        join(authority, 'update-journal-g23.json'),
+        record({ ...laterAttempt, phase: 'preflight' }),
+      );
+      await expect(select()).rejects.toThrow('no completed update');
       await rm(backendPath);
       await expect(select()).rejects.toThrow('authority is missing');
 

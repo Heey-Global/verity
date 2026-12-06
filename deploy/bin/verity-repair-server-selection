@@ -87,46 +87,56 @@ repair_select_server() {
     repair_authority_error 'expected one running sealed Server and one exited bootstrap Server of the same installation'
     return 1
   fi
-  local journal="$authority/update-journal.json" archive archive_generation
+  local journal="$authority/update-journal.json" archive archive_generation newest=0
   if [ ! -e "$journal" ] && [ ! -L "$journal" ]; then
-    # Archiving and starting a successor are separate operations. With no
-    # live journal, trust only an archive with no later generation on disk.
+    # Archiving and starting a successor are separate operations. In that gap
+    # the newest archived journal is the latest operation we must validate.
     for archive in "$authority"/update-journal-g*.json; do
       archive_generation="${archive##*/update-journal-g}"
       archive_generation="${archive_generation%.json}"
       case "$archive_generation" in *[!0-9]*|'') continue ;; esac
-      if [ "${#archive_generation}" -gt 10 ] || [ "$archive_generation" -gt "$generation" ]; then
-        repair_authority_error 'a newer archived update prevents verifying a settled Server'
-        return 1
+      [ "${#archive_generation}" -le 16 ] ||
+        { repair_authority_error 'archived update generation is out of range'; return 1; }
+      if [ "$archive_generation" -gt "$newest" ]; then
+        newest="$archive_generation"
+        journal="$archive"
       fi
     done
-    journal="$authority/update-journal-g$generation.json"
-  else
-    if [ ! -f "$journal" ] || [ -L "$journal" ] || ! repair_record_checksum_matches -cj "$journal"; then
-      repair_authority_error 'the current update record failed its integrity check'
-      return 1
-    fi
-    # A newer terminal attempt may have left or restored the same Server.
-    if jq -e --arg deployment "$deployment" --arg image "$image" --argjson generation "$generation" '
-      .schemaVersion == 2 and .deploymentId == $deployment and .previousDigest == $image and
-      .generation > $generation and ((.phase == "failed" and .candidate == null) or .phase == "rolled-back")
-    ' "$journal" >/dev/null; then
-      journal="$authority/update-journal-g$generation.json"
-    fi
   fi
   if [ ! -f "$journal" ] || [ -L "$journal" ] || ! repair_record_checksum_matches -cj "$journal"; then
-    repair_authority_error 'the Server promotion record is missing or failed its integrity check'
+    repair_authority_error 'the latest update record is missing or failed its integrity check'
     return 1
   fi
-  jq -e --arg deployment "$deployment" --arg server "$selected" --arg id "$active_id" \
+  # A newer terminal attempt may have left or restored the same Server.
+  if jq -e --arg deployment "$deployment" --arg image "$image" --argjson generation "$generation" '
+    .schemaVersion == 2 and .deploymentId == $deployment and .previousDigest == $image and
+    .generation > $generation and ((.phase == "failed" and .candidate == null) or .phase == "rolled-back")
+  ' "$journal" >/dev/null; then
+    journal="$authority/update-journal-g$generation.json"
+    if [ ! -f "$journal" ] || [ -L "$journal" ] || ! repair_record_checksum_matches -cj "$journal"; then
+      repair_authority_error 'the archived Server promotion is missing or failed its integrity check'
+      return 1
+    fi
+  fi
+  local promotion_id operation_id promoted_labels
+  promotion_id="$(jq -er --arg deployment "$deployment" --arg server "$selected" \
     --arg image "$image" --argjson generation "$generation" '
-    .schemaVersion == 2 and .deploymentId == $deployment and .phase == "completed" and
-    .generation == $generation and .targetDigest == $image and
-    .candidate.containerName == $server and
-    (.candidate.containerId as $candidate | ($candidate | type) == "string" and
-      ($candidate | test("^[a-f0-9]{12,64}$")) and ($id | startswith($candidate)))
-  ' "$journal" >/dev/null ||
+    select(.schemaVersion == 2 and .deploymentId == $deployment and .phase == "completed" and
+      .generation == $generation and .targetDigest == $image and .candidate.containerName == $server)
+    | .candidate.containerId | strings | select(test("^[a-f0-9]{12,64}$"))
+  ' "$journal")" ||
     { repair_authority_error 'no completed update matches the active Server; check update status before retrying'; return 1; }
+  case "$active_id" in
+    "$promotion_id"*) ;;
+    *)
+      # Updater startup can rebuild a promoted Server under a new container
+      # ID. Its generation and update ID still identify the original cutover.
+      operation_id="$(jq -er '.updateId | strings | select(test("^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,255}$"))' "$journal")" &&
+        promoted_labels="$(docker inspect --format '{{index .Config.Labels "verity.generation"}}|{{index .Config.Labels "verity.update-id"}}' "$active_id")" &&
+        [ "$promoted_labels" = "$generation|$operation_id" ] ||
+        { repair_authority_error 'no completed update matches the active Server identity'; return 1; }
+      ;;
+  esac
   if [ "${3:-}" = with-stale-id ]; then
     printf '%s %s\n' "$selected" "${stale%%|*}"
   else
