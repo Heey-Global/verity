@@ -1,6 +1,11 @@
 import { stat } from 'node:fs/promises';
 import { Decrypter, identityToRecipient } from 'age-encryption';
-import { recipientFingerprint, restoreSafeMasterKey, safeMasterKeyId } from '@verity/vault';
+import {
+  SafeKeyEscrowRefusedError,
+  recipientFingerprint,
+  restoreSafeMasterKey,
+  safeMasterKeyId,
+} from '@verity/vault';
 import { decodeRecoveryKey } from './crypto.js';
 
 /**
@@ -95,9 +100,14 @@ export async function inspectSafeKeyEscrow(
 
 /**
  * After acceptance: opens the escrow with the recovery key, checks the key against the
- * recorded identity and writes it with the pin into the Safe's state directory. Every
- * failure is an outcome, not an error: the rest of the installation is restored by now,
- * and the operator learns which secrets have to be entered again.
+ * recorded identity and writes it with the pin into the Safe's state directory.
+ *
+ * An escrow that cannot be opened or does not match its record, a different key already
+ * on the volume, and a volume the installer did not mount are outcomes: the rest of the
+ * installation is restored by now, and the operator learns which secrets have to be
+ * entered again. A failure to write the volume throws instead, before the restore
+ * records acceptance, so the installer retries it rather than letting the Safe start
+ * with a key of its own; writing again is safe.
  */
 export async function restoreSafeKeyFromEscrow(options: {
   client: Queryable;
@@ -110,7 +120,8 @@ export async function restoreSafeKeyFromEscrow(options: {
   owner?: { uid: number; gid: number };
 }): Promise<SafeKeyRestoreOutcome> {
   const facts = await readEscrowFacts(options.client);
-  const plan = planned(facts, options.recipient);
+  // Whether the escrow opens depends on the recovery key, as it did before acceptance.
+  const plan = planned(facts, await recoveryRecipient(options.recoveryKey));
   if (plan.status !== 'restorable' || facts.escrow === undefined) return plan;
   const directory = options.directory ?? RESTORE_GATEWAY_STATE;
   try {
@@ -118,15 +129,21 @@ export async function restoreSafeKeyFromEscrow(options: {
   } catch {
     return { ...plan, status: 'unavailable' };
   }
-  let key: Uint8Array | undefined;
+  let key: Uint8Array;
   try {
     const envelope = facts.escrow.envelope;
     if (envelope.length > MAX_ENVELOPE_BASE64) throw new Error('Escrow envelope too large');
     const decrypter = new Decrypter();
     decrypter.addIdentity(decodeRecoveryKey(options.recoveryKey).identity);
     key = await decrypter.decrypt(Buffer.from(envelope, 'base64'));
-    if (key.length !== 32 || safeMasterKeyId(key) !== facts.escrow.master_key_id)
+    if (key.length !== 32 || safeMasterKeyId(key) !== facts.escrow.master_key_id) {
+      key.fill(0);
       throw new Error('Escrowed key does not match its record');
+    }
+  } catch {
+    return { ...plan, status: 'failed' };
+  }
+  try {
     await restoreSafeMasterKey({
       directory,
       key,
@@ -135,9 +152,11 @@ export async function restoreSafeKeyFromEscrow(options: {
       owner: options.owner ?? GATEWAY_OWNER,
     });
     return { ...plan, status: 'restored' };
-  } catch {
-    return { ...plan, status: 'failed' };
+  } catch (error) {
+    // Another key or recovery key already on the volume: retrying cannot change that.
+    if (error instanceof SafeKeyEscrowRefusedError) return { ...plan, status: 'failed' };
+    throw error;
   } finally {
-    key?.fill(0);
+    key.fill(0);
   }
 }

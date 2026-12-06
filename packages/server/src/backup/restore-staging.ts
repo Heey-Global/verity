@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { inspectSafeKeyEscrow } from './restore-safe-key.js';
 import { mkdir, rename, rm, statfs } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PoolClient } from 'pg';
@@ -10,6 +9,7 @@ import { stageSnapshot } from './staging.js';
 import { prepareRestoredGit } from './restore-git.js';
 import { verifyRestoredIdentity } from './restore-identity.js';
 import { assertRestorableIdentity } from './restore-identity-history.js';
+import { inspectSafeKeyEscrow } from './restore-safe-key.js';
 import { readRevocations } from './revocations.js';
 import { importDatabaseExport, type BackupDatabaseCatalog } from './database.js';
 import { openBackupPath } from './git.js';

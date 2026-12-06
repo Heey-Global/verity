@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -141,5 +141,63 @@ describe('stored secrets on a restored host', () => {
       owner,
     });
     expect(outcome.status).toBe('unavailable');
+  });
+
+  // A transient write failure must stop acceptance so the installer retries it: a Safe
+  // that started without its key would create one of its own.
+  it.skipIf(process.getuid?.() === 0)(
+    'throws on a write failure and succeeds on retry',
+    async () => {
+      const { recoveryKey, host } = await generateBackupKeys();
+      await escrowFor(host.recipient);
+      const attempt = (as: { uid: number; gid: number }) =>
+        restoreSafeKeyFromEscrow({
+          client,
+          recoveryKey,
+          recipient: host.recipient,
+          keyGeneration: 1,
+          directory,
+          owner: as,
+        });
+      // The code differs between kernels (EPERM, or EINVAL under gVisor); it must throw.
+      await expect(attempt({ uid: owner.uid + 1, gid: owner.gid })).rejects.toThrow();
+      expect((await attempt(owner)).status).toBe('restored');
+    },
+  );
+
+  it('keeps a different key already on the volume and reports the secrets as lost', async () => {
+    const { recoveryKey, host } = await generateBackupKeys();
+    await escrowFor(host.recipient);
+    await writeFile(join(directory, 'safe-master.key'), Buffer.alloc(32, 7));
+    const outcome = await restoreSafeKeyFromEscrow({
+      client,
+      recoveryKey,
+      recipient: host.recipient,
+      keyGeneration: 1,
+      directory,
+      owner,
+    });
+    expect(outcome.status).toBe('failed');
+    expect(await readFile(join(directory, 'safe-master.key'))).toEqual(Buffer.alloc(32, 7));
+  });
+
+  // The escrow opens with the recovery key; the Safe pins what the restored backup uses.
+  it('decides by the recovery key and pins the restored installation recipient', async () => {
+    const { recoveryKey, host } = await generateBackupKeys();
+    await escrowFor(host.recipient);
+    const restoredRecipient = (await generateBackupKeys()).host.recipient;
+    const outcome = await restoreSafeKeyFromEscrow({
+      client,
+      recoveryKey,
+      recipient: restoredRecipient,
+      keyGeneration: 2,
+      directory,
+      owner,
+    });
+    expect(outcome.status).toBe('restored');
+    expect(JSON.parse(await readFile(join(directory, 'safe-escrow.json'), 'utf8'))).toMatchObject({
+      recipient: restoredRecipient,
+      keyGeneration: 2,
+    });
   });
 });
