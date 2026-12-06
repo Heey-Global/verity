@@ -238,6 +238,10 @@ nothing in this step uses them. Owner keys keep room for a system owner.
   Server cannot change, and in the backup status, which a compromised Server
   could suppress. Creating the recovery key on the device would close this gap
   and needs a change to ADR 0025.
+- Replacing the recovery key does not replace the master key. Snapshots taken
+  before the replacement keep the escrow for the earlier key, like the rest of
+  their data, which that key opens under ADR 0025. Only later snapshots leave
+  it out.
 
 ## Rollout
 
