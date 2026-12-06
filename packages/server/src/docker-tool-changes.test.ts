@@ -10,7 +10,7 @@ import {
   type DockerChangeTransport,
 } from './docker-tool-changes.js';
 import { createDockerTool } from './docker-tool.js';
-import type { DockerRead } from './runtime-diagnostics.js';
+import { DockerDiagnosticReadError, type DockerRead } from './runtime-diagnostics.js';
 
 const ID = 'a'.repeat(64);
 const EXEC = 'e'.repeat(64);
@@ -141,6 +141,13 @@ describe('verity_docker changing operations', () => {
     ['the host user namespace', { HostConfig: { UsernsMode: 'host' } }],
     ['host devices', { HostConfig: { Devices: [{ PathOnHost: '/dev/sda' }] } }],
     ['device rules', { HostConfig: { DeviceCgroupRules: ['b *:* rwm'] } }],
+    ['a shared IPC namespace', { HostConfig: { IpcMode: 'container:verity-agent-gateway' } }],
+    ['tracing capabilities', { HostConfig: { CapAdd: ['BPF', 'PERFMON'] } }],
+    ['network administration', { HostConfig: { CapAdd: ['net_admin'] } }],
+    [
+      "the Safe's volume under another name",
+      { Mounts: [{ Type: 'volume', Name: 'custom_safe', Destination: '/x' }] },
+    ],
     ['the host network', { HostConfig: { NetworkMode: 'host' } }],
     ['the Server network', { HostConfig: { NetworkMode: 'container:verity-server' } }],
     [
@@ -169,6 +176,9 @@ describe('verity_docker changing operations', () => {
           {},
           {
             '/info': { DockerRootDir: '/data/docker' },
+            '/containers/json': [
+              { Mounts: [{ Name: 'custom_safe', Destination: '/var/lib/verity-agent-gateway' }] },
+            ],
             '/volumes/rootfs': { Options: { type: 'none', o: 'bind', device: '/' } },
             '/volumes/storage': {
               Options: { type: 'none', o: 'rbind', device: '/var/lib/docker' },
@@ -210,6 +220,44 @@ describe('verity_docker changing operations', () => {
         write,
       )({ operation: 'exec', container: 'runner', command: ['ls'] }),
     ).resolves.toMatchObject({ exitCode: 0 });
+  });
+
+  it('keeps the default capabilities, however they are spelled', async () => {
+    await expect(
+      tool(
+        reader(
+          { State: { Running: true }, Mounts: [], HostConfig: { CapAdd: ['chown', 'CAP_KILL'] } },
+          { Running: false, ExitCode: 0 },
+        ),
+        transport(),
+      )({ operation: 'exec', container: 'runner', command: ['id'] }),
+    ).resolves.toMatchObject({ exitCode: 0 });
+  });
+
+  it('refuses exec when it cannot check what the container reaches', async () => {
+    const read = vi.fn<DockerRead>(async (path) => {
+      if (path.startsWith('/volumes/')) throw new DockerDiagnosticReadError(404);
+      return {
+        bytes: Buffer.from(
+          JSON.stringify(
+            path === '/info' || path.startsWith('/containers/json')
+              ? {}
+              : {
+                  Id: ID,
+                  Name: '/runner',
+                  State: { Running: true },
+                  Mounts: [{ Type: 'volume', Name: 'gone', Destination: '/g' }],
+                },
+          ),
+        ),
+        truncated: false,
+      };
+    });
+    const write = transport();
+    await expect(
+      tool(read, write)({ operation: 'exec', container: 'runner', command: ['ls'] }),
+    ).rejects.toThrow('Docker refused to describe /volumes/gone (status 404).');
+    expect(write.post).not.toHaveBeenCalled();
   });
 
   it('runs an argument list without a TTY and returns redacted output with its exit code', async () => {

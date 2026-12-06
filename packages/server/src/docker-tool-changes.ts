@@ -11,7 +11,7 @@ import {
   type Json,
 } from './docker-tool-output.js';
 import type { DockerToolRequest } from './docker-tool-request.js';
-import type { DockerRead } from './runtime-diagnostics.js';
+import { DockerDiagnosticReadError, type DockerRead } from './runtime-diagnostics.js';
 import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
 
 /**
@@ -50,13 +50,22 @@ const SAFE_MOUNTS = ['/var/lib/verity-agent-gateway', '/run/verity-agent-gateway
 const SAFE_VOLUME = /agent-gateway-(?:state|control)(?:\/|$)/u;
 /** Where container runtimes keep their sockets on the host. */
 const RUNTIME_PATHS = ['/run', '/var/run'];
-const HOST_CAPABILITIES = new Set([
-  'ALL',
-  'SYS_ADMIN',
-  'SYS_PTRACE',
-  'SYS_MODULE',
-  'SYS_RAWIO',
-  'DAC_READ_SEARCH',
+/** Docker's default capability set. Adding any other one can reach past the container. */
+const DEFAULT_CAPABILITIES = new Set([
+  'AUDIT_WRITE',
+  'CHOWN',
+  'DAC_OVERRIDE',
+  'FOWNER',
+  'FSETID',
+  'KILL',
+  'MKNOD',
+  'NET_BIND_SERVICE',
+  'NET_RAW',
+  'SETFCAP',
+  'SETGID',
+  'SETPCAP',
+  'SETUID',
+  'SYS_CHROOT',
 ]);
 
 function normal(path: string): string {
@@ -80,6 +89,7 @@ function overlaps(path: string, protectedPath: string): boolean {
 async function reachesSafe(
   inspected: Json,
   json: (path: string) => Promise<Json>,
+  list: (path: string) => Promise<unknown[]>,
 ): Promise<string | undefined> {
   const host = object(inspected.HostConfig);
   if (host.Privileged === true) return 'it runs privileged';
@@ -93,10 +103,26 @@ async function reachesSafe(
   const network = text(host.NetworkMode) ?? '';
   if (network === 'host' || network.startsWith('container:'))
     return "it shares the host's or another container's network";
+  const ipc = text(host.IpcMode) ?? '';
+  if (ipc === 'host' || ipc.startsWith('container:'))
+    return "it shares the host's or another container's memory";
   const caps = Array.isArray(host.CapAdd) ? host.CapAdd : [];
-  if (caps.some((cap) => HOST_CAPABILITIES.has(String(cap).replace(/^CAP_/u, ''))))
-    return 'it holds host capabilities';
+  if (
+    caps.some((cap) => !DEFAULT_CAPABILITIES.has(String(cap).toUpperCase().replace(/^CAP_/u, '')))
+  )
+    return 'it holds capabilities beyond the defaults';
   const dockerRoot = text(object(await json('/info')).DockerRootDir) ?? '/var/lib/docker';
+  // The Safe's volumes as the containers that hold them mount them, whatever they are named.
+  const safeVolumes = new Set<string>();
+  for (const container of await list('/containers/json?all=1')) {
+    const mounts = object(container).Mounts;
+    for (const entry of Array.isArray(mounts) ? (mounts as unknown[]) : []) {
+      const mount = object(entry);
+      if (!SAFE_MOUNTS.includes(normal(text(mount.Destination) ?? ''))) continue;
+      for (const key of [text(mount.Name), text(mount.Source)])
+        if (key !== null && key !== '') safeVolumes.add(normal(key));
+    }
+  }
   const guarded = [dockerRoot, '/var/lib/docker', ...RUNTIME_PATHS, ...SAFE_MOUNTS];
   for (const entry of Array.isArray(inspected.Mounts) ? inspected.Mounts : []) {
     const mount = object(entry);
@@ -113,6 +139,8 @@ async function reachesSafe(
     if (
       SAFE_MOUNTS.some((path) => target === path) ||
       SAFE_VOLUME.test(name) ||
+      safeVolumes.has(name) ||
+      sources.some((source) => safeVolumes.has(source)) ||
       sources.some((source) => SAFE_VOLUME.test(source))
     )
       return "it mounts the Safe's state or control volume";
@@ -268,6 +296,21 @@ const OUTCOMES = {
   start_container: { path: 'start', done: 'started', unchanged: 'already_running' },
 } as const;
 
+/** A read about something other than the named container: its 404 is not "no such container". */
+function about<T extends (path: string) => Promise<unknown>>(read: T): T {
+  return (async (path: string) => {
+    try {
+      return await read(path);
+    } catch (error) {
+      if (error instanceof DockerDiagnosticReadError)
+        throw new ControlPlaneSessionToolError(
+          `Docker refused to describe ${path.split('?')[0]} (${error.reason === 'too_large' ? 'answer too large' : `status ${error.reason}`}).`,
+        );
+      throw error;
+    }
+  }) as T;
+}
+
 function isTimeout(error: unknown): boolean {
   return error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
 }
@@ -315,7 +358,16 @@ export function createDockerChanges(deps: {
       return { container: name, id, outcome: outcome.done };
     }
 
-    const reason = await reachesSafe(inspected, json);
+    // A failed check refuses: these reads decide whether the command may run at all.
+    const reason = await reachesSafe(inspected, about(json), async (path) => {
+      const value: unknown = JSON.parse((await about(read)(path)).bytes.toString('utf8'));
+      return Array.isArray(value) ? value : [];
+    }).catch((error: unknown) => {
+      if (error instanceof ControlPlaneSessionToolError) throw error;
+      throw new ControlPlaneSessionToolError(
+        `exec is refused: Verity could not check what ${name} can reach.`,
+      );
+    });
     if (reason !== undefined)
       throw new ControlPlaneSessionToolError(
         `exec is refused in ${name}: ${reason}, from where a command can reach stored secrets. Use the read operations, or a shell on the host.`,
@@ -355,11 +407,12 @@ export function createDockerChanges(deps: {
       throw new ControlPlaneSessionToolError(
         'The connection to Docker broke while the command ran; it may still be running.',
       );
-    let state = await json(`/exec/${execId}/json`);
+    const execState = about(json);
+    let state = await execState(`/exec/${execId}/json`);
     // The daemon can report an exec as running for a moment after its output has ended.
     for (let attempt = 0; ended && state.Running === true && attempt < 5; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, deps.settleMs ?? 100));
-      state = await json(`/exec/${execId}/json`);
+      state = await execState(`/exec/${execId}/json`);
     }
     const running = state.Running === true;
     const collected = tail.result();
