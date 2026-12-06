@@ -101,6 +101,7 @@ async function reachesSafe(
   json: (path: string) => Promise<Json>,
   list: (path: string) => Promise<unknown[]>,
   writableRoots: readonly string[],
+  protectedPaths: readonly string[],
 ): Promise<string | undefined> {
   const host = object(inspected.HostConfig);
   if (host.Privileged === true) return 'it runs privileged';
@@ -184,6 +185,7 @@ async function reachesSafe(
     ...KERNEL_PATHS,
     ...SAFE_MOUNTS,
     ...heldPaths,
+    ...protectedPaths,
   ];
   for (const entry of Array.isArray(inspected.Mounts) ? inspected.Mounts : []) {
     const mount = object(entry);
@@ -400,6 +402,8 @@ export function createDockerChanges(deps: {
   transport: DockerChangeTransport | undefined;
   /** Host directories whose subpaths containers may write: the project worktree root. */
   writableBindRoots?: readonly (string | undefined)[];
+  /** The daemon socket the Server itself uses, wherever it lies. */
+  daemonSocket?: string | undefined;
   /** The Server's own container (ID, ID prefix or name), which must never be stopped. */
   selfContainer?: string | undefined;
   /** Pause between reads of an exec that has ended but is not yet reported finished. */
@@ -408,6 +412,8 @@ export function createDockerChanges(deps: {
   const writableRoots = (deps.writableBindRoots ?? []).flatMap((root) =>
     root === undefined || root === '' ? [] : [normal(root)],
   );
+  const protectedPaths =
+    deps.daemonSocket === undefined || deps.daemonSocket === '' ? [] : [normal(deps.daemonSocket)];
   return async (request, read) => {
     const json = async (path: string): Promise<Json> =>
       object(JSON.parse((await read(path)).bytes.toString('utf8')));
@@ -455,6 +461,7 @@ export function createDockerChanges(deps: {
         return Array.isArray(value) ? (value as unknown[]) : [];
       },
       writableRoots,
+      protectedPaths,
     ).catch((error: unknown) => {
       if (error instanceof ControlPlaneSessionToolError) throw error;
       throw new ControlPlaneSessionToolError(

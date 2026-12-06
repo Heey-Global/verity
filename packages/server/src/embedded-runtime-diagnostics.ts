@@ -10,6 +10,7 @@ import type { SessionStorage } from './session-storage.js';
 import type { RunnerCacheStorage } from './runner-cache-storage.js';
 import { createDiagnosticDockerRead, createRuntimeDiagnostics } from './runtime-diagnostics.js';
 import { createDockerTool } from './docker-tool.js';
+import { isUnixBaseUrl, parseUnixBaseUrl } from './docker.js';
 import { createDockerChanges, createDockerChangeTransport } from './docker-tool-changes.js';
 import { databaseStorageBytes } from './embedded-build-storage.js';
 import { readNativeReclamation } from './storage-reclamation.js';
@@ -112,6 +113,9 @@ export function createEmbeddedDockerTool(
         changes: createDockerChanges({
           transport: createDockerChangeTransport(dockerBaseUrl),
           writableBindRoots: [config.hostCloneRoot],
+          daemonSocket: isUnixBaseUrl(dockerBaseUrl)
+            ? parseUnixBaseUrl(dockerBaseUrl).socketPath
+            : undefined,
           // The same identity the diagnostics snapshot uses for the Server's container.
           selfContainer: config.diagnosticServerContainerId?.trim() || hostname(),
         }),

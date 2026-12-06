@@ -113,6 +113,24 @@ describe('verity_docker changing operations', () => {
     expect(write.post).not.toHaveBeenCalled();
   });
 
+  it("refuses exec in a container that can reach the Server's own daemon socket", async () => {
+    const write = transport();
+    const desktop = createDockerTool({
+      read: reader({
+        State: { Running: true },
+        Mounts: [{ Type: 'bind', Source: '/home/dev', Destination: '/h', RW: false }],
+      }),
+      changes: createDockerChanges({
+        transport: write,
+        daemonSocket: '/home/dev/.docker/desktop/docker.sock',
+      }),
+    });
+    await expect(
+      desktop({ operation: 'exec', container: 'runner', command: ['ls'] }),
+    ).rejects.toThrow('exec is refused');
+    expect(write.post).not.toHaveBeenCalled();
+  });
+
   it('refuses to stop the Server it runs in, with or without the Safe', async () => {
     const write = transport();
     const self = createDockerTool({
