@@ -29,7 +29,7 @@ export interface DockerChangeTransport {
     execId: string,
     signal: AbortSignal,
     onChunk: (chunk: Buffer) => void,
-  ): Promise<{ ended: boolean }>;
+  ): Promise<{ ended: boolean; broken?: true }>;
 }
 
 const CONTAINER_ID = /^[a-f0-9]{64}$/u;
@@ -38,46 +38,76 @@ const MAX_RESPONSE_BYTES = 64 * 1024;
 /** A daemon frame is at most a few KiB; anything near this is not a frame. */
 const MAX_PENDING_BYTES = 4 * 1024 * 1024;
 const EXEC_TAIL_BYTES = 256 * 1024;
-const SAFE_MOUNTS = new Set(['/var/lib/verity-agent-gateway', '/run/verity-agent-gateway']);
+const SAFE_MOUNTS = ['/var/lib/verity-agent-gateway', '/run/verity-agent-gateway'];
 const SAFE_VOLUME = /agent-gateway-(?:state|control)(?:\/|$)/u;
+/** Where container runtimes keep their sockets on the host. */
+const RUNTIME_PATHS = ['/run', '/var/run'];
 const HOST_CAPABILITIES = new Set([
   'ALL',
   'SYS_ADMIN',
   'SYS_PTRACE',
   'SYS_MODULE',
+  'SYS_RAWIO',
   'DAC_READ_SEARCH',
 ]);
 
+function normal(path: string): string {
+  return path.replace(/\/+$/u, '') || '/';
+}
+/** One path contains the other: a bind of either reaches what the other holds. */
+function overlaps(path: string, protectedPath: string): boolean {
+  const a = normal(path);
+  const b = normal(protectedPath);
+  return a === b || a === '/' || b.startsWith(`${a}/`) || a.startsWith(`${b}/`);
+}
+
 /**
- * Why `exec` in this container could reach stored secrets, or `undefined`. From the Safe's
- * volumes a process reads the master key or asks for values; from the Docker socket, the
- * host's root, Docker's own storage or host privileges it reaches those volumes anyway.
+ * Why `exec` in this container could reach stored secrets, or `undefined`.
+ *
+ * The rule protects places rather than listing containers: a host path that contains or lies
+ * within Docker's storage (where the Safe's volumes live), a runtime socket directory, or the
+ * Safe's own mount points; any socket file; and the settings that reach the host around the
+ * filesystem. Ordinary named volumes and project paths pass.
  */
-function reachesSafe(inspected: Json): string | undefined {
+async function reachesSafe(
+  inspected: Json,
+  json: (path: string) => Promise<Json>,
+): Promise<string | undefined> {
   const host = object(inspected.HostConfig);
   if (host.Privileged === true) return 'it runs privileged';
-  if (host.PidMode === 'host') return "it shares the host's processes";
+  const pid = text(host.PidMode) ?? '';
+  if (pid !== '' && pid !== 'private') return 'it shares another process namespace';
+  if (host.UsernsMode === 'host') return "it uses the host's user namespace";
+  if (Array.isArray(host.Devices) && host.Devices.length > 0) return 'it has host devices';
   const caps = Array.isArray(host.CapAdd) ? host.CapAdd : [];
   if (caps.some((cap) => HOST_CAPABILITIES.has(String(cap).replace(/^CAP_/u, ''))))
     return 'it holds host capabilities';
+  const dockerRoot = text(object(await json('/info')).DockerRootDir) ?? '/var/lib/docker';
+  const guarded = [dockerRoot, '/var/lib/docker', ...RUNTIME_PATHS, ...SAFE_MOUNTS];
   for (const entry of Array.isArray(inspected.Mounts) ? inspected.Mounts : []) {
     const mount = object(entry);
-    const source = (text(mount.Source) ?? '').replace(/\/+$/u, '') || '/';
-    const target = (text(mount.Destination) ?? '').replace(/\/+$/u, '');
+    const name = text(mount.Name) ?? '';
+    const target = normal(text(mount.Destination) ?? '');
+    const sources = [normal(text(mount.Source) ?? '')];
+    if (mount.Type === 'volume' && name !== '') {
+      // A local volume can itself be a bind of any host path; its real source is an option.
+      const options = object(object(await json(`/volumes/${encodeURIComponent(name)}`)).Options);
+      const device = text(options.device);
+      if (device !== null && /\bbind\b/u.test(text(options.o) ?? '')) sources.push(normal(device));
+    }
     if (
-      SAFE_MOUNTS.has(source) ||
-      SAFE_MOUNTS.has(target) ||
-      SAFE_VOLUME.test(source) ||
-      SAFE_VOLUME.test(text(mount.Name) ?? '')
+      SAFE_MOUNTS.some((path) => target === path) ||
+      SAFE_VOLUME.test(name) ||
+      sources.some((source) => SAFE_VOLUME.test(source))
     )
       return "it mounts the Safe's state or control volume";
-    if (source.endsWith('/docker.sock') || target.endsWith('/docker.sock'))
-      return 'it holds the Docker socket';
-    if (
-      mount.Type === 'bind' &&
-      (source === '/' || source === '/var/lib/docker' || source.startsWith('/var/lib/docker/'))
-    )
-      return "it mounts the host's root or Docker's storage";
+    if ([target, ...sources].some((path) => path.endsWith('.sock')))
+      return 'it holds a runtime socket';
+    // A named volume's source is its own directory inside Docker's storage, which is fine;
+    // only a host path chosen by the container's author can contain more than itself.
+    const hostPaths = mount.Type === 'bind' ? sources : sources.slice(1);
+    if (hostPaths.some((source) => guarded.some((path) => overlaps(source, path))))
+      return "it mounts the host's root, Docker's storage or a runtime directory";
   }
   return undefined;
 }
@@ -162,12 +192,12 @@ export function createDockerChangeTransport(baseUrl: string): DockerChangeTransp
       return new Promise((resolve, reject) => {
         let settled = false;
         let stream: Readable | Duplex | undefined;
-        const finish = (ended: boolean): void => {
+        const finish = (ended: boolean, broken = false): void => {
           if (settled) return;
           settled = true;
           signal.removeEventListener('abort', abort);
           stream?.destroy();
-          resolve({ ended });
+          resolve(broken ? { ended, broken } : { ended });
         };
         const abort = (): void => {
           if (stream === undefined) req.destroy();
@@ -178,7 +208,7 @@ export function createDockerChangeTransport(baseUrl: string): DockerChangeTransp
           source.on('data', (chunk: Buffer) => onChunk(chunk));
           source.once('end', () => finish(true));
           source.once('close', () => finish(true));
-          source.once('error', () => finish(false));
+          source.once('error', () => finish(false, true));
         };
         const req = httpRequest({
           socketPath,
@@ -269,7 +299,7 @@ export function createDockerChanges(deps: {
       return { container: name, id, outcome: outcome.done };
     }
 
-    const reason = reachesSafe(inspected);
+    const reason = await reachesSafe(inspected, json);
     if (reason !== undefined)
       throw new ControlPlaneSessionToolError(
         `exec is refused in ${name}: ${reason}, from where a command can reach stored secrets. Use the read operations, or a shell on the host.`,
@@ -298,13 +328,17 @@ export function createDockerChanges(deps: {
       throw new ControlPlaneSessionToolError('Docker returned an answer Verity cannot read.');
     const tail = createFrameTail();
     const timeoutSeconds = request.timeoutSeconds ?? 30;
-    const { ended } = await transport
+    const { ended, broken } = await transport
       .execStart(execId, AbortSignal.timeout(timeoutSeconds * 1000), (chunk) => tail.push(chunk))
       .catch((error: unknown) => {
         throw new ControlPlaneSessionToolError(
           `Docker did not start the command: ${error instanceof Error ? error.message : 'unknown failure'}.`,
         );
       });
+    if (broken === true)
+      throw new ControlPlaneSessionToolError(
+        'The connection to Docker broke while the command ran; it may still be running.',
+      );
     let state = await json(`/exec/${execId}/json`);
     // The daemon can report an exec as running for a moment after its output has ended.
     for (let attempt = 0; ended && state.Running === true && attempt < 5; attempt += 1) {

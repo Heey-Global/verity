@@ -233,7 +233,7 @@ export function createDockerTool(deps: {
           query.set('since', String(Date.parse(window.since) / 1000));
           query.set('until', String(Date.parse(window.until) / 1000));
         }
-        const { bytes } = await read(
+        const { bytes, truncated: cut } = await read(
           `/containers/${encodeURIComponent(request.container)}/logs?${query.toString()}`,
         );
         // Redact before cutting, then keep only whole newest lines: a cut inside a line could
@@ -243,7 +243,7 @@ export function createDockerTool(deps: {
         return {
           container: request.container,
           ...(window === undefined ? {} : { window }),
-          truncated: kept.length < output.length,
+          truncated: cut || kept.length < output.length,
           logs: kept,
         };
       }
@@ -264,7 +264,7 @@ export function createDockerTool(deps: {
           until: String(Math.floor(Date.parse(window.until) / 1000)),
           filters: JSON.stringify(filters),
         });
-        const { bytes } = await read(`/events?${query.toString()}`);
+        const { bytes, truncated: cut } = await read(`/events?${query.toString()}`);
         const records = bytes
           .toString('utf8')
           .split('\n')
@@ -279,7 +279,7 @@ export function createDockerTool(deps: {
         const kept = records.slice(-MAX_EVENTS);
         return {
           window,
-          truncated: records.length > kept.length,
+          truncated: cut || records.length > kept.length,
           events: kept.map((event) => {
             const actor = object(event.Actor);
             const attributes = object(actor.Attributes);

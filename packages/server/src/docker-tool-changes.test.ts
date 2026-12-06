@@ -24,14 +24,24 @@ function frame(text: string, stream: 1 | 2 = 1): Buffer {
   return Buffer.concat([header, body]);
 }
 
-function reader(container: Record<string, unknown>, exec: Record<string, unknown> = {}) {
-  const read = vi.fn<DockerRead>(async (path) => ({
+function reader(
+  container: Record<string, unknown>,
+  exec: Record<string, unknown> = {},
+  extra: Record<string, unknown> = {},
+) {
+  return vi.fn<DockerRead>(async (path) => ({
     bytes: Buffer.from(
-      JSON.stringify(path.startsWith('/exec/') ? exec : { Id: ID, Name: '/runner', ...container }),
+      JSON.stringify(
+        path.startsWith('/exec/')
+          ? exec
+          : (Object.entries(extra).find(([prefix]) => path.startsWith(prefix))?.[1] ??
+              (path === '/info' || path.startsWith('/volumes/')
+                ? {}
+                : { Id: ID, Name: '/runner', ...container })),
+      ),
     ),
     truncated: false,
   }));
-  return read;
 }
 
 function transport(overrides: Partial<DockerChangeTransport> = {}) {
@@ -114,11 +124,47 @@ describe('verity_docker changing operations', () => {
     ['a privileged container', { HostConfig: { Privileged: true } }],
     ['a host-PID container', { HostConfig: { PidMode: 'host' } }],
     ['a container with SYS_ADMIN', { HostConfig: { CapAdd: ['CAP_SYS_ADMIN'] } }],
+    [
+      'a parent of Docker storage',
+      { Mounts: [{ Type: 'bind', Source: '/var', Destination: '/v' }] },
+    ],
+    [
+      'a runtime directory',
+      { Mounts: [{ Type: 'bind', Source: '/run/containerd', Destination: '/c' }] },
+    ],
+    [
+      'a containerd socket',
+      { Mounts: [{ Type: 'bind', Source: '/x/containerd.sock', Destination: '/c' }] },
+    ],
+    ['a moved data root', { Mounts: [{ Type: 'bind', Source: '/data', Destination: '/d' }] }],
+    ['a namespace of another container', { HostConfig: { PidMode: 'container:verity-server' } }],
+    ['the host user namespace', { HostConfig: { UsernsMode: 'host' } }],
+    ['host devices', { HostConfig: { Devices: [{ PathOnHost: '/dev/sda' }] } }],
+    [
+      'a volume that binds the host root',
+      {
+        Mounts: [
+          {
+            Type: 'volume',
+            Name: 'rootfs',
+            Source: '/var/lib/docker/volumes/rootfs/_data',
+            Destination: '/r',
+          },
+        ],
+      },
+    ],
   ])('refuses exec in %s even after approval', async (_label, container) => {
     const write = transport();
     await expect(
       tool(
-        reader({ State: { Running: true }, Mounts: [], ...container }),
+        reader(
+          { State: { Running: true }, Mounts: [], ...container },
+          {},
+          {
+            '/info': { DockerRootDir: '/data/docker' },
+            '/volumes/rootfs': { Options: { type: 'none', o: 'bind', device: '/' } },
+          },
+        ),
         write,
       )({
         operation: 'exec',
@@ -129,16 +175,27 @@ describe('verity_docker changing operations', () => {
     expect(write.post).not.toHaveBeenCalled();
   });
 
-  it('runs exec in an ordinary container with a named volume', async () => {
+  // The rule must not lock out the containers diagnosis needs: project sandboxes mount their
+  // worktree and named volumes, which lie outside every protected place.
+  it('runs exec in a project container with its worktree and a named volume', async () => {
     const write = transport();
     await expect(
       tool(
         reader(
           {
             State: { Running: true },
-            Mounts: [{ Type: 'volume', Name: 'cache', Destination: '/c' }],
+            Mounts: [
+              { Type: 'bind', Source: '/srv/verity/worktrees/p1', Destination: '/workspace' },
+              {
+                Type: 'volume',
+                Name: 'cache',
+                Source: '/var/lib/docker/volumes/cache/_data',
+                Destination: '/c',
+              },
+            ],
           },
           { Running: false, ExitCode: 0 },
+          { '/volumes/cache': { Options: null } },
         ),
         write,
       )({ operation: 'exec', container: 'runner', command: ['ls'] }),

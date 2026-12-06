@@ -680,12 +680,16 @@ receives only the result:
   daemon reported for the name, through a fixed set of paths on the Docker
   socket; a Server that reaches Docker through a proxy does not offer them.
   `exec` is always refused, even when approved, in any container from which a
-  command could reach stored secrets: one that mounts the Safe's state or
-  control volume (the Safe gateway, which holds the master key, and the
-  Server, whose control socket can ask the Safe to release values), the
-  Docker socket, the host's root or Docker's storage, or that runs
-  privileged, in the host's PID namespace or with host capabilities. Status,
-  logs, stats, `inspect` and restarts of these containers stay possible.
+  command could reach stored secrets. The rule protects places, not container
+  names: a container may not mount the Safe's state or control volume (the
+  Safe gateway holds the master key; the Server's control socket can ask the
+  Safe to release values), any socket file, or a host path that contains or
+  lies within Docker's storage (as the daemon reports it) or a runtime socket
+  directory, directly or through a local volume bound to a host path; nor may
+  it run privileged, with host devices or host capabilities, or in the host's
+  or another container's process or user namespace. Project containers, which
+  mount their worktree and named volumes, keep `exec`. Status, logs, stats,
+  `inspect` and restarts of refused containers stay possible.
 - **Not offered:** creating containers, mounting volumes or host paths,
   privileged containers, copying files, deleting containers, images or volumes,
   and prune.
