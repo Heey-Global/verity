@@ -460,7 +460,9 @@ export function createDockerChanges(deps: {
       about(json),
       async (path) => {
         const value: unknown = JSON.parse((await about(read)(path)).bytes.toString('utf8'));
-        return Array.isArray(value) ? (value as unknown[]) : [];
+        // An answer that is not a list cannot show which containers hold the Safe.
+        if (!Array.isArray(value)) throw new Error('Unexpected container list');
+        return value as unknown[];
       },
       writableRoots,
       protectedPaths,

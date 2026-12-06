@@ -37,7 +37,9 @@ function reader(
           : (Object.entries(extra).find(([prefix]) => path.startsWith(prefix))?.[1] ??
               (path === '/info' || path.startsWith('/volumes/')
                 ? {}
-                : { Id: ID, Name: '/runner', ...container })),
+                : path.startsWith('/containers/json')
+                  ? []
+                  : { Id: ID, Name: '/runner', ...container })),
       ),
     ),
     truncated: false,
@@ -363,20 +365,37 @@ describe('verity_docker changing operations', () => {
     ).resolves.toMatchObject({ exitCode: 0 });
   });
 
+  it('refuses exec when the daemon does not list its containers', async () => {
+    const write = transport();
+    await expect(
+      tool(
+        reader(running, {}, { '/containers/json': { message: 'unexpected' } }),
+        write,
+      )({
+        operation: 'exec',
+        container: 'runner',
+        command: ['ls'],
+      }),
+    ).rejects.toThrow('could not check what runner can reach');
+    expect(write.post).not.toHaveBeenCalled();
+  });
+
   it('refuses exec when it cannot check what the container reaches', async () => {
     const read = vi.fn<DockerRead>(async (path) => {
       if (path.startsWith('/volumes/')) throw new DockerDiagnosticReadError(404);
       return {
         bytes: Buffer.from(
           JSON.stringify(
-            path === '/info' || path.startsWith('/containers/json')
+            path === '/info'
               ? {}
-              : {
-                  Id: ID,
-                  Name: '/runner',
-                  State: { Running: true },
-                  Mounts: [{ Type: 'volume', Name: 'gone', Destination: '/g' }],
-                },
+              : path.startsWith('/containers/json')
+                ? []
+                : {
+                    Id: ID,
+                    Name: '/runner',
+                    State: { Running: true },
+                    Mounts: [{ Type: 'volume', Name: 'gone', Destination: '/g' }],
+                  },
           ),
         ),
         truncated: false,
@@ -413,7 +432,13 @@ describe('verity_docker changing operations', () => {
     const states = [{ Running: true }, { Running: true }, { Running: false, ExitCode: 0 }];
     const read = vi.fn<DockerRead>(async (path) => ({
       bytes: Buffer.from(
-        JSON.stringify(path.startsWith('/exec/') ? states.shift() : { Id: ID, ...running }),
+        JSON.stringify(
+          path.startsWith('/exec/')
+            ? states.shift()
+            : path.startsWith('/containers/json')
+              ? []
+              : { Id: ID, ...running },
+        ),
       ),
       truncated: false,
     }));
@@ -465,7 +490,11 @@ describe('verity_docker changing operations', () => {
       return {
         bytes: Buffer.from(
           JSON.stringify(
-            path === '/info' || path.startsWith('/containers/json') ? {} : { Id: ID, ...running },
+            path === '/info'
+              ? {}
+              : path.startsWith('/containers/json')
+                ? []
+                : { Id: ID, ...running },
           ),
         ),
         truncated: false,
