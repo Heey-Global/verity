@@ -16,8 +16,9 @@ afterEach(() => mockLiveRefresh.clear());
 // that reports a stale result forever.
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { VerityApiError } from '@verity/mobile';
+import * as Clipboard from 'expo-clipboard';
 
-jest.mock('expo-clipboard', () => require('./support/settingsHarness').clipboardMock());
+jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn() }));
 jest.mock('react-native/Libraries/Linking/Linking', () =>
   require('./support/settingsHarness').linkingMock(),
 );
@@ -423,7 +424,8 @@ describe('settings/server-update', () => {
     expect(screen.queryByText('Update check unavailable')).toBeNull();
   });
 
-  it('installs exactly the digest the server offered', async () => {
+  it('shows, copies and installs exactly the digest the server offered', async () => {
+    const copyDigest = jest.mocked(Clipboard.setStringAsync).mockResolvedValueOnce(true);
     const requestServerUpdate = jest.fn().mockResolvedValue({
       updateId: 'update-1',
       state: 'preparing',
@@ -446,6 +448,20 @@ describe('settings/server-update', () => {
       }),
     );
     await render(<ServerUpdateScreen />);
+
+    const [repository, digest] = SERVER_IMAGE.split('@');
+    const disclosure = await screen.findByRole('button', { name: /Image digest/ });
+    expect(screen.getByText(`${digest.slice(0, 19)}…`)).toBeOnTheScreen();
+    expect(screen.queryByText(digest)).not.toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Copy digest' })).not.toBeOnTheScreen();
+
+    await fireEvent.press(disclosure);
+    expect(screen.getByText(repository)).toBeOnTheScreen();
+    expect(screen.getByText(digest)).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole('button', { name: 'Copy digest' }));
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeOnTheScreen();
+    expect(copyDigest).toHaveBeenCalledWith(SERVER_IMAGE);
+    expect(requestServerUpdate).not.toHaveBeenCalled();
 
     await fireEvent.press(await screen.findByLabelText(/^Install 1\.4\.0(,|$)/));
 

@@ -16,6 +16,7 @@ import {
   type ServerUpdateStatus,
   type VerityClient,
 } from '@verity/mobile';
+import * as Clipboard from 'expo-clipboard';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
@@ -31,6 +32,7 @@ import { ServerUpdateChannel } from './ServerUpdateChannel';
 import { ServerReleaseNotes } from './ServerReleaseNotes';
 import { SettingsPanel } from './SettingsChrome';
 import { settingsStyles as styles } from './settingsStyles';
+import { Disclosure } from '../ui/Disclosure';
 import { Button, Card, CardHead, HintBox, StatusTag, Text as UiText } from '../ui';
 
 // Cadence for asking whether an unanswered install request started anything.
@@ -468,14 +470,23 @@ function UpdateBlock({
       </UiText>
       {card.error !== null ? <HintBox title="Last error" message={card.error} /> : null}
       {action?.kind === 'install' ? (
-        <Button
-          label={action.label}
-          variant={action.primary ? 'primary' : 'secondary'}
-          loading={installing}
-          disabled={disabled || (busy && !installing)}
-          onPress={() => onInstall(action.targetDigest, action.idempotencyKey)}
-          fullWidth
-        />
+        <>
+          <Button
+            label={action.label}
+            variant={action.primary ? 'primary' : 'secondary'}
+            loading={installing}
+            disabled={disabled || (busy && !installing)}
+            onPress={() => onInstall(action.targetDigest, action.idempotencyKey)}
+            fullWidth
+          />
+          <Disclosure
+            key={action.targetDigest}
+            title="Image digest"
+            subtitle={shortImageDigest(action.targetDigest)}
+          >
+            <UpdateTargetDigest digest={action.targetDigest} />
+          </Disclosure>
+        </>
       ) : null}
       {action?.kind === 'retry' ? (
         <Button
@@ -491,6 +502,64 @@ function UpdateBlock({
       {card.notesVersion !== null ? (
         <ServerReleaseNotes client={client} version={card.notesVersion} />
       ) : null}
+    </View>
+  );
+}
+
+/** Splits "registry/repo@sha256:…" so the hash can stand on its own. */
+function splitImageReference(reference: string) {
+  const at = reference.lastIndexOf('@');
+  return at < 0
+    ? { repository: undefined, digest: reference }
+    : { repository: reference.slice(0, at), digest: reference.slice(at + 1) };
+}
+
+/** "sha256:5d0fd1ad47e9…" — enough to recognise the image at a glance. */
+function shortImageDigest(reference: string): string {
+  const { digest } = splitImageReference(reference);
+  const [algorithm, hash] = digest.split(':');
+  return hash ? `${algorithm}:${hash.slice(0, 12)}…` : digest;
+}
+
+function UpdateTargetDigest({ digest: reference }: { digest: string }) {
+  const [copyStatus, setCopyStatus] = useState<'copied' | 'failed'>();
+  const { repository, digest } = splitImageReference(reference);
+
+  async function copyDigest() {
+    try {
+      const copied = await Clipboard.setStringAsync(reference);
+      setCopyStatus(copied ? 'copied' : 'failed');
+    } catch {
+      setCopyStatus('failed');
+    }
+  }
+
+  return (
+    <View style={styles.digestBlock}>
+      {repository ? (
+        <UiText variant="bodySmall" selectable>
+          {repository}
+        </UiText>
+      ) : null}
+      <View style={styles.digestTile}>
+        <UiText variant="code" selectable>
+          {digest}
+        </UiText>
+      </View>
+      <View style={styles.updateLinks}>
+        <Button
+          label={copyStatus === 'copied' ? 'Copied' : 'Copy digest'}
+          icon={copyStatus === 'copied' ? 'check' : 'copy'}
+          size="compact"
+          variant="secondary"
+          onPress={() => void copyDigest()}
+        />
+        {copyStatus === 'failed' ? (
+          <UiText variant="bodySmall" accessibilityLiveRegion="polite">
+            Could not copy the digest.
+          </UiText>
+        ) : null}
+      </View>
     </View>
   );
 }

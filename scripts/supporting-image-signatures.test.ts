@@ -5,24 +5,44 @@ import { join } from 'node:path';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
 
-type Step = { name?: string; uses?: string; if?: string; run?: string };
-type Job = { permissions: Record<string, string>; env: Record<string, string>; steps: Step[] };
+type Step = {
+  id?: string;
+  name?: string;
+  uses?: string;
+  if?: string;
+  run?: string;
+  env?: Record<string, string>;
+};
+type Job = {
+  permissions: Record<string, string>;
+  env: Record<string, string>;
+  steps: Step[];
+  strategy?: { matrix: { include: { component: string; image: string }[] } };
+};
 const workflow = parse(readFileSync('.github/workflows/release.yml', 'utf8')) as {
   jobs: Record<string, Job>;
 };
 const digest = `sha256:${'a'.repeat(64)}`;
 
-for (const jobName of ['publish-sandbox', 'publish-toolkit', 'publish-project-relay']) {
+for (const jobName of [
+  'publish-sandbox',
+  'publish-toolkit',
+  'publish-project-relay',
+  'publish-preview-images',
+]) {
   describe(`${jobName} signatures`, () => {
     const job = workflow.jobs[jobName]!;
     const signing = job.steps.find((step) => step.name === 'Sign and verify published artifacts')!;
     const installer = job.steps.find((step) => step.name === 'Install release signature verifier')!;
     const publication = job.steps.find((step) => step.name?.startsWith('Publish ') && step.run)!;
-    const repositories = job.env.IMAGE_NAME
-      ? [job.env.IMAGE_NAME, job.env.IMAGE_NAME_NEW]
-          .filter((name): name is string => Boolean(name))
-          .map((name) => `${job.env.REGISTRY}/${name}`)
-      : [publication.run!.match(/image=(ghcr\.io\/\S+)/)![1]!];
+    const connector = job.strategy?.matrix.include.find((entry) => entry.component === 'connector');
+    const repositories = connector
+      ? [`${job.env.REGISTRY}/${connector.image}`]
+      : job.env.IMAGE_NAME
+        ? [job.env.IMAGE_NAME, job.env.IMAGE_NAME_NEW]
+            .filter((name): name is string => Boolean(name))
+            .map((name) => `${job.env.REGISTRY}/${name}`)
+        : [publication.run!.match(/image=(ghcr\.io\/\S+)/)![1]!];
 
     function run(overrides: Record<string, string> = {}) {
       const root = mkdtempSync(join(tmpdir(), 'verity-release-signatures-'));
@@ -42,9 +62,14 @@ for (const jobName of ['publish-sandbox', 'publish-toolkit', 'publish-project-re
             ...process.env,
             ...job.env,
             VERSION: '1.2.3',
+            GITHUB_OUTPUT: join(root, 'github-output'),
             PATH: `${root}:${process.env.PATH ?? ''}`,
             MOCK_LOG: log,
             MOCK_DIGEST: digest,
+            ...(connector && {
+              IMAGE_NAME: connector.image,
+              DIGEST: overrides.MOCK_DIGEST ?? digest,
+            }),
             ...overrides,
           },
         });
@@ -73,6 +98,27 @@ for (const jobName of ['publish-sandbox', 'publish-toolkit', 'publish-project-re
         );
       }
     });
+
+    if (jobName === 'publish-preview-images') {
+      it('verifies the published connector index before uploading its reference', () => {
+        expect(connector).toBeDefined();
+        expect(signing.if).toBe("matrix.component == 'connector'");
+        expect(installer.if).toBe(signing.if);
+        expect(signing.env).toEqual({
+          IMAGE_NAME: '${{ matrix.image }}',
+          DIGEST: '${{ steps.publish.outputs.digest }}',
+        });
+        expect(publication.id).toBe('publish');
+        expect(publication.run).toContain('echo "digest=$digest" >> "$GITHUB_OUTPUT"');
+        const record = job.steps.find((step) => step.name === 'Record immutable image reference')!;
+        expect(record.env?.DIGEST).toBe(signing.env?.DIGEST);
+        expect(record.run).toContain('reference="${REGISTRY}/${{ matrix.image }}@${DIGEST}"');
+
+        const upload = job.steps.find((step) => step.name === 'Upload immutable image reference')!;
+        expect(job.steps.indexOf(record)).toBeGreaterThan(job.steps.indexOf(signing));
+        expect(job.steps.indexOf(upload)).toBeGreaterThan(job.steps.indexOf(record));
+      });
+    }
 
     it('preserves toolkit artifact-only publication exclusions', () => {
       if (jobName === 'publish-toolkit') {
