@@ -270,6 +270,44 @@ describe('verity_docker changing operations', () => {
     expect(write.post).not.toHaveBeenCalled();
   });
 
+  it('refuses exec in a sandbox that also mounts the whole of a subpath volume', async () => {
+    const write = transport();
+    await expect(
+      createDockerTool({
+        read: reader(
+          {
+            State: { Running: true },
+            Config: { Labels: { 'verity.project-id': 'p1' } },
+            HostConfig: {
+              Mounts: [
+                {
+                  Type: 'volume',
+                  Source: 'verity-data',
+                  VolumeOptions: { Subpath: 'projects/p1' },
+                },
+              ],
+              Binds: ['verity-data:/all'],
+            },
+            Mounts: [{ Type: 'volume', Name: 'verity-data', Destination: '/work' }],
+          },
+          {},
+          {
+            '/containers/json': [
+              {
+                Id: 'c'.repeat(64),
+                Names: ['/verity'],
+                Labels: { 'com.docker.compose.project': 'verity' },
+                Mounts: [{ Type: 'volume', Name: 'verity-data', Destination: '/var/lib/verity' }],
+              },
+            ],
+          },
+        ),
+        changes: createDockerChanges({ transport: write, selfContainer: 'verity' }),
+      })({ operation: 'exec', container: 'sandbox', command: ['ls'] }),
+    ).rejects.toThrow('exec is refused');
+    expect(write.post).not.toHaveBeenCalled();
+  });
+
   it("keeps exec in a project sandbox on a subpath of Verity's data volume", async () => {
     await expect(
       createDockerTool({

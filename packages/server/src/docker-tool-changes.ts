@@ -286,16 +286,20 @@ async function reachesSafe(
   // or a bind inside the worktree root. Anything more is no exception, label or not.
   const isProject = typeof labels['verity.project-id'] === 'string';
   const requested = object(inspected.HostConfig).Mounts;
-  const subpathVolumes = new Set(
-    (Array.isArray(requested) ? (requested as unknown[]) : []).flatMap((entry) => {
-      const mount = object(entry);
-      const subpath = text(object(mount.VolumeOptions).Subpath);
-      const source = text(mount.Source);
-      return mount.Type === 'volume' && source !== null && subpath !== null && subpath !== ''
-        ? [source]
-        : [];
-    }),
-  );
+  // Exempt only volumes that every mount takes as a subpath; one whole mount opens it all.
+  const subpathVolumes = new Set<string>();
+  const wholeVolumes = new Set<string>();
+  for (const entry of Array.isArray(requested) ? (requested as unknown[]) : []) {
+    const mount = object(entry);
+    const source = text(mount.Source);
+    if (mount.Type !== 'volume' || source === null) continue;
+    const subpath = text(object(mount.VolumeOptions).Subpath);
+    (subpath !== null && subpath !== '' ? subpathVolumes : wholeVolumes).add(source);
+  }
+  const binds = object(inspected.HostConfig).Binds;
+  for (const bind of Array.isArray(binds) ? binds.map(String) : [])
+    wholeVolumes.add(bind.split(':', 1)[0]!);
+  for (const name of wholeVolumes) subpathVolumes.delete(name);
   const inWorktrees = (path: string): boolean =>
     writableRoots.some((root) => path === root || path.startsWith(`${root}/`));
   for (const entry of Array.isArray(inspected.Mounts) ? inspected.Mounts : []) {
