@@ -110,7 +110,11 @@ export async function resumeRetainedSandbox<T>(
       const admitted = await host.opts.admitImageOverride(inspect.image);
       const digest = admitted.split('@')[1];
       if (admitted !== inspect.image && (!digest || inspect.image.split('@')[1] !== digest)) {
-        throw new Error('Retained Sandbox image is not pinned to its verified digest');
+        // Older containers may record a release tag. Only resume if Docker
+        // maps the verified digest to the exact image ID this container uses.
+        const verified = await host.opts.docker.inspectImageIdentity?.(admitted);
+        if (!verified || verified.id !== inspect.imageId)
+          throw new Error('Retained Sandbox image does not match the verified digest');
       }
     }
     const activation = await reactivate(await host.relayBinding(project, generation, egress)).catch(

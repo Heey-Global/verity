@@ -3681,9 +3681,8 @@ export class ProvisionerImpl implements Provisioner {
           await intents.clear(intent.projectId);
           continue;
         }
-        const target =
-          project.imageOverrideRef ?? (await this.defaultImageRef().catch(() => undefined));
-        if (intent.version !== 1 || (target !== undefined && intent.targetImageRef !== target)) {
+        const target = project.imageOverrideRef;
+        if (intent.version !== 1 || (target && intent.targetImageRef !== target)) {
           await intents.clear(intent.projectId);
           continue;
         }
