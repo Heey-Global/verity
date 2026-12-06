@@ -643,7 +643,7 @@ it('rejects link touches at pickup and start while allowing free row space', asy
 
 it('allows pickup when the optional issue link has never mounted', async () => {
   const test = await setup('a', 160);
-  const excluded = (() => null) as unknown as AnimatedRef<ViewInstance>;
+  const excluded = uiRef(() => null);
   const row = (() => ({})) as AnimatedRef<ViewInstance>;
   const handle = (() => ({})) as AnimatedRef<ViewInstance>;
   const slot = (() => ({})) as AnimatedRef<ViewInstance>;
@@ -652,8 +652,7 @@ it('allows pickup when the optional issue link has never mounted', async () => {
   });
   const previous = jest.mocked(measure).getMockImplementation()!;
   jest.mocked(measure).mockImplementation((ref) => {
-    // Native measure converts the ref's result to a ShadowNode object; null throws.
-    if (Object.is(ref, excluded)) throw new TypeError('Value is null, expected an Object');
+    if (Object.is(ref, excluded)) return null;
     if ([handle, row, slot].some((candidate) => Object.is(ref, candidate))) return rect(280);
     return previous(ref);
   });
@@ -669,7 +668,7 @@ it('allows pickup when the optional issue link has never mounted', async () => {
     } as never);
   });
   expect(fail).not.toHaveBeenCalled();
-  expect(measure).not.toHaveBeenCalledWith(excluded);
+  expect(measure).toHaveBeenCalledWith(excluded);
   expect(test.hook.result.current.draggingId).toBe('b');
 });
 
@@ -697,24 +696,32 @@ it('rejects reorder diagnostics delivered from an earlier recording', async () =
   expect(exportGestureDiagnostics().events).toMatchObject([{ event: 'touch-down-hold' }]);
 });
 
+// Reanimated 4.7 maps native refs to objects in the UI runtime.
+function uiRef(getValue: () => object | null): AnimatedRef<ViewInstance> {
+  return {
+    get value() {
+      return getValue();
+    },
+  } as unknown as AnimatedRef<ViewInstance>;
+}
+
 // Native refs detach before passive registration cleanup runs.
 it.each(['handle', 'row'] as const)(
   'skips a registered row with a detached %s',
   async (detached) => {
     const test = await setup('a', 160);
     let mounted = false;
-    const row = (() =>
-      detached === 'row' && !mounted ? null : {}) as unknown as AnimatedRef<ViewInstance>;
-    const handle = (() =>
-      detached === 'handle' && !mounted ? null : {}) as unknown as AnimatedRef<ViewInstance>;
-    const slot = (() => ({})) as AnimatedRef<ViewInstance>;
+    const row = uiRef(() => (detached === 'row' && !mounted ? null : {}));
+    const handle = uiRef(() => (detached === 'handle' && !mounted ? null : {}));
+    const slot = uiRef(() => ({}));
     await act(() => {
       test.hook.result.current.register({ id: 'b', row, handle, slot });
     });
     const previous = jest.mocked(measure).getMockImplementation()!;
     jest.mocked(measure).mockImplementation((ref) => {
-      if (ref() === null) throw new TypeError('Value is null, expected an Object');
-      if ([row, handle, slot].some((candidate) => Object.is(ref, candidate))) return rect(280);
+      if ([row, handle, slot].some((candidate) => Object.is(ref, candidate))) {
+        return (ref as unknown as { value: object | null }).value ? rect(280) : null;
+      }
       return previous(ref);
     });
     const touch = async () =>
@@ -729,7 +736,7 @@ it.each(['handle', 'row'] as const)(
         } as never);
       });
     await touch();
-    expect(measure).not.toHaveBeenCalledWith(detached === 'row' ? row : handle);
+    expect(measure).toHaveBeenCalledWith(detached === 'row' ? row : handle);
     expect(test.hook.result.current.draggingId).toBeNull();
     mounted = true;
     await touch();
@@ -739,7 +746,7 @@ it.each(['handle', 'row'] as const)(
 
 it('skips detached drop slots while continuing a drag', async () => {
   const test = await setup('a', 160);
-  const slot = (() => null) as unknown as AnimatedRef<ViewInstance>;
+  const slot = uiRef(() => null);
   await act(() => {
     test.hook.result.current.register({
       id: 'b',
@@ -750,12 +757,12 @@ it('skips detached drop slots while continuing a drag', async () => {
   });
   const previous = jest.mocked(measure).getMockImplementation()!;
   jest.mocked(measure).mockImplementation((ref) => {
-    if (ref() === null) throw new TypeError('Value is null, expected an Object');
+    if (Object.is(ref, slot)) return null;
     return previous(ref);
   });
   await test.start();
   await test.move(300);
-  expect(measure).not.toHaveBeenCalledWith(slot);
+  expect(measure).toHaveBeenCalledWith(slot);
   expect(test.hook.result.current.draggingId).toBe('a');
   await test.end(false);
   expect(test.hook.result.current.draggingId).toBeNull();
@@ -763,8 +770,12 @@ it('skips detached drop slots while continuing a drag', async () => {
 
 it('ignores pickup after the viewport detaches', async () => {
   const test = await setup();
-  jest.mocked(test.hook.result.current.hostRef).mockReturnValue(null as never);
+  const { hostRef } = test.hook.result.current;
+  const previous = jest.mocked(measure).getMockImplementation()!;
+  jest
+    .mocked(measure)
+    .mockImplementation((ref) => (Object.is(ref, hostRef) ? null : previous(ref)));
   await test.start();
-  expect(measure).not.toHaveBeenCalledWith(test.hook.result.current.hostRef);
+  expect(measure).toHaveBeenCalledWith(hostRef);
   expect(test.hook.result.current.draggingId).toBeNull();
 });
