@@ -6536,8 +6536,6 @@ describe('ProvisionerImpl (#174)', () => {
   it('force-pulls the resolved image on recreate even when the image is already present (ADR 0004)', async () => {
     const id = await seedProject('active');
     const git = vi.fn(async () => ({ stdout: '', stderr: '' }));
-    // createContainer succeeds (image present) — no image_not_found. The pull
-    // must still happen because recreate force-pulls.
     const pullImage = vi.fn(async () => {});
     const { client: docker, calls: dockerCalls } = fakeDocker({
       pullImage,
@@ -6559,11 +6557,8 @@ describe('ProvisionerImpl (#174)', () => {
     const result = await provisioner.recreateContainer(id);
 
     expect(result.state).toBe('active');
-    // The force-pull happened with the resolved image ref, despite create
-    // never reporting image_not_found.
     expect(pullImage).toHaveBeenCalledOnce();
     expect(pullImage).toHaveBeenCalledWith('ghcr.io/heey-global/dev-base:2026.06');
-    // Single create — the force-pull precedes it, no on-demand retry.
     expect(dockerCalls.filter((c) => c.method === 'createContainer')).toHaveLength(1);
     expect(dockerCalls.map((c) => c.method)).toEqual([
       'stopContainer',
@@ -6917,10 +6912,7 @@ describe('ProvisionerImpl (#174)', () => {
     }
   });
 
-  // The app hides the button for a base-image project, but the flag is a public
-  // API field and the app cannot always know which of the two a project is (that
-  // depends on the clone carrying a `.devcontainer/`). So the server has to treat
-  // a rebuild with nothing to build as an ordinary recreate, not an error.
+  // The public API can request a rebuild even for a project with no devcontainer.
   it('forceRebuild is inert for a project on the base image', async () => {
     const id = await seedProject('active');
     await ctx.store.updateProjectSettings(id, { devcontainerEnabled: false });
@@ -6944,36 +6936,37 @@ describe('ProvisionerImpl (#174)', () => {
     expect(build).not.toHaveBeenCalled();
   });
 
-  it('does NOT force-pull on the normal provision path when the image is present (lazy path preserved, ADR 0004)', async () => {
+  it('uses the verified digest of a locally present image without pulling', async () => {
     const id = await seedProject();
     const { runner: git } = fakeGit([{ match: /clone/ }, { match: /set-url/ }]);
-    // createContainer succeeds (image present) → the lazy path must not pull.
+    const digest = `ghcr.io/heey-global/verity/verity-sandbox@sha256:${'a'.repeat(64)}`;
+    const resolveVerifiedImage = vi.fn().mockResolvedValue(digest);
     const pullImage = vi.fn(async () => {});
-    const { client: docker } = fakeDocker({
-      pullImage,
-      createdContainerId: 'cid-provisioned',
-    });
+    const { client: docker } = fakeDocker({ pullImage });
     const provisioner = createProvisioner({
       store: ctx.store,
       db: ctx.db,
       docker,
       projectTokenMint: async () => 'tok',
-      defaultImageRef: 'ghcr.io/heey-global/dev-base:2026.06',
+      defaultImageRef: resolveVerifiedImage,
       hostCloneRoot: '/data/dev',
       git,
       isDirectory: () => false,
     });
 
     const result = await provisioner.provision(id);
-    expect(result.state).toBe('active');
-    // Lazy path: no proactive pull on the happy path.
+    expect(result).toMatchObject({ state: 'active', imageRef: digest });
+    expect(resolveVerifiedImage).toHaveBeenCalledWith(true);
     expect(pullImage).not.toHaveBeenCalled();
   });
 
   it('keeps the running sandbox when replacement image preparation fails', async () => {
     const id = await seedProject('active', 'local');
     await ctx.store.recordProjectImageRef(id, 'ghcr.io/heey-global/dev-base:previous', null);
-    const git = vi.fn(async () => ({ stdout: '', stderr: '' }));
+    const defaultImageRef = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Sandbox image signature verification failed'))
+      .mockResolvedValue('ghcr.io/heey-global/dev-base:2026.06');
     const pullImage = vi.fn(async () => {
       throw new DockerError({
         kind: 'image_not_found',
@@ -6994,25 +6987,30 @@ describe('ProvisionerImpl (#174)', () => {
       db: ctx.db,
       docker,
       projectTokenMint: async () => 'tok',
-      defaultImageRef: 'ghcr.io/heey-global/dev-base:2026.06',
+      defaultImageRef,
       hostCloneRoot: '/var/lib/verity-dev',
       claudeConfigVolume: 'claude-config-verity',
       codexConfigVolume: 'codex-config-verity',
-      git,
-      isDirectory: (path) => !path.endsWith('/.devcontainer'),
+      git: vi.fn(async () => ({ stdout: '', stderr: '' })),
+      isDirectory: () => false,
     });
-
-    await expect(provisioner.recreateContainer(id, { forceRebuild: true })).rejects.toThrow(
+    const replace = () => provisioner.recreateContainer(id, { forceRebuild: true });
+    await expect(provisioner.recreateContainer(id)).rejects.toThrow(
+      'Sandbox image signature verification failed',
+    );
+    expect(pullImage).not.toHaveBeenCalled();
+    await expect(replace()).rejects.toThrow(
       /replacement image preparation failed.*image_not_found/,
     );
     expect(pullImage).toHaveBeenCalledOnce();
     expect(stopContainer).not.toHaveBeenCalled();
     expect(removeContainer).not.toHaveBeenCalled();
-    const row = await ctx.store.getProject(id);
-    expect(row?.state).toBe('active');
-    expect(row?.provisionError).toBeNull();
-    expect(row?.provisionWarning).toBeNull();
-    expect(row?.imageRef).toBe('ghcr.io/heey-global/dev-base:previous');
+    expect(await ctx.store.getProject(id)).toMatchObject({
+      state: 'active',
+      provisionError: null,
+      provisionWarning: null,
+      imageRef: 'ghcr.io/heey-global/dev-base:previous',
+    });
   });
 
   it.each(['turn', 'dev_server', 'preview', 'unknown'] as const)(

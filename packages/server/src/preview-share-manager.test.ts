@@ -268,7 +268,7 @@ describe('PreviewShareManager', () => {
     expect(resolveConnectorImage).not.toHaveBeenCalled();
   });
 
-  it('retries transient connector image resolution and caches a successful digest', async () => {
+  it('resolves the connector image for each new share', async () => {
     const { manager, resolveConnectorImage, store } = fixture();
     resolveConnectorImage.mockResolvedValueOnce(undefined).mockResolvedValue(digest);
     await expect(
@@ -279,7 +279,7 @@ describe('PreviewShareManager', () => {
     expect(resolveConnectorImage).toHaveBeenCalledTimes(2);
     store.listPublicPreviewShares.mockResolvedValueOnce([]);
     await manager.create({ devServerId: 'dev-1', pin: '123456', ttlSeconds: 3600 });
-    expect(resolveConnectorImage).toHaveBeenCalledTimes(2);
+    expect(resolveConnectorImage).toHaveBeenCalledTimes(3);
   });
   it('creates edge then a hardened generation-bound connector and activates the share', async () => {
     const { manager, docker, edge, store } = fixture();

@@ -194,7 +194,6 @@ export class PreviewShareManager {
   private readonly creations = new Map<string, Promise<void>>();
   private readonly lifecycleTails = new Map<string, Promise<void>>();
   private readonly now: () => Date;
-  private connectorImage: string | undefined;
 
   /** Announces every write that can change a project's share list. */
   readonly changes: ReturnType<typeof createPreviewShareChanges>;
@@ -1308,18 +1307,20 @@ export class PreviewShareManager {
     offline: boolean,
     staticMount?: ReturnType<PreviewShareManager['staticMount']>,
   ): Promise<void> {
-    await removeContainer(
-      this.options.docker,
-      share.connectorContainerId ?? share.connectorContainerName,
-    );
     const current = await this.options.store.getPublicPreviewShare(share.id);
     if (current?.state !== 'active') return;
     const project = await this.options.store.getProject(share.projectId);
     if (!project) return;
+    const image = await this.resolveConnectorImage();
+    if ((await this.options.store.getPublicPreviewShare(share.id))?.state !== 'active') return;
+    await removeContainer(
+      this.options.docker,
+      share.connectorContainerId ?? share.connectorContainerName,
+    );
     const id = await this.createConnector(
       share,
       (await this.previewSandbox(project, share.managedInstanceId)).containerName,
-      await this.resolveConnectorImage(),
+      image,
       staticMount,
       undefined,
       offline,
@@ -1421,12 +1422,10 @@ export class PreviewShareManager {
   }
 
   private async resolveConnectorImage(): Promise<string> {
-    if (this.connectorImage) return this.connectorImage;
     const image = await this.options.resolveConnectorImage();
     if (!image || !/@sha256:[a-f0-9]{64}$/i.test(image)) {
       throw new PreviewShareConflictError('preview connector image is temporarily unavailable');
     }
-    this.connectorImage = image;
     return image;
   }
 

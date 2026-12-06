@@ -20,8 +20,8 @@
   "packages/server/src/github.test.ts": 1651,
   "packages/server/src/mcp-gateway-route.test.ts": 2719,
   "packages/server/src/preview-share-manager.test.ts": 2967,
-  "packages/server/src/preview-share-manager.ts": 2109,
-  "packages/server/src/provisioner.test.ts": 13770,
+  "packages/server/src/preview-share-manager.ts": 2108,
+  "packages/server/src/provisioner.test.ts": 13768,
   "packages/server/src/provisioner.ts": 7573,
   "packages/server/src/runner-boundary-attestation.test.ts": 1611,
   "packages/server/src/self-update-live-smoke.ts": 3133,
@@ -47,7 +47,7 @@
   "packages/store/src/projects.test.ts": 1766,
   "packages/store/src/schema.ts": 2031,
   "packages/store/src/store.test.ts": 2605,
-  "scripts/ci-workflow.test.ts": 4538,
+  "scripts/ci-workflow.test.ts": 4529,
   "scripts/probes/project-egress/host-smoke.ts": 1523,
   "scripts/release-workflow.test.ts": 1808
 }

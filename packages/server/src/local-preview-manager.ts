@@ -260,6 +260,9 @@ export class LocalPreviewManager {
       (input.networkPort === undefined || existingPort === input.networkPort)
     )
       return existing;
+    const image = await this.options.resolveConnectorImage();
+    if (!image || !/@sha256:[a-f0-9]{64}$/i.test(image))
+      throw new PreviewShareConflictError('preview connector image is unavailable');
     if (existing) await this.stopInner(existing.id);
     const managed = this.options.reservedNetworkPorts?.() ?? new Set<number>();
     const port =
@@ -340,9 +343,6 @@ export class LocalPreviewManager {
       }
       await edge.listen(port, '0.0.0.0');
       state.edgeStarted = true;
-      const image = await this.options.resolveConnectorImage();
-      if (!image || !/@sha256:[a-f0-9]{64}$/i.test(image))
-        throw new PreviewShareConflictError('preview connector image is unavailable');
       const targetPort =
         input.targetPort === undefined
           ? undefined

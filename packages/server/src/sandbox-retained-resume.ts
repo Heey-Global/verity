@@ -25,6 +25,7 @@ const RUNNER_RUNTIME_TARGET = STANDARD_MOUNTS.runner.target;
 export interface RetainedResumeHost {
   opts: Pick<
     ProvisionerOptions,
+    | 'admitImageOverride'
     | 'sandboxDnsServers'
     | 'docker'
     | 'projectRelay'
@@ -99,6 +100,12 @@ export async function resumeRetainedSandbox<T>(
   let relayMissing = false;
   let sandboxStartAttempted = false;
   try {
+    if (inspect.image !== undefined && host.opts.admitImageOverride !== undefined) {
+      const admitted = await host.opts.admitImageOverride(inspect.image);
+      if (admitted !== inspect.image) {
+        throw new Error('Retained Sandbox image is not pinned to its verified digest');
+      }
+    }
     const activation = await reactivate(await host.relayBinding(project, generation, egress)).catch(
       (error: unknown) => {
         // The retained relay is adopted by its generation-derived name. When

@@ -10,6 +10,10 @@
  */
 
 export const SANDBOX_IMAGE_REPO = 'ghcr.io/heey-global/verity/verity-sandbox';
+export const OFFICIAL_SANDBOX_IMAGE_REPOS = [
+  SANDBOX_IMAGE_REPO,
+  'ghcr.io/heey-global/verity-sandbox',
+] as const;
 export const TOOLKIT_FEATURE_REPO = 'ghcr.io/heey-global/verity/verity-sandbox-toolkit';
 
 /**

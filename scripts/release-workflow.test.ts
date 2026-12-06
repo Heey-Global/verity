@@ -60,6 +60,7 @@ interface ReleaseWorkflow {
       steps: WorkflowStep[];
     };
     'build-preview-images': {
+      needs?: string[];
       strategy?: { matrix?: { include?: Array<Record<string, string>> } };
       steps: WorkflowStep[];
     };
@@ -212,18 +213,15 @@ describe('release relay digest output', () => {
     // structural. The sandbox image and toolkit Feature are not baked in, but a
     // released Server resolves BOTH at its OWN version instead of `:latest` —
     // so shipping a Server whose siblings failed to publish would point it at
-    // tags that do not exist. `self-update-gate` is the one dependency that is
-    // not a sibling artifact: it proves the live cutover (ADR 0008's release
-    // condition). It is listed here as well as on the siblings, so reading this
-    // job alone still shows the release gate. The Matrix connector is baked in
-    // like the relay, but since `build-server` no longer waits for its publish
-    // job, only this entry keeps its version tag ahead of the Server's.
+    // The dependency list holds the version tag until the release siblings
+    // and the live cutover gate have completed.
     expect(server.needs).toEqual([
       'release-please',
       'self-update-gate',
       'publish-project-relay',
       'publish-matrix-connector',
       'publish-sandbox',
+      'publish-preview-images',
       'publish-toolkit',
       'build-server',
     ]);
@@ -451,6 +449,8 @@ describe('multi-architecture runtime image publication', () => {
 
     const publish = workflow.jobs['publish-preview-images'];
     expect(publish.needs).toContain('build-preview-images');
+    expect(publish.needs).not.toContain('publish-server');
+    expect(build.needs).not.toContain('publish-server');
     const index = publish.steps.find(
       (step) => step.name === 'Publish multi-architecture preview index',
     );

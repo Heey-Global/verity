@@ -1,3 +1,5 @@
+import { OFFICIAL_SANDBOX_IMAGE_REPOS } from './sandbox-artifacts.js';
+import { isImageFromRepository } from './signed-release-images.js';
 import { openCodeProviderFor } from './opencode-access.js';
 import {
   devcontainerContentHash,
@@ -948,6 +950,7 @@ export interface ProvisionerOptions {
   /** Default image ref (centrally pinned, §19.5) for projects without an
    *  explicit `image_ref` override. */
   defaultImageRef: ProjectImageRefSource;
+  admitImageOverride?: ((ref: string, forceRefresh?: boolean) => Promise<string>) | undefined;
   /** GitHub App token minter for server-side repository operations. */
   projectTokenMint?: GitHubProjectTokenMint | undefined;
   forgeRepositoryAccess?:
@@ -3316,21 +3319,21 @@ export class ProvisionerImpl implements Provisioner {
               inspect !== null &&
               !Object.hasOwn(inspect.networks ?? {}, projectNetworkName(project.id)))
           ) {
-            // The protection switch changed since this Sandbox started, or Docker
-            // allocates new veth attachments after a stopped protected Sandbox while
-            // packet registrations are immutable: cold wake retains project data but
-            // retires the old network and creates a fresh generation in the current mode.
+            // Cold wake replaces the network when immutable packet registrations
+            // cannot be retained or protection has changed.
             return await replaceRetained('contract_mismatch');
           }
           if (fallbackReason !== undefined) {
-            // The retained object is no longer the exact Sandbox we put to sleep.
-            // Reuse the established replacement path rather than starting unknown
-            // Docker state or trying to repair its mounts in place.
             return await replaceRetained(fallbackReason);
           }
-          if (inspect === null || generation === undefined) {
+          if (inspect === null || generation === undefined)
             throw new Error('compatible retained Sandbox lost its identity');
-          }
+          if (
+            inspect.image &&
+            this.isManagedReleaseImage(inspect.image) &&
+            !inspect.image.includes('@')
+          )
+            return await replaceRetained('contract_mismatch');
 
           try {
             return await resumeRetainedSandbox(this.retainedResumeHost(), {
@@ -4779,7 +4782,10 @@ export class ProvisionerImpl implements Provisioner {
       replacementImage =
         rebuiltImage ?? (await this.resolveOrBuildImage(project, dirs, false, opts.initiator));
       if (!replacementImage.usesDevcontainerImage && this.opts.docker.pullImage !== undefined) {
-        await this.opts.docker.pullImage(replacementImage.imageRef);
+        const ref = replacementImage.imageRef;
+        if (!this.isManagedReleaseImage(ref) || !(await this.opts.docker.imageExists?.(ref))) {
+          await this.opts.docker.pullImage(ref);
+        }
       }
     } catch (cause) {
       if (opts.forceRebuild === true) {
@@ -6775,6 +6781,17 @@ export class ProvisionerImpl implements Provisioner {
               cause,
             );
           }
+          if (
+            !inspect.running &&
+            inspect.image !== spec.image &&
+            (this.isManagedReleaseImage(spec.image) ||
+              this.isManagedReleaseImage(inspect.image ?? ''))
+          ) {
+            throw new ProvisioningError(
+              'Retained sandbox does not use the verified image digest; recreate the sandbox to continue',
+              cause,
+            );
+          }
           containerId = inspect.id;
           reusedExisting = !inspect.running;
         } else {
@@ -7051,15 +7068,8 @@ export class ProvisionerImpl implements Provisioner {
     forceRebuild = false,
     initiator: AuditInitiator = UNKNOWN_INITIATOR,
   ): Promise<ProjectImage> {
-    // Resolve the CURRENT default digest (bypassing the resolver's staleness
-    // cache) so a freshly created — or recreated — container is pinned to the
-    // newest published image, not a digest the poll cache happened to hold. This
-    // is the one-shot provision/recreate path, so the extra registry lookup is
-    // cheap and keeps the container ref in sync with what the update checker
-    // resolves, avoiding a phantom "update available" on a brand-new project.
-    // `image_override_ref` is configuration; `image_ref` records what the last
-    // provisioning attempt actually selected. Only resolve the live default when
-    // no explicit override is configured.
+    // Resolve the configured image before using either the build or Docker cache.
+    // image_ref records the previous attempt and is not configuration.
     const configuredOverride = await this.opts.db
       .selectFrom('projects')
       .select('image_override_ref')
@@ -7067,7 +7077,10 @@ export class ProvisionerImpl implements Provisioner {
       .executeTakeFirst();
     const overrideRef = configuredOverride?.image_override_ref ?? null;
     const usesDefaultImage = overrideRef === null;
-    const baseImageRef = overrideRef ?? (await this.defaultImageRef(true));
+    const baseImageRef =
+      overrideRef === null
+        ? await this.defaultImageRef(true)
+        : await (this.opts.admitImageOverride?.(overrideRef, true) ?? overrideRef);
     const policy = await this.opts.db
       .selectFrom('project_settings')
       .select('devcontainer_enabled')
@@ -7412,37 +7425,27 @@ export class ProvisionerImpl implements Provisioner {
     };
   }
 
-  /** Create the container, pulling the image on demand when it's missing (ADR
-   *  0003 R6 / #299). Happy path (image already present) is a single create —
-   *  no proactive pull. On `image_not_found`, pull the pinned image, then retry
-   *  create ONCE; if the pull fails or the retry still can't find the image, the
-   *  original/typed DockerError propagates so `runContainerPhase`'s catch marks
-   *  the project `failed` with a clear `docker …` message. `conflict` (name
-   *  taken) is NOT handled here — it flows up to the caller's existing
-   *  inspect-and-reuse path.
-   *
-   *  `forcePull` (ADR 0004 — "Update & restart" must actively fetch): when set
-   *  AND `pullImage` is available, proactively pull the target image BEFORE the
-   *  first create, so a moved tag / updated image already present locally is
-   *  re-fetched (the ADR-0003 stale-image class). The recreate path passes
-   *  `true`; the normal provision path leaves it `false` and keeps its lazy
-   *  behavior (pull only on `image_not_found`). If `forcePull` is set but
-   *  `pullImage` is unavailable (an optional DockerClient capability), recreate
-   *  degrades to the lazy create-first path — best-effort, no hard failure. A
-   *  force-pull failure propagates as a DockerError → surfaced as a provision
-   *  failure. After a force-pull the
-   *  on-demand fallback would be redundant (we just pulled), so we don't retry
-   *  a second pull; a create that STILL reports `image_not_found` after a
-   *  successful force-pull surfaces the DockerError as-is. */
+  // Released images may reuse an already-verified digest on the daemon.
+  private isManagedReleaseImage(reference: string): boolean {
+    return (
+      this.opts.admitImageOverride !== undefined &&
+      OFFICIAL_SANDBOX_IMAGE_REPOS.some((repository) =>
+        isImageFromRepository(reference, repository),
+      )
+    );
+  }
+
   private async createContainerPullingIfMissing(
     spec: ContainerSpec,
     forcePull = false,
   ): Promise<CreateContainerResult> {
-    if (forcePull && this.opts.docker.pullImage !== undefined) {
-      // Proactive fetch of the target image (blocks until the stream ends). A
-      // failure here is a DockerError → provision failure. Having force-pulled,
-      // we go straight to create; a still-missing image surfaces below without
-      // a redundant second pull.
+    if (
+      forcePull &&
+      this.opts.docker.pullImage !== undefined &&
+      !(
+        this.isManagedReleaseImage(spec.image) && (await this.opts.docker.imageExists?.(spec.image))
+      )
+    ) {
       await this.opts.docker.pullImage(spec.image);
       return await this.opts.docker.createContainer(spec);
     }
@@ -7451,9 +7454,6 @@ export class ProvisionerImpl implements Provisioner {
     } catch (cause) {
       if (!(cause instanceof DockerError) || cause.kind !== 'image_not_found') throw cause;
       if (this.opts.docker.pullImage === undefined) throw cause;
-      // Pull the missing image (blocks until the stream ends), then retry create
-      // exactly once. A pull failure or a still-missing image after pull
-      // propagates as a DockerError → surfaced as a provision failure.
       await this.opts.docker.pullImage(spec.image);
       return await this.opts.docker.createContainer(spec);
     }
