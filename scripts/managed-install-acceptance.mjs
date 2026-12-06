@@ -274,10 +274,14 @@ export async function runAcceptance(phase, { api, state, pairingCode, pause = de
   const session = await json(api, `/sessions/${state.sessionId}`, { token: resumed.token });
   assert.equal(session.sessionId, state.sessionId, 'session identity changed after restart');
   assert.equal(session.projectId, 'verity-control');
-  assertCompletedTurn(await readHistory(api, resumed.token, state.sessionId), firstPrompt);
-  if (phase === 'verify-promoted-repair') return resumed;
-  if (phase === 'verify-repair') {
-    assertCompletedTurn(await readHistory(api, resumed.token, state.sessionId), secondPrompt);
+  const history = await readHistory(api, resumed.token, state.sessionId);
+  assertCompletedTurn(history, firstPrompt);
+  if (phase === 'verify-repair' || phase === 'verify-promoted-repair') {
+    assertCompletedTurn(history, secondPrompt);
+  }
+  if (phase === 'verify-promoted-repair') {
+    assertCompletedTurn(history, repairPrompt);
+    return resumed;
   }
   await runTurn(api, resumed, phase === 'verify-repair' ? repairPrompt : secondPrompt, pause);
   return resumed;

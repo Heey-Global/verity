@@ -238,6 +238,21 @@ for attempt in $(seq 1 120); do
   sleep 1
 done
 assert_isolated_daemon
+# The Updater opens its authenticated socket after startup reconciliation.
+# A socket file or a healthy Server alone can precede that reconciliation.
+for attempt in $(seq 1 120); do
+  if isolated_docker exec "$updater_id" node --input-type=module -e '
+    import { readFile } from "node:fs/promises";
+    import { readUpdaterDeployment, UPDATER_CONTROL_SOCKET } from "/app/packages/server/dist/self-update/updater-status.js";
+    const token = (await readFile(process.env.VERITY_UPDATER_TOKEN_FILE, "utf8")).trim();
+    const status = await readUpdaterDeployment({ socketPath: UPDATER_CONTROL_SOCKET, token, timeoutMs: 2000 });
+    if (!status.managed || status.spec.image !== process.argv[1]) process.exitCode = 1;
+  ' "$target_digest" >/dev/null 2>&1; then
+    break
+  fi
+  [[ "$attempt" != 120 ]] || { echo 'the Updater did not finish restart reconciliation' >&2; exit 1; }
+  sleep 1
+done
 verify_promoted_repair
 
 echo 'managed installation acceptance passed'
