@@ -3,9 +3,10 @@ import { z } from 'zod';
 import {
   DockerDiagnosticReadError,
   resolveRuntimeWindow,
-  runtimeWindowSchema,
+  type runtimeWindowSchema,
   type DockerRead,
 } from './runtime-diagnostics.js';
+import { dockerToolRequestSchema, type DockerToolRequest } from './docker-tool-request.js';
 import type { ControlPlaneSessionTools } from './control-diagnostics-tool.js';
 import type { ServerDeps } from './server-deps.js';
 import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
@@ -20,51 +21,6 @@ import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
  * The projection is the second half of the boundary: `inspect` would otherwise return each
  * container's environment, and Verity's own containers carry their credentials there.
  */
-
-/** A container name or ID; no path separators or query characters reach the daemon URL. */
-const container = z
-  .string()
-  .regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u, 'Use a container name or ID');
-
-export const dockerToolRequestSchema = z.discriminatedUnion('operation', [
-  z
-    .object({
-      operation: z.literal('list_containers'),
-      all: z.boolean().optional().describe('Include stopped containers'),
-    })
-    .strict(),
-  z.object({ operation: z.literal('inspect_container'), container }).strict(),
-  z
-    .object({
-      operation: z.literal('read_logs'),
-      container,
-      tail: z.number().int().min(1).max(1_000).optional().describe('Newest lines, default 200'),
-      window: runtimeWindowSchema.optional(),
-    })
-    .strict(),
-  z.object({ operation: z.literal('read_stats'), container }).strict(),
-  z
-    .object({
-      operation: z.literal('list_events'),
-      container: container.optional(),
-      window: runtimeWindowSchema.optional(),
-    })
-    .strict(),
-  z.object({ operation: z.literal('list_images') }).strict(),
-  z.object({ operation: z.literal('list_volumes') }).strict(),
-  z.object({ operation: z.literal('list_networks') }).strict(),
-  z.object({ operation: z.literal('read_disk_usage') }).strict(),
-]);
-export type DockerToolRequest = z.infer<typeof dockerToolRequestSchema>;
-export type DockerToolOperation = DockerToolRequest['operation'];
-
-/** Operations that only read daemon state. Every operation this module offers is one. */
-export const DOCKER_READ_OPERATIONS: ReadonlySet<DockerToolOperation> = new Set(
-  dockerToolRequestSchema.options.map((option) => option.shape.operation.value),
-);
-
-export const DOCKER_TOOL_DESCRIPTION =
-  'Control only. Read Docker state on this host through fixed operations: list_containers, inspect_container, read_logs (newest tail lines, default 200, at most 1000, optional window {since,until} of at most 24 hours), read_stats (one sample), list_events (window defaults to the last hour), list_images, list_volumes, list_networks and read_disk_usage. Each call shows the operator an approval card. Results are projections: environment variables come back as names only, and recognised credentials in logs, commands and labels are replaced with [REDACTED]. Logs of project containers can contain session content. Output is capped; truncation is stated. There is no shell, no exec, no create, copy, prune or delete.';
 
 const MAX_LOG_CHARS = 64 * 1024;
 const MAX_EVENTS = 256;
@@ -95,9 +51,15 @@ function seconds(value: unknown): string | null {
 function redact(value: string): string {
   return redactProcessStderr(value, {}, { startsAtLineBoundary: true });
 }
-function redactedRecord(value: unknown): Record<string, string> {
+const KEPT_LABEL = /^(?:com\.docker\.compose\.(?:project|service)|verity\.[a-z0-9.-]+)$/u;
+/** Values only of labels that name a container's role; others can carry credentials
+ *  (basic-auth hashes, webhook URLs) that no pattern recognises, so only their name stays. */
+function keptLabels(value: unknown): Record<string, string> {
   return Object.fromEntries(
-    Object.entries(object(value)).map(([key, entry]) => [key, redact(String(entry))]),
+    Object.entries(object(value)).map(([key, entry]) => [
+      key,
+      KEPT_LABEL.test(key) ? redact(String(entry)) : '[value omitted]',
+    ]),
   );
 }
 
@@ -145,7 +107,7 @@ function inspectProjection(value: Json) {
     environment: list(config.Env)
       .map((entry) => (typeof entry === 'string' ? entry.split('=', 1)[0]! : ''))
       .filter((name) => name.length > 0),
-    labels: redactedRecord(config.Labels),
+    labels: keptLabels(config.Labels),
     host: {
       runtime: text(host.Runtime),
       networkMode: text(host.NetworkMode),
@@ -227,8 +189,6 @@ function diskUsageProjection(value: Json) {
   };
 }
 
-const KEPT_LABEL = /^(?:com\.docker\.compose\.(?:project|service)|verity\.[a-z0-9.-]+)$/u;
-
 function bounded<T>(items: readonly T[]) {
   return { items: items.slice(0, MAX_ITEMS), truncated: items.length > MAX_ITEMS };
 }
@@ -239,8 +199,14 @@ export function createDockerTool(deps: { read: DockerRead; now?: () => number })
     return JSON.parse(bytes.toString('utf8')) as unknown;
   };
   const windowOf = (window: z.infer<typeof runtimeWindowSchema> | undefined) => {
+    const now = deps.now?.() ?? Date.now();
     try {
-      return resolveRuntimeWindow(window, deps.now?.() ?? Date.now());
+      const resolved = resolveRuntimeWindow(window, now);
+      // The daemon holds `/events` open until `until`; a window ending ahead of now would
+      // outlast the reader's timeout instead of answering.
+      return Date.parse(resolved.until) <= now
+        ? resolved
+        : resolveRuntimeWindow({ since: resolved.since, until: new Date(now).toISOString() }, now);
     } catch (error) {
       throw new ControlPlaneSessionToolError((error as Error).message);
     }
@@ -262,7 +228,7 @@ export function createDockerTool(deps: { read: DockerRead; now?: () => number })
                 state: text(item.State),
                 status: text(item.Status),
                 created: seconds(item.Created),
-                labels: redactedRecord(
+                labels: keptLabels(
                   Object.fromEntries(
                     Object.entries(labels).filter(([key]) => KEPT_LABEL.test(key)),
                   ),
@@ -420,6 +386,8 @@ export function createDockerTool(deps: { read: DockerRead; now?: () => number })
               : `Docker refused the request (status ${error.reason}).`,
         );
       }
+      // A defect in the projection is Verity's, not the daemon's; let the gateway report it.
+      if (error instanceof TypeError || error instanceof RangeError) throw error;
       throw new ControlPlaneSessionToolError('Docker could not be reached.');
     }
   };

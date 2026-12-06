@@ -1,11 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  createDockerTool,
-  createServerDockerTool,
-  demultiplexDockerLogs,
-  DOCKER_READ_OPERATIONS,
-  dockerToolRequestSchema,
-} from './docker-tool.js';
+import { createDockerTool, createServerDockerTool, demultiplexDockerLogs } from './docker-tool.js';
+import { DOCKER_READ_OPERATIONS, dockerToolRequestSchema } from './docker-tool-request.js';
 import { DockerDiagnosticReadError, type DockerRead } from './runtime-diagnostics.js';
 import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
 
@@ -38,10 +33,13 @@ function frame(stream: 1 | 2, text: string): Buffer {
 }
 
 describe('verity_docker', () => {
-  it('offers only read operations, so a standing read grant can never cover a change', () => {
-    expect([...DOCKER_READ_OPERATIONS].sort()).toEqual(
-      dockerToolRequestSchema.options.map((option) => option.shape.operation.value).sort(),
-    );
+  // A standing read grant covers DOCKER_READ_OPERATIONS. An operation added to the schema
+  // fails here until someone decides whether it reads; a derived list would let a restart
+  // slip under that grant without anyone choosing it.
+  it('classifies every operation it offers', () => {
+    for (const option of dockerToolRequestSchema.options) {
+      expect(DOCKER_READ_OPERATIONS.has(option.shape.operation.value)).toBe(true);
+    }
   });
 
   it('returns environment names without their values', async () => {
@@ -70,6 +68,7 @@ describe('verity_docker', () => {
       name: 'verity-server',
       environment: ['DATABASE_URL', 'GITHUB_TOKEN'],
       mounts: [{ type: 'volume', source: 'data', destination: '/data', readOnly: false }],
+      labels: { 'verity.role': 'server', leaked: '[value omitted]' },
     });
     // The whole point of the projection: neither the value nor a credential elsewhere survives.
     expect(serialized).not.toContain('hunter2');
@@ -177,6 +176,15 @@ describe('verity_docker', () => {
         window: { since: '2026-12-04T00:00:00Z', until: '2026-12-06T00:00:00Z' },
       }),
     ).rejects.toThrow(ControlPlaneSessionToolError);
+  });
+
+  it('ends an event window at the present, where the daemon answers at once', async () => {
+    const read = reader({ '/events': '' });
+    await createDockerTool({ read, now: () => NOW })({
+      operation: 'list_events',
+      window: { since: '2026-12-06T11:00:00Z', until: '2026-12-06T12:00:30Z' },
+    });
+    expect(new URLSearchParams(read.paths[0]!.split('?')[1]).get('until')).toBe(String(NOW / 1000));
   });
 
   it('checks the Control caller again before it reaches the daemon', async () => {

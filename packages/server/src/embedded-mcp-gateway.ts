@@ -36,7 +36,7 @@ type EmbeddedMcpGatewayContext = Pick<
   };
 
 export function createEmbeddedMcpGateway(
-  config: Pick<EmbeddedServerConfig, 'runnerSupervisor' | 'dataVolumeRoot'>,
+  config: Pick<EmbeddedServerConfig, 'runnerSupervisor' | 'dataVolumeRoot' | 'dockerBaseUrl'>,
   db: Kysely<Database>,
   {
     secretAuditLog,
@@ -140,7 +140,8 @@ export function createEmbeddedMcpGateway(
       projectId === CONTROL_PLANE_RUNNER_PROJECT_ID
         ? [
             'verity_diagnostics',
-            'verity_docker',
+            // Served by the Server's daemon access; without it every card would end in failure.
+            ...(config.dockerBaseUrl === undefined ? [] : (['verity_docker'] as const)),
             'verity_list_sessions',
             'verity_session_handoff',
             'verity_session_progress',

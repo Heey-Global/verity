@@ -30,7 +30,7 @@ import {
 import { GOOGLE_DRIVE_TOOL_DESCRIPTION, googleDriveRequestSchema } from './google-drive-request.js';
 import { googleContactsRequestSchema } from './google-contacts.js';
 import * as networkShare from './network-share-request.js';
-import { DOCKER_TOOL_DESCRIPTION, dockerToolRequestSchema } from './docker-tool.js';
+import { DOCKER_TOOL_DESCRIPTION, dockerToolRequestSchema } from './docker-tool-request.js';
 import { googleCalendarRequestSchema } from './google-calendar.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { KnowledgeError } from '@verity/store';
