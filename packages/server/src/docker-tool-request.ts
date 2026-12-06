@@ -39,6 +39,35 @@ export const dockerToolRequestSchema = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('list_volumes') }).strict(),
   z.object({ operation: z.literal('list_networks') }).strict(),
   z.object({ operation: z.literal('read_disk_usage') }).strict(),
+  z.object({ operation: z.literal('restart_container'), container }).strict(),
+  z.object({ operation: z.literal('stop_container'), container }).strict(),
+  z.object({ operation: z.literal('start_container'), container }).strict(),
+  z
+    .object({
+      operation: z.literal('exec'),
+      container,
+      // An argument list, run without a shell unless the list itself names one; the card
+      // shows it exactly as it will run.
+      command: z
+        .array(
+          z
+            .string()
+            .min(1)
+            .max(4_096)
+            .refine((part) => !part.includes('\0'), 'Arguments cannot contain NUL'),
+        )
+        .min(1)
+        .max(64)
+        .describe('Program and arguments, e.g. ["df", "-h"]'),
+      timeoutSeconds: z
+        .number()
+        .int()
+        .min(1)
+        .max(300)
+        .optional()
+        .describe('Stop waiting after this many seconds, default 30'),
+    })
+    .strict(),
 ]);
 export type DockerToolRequest = z.infer<typeof dockerToolRequestSchema>;
 export type DockerToolOperation = DockerToolRequest['operation'];
@@ -59,5 +88,13 @@ export const DOCKER_READ_OPERATIONS: ReadonlySet<DockerToolOperation> = new Set(
   'read_disk_usage',
 ]);
 
+/** Operations that change a container. Each one needs its own card; no grant covers them. */
+export const DOCKER_CHANGE_OPERATIONS: ReadonlySet<DockerToolOperation> = new Set([
+  'restart_container',
+  'stop_container',
+  'start_container',
+  'exec',
+]);
+
 export const DOCKER_TOOL_DESCRIPTION =
-  'Control only. Read Docker state on this host through fixed operations: list_containers, inspect_container, read_logs (newest tail lines, default 200, at most 1000, optional window {since,until} of at most 24 hours), read_stats (one sample), list_events (window defaults to the last hour), list_images, list_volumes, list_networks and read_disk_usage. Each call shows the operator an approval card. Results are projections: environment variables come back as names only, and recognised credentials in logs, commands and labels are replaced with [REDACTED]. Logs of project containers can contain session content. Output is capped; truncation is stated. There is no shell, no exec, no create, copy, prune or delete.';
+  "Control only. Docker on this host through fixed operations. Reading: list_containers, inspect_container, read_logs (newest tail lines, default 200, at most 1000, optional window {since,until} of at most 24 hours), read_stats (one sample), list_events (window defaults to the last hour), list_images, list_volumes, list_networks and read_disk_usage. Changing: restart_container, stop_container, start_container, and exec with an argument list (no shell unless you name one, timeoutSeconds default 30, at most 300; on timeout Verity stops waiting but cannot stop the process). exec is refused in containers that mount the Safe's state or control volume (the Safe gateway and the Server), even when approved. Each call shows the operator an approval card. Results are projections: environment variables come back as names only, and recognised credentials in logs, exec output, commands and labels are replaced with [REDACTED]. Logs of project containers can contain session content. Output is capped; truncation is stated. There is no create, copy, prune or delete.";

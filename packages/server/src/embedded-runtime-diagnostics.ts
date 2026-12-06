@@ -10,6 +10,7 @@ import type { SessionStorage } from './session-storage.js';
 import type { RunnerCacheStorage } from './runner-cache-storage.js';
 import { createDiagnosticDockerRead, createRuntimeDiagnostics } from './runtime-diagnostics.js';
 import { createDockerTool } from './docker-tool.js';
+import { createDockerChanges, createDockerChangeTransport } from './docker-tool-changes.js';
 import { databaseStorageBytes } from './embedded-build-storage.js';
 import { readNativeReclamation } from './storage-reclamation.js';
 import { sessionStorageDiagnostics } from './session-storage.js';
@@ -100,5 +101,11 @@ export function installEmbeddedDockerExecDiagnostics(app: FastifyInstance): void
 export function createEmbeddedDockerTool(dockerBaseUrl: string | undefined) {
   return dockerBaseUrl === undefined
     ? undefined
-    : createDockerTool({ read: createDiagnosticDockerRead(dockerBaseUrl) });
+    : createDockerTool({
+        read: createDiagnosticDockerRead(dockerBaseUrl),
+        changes: createDockerChanges({
+          read: createDiagnosticDockerRead(dockerBaseUrl),
+          transport: createDockerChangeTransport(dockerBaseUrl),
+        }),
+      });
 }

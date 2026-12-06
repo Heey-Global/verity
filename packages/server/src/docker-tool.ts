@@ -1,4 +1,3 @@
-import { redactProcessStderr } from '@verity/store';
 import { z } from 'zod';
 import {
   DockerDiagnosticReadError,
@@ -7,9 +6,23 @@ import {
   type DockerRead,
 } from './runtime-diagnostics.js';
 import { dockerToolRequestSchema, type DockerToolRequest } from './docker-tool-request.js';
+import type { DockerChangeRequest } from './docker-tool-changes.js';
 import type { ControlPlaneSessionTools } from './control-diagnostics-tool.js';
 import type { ServerDeps } from './server-deps.js';
 import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
+import {
+  count,
+  demultiplexDockerLogs,
+  keptLabels,
+  KEPT_LABEL,
+  list,
+  newestWholeLines,
+  object,
+  redact,
+  seconds,
+  text,
+  type Json,
+} from './docker-tool-output.js';
 
 /**
  * `verity_docker`: fixed Docker operations for the Control session, run by the Server on the
@@ -17,66 +30,14 @@ import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
  * daemon itself; it names an operation and a container, and receives a projection of the
  * daemon's answer with environment values and recognised credentials removed.
  *
- * Every operation here is a GET through {@link DockerRead}, which cannot issue anything else.
- * The projection is the second half of the boundary: `inspect` would otherwise return each
+ * Read operations are GETs through {@link DockerRead}, which cannot issue anything else; the
+ * changing operations live in `docker-tool-changes.ts`, behind their own fixed paths. The
+ * projection is the second half of the boundary: `inspect` would otherwise return each
  * container's environment, and Verity's own containers carry their credentials there.
  */
 
-const MAX_LOG_CHARS = 64 * 1024;
 const MAX_EVENTS = 256;
 const MAX_ITEMS = 500;
-
-type Json = Record<string, unknown>;
-
-function object(value: unknown): Json {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Json)
-    : {};
-}
-function list(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
-}
-function text(value: unknown): string | null {
-  return typeof value === 'string' ? value : null;
-}
-function count(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
-function seconds(value: unknown): string | null {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0
-    ? new Date(value * 1000).toISOString()
-    : null;
-}
-/** One value from daemon output, with recognised credentials removed. */
-function redact(value: string): string {
-  return redactProcessStderr(value, {}, { startsAtLineBoundary: true });
-}
-const KEPT_LABEL = /^(?:com\.docker\.compose\.(?:project|service)|verity\.[a-z0-9.-]+)$/u;
-/** Values only of labels that name a container's role; others can carry credentials
- *  (basic-auth hashes, webhook URLs) that no pattern recognises, so only their name stays. */
-function keptLabels(value: unknown): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(object(value)).map(([key, entry]) => [
-      key,
-      KEPT_LABEL.test(key) ? redact(String(entry)) : '[value omitted]',
-    ]),
-  );
-}
-
-/** Daemon output arrives as multiplexed frames unless the container has a TTY. */
-export function demultiplexDockerLogs(bytes: Buffer): string {
-  const framed =
-    bytes.length >= 8 && bytes[0]! <= 2 && bytes[1] === 0 && bytes[2] === 0 && bytes[3] === 0;
-  if (!framed) return bytes.toString('utf8');
-  const parts: Buffer[] = [];
-  let offset = 0;
-  while (offset + 8 <= bytes.length) {
-    const size = bytes.readUInt32BE(offset + 4);
-    parts.push(bytes.subarray(offset + 8, Math.min(bytes.length, offset + 8 + size)));
-    offset += 8 + size;
-  }
-  return Buffer.concat(parts).toString('utf8');
-}
 
 function inspectProjection(value: Json) {
   const config = object(value.Config);
@@ -196,7 +157,12 @@ function bounded<T>(items: readonly T[]) {
 /** The daemon did not answer: a refused connection, a timeout, or `fetch failed`. */
 class DockerUnreachable extends Error {}
 
-export function createDockerTool(deps: { read: DockerRead; now?: () => number }) {
+export function createDockerTool(deps: {
+  read: DockerRead;
+  /** The changing operations; absent where the Server cannot change containers. */
+  changes?: ((request: DockerChangeRequest) => Promise<unknown>) | undefined;
+  now?: () => number;
+}) {
   // Transport failures are classified here, where they happen: `fetch` reports an unreachable
   // daemon as a TypeError, which elsewhere means a defect in this module.
   const read: DockerRead = async (path) => {
@@ -273,12 +239,7 @@ export function createDockerTool(deps: { read: DockerRead; now?: () => number })
         // Redact before cutting, then keep only whole newest lines: a cut inside a line could
         // leave a credential without the prefix that identifies it.
         const output = redact(demultiplexDockerLogs(bytes));
-        let kept = output;
-        if (kept.length > MAX_LOG_CHARS) {
-          const tail = kept.slice(-MAX_LOG_CHARS);
-          const start = tail.indexOf('\n');
-          kept = start === -1 ? '' : tail.slice(start + 1);
-        }
+        const kept = newestWholeLines(output);
         return {
           container: request.container,
           ...(window === undefined ? {} : { window }),
@@ -379,6 +340,13 @@ export function createDockerTool(deps: { read: DockerRead; now?: () => number })
         };
       case 'read_disk_usage':
         return diskUsageProjection(object(await json('/system/df')));
+      case 'restart_container':
+      case 'stop_container':
+      case 'start_container':
+      case 'exec':
+        if (deps.changes === undefined)
+          throw new ControlPlaneSessionToolError('This Server cannot change containers.');
+        return deps.changes(request);
     }
   };
 

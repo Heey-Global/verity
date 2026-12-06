@@ -673,10 +673,17 @@ receives only the result:
   window, and the lists of images, volumes and networks plus disk usage. These
   go through the GET-only transport of the diagnostics snapshot, capped at
   512 KiB per answer.
-- **Changing**, in a later step: restart, stop and start a container, and `exec`
-  with an argument list (no shell string) under a time limit. `exec` in the
-  Safe's container, `verity-agent-gateway`, is always refused, even when
-  approved, because that container holds the master key.
+- **Changing:** restart, stop and start a container, and `exec` with an
+  argument list, without a TTY, under a time limit of at most five minutes. The
+  daemon cannot stop an `exec`, so at the limit Verity stops waiting and says
+  the command may still run. These operations act on the container ID the
+  daemon reported for the name, through a fixed set of paths on the Docker
+  socket; a Server that reaches Docker through a proxy does not offer them.
+  `exec` is always refused, even when approved, in any container that mounts
+  the Safe's state or control volume. That is the Safe gateway, which holds
+  the master key, and the Server, whose control socket can ask the Safe to
+  release values. Status, logs, stats, `inspect` and restarts of both stay
+  possible.
 - **Not offered:** creating containers, mounting volumes or host paths,
   privileged containers, copying files, deleting containers, images or volumes,
   and prune.
