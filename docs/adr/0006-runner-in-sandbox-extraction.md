@@ -694,8 +694,9 @@ receives only the result:
     through a local volume whose device is a host path;
   - can write a host path outside the root Verity keeps project worktrees in,
     since a cron entry or setuid binary there would make a command host root;
-  - runs privileged, without seccomp or AppArmor, or with host devices, device
-    rules, capabilities beyond Docker's defaults or a writable `/proc/sys`;
+  - runs privileged, without seccomp, AppArmor or SELinux confinement, or with
+    host devices (also as a volume's device), device rules, capabilities
+    beyond Docker's defaults or a writable `/proc/sys`;
   - shares the host's or another container's process, IPC, user or
     network namespace, or any other container shares one of its own.
 

@@ -268,6 +268,11 @@ describe('verity_docker changing operations', () => {
     ],
     ['writable kernel settings', { HostConfig: { SecurityOpt: ['systempaths=unconfined'] } }],
     ['no seccomp profile', { HostConfig: { SecurityOpt: ['seccomp=unconfined'] } }],
+    ['no SELinux label', { HostConfig: { SecurityOpt: ['label=disable'] } }],
+    [
+      'a read-only volume on a host disk',
+      { Mounts: [{ Type: 'volume', Name: 'disk', Destination: '/d', RW: false }] },
+    ],
     [
       'cleared read-only paths',
       { HostConfig: { ReadonlyPaths: [], MaskedPaths: ['/proc/kcore'] } },
@@ -330,6 +335,7 @@ describe('verity_docker changing operations', () => {
               },
             ],
             '/volumes/rootfs': { Options: { type: 'none', o: 'bind', device: '/' } },
+            '/volumes/disk': { Options: { type: 'ext4', device: '/dev/sda1' } },
             '/volumes/storage': {
               Options: { type: 'none', o: 'rbind', device: '/var/lib/docker' },
             },

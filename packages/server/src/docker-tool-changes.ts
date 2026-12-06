@@ -114,8 +114,12 @@ async function reachesSafe(
   if (securityOpt.some((option) => /^systempaths[=:]unconfined$/u.test(option)))
     return "it can write the kernel's settings";
   // Without seccomp or AppArmor the kernel's whole surface is open to the default capabilities.
-  if (securityOpt.some((option) => /^(?:seccomp|apparmor)[=:]unconfined$/u.test(option)))
-    return 'it runs without seccomp or AppArmor';
+  if (
+    securityOpt.some((option) =>
+      /^(?:(?:seccomp|apparmor)[=:]unconfined|label[=:]disable)$/u.test(option),
+    )
+  )
+    return 'it runs without seccomp, AppArmor or SELinux confinement';
   // The same, set through the API: Docker reports both lists for every container it runs.
   if (
     (Array.isArray(host.ReadonlyPaths) && !host.ReadonlyPaths.map(String).includes('/proc/sys')) ||
@@ -220,6 +224,8 @@ async function reachesSafe(
       const options = object(object(await json(`/volumes/${encodeURIComponent(name)}`)).Options);
       const device = text(options.device);
       // Whatever the mount options say (bind, rbind), an absolute device is a host path.
+      // A block device holds a whole host filesystem, Docker's storage possibly included.
+      if (device?.startsWith('/dev/') === true) return 'it mounts a host device';
       if (device?.startsWith('/') === true) sources.push(normal(device));
     }
     if (
