@@ -649,8 +649,8 @@ async function main(): Promise<void> {
   // available" signal now follows the Server upgrade rather than a sandbox image
   // published ahead of it — which is the point: an image newer than this
   // Server's bundled toolkit is precisely the one it cannot attest.
-  const sandboxReleasePin = releasePinnedRef(SANDBOX_IMAGE_REPO, 'v');
-  const previewReleasePin = releasePinnedRef(PREVIEW_CONNECTOR_IMAGE_REPO, 'v');
+  const sandboxReleasePin = releasePinnedRef(SANDBOX_IMAGE_REPO, 'v', SERVER_VERSION);
+  const previewReleasePin = releasePinnedRef(PREVIEW_CONNECTOR_IMAGE_REPO, 'v', SERVER_VERSION);
   const toolkitFeatureTag =
     releasePinnedRef(TOOLKIT_FEATURE_REPO, '') ?? DEFAULT_TOOLKIT_FEATURE_TAG;
   const sandboxRepositories = OFFICIAL_SANDBOX_IMAGE_REPOS.map((repository) => ({
