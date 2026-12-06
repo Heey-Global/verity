@@ -429,34 +429,27 @@ EOF
   # one of the latter. Treating that host as a first migration would fence the
   # legacy Server, and on failure restore it beside a still-running managed
   # Server — two Servers sharing the socket, the data volume and the database.
-  if ! managed_candidates="$(docker ps -a --filter name=^/verity-managed-server --format '{{.Names}}')"; then
+  managed_inventory() {
+    local names
+    names="$(docker ps -a --filter name=^/verity-managed-server --format '{{.Names}}')" || return 1
+    # Match the Gateway's routable generation names and ignore unrelated
+    # containers sharing the prefix. Compare in stable order across bootstrap.
+    printf '%s\n' "$names" | awk -F '-g' '
+      /^verity-managed-server$/ { print }
+      /^verity-managed-server-g[1-9][0-9]*$/ && $2 + 0 <= 2147483647 { print }
+    ' | sort
+  }
+  if ! managed_candidates="$(managed_inventory)"; then
     printf '%s\n' 'verity-compose: Docker state could not be inspected; refusing managed migration' >&2
     exit 70
   fi
   managed_name=''
   multiple_servers=0
-  for candidate in $managed_candidates; do
-    suffix="${candidate#verity-managed-server}"
-    case "$suffix" in
-      '') ;;
-      -g*)
-        digits="${suffix#-g}"
-        case "$digits" in
-          '' | *[!0-9]* | 0*) continue ;;
-        esac
-        # The bound managed-gateway.ts:84 puts on a routable generation host. A name
-        # it would refuse to route to is not this deployment's Server.
-        [ "${#digits}" -le 10 ] && [ "$digits" -le 2147483647 ] || continue
-        ;;
-      # Anything else merely shares the prefix and is not ours.
-      *) continue ;;
-    esac
-    if [ -n "$managed_name" ]; then
-      multiple_servers=1
-      break
-    fi
-    managed_name="$candidate"
-  done
+  case "$managed_candidates" in
+    *'
+'*) multiple_servers=1 ;;
+    *) managed_name="$managed_candidates" ;;
+  esac
   if [ "$multiple_servers" -eq 1 ]; then
     . "$script_dir/verity-repair-server-selection"
     if ! repair_lock_update_journal; then
@@ -485,7 +478,7 @@ EOF
       exit 70
     fi
   else
-    if ! refreshed_candidates="$(docker ps -a --filter name=^/verity-managed-server --format '{{.Names}}')" ||
+    if ! refreshed_candidates="$(managed_inventory)" ||
       [ "$refreshed_candidates" != "$managed_candidates" ]; then
       printf '%s\n' 'verity-compose: managed Server inventory changed during bootstrap; retry after checking update status' >&2
       exit 70
