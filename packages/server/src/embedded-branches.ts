@@ -23,7 +23,12 @@ interface EmbeddedBranchRuntime {
 export function createEmbeddedBranches(
   config: Pick<
     EmbeddedServerConfig,
-    'repoDir' | 'hostCloneRoot' | 'dockerBaseUrl' | 'controlPlaneRunner' | 'dataVolume'
+    | 'repoDir'
+    | 'hostCloneRoot'
+    | 'dockerBaseUrl'
+    | 'controlPlaneRunner'
+    | 'dataVolume'
+    | 'admitProjectImageOverride'
   >,
   eventStore: Pick<
     EventStore,
@@ -71,6 +76,7 @@ export function createEmbeddedBranches(
                       {
                         docker,
                         templateContainer: containerName,
+                        admitImage: config.admitProjectImageOverride,
                         fallback: async () => ({
                           imageId:
                             typeof runtime.defaultProjectImage === 'function'
@@ -146,6 +152,7 @@ export function createEmbeddedBranches(
                     return createSleepingSessionGit({
                       docker: projectDocker,
                       templateContainer: containerName,
+                      admitImage: config.admitProjectImageOverride,
                       fallback: async () => ({
                         imageId:
                           typeof runtime.defaultProjectImage === 'function'

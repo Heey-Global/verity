@@ -225,6 +225,7 @@ interface SleepingSessionGitOptions {
     'inspectContainer' | 'createContainer' | 'startContainer' | 'removeContainer'
   >;
   templateContainer: string;
+  admitImage?: ((ref: string) => Promise<string>) | undefined;
   /** Storage maintenance holds the project lifecycle barrier and needs Git writes/fetches. */
   maintenance?: {
     fallback?: SleepingGitFallback;
@@ -260,6 +261,9 @@ export async function withSleepingSessionGit<T>(
       }
       throw error;
     });
+  if (parent.image && opts.admitImage && (await opts.admitImage(parent.image)) !== parent.image) {
+    throw new Error('Retained Git template image is not pinned to its verified digest');
+  }
   const image = parent.imageId ?? parent.image;
   if (!image) throw new Error('Metadata query image is unavailable');
   const name = `verity-query-${randomUUID()}`;
