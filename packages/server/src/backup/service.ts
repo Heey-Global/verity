@@ -586,10 +586,9 @@ export class BackupService {
     const secretsKey = current
       ? await this.options.safeKeyEscrow?.status(current.host.recipient, current.keyGeneration)
       : undefined;
-    // The Safe may come up, or gain its master key, after the start attempt, and paused
-    // backups run no capture to retry. A refusal needs the host, so retrying it would
-    // change nothing.
-    if (current && secretsKey?.current !== true && secretsKey?.refused !== true && !this.closed) {
+    // The Safe may come up, gain its master key, or have its pin reset on the host after
+    // the last attempt, and paused backups run no capture to retry.
+    if (current && secretsKey?.current !== true && !this.closed) {
       const now = Date.now();
       if (now - this.lastEscrowRetry >= ESCROW_RETRY_MS) {
         this.lastEscrowRetry = now;

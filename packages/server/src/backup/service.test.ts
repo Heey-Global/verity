@@ -159,6 +159,7 @@ it('commits only after identity confirmation, skips abandoned repositories and s
       expect.arrayContaining(['secrets-key-escrow-refused']),
     );
     expect((await service!.status()).alerts).not.toContain('secrets-key-escrow-refused');
+    // Within the minute, further status reads do not ask the Safe again.
     expect(safeKeyEscrow.sync).toHaveBeenCalledTimes(2);
     safeKeyEscrow.status.mockResolvedValue({
       escrowedAt: 1,

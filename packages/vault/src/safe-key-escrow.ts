@@ -113,7 +113,8 @@ async function escrowLocked(options: {
     reason = 'unchanged';
   } else if (pin.history.some((entry) => entry.recipientFingerprint === fingerprint)) {
     // A recovery key that was replaced may have been exposed; going back to it would
-    // hand the master key to whoever holds it now.
+    // hand the master key to whoever holds it now. The log is bounded, so this covers
+    // the first recipient and those of the latest 31 changes.
     throw new SafeKeyEscrowRefusedError('The Safe does not escrow for a replaced recovery key.');
   } else if (keyGeneration > pin.keyGeneration) {
     reason = 'replacement';

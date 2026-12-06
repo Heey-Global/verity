@@ -136,7 +136,7 @@ describe('Safe master key escrow', () => {
   });
 
   // Higher generation or not, a replaced recovery key may have been exposed.
-  it('never returns to a recipient it escrowed for before', async () => {
+  it('refuses a recipient that is still in its log', async () => {
     const first = await pair();
     const second = await pair();
     await escrowSafeMasterKey({ pinPath, keyring, recipient: first.recipient, keyGeneration: 1 });
