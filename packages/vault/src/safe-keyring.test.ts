@@ -98,6 +98,23 @@ describe('stored values', () => {
     'another name': { name: 'OTHER_KEY' },
     'another version': { version: 2 },
   };
+  // The Server sends the record's key ID with the value; a relabelled ID must not open it.
+  it('refuses a value relabelled with another data key ID', () => {
+    expect(() =>
+      keyring.openValue(
+        { ...identity, ...sealed, keyId: 'dek_other' },
+        { ...ownerKey, keyId: 'dek_other' },
+      ),
+    ).toThrow(SafeKeyringError);
+  });
+
+  it("refuses another project's data key in place of this project's", () => {
+    const otherKey = keyring.createOwnerKey({ kind: 'project', projectId: 'website' });
+    expect(() =>
+      keyring.openValue({ ...identity, ...sealed }, { ...otherKey, keyId: sealed.keyId }),
+    ).toThrow(SafeKeyringError);
+  });
+
   it.each(Object.entries(moved))('refuses ciphertext moved to %s', (_label, change) => {
     expect(() => keyring.openValue({ ...identity, ...sealed, ...change }, ownerKey)).toThrow(
       SafeKeyringError,

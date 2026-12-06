@@ -307,6 +307,88 @@ try {
 NODE
 }
 
+# Secrets stored in Verity (ADR 0035) on the real gateway: import a value the way the
+# app does, read it back through `release`, refuse its ciphertext under another secret,
+# and check that the escrow opens to the master key. Called again after the restart
+# with the stored record, which must still open: the master key lives on the volume.
+probe_builtin_safe() {
+  docker run --rm -i --network none \
+    --mount "type=volume,src=$control_volume,dst=/run/verity-agent-gateway" \
+    --entrypoint=node "$image" --input-type=module - "$1" <<'NODE'
+import { Decrypter, generateIdentity, identityToRecipient } from 'age-encryption';
+import {
+  assertSecretSafeOperation,
+  escrowSafeKey,
+  importSafeSecret,
+  readSafeImportKey,
+  releaseSecretValue,
+  safeMasterKeyId,
+} from '@verity/vault';
+import { sealForSafe } from '@verity/vault/testing';
+
+const socketPath = '/run/verity-agent-gateway/secret-http.sock';
+const value = 'deployment-smoke-builtin-value';
+const projectId = 'deployment-smoke';
+const release = (secret, ownerKey) =>
+  releaseSecretValue({
+    socketPath,
+    projectId,
+    source: { storage: 'builtin', secret, ownerKey },
+  });
+for (const operation of ['builtin', 'public-key', 'import', 'reseal', 'escrow'])
+  await assertSecretSafeOperation(socketPath, operation);
+let stored = process.argv[2] ? JSON.parse(process.argv[2]) : undefined;
+if (stored === undefined) {
+  const key = await readSafeImportKey({ socketPath });
+  const binding = {
+    projectId,
+    secretId: 'sec_deployment_smoke',
+    name: 'DEPLOYMENT_SMOKE',
+    owner: { kind: 'project', projectId },
+    version: 1,
+    importKeyId: key.keyId,
+  };
+  const { ownerKey, sealed } = await importSafeSecret({
+    socketPath,
+    binding,
+    envelope: sealForSafe(key.publicKey, binding, Buffer.from(value)),
+  });
+  const secret = {
+    id: binding.secretId,
+    projectId,
+    name: binding.name,
+    owner: binding.owner,
+    version: 1,
+    ...sealed,
+  };
+  stored = { secret, ownerKey };
+  // The ciphertext is bound to its secret: copied to another one, it must not open.
+  try {
+    await release({ ...secret, id: 'sec_other' }, ownerKey);
+    throw new Error('Secret Safe opened a value moved to another secret');
+  } catch (error) {
+    if (error.message === 'Secret Safe opened a value moved to another secret') throw error;
+  }
+  const identity = await generateIdentity();
+  const escrow = await escrowSafeKey({
+    socketPath,
+    recipient: await identityToRecipient(identity),
+    keyGeneration: 1,
+  });
+  const decrypter = new Decrypter();
+  decrypter.addIdentity(identity);
+  const master = await decrypter.decrypt(Buffer.from(escrow.envelope, 'base64'));
+  if (master.length !== 32 || safeMasterKeyId(master) !== escrow.masterKeyId)
+    throw new Error('Secret Safe escrow does not open to its master key');
+  master.fill(0);
+}
+const released = await release(stored.secret, stored.ownerKey);
+if (Buffer.from(released).toString() !== value)
+  throw new Error('Secret Safe released another value for a stored secret');
+process.stdout.write(JSON.stringify(stored));
+NODE
+}
+
 health_gateway() {
   local expected_revision="$1"
   docker exec "$gateway" node -e "
@@ -326,6 +408,7 @@ configure_gateway initial
 health_gateway deployment-initial
 probe_gateway
 probe_secret_safe
+builtin_record="$(probe_builtin_safe '')"
 initial_pid="$(docker inspect -f '{{.State.Pid}}' "$gateway")"
 if docker logs "$gateway" 2>&1 | grep -Fq "$fixture_token" ||
    docker logs "$gateway" 2>&1 | grep -Fq "$fixture_codex_access" ||
@@ -344,6 +427,8 @@ docker run --rm --network none \
     const claude = fs.readFileSync('/state/claude.enc', 'utf8');
     const codex = fs.readFileSync('/state/codex.enc', 'utf8');
     if (!claude.startsWith('enc:v1:') || claude.includes('$fixture_token')) process.exit(1);
+    const master = fs.statSync('/state/safe-master.key');
+    if ((master.mode & 0o777) !== 0o600 || master.size !== 32) process.exit(1);
     if (!codex.startsWith('enc:v1:') || codex.includes('$fixture_codex_access') ||
         codex.includes('$fixture_codex_refresh') || codex.includes('$fixture_codex_account')) process.exit(1);
   "
@@ -362,6 +447,7 @@ probe_gateway
 # The restart leaves the previous socket file on the volume; the Safe must
 # replace it rather than fail to start.
 probe_secret_safe
+probe_builtin_safe "$builtin_record" >/dev/null
 if docker logs "$gateway" 2>&1 | grep -Fq "$fixture_token" ||
    docker logs "$gateway" 2>&1 | grep -Fq "$fixture_codex_access" ||
    docker logs "$gateway" 2>&1 | grep -Fq "$fixture_codex_refresh" ||

@@ -178,7 +178,12 @@ function derive(master: Buffer, info: string, bytes: number): Buffer {
  */
 export function safeMasterKeyId(master: Uint8Array): string {
   if (master.length !== KEY_BYTES) throw new SafeKeyringError();
-  return `msk_${derive(Buffer.from(master), 'verity-safe-master-id/v1', 8).toString('hex')}`;
+  const copy = Buffer.from(master);
+  try {
+    return `msk_${derive(copy, 'verity-safe-master-id/v1', 8).toString('hex')}`;
+  } finally {
+    copy.fill(0);
+  }
 }
 
 /** Exported for tests and restore: a keyring over a given 32-byte master key. */
@@ -191,11 +196,10 @@ export function createSafeKeyring(master: Uint8Array): SafeKeyring {
     `verity-safe-import-key/v1\ngeneration=${String(IMPORT_KEY_GENERATION)}`,
     KEY_BYTES,
   );
-  const importPrivate = createPrivateKey({
-    key: Buffer.concat([PKCS8_X25519, importSecret]),
-    format: 'der',
-    type: 'pkcs8',
-  });
+  // The DER copy holds the private seed too; both are wiped once OpenSSL has its own.
+  const importDer = Buffer.concat([PKCS8_X25519, importSecret]);
+  const importPrivate = createPrivateKey({ key: importDer, format: 'der', type: 'pkcs8' });
+  importDer.fill(0);
   importSecret.fill(0);
   const importPublic = rawPublicKey(createPublicKey(importPrivate));
   const importKey: SafeImportKey = {
