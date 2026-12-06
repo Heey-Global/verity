@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   chmodSync,
   mkdirSync,
@@ -883,14 +884,15 @@ describe('deploy/bin/verity-compose', () => {
       });
 
       const invocations = readFileSync(calls, 'utf8').trim().split('\n');
-      expect(invocations).toHaveLength(5);
-      expect(invocations[0]).toContain('--profile managed-migration run --rm managed-bootstrap');
-      expect(invocations[1]).toContain('ps -a --filter name=^/verity-managed-server ');
-      expect(invocations[2]).toContain('stop verity');
-      expect(invocations[3]).toContain(
+      expect(invocations).toHaveLength(6);
+      expect(invocations[0]).toContain('ps -a --filter name=^/verity-managed-server ');
+      expect(invocations[1]).toContain('--profile managed-migration run --rm managed-bootstrap');
+      expect(invocations[2]).toBe(invocations[0]);
+      expect(invocations[3]).toContain('stop verity');
+      expect(invocations[4]).toContain(
         'docker-compose.managed.yml --profile managed up -d --remove-orphans',
       );
-      expect(invocations[4]).toContain('exec -T verity-managed-gateway node -e');
+      expect(invocations[5]).toContain('exec -T verity-managed-gateway node -e');
     },
   );
 
@@ -1133,52 +1135,99 @@ describe('deploy/bin/verity-compose', () => {
     },
   );
 
-  it('reconciles a generation Server the Updater promoted instead of migrating again', async () => {
-    // After a self-update the live Server is `verity-managed-server-g<n>`; the
-    // unsuffixed bootstrap name is gone. Reading that host as a fresh migration
-    // would fence the legacy Server beside a running managed one.
-    tempRoot = mkdtempSync(join(tmpdir(), 'verity-compose-test-'));
-    const bin = join(tempRoot, 'bin');
-    const calls = join(tempRoot, 'calls.txt');
-    const token = join(tempRoot, 'updater-token');
-    mkdirSync(bin);
-    writeFileSync(token, 'a'.repeat(64), { mode: 0o600 });
-    writeFileSync(
-      join(bin, 'docker'),
-      // The extra names share the prefix but are not shapes this deployment owns:
-      // an operator's backup, and a generation past the bound managed-gateway.ts:84
-      // routes to. Counting either would read as a conflict and refuse the run.
-      `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}'\n${existingDatabaseMock}\nif [ "$1:$2" = ps:-a ]; then printf '%s\\n' verity-managed-server-g7 verity-managed-server-backup verity-managed-server-g2147483648; fi\nif [ "$1" = inspect ]; then printf '%s\\n' 'managed-test-1 server true'; fi\n`,
-      { mode: 0o755 },
-    );
-    writeFileSync(
-      join(bin, 'stat'),
-      `#!/bin/sh\ncase "$2:$3" in\n  %a:'${token}') printf 600 ;;\n  %a:*) printf 755 ;;\n  %u:*) printf 0 ;;\n  *) exec /usr/bin/stat "$@" ;;\nesac\n`,
-      { mode: 0o755 },
-    );
-
-    await execFileAsync('deploy/bin/verity-compose', ['managed-up'], {
-      cwd: process.cwd(),
-      env: {
-        ...process.env,
-        PATH: `${bin}:${process.env.PATH ?? ''}`,
-        VERITY_SERVER_IMAGE: `ghcr.io/heey-global/verity/verity-server@sha256:${'a'.repeat(64)}`,
-        VERITY_MANAGED_DEPLOYMENT_ID: 'managed-test-1',
-        VERITY_UPDATER_TOKEN_HOST_PATH: token,
-        VERITY_HOST_ARCHITECTURE: 'amd64',
-        VERITY_GVISOR_REQUIRED: '0',
-        VERITY_HOST_CLONE_ROOT: join(tempRoot, 'workspaces'),
-        VERITY_SECRET_MATERIALIZATION_ROOT: join(tempRoot, 'secrets'),
-      },
-    });
-    const invocations = readFileSync(calls, 'utf8');
-    // The identity is read off the generation container, and the run stays on the
-    // reconciliation path: no legacy fencing, no orphan removal.
-    expect(invocations).toContain('verity-managed-server-g7');
-    expect(invocations).not.toContain('stop verity\n');
-    expect(invocations).not.toContain('--remove-orphans');
-  });
-
+  it.each(['single', 'residue', 'filter failure'])(
+    'validates the promoted Server inventory during Repair (%s)',
+    async (layout) => {
+      const residue = layout === 'residue';
+      tempRoot = mkdtempSync(join(tmpdir(), 'verity-compose-test-'));
+      const bin = join(tempRoot, 'bin');
+      const calls = join(tempRoot, 'calls.txt');
+      const token = join(tempRoot, 'updater-token');
+      const authority = join(tempRoot, 'authority');
+      const gateway = join(tempRoot, 'gateway');
+      const activeId = 'b'.repeat(64);
+      const staleId = 'c'.repeat(64);
+      const image = `ghcr.io/heey-global/verity/verity-server@sha256:${'a'.repeat(64)}`;
+      const record = (value: object) =>
+        JSON.stringify({
+          ...value,
+          checksum: `sha256:${createHash('sha256').update(JSON.stringify(value)).digest('hex')}`,
+        });
+      for (const directory of [bin, authority, gateway]) mkdirSync(directory);
+      writeFileSync(token, 'a'.repeat(64), { mode: 0o600 });
+      writeFileSync(join(authority, '.update-journal.lock'), '');
+      const writeRecord = (name: string, value: object) =>
+        writeFileSync(join(authority, name), record(value));
+      writeRecord('server-deployment.json', { deploymentId: 'managed-test-1', image });
+      writeRecord('update-journal.json', {
+        schemaVersion: 2,
+        deploymentId: 'managed-test-1',
+        phase: 'completed',
+        generation: 7,
+        targetDigest: image,
+        candidate: { containerId: activeId, containerName: 'verity-managed-server-g7' },
+      });
+      writeFileSync(
+        join(gateway, 'backend.json'),
+        '{"host":"verity-managed-server-g7","publicPort":8082,"internalPort":8083}',
+      );
+      writeFileSync(
+        join(bin, 'docker'),
+        `#!/bin/sh
+printf '%s\\n' "$*" >> '${calls}'
+${existingDatabaseMock}
+case "$1:$2:$4" in
+  volume:inspect:*) case "$5" in
+    verity-managed-deployment) printf '%s\\n' '${authority}' ;;
+    verity-managed-gateway-control) printf '%s\\n' '${gateway}' ;;
+  esac ;;
+  ps:-a:*) printf '%s\\n' verity-managed-server-g7 verity-managed-server-backup verity-managed-server-g2147483648 ${residue ? 'verity-managed-server' : ''} ;;
+  inspect:--format:verity-managed-server-g7) printf '%s\\n' '${activeId}|managed-test-1|server|running|${image}' ;;
+  inspect:--format:verity-managed-server) printf '%s\\n' '${staleId}|managed-test-1|server|exited|old-image' ;;
+  inspect:*) printf '%s\\n' 'managed-test-1 server true' ;;
+esac
+`,
+        { mode: 0o755 },
+      );
+      writeFileSync(
+        join(bin, 'stat'),
+        `#!/bin/sh\ncase "$2:$3" in\n  %a:'${token}') printf 600 ;;\n  %a:*) printf 755 ;;\n  %u:*) printf 0 ;;\n  *) exec /usr/bin/stat "$@" ;;\nesac\n`,
+        { mode: 0o755 },
+      );
+      const repair = () =>
+        execFileAsync('deploy/bin/verity-compose', ['managed-up'], {
+          env: {
+            ...process.env,
+            PATH: `${bin}:${process.env.PATH ?? ''}`,
+            VERITY_SERVER_IMAGE: image,
+            VERITY_MANAGED_DEPLOYMENT_ID: 'managed-test-1',
+            VERITY_UPDATER_TOKEN_HOST_PATH: token,
+            VERITY_HOST_ARCHITECTURE: 'amd64',
+            VERITY_GVISOR_REQUIRED: '0',
+            VERITY_HOST_CLONE_ROOT: join(tempRoot, 'workspaces'),
+            VERITY_SECRET_MATERIALIZATION_ROOT: join(tempRoot, 'secrets'),
+          },
+        });
+      if (layout === 'filter failure') {
+        writeFileSync(join(bin, 'awk'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+        await expect(repair()).rejects.toThrow('Docker state could not be inspected');
+        expect(readFileSync(calls, 'utf8')).not.toContain('run --rm managed-bootstrap');
+        return;
+      }
+      await repair();
+      if (residue) await repair();
+      const invocations = readFileSync(calls, 'utf8');
+      expect(invocations).toContain('verity-managed-server-g7');
+      expect(invocations).not.toContain('stop verity\n');
+      expect(invocations).not.toContain('--remove-orphans');
+      if (residue) {
+        expect(invocations.split(`update --restart=no ${staleId}`)).toHaveLength(3);
+        expect(invocations.match(/run --rm managed-bootstrap/gu)).toHaveLength(2);
+        expect(invocations).not.toContain('start verity-managed-server');
+        expect(invocations).not.toMatch(/^rm\b/mu);
+      }
+    },
+  );
   it('preserves existing managed ownership when Repair readiness fails', async () => {
     tempRoot = mkdtempSync(join(tmpdir(), 'verity-compose-test-'));
     const bin = join(tempRoot, 'bin');

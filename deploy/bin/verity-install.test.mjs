@@ -1146,7 +1146,7 @@ exec ${shellQuote(realChown)} "$owner" "$@"
     });
     const result = run(host, []);
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /update is mid-flight/);
+    assert.match(result.stderr, /an update may be in flight/);
   });
 
   test('refuses a cutover whose previous generation is already stopped', () => {
@@ -1161,7 +1161,7 @@ exec ${shellQuote(realChown)} "$owner" "$@"
     });
     const result = run(host, []);
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /update is mid-flight/);
+    assert.match(result.stderr, /an update may be in flight/);
     assert.match(result.stderr, /running: verity-managed-server-g5/);
   });
 

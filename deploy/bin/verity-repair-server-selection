@@ -1,0 +1,155 @@
+#!/usr/bin/env sh
+# Read trusted local Docker volumes without mounting them into a new workload.
+repair_volume_root() {
+  local root
+  root="$(docker volume inspect --format '{{if eq .Driver "local"}}{{.Mountpoint}}{{end}}' "$1")" ||
+    return 1
+  case "$root" in
+    /*) ;;
+    *) return 1 ;;
+  esac
+  [ -d "$root" ] && [ ! -L "$root" ] || return 1
+  printf '%s\n' "$root"
+}
+
+repair_authority_error() {
+  printf 'verity-repair: %s\n' "$1" >&2
+  return 1
+}
+
+# The updater takes an exclusive flock on the same inode. The installer holds
+# this descriptor through managed-up, which can also be called directly.
+repair_lock_update_journal() {
+  local root lock
+  root="$(repair_volume_root verity-managed-deployment)" || return 1
+  lock="$root/.update-journal.lock"
+  [ -f "$lock" ] && [ ! -L "$lock" ] || return 1
+  if [ ! "$lock" -ef /proc/self/fd/7 ]; then
+    exec 7<"$lock" || return 1
+  fi
+  flock -xn 7 || return 1
+}
+
+# Deployment specs hash sorted keys; the journal hashes its fixed write order.
+repair_record_checksum_matches() {
+  local canonical="$1" file="$2" stored actual body
+  stored="$(jq -ser 'select(length == 1) | .[0].checksum | strings' "$file")" || return 1
+  body="$(jq "$canonical" 'del(.checksum)' "$file")" || return 1
+  actual="$(printf '%s' "$body" | sha256sum)" || return 1
+  [ "$stored" = "sha256:${actual%% *}" ]
+}
+
+# Print the selected Server name only after corroborating all available authority.
+# Limit this recovery to the reported bootstrap residue after a completed cutover.
+repair_select_server() {
+  local expected_image="$1" expected_deployment="${2:-}"
+  local authority gateway selected generation active stale deployment image active_id stale_id records inventory
+  authority="$(repair_volume_root verity-managed-deployment)" &&
+    gateway="$(repair_volume_root verity-managed-gateway-control)" ||
+    { repair_authority_error 'could not inspect the deployment and Gateway volumes'; return 1; }
+  for records in "$authority/server-deployment.json" "$gateway/backend.json"; do
+    [ -f "$records" ] && [ ! -L "$records" ] ||
+      { repair_authority_error 'deployment, Gateway or update authority is missing'; return 1; }
+  done
+  if ! repair_record_checksum_matches -cjS "$authority/server-deployment.json"; then
+    repair_authority_error 'the sealed deployment failed its integrity check'
+    return 1
+  fi
+  selected="$(jq -ser '
+    def port: if type == "number" then . >= 1 and . <= 65535 and floor == . else false end;
+    select(length == 1) | .[0]
+    | select((.publicPort | port) and (.internalPort | port))
+    | .host | strings | select(test("^verity-managed-server-g[1-9][0-9]{0,9}$"))
+  ' "$gateway/backend.json")" ||
+    { repair_authority_error 'Gateway does not identify a valid promoted Server backend'; return 1; }
+  generation="${selected#verity-managed-server-g}"
+  [ "$generation" -le 2147483647 ] ||
+    { repair_authority_error 'the Gateway Server generation is out of range'; return 1; }
+  deployment="$(jq -er '.deploymentId | strings | select(test("^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,255}$"))' "$authority/server-deployment.json")" &&
+    image="$(jq -er '.image | strings' "$authority/server-deployment.json")" &&
+    [ "$image" = "$expected_image" ] && { [ -z "$expected_deployment" ] || [ "$deployment" = "$expected_deployment" ]; } ||
+    { repair_authority_error 'the sealed installation does not match the requested repair'; return 1; }
+  inventory="$(docker ps -a --filter 'name=^/verity-managed-server' --format '{{.Names}}')" || return 1
+  inventory="$(printf '%s\n' "$inventory" | awk -F '-g' '
+    /^verity-managed-server$/ { print }
+    /^verity-managed-server-g[1-9][0-9]*$/ && $2 + 0 <= 2147483647 { print }
+  ')" || return 1
+  if [ "$(printf '%s\n' "$inventory" | sort)" != "$(printf '%s\n' verity-managed-server "$selected" | sort)" ]; then
+    repair_authority_error 'the Server inventory changed or contains another generation'
+    return 1
+  fi
+  local identity='{{.Id}}|{{index .Config.Labels "verity.managed-deployment-id"}}|{{index .Config.Labels "verity.managed-role"}}|{{.State.Status}}|{{.Config.Image}}'
+  active="$(docker inspect --format "$identity" "$selected")" &&
+    stale="$(docker inspect --format "$identity" verity-managed-server)" ||
+    { repair_authority_error 'could not inspect both Server identities'; return 1; }
+  active_id="${active%%|*}"
+  stale_id="${stale%%|*}"
+  if ! printf '%s\n' "$active_id" | grep -Eq '^[a-f0-9]{64}$' ||
+    ! printf '%s\n' "$stale_id" | grep -Eq '^[a-f0-9]{64}$' ||
+    [ "$active_id" = "$stale_id" ] ||
+    [ "$active" != "$active_id|$deployment|server|running|$image" ] ||
+    [ "${stale%|*}" != "$stale_id|$deployment|server|exited" ]; then
+    repair_authority_error 'expected one running sealed Server and one exited bootstrap Server of the same installation'
+    return 1
+  fi
+  local journal="$authority/update-journal.json" archive archive_generation newest=0
+  if [ ! -e "$journal" ] && [ ! -L "$journal" ]; then
+    # Archiving and starting a successor are separate operations. In that gap
+    # the newest archived journal is the latest operation we must validate.
+    for archive in "$authority"/update-journal-g*.json; do
+      archive_generation="${archive##*/update-journal-g}"
+      archive_generation="${archive_generation%.json}"
+      case "$archive_generation" in *[!0-9]*|'') continue ;; esac
+      [ "${#archive_generation}" -le 16 ] ||
+        { repair_authority_error 'archived update generation is out of range'; return 1; }
+      if [ "$archive_generation" -gt "$newest" ]; then
+        newest="$archive_generation"
+        journal="$archive"
+      fi
+    done
+  fi
+  if [ ! -f "$journal" ] || [ -L "$journal" ] || ! repair_record_checksum_matches -cj "$journal"; then
+    repair_authority_error 'the latest update record is missing or failed its integrity check'
+    return 1
+  fi
+  # A newer terminal attempt may have left or restored the same Server.
+  if jq -e --arg deployment "$deployment" --arg image "$image" --argjson generation "$generation" '
+    .schemaVersion == 2 and .deploymentId == $deployment and .previousDigest == $image and
+    .generation > $generation and ((.phase == "failed" and .candidate == null) or .phase == "rolled-back")
+  ' "$journal" >/dev/null; then
+    journal="$authority/update-journal-g$generation.json"
+    if [ ! -f "$journal" ] || [ -L "$journal" ] || ! repair_record_checksum_matches -cj "$journal"; then
+      repair_authority_error 'the archived Server promotion is missing or failed its integrity check'
+      return 1
+    fi
+  fi
+  local promotion_id promoted_labels
+  promotion_id="$(jq -er --arg deployment "$deployment" --arg server "$selected" \
+    --arg image "$image" --argjson generation "$generation" '
+    select(.schemaVersion == 2 and .deploymentId == $deployment and .phase == "completed" and
+      .generation == $generation and .targetDigest == $image and .candidate.containerName == $server)
+    | .candidate.containerId | strings | select(test("^[a-f0-9]{12,64}$"))
+  ' "$journal")" ||
+    { repair_authority_error 'no completed update matches the active Server; check update status before retrying'; return 1; }
+  case "$active_id" in
+    "$promotion_id"*) ;;
+    *)
+      # Updater startup can rebuild a promoted Server under a new container
+      # ID. Reconciliation labels the replacement with generationOperationId
+      # from docker-update-preparation.ts and the selected generation.
+      promoted_labels="$(docker inspect --format '{{index .Config.Labels "verity.generation"}}|{{index .Config.Labels "verity.update-id"}}' "$active_id")" &&
+        [ "$promoted_labels" = "$generation|generation-$generation" ] ||
+        { repair_authority_error 'no completed update matches the active Server identity'; return 1; }
+      ;;
+  esac
+  if [ "${3:-}" = with-container-ids ]; then
+    printf '%s %s %s\n' "$selected" "$active_id" "$stale_id"
+  else
+    printf '%s\n' "$selected"
+  fi
+}
+
+# Sourced by the installed payload. The website invokes only the read-only check.
+case "${0##*/}" in
+  verity-repair-server-selection) repair_select_server "$@" ;;
+esac

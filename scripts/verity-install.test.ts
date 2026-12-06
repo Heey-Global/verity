@@ -6,11 +6,156 @@ import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { COSIGN_SHA256, COSIGN_VERSION } from '../packages/server/src/self-update/cosign-binary.js';
+import { generationOperationId } from '../packages/server/src/self-update/docker-update-preparation.js';
 
 const execFileAsync = promisify(execFile);
 const installerPath = 'docs/website/site/install.sh';
 
 describe('public Verity installer', () => {
+  it('selects only the completed Gateway generation and shares the Updater lease', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'verity-repair-'));
+    const authority = join(root, 'authority');
+    const gateway = join(root, 'gateway');
+    const helper = 'deploy/bin/verity-repair-server-selection';
+    const image = `ghcr.io/heey-global/verity/verity-server@sha256:${'a'.repeat(64)}`;
+    const activeId = 'b'.repeat(64);
+    const staleId = 'c'.repeat(64);
+    const generation = 'verity-managed-server-g22';
+    const record = (value: object) => {
+      const checksum = createHash('sha256').update(JSON.stringify(value)).digest('hex');
+      return JSON.stringify({ ...value, checksum: `sha256:${checksum}` });
+    };
+    const journal = {
+      schemaVersion: 2,
+      deploymentId: 'install-1',
+      updateId: 'update-22',
+      phase: 'completed',
+      generation: 22,
+      targetDigest: image,
+      candidate: { containerId: activeId, containerName: generation },
+    };
+    const env = {
+      ...process.env,
+      PATH: `${root}:${process.env.PATH ?? ''}`,
+      AUTHORITY: authority,
+      GATEWAY: gateway,
+      ACTIVE: activeId,
+      STALE: staleId,
+      IMAGE: image,
+    };
+    try {
+      await mkdir(authority);
+      await mkdir(gateway);
+      await writeFile(join(authority, '.update-journal.lock'), '');
+      await writeFile(
+        join(authority, 'server-deployment.json'),
+        record({ deploymentId: 'install-1', image }),
+      );
+      const journalPath = join(authority, 'update-journal.json');
+      await writeFile(journalPath, record(journal));
+      const backendPath = join(gateway, 'backend.json');
+      await writeFile(
+        backendPath,
+        JSON.stringify({ host: generation, publicPort: 8082, internalPort: 8083 }),
+      );
+      await writeFile(
+        join(root, 'docker'),
+        `#!/bin/bash
+case "$1:\${!#}" in
+  volume:verity-managed-deployment) printf '%s\\n' "$AUTHORITY" ;;
+  volume:verity-managed-gateway-control) printf '%s\\n' "$GATEWAY" ;;
+  ps:*) printf '%s\\n' verity-managed-server-g22 verity-managed-server ;;
+  inspect:verity-managed-server-g22) printf '%s|install-1|server|running|%s\\n' "$ACTIVE" "$IMAGE" ;;
+  inspect:$ACTIVE) printf '%s\\n' "\${REBUILT_LABELS:-}" ;;
+  inspect:verity-managed-server) printf '%s|install-1|server|%s|old-image\\n' "$STALE" "\${STALE_STATE:-exited}" ;;
+  *) exit 1 ;;
+esac
+`,
+        { mode: 0o755 },
+      );
+      const select = (overrides = {}) =>
+        execFileAsync('sh', [helper, image], { env: { ...env, ...overrides } });
+      await expect(
+        execFileAsync('sh', [helper, image, 'install-1', 'with-container-ids'], { env }),
+      ).resolves.toMatchObject({ stdout: `${generation} ${activeId} ${staleId}\n` });
+      await expect(select()).resolves.toMatchObject({ stdout: `${generation}\n` });
+      await expect(select()).resolves.toMatchObject({ stdout: `${generation}\n` });
+      await expect(select({ STALE_STATE: 'running' })).rejects.toThrow(
+        'expected one running sealed Server',
+      );
+
+      await writeFile(journalPath, record({ ...journal, phase: 'observing-candidate' }));
+      await expect(select()).rejects.toThrow('no completed update');
+      await writeFile(
+        journalPath,
+        record({ ...journal, candidate: { containerId: staleId, containerName: generation } }),
+      );
+      await expect(select()).rejects.toThrow('no completed update');
+      await writeFile(journalPath, record(journal));
+      await writeFile(journalPath, record(journal));
+      await expect(
+        select({
+          ACTIVE: staleId,
+          STALE: 'd'.repeat(64),
+          REBUILT_LABELS: `22|${generationOperationId(22)}`,
+        }),
+      ).resolves.toMatchObject({ stdout: `${generation}\n` });
+      await expect(
+        select({ ACTIVE: staleId, STALE: 'd'.repeat(64), REBUILT_LABELS: '22|other' }),
+      ).rejects.toThrow('no completed update');
+      await writeFile(join(authority, 'update-journal-g22.json'), record(journal));
+      const laterAttempt = {
+        ...journal,
+        previousDigest: image,
+        generation: 23,
+        phase: 'failed',
+        candidate: null,
+      };
+      await writeFile(journalPath, record(laterAttempt));
+      await expect(select()).resolves.toMatchObject({ stdout: `${generation}\n` });
+      await writeFile(journalPath, record({ ...laterAttempt, phase: 'preflight' }));
+      await expect(select()).rejects.toThrow('no completed update');
+      await writeFile(journalPath, record(journal));
+      await rm(journalPath);
+      await expect(select()).resolves.toMatchObject({ stdout: `${generation}\n` });
+      await writeFile(join(authority, 'update-journal-g23.json'), record(laterAttempt));
+      await expect(select()).resolves.toMatchObject({ stdout: `${generation}\n` });
+      await writeFile(
+        join(authority, 'update-journal-g23.json'),
+        record({ ...laterAttempt, phase: 'preflight' }),
+      );
+      await expect(select()).rejects.toThrow('no completed update');
+      await writeFile(backendPath, JSON.stringify({ host: generation, publicPort: 8082 }));
+      await expect(select()).rejects.toThrow(
+        'Gateway does not identify a valid promoted Server backend',
+      );
+      await writeFile(
+        backendPath,
+        '{"host":"verity-managed-server-g22","publicPort":8082,"internalPort":8083} {}',
+      );
+      await expect(select()).rejects.toThrow(
+        'Gateway does not identify a valid promoted Server backend',
+      );
+      await rm(backendPath);
+      await expect(select()).rejects.toThrow('authority is missing');
+
+      await expect(
+        execFileAsync(
+          'sh',
+          [
+            '-c',
+            `. "$1"; repair_lock_update_journal && sh -c '. "$1"; repair_lock_update_journal' _ "$1" && ! flock -n "$AUTHORITY/.update-journal.lock" true`,
+            '_',
+            helper,
+          ],
+          { env },
+        ),
+      ).resolves.toMatchObject({ stderr: '' });
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
   it('is valid Bash with pipeline failure propagation', async () => {
     await expect(execFileAsync('bash', ['-n', installerPath])).resolves.toMatchObject({
       stderr: '',
@@ -207,7 +352,16 @@ case "$1" in
     [ -z "\${MOCK_MANAGED_IMAGE:-}" ] || printf '%s\\n' "\${MOCK_MANAGED_NAME:-verity-managed-server}" ;;
   compose) [ "$2" = version ] ;;
   image) [ "$2" = inspect ] || exit 1; printf '%s@sha256:%s\\n' 'ghcr.io/heey-global/verity/verity-server' '${digest}' ;;
-  inspect) [ -n "\${MOCK_MANAGED_IMAGE:-}" ] || exit 1; printf '%s\\n' "$MOCK_MANAGED_IMAGE" ;;
+  inspect)
+    [ -n "\${MOCK_MANAGED_IMAGE:-}" ] || exit 1
+    if [ "$3" = '{{.State.Status}}' ]; then
+      case "$4" in
+        verity-managed-server) printf 'exited\\n' ;;
+        *) printf 'running\\n' ;;
+      esac
+    else
+      printf '%s\\n' "$MOCK_MANAGED_IMAGE"
+    fi ;;
   exec)
     [ -n "\${MOCK_MANAGED_IMAGE:-}" ] || exit 1
     printf '%s' "\${MOCK_PAIRING_STATUS:-401}" ;;
@@ -235,6 +389,42 @@ esac
         },
       });
       await expect(access(downloadLog)).rejects.toMatchObject({ code: 'ENOENT' });
+
+      const duplicateRepair = () =>
+        execFileAsync('bash', [testInstallerPath, '--check'], {
+          env: {
+            ...process.env,
+            PATH: `${bin}:${process.env.PATH ?? ''}`,
+            MOCK_DOCKER: join(bin, 'docker'),
+            MOCK_DOCKER_LOG: dockerLog,
+            MOCK_MANAGED_IMAGE: `ghcr.io/heey-global/verity/verity-server@sha256:${digest}`,
+            MOCK_MANAGED_NAME: 'verity-managed-server-g22\nverity-managed-server',
+            MOCK_MARKER: marker,
+            MOCK_PAYLOAD: payload,
+            MOCK_PAYLOAD_ROOT: payloadRoot,
+            MOCK_PRIVILEGED: privileged,
+          },
+        });
+      await expect(duplicateRepair()).rejects.toThrow(
+        'the installed signed release cannot repair this two-Server layout',
+      );
+      await expect(access(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+
+      // The signed payload's own selector is exercised separately above. Here
+      // assert the bootstrap invokes it as root before handing over Repair.
+      const selector = join(payload, 'deploy', 'bin', 'verity-repair-server-selection');
+      await writeFile(
+        selector,
+        `[ "$SUDO_MOCK" = 1 ] && [ "$1" = "$MOCK_MANAGED_IMAGE" ] || exit 1
+printf '%s\\n' verity-managed-server-g22
+`,
+      );
+      await expect(duplicateRepair()).resolves.toMatchObject({
+        stdout: expect.stringContaining('running the release installer'),
+      });
+      await expect(readFile(`${marker}.recovery`, 'utf8')).resolves.toBe('1\n');
+      await rm(selector);
+      await writeFile(dockerLog, '');
 
       const result = await execFileAsync('bash', [testInstallerPath, '--check'], {
         env: {

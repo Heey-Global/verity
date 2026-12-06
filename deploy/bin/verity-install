@@ -489,16 +489,25 @@ managed_count="$(count_lines "$running_managed")"
 all_managed="$(managed_names "$all_managed_raw")"
 all_managed_names="$(printf '%s' "$all_managed" | cut -f1)"
 
-# A cutover retains the previous generation — quiesced, then stopped — through the
-# observation window so the Updater can still roll forward-fenced back to it, and only
-# `retireOld` removes it once that window has closed; a rollback removes the candidate
-# instead (packages/server/src/self-update/docker-in-place-cutover.ts). Either way a
-# settled host ends up with exactly one managed Server container, so a second one —
-# running *or* stopped — means an update is in flight and this run would race the
-# Updater's own reconciliation for the container it is about to migrate.
+selected=''
+# Hold the updater's lease before admitting the stopped bootstrap residue.
+# Keep it through the managed-up handover and the rest of the repair.
 if [ "$(count_lines "$all_managed_names")" -gt 1 ]; then
-  die "more than one $MANAGED_CONTAINER_PREFIX container exists — an update is mid-flight (the cutover keeps the previous generation until its observation window closes). Wait for it to finish and run this again. Found$([ "$managed_count" -gt 0 ] && printf ' (running: %s)' "$(printf '%s' "$running_managed" | tr '\n' ' ')"):
-$(printf '%s\n' "$all_managed_names" | sed 's/^/  /')"
+  [ "$opt_reinstall$opt_update" = 00 ] && [ -z "$opt_restore" ] ||
+    die 'the installer cannot change releases while multiple managed Servers exist; check update status and the recovery runbook'
+  if [ "$managed_count" -ne 1 ] || ! printf '%s\n' "$all_managed_names" | grep -qx "$MANAGED_CONTAINER_PREFIX"; then
+    die "multiple managed Servers exist and an update may be in flight (running: $running_managed); check update status before retrying"
+  fi
+  source "$script_dir/verity-repair-server-selection"
+  repair_lock_update_journal || die 'could not lock the update journal; check whether an update is running'
+  repair_image="$opt_image"
+  if [ -z "$repair_image" ] && [ "$managed_count" -eq 1 ]; then
+    repair_image="$(docker_query 'the running Server image' inspect --format '{{.Config.Image}}' "$running_managed")"
+  fi
+  valid_server_image "$repair_image" || die 'could not identify the signed Server image for Repair'
+  selected="$(repair_select_server "$repair_image")" ||
+    die 'the two-Server layout could not be verified for Repair'
+  [ "$selected" = "$running_managed" ] || die 'the active Server changed while preparing Repair'
 fi
 
 stopped_managed_ids="$(printf '%s' "$all_managed" | cut -f2 | sort -u | grep -v '^$' || true)"
@@ -547,6 +556,9 @@ else
 fi
 valid_deployment_id "$deployment_id" \
   || die "deployment identity '$deployment_id' is not accepted: use a-z A-Z 0-9 _ . - (max 128), not starting with - . or _"
+if [ -n "$selected" ] && ! repair_select_server "$repair_image" "$deployment_id" >/dev/null; then
+  die 'the two-Server layout conflicts with the installer deployment identity'
+fi
 
 # ── first install or host-side upgrade? ────────────────────────────────────
 # The volume carries an explicit `name:` in docker-compose.yml, so match it exactly —
@@ -675,8 +687,10 @@ if [ "$first_install" = 0 ] && [ "$opt_check" = 0 ] && [ "$opt_update" = 0 ] && 
   if ( : </dev/tty && : >/dev/tty ) 2>/dev/null; then
     printf '\nAn existing Verity installation was found.\n' >/dev/tty
     printf '  1) Repair this installation (keep its version and all data)\n' >/dev/tty
-    printf '  2) Update to the selected release (keep data; only before first pairing)\n' >/dev/tty
-    if [ "$bootstrap_recovery_only" = 0 ]; then
+    if [ -z "$selected" ]; then
+      printf '  2) Update to the selected release (keep data; only before first pairing)\n' >/dev/tty
+    fi
+    if [ "$bootstrap_recovery_only" = 0 ] && [ -z "$selected" ]; then
       printf '  3) Completely replace it with the selected release (DELETE ALL VERITY DATA)\n' >/dev/tty
     fi
     printf '  q) Cancel\n' >/dev/tty
@@ -684,8 +698,11 @@ if [ "$first_install" = 0 ] && [ "$opt_check" = 0 ] && [ "$opt_update" = 0 ] && 
     IFS= read -r existing_choice </dev/tty || existing_choice='q'
     case "${existing_choice:-1}" in
       1) ;;
-      2) opt_update=1 ;;
+      2)
+        [ -z "$selected" ] || die 'the installer cannot change releases while multiple managed Servers exist; check update status and the recovery runbook'
+        opt_update=1 ;;
       3)
+        [ -z "$selected" ] || die 'the installer cannot change releases while multiple managed Servers exist; check update status and the recovery runbook'
         [ "$bootstrap_recovery_only" = 0 ] \
           || die 'this repair run is pinned to the installed release; rerun install.sh with --reinstall to replace it with the latest release'
         opt_reinstall=1
