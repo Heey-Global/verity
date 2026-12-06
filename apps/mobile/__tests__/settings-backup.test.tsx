@@ -317,6 +317,40 @@ describe('backup status', () => {
     expect(mockPush).toHaveBeenLastCalledWith('/settings/backup-options');
   });
 
+  // A recovery key replaced by someone else is how a compromised server would take the
+  // stored secrets' key; the notice is what lets an administrator notice it.
+  it('shows whether stored secrets are included and points out a replaced recovery key', async () => {
+    const now = Date.now();
+    backupClient({
+      getBackupStatus: jest.fn().mockResolvedValue(
+        configured({
+          secretsKey: { escrowedAt: now - HOUR, current: true, replacedAt: now - HOUR },
+        }),
+      ),
+    });
+    await render(<BackupScreen />);
+    expect(await screen.findByText('Stored secrets')).toBeOnTheScreen();
+    expect(screen.getByText('Included')).toBeOnTheScreen();
+    expect(screen.getByText(/^Recovery key replaced today /)).toBeOnTheScreen();
+    expect(screen.getByText(/treat the server as compromised/)).toBeOnTheScreen();
+  });
+
+  it('names stored secrets missing from the backup and stays quiet without them', async () => {
+    backupClient({
+      getBackupStatus: jest.fn().mockResolvedValue(
+        configured({
+          alerts: ['secrets-key-not-escrowed'],
+          secretsKey: { escrowedAt: null, current: false, replacedAt: null },
+        }),
+      ),
+    });
+    await render(<BackupScreen />);
+    expect(await screen.findByText('Stored secrets not backed up')).toBeOnTheScreen();
+    expect(screen.getByText('Not included')).toBeOnTheScreen();
+    expect(screen.queryByText(/^Recovery key replaced/)).toBeNull();
+    expect(backupStatusRows(configured()).map((row) => row.title)).not.toContain('Stored secrets');
+  });
+
   it('describes the first backup and the row summary consistently', () => {
     const now = new Date(2026, 9, 29, 14, 3).getTime();
     const first = configured({ lastSuccess: null, capturing: true });

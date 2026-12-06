@@ -12,6 +12,7 @@ import {
 } from 'node:crypto';
 import { link, open, readFile, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { Encrypter } from 'age-encryption';
 import {
   SAFE_SECRET_VALUE_MAX_BYTES,
   canonicalJson,
@@ -37,6 +38,8 @@ const TAG_BYTES = 16;
 const IMPORT_KEY_GENERATION = 1;
 const PKCS8_X25519 = Buffer.from('302e020100300506032b656e04220420', 'hex');
 const SPKI_X25519 = Buffer.from('302a300506032b656e032100', 'hex');
+/** A native `age` X25519 recipient; plugin, tag and passphrase recipients are refused. */
+export const AGE_X25519_RECIPIENT = /^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$/;
 
 /** A data key as the Server stores it: wrapped by the master key, bound to its owner. */
 export interface WrappedOwnerKey {
@@ -69,6 +72,11 @@ export interface SafeKeyring {
   openValue(record: SafeValueIdentity & SealedValue, ownerKey: WrappedOwnerKey): Uint8Array;
   /** Decrypts a value the app sealed for the import key; the caller wipes it. */
   openImport(binding: SafeImportBinding, envelope: SafeImportEnvelope): Uint8Array;
+  /**
+   * The master key encrypted for an `age` X25519 recipient: the backup recovery key's
+   * public half (ADR 0035). Whom to encrypt for is the escrow module's decision.
+   */
+  sealMasterKeyFor(recipient: string): Promise<Uint8Array>;
 }
 
 /** A refused key operation; it never says which check failed or carries key material. */
@@ -250,6 +258,18 @@ export function createSafeKeyring(master: Uint8Array): SafeKeyring {
         );
       } finally {
         key.fill(0);
+      }
+    },
+    async sealMasterKeyFor(recipient) {
+      if (!AGE_X25519_RECIPIENT.test(recipient)) throw new SafeKeyringError();
+      const encrypter = new Encrypter();
+      encrypter.addRecipient(recipient);
+      // age copies the plaintext into its own buffers; this copy is wiped either way.
+      const copy = Uint8Array.from(masterKey);
+      try {
+        return await encrypter.encrypt(copy);
+      } finally {
+        copy.fill(0);
       }
     },
     openImport(binding, envelope) {

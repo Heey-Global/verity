@@ -301,6 +301,7 @@ const SAFE_OPERATION_PURPOSE: Record<SecretSafeOperation, string> = {
   'public-key': 'accept new secrets stored in Verity',
   import: 'accept new secrets stored in Verity',
   reseal: 'change the usage rule for secrets stored in Verity',
+  escrow: 'back up the key of secrets stored in Verity',
 };
 
 /** Built-in storage also needs the Safe's master key, which a current gateway may lack. */
@@ -309,6 +310,7 @@ const BUILTIN_OPERATIONS: ReadonlySet<SecretSafeOperation> = new Set([
   'public-key',
   'import',
   'reseal',
+  'escrow',
 ]);
 
 function reportSafeFailure(error: unknown, socketPath: string, operation: SecretSafeOperation) {

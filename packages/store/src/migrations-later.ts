@@ -25,6 +25,7 @@ import {
 } from './safe-secrets-migration.js';
 import { installSecretAuditEventConstraints } from './secret-audit-constraints.js';
 import { qaMetricsMigration } from './qa-metrics-migration.js';
+import { safeKeyEscrowMigration } from './safe-key-escrow-migration.js';
 import {
   sharedOpenCodeAccessMigration,
   sharedOpenCodeTurnIdentityMigration,
@@ -807,3 +808,4 @@ migrations['0261_safe_secrets'] = safeSecretsMigration;
 migrations['0262_shared_opencode_turn_identity'] = sharedOpenCodeTurnIdentityMigration;
 migrations['0263_restrict_safe_secret_deletion'] = restrictSafeSecretDeletionMigration;
 migrations['0264_safe_secret_shares'] = safeSecretSharesMigration;
+migrations['0265_safe_key_escrow'] = safeKeyEscrowMigration;

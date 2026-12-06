@@ -22,6 +22,7 @@ import {
   formatBackupTime,
   formatInterval,
   DEFAULT_INTERVAL_MS,
+  secretsKeyReplacedNotice,
 } from '../../components/settings/backup/backupText';
 import { useBackupStatus } from '../../components/settings/backup/useBackupStatus';
 import {
@@ -317,9 +318,11 @@ function SetupSuccess({ status }: { status: BackupStatus | undefined }) {
 
 function BackupStatusView({ status }: { status: Available }) {
   const rows = backupStatusRows(status);
+  const replaced = secretsKeyReplacedNotice(status);
   return (
     <>
       {status.alerts.length > 0 ? <ProblemCard status={status} /> : null}
+      {replaced ? <HintBox title={replaced.title} message={replaced.message} /> : null}
       <SettingsGroup title="Status">
         <Group>
           {rows.map((row) => (

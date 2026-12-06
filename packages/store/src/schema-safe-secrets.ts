@@ -1,4 +1,4 @@
-import type { ColumnType } from 'kysely';
+import type { ColumnType, Generated } from 'kysely';
 
 // Built-in Safe storage (ADR 0035), part of `Database` in schema.ts. Nothing here
 // opens a value: values are ciphertext under a data key that only the Safe unwraps.
@@ -49,9 +49,32 @@ interface SafeSecretSharesTable {
   created_at: ColumnType<Date, string | undefined, never>;
 }
 
+/** The current escrow of the Safe master key for the backup recovery key; one row. */
+interface SafeKeyEscrowTable {
+  id: number;
+  master_key_id: string;
+  key_generation: number;
+  recipient_fingerprint: string;
+  /** The `age` file, base64. Only the recovery key opens it. */
+  envelope: string;
+  escrowed_at: ColumnType<Date, string | undefined, string>;
+}
+
+/** Every change of the escrow, without ciphertext. */
+interface SafeKeyEscrowEventsTable {
+  id: Generated<string>;
+  reason: 'initial' | 'unchanged' | 'replacement';
+  master_key_id: string;
+  key_generation: number;
+  recipient_fingerprint: string;
+  recorded_at: ColumnType<Date, string | undefined, never>;
+}
+
 export interface SafeSecretsDatabase {
   safe_owner_keys: SafeOwnerKeysTable;
   safe_secrets: SafeSecretsTable;
   safe_secret_id_reservations: SafeSecretIdReservationsTable;
   safe_secret_shares: SafeSecretSharesTable;
+  safe_key_escrow: SafeKeyEscrowTable;
+  safe_key_escrow_events: SafeKeyEscrowEventsTable;
 }

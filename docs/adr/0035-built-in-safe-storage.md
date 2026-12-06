@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-05
+- Amended: 2026-12-06 (escrow recipient comes from the Server and is pinned)
 - Implements: step 3 of [ADR 0034](0034-secret-safe-service.md)
 - Amends: [ADR 0023](0023-multi-user-projects-and-turn-identity.md) (who may
   approve secret use), [ADR 0034](0034-secret-safe-service.md) (ownership
@@ -173,11 +174,24 @@ tampering with the server.
 
 ### Backup and restore
 
-The Safe encrypts its master key for the backup recipient of ADR 0025 when
-backup is set up and whenever the recipient or master key changes. The Safe
-reads the recipient's public key from read-only host state, not from the
-Server, so a compromised Server cannot direct the escrow to its own key. The
-Server stores the escrow record, which places it in every snapshot.
+The Safe encrypts its master key with `age` for the backup recipient of ADR
+0025, the public half of the recovery key. The Server asks for this escrow
+after backup setup, after a key replacement, at start and before every capture,
+and stores the result in the database, which places it in every snapshot. It
+keeps one current escrow and a history of changes without ciphertext, so an
+envelope for a replaced, possibly exposed recovery key does not reach later
+snapshots.
+
+The recipient comes from the Server. The Server creates the recovery key, so
+the host holds no copy that the Server could not also change, and no read-only
+host state exists to take it from. The Safe therefore trusts the first
+recipient it is asked for and pins it, together with the backup key generation,
+on its own state volume. Afterwards it encrypts for another recipient only when
+the Server presents a higher key generation, which is what a key replacement
+does. It records the first escrow and every change of recipient in a log on its
+volume, and the backup status shows a replacement to administrators for 30
+days. Installations that set up backup before this change pin the recipient at
+the first escrow after the update.
 
 On restore, the host decrypts the escrow with the recovery key and writes the
 master key to the Safe's state volume before the Safe starts. Without an
@@ -207,6 +221,15 @@ nothing in this step uses them. Owner keys keep room for a system owner.
   not protected by pinning.
 - Commands receive plaintext and can copy it. Web requests and signing keep
   the value inside the Safe.
+- Escrow protection starts at backup setup, or at the first escrow after the
+  update for existing installations. A Server compromised before that moment
+  can direct the first escrow to a key of its own. Later, a compromised Server
+  cannot return the escrow to an earlier recipient, but it can claim a key
+  replacement with a new recipient of its own and obtain the master key. Such a
+  replacement cannot be prevented, only seen: in the Safe's log, which the
+  Server cannot change, and in the backup status, which a compromised Server
+  could suppress. Creating the recovery key on the device would close this gap
+  and needs a change to ADR 0025.
 
 ## Rollout
 
@@ -214,7 +237,7 @@ Delivered in separate pull requests: contracts and this ADR; Safe keys and
 the `public-key` and `import` operations with built-in sources for `use-http`
 and `release`; Server storage, routes, rule checks and resolution; sharing
 into other projects; app screens with encryption and fingerprint pinning;
-escrow and restore. A security review of gateway key storage, control-channel
+escrow; restore of the escrowed key. A security review of gateway key storage, control-channel
 authentication, bound fields and the audit chain is added to this ADR when the
 work is complete.
 

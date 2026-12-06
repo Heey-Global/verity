@@ -86,6 +86,12 @@ export function backupAlertText(code: string): { title: string; message: string 
         title: 'Not tested recently',
         message: 'Run a restore test to check your backup and recovery key.',
       };
+    case 'secrets-key-not-escrowed':
+      return {
+        title: 'Stored secrets not backed up',
+        message:
+          'The key for secrets stored in Verity is not in the latest backup. Check that the agent gateway is running.',
+      };
     case 'maintenance-failed':
       return {
         title: 'Old backups not cleaned up',
@@ -151,11 +157,37 @@ export function backupStatusRows(
     : status.lastProbe != null
       ? { value: formatBackupTime(status.lastProbe.finishedAt, now), intent: 'ready' }
       : { value: 'Not tested', intent: 'unknown' };
+  const secretsKey: { title: string; value: string; intent: StatusIntent }[] =
+    status.secretsKey === undefined
+      ? []
+      : [
+          status.secretsKey.current
+            ? { title: 'Stored secrets', value: 'Included', intent: 'ready' }
+            : { title: 'Stored secrets', value: 'Not included', intent: 'needsSetup' },
+        ];
   return [
     { title: 'Last backup', ...last },
     { title: 'Next backup', value: next, intent: 'unknown' },
     { title: 'Restore test', ...test },
+    ...secretsKey,
   ];
+}
+
+/**
+ * Shown for a while after the Secret Safe moved its key to a new recovery key. Every
+ * replacement shows it, so one the administrator did not make does not go unnoticed.
+ */
+export function secretsKeyReplacedNotice(
+  status: Available,
+  now: number = Date.now(),
+): { title: string; message: string } | undefined {
+  const replacedAt = status.secretsKey?.replacedAt;
+  if (replacedAt == null) return undefined;
+  return {
+    title: `Recovery key replaced ${formatBackupTime(replacedAt, now, { inline: true })}`,
+    message:
+      'Secrets stored in Verity can now only be recovered with the new recovery key. If no administrator replaced it, treat the server as compromised.',
+  };
 }
 
 const PROBE_PHASES: Record<string, string> = {

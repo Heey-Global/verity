@@ -32,11 +32,17 @@ import {
   type RestrictedHttpJsonTransport,
 } from './restricted-http-json-connector.js';
 import {
+  AGE_X25519_RECIPIENT,
   SafeKeyringError,
   type SafeKeyring,
   type SealedValue,
   type WrappedOwnerKey,
 } from './safe-keyring.js';
+import {
+  SafeKeyEscrowRefusedError,
+  escrowSafeMasterKey,
+  type SafeKeyEscrow,
+} from './safe-key-escrow.js';
 
 /**
  * Brokered HTTP delivery in the Safe service (ADR 0034, rollout step 2).
@@ -96,7 +102,7 @@ const PROJECT_CONFIGURATION = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}@v[1-9]\d{0,15}
 /** What every Safe offers; a Server checks the operation it needs before decrypting anything. */
 const SECRET_SAFE_OPERATIONS = ['use-http', 'release'] as const;
 /** What a Safe with a usable master key offers in addition (ADR 0035). */
-const BUILTIN_SAFE_OPERATIONS = ['builtin', 'public-key', 'import', 'reseal'] as const;
+const BUILTIN_SAFE_OPERATIONS = ['builtin', 'public-key', 'import', 'reseal', 'escrow'] as const;
 export type SecretSafeOperation =
   (typeof SECRET_SAFE_OPERATIONS)[number] | (typeof BUILTIN_SAFE_OPERATIONS)[number];
 
@@ -213,6 +219,26 @@ const resealFrameSchema = z
       (nextOwner.kind !== 'project' || nextOwner.projectId === secret.projectId),
   );
 const resealedFrameSchema = importedFrameSchema.extend({ type: z.literal('resealed') });
+const escrowFrameSchema = z
+  .object({
+    type: z.literal('escrow'),
+    version: z.literal(1),
+    recipient: z.string().regex(AGE_X25519_RECIPIENT),
+    keyGeneration: z.number().int().min(1).max(999_999_999),
+  })
+  .strict();
+/** An `age` file of a 32-byte key for one X25519 recipient is a few hundred bytes. */
+const ESCROW_ENVELOPE_MAX_BASE64 = 4096;
+const escrowedFrameSchema = z
+  .object({
+    type: z.literal('escrowed'),
+    reason: z.enum(['initial', 'unchanged', 'replacement']),
+    masterKeyId: z.string().regex(/^msk_[0-9a-f]{16}$/),
+    keyGeneration: z.number().int().min(1).max(999_999_999),
+    recipientFingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+    envelope: z.base64().min(1).max(ESCROW_ENVELOPE_MAX_BASE64),
+  })
+  .strict();
 const valueFrameSchema = z
   .object({
     type: z.literal('value'),
@@ -238,7 +264,7 @@ const resultFrameSchema = z
 const errorFrameSchema = z
   .object({
     type: z.literal('error'),
-    kind: z.enum(['rejected', 'jwt', 'doppler']),
+    kind: z.enum(['rejected', 'jwt', 'doppler', 'escrow-refused']),
     message: z.string().regex(JWT_MESSAGE).optional(),
     phase: z.enum(DOPPLER_SECRET_RESOLUTION_PHASES).optional(),
     httpStatus: z.number().int().min(100).max(599).optional(),
@@ -369,6 +395,8 @@ export async function startSecretHttpServer(options: {
   resolutionBudgetMs?: number;
   /** Built-in storage; without it the Safe offers only Doppler sources. */
   keyring?: SafeKeyring | undefined;
+  /** Where the Safe pins its escrow recipient; required for `escrow`. */
+  escrowPinPath?: string | undefined;
 }): Promise<SecretHttpServer> {
   const resolutionBudgetMs = options.resolutionBudgetMs ?? RESOLUTION_BUDGET_MS;
   const resolveSecret: SafeSecretResolver =
@@ -397,6 +425,7 @@ export async function startSecretHttpServer(options: {
       transport,
       resolutionBudgetMs,
       keyring: options.keyring,
+      escrowPinPath: options.escrowPinPath,
     });
   });
   server.maxConnections = MAX_CONNECTIONS;
@@ -415,6 +444,7 @@ function errorFrame(error: unknown): z.infer<typeof errorFrameSchema> {
   if (error instanceof BrokeredJwtError && JWT_MESSAGE.test(error.message)) {
     return { type: 'error', kind: 'jwt', message: error.message };
   }
+  if (error instanceof SafeKeyEscrowRefusedError) return { type: 'error', kind: 'escrow-refused' };
   if (error instanceof DopplerSecretResolutionError) {
     const frame = errorFrameSchema.safeParse({
       type: 'error',
@@ -433,6 +463,7 @@ interface ConnectionContext {
   transport: RestrictedHttpJsonTransport;
   resolutionBudgetMs: number;
   keyring: SafeKeyring | undefined;
+  escrowPinPath: string | undefined;
 }
 
 /**
@@ -549,7 +580,11 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
     if (statusRequestSchema.safeParse(first).success) {
       const operations = [
         ...SECRET_SAFE_OPERATIONS,
-        ...(keyring === undefined ? [] : BUILTIN_SAFE_OPERATIONS),
+        ...(keyring === undefined
+          ? []
+          : BUILTIN_SAFE_OPERATIONS.filter(
+              (operation) => operation !== 'escrow' || context.escrowPinPath !== undefined,
+            )),
       ];
       writeFrame(socket, { type: 'status', operations }, true);
       return;
@@ -573,6 +608,30 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
     if (reseal.success) {
       if (keyring === undefined) throw new RestrictedHttpJsonRejectedError();
       serveReseal(socket, reseal.data, keyring);
+      return;
+    }
+    const escrow = escrowFrameSchema.safeParse(first);
+    if (escrow.success) {
+      if (keyring === undefined || context.escrowPinPath === undefined)
+        throw new RestrictedHttpJsonRejectedError();
+      const result = await escrowSafeMasterKey({
+        pinPath: context.escrowPinPath,
+        keyring,
+        recipient: escrow.data.recipient,
+        keyGeneration: escrow.data.keyGeneration,
+      });
+      writeFrame(
+        socket,
+        {
+          type: 'escrowed',
+          reason: result.reason,
+          masterKeyId: result.masterKeyId,
+          keyGeneration: result.keyGeneration,
+          recipientFingerprint: result.recipientFingerprint,
+          envelope: Buffer.from(result.envelope).toString('base64'),
+        },
+        true,
+      );
       return;
     }
     const parsed = useHttpFrameSchema.safeParse(first);
@@ -889,6 +948,47 @@ export async function resealSafeSecret(options: {
     ownerKey: options.nextOwnerKey ?? frame.data.ownerKey,
     sealed: { keyId, nonce, ciphertext },
   };
+}
+
+/** What the Server stores of an escrow: the envelope and the facts it can show. */
+export type SafeKeyEscrowResult = Omit<SafeKeyEscrow, 'envelope'> & { envelope: string };
+
+/**
+ * Asks the Safe to escrow its master key for the backup recipient. Throws
+ * {@link SafeKeyEscrowRefusedError} when the Safe refuses the recipient, because it
+ * pinned another one and the key generation is not higher.
+ */
+export async function escrowSafeKey(options: {
+  socketPath: string;
+  recipient: string;
+  keyGeneration: number;
+  timeoutMs?: number;
+}): Promise<SafeKeyEscrowResult> {
+  const answer = await exchange(
+    options.socketPath,
+    {
+      type: 'escrow',
+      version: 1,
+      recipient: options.recipient,
+      keyGeneration: options.keyGeneration,
+    },
+    {
+      timeoutMs: options.timeoutMs ?? REQUEST_FRAME_TIMEOUT_MS,
+      failure: () => new SecretSafeUnavailableError(),
+    },
+  );
+  const frame = escrowedFrameSchema.safeParse(answer);
+  if (frame.success && frame.data.keyGeneration === options.keyGeneration) {
+    const { reason, masterKeyId, keyGeneration, recipientFingerprint, envelope } = frame.data;
+    return { reason, masterKeyId, keyGeneration, recipientFingerprint, envelope };
+  }
+  const failure = errorFrameSchema.safeParse(answer);
+  if (failure.success && failure.data.kind === 'escrow-refused') {
+    throw new SafeKeyEscrowRefusedError(
+      'The Safe refused to escrow its key for this recovery key.',
+    );
+  }
+  throw new SafeKeyringError();
 }
 
 function connect(socketPath: string): Promise<Socket> {

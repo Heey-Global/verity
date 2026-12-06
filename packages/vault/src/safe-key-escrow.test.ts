@@ -1,0 +1,191 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { Decrypter, generateIdentity, identityToRecipient } from 'age-encryption';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import {
+  SafeKeyEscrowRefusedError,
+  escrowSafeMasterKey,
+  recipientFingerprint,
+  safeKeyEscrowPinPath,
+} from './safe-key-escrow.js';
+import { SafeKeyringError, createSafeKeyring } from './safe-keyring.js';
+import {
+  SecretSafeOutdatedError,
+  assertSecretSafeOperation,
+  escrowSafeKey,
+  secretHttpSocketPath,
+  startSecretHttpServer,
+  type SecretHttpServer,
+} from './secret-http-service.js';
+
+const master = new Uint8Array(32).fill(7);
+const keyring = createSafeKeyring(master);
+
+async function pair(): Promise<{ identity: string; recipient: string }> {
+  const identity = await generateIdentity();
+  return { identity, recipient: await identityToRecipient(identity) };
+}
+
+async function open(identity: string, envelope: Uint8Array): Promise<Uint8Array> {
+  const decrypter = new Decrypter();
+  decrypter.addIdentity(identity);
+  return decrypter.decrypt(envelope);
+}
+
+let root: string;
+let pinPath: string;
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'vke-'));
+  pinPath = safeKeyEscrowPinPath(join(root, 'safe-master.key'));
+});
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+describe('Safe master key escrow', () => {
+  it('pins the first recipient and encrypts the master key only for it', async () => {
+    const first = await pair();
+    const escrow = await escrowSafeMasterKey({
+      pinPath,
+      keyring,
+      recipient: first.recipient,
+      keyGeneration: 1,
+    });
+    expect(escrow).toMatchObject({
+      reason: 'initial',
+      masterKeyId: keyring.masterKeyId,
+      keyGeneration: 1,
+      recipientFingerprint: recipientFingerprint(first.recipient),
+    });
+    expect(Buffer.from(await open(first.identity, escrow.envelope))).toEqual(Buffer.from(master));
+    // Restore checks the recovered key against the recorded ID, not the Server's word.
+    expect(createSafeKeyring(await open(first.identity, escrow.envelope)).masterKeyId).toBe(
+      escrow.masterKeyId,
+    );
+    const other = await pair();
+    await expect(open(other.identity, escrow.envelope)).rejects.toThrow();
+    const pin = JSON.parse(await readFile(pinPath, 'utf8')) as { history: unknown[] };
+    expect(pin.history).toEqual([expect.objectContaining({ reason: 'initial', keyGeneration: 1 })]);
+  });
+
+  it('escrows again for the pinned recipient without adding to the log', async () => {
+    const first = await pair();
+    await escrowSafeMasterKey({ pinPath, keyring, recipient: first.recipient, keyGeneration: 1 });
+    const again = await escrowSafeMasterKey({
+      pinPath,
+      keyring,
+      recipient: first.recipient,
+      keyGeneration: 1,
+    });
+    expect(again.reason).toBe('unchanged');
+    const pin = JSON.parse(await readFile(pinPath, 'utf8')) as { history: unknown[] };
+    expect(pin.history).toHaveLength(1);
+  });
+
+  // The rule a compromised Server runs into: redirecting the escrow needs a claimed
+  // replacement, and going back to an earlier, possibly exposed key is impossible.
+  it('accepts another recipient only with a higher key generation', async () => {
+    const first = await pair();
+    const second = await pair();
+    const attacker = await pair();
+    await escrowSafeMasterKey({ pinPath, keyring, recipient: first.recipient, keyGeneration: 2 });
+    for (const keyGeneration of [1, 2]) {
+      await expect(
+        escrowSafeMasterKey({ pinPath, keyring, recipient: attacker.recipient, keyGeneration }),
+      ).rejects.toBeInstanceOf(SafeKeyEscrowRefusedError);
+    }
+    const replaced = await escrowSafeMasterKey({
+      pinPath,
+      keyring,
+      recipient: second.recipient,
+      keyGeneration: 3,
+    });
+    expect(replaced.reason).toBe('replacement');
+    await expect(
+      escrowSafeMasterKey({ pinPath, keyring, recipient: first.recipient, keyGeneration: 3 }),
+    ).rejects.toBeInstanceOf(SafeKeyEscrowRefusedError);
+    const pin = JSON.parse(await readFile(pinPath, 'utf8')) as {
+      recipient: string;
+      history: { reason: string; keyGeneration: number }[];
+    };
+    expect(pin.recipient).toBe(second.recipient);
+    expect(pin.history.map(({ reason, keyGeneration }) => [reason, keyGeneration])).toEqual([
+      ['initial', 2],
+      ['replacement', 3],
+    ]);
+  });
+
+  it('pins only one of two concurrent first requests', async () => {
+    const [a, b] = await Promise.all([pair(), pair()]);
+    const results = await Promise.allSettled([
+      escrowSafeMasterKey({ pinPath, keyring, recipient: a.recipient, keyGeneration: 1 }),
+      escrowSafeMasterKey({ pinPath, keyring, recipient: b.recipient, keyGeneration: 1 }),
+    ]);
+    expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
+  });
+
+  // Reading a damaged pin as "no pin" would trust whichever recipient comes next.
+  it('refuses to escrow over a damaged pin', async () => {
+    const first = await pair();
+    await writeFile(pinPath, '{"format":1,');
+    await expect(
+      escrowSafeMasterKey({ pinPath, keyring, recipient: first.recipient, keyGeneration: 1 }),
+    ).rejects.toBeInstanceOf(SafeKeyringError);
+  });
+
+  it('refuses recipients that are not native age X25519 keys', async () => {
+    for (const recipient of ['age1', 'ssh-ed25519 AAAA', `AGE-SECRET-KEY-1${'Q'.repeat(58)}`]) {
+      await expect(
+        escrowSafeMasterKey({ pinPath, keyring, recipient, keyGeneration: 1 }),
+      ).rejects.toBeInstanceOf(SafeKeyringError);
+    }
+  });
+});
+
+describe('escrow over the Safe socket', () => {
+  let server: SecretHttpServer | undefined;
+  afterEach(async () => {
+    await server?.close();
+    server = undefined;
+  });
+
+  async function start(withPin: boolean): Promise<string> {
+    const socketPath = secretHttpSocketPath(join(root, 'control.sock'));
+    server = await startSecretHttpServer({
+      socketPath,
+      keyring,
+      escrowPinPath: withPin ? pinPath : undefined,
+      resolveSecret: () => Promise.reject(new Error('unused')),
+    });
+    return socketPath;
+  }
+
+  it('returns an escrow the recovery key opens and reports a refused recipient', async () => {
+    const socketPath = await start(true);
+    await assertSecretSafeOperation(socketPath, 'escrow');
+    const first = await pair();
+    const escrow = await escrowSafeKey({
+      socketPath,
+      recipient: first.recipient,
+      keyGeneration: 1,
+    });
+    expect(escrow).toMatchObject({ reason: 'initial', masterKeyId: keyring.masterKeyId });
+    expect(Buffer.from(await open(first.identity, Buffer.from(escrow.envelope, 'base64')))).toEqual(
+      Buffer.from(master),
+    );
+    const other = await pair();
+    await expect(
+      escrowSafeKey({ socketPath, recipient: other.recipient, keyGeneration: 1 }),
+    ).rejects.toBeInstanceOf(SafeKeyEscrowRefusedError);
+  });
+
+  it('does not offer escrow without a place to pin the recipient', async () => {
+    const socketPath = await start(false);
+    await expect(assertSecretSafeOperation(socketPath, 'escrow')).rejects.toBeInstanceOf(
+      SecretSafeOutdatedError,
+    );
+  });
+});

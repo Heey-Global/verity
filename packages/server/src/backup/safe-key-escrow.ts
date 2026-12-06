@@ -1,0 +1,121 @@
+import type { SafeKeyEscrowEvent, SafeKeyEscrowReason, SafeKeyEscrowRecord } from '@verity/store';
+import {
+  SafeKeyEscrowRefusedError,
+  SecretSafeOutdatedError,
+  assertSecretSafeOperation,
+  escrowSafeKey,
+} from '@verity/vault';
+
+/**
+ * Keeps the escrow of the Safe master key current for the backup recovery key
+ * (ADR 0035). The Safe decides whom it encrypts for; this side asks after setup, after a
+ * key replacement, at start and before every capture, so each snapshot carries the
+ * escrow of the key the Safe holds at that moment.
+ */
+
+/** How long the app points out a replaced recovery key next to the backup status. */
+const REPLACEMENT_NOTICE_MS = 30 * 24 * 60 * 60 * 1000;
+
+export interface SafeKeyEscrowRecords {
+  current(): Promise<SafeKeyEscrowRecord | undefined>;
+  record(
+    input: Omit<SafeKeyEscrowRecord, 'escrowedAt'> & { reason: SafeKeyEscrowReason },
+  ): Promise<boolean>;
+  events(limit?: number): Promise<SafeKeyEscrowEvent[]>;
+}
+
+/** What the backup status reports about the escrow; absent without built-in storage. */
+export interface SafeKeyEscrowStatus {
+  /** When the current escrow was stored; null while there is none. */
+  escrowedAt: number | null;
+  /** Whether the escrow is for the current recovery key and the Safe's current key. */
+  current: boolean;
+  /** When the Safe last moved the escrow to a new recovery key, within the notice window. */
+  replacedAt: number | null;
+}
+
+export interface SafeKeyEscrowSync {
+  /** Never throws; a failure shows in {@link SafeKeyEscrowSync.status} as not current. */
+  sync(recipient: string, keyGeneration: number): Promise<void>;
+  status(keyGeneration: number, now?: number): Promise<SafeKeyEscrowStatus | undefined>;
+}
+
+export function createSafeKeyEscrowSync(options: {
+  socketPath: string;
+  records: SafeKeyEscrowRecords;
+  log: (message: string) => void;
+}): SafeKeyEscrowSync {
+  /** undefined until the first attempt; false when the Safe has no built-in storage. */
+  let offered: boolean | undefined;
+  /** The Safe's master key as of the last successful escrow. */
+  let masterKeyId: string | undefined;
+  let failed = false;
+  let running: Promise<void> | undefined;
+
+  const attempt = async (recipient: string, keyGeneration: number): Promise<void> => {
+    try {
+      await assertSecretSafeOperation(options.socketPath, 'escrow');
+      offered = true;
+    } catch (error) {
+      if (error instanceof SecretSafeOutdatedError) {
+        // No master key, or a gateway from an earlier release: nothing to escrow yet.
+        offered = false;
+        failed = false;
+        return;
+      }
+      throw error;
+    }
+    const result = await escrowSafeKey({
+      socketPath: options.socketPath,
+      recipient,
+      keyGeneration,
+    });
+    masterKeyId = result.masterKeyId;
+    const changed = await options.records.record(result);
+    if (changed && result.reason === 'replacement')
+      options.log(
+        `verity: the Secret Safe escrowed its master key for a replaced recovery key (key generation ${String(keyGeneration)})`,
+      );
+    failed = false;
+  };
+
+  return {
+    async sync(recipient, keyGeneration) {
+      // Calls arrive from setup, replacement and capture; one at a time is enough.
+      while (running) await running.catch(() => undefined);
+      const work = attempt(recipient, keyGeneration).catch((error: unknown) => {
+        failed = true;
+        options.log(
+          error instanceof SafeKeyEscrowRefusedError
+            ? 'verity: the Secret Safe refused to escrow its master key for the current recovery key; it escrows for another recovery key only after a replacement'
+            : 'verity: the Secret Safe master key could not be escrowed for backups; built-in secrets may not be recoverable from new snapshots',
+        );
+      });
+      running = work;
+      try {
+        await work;
+      } finally {
+        if (running === work) running = undefined;
+      }
+    },
+    async status(keyGeneration, now = Date.now()) {
+      if (offered === false) return undefined;
+      const stored = await options.records.current();
+      if (offered === undefined && stored === undefined) return undefined;
+      const replacement = (await options.records.events(20)).find(
+        (event) => event.reason === 'replacement',
+      );
+      const replacedAt = replacement?.recordedAt.getTime() ?? null;
+      return {
+        escrowedAt: stored?.escrowedAt.getTime() ?? null,
+        current:
+          !failed &&
+          stored !== undefined &&
+          stored.keyGeneration === keyGeneration &&
+          (masterKeyId === undefined || stored.masterKeyId === masterKeyId),
+        replacedAt:
+          replacedAt !== null && now - replacedAt <= REPLACEMENT_NOTICE_MS ? replacedAt : null,
+      };
+    },
+  };
+}

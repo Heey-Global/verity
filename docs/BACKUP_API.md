@@ -66,6 +66,18 @@ that snapshot, not later backups. `probe` contains the current or most recent jo
 or null. A `probe-overdue` alert appears 90 days after the last successful probe,
 or 90 days after setup when no probe has succeeded.
 
+When the Secret Safe holds secrets stored in Verity, a configured installation
+also returns `secretsKey`: `escrowedAt` (Unix milliseconds or null), `current`
+and `replacedAt`. The Safe encrypts its master key for the recovery key and the
+Server stores that escrow in the database, so every snapshot carries it. The
+escrow is refreshed after setup, after a key replacement, at start and before
+every capture. `current` is false while the escrow does not match the current key
+generation or the last attempt failed; the alert `secrets-key-not-escrowed` then
+appears. `replacedAt` is the time the Safe moved its escrow to a replaced recovery
+key, reported for 30 days. The Safe accepts a new recovery key only with a higher
+key generation, so this time also shows a replacement the administrator did not
+make. `secretsKey` is absent when the Safe has no built-in storage.
+
 Setup returns the recovery key once. The client must let the user save it and
 require them to enter it again before confirmation. Do not persist it in client
 settings, analytics, logs or navigation state. Setup expires after ten minutes;

@@ -28,6 +28,16 @@ export const backupStatusSchema = z.discriminatedUnion('available', [
     keyGeneration: z.number().optional(),
     lastProbe: z.object({ finishedAt: z.number(), sequence: z.number() }).nullable().optional(),
     probe: backupProbeJobSchema.nullable().optional(),
+    /** The Secret Safe key's escrow for the recovery key. A shape this app does not
+     *  know reads as absent rather than making the whole status unreadable. */
+    secretsKey: z
+      .object({
+        escrowedAt: z.number().nullable(),
+        current: z.boolean(),
+        replacedAt: z.number().nullable(),
+      })
+      .optional()
+      .catch(undefined),
     alerts: z.array(z.string()),
   }),
 ]);
