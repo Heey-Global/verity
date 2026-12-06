@@ -108,7 +108,7 @@ beforeEach(() => {
 
 it('lists own secrets with their rule, shared ones with their project, and opens a secret', async () => {
   const { client } = fakeClient({ manage: true, administrator: true, backup: false });
-  render(<ProjectSecretsView client={client} projectId="shop" doppler />);
+  await render(<ProjectSecretsView client={client} projectId="shop" doppler />);
   expect(await screen.findByText('STRIPE_SECRET_KEY')).toBeTruthy();
   expect(screen.getByText('Everyone who can work with code')).toBeTruthy();
   expect(screen.getByText('Only you')).toBeTruthy();
@@ -116,7 +116,7 @@ it('lists own secrets with their rule, shared ones with their project, and opens
   // The administrator learns that the stored values have no backup.
   expect(await screen.findByText('No backup')).toBeTruthy();
   expect(await screen.findByText('Add secret')).toBeTruthy();
-  fireEvent.press(screen.getByText('STRIPE_SECRET_KEY'));
+  await fireEvent.press(screen.getByText('STRIPE_SECRET_KEY'));
   expect(mockRouter.push).toHaveBeenCalledWith({
     pathname: '/project/[id]/settings/secret',
     params: { id: 'shop', secretId: 'stripe' },
@@ -125,25 +125,25 @@ it('lists own secrets with their rule, shared ones with their project, and opens
 
 it('shows members with Code the list without actions', async () => {
   const { client } = fakeClient({ manage: false });
-  render(<ProjectSecretsView client={client} projectId="shop" doppler={false} />);
+  await render(<ProjectSecretsView client={client} projectId="shop" doppler={false} />);
   expect(await screen.findByText('STRIPE_SECRET_KEY')).toBeTruthy();
   await waitFor(() => expect(screen.queryByText('Add secret')).toBeNull());
   expect(screen.queryByText('No backup')).toBeNull();
-  fireEvent.press(screen.getByText('STRIPE_SECRET_KEY'));
+  await fireEvent.press(screen.getByText('STRIPE_SECRET_KEY'));
   expect(mockRouter.push).not.toHaveBeenCalled();
 });
 
 it('changes the rule at the version the person saw and names every project on delete', async () => {
   const { client, safeSecrets } = fakeClient({ manage: true });
-  render(<ProjectSecretView client={client} projectId="shop" secretId="stripe" />);
-  fireEvent.press(await screen.findByText('Everyone in the project'));
+  await render(<ProjectSecretView client={client} projectId="shop" secretId="stripe" />);
+  await fireEvent.press(await screen.findByText('Everyone in the project'));
   await waitFor(() =>
     expect(safeSecrets.changeUsage).toHaveBeenCalledWith('shop', 'stripe', {
       version: 3,
       usage: 'everyone',
     }),
   );
-  fireEvent.press(screen.getByText('Delete secret'));
+  await fireEvent.press(screen.getByText('Delete secret'));
   expect(
     await screen.findByText(
       'Agents in Shop and Website can no longer use it. The value cannot be recovered.',
@@ -153,7 +153,7 @@ it('changes the rule at the version the person saw and names every project on de
 
 it('offers a shared secret only to be removed from this project', async () => {
   const { client } = fakeClient({ manage: true });
-  render(<ProjectSecretView client={client} projectId="shop" secretId="app" />);
+  await render(<ProjectSecretView client={client} projectId="shop" secretId="app" />);
   expect(await screen.findByText('Remove from this project')).toBeTruthy();
   expect(screen.queryByText('Replace value')).toBeNull();
   expect(screen.queryByText('Use in other projects')).toBeNull();
@@ -161,13 +161,13 @@ it('offers a shared secret only to be removed from this project', async () => {
 
 it('switches the secret on in projects the person manages', async () => {
   const { client, safeSecrets } = fakeClient({ manage: true });
-  render(<SecretProjectsView client={client} projectId="shop" secretId="stripe" />);
+  await render(<SecretProjectsView client={client} projectId="shop" secretId="stripe" />);
   expect(await screen.findByText('Website')).toBeTruthy();
   expect(screen.getByText('Admin dashboard')).toBeTruthy();
   // Not managed there, and not shared there: not offered.
   expect(screen.queryByText('Newsletter')).toBeNull();
   expect(screen.queryByText('Shop')).toBeNull();
-  fireEvent(screen.getByLabelText('Admin dashboard'), 'valueChange', true);
+  await fireEvent(screen.getByLabelText('Admin dashboard'), 'valueChange', true);
   await waitFor(() => expect(safeSecrets.share).toHaveBeenCalledWith('shop', 'stripe', 'admin'));
 });
 
@@ -177,9 +177,9 @@ it('reports a delete the Server refused and keeps the secret', async () => {
   safeSecrets.remove.mockRejectedValueOnce(
     new VerityApiError(409, 'changed', { code: 'secret_changed' }),
   );
-  render(<ProjectSecretView client={client} projectId="shop" secretId="stripe" />);
-  fireEvent.press(await screen.findByText('Delete secret'));
-  fireEvent.press(await screen.findByText('Delete'));
+  await render(<ProjectSecretView client={client} projectId="shop" secretId="stripe" />);
+  await fireEvent.press(await screen.findByText('Delete secret'));
+  await fireEvent.press(await screen.findByText('Delete'));
   expect(
     await screen.findByText('The secret changed in the meantime. Open it again.'),
   ).toBeTruthy();
@@ -192,7 +192,7 @@ it('names someone else’s “Only me” secret as theirs, without a rule to cha
     viewerId: 'admin',
     secrets: [secret({ id: 'npm', name: 'NPM_TOKEN', usage: 'owner', owner: 'person' })],
   });
-  render(<ProjectSecretView client={client} projectId="shop" secretId="npm" />);
+  await render(<ProjectSecretView client={client} projectId="shop" secretId="npm" />);
   expect(await screen.findByText('Only the person who chose “Only me”')).toBeTruthy();
   expect(screen.queryByText('Only you')).toBeNull();
   expect(screen.queryByText('Replace value')).toBeNull();
@@ -207,7 +207,7 @@ it('lets the secret’s managers end a share into a project they do not manage',
     viewerId: 'anna',
     secrets: [secret({ sharedWith: ['news'] })],
   });
-  render(<SecretProjectsView client={client} projectId="shop" secretId="stripe" />);
-  fireEvent(await screen.findByLabelText('Newsletter'), 'valueChange', false);
+  await render(<SecretProjectsView client={client} projectId="shop" secretId="stripe" />);
+  await fireEvent(await screen.findByLabelText('Newsletter'), 'valueChange', false);
   await waitFor(() => expect(safeSecrets.unshare).toHaveBeenCalledWith('shop', 'stripe', 'news'));
 });

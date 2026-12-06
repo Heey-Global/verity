@@ -141,7 +141,7 @@ export async function replaceSafeSecretValue(
   });
 }
 
-export const usageLabel: Record<SafeSecretUsage, string> = {
+const usageLabel: Record<SafeSecretUsage, string> = {
   everyone: 'Everyone in the project',
   code: 'Everyone who can work with code',
   owner: 'Only you',

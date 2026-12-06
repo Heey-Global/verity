@@ -424,15 +424,15 @@ it('tells how many of the project’s secrets the chosen rights let the invitee�
       }),
     },
   } as unknown as VerityClient;
-  render(<InviteView client={client} projectId="p1" code />);
-  fireEvent.changeText(screen.getByLabelText('Who are you inviting?'), 'Mia');
+  await render(<InviteView client={client} projectId="p1" code />);
+  await fireEvent.changeText(screen.getByLabelText('Who are you inviting?'), 'Mia');
   // Edit alone reaches the "everyone" secret; "Only me" never counts.
   expect(
     await screen.findByText(
       'With these rights, Mia’s agents can use 1 secret of this project after approval. Mia never sees the values.',
     ),
   ).toBeOnTheScreen();
-  fireEvent.press(await screen.findByText('Can work with code'));
+  await fireEvent.press(await screen.findByText('Can work with code'));
   expect(
     await screen.findByText(
       'With these rights, Mia’s agents can use 2 secrets of this project after approval. Mia never sees the values.',
