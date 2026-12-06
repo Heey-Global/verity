@@ -39,17 +39,47 @@ const MAX_RESPONSE_BYTES = 64 * 1024;
 const MAX_PENDING_BYTES = 4 * 1024 * 1024;
 const EXEC_TAIL_BYTES = 256 * 1024;
 const SAFE_MOUNTS = new Set(['/var/lib/verity-agent-gateway', '/run/verity-agent-gateway']);
-const SAFE_VOLUME = /agent-gateway-(?:state|control)$/u;
+const SAFE_VOLUME = /agent-gateway-(?:state|control)(?:\/|$)/u;
+const HOST_CAPABILITIES = new Set([
+  'ALL',
+  'SYS_ADMIN',
+  'SYS_PTRACE',
+  'SYS_MODULE',
+  'DAC_READ_SEARCH',
+]);
 
-/** A container that mounts the Safe's state or control volume. */
-function mountsSafe(inspected: Json): boolean {
-  return (Array.isArray(inspected.Mounts) ? inspected.Mounts : []).some((entry) => {
+/**
+ * Why `exec` in this container could reach stored secrets, or `undefined`. From the Safe's
+ * volumes a process reads the master key or asks for values; from the Docker socket, the
+ * host's root, Docker's own storage or host privileges it reaches those volumes anyway.
+ */
+function reachesSafe(inspected: Json): string | undefined {
+  const host = object(inspected.HostConfig);
+  if (host.Privileged === true) return 'it runs privileged';
+  if (host.PidMode === 'host') return "it shares the host's processes";
+  const caps = Array.isArray(host.CapAdd) ? host.CapAdd : [];
+  if (caps.some((cap) => HOST_CAPABILITIES.has(String(cap).replace(/^CAP_/u, ''))))
+    return 'it holds host capabilities';
+  for (const entry of Array.isArray(inspected.Mounts) ? inspected.Mounts : []) {
     const mount = object(entry);
-    return (
-      SAFE_MOUNTS.has(String(mount.Destination).replace(/\/+$/u, '')) ||
+    const source = (text(mount.Source) ?? '').replace(/\/+$/u, '') || '/';
+    const target = (text(mount.Destination) ?? '').replace(/\/+$/u, '');
+    if (
+      SAFE_MOUNTS.has(source) ||
+      SAFE_MOUNTS.has(target) ||
+      SAFE_VOLUME.test(source) ||
       SAFE_VOLUME.test(text(mount.Name) ?? '')
-    );
-  });
+    )
+      return "it mounts the Safe's state or control volume";
+    if (source.endsWith('/docker.sock') || target.endsWith('/docker.sock'))
+      return 'it holds the Docker socket';
+    if (
+      mount.Type === 'bind' &&
+      (source === '/' || source === '/var/lib/docker' || source.startsWith('/var/lib/docker/'))
+    )
+      return "it mounts the host's root or Docker's storage";
+  }
+  return undefined;
 }
 
 /**
@@ -192,18 +222,25 @@ const OUTCOMES = {
   start_container: { path: 'start', done: 'started', unchanged: 'already_running' },
 } as const;
 
+function isTimeout(error: unknown): boolean {
+  return error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+}
+
 function refused(status: number): ControlPlaneSessionToolError {
   return new ControlPlaneSessionToolError(`Docker refused the request (status ${status}).`);
 }
 
-export function createDockerChanges(deps: {
-  read: DockerRead;
-  transport: DockerChangeTransport | undefined;
-}) {
-  const json = async (path: string): Promise<Json> =>
-    object(JSON.parse((await deps.read(path)).bytes.toString('utf8')));
+/** The tool's reader, so the daemon's answers and failures are classified in one place. */
+export type DockerChanges = (request: DockerChangeRequest, read: DockerRead) => Promise<unknown>;
 
-  return async (request: DockerChangeRequest): Promise<unknown> => {
+export function createDockerChanges(deps: {
+  transport: DockerChangeTransport | undefined;
+  /** Pause between reads of an exec that has ended but is not yet reported finished. */
+  settleMs?: number;
+}): DockerChanges {
+  return async (request, read) => {
+    const json = async (path: string): Promise<Json> =>
+      object(JSON.parse((await read(path)).bytes.toString('utf8')));
     const transport = deps.transport;
     if (transport === undefined)
       throw new ControlPlaneSessionToolError(
@@ -218,46 +255,62 @@ export function createDockerChanges(deps: {
     if (request.operation !== 'exec') {
       const outcome = OUTCOMES[request.operation];
       // Stopping waits up to ten seconds for the process to exit, restarting up to that plus a start.
-      const { status } = await transport.post(
-        `/containers/${id}/${outcome.path}`,
-        undefined,
-        60_000,
-      );
+      const { status } = await transport
+        .post(`/containers/${id}/${outcome.path}`, undefined, 60_000)
+        .catch((error: unknown) => {
+          throw new ControlPlaneSessionToolError(
+            isTimeout(error)
+              ? `Docker did not answer within 60 seconds; ${name} may still be changing. Check it with inspect_container.`
+              : 'Docker could not be reached.',
+          );
+        });
       if (status === 304) return { container: name, id, outcome: outcome.unchanged };
       if (status !== 204) throw refused(status);
       return { container: name, id, outcome: outcome.done };
     }
 
-    if (mountsSafe(inspected))
+    const reason = reachesSafe(inspected);
+    if (reason !== undefined)
       throw new ControlPlaneSessionToolError(
-        `exec is refused in ${name}: it mounts the Safe's state or control volume, which would expose stored secrets. Use the read operations, or a shell on the host.`,
+        `exec is refused in ${name}: ${reason}, from where a command can reach stored secrets. Use the read operations, or a shell on the host.`,
       );
     if (object(inspected.State).Running !== true)
       throw new ControlPlaneSessionToolError(`${name} is not running.`);
-    const created = await transport.post(
-      `/containers/${id}/exec`,
-      {
-        AttachStdin: false,
-        AttachStdout: true,
-        AttachStderr: true,
-        Tty: false,
-        Privileged: false,
-        Cmd: request.command,
-      },
-      10_000,
-    );
+    const created = await transport
+      .post(
+        `/containers/${id}/exec`,
+        {
+          AttachStdin: false,
+          AttachStdout: true,
+          AttachStderr: true,
+          Tty: false,
+          Privileged: false,
+          Cmd: request.command,
+        },
+        10_000,
+      )
+      .catch(() => {
+        throw new ControlPlaneSessionToolError('Docker could not be reached.');
+      });
     if (created.status !== 201) throw refused(created.status);
     const execId = text(object(JSON.parse(created.bytes.toString('utf8'))).Id);
     if (execId === null || !CONTAINER_ID.test(execId))
       throw new ControlPlaneSessionToolError('Docker returned an answer Verity cannot read.');
     const tail = createFrameTail();
     const timeoutSeconds = request.timeoutSeconds ?? 30;
-    const { ended } = await transport.execStart(
-      execId,
-      AbortSignal.timeout(timeoutSeconds * 1000),
-      (chunk) => tail.push(chunk),
-    );
-    const state = await json(`/exec/${execId}/json`);
+    const { ended } = await transport
+      .execStart(execId, AbortSignal.timeout(timeoutSeconds * 1000), (chunk) => tail.push(chunk))
+      .catch((error: unknown) => {
+        throw new ControlPlaneSessionToolError(
+          `Docker did not start the command: ${error instanceof Error ? error.message : 'unknown failure'}.`,
+        );
+      });
+    let state = await json(`/exec/${execId}/json`);
+    // The daemon can report an exec as running for a moment after its output has ended.
+    for (let attempt = 0; ended && state.Running === true && attempt < 5; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, deps.settleMs ?? 100));
+      state = await json(`/exec/${execId}/json`);
+    }
     const running = state.Running === true;
     const collected = tail.result();
     const output = redact(collected.text);

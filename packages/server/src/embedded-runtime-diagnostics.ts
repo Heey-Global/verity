@@ -103,9 +103,6 @@ export function createEmbeddedDockerTool(dockerBaseUrl: string | undefined) {
     ? undefined
     : createDockerTool({
         read: createDiagnosticDockerRead(dockerBaseUrl),
-        changes: createDockerChanges({
-          read: createDiagnosticDockerRead(dockerBaseUrl),
-          transport: createDockerChangeTransport(dockerBaseUrl),
-        }),
+        changes: createDockerChanges({ transport: createDockerChangeTransport(dockerBaseUrl) }),
       });
 }

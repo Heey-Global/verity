@@ -52,10 +52,20 @@ function transport(overrides: Partial<DockerChangeTransport> = {}) {
 
 const running = { State: { Running: true }, Mounts: [] };
 
+function tool(read: DockerRead, write: DockerChangeTransport | undefined) {
+  return createDockerTool({
+    read,
+    changes: createDockerChanges({ transport: write, settleMs: 1 }),
+  });
+}
+
 describe('verity_docker changing operations', () => {
   it('changes the container the daemon identified, not whatever the name means later', async () => {
     const write = transport();
-    const result = await createDockerChanges({ read: reader(running), transport: write })({
+    const result = await tool(
+      reader(running),
+      write,
+    )({
       operation: 'restart_container',
       container: 'runner',
     });
@@ -66,36 +76,85 @@ describe('verity_docker changing operations', () => {
   it('reports a container that was already stopped', async () => {
     const write = transport({ post: vi.fn(async () => ({ status: 304, bytes: Buffer.alloc(0) })) });
     await expect(
-      createDockerChanges({ read: reader(running), transport: write })({
-        operation: 'stop_container',
-        container: 'runner',
-      }),
+      tool(reader(running), write)({ operation: 'stop_container', container: 'runner' }),
     ).resolves.toMatchObject({ outcome: 'already_stopped' });
   });
 
-  // From a container holding the Safe's state or control volume, a process reads the master
-  // key or asks the Safe to release values. The card cannot make that safe, so it is refused.
+  it('says a change that timed out may still take effect', async () => {
+    const timeout = Object.assign(new Error('timed out'), { name: 'TimeoutError' });
+    const write = transport({ post: vi.fn(() => Promise.reject(timeout)) });
+    await expect(
+      tool(reader(running), write)({ operation: 'restart_container', container: 'runner' }),
+    ).rejects.toThrow('may still be changing');
+  });
+
+  // From these containers a command reaches the master key, asks the Safe to release values,
+  // or becomes host root and reads the Safe's volume. The card cannot make that safe.
   it.each([
-    ['the Safe gateway', { Destination: '/var/lib/verity-agent-gateway', Name: 'state' }],
-    ['the Server', { Destination: '/run/verity-agent-gateway/', Name: 'whatever' }],
-    ['a renamed mount', { Destination: '/elsewhere', Name: 'verity_verity-agent-gateway-state' }],
-  ])('refuses exec in %s even after approval', async (_label, mount) => {
+    ['the Safe gateway', { Mounts: [{ Destination: '/var/lib/verity-agent-gateway' }] }],
+    ['the Server', { Mounts: [{ Destination: '/run/verity-agent-gateway/' }] }],
+    ['a renamed volume', { Mounts: [{ Destination: '/x', Name: 'v_verity-agent-gateway-state' }] }],
+    [
+      'a bind of the volume',
+      {
+        Mounts: [
+          {
+            Type: 'bind',
+            Source: '/var/lib/docker/volumes/verity-agent-gateway-state/_data',
+            Destination: '/data',
+          },
+        ],
+      },
+    ],
+    [
+      'a Docker socket holder',
+      { Mounts: [{ Type: 'bind', Source: '/var/run/docker.sock', Destination: '/s/docker.sock' }] },
+    ],
+    ['the host root', { Mounts: [{ Type: 'bind', Source: '/', Destination: '/host' }] }],
+    ['a privileged container', { HostConfig: { Privileged: true } }],
+    ['a host-PID container', { HostConfig: { PidMode: 'host' } }],
+    ['a container with SYS_ADMIN', { HostConfig: { CapAdd: ['CAP_SYS_ADMIN'] } }],
+  ])('refuses exec in %s even after approval', async (_label, container) => {
     const write = transport();
     await expect(
-      createDockerChanges({
-        read: reader({ State: { Running: true }, Mounts: [mount] }),
-        transport: write,
-      })({ operation: 'exec', container: 'verity-server', command: ['cat', '/etc/hostname'] }),
+      tool(
+        reader({ State: { Running: true }, Mounts: [], ...container }),
+        write,
+      )({
+        operation: 'exec',
+        container: 'target',
+        command: ['cat', '/etc/hostname'],
+      }),
     ).rejects.toThrow('exec is refused');
     expect(write.post).not.toHaveBeenCalled();
   });
 
+  it('runs exec in an ordinary container with a named volume', async () => {
+    const write = transport();
+    await expect(
+      tool(
+        reader(
+          {
+            State: { Running: true },
+            Mounts: [{ Type: 'volume', Name: 'cache', Destination: '/c' }],
+          },
+          { Running: false, ExitCode: 0 },
+        ),
+        write,
+      )({ operation: 'exec', container: 'runner', command: ['ls'] }),
+    ).resolves.toMatchObject({ exitCode: 0 });
+  });
+
   it('runs an argument list without a TTY and returns redacted output with its exit code', async () => {
     const write = transport();
-    const result = await createDockerChanges({
-      read: reader(running, { Running: false, ExitCode: 3 }),
-      transport: write,
-    })({ operation: 'exec', container: 'runner', command: ['echo', TOKEN] });
+    const result = await tool(
+      reader(running, { Running: false, ExitCode: 3 }),
+      write,
+    )({
+      operation: 'exec',
+      container: 'runner',
+      command: ['echo', TOKEN],
+    });
     expect(write.post).toHaveBeenCalledWith(
       `/containers/${ID}/exec`,
       expect.objectContaining({ Cmd: ['echo', TOKEN], Tty: false, Privileged: false }),
@@ -106,12 +165,30 @@ describe('verity_docker changing operations', () => {
     expect((result as { output: string }).output).toContain('done');
   });
 
+  it('waits briefly for the daemon to report an ended command as finished', async () => {
+    const states = [{ Running: true }, { Running: true }, { Running: false, ExitCode: 0 }];
+    const read = vi.fn<DockerRead>(async (path) => ({
+      bytes: Buffer.from(
+        JSON.stringify(path.startsWith('/exec/') ? states.shift() : { Id: ID, ...running }),
+      ),
+      truncated: false,
+    }));
+    await expect(
+      tool(read, transport())({ operation: 'exec', container: 'runner', command: ['true'] }),
+    ).resolves.toMatchObject({ exitCode: 0, running: false, timedOut: false });
+  });
+
   it('says a timed-out command may still be running', async () => {
     const write = transport({ execStart: vi.fn(async () => ({ ended: false })) });
-    const result = await createDockerChanges({
-      read: reader(running, { Running: true }),
-      transport: write,
-    })({ operation: 'exec', container: 'runner', command: ['sleep', '600'], timeoutSeconds: 2 });
+    const result = await tool(
+      reader(running, { Running: true }),
+      write,
+    )({
+      operation: 'exec',
+      container: 'runner',
+      command: ['sleep', '600'],
+      timeoutSeconds: 2,
+    });
     expect(result).toMatchObject({
       exitCode: null,
       running: true,
@@ -120,12 +197,18 @@ describe('verity_docker changing operations', () => {
     });
   });
 
+  it('explains a command the daemon would not start', async () => {
+    const write = transport({
+      execStart: vi.fn(() => Promise.reject(new Error('Docker refused exec start (status 409)'))),
+    });
+    await expect(
+      tool(reader(running), write)({ operation: 'exec', container: 'runner', command: ['ls'] }),
+    ).rejects.toThrow('Docker did not start the command: Docker refused exec start (status 409).');
+  });
+
   it('refuses changes without the Docker socket and on a Server without them', async () => {
     await expect(
-      createDockerChanges({ read: reader(running), transport: undefined })({
-        operation: 'start_container',
-        container: 'runner',
-      }),
+      tool(reader(running), undefined)({ operation: 'start_container', container: 'runner' }),
     ).rejects.toThrow('need the Docker socket');
     expect(createDockerChangeTransport('http://127.0.0.1:2375')).toBeUndefined();
     await expect(

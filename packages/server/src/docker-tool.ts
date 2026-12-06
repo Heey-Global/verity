@@ -6,7 +6,7 @@ import {
   type DockerRead,
 } from './runtime-diagnostics.js';
 import { dockerToolRequestSchema, type DockerToolRequest } from './docker-tool-request.js';
-import type { DockerChangeRequest } from './docker-tool-changes.js';
+import type { DockerChanges } from './docker-tool-changes.js';
 import type { ControlPlaneSessionTools } from './control-diagnostics-tool.js';
 import type { ServerDeps } from './server-deps.js';
 import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
@@ -160,7 +160,7 @@ class DockerUnreachable extends Error {}
 export function createDockerTool(deps: {
   read: DockerRead;
   /** The changing operations; absent where the Server cannot change containers. */
-  changes?: ((request: DockerChangeRequest) => Promise<unknown>) | undefined;
+  changes?: DockerChanges | undefined;
   now?: () => number;
 }) {
   // Transport failures are classified here, where they happen: `fetch` reports an unreachable
@@ -346,7 +346,7 @@ export function createDockerTool(deps: {
       case 'exec':
         if (deps.changes === undefined)
           throw new ControlPlaneSessionToolError('This Server cannot change containers.');
-        return deps.changes(request);
+        return deps.changes(request, read);
     }
   };
 
