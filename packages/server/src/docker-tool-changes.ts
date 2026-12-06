@@ -79,6 +79,11 @@ function holdsSafeMount(inspected: Json): boolean {
   );
 }
 
+/** An ID prefix long enough that a short host name cannot match unrelated containers. */
+function matchesId(id: string, ref: string): boolean {
+  return /^[a-f0-9]{12,64}$/u.test(ref) && id.startsWith(ref);
+}
+
 function normal(path: string): string {
   return path.replace(/\/+$/u, '') || '/';
 }
@@ -155,7 +160,7 @@ async function reachesSafe(
   const selfSummary = containers.map(object).find((container) => {
     const containerId = text(container.Id) ?? '';
     const names = Array.isArray(container.Names) ? container.Names.map(String) : [];
-    return self !== '' && (containerId.startsWith(self) || names.includes(`/${self}`));
+    return self !== '' && (matchesId(containerId, self) || names.includes(`/${self}`));
   });
   // Verity's own services carry credentials in their environment (database passwords,
   // connector tokens) that redaction cannot recognise: they are part of the deployment the
@@ -224,7 +229,9 @@ async function reachesSafe(
   // Each read is bounded on its own; the count bounds the whole check.
   if (others.length > MAX_CHECKED_CONTAINERS)
     return 'this host runs too many containers to check them all';
+  const deadline = Date.now() + 30_000;
   for (let start = 0; start < others.length; start += 8) {
+    if (Date.now() > deadline) return 'checking the other containers took too long';
     const configs = await Promise.all(
       others
         .slice(start, start + 8)
@@ -489,7 +496,7 @@ export function createDockerChanges(deps: {
     if (request.operation !== 'exec') {
       // Stopping the Server or the Safe stops Verity, which then cannot start them again.
       const self = deps.selfContainer?.trim() ?? '';
-      const isSelf = self !== '' && (id.startsWith(self) || name === self.replace(/^\//u, ''));
+      const isSelf = self !== '' && (matchesId(id, self) || name === self.replace(/^\//u, ''));
       if (request.operation === 'stop_container' && (isSelf || holdsSafeMount(inspected)))
         throw new ControlPlaneSessionToolError(
           `Stopping ${name} would stop Verity itself, and nothing could start it again from here. Restart it instead.`,
