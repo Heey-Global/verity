@@ -2,7 +2,8 @@
 
 - Status: accepted
 - Date: 2026-12-05
-- Amended: 2026-12-06 (escrow recipient comes from the Server and is pinned)
+- Amended: 2026-12-06 (escrow recipient comes from the Server and is pinned;
+  security review)
 - Implements: step 3 of [ADR 0034](0034-secret-safe-service.md)
 - Amends: [ADR 0023](0023-multi-user-projects-and-turn-identity.md) (who may
   approve secret use), [ADR 0034](0034-secret-safe-service.md) (ownership
@@ -226,9 +227,14 @@ nothing in this step uses them. Owner keys keep room for a system owner.
 
 ## Security boundary
 
-- The Server owns membership and the usage rule. A compromised Server can deny
-  use, approve use for an agent it controls, or restore an older stored
-  ciphertext of a secret, but it cannot read a value.
+- The Server owns membership, the usage rule and every approval. A compromised
+  Server can deny use, approve use for an agent it controls, restore an older
+  stored ciphertext of a secret, and read values: `release` returns any built-in
+  value whose ciphertext and owner key the Server sends, because the Safe cannot
+  tell an approved request from a forged one. Built-in storage keeps values out
+  of the database, backups, logs and every process that cannot reach the Safe's
+  socket; it protects against a compromised Server only once approvals are
+  signed on a device and checked by the Safe (ADR 0034 step 5).
 - The import scheme does not authenticate the sender. The import key is
   public, so a compromised Server can store a value of its own choosing, for
   example a token for an account it controls, or replay a person's earlier
@@ -236,7 +242,9 @@ nothing in this step uses them. Owner keys keep room for a system owner.
   redirecting a value a person sent to another secret or version. Signing imports with a
   device-held key belongs to the per-use device approval of ADR 0034 step 5.
 - The Server holds no key that opens built-in values. Root on the shared host
-  can still read the Safe's volume and memory, as ADR 0034 notes.
+  can still read the Safe's volume and memory, as ADR 0034 notes, and so can
+  every process with the Docker socket: the Server, and by default agent turns
+  on the control-plane runner (`VERITY_CONTROL_PLANE_RUNNER_DOCKER`).
 - The import key's first fingerprint comes through the Server (trust on first
   use). An instance whose Server is already compromised at first contact is
   not protected by pinning.
@@ -251,6 +259,10 @@ nothing in this step uses them. Owner keys keep room for a system owner.
   Server cannot change, and in the backup status, which a compromised Server
   could suppress. Creating the recovery key on the device would close this gap
   and needs a change to ADR 0025.
+- Restore checks that the escrowed key matches the identity recorded beside
+  it, not that it is the key that sealed the snapshot's values. A Server
+  compromised before a backup can record an escrow of a key it knows; the
+  restored Safe then uses that key for values entered afterwards.
 - Replacing the recovery key does not replace the master key. Snapshots taken
   before the replacement keep the escrow for the earlier key, like the rest of
   their data, which that key opens under ADR 0025. Only later snapshots leave
@@ -262,9 +274,53 @@ Delivered in separate pull requests: contracts and this ADR; Safe keys and the
 `public-key` and `import` operations with built-in sources for `use-http` and
 `release`; Server storage, routes, rule checks and resolution; sharing into
 other projects; app screens with encryption and fingerprint pinning; escrow;
-restore of the escrowed key. A security review of gateway key storage,
-control-channel authentication, bound fields and the audit chain is added to
-this ADR when the work is complete.
+restore of the escrowed key; the security review below with deployment checks
+for built-in secrets.
+
+## Security review
+
+Reviewed on 2026-12-06 against the code of the rollout, for the four areas ADR
+0034 asks for. The boundary above already states the results; this section
+records what was checked and what follows.
+
+- **Gateway key storage.** The master key is 32 random bytes, created on the
+  gateway's state volume with mode `0600` through a temporary file and a hard
+  link, so a crash never leaves a short key and two starts share one key. A
+  damaged key turns built-in storage off instead of being replaced. Only the
+  gateway, the installer restore and uninstall mount the volume. Data keys,
+  values, imports, escrow copies and a restored key are wiped after use; the
+  review added wiping for the copy in the key identity and for the import key's
+  DER encoding. Errors leave the Safe without key material. Open: the gateway
+  container lacks the hardening of its peers (dropped capabilities,
+  `no-new-privileges`, a read-only root, no core dumps), and a gateway started
+  without its volume would create a key in its container layer.
+- **Control-channel authentication.** Nothing but file permissions
+  authenticates the Server: a `0700` directory and `0600` sockets on a volume
+  only the Server and the gateway mount. Both run as the same user, so a peer
+  credential check could not tell them apart. The TCP listeners require client
+  certificates and offer no Safe operation. The effective boundary is who can
+  reach that volume, which includes every holder of the Docker socket. Open:
+  the control-plane runner's default Docker access.
+- **Bound fields.** A value's ciphertext is bound to its secret, project, name,
+  owner, version and data key, and a data key to its owner and master key.
+  Copying a value to another secret or project, relabelling it, or swapping a
+  project's data key for another project's or a person's fails to decrypt;
+  tests cover each, and the review added the data key and project-to-project
+  cases. Restoring an older ciphertext with its version and changing between
+  `everyone` and `code` are not detected, as stated above.
+- **Audit chain.** Every change route records `secret_changed` in the same
+  transaction, including removal of a member's "Only me" secrets and both
+  sides of a share, and every use of a built-in secret records `secret_used`
+  with its source. Earlier events keep their hashes because optional fields are
+  left out of the pre-image. Escrow changes are recorded by the Server and in
+  the Safe's own log, but in neither hash chain; against a compromised Server
+  only the Safe's log counts.
+
+Follow-up work, each in its own change: a decision on the control-plane
+runner's Docker access where built-in secrets are used; a log of built-in
+releases on the Safe's volume until device-signed approvals exist; hardening
+of the gateway container and a refusal to start without its volume; and a
+restore check that the escrowed key opens the snapshot's data keys.
 
 ## References
 
