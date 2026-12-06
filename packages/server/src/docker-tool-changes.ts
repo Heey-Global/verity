@@ -490,35 +490,43 @@ export function createDockerChanges(deps: {
           `Docker did not start the command: ${error instanceof Error ? error.message : 'unknown failure'}.`,
         );
       });
-    if (broken === true)
-      throw new ControlPlaneSessionToolError(
-        'The connection to Docker broke while the command ran; it may still be running.',
-      );
-    const execState = about(json);
-    let state = await execState(`/exec/${execId}/json`);
-    // The daemon can report an exec as running for a moment after its output has ended.
-    for (let attempt = 0; ended && state.Running === true && attempt < 5; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, deps.settleMs ?? 100));
-      state = await execState(`/exec/${execId}/json`);
+    // The command has run: whatever happens from here, its output goes back, so the agent does
+    // not ask to run a command twice that may not be safe to repeat.
+    let state: Json | undefined;
+    if (broken !== true) {
+      try {
+        const execState = about(json);
+        state = await execState(`/exec/${execId}/json`);
+        // The daemon can report an exec as running for a moment after its output has ended.
+        for (let attempt = 0; ended && state.Running === true && attempt < 5; attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, deps.settleMs ?? 100));
+          state = await execState(`/exec/${execId}/json`);
+        }
+      } catch {
+        state = undefined;
+      }
     }
-    const running = state.Running === true;
     const collected = tail.result();
-    // Cut off mid-line by the deadline, the last line may hold the start of a credential
-    // too short for any pattern to recognise.
-    const whole = ended
+    // Cut off mid-line by the deadline or a broken connection, the last line may hold the
+    // start of a credential too short for any pattern to recognise.
+    const complete = ended && broken !== true;
+    const whole = complete
       ? collected.text
       : collected.text.slice(0, collected.text.lastIndexOf('\n') + 1);
     const output = redact(whole);
     const kept = newestWholeLines(output);
+    const running = state === undefined ? null : state.Running === true;
     return {
       container: name,
       id,
       command: redactArgv(request.command),
-      exitCode: running ? null : count(state.ExitCode),
+      exitCode: state === undefined || running === true ? null : count(state.ExitCode),
       running,
       // The daemon has no way to stop an exec; a timed-out command may still be running.
-      timedOut: !ended,
-      ...(ended ? {} : { timeoutSeconds }),
+      timedOut: !ended && broken !== true,
+      ...(ended || broken === true ? {} : { timeoutSeconds }),
+      ...(broken === true ? { connectionBroken: true } : {}),
+      ...(state === undefined ? { stateUnknown: true } : {}),
       truncated:
         collected.dropped || whole.length < collected.text.length || kept.length < output.length,
       output: kept,

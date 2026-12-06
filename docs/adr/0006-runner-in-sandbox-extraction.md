@@ -705,7 +705,8 @@ receives only the result:
   Verity again from the tool; restarting them is allowed. `exec` in other
   containers can still print credentials from their environment (for example
   `env`) that redaction does not recognise. There the card, which shows the
-  exact argument list, is the only guard.
+  exact argument list, is the only guard; until the tool's own card ships, the
+  generic approval card shows the full request, argument list included.
 - **Not offered:** creating containers, mounting volumes or host paths,
   privileged containers, copying files, deleting containers, images or volumes,
   and prune.

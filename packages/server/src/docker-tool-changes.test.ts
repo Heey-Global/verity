@@ -404,6 +404,46 @@ describe('verity_docker changing operations', () => {
     expect(result).toMatchObject({ output: 'ready\n', truncated: true, timedOut: true });
   });
 
+  it('returns what a command printed when the connection breaks or its state is unreadable', async () => {
+    const broken = transport({
+      execStart: vi.fn(async (_id: string, _signal: AbortSignal, onChunk: (c: Buffer) => void) => {
+        onChunk(frame('migrated 3 rows\npartial'));
+        return { ended: false, broken: true as const };
+      }),
+    });
+    await expect(
+      tool(
+        reader(running),
+        broken,
+      )({ operation: 'exec', container: 'runner', command: ['migrate'] }),
+    ).resolves.toMatchObject({
+      output: 'migrated 3 rows\n',
+      connectionBroken: true,
+      stateUnknown: true,
+      exitCode: null,
+      running: null,
+      timedOut: false,
+    });
+    const read = vi.fn<DockerRead>(async (path) => {
+      if (path.startsWith('/exec/')) throw new DockerDiagnosticReadError(500);
+      return {
+        bytes: Buffer.from(
+          JSON.stringify(
+            path === '/info' || path.startsWith('/containers/json') ? {} : { Id: ID, ...running },
+          ),
+        ),
+        truncated: false,
+      };
+    });
+    await expect(
+      tool(read, transport())({ operation: 'exec', container: 'runner', command: ['migrate'] }),
+    ).resolves.toMatchObject({
+      stateUnknown: true,
+      exitCode: null,
+      output: expect.stringContaining('done'),
+    });
+  });
+
   it('says a timed-out command may still be running', async () => {
     const write = transport({ execStart: vi.fn(async () => ({ ended: false })) });
     const result = await tool(
