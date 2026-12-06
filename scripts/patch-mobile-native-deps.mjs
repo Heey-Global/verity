@@ -86,6 +86,27 @@ export const NATIVE_PATCHES = [
       '    return windows.first { $0.isKeyWindow } ?? windows.first ?? ASPresentationAnchor()',
     ].join('\n'),
   },
+  {
+    package: 'react-native-uitextview',
+    file: 'ios/RNUITextViewManager.mm',
+    fixedFrom: null,
+    supportedVersion: '2.7.1',
+    reference: 'React Native 0.88 SDK 58 simulator build',
+    why: 'avoid requiring unused bridge and UI manager headers for a view manager that never uses it',
+    requires: ['RCT_EXPORT_MODULE(RNUITextView)', 'RCT_EXPORT_MODULE(RNUITextViewChild)'],
+    before: [
+      '#import <React/RCTViewManager.h>',
+      '#import <React/RCTUIManager.h>',
+      '#import "RCTBridge.h"',
+      '',
+      '@interface RNUITextViewManager : RCTViewManager',
+    ].join('\n'),
+    after: [
+      '#import <React/RCTViewManager.h>',
+      '',
+      '@interface RNUITextViewManager : RCTViewManager',
+    ].join('\n'),
+  },
 ];
 
 /**
@@ -180,6 +201,9 @@ export function applyNativePatch(patch, source) {
  * @returns {string}
  */
 function retireHint(patch) {
+  if (patch.fixedFrom === null) {
+    return `Inspect ${patch.package}@${patch.supportedVersion} and recheck ${patch.file} before updating the patch.`;
+  }
   return (
     `The dependency is below ${patch.fixedFrom} but no longer matches the backport of ` +
     `${patch.reference}. Re-check the fix against the installed version, or upgrade to ` +
