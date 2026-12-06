@@ -359,6 +359,18 @@ export const settingsStyles = StyleSheet.create((theme) => ({
     color: theme.colors.textFaint,
     textAlign: 'center',
   },
+  digestBlock: {
+    gap: theme.spacing.sm,
+  },
+  // The hash itself, set apart so it reads as one value rather than prose.
+  digestTile: {
+    paddingVertical: theme.spacing.sm,
+    paddingHorizontal: theme.spacing.md,
+    borderRadius: theme.radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surfaceAlt,
+  },
   updateHeader: {
     gap: 2,
   },
