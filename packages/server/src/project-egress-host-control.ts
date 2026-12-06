@@ -8,7 +8,11 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { join } from 'node:path';
 import { ProjectEgressHealthError } from './project-egress-health.js';
 import type { ProtectedBuildHost } from './project-egress-build.js';
-import { projectEgressHostRequest, type ProjectEgressHost } from './project-egress-host.js';
+import {
+  projectEgressHostRequest,
+  ProjectEgressStartError,
+  type ProjectEgressHost,
+} from './project-egress-host.js';
 
 /** Bind only below a pre-created, root-owned runtime directory. There is no TCP
  * listener and no endpoint accepting raw commands. The bearer key is projected
@@ -109,9 +113,15 @@ export async function listenProjectEgressHost(options: {
           }
           // Do not disclose commands, paths or daemon inspection data to the client.
           if (!response.headersSent) response.writeHead(409);
+          const outcomeUnknown =
+            (operation === 'start' || operation === 'connect') &&
+            (error instanceof ProjectEgressStartError
+              ? !error.containmentConfirmed
+              : error instanceof AggregateError);
           response.end(
             JSON.stringify({
               error: 'host operation refused',
+              ...(operation === 'start' || operation === 'connect' ? { outcomeUnknown } : {}),
               ...(buildFailure ?? (poolExhausted ? { reason: 'address_pool_exhausted' } : {})),
               ...(error instanceof ProjectEgressInventoryError ? { correlationId } : {}),
               ...(error instanceof ProjectEgressHealthError ||

@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { DockerClient } from './docker.js';
+import type { ProjectRelaySandboxRef } from './project-relay-lifecycle.js';
+import type { ProvisionerOptions } from './provisioner.js';
 
 export const dockerNetworkSchema = z.object({
   Id: z.string().regex(/^[a-f0-9]{64}$/u),
@@ -107,4 +109,34 @@ async function removeOwnedProjectNetwork(
   if (current.Id !== network.Id || !owned(current) || Object.keys(current.Containers).length)
     return;
   await docker.removeNetwork(network.Id);
+}
+
+export async function rollbackProjectNetwork(
+  opts: Pick<ProvisionerOptions, 'docker' | 'projectEgress' | 'projectRelay'>,
+  projectId: string,
+  sandbox: { identity: { projectDefault: boolean }; relaySandbox: ProjectRelaySandboxRef },
+  relayAttempt: { started: boolean; generation?: string },
+): Promise<unknown[]> {
+  const { projectDefault } = sandbox.identity;
+  const cleanup = await Promise.allSettled([
+    (async () => {
+      if (relayAttempt.generation && projectDefault)
+        await opts.projectEgress?.retire({
+          projectId,
+          containerGeneration: relayAttempt.generation,
+        });
+    })(),
+    (async () => {
+      if (relayAttempt.started) await opts.projectRelay.stop(sandbox.relaySandbox);
+    })(),
+  ]);
+  const failures = cleanup.flatMap((result) =>
+    result.status === 'rejected' ? [result.reason as unknown] : [],
+  );
+  try {
+    if (projectDefault) await removeLegacyProjectNetwork(opts.docker, projectId);
+  } catch (error) {
+    failures.push(error);
+  }
+  return failures;
 }

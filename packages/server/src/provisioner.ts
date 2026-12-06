@@ -30,7 +30,11 @@ import {
   nightlySandboxUpdate,
   canInterruptSandboxServices,
 } from './sandbox-update-policy.js';
-import { removeLegacyProjectNetwork } from './project-network-cleanup.js';
+import {
+  generationNetworkIdentity,
+  removeLegacyProjectNetwork,
+  rollbackProjectNetwork,
+} from './project-network-cleanup.js';
 import {
   activityObservations,
   activityReasons,
@@ -3250,6 +3254,18 @@ export class ProvisionerImpl implements Provisioner {
             generation === undefined
               ? undefined
               : await this.generationEgress(project.id, generation);
+          if (
+            egress &&
+            !retainedEgress &&
+            generation &&
+            Object.hasOwn(
+              inspect?.networks ?? {},
+              generationNetworkIdentity(project.id, generation).networkName,
+            )
+          )
+            throw new ProvisioningError(
+              'Protected generation is retired; retained Sandbox is preserved',
+            );
           const needsFreshGeneration =
             egress !== undefined && (await egress.requiresFreshWakeGeneration(project.id));
           await this.opts.store.updateProjectSleepState(project.id, 'waking', {
@@ -3333,7 +3349,7 @@ export class ProvisionerImpl implements Provisioner {
             if (!(error instanceof RetainedResumeError)) throw error;
             const { cause, relayMissing, cleanupFailures } = error;
             if (cleanupFailures.length > 0) {
-              const message = `project wake rollback failed: ${cleanupFailures.map(failureMessage).join('; ')}`;
+              const message = `project wake rollback failed: ${cleanupFailures.map(failureMessage).join('; ')} (wake: ${failureMessage(cause)})`;
               await this.opts.store.updateProjectState(project.id, 'failed', message);
               throw new ProvisioningError(
                 message,
@@ -5798,35 +5814,9 @@ export class ProvisionerImpl implements Provisioner {
         sandbox,
       );
     } catch (error) {
-      if (relayAttempt.started) {
-        try {
-          await this.opts.projectRelay.stop(sandbox.relaySandbox);
-        } catch (cleanupError) {
-          throw new AggregateError(
-            [error, cleanupError],
-            `project relay rollback failed: ${project.id}`,
-            { cause: cleanupError },
-          );
-        }
-      }
-      try {
-        if (relayAttempt.generation && sandbox.identity.projectDefault) {
-          const binding = await this.opts.projectEgress?.current(project.id);
-          if (binding?.generation === relayAttempt.generation)
-            await this.opts.projectEgress?.retire({
-              projectId: project.id,
-              containerGeneration: binding.generation,
-            });
-        }
-        if (sandbox.identity.projectDefault)
-          await removeLegacyProjectNetwork(this.opts.docker, project.id);
-      } catch (cleanupError) {
-        throw new AggregateError(
-          [error, cleanupError],
-          'Project provisioning and network cleanup failed',
-          { cause: cleanupError },
-        );
-      }
+      const cleanup = await rollbackProjectNetwork(this.opts, project.id, sandbox, relayAttempt);
+      if (cleanup.length)
+        throw new AggregateError([error, ...cleanup], failureMessage(error), { cause: error });
       throw error;
     }
   }
@@ -6793,8 +6783,7 @@ export class ProvisionerImpl implements Provisioner {
       }
       try {
         if (egress !== undefined) {
-          await egress.start(relayActivation.identity, 'sandbox', containerId);
-          const relayAddress = await egress.connect(relayActivation.identity);
+          const relayAddress = await egress.startSandbox(relayActivation.identity, containerId);
           if (
             !gvisorExtraHosts.length ||
             gvisorExtraHosts.some((entry) => !entry.endsWith(`:${relayAddress}`))

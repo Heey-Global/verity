@@ -5,6 +5,7 @@ import type { ContainerCommandRunner } from './devcontainer-lifecycle.js';
 import { DockerError, type ContainerInspect } from './docker.js';
 import { relayResolverAddress, sandboxResolvConf } from './gvisor-project-network.js';
 import { SIGNING_BROKER_TOKEN_HASH_LABEL } from './git-signer.js';
+import { ProjectEgressHealthError } from './project-egress-health.js';
 import type { ProjectEgressLifecycle } from './project-egress-lifecycle.js';
 import { projectRelayContainerName } from './project-relay-identity.js';
 import { projectDefaultSandboxUser } from './project-sandbox.js';
@@ -62,6 +63,7 @@ export class RetainedResumeError extends Error {
     /** The generation's relay container no longer exists, so it can never resume. */
     readonly relayMissing: boolean,
     readonly cleanupFailures: readonly unknown[],
+    readonly generationRetired = false,
   ) {
     super(cause instanceof Error ? cause.message : String(cause), { cause });
     this.name = 'RetainedResumeError';
@@ -95,6 +97,7 @@ export async function resumeRetainedSandbox<T>(
   const reactivate = relay.reactivate.bind(relay);
   let relayAwake = false;
   let relayMissing = false;
+  let sandboxStartAttempted = false;
   try {
     const activation = await reactivate(await host.relayBinding(project, generation, egress)).catch(
       (error: unknown) => {
@@ -187,13 +190,9 @@ export async function resumeRetainedSandbox<T>(
       }
     }
     if (egress !== undefined) {
-      await egress.start(
-        { projectId: project.id, containerGeneration: generation },
-        'sandbox',
-        inspect.id,
-      );
       const identity = { projectId: project.id, containerGeneration: generation };
-      const address = await egress.connect(identity);
+      sandboxStartAttempted = true;
+      const address = await egress.startSandbox(identity, inspect.id);
       if (
         !inspect.extraHosts?.length ||
         inspect.extraHosts.some((entry) => !entry.endsWith(`:${address}`))
@@ -237,22 +236,59 @@ export async function resumeRetainedSandbox<T>(
     await host.opts.beforeRunnerAdmission?.(project);
     return await target.commit();
   } catch (cause) {
-    await egress
-      ?.prepare({ projectId: project.id, containerGeneration: generation })
-      .catch(() => undefined);
+    const cleanupFailures: unknown[] = [];
+    let hostError: unknown = cause;
+    for (
+      let depth = 0;
+      depth < 8 && hostError instanceof Error && !(hostError instanceof ProjectEgressHealthError);
+      depth++
+    ) {
+      hostError = hostError.cause;
+    }
+    const retire =
+      hostError instanceof ProjectEgressHealthError &&
+      hostError.outcomeUnknown &&
+      (hostError.operation === 'start' ||
+        (sandboxStartAttempted && hostError.operation === 'connect'));
+    const rejectedBeforeStart =
+      hostError instanceof ProjectEgressHealthError &&
+      (!sandboxStartAttempted ||
+        (hostError.operation === 'start' &&
+          (hostError.reason === 'authentication_failed' || hostError.rejectedBeforeDispatch)));
+    let retired = false;
+    if (egress !== undefined) {
+      const identity = { projectId: project.id, containerGeneration: generation };
+      try {
+        if (retire) {
+          await egress.retire(identity, true);
+          retired = true;
+        } else if (!rejectedBeforeStart) await egress.prepare(identity);
+      } catch (error) {
+        cleanupFailures.push(error);
+        if (retire) {
+          // A lost acknowledgement or failed stop can follow durable retirement.
+          try {
+            retired = (await egress.current(project.id))?.generation !== generation;
+          } catch (inspectionError) {
+            cleanupFailures.push(inspectionError);
+          }
+        }
+      }
+    }
     const cleanup = await Promise.allSettled([
-      host.opts.docker.stopContainer(project.containerName),
-      ...(relayAwake && relay.sleep !== undefined
-        ? [relay.sleep(originalSandbox(project.id))]
-        : []),
+      host.opts.docker.stopContainer(inspect.id),
+      ...(retired
+        ? [relay.stop(originalSandbox(project.id))]
+        : relayAwake && relay.sleep !== undefined
+          ? [relay.sleep(originalSandbox(project.id))]
+          : []),
       ...(host.opts.claudeEgressIdentity === undefined
         ? []
         : [host.opts.claudeEgressIdentity.revokeProject(project.id)]),
     ]);
-    const cleanupFailures: unknown[] = [];
     for (const result of cleanup) {
       if (result.status === 'rejected') cleanupFailures.push(result.reason as unknown);
     }
-    throw new RetainedResumeError(cause, relayMissing, cleanupFailures);
+    throw new RetainedResumeError(cause, relayMissing, cleanupFailures, retired);
   }
 }

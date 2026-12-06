@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer, type Server, type RequestListener } from 'node:http';
 import { join } from 'node:path';
@@ -15,14 +15,18 @@ afterEach(async () => {
   for (const directory of directories.splice(0))
     await rm(directory, { recursive: true, force: true });
 });
-async function fixture(listener: RequestListener, timeoutMs = 1000) {
+async function fixture(listener: RequestListener, timeoutMs?: number) {
   const directory = await mkdtemp('/tmp/egress-client-');
   directories.push(directory);
   const socketPath = join(directory, 'control.sock');
   const server = createServer(listener);
   servers.push(server);
   await new Promise<void>((resolve) => server.listen(socketPath, resolve));
-  return createProjectEgressHostClient({ socketPath, token: 'a'.repeat(64), timeoutMs });
+  return createProjectEgressHostClient({
+    socketPath,
+    token: 'a'.repeat(64),
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
+  });
 }
 const start = {
   operation: 'start',
@@ -223,13 +227,17 @@ it('propagates only the fixed incomplete-inventory refusal for a read-only healt
       JSON.stringify({
         error: 'host operation refused',
         reason: 'mandatory_inventory_incomplete',
+        outcomeUnknown: false,
       }),
     );
   });
   await expect(command({ operation: 'health' })).rejects.toMatchObject({
     reason: 'mandatory_inventory_incomplete',
   });
-  await expect(command(start)).rejects.toMatchObject({ reason: 'host_not_ready' });
+  await expect(command(start)).rejects.toMatchObject({
+    reason: 'host_not_ready',
+    outcomeUnknown: false,
+  });
 });
 // The failure is logged far from here (a wake, a relay start, inventory upkeep),
 // and without these fields every such line read alike and named no project.
@@ -303,4 +311,56 @@ it('retains only bounded correlation IDs from inventory refusals', async () => {
       correlationId: correlationId.startsWith('1234') ? correlationId : undefined,
     });
   }
+});
+
+it('sets longer lifecycle deadlines while keeping health probes short', async () => {
+  const command = await fixture((req, res) => {
+    req.resume();
+    res.writeHead(503).end();
+  });
+  const timer = vi.spyOn(globalThis, 'setTimeout');
+  try {
+    await expect(command({ operation: 'health' })).rejects.toMatchObject({
+      reason: 'host_not_ready',
+    });
+    expect(timer).toHaveBeenCalledWith(expect.any(Function), 5_000);
+    for (const input of [
+      start,
+      { operation: 'connect', projectId: start.projectId, generation: start.generation },
+    ] as const) {
+      timer.mockClear();
+      await expect(command(input)).rejects.toMatchObject({
+        reason: 'host_not_ready',
+        outcomeUnknown: false,
+      });
+      expect(timer).toHaveBeenCalledWith(expect.any(Function), 30_000);
+    }
+  } finally {
+    timer.mockRestore();
+  }
+});
+
+it.each([true, undefined])(
+  'preserves uncertainty if the host cannot confirm containment (metadata: %s)',
+  async (outcomeUnknown) => {
+    const command = await fixture((req, res) => {
+      req.resume();
+      res.writeHead(409).end(JSON.stringify({ error: 'host operation refused', outcomeUnknown }));
+    });
+    await expect(command(start)).rejects.toMatchObject({
+      reason: 'host_not_ready',
+      outcomeUnknown: true,
+    });
+  },
+);
+
+it('does not interpret a malformed refusal as a settled start', async () => {
+  const command = await fixture((req, res) => {
+    req.resume();
+    res.writeHead(409).end('{}');
+  });
+  await expect(command(start)).rejects.toMatchObject({
+    reason: 'protocol_mismatch',
+    outcomeUnknown: true,
+  });
 });

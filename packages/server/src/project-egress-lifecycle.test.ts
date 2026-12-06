@@ -1,14 +1,22 @@
 import { generationNetworkIdentity } from './project-network-cleanup.js';
 import { expect, it, vi } from 'vitest';
 import { ProjectEgressHost, type ProjectEgressHostState } from './project-egress-host.js';
+import { ProjectEgressHealthError } from './project-egress-health.js';
 import { ProjectEgressLifecycle } from './project-egress-lifecycle.js';
 
 const identity = { projectId: 'p1', containerGeneration: 'g1' };
-function fixture() {
+function fixture(transportReady = false) {
   let state: ProjectEgressHostState = { version: 1, records: [] };
-  const starts = vi.fn(async () => {});
+  const starts = vi.fn<(id: string) => Promise<void>>(async () => {});
   const apply = vi.fn(async () => {});
   const createEgressNetwork = vi.fn(async () => ({ id: 'a'.repeat(64) }));
+  const transport = {
+    sandbox: { address: '172.30.0.3', mac: '02:42:ac:1e:00:03', device: 'vethsandbox', index: 10 },
+    relay: { address: '172.30.0.2', mac: '02:42:ac:1e:00:02', device: 'vethrelay', index: 11 },
+    codex: true,
+  };
+  const inspectTransport = vi.fn(async () => (transportReady ? transport : undefined));
+  const stopContainer = vi.fn<(id: string) => Promise<void>>(async () => {});
   const deps = {
     allocateNetwork: async (identity: { projectId: string; generation: string }) => ({
       ...identity,
@@ -22,7 +30,8 @@ function fixture() {
     inspectNetwork: async () => {},
     inspectContainer: async () => {},
     startContainer: starts,
-    stopContainer: async () => {},
+    stopContainer,
+    inspectTransport,
   };
   const host = new ProjectEgressHost(state, deps);
   const lifecycle = new ProjectEgressLifecycle((command) => host.execute(command), {
@@ -31,6 +40,7 @@ function fixture() {
   return {
     host,
     lifecycle,
+    stopContainer,
     starts,
     apply,
     createEgressNetwork,
@@ -72,6 +82,7 @@ it('does not retry failed network creation or register a guessed network ID', as
   await expect(h.lifecycle.create(identity)).rejects.toThrow('conflict');
   expect(await h.lifecycle.current(identity.projectId)).toBeUndefined();
   expect(h.createEgressNetwork).toHaveBeenCalledTimes(1);
+  await expect(h.lifecycle.retire(identity)).resolves.toBeUndefined();
 });
 
 it('renews only a host-acknowledged direct authority and stops on prepare or Server shutdown', async () => {
@@ -245,4 +256,71 @@ it('probes health without creating networks, registering projects or renewing le
   expect(command).toHaveBeenCalledExactlyOnceWith({ operation: 'health' });
   await lifecycle.close();
   expect(await lifecycle.health()).toEqual({ available: false, reason: 'host_not_ready' });
+});
+
+it.each(['start', 'connect'] as const)(
+  'recovers a lost %s reply only after the queued host command confirms transport',
+  async (lost) => {
+    const { host, lifecycle, starts } = fixture(true);
+    const id = 'b'.repeat(64);
+    await lifecycle.create(identity);
+    await lifecycle.start(identity, 'relay', 'c'.repeat(64));
+    let onStart!: () => void;
+    let finishStart!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      onStart = resolve;
+    });
+    const release = new Promise<void>((resolve) => {
+      finishStart = resolve;
+    });
+    if (lost === 'start')
+      starts.mockImplementationOnce(async () => {
+        onStart();
+        await release;
+      });
+    let pending: ReturnType<typeof host.execute> | undefined;
+    const commands: string[] = [];
+    const client = new ProjectEgressLifecycle(async (command) => {
+      commands.push(command.operation);
+      const result = host.execute(command);
+      if (command.operation === lost) {
+        pending = result;
+        throw new ProjectEgressHealthError('timeout', { operation: lost });
+      }
+      return result;
+    }, {});
+    const recovered = client.startSandbox(identity, id);
+    if (lost === 'start') {
+      await entered;
+      expect(commands).toEqual(['start', 'inspect-start']);
+      finishStart();
+    }
+    await expect(recovered).resolves.toBe('172.30.0.2');
+    await pending;
+    expect(commands).toEqual(
+      lost === 'start' ? ['start', 'inspect-start'] : ['start', 'connect', 'inspect-start'],
+    );
+    expect(starts.mock.calls.filter(([container]) => container === id)).toHaveLength(1);
+  },
+);
+
+it('rejects a partial start and retirement fences later commands for its generation', async () => {
+  const { host, lifecycle, stopContainer } = fixture();
+  const id = 'b'.repeat(64);
+  const ref = { projectId: identity.projectId, generation: identity.containerGeneration };
+  await lifecycle.create(identity);
+  await lifecycle.start(identity, 'relay', 'c'.repeat(64));
+  let pending: ReturnType<typeof host.execute> | undefined;
+  const client = new ProjectEgressLifecycle(async (command) => {
+    if (command.operation === 'start') {
+      pending = host.execute(command);
+      throw new ProjectEgressHealthError('timeout', { operation: 'start' });
+    }
+    return host.execute(command);
+  }, {});
+  await expect(client.startSandbox(identity, id)).rejects.toThrow('start failed (timeout)');
+  await expect(pending).resolves.toMatchObject({ state: 'started-denied' });
+  await client.retire(identity);
+  expect(stopContainer).toHaveBeenCalledWith(id);
+  await expect(host.execute({ operation: 'connect', ...ref })).rejects.toThrow('Retired');
 });

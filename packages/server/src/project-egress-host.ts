@@ -1,3 +1,4 @@
+import { ProjectEgressHealthError } from './project-egress-health.js';
 import { ProjectEgressInventoryError } from './project-egress-inventory-error.js';
 import {
   transportRules,
@@ -39,6 +40,7 @@ export const projectEgressHostRequest = z.discriminatedUnion('operation', [
   z.strictObject({ operation: z.literal('allocate-network'), ...reference }),
   z.strictObject({ operation: z.literal('prepare'), ...reference }),
   z.strictObject({ operation: z.literal('connect'), ...reference }),
+  z.strictObject({ operation: z.literal('inspect-start'), ...reference, containerId: objectId }),
   z.strictObject({ operation: z.literal('refresh-direct'), ...reference }),
   z.strictObject({ operation: z.literal('revoke-direct'), ...reference }),
   z.strictObject({
@@ -47,7 +49,11 @@ export const projectEgressHostRequest = z.discriminatedUnion('operation', [
     role: z.enum(['sandbox', 'relay']),
     containerId: objectId,
   }),
-  z.strictObject({ operation: z.literal('retire'), ...reference }),
+  z.strictObject({
+    operation: z.literal('retire'),
+    ...reference,
+    preserveSandbox: z.literal(true).optional(),
+  }),
   z.strictObject({ operation: z.literal('resolve-direct'), ...reference, name: hostname }),
 ]);
 export const projectEgressHostResponse = z.discriminatedUnion('state', [
@@ -249,6 +255,16 @@ table bridge ${table} {
  * Only inspected Sandbox-to-relay service ports can cross the startup fence.
  * General network admission and production activation remain separate gates.
  */
+export class ProjectEgressStartError extends AggregateError {
+  constructor(cause: unknown, cleanupFailures: unknown[]) {
+    super([cause, ...cleanupFailures], 'Host start failed; containment attempted', { cause });
+    this.containmentConfirmed =
+      cleanupFailures.length === 0 &&
+      !(cause instanceof ProjectEgressHealthError && cause.outcomeUnknown);
+  }
+  readonly containmentConfirmed: boolean;
+}
+
 export class ProjectEgressHost {
   private state: ProjectEgressHostState;
   private queue: Promise<unknown> = Promise.resolve();
@@ -464,11 +480,16 @@ export class ProjectEgressHost {
         if (!permitted) continue;
         // Retired identities cannot start or be reassigned. Slow Docker housekeeping must
         // not occupy the global admission/renewal queue used by other generations.
-        if (record.cleanupContainers)
+        // Explicit preservation still requires stop retries after a failed stop or restart.
+        if (record.cleanupContainers !== undefined)
           for (const id of containerIds(record)) await this.deps.stopContainer(id);
         const removed = await this.deps.cleanupNetwork!(
           record.binding,
-          record.cleanupContainers ? record.containers : {},
+          record.cleanupContainers
+            ? record.containers
+            : record.cleanupContainers === false && record.containers.relay !== undefined
+              ? { relay: record.containers.relay }
+              : {},
           record.allocationAbandoned,
         );
         if (removed)
@@ -590,6 +611,7 @@ export class ProjectEgressHost {
     if (
       request.operation !== 'current' &&
       request.operation !== 'health' &&
+      request.operation !== 'inspect-start' &&
       request.operation !== 'refresh-direct'
     )
       this.deps.enforcement?.invalidate(
@@ -694,11 +716,20 @@ export class ProjectEgressHost {
         return { state: 'denied', generation: record.binding.generation };
       }
       const record = this.state.records.find((record) => key(record.binding) === key(request));
-      if (!record) throw new Error('Unknown generation');
+      if (!record) {
+        // Allocation may have failed before registering the generation. The
+        // serialized lookup proves there is no container authority to retire.
+        if (request.operation === 'retire')
+          return { state: 'retired', generation: request.generation };
+        throw new Error('Unknown generation');
+      }
       if (request.operation === 'retire') {
         await this.deny(record);
+        // Retiring a failed wake must keep the original writable layer available
+        // until replacement can capture it. A duplicate retirement cannot upgrade GC.
+        record.cleanupContainers ??= request.preserveSandbox !== true;
         record.retired = true;
-        record.cleanupContainers = true;
+        if (!record.cleanupContainers) delete record.allocationExpiresAt;
         await this.save();
         // A failed stop leaves a permanent deny fence and cannot reactivate.
         const stopped = await Promise.allSettled(
@@ -716,6 +747,25 @@ export class ProjectEgressHost {
       if (record.retired) throw new Error('Retired generation');
       if (record.allocationExpiresAt !== undefined && record.allocationExpiresAt <= Date.now())
         throw new Error('Network allocation expired; provision a fresh generation');
+      if (request.operation === 'inspect-start') {
+        const { sandbox, relay } = record.containers;
+        const admission = this.transports.get(key(record.binding));
+        if (sandbox !== request.containerId || !relay || !admission || !this.deps.inspectTransport)
+          return { state: 'denied', generation: record.binding.generation };
+        const transport = this.deps.inspectDirectTransport
+          ? await this.deps.inspectDirectTransport(record.binding, { sandbox, relay })
+          : await this.deps.inspectTransport(record.binding, { sandbox, relay });
+        if (!transport || JSON.stringify(transport) !== JSON.stringify(admission.transport))
+          return { state: 'denied', generation: record.binding.generation };
+        return {
+          state: 'connected',
+          generation: record.binding.generation,
+          relayAddress: transport.relay.address,
+          ...(this.deps.enforcement?.directAuthority(record.binding)
+            ? { directAuthority: true }
+            : {}),
+        };
+      }
       if (request.operation === 'prepare') {
         await this.prepare(record);
         return { state: 'denied', generation: record.binding.generation };
@@ -828,15 +878,11 @@ export class ProjectEgressHost {
           Promise.resolve().then(() => this.deny(record)),
           Promise.resolve().then(() => this.deps.stopContainer(request.containerId)),
         ]);
-        throw new AggregateError(
-          [
-            error,
-            ...containment.flatMap((result) =>
-              result.status === 'rejected' ? [result.reason as unknown] : [],
-            ),
-          ],
-          'Host start failed; containment attempted',
-          { cause: error },
+        throw new ProjectEgressStartError(
+          error,
+          containment.flatMap((result) =>
+            result.status === 'rejected' ? [result.reason as unknown] : [],
+          ),
         );
       }
       if (transport)

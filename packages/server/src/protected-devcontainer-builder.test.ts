@@ -145,9 +145,10 @@ describe('protected devcontainer Server executor', () => {
     await expect(f.build(f.args)).rejects.toMatchObject({ stderr: 'destination was not approved' });
     expect(f.run).toHaveBeenCalledTimes(1);
   });
-  it('persists an early resolver mount failure under the audit operation id', async () => {
+  it('persists the failed daemon and its stderr under the audit operation id', async () => {
     const f = fixture();
-    const text = 'Protected build phase=resolver_mount failed: command_exit=32\n';
+    const text =
+      'Protected build phase=daemon_ready failed: daemon_exit=buildkitd:exit=7\nbuildkitd stderr:\nworker initialization failed\n';
     const correlationId = '22222222-2222-4222-8222-222222222222';
     f.run.mockImplementation(async () => {
       writeFileSync(join(f.directory, 'protected-build/build.log'), text, { mode: 0o600 });
