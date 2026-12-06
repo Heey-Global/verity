@@ -129,6 +129,13 @@ esac
       await expect(select()).rejects.toThrow(
         'Gateway does not identify a valid promoted Server backend',
       );
+      await writeFile(
+        backendPath,
+        '{"host":"verity-managed-server-g22","publicPort":8082,"internalPort":8083} {}',
+      );
+      await expect(select()).rejects.toThrow(
+        'Gateway does not identify a valid promoted Server backend',
+      );
       await rm(backendPath);
       await expect(select()).rejects.toThrow('authority is missing');
 

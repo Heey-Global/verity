@@ -33,7 +33,7 @@ repair_lock_update_journal() {
 # Deployment specs hash sorted keys; the journal hashes its fixed write order.
 repair_record_checksum_matches() {
   local canonical="$1" file="$2" stored actual body
-  stored="$(jq -er '.checksum | strings' "$file")" || return 1
+  stored="$(jq -ser 'select(length == 1) | .[0].checksum | strings' "$file")" || return 1
   body="$(jq "$canonical" 'del(.checksum)' "$file")" || return 1
   actual="$(printf '%s' "$body" | sha256sum)" || return 1
   [ "$stored" = "sha256:${actual%% *}" ]
@@ -55,9 +55,10 @@ repair_select_server() {
     repair_authority_error 'the sealed deployment failed its integrity check'
     return 1
   fi
-  selected="$(jq -er '
+  selected="$(jq -ser '
     def port: if type == "number" then . >= 1 and . <= 65535 and floor == . else false end;
-    select((.publicPort | port) and (.internalPort | port))
+    select(length == 1) | .[0]
+    | select((.publicPort | port) and (.internalPort | port))
     | .host | strings | select(test("^verity-managed-server-g[1-9][0-9]{0,9}$"))
   ' "$gateway/backend.json")" ||
     { repair_authority_error 'Gateway does not identify a valid promoted Server backend'; return 1; }
