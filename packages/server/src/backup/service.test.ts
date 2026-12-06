@@ -141,7 +141,9 @@ it('commits only after identity confirmation, skips abandoned repositories and s
     const confirmed = JSON.parse(await readFile(join(root, 'backup-state/state'), 'utf8')) as {
       host: { recipient: string };
     };
-    expect(safeKeyEscrow.sync).toHaveBeenCalledWith(confirmed.host.recipient, 2);
+    await vi.waitFor(() =>
+      expect(safeKeyEscrow.sync).toHaveBeenCalledWith(confirmed.host.recipient, 2),
+    );
     const status = await service!.status();
     expect(status.secretsKey).toMatchObject({ current: false });
     expect(status.alerts).toContain('secrets-key-not-escrowed');
@@ -350,9 +352,11 @@ it('commits only after identity confirmation, skips abandoned repositories and s
       expect(JSON.parse(replacementState)).toMatchObject({ keyGeneration: 4, repositoryNumber: 4 });
       expect(replacementState).not.toContain(exposed.recoveryKey);
       // The replacement is what lets the Safe move its escrow to the new recovery key.
-      expect(safeKeyEscrow.sync).toHaveBeenLastCalledWith(
-        (JSON.parse(replacementState) as { host: { recipient: string } }).host.recipient,
-        4,
+      await vi.waitFor(() =>
+        expect(safeKeyEscrow.sync).toHaveBeenLastCalledWith(
+          (JSON.parse(replacementState) as { host: { recipient: string } }).host.recipient,
+          4,
+        ),
       );
     } finally {
       retire.mockRestore();
