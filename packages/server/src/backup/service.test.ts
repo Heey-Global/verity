@@ -161,6 +161,13 @@ it('commits only after identity confirmation, skips abandoned repositories and s
     expect((await service!.status()).alerts).not.toContain('secrets-key-escrow-refused');
     // Within the minute, further status reads do not ask the Safe again.
     expect(safeKeyEscrow.sync).toHaveBeenCalledTimes(2);
+    // A failing escrow record reads as a missing escrow, not as a broken backup status.
+    safeKeyEscrow.status.mockRejectedValueOnce(new Error('database unavailable'));
+    expect(await service!.status()).toMatchObject({
+      configured: true,
+      secretsKey: { current: false },
+      alerts: expect.arrayContaining(['secrets-key-not-escrowed']),
+    });
     safeKeyEscrow.status.mockResolvedValue({
       escrowedAt: 1,
       current: true,

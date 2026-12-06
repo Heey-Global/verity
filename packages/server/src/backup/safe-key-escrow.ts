@@ -73,9 +73,14 @@ export function createSafeKeyEscrowSync(options: {
     } catch (error) {
       if (!(error instanceof SecretSafeOutdatedError)) throw error;
       // A Safe that stores secrets but cannot escrow them leaves them out of backups.
+      // Only an answer without `builtin` means no built-in storage; a Safe that just went
+      // away must not read as one that never stored anything.
       const builtin = await assertSecretSafeOperation(options.socketPath, 'builtin').then(
         () => true,
-        () => false,
+        (reason: unknown) => {
+          if (reason instanceof SecretSafeOutdatedError) return false;
+          throw reason;
+        },
       );
       if (builtin) throw error;
       // No master key, or a gateway from an earlier release: nothing to escrow yet.

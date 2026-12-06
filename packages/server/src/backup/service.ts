@@ -583,8 +583,14 @@ export class BackupService {
     alerts: string[];
   }> {
     const current = await this.state.load();
+    // The escrow's records must not take the whole backup status down with them.
     const secretsKey = current
-      ? await this.options.safeKeyEscrow?.status(current.host.recipient, current.keyGeneration)
+      ? await this.options.safeKeyEscrow
+          ?.status(current.host.recipient, current.keyGeneration)
+          .catch((error: unknown) => {
+            this.options.onError(error);
+            return { escrowedAt: null, current: false, replacedAt: null, refused: false };
+          })
       : undefined;
     // The Safe may come up, gain its master key, or have its pin reset on the host after
     // the last attempt, and paused backups run no capture to retry.
