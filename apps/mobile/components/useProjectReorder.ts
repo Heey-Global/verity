@@ -50,16 +50,10 @@ type Header = {
   slot: AnimatedRef<ViewInstance>;
   excluded?: readonly AnimatedRef<ViewInstance>[];
 };
-function measureMounted(ref: AnimatedRef<ViewInstance>) {
-  'worklet';
-  // A ref may detach before its passive registration cleanup runs. Native
-  // measure cannot convert a null shadow node, so skip it before crossing native.
-  return ref() === null ? null : measure(ref);
-}
 function hitsExcluded(header: Header, x: number, y: number) {
   'worklet';
   return (header.excluded ?? []).some((ref) => {
-    const bounds = measureMounted(ref);
+    const bounds = measure(ref);
     // Include the issue link's touch padding so a near-edge press stays a link.
     return (
       bounds !== null &&
@@ -215,7 +209,7 @@ export function useProjectReorder({
       if (header.scope !== current.scope) continue;
       const candidate = current.startOrder.indexOf(header.id);
       if (candidate < current.range.min || candidate > current.range.max) continue;
-      const slot = measureMounted(header.slot);
+      const slot = measure(header.slot);
       if (!slot || slot.height <= 0) continue;
       const nextDistance = Math.abs(slot.pageY - screenTop);
       if (nextDistance < distance) {
@@ -304,7 +298,7 @@ export function useProjectReorder({
                 excluded = true;
                 return false;
               }
-              const bounds = measureMounted(header.handle);
+              const bounds = measure(header.handle);
               const inside =
                 bounds !== null &&
                 touch.absoluteX >= bounds.pageX &&
@@ -330,7 +324,7 @@ export function useProjectReorder({
         .onStart((event) => {
           if (recording) runOnJS(recordReorder)('start', null, {});
           if (drag.value && !drag.value.dropping) return;
-          const host = measureMounted(hostRef);
+          const host = measure(hostRef);
           if (!host) return;
           for (const header of registeredHeaders.value) {
             const allowed =
@@ -342,7 +336,7 @@ export function useProjectReorder({
               hitsExcluded(header, event.absoluteX, event.absoluteY)
             )
               continue;
-            const handle = measureMounted(header.handle);
+            const handle = measure(header.handle);
             if (
               !handle ||
               event.absoluteX < handle.pageX ||
@@ -351,7 +345,7 @@ export function useProjectReorder({
               event.absoluteY > handle.pageY + handle.height
             )
               continue;
-            const row = measureMounted(header.row);
+            const row = measure(header.row);
             if (!row) continue;
             const token = ++sequence.value;
             fingerY.value = event.absoluteY;
