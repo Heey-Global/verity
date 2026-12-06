@@ -1,10 +1,10 @@
 import type { SafeKeyEscrowEvent, SafeKeyEscrowReason, SafeKeyEscrowRecord } from '@verity/store';
-import { createHash } from 'node:crypto';
 import {
   SafeKeyEscrowRefusedError,
   SecretSafeOutdatedError,
   assertSecretSafeOperation,
   escrowSafeKey,
+  recipientFingerprint,
 } from '@verity/vault';
 
 /**
@@ -16,11 +16,6 @@ import {
 
 /** How long the app points out a replaced recovery key next to the backup status. */
 const REPLACEMENT_NOTICE_MS = 30 * 24 * 60 * 60 * 1000;
-
-/** As the Safe computes it: SHA-256 of the recipient string, hex. */
-function recipientFingerprint(recipient: string): string {
-  return createHash('sha256').update(recipient, 'utf8').digest('hex');
-}
 
 export interface SafeKeyEscrowRecords {
   current(): Promise<SafeKeyEscrowRecord | undefined>;

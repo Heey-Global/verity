@@ -145,6 +145,9 @@ it('commits only after identity confirmation, skips abandoned repositories and s
     const status = await service!.status();
     expect(status.secretsKey).toMatchObject({ current: false });
     expect(status.alerts).toContain('secrets-key-not-escrowed');
+    // A missing escrow is retried from the status, at most once a minute: paused
+    // backups run no capture that would retry it.
+    await vi.waitFor(() => expect(safeKeyEscrow.sync).toHaveBeenCalledTimes(2));
     safeKeyEscrow.status.mockResolvedValueOnce({
       escrowedAt: null,
       current: false,
@@ -156,6 +159,7 @@ it('commits only after identity confirmation, skips abandoned repositories and s
       expect.arrayContaining(['secrets-key-escrow-refused']),
     );
     expect((await service!.status()).alerts).not.toContain('secrets-key-escrow-refused');
+    expect(safeKeyEscrow.sync).toHaveBeenCalledTimes(2);
     safeKeyEscrow.status.mockResolvedValue({
       escrowedAt: 1,
       current: true,

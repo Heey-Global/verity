@@ -61,6 +61,9 @@ function settledUnlessAborted(work: Promise<unknown>, signal: AbortSignal): Prom
   });
 }
 
+/** Least time between escrow retries that the status starts. */
+const ESCROW_RETRY_MS = 60_000;
+
 interface BackupServiceStore extends BackupRevocationOutboxStore {
   setBackupJournaling(enabled: boolean): Promise<void>;
   subscribeBackupRevocations(listener: () => Promise<void>): () => void;
@@ -346,6 +349,7 @@ export class BackupService {
     );
   }
   /** Brings the escrow of the Safe master key in line with the current recovery key. */
+  private lastEscrowRetry = 0;
   private async escrowSafeKey(): Promise<void> {
     const current = await this.state.load();
     if (current)
@@ -582,6 +586,15 @@ export class BackupService {
     const secretsKey = current
       ? await this.options.safeKeyEscrow?.status(current.host.recipient, current.keyGeneration)
       : undefined;
+    // The Safe may come up after the start attempt, and paused backups run no capture
+    // to retry. A refusal needs the host, so retrying it would change nothing.
+    if (secretsKey?.current === false && !secretsKey.refused && !this.closed) {
+      const now = Date.now();
+      if (now - this.lastEscrowRetry >= ESCROW_RETRY_MS) {
+        this.lastEscrowRetry = now;
+        void this.escrowSafeKey().catch(this.options.onError);
+      }
+    }
     return current
       ? {
           ...(secretsKey === undefined ? {} : { secretsKey }),

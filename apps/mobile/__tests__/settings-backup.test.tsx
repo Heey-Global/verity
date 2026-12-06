@@ -325,14 +325,20 @@ describe('backup status', () => {
     backupClient({
       getBackupStatus: jest.fn().mockResolvedValue(
         configured({
-          secretsKey: { escrowedAt: now - HOUR, current: true, replacedAt: now - HOUR },
+          secretsKey: {
+            escrowedAt: now - HOUR,
+            current: true,
+            replacedAt: now - HOUR,
+            refused: false,
+          },
         }),
       ),
     });
     await render(<BackupScreen />);
     expect(await screen.findByText('Stored secrets')).toBeOnTheScreen();
     expect(screen.getByText('Included')).toBeOnTheScreen();
-    expect(screen.getByText(/^Recovery key replaced today /)).toBeOnTheScreen();
+    // The day word depends on the clock; the time itself is formatBackupTime's to test.
+    expect(screen.getByText(/^Recovery key replaced /)).toBeOnTheScreen();
     expect(screen.getByText(/treat the server as compromised/)).toBeOnTheScreen();
   });
 

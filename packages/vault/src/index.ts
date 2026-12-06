@@ -30,6 +30,7 @@ export {
 } from './safe-keyring.js';
 export {
   SafeKeyEscrowRefusedError,
+  recipientFingerprint,
   safeKeyEscrowPinPath,
   type SafeKeyEscrowReason,
 } from './safe-key-escrow.js';
