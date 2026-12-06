@@ -71,7 +71,7 @@ export function createEmbeddedBranches(
                       {
                         docker,
                         templateContainer: containerName,
-                        fallback: {
+                        fallback: async () => ({
                           imageId:
                             typeof runtime.defaultProjectImage === 'function'
                               ? await runtime.defaultProjectImage()
@@ -80,7 +80,7 @@ export function createEmbeddedBranches(
                           memoryBytes: 512 * 1024 ** 2,
                           nanoCpus: 1_000_000_000,
                           pidsLimit: 128,
-                        },
+                        }),
                         projectId: project.id,
                         hostRoot,
                         dockerBaseUrl: config.dockerBaseUrl,
@@ -146,7 +146,7 @@ export function createEmbeddedBranches(
                     return createSleepingSessionGit({
                       docker: projectDocker,
                       templateContainer: containerName,
-                      fallback: {
+                      fallback: async () => ({
                         imageId:
                           typeof runtime.defaultProjectImage === 'function'
                             ? await runtime.defaultProjectImage()
@@ -155,7 +155,7 @@ export function createEmbeddedBranches(
                         memoryBytes: 512 * 1024 ** 2,
                         nanoCpus: 1_000_000_000,
                         pidsLimit: 128,
-                      },
+                      }),
                       projectId: project.id,
                       hostRoot: projectClonePath(config.hostCloneRoot!, project),
                       ...(config.dataVolume

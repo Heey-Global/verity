@@ -1305,15 +1305,15 @@ export class PreviewShareManager {
     if (current?.state !== 'active') return;
     const project = await this.options.store.getProject(share.projectId);
     if (!project) return;
-    const oldConnector = share.connectorContainerId ?? share.connectorContainerName;
-    if (offline) await removeContainer(this.options.docker, oldConnector);
+    await removeContainer(
+      this.options.docker,
+      share.connectorContainerId ?? share.connectorContainerName,
+    );
     const image = await this.resolveConnectorImage().catch((error: unknown) => {
-      if (offline && typeof error === 'object' && error !== null)
-        removedUnreadyConnectorFailures.add(error);
+      if (typeof error === 'object' && error !== null) removedUnreadyConnectorFailures.add(error);
       throw error;
     });
     if ((await this.options.store.getPublicPreviewShare(share.id))?.state !== 'active') return;
-    if (!offline) await removeContainer(this.options.docker, oldConnector);
     const id = await this.createConnector(
       share,
       (await this.previewSandbox(project, share.managedInstanceId)).containerName,

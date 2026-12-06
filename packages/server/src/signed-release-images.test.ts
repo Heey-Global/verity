@@ -39,6 +39,8 @@ it.each(repositories)(
     ]);
     resolve.mockRejectedValue(new Error('registry offline'));
     expect(await admit(ref, true)).toBe(image);
+    expect(await admit(ref)).toBe(image);
+    expect(resolve).toHaveBeenCalledTimes(2);
     await expect(admit(`${repository}:v1.2.4`)).rejects.toThrow('digest resolution failed');
   },
 );

@@ -33,7 +33,10 @@ export function createSignedReleaseImageResolver({
         }, 10_000);
       } catch (cause) {
         const previous = resolved.get(reference);
-        if (previous !== undefined) return previous.image;
+        if (previous !== undefined) {
+          resolved.set(reference, { image: previous.image, expiresAt: Date.now() + 30_000 });
+          return previous.image;
+        }
         throw new Error(`${label} digest resolution failed`, { cause });
       }
     }

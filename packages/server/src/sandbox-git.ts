@@ -230,7 +230,7 @@ interface SleepingSessionGitOptions {
     fallback?: SleepingGitFallback;
   };
   /** Current sandbox policy when GC has retired the template container. */
-  fallback?: SleepingGitFallback;
+  fallback?: SleepingGitFallback | (() => Promise<SleepingGitFallback>);
   projectId: string;
   hostRoot: string;
   dataVolume?: { name: string; root: string };
@@ -252,10 +252,12 @@ export async function withSleepingSessionGit<T>(
     throw new Error('Metadata checkout escapes data volume');
   const parent: ContainerInspect = await opts.docker
     .inspectContainer(opts.templateContainer)
-    .catch((error: unknown) => {
+    .catch(async (error: unknown) => {
       const fallback = opts.fallback ?? opts.maintenance?.fallback;
-      if (fallback && error instanceof DockerError && error.kind === 'container_not_found')
-        return { ...fallback, running: false, id: opts.templateContainer };
+      if (fallback && error instanceof DockerError && error.kind === 'container_not_found') {
+        const image = typeof fallback === 'function' ? await fallback() : fallback;
+        return { ...image, running: false, id: opts.templateContainer };
+      }
       throw error;
     });
   const image = parent.imageId ?? parent.image;
