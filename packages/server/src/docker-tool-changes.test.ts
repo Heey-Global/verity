@@ -94,22 +94,34 @@ describe('verity_docker changing operations', () => {
     ).resolves.toMatchObject({ outcome: 'already_stopped' });
   });
 
-  it('refuses exec in a container whose namespace a Safe holder joined', async () => {
+  it('refuses exec in a container whose namespace any other container joined', async () => {
     const holder = 'b'.repeat(64);
     const read = reader(
       running,
       {},
       {
-        '/containers/json': [
-          { Id: holder, Mounts: [{ Name: 'state', Destination: '/var/lib/verity-agent-gateway' }] },
-        ],
-        [`/containers/${holder}/json`]: { HostConfig: { PidMode: `container:${ID}` } },
+        '/containers/json': [{ Id: holder, Mounts: [] }],
+        [`/containers/${holder}/json`]: {
+          HostConfig: { NetworkMode: `container:${ID.slice(0, 8)}` },
+        },
       },
     );
     const write = transport();
     await expect(
       tool(read, write)({ operation: 'exec', container: 'runner', command: ['ps'] }),
-    ).rejects.toThrow("shares this container's namespace");
+    ).rejects.toThrow("another container shares this container's namespace");
+    expect(write.post).not.toHaveBeenCalled();
+  });
+
+  it('refuses to stop the Server it runs in, with or without the Safe', async () => {
+    const write = transport();
+    const self = createDockerTool({
+      read: reader(running),
+      changes: createDockerChanges({ transport: write, selfContainer: ID.slice(0, 12) }),
+    });
+    await expect(self({ operation: 'stop_container', container: 'verity' })).rejects.toThrow(
+      'would stop Verity itself',
+    );
     expect(write.post).not.toHaveBeenCalled();
   });
 
@@ -158,23 +170,26 @@ describe('verity_docker changing operations', () => {
       'a Docker socket holder',
       { Mounts: [{ Type: 'bind', Source: '/var/run/docker.sock', Destination: '/s/docker.sock' }] },
     ],
-    ['the host root', { Mounts: [{ Type: 'bind', Source: '/', Destination: '/host' }] }],
+    ['the host root', { Mounts: [{ Type: 'bind', Source: '/', Destination: '/host', RW: false }] }],
     ['a privileged container', { HostConfig: { Privileged: true } }],
     ['a host-PID container', { HostConfig: { PidMode: 'host' } }],
     ['a container with SYS_ADMIN', { HostConfig: { CapAdd: ['CAP_SYS_ADMIN'] } }],
     [
       'a parent of Docker storage',
-      { Mounts: [{ Type: 'bind', Source: '/var', Destination: '/v' }] },
+      { Mounts: [{ Type: 'bind', Source: '/var', Destination: '/v', RW: false }] },
     ],
     [
       'a runtime directory',
-      { Mounts: [{ Type: 'bind', Source: '/run/containerd', Destination: '/c' }] },
+      { Mounts: [{ Type: 'bind', Source: '/run/containerd', Destination: '/c', RW: false }] },
     ],
     [
       'a containerd socket',
-      { Mounts: [{ Type: 'bind', Source: '/x/containerd.sock', Destination: '/c' }] },
+      { Mounts: [{ Type: 'bind', Source: '/x/containerd.sock', Destination: '/c', RW: false }] },
     ],
-    ['a moved data root', { Mounts: [{ Type: 'bind', Source: '/data', Destination: '/d' }] }],
+    [
+      'a moved data root',
+      { Mounts: [{ Type: 'bind', Source: '/data', Destination: '/d', RW: false }] },
+    ],
     ['a namespace of another container', { HostConfig: { PidMode: 'container:verity-server' } }],
     ['the host user namespace', { HostConfig: { UsernsMode: 'host' } }],
     ['host devices', { HostConfig: { Devices: [{ PathOnHost: '/dev/sda' }] } }],
@@ -203,7 +218,7 @@ describe('verity_docker changing operations', () => {
     ['the host cgroup namespace', { HostConfig: { CgroupnsMode: 'host' } }],
     [
       'the host process tree',
-      { Mounts: [{ Type: 'bind', Source: '/proc', Destination: '/host/proc' }] },
+      { Mounts: [{ Type: 'bind', Source: '/proc', Destination: '/host/proc', RW: false }] },
     ],
     ['a shared IPC namespace', { HostConfig: { IpcMode: 'container:verity-agent-gateway' } }],
     ['tracing capabilities', { HostConfig: { CapAdd: ['BPF', 'PERFMON'] } }],

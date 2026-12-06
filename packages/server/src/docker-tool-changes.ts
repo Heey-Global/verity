@@ -130,11 +130,11 @@ async function reachesSafe(
   const dockerRoot = text(object(await json('/info')).DockerRootDir) ?? '/var/lib/docker';
   // The Safe's volumes as the containers that hold them mount them, whatever they are named.
   const safeVolumes = new Set<string>();
-  const holders = new Set<string>();
   // Host paths other containers use for the Safe or a runtime socket: wherever they are,
   // a bind that contains or lies within one reaches it, read-only or not.
   const heldPaths: string[] = [];
-  for (const container of await list('/containers/json?all=1')) {
+  const containers = await list('/containers/json?all=1');
+  for (const container of containers) {
     const mounts = object(container).Mounts;
     for (const entry of Array.isArray(mounts) ? (mounts as unknown[]) : []) {
       const mount = object(entry);
@@ -151,24 +151,25 @@ async function reachesSafe(
       if (mount.Type === 'bind' && source !== null && source !== '') heldPaths.push(normal(source));
       for (const key of [text(mount.Name), text(mount.Source)])
         if (key !== null && key !== '') safeVolumes.add(normal(key));
-      const holder = text(object(container).Id);
-      if (holder !== null && CONTAINER_ID.test(holder)) holders.add(holder);
     }
   }
-  // The other direction: a Safe holder that joined this container's namespace is visible
-  // from it, processes and loopback listeners included.
-  const targets = new Set(
-    [text(inspected.Id), text(inspected.Name)?.replace(/^\//u, '')].flatMap((value) =>
-      value === null || value === undefined ? [] : [`container:${value}`],
-    ),
-  );
-  for (const holder of holders) {
-    if (holder === text(inspected.Id)) continue;
-    const config = object((await json(`/containers/${holder}/json`)).HostConfig);
-    if (
-      [config.PidMode, config.IpcMode, config.NetworkMode].some((mode) => targets.has(String(mode)))
-    )
-      return "a container holding the Safe shares this container's namespace";
+  // The other direction: a container that joined this one's process, IPC or network
+  // namespace is visible from it, its files through /proc/<pid>/root included. Whatever that
+  // container holds (the Safe, a socket, privileges) would be in reach, so any joiner refuses.
+  const id = text(inspected.Id) ?? '';
+  const ownName = text(inspected.Name)?.replace(/^\//u, '') ?? '';
+  const joins = (mode: unknown): boolean => {
+    const value = String(mode);
+    if (!value.startsWith('container:')) return false;
+    const ref = value.slice('container:'.length).replace(/^\//u, '');
+    return ref === ownName || (/^[a-f0-9]{1,64}$/u.test(ref) && id.startsWith(ref));
+  };
+  for (const other of containers) {
+    const otherId = text(object(other).Id);
+    if (otherId === null || otherId === id || !CONTAINER_ID.test(otherId)) continue;
+    const config = object((await json(`/containers/${otherId}/json`)).HostConfig);
+    if ([config.PidMode, config.IpcMode, config.NetworkMode].some(joins))
+      return "another container shares this container's namespace";
   }
   const guarded = [
     dockerRoot,
@@ -393,6 +394,8 @@ export function createDockerChanges(deps: {
   transport: DockerChangeTransport | undefined;
   /** Host directories whose subpaths containers may write: the project worktree root. */
   writableBindRoots?: readonly (string | undefined)[];
+  /** The Server's own container (ID, ID prefix or name), which must never be stopped. */
+  selfContainer?: string | undefined;
   /** Pause between reads of an exec that has ended but is not yet reported finished. */
   settleMs?: number;
 }): DockerChanges {
@@ -415,7 +418,9 @@ export function createDockerChanges(deps: {
 
     if (request.operation !== 'exec') {
       // Stopping the Server or the Safe stops Verity, which then cannot start them again.
-      if (request.operation === 'stop_container' && holdsSafeMount(inspected))
+      const self = deps.selfContainer?.trim() ?? '';
+      const isSelf = self !== '' && (id.startsWith(self) || name === self.replace(/^\//u, ''));
+      if (request.operation === 'stop_container' && (isSelf || holdsSafeMount(inspected)))
         throw new ControlPlaneSessionToolError(
           `Stopping ${name} would stop Verity itself, and nothing could start it again from here. Restart it instead.`,
         );

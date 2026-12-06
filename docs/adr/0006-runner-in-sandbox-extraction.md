@@ -696,7 +696,7 @@ receives only the result:
   - runs privileged, or with host devices, device rules, capabilities beyond
     Docker's defaults or a writable `/proc/sys`;
   - shares the host's or another container's process, IPC, user, cgroup or
-    network namespace, or a container holding the Safe shares one of its own.
+    network namespace, or any other container shares one of its own.
 
   When Verity cannot complete these checks, it refuses. Project containers,
   which mount their worktree and named volumes, keep `exec`. Status, logs,
